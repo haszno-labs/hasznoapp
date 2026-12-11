@@ -40,13 +40,18 @@ code{display:block;font:12px ui-monospace,monospace;background:var(--code);borde
 <script>
 const card=document.getElementById('card');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let instTimer=null,instOn=false;
 function render(s){
+  const installing=s.state==='downloaded'&&s.installing;
+  if(!installing){instOn=false;if(instTimer){clearTimeout(instTimer);instTimer=null;}}
   const close='<button class="close" aria-label="Bezárás" data-a="dismiss">×</button>';
   let h='';
   if(s.state==='available'){h=close+'<h3>Frissítés érhető el</h3><p>A Haszno v'+esc(s.version)+' kész a telepítésre.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Frissítés</button>';}
   else if(s.state==='downloading'){const p=Math.max(0,Math.min(100,Math.round(s.percent)));
     h=close+'<h3>Frissítés letöltése</h3><p>Haszno v'+esc(s.version)+'</p><div class="track"><div class="bar" style="width:'+p+'%"></div></div><small>'+p+'%</small>';}
-  else if(s.state==='downloaded'&&s.installing){h='<h3>Újraindítás…</h3><p>A Haszno v'+esc(s.version)+' települ, mindjárt visszajön.</p>';}
+  else if(installing){
+    if(!instOn){instOn=true;instTimer=setTimeout(()=>{instTimer=null;card.innerHTML=close+'<h3>Az újraindítás késik</h3><p>A Haszno v'+esc(s.version)+' telepítése nem indult el magától. Próbáld újra.</p><button class="btn" data-a="install">Újraindítás most</button>';requestAnimationFrame(()=>window.hasznoCard.resize(Math.ceil(card.getBoundingClientRect().height)+16));},15000);}
+    if(instTimer||!card.querySelector('[data-a="install"]'))h=close+'<h3>Újraindítás…</h3><p>A Haszno v'+esc(s.version)+' települ, mindjárt visszajön.</p>';else return;}
   else if(s.state==='downloaded'&&s.packageType==='AppImage'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' telepítésre kész. A munkád a haszno.com-on mentve marad.</p><button class="btn" data-a="install">Újraindítás és frissítés</button>';}
   else if(s.state==='downloaded'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' letöltve. A csomagkezelő telepíti — futtasd terminálban:</p>'+(s.installCommand?'<code>'+esc(s.installCommand)+'</code><button class="btn" data-a="copy">Parancs másolása</button>':'<p>Frissítsd a rendszered csomagkezelőjével.</p>');}
   else if(s.state==='not-available'){h=close+'<h3>A Haszno naprakész</h3><p>Nincs újabb verzió.</p>';}
@@ -74,7 +79,9 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   let current: UpdateStatus = { state: 'idle' }
   let autoHide: NodeJS.Timeout | null = null
   // Dismissed card stays hidden until the update moves to a different state (progress ticks don't count).
-  let dismissedState: UpdateStatus['state'] | null = null
+  // A different version of the same state (newer release announced) un-dismisses it.
+  let dismissedKey: string | null = null
+  const keyOf = (s: UpdateStatus): string => `${s.state}:${'version' in s ? s.version : ''}`
   let ready = false
 
   const layout = (): void => {
@@ -104,7 +111,7 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   ipcMain.on('update-card:action', (e, action: unknown) => {
     if (!isOwn(e)) return
     if (action === 'dismiss') {
-      dismissedState = current.state
+      dismissedKey = keyOf(current)
       hide()
     }
     else if (action === 'install') actions.install()
@@ -131,7 +138,7 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   return {
     /** Menu "Frissítések keresése…": an explicit check may re-show a dismissed card. */
     undismiss(): void {
-      dismissedState = null
+      dismissedKey = null
     },
     show(status: UpdateStatus): void {
       if (autoHide) clearTimeout(autoHide)
@@ -145,8 +152,8 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
         return
       }
       current = status
-      if (dismissedState !== null && dismissedState === status.state) return
-      dismissedState = null
+      if (dismissedKey !== null && dismissedKey === keyOf(status)) return
+      dismissedKey = null
       visible = true
       send()
       layout()

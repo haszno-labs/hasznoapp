@@ -1,5 +1,4 @@
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.)
-import { app } from 'electron'
 import type { AppUpdater, ProgressInfo, UpdateDownloadedEvent, UpdateInfo } from 'electron-updater'
 import { buildLinuxInstallCommand } from './linux-install-command'
 import { readLinuxPackageType } from './linux-package-type'
@@ -22,7 +21,9 @@ function defaultLoadAutoUpdater(): AppUpdater {
 }
 
 export function createUpdater(opts: UpdaterOptions = {}): Updater {
-  const isPackaged = opts.isPackaged ?? app.isPackaged
+  // Lazy so plain-node unit tests never load 'electron'.
+  const isPackaged =
+    opts.isPackaged ?? (require('electron') as typeof import('electron')).app.isPackaged
   const log = opts.log ?? ((m, e) => console.warn(`[updater] ${m}`, e ?? ''))
   const listeners = new Set<(s: UpdateStatus) => void>()
   let status: UpdateStatus = { state: 'idle' }
@@ -32,6 +33,9 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   let userInitiated = false
   let inflight: Promise<boolean> | null = null
   let installAfterDownload = false
+  let quitTimer: NodeJS.Timeout | null = null
+  /** Update already announced when a background check started; restored if that check fails. */
+  let announcedBeforeCheck: Extract<UpdateStatus, { state: 'available' }> | null = null
 
   const setStatus = (next: UpdateStatus): void => {
     status = next
@@ -45,6 +49,19 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   }
 
   const setError = (err: unknown): void => {
+    installAfterDownload = false
+    // A failed attempt to quit must not block a genuine retry.
+    quitRequested = false
+    if (quitTimer) clearTimeout(quitTimer)
+    quitTimer = null
+    if (!userInitiated && announcedBeforeCheck && status.state !== 'downloading') {
+      // Quiet background failure: keep the announced update visible.
+      const prev = announcedBeforeCheck
+      announcedBeforeCheck = null
+      setStatus({ ...prev })
+      return
+    }
+    announcedBeforeCheck = null
     const message = err instanceof Error ? err.message : String(err)
     setStatus({ state: 'error', message, userInitiated })
   }
@@ -61,9 +78,11 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     u.autoInstallOnAppQuit = packageType === 'AppImage'
 
     u.on('update-available', (info: UpdateInfo) => {
+      announcedBeforeCheck = null
       setStatus({ state: 'available', version: info.version })
     })
     u.on('update-not-available', () => {
+      announcedBeforeCheck = null
       setStatus({ state: 'not-available', userInitiated })
     })
     u.on('download-progress', (p: ProgressInfo) => {
@@ -71,6 +90,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       setStatus({ state: 'downloading', version, percent: Math.round(p.percent) })
     })
     u.on('update-downloaded', (e: UpdateDownloadedEvent) => {
+      const autoInstall = installAfterDownload
+      installAfterDownload = false
       if (packageType === 'deb' || packageType === 'rpm') {
         const r = buildLinuxInstallCommand(packageType, e.downloadedFile)
         setStatus({
@@ -79,10 +100,11 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
           packageType,
           installCommand: r.ok ? r.command : undefined
         })
-      } else if (installAfterDownload && packageType === 'AppImage') {
+      } else if (autoInstall && packageType === 'AppImage') {
         // Orca's UpdateCard: a download the user started ends in an automatic restart.
         setStatus({ state: 'downloaded', version: e.version, packageType, installing: true })
-        setTimeout(() => api.quitAndInstall(), 1200)
+        const t = setTimeout(() => api.quitAndInstall(), 1200)
+        t.unref?.()
       } else {
         setStatus({ state: 'downloaded', version: e.version, packageType })
       }
@@ -96,7 +118,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
 
   const busy = (): boolean => status.state === 'checking' || status.state === 'downloading'
   const canCheck = (): boolean =>
-    !quitRequested && !busy() && status.state !== 'downloaded' && status.state !== 'available'
+    !quitRequested && !busy() && status.state !== 'downloaded'
 
   /** Returns true when the check itself succeeded. */
   async function runCheck(initiatedByUser: boolean): Promise<boolean> {
@@ -107,15 +129,26 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     if (inflight) return inflight
     if (!canCheck()) {
       // Already know about an update: re-announce it so "Frissítések keresése…" shows the card again.
-      if (initiatedByUser && status.state === 'available') setStatus({ ...status })
+      if (initiatedByUser && (status.state === 'downloaded' || status.state === 'downloading')) {
+        setStatus({ ...status })
+      }
       return true
     }
     userInitiated = initiatedByUser
+    installAfterDownload = false
+    const announced = status.state === 'available' ? status : null
+    announcedBeforeCheck = initiatedByUser ? null : announced
     inflight = (async () => {
       try {
         const u = init()
-        setStatus({ state: 'checking', userInitiated })
+        // Don't flash 'checking' over an already announced update.
+        if (announced) {
+          if (initiatedByUser) setStatus({ ...announced })
+        } else {
+          setStatus({ state: 'checking', userInitiated })
+        }
         await u.checkForUpdates()
+        announcedBeforeCheck = null
         return status.state !== 'error'
       } catch (err) {
         if (status.state !== 'error') setError(err)
@@ -158,7 +191,19 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       if (status.state !== 'downloaded' || status.packageType !== 'AppImage') return
       quitRequested = true
       scheduler.stop()
-      autoUpdater.quitAndInstall(false, true)
+      // If the process is still alive shortly after, allow a genuine retry.
+      quitTimer = setTimeout(() => {
+        quitRequested = false
+        quitTimer = null
+        scheduler.start()
+      }, 10_000)
+      quitTimer.unref?.()
+      try {
+        autoUpdater.quitAndInstall(false, true)
+      } catch (err) {
+        userInitiated = true
+        setError(err)
+      }
     },
     getStatus: () => status,
     onStatus(listener) {
