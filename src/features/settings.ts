@@ -1,0 +1,75 @@
+// Desktop settings, persisted as JSON in userData/settings.json. Pure apart from the file path the caller passes,
+// so it is testable under plain node.
+import * as fs from 'node:fs'
+import type { SettingsStore } from './context'
+
+export interface Settings {
+  /** Closing the window hides it to the tray instead of quitting. */
+  runInBackground: boolean
+  /** Start Haszno (hidden, in the tray) when the user logs in. */
+  launchAtLogin: boolean
+  /** Desktop notifications for new orders / messages. */
+  notifications: boolean
+  /** Send shipping-label PDFs straight to labelPrinter instead of saving them. */
+  directLabelPrint: boolean
+  /** CUPS printer name for labels; null = ask / save as usual. */
+  labelPrinter: string | null
+  /** Global shortcut for quick search, Electron accelerator syntax. */
+  quickSearchShortcut: string
+  /** Unload the page after this many minutes hidden in the tray (0 = never) to free RAM. */
+  unloadWhenHiddenMinutes: number
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  runInBackground: true,
+  launchAtLogin: false,
+  notifications: true,
+  directLabelPrint: false,
+  labelPrinter: null,
+  quickSearchShortcut: 'CommandOrControl+Shift+H',
+  unloadWhenHiddenMinutes: 15,
+}
+
+export function parseSettings(raw: unknown): Settings {
+  const s: Settings = { ...DEFAULT_SETTINGS }
+  if (!raw || typeof raw !== 'object') return s
+  const r = raw as Record<string, unknown>
+  for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
+    const v = r[key]
+    const d = DEFAULT_SETTINGS[key]
+    if (key === 'labelPrinter') {
+      if (v === null || (typeof v === 'string' && v.length > 0 && v.length < 256)) s.labelPrinter = v as string | null
+    } else if (typeof v === typeof d) {
+      if (typeof v === 'number' && !(Number.isFinite(v) && v >= 0 && v <= 24 * 60)) continue
+      ;(s as unknown as Record<string, unknown>)[key] = v
+    }
+  }
+  return s
+}
+
+export function createSettingsStore(file: string): SettingsStore {
+  let current: Settings
+  try {
+    current = parseSettings(JSON.parse(fs.readFileSync(file, 'utf8')))
+  } catch {
+    current = { ...DEFAULT_SETTINGS }
+  }
+  const listeners = new Set<(s: Settings) => void>()
+  return {
+    get: () => current,
+    set(patch) {
+      current = parseSettings({ ...current, ...patch })
+      try {
+        fs.writeFileSync(file, JSON.stringify(current, null, 2))
+      } catch {
+        /* non-fatal: keeps working in memory */
+      }
+      for (const l of [...listeners]) l(current)
+      return current
+    },
+    onChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+}

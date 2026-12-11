@@ -22,6 +22,10 @@ linux:
   description: "A Haszno asztali alkalmazás a haszno.com/app webalkalmazás futtatásához Linux rendszeren. Automatikus frissítéssel rendelkezik."
 deb:
   packageName: hasznoapp
+protocols:
+  - name: Haszno
+    schemes:
+      - haszno
 publish:
   provider: github
   owner: haszno-labs

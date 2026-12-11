@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell, session, type Rectangle } from 'electron'
+import { app, BrowserWindow, Menu, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
@@ -6,6 +6,7 @@ import type { UpdateStatus } from './updater/types'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
+import { restorableBounds } from './window-bounds'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -17,6 +18,9 @@ const mark = (label: string): void => {
 mark('main.js evaluating')
 
 const APP_URL = process.env.HASZNO_URL || DEFAULT_APP_URL
+// Hungarian UI: haszno.com picks its language from navigator.language / Accept-Language. Without this the app
+// inherits the OS locale and haszno.com offers „Looks like you speak English — switch to English?”.
+app.commandLine.appendSwitch('lang', process.env.HASZNO_LANG || 'hu')
 const ASSETS_DIR = path.join(app.getAppPath(), 'assets')
 
 interface WindowState extends Rectangle {
@@ -65,7 +69,11 @@ main{text-align:center;max-width:420px;padding:24px}button{margin-top:16px;paddi
 }
 
 function createWindow(): void {
-  const st = loadState()
+  const saved = loadState()
+  const st: Partial<WindowState> = {
+    ...restorableBounds(saved, screen.getAllDisplays().map((d) => d.workArea), { width: 900, height: 600 }),
+    maximized: saved.maximized,
+  }
   const w = new BrowserWindow({
     width: st.width ?? 1280,
     height: st.height ?? 820,
