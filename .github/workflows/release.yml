@@ -35,6 +35,11 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           TAG="v$VERSION"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          # Csak a main-ről vagy verziótagről adunk ki: egy kézi futtatás más ágról nem tehet ki nem mergelt kódot.
+          if [ "$GITHUB_REF_TYPE" != "tag" ] && [ "$GITHUB_REF_NAME" != "main" ]; then
+            echo "::error::Kiadás csak a main ágról vagy vX.Y.Z tagről indítható (most: $GITHUB_REF_NAME)"
+            exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
             echo "::error::A tag ($GITHUB_REF_NAME) nem egyezik a package.json verziójával ($VERSION)"
             exit 1
