@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto'
 import { PAIR_DEEPLINK_HOST, type PairResult } from './types'
 
 const codePattern = /^[A-HJ-KM-NP-Z2-9]{10}$/
@@ -17,8 +18,24 @@ export function isPairResult(value: unknown): value is PairResult {
     (shopName === null || typeof shopName === 'string')
 }
 
+/**
+ * PKCE-style binding (RFC 7636 S256). The app keeps the verifier; haszno.com only ever sees the challenge.
+ * Another local app that grabs the haszno://pair link cannot redeem the code without the verifier.
+ */
+export function createPkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString('base64url') // 43 chars
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
+}
+
+/** The haszno.com pairing page, opened with this app's challenge. */
+export function pairingPageUrl(pairUrl: string, challenge: string): string {
+  const u = new URL(pairUrl)
+  u.searchParams.set('challenge', challenge)
+  return u.href
+}
+
 export async function exchangePairCode(
-  appOrigin: string, code: string, device: string, fetchImpl: typeof fetch = fetch
+  appOrigin: string, code: string, verifier: string, device: string, fetchImpl: typeof fetch = fetch
 ): Promise<PairResult> {
   const invalid = 'A párosítási kód érvénytelen. Kérj új kódot a Haszno oldalán.'
   const failed = 'Nem sikerült párosítani a Haszno-fiókot. Próbáld újra.'
@@ -29,7 +46,7 @@ export async function exchangePairCode(
     response = await fetchImpl(new URL('/api/auth/desktop-pair/exchange', appOrigin).href, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, device: device.trim().slice(0, 60) }),
+      body: JSON.stringify({ code, verifier, device: device.trim().slice(0, 60) }),
       redirect: 'error',
       signal: AbortSignal.timeout(15_000)
     })

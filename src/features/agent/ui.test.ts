@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AGENT_PANEL_HTML, escapeAgentHtml, renderAgentMarkdown } from './panel-html'
-import { exchangePairCode, parsePairLink } from './pairing'
+import { exchangePairCode, parsePairLink, createPkce, pairingPageUrl } from './pairing'
 import { createTokenStore } from './token-store'
 import type { PairResult } from './types'
 
@@ -13,6 +13,8 @@ const code = 'AHJKMNPZ29'
 const link = `haszno://pair?code=${code}`
 const origin = 'https://haszno.example'
 const token: PairResult = { token: 'test-secret', scope: 'write', expiresAt: null, shopName: 'Próbabolt' }
+
+const VERIFIER = 'v'.repeat(43)
 
 test('parsePairLink only accepts the exact scheme, host, parameter and code alphabet', () => {
   assert.equal(parsePairLink(link), code)
@@ -31,19 +33,19 @@ test('exchange posts the code and normalized device, then validates the credenti
     assert.equal(init?.method, 'POST')
     assert.deepEqual(init.headers, { 'Content-Type': 'application/json' })
     assert.equal(init.redirect, 'error')
-    assert.deepEqual(JSON.parse(String(init.body)), { code, device: 'h'.repeat(60) })
+    assert.deepEqual(JSON.parse(String(init.body)), { code, verifier: VERIFIER, device: 'h'.repeat(60) })
     return Response.json(token)
   }
-  assert.deepEqual(await exchangePairCode(origin, code, `  ${'h'.repeat(62)}  `, fetchImpl), token)
-  await assert.rejects(exchangePairCode(origin, code, 'host', async () => Response.json({ ...token, scope: 'admin' })), /Nem sikerült párosítani/)
+  assert.deepEqual(await exchangePairCode(origin, code, VERIFIER, `  ${'h'.repeat(62)}  `, fetchImpl), token)
+  await assert.rejects(exchangePairCode(origin, code, VERIFIER, 'host', async () => Response.json({ ...token, scope: 'admin' })), /Nem sikerült párosítani/)
 })
 
 test('exchange maps invalid, expired, network and server errors to Hungarian messages', async () => {
   const response = (status: number, error: string): typeof fetch => async () => Response.json({ error }, { status })
-  await assert.rejects(exchangePairCode(origin, code, 'host', response(400, 'pair_invalid')), /párosítási kód érvénytelen/)
-  await assert.rejects(exchangePairCode(origin, code, 'host', response(410, 'pair_expired')), /párosítási kód lejárt/)
-  await assert.rejects(exchangePairCode(origin, code, 'host', response(500, 'internal')), /Nem sikerült párosítani/)
-  await assert.rejects(exchangePairCode(origin, code, 'host', async () => { throw new Error('offline') }), /Nem sikerült elérni/)
+  await assert.rejects(exchangePairCode(origin, code, VERIFIER, 'host', response(400, 'pair_invalid')), /párosítási kód érvénytelen/)
+  await assert.rejects(exchangePairCode(origin, code, VERIFIER, 'host', response(410, 'pair_expired')), /párosítási kód lejárt/)
+  await assert.rejects(exchangePairCode(origin, code, VERIFIER, 'host', response(500, 'internal')), /Nem sikerült párosítani/)
+  await assert.rejects(exchangePairCode(origin, code, VERIFIER, 'host', async () => { throw new Error('offline') }), /Nem sikerült elérni/)
 })
 
 function tokenFile(t: { after(fn: () => void): void }): string {
@@ -104,4 +106,16 @@ test('panel CSP pins its only inline script and style', () => {
     assert.ok(AGENT_PANEL_HTML.includes(`${tag}-src 'sha256-${hash}'`))
   }
   assert.equal(AGENT_PANEL_HTML.includes('unsafe-inline'), false)
+})
+
+test('pkce: a fresh 43-char verifier per pairing, challenge = base64url(sha256(verifier)), page url carries only the challenge', async () => {
+  const { createHash } = await import('node:crypto')
+  const a = createPkce()
+  const b = createPkce()
+  assert.match(a.verifier, /^[A-Za-z0-9_-]{43}$/)
+  assert.notEqual(a.verifier, b.verifier)
+  assert.equal(a.challenge, createHash('sha256').update(a.verifier).digest('base64url'))
+  const url = pairingPageUrl('https://haszno.com/app/asztali-app', a.challenge)
+  assert.equal(url, 'https://haszno.com/app/asztali-app?challenge=' + a.challenge)
+  assert.ok(!url.includes(a.verifier))
 })

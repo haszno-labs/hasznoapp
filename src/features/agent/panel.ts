@@ -3,7 +3,7 @@ import { hostname } from 'node:os'
 import * as path from 'node:path'
 import type { AppContext } from '../context'
 import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
-import { exchangePairCode, parsePairLink } from './pairing'
+import { createPkce, exchangePairCode, pairingPageUrl, parsePairLink } from './pairing'
 import type { createTokenStore } from './token-store'
 import type { AdapterInfo, AgentEvent, AgentSession, AgentState } from './types'
 
@@ -179,6 +179,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     else open()
   }
 
+  let pendingPkce: { verifier: string; at: number } | null = null
+
   async function handlePairLink(url: string): Promise<void> {
     if (disposed || pairing) return
     const code = parsePairLink(url)
@@ -187,9 +189,17 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       open()
       return
     }
+    // Only a pairing this app started (within 15 minutes) can be finished: the verifier never left this process.
+    const pending = pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
+    if (!pending) {
+      state.notice = { text: 'Ezt a párosítást nem ebből az appból indították. Kattints itt a „Csatlakoztatás” gombra, és onnan párosíts.', error: true }
+      open()
+      return
+    }
     pairing = true
     try {
-      const result = await exchangePairCode(ctx.appOrigin, code, hostname())
+      const result = await exchangePairCode(ctx.appOrigin, code, pending.verifier, hostname())
+      pendingPkce = null
       await refreshTask
       if (disposed) return
       deps.tokens.set(result)
@@ -228,7 +238,11 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   function action(event: Electron.IpcMainEvent, name: unknown, value: unknown, allow: unknown): void {
     if (disposed || !state.open || event.sender !== wc) return
     if (name === 'close') close()
-    else if (name === 'open-pairing' && state.status.state === 'not-paired') ctx.openExternal(deps.pairUrl)
+    else if (name === 'open-pairing' && state.status.state === 'not-paired') {
+      const pkce = createPkce()
+      pendingPkce = { verifier: pkce.verifier, at: Date.now() }
+      ctx.openExternal(pairingPageUrl(deps.pairUrl, pkce.challenge))
+    }
     else if (name === 'retry') void refresh()
     else if (name === 'copy' && state.command && value === state.command) clipboard.writeText(state.command)
     else if (name === 'send' && typeof value === 'string' && value.trim()) void prompt(value.trim())
