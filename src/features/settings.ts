@@ -18,6 +18,10 @@ export interface Settings {
   quickSearchShortcut: string
   /** Unload the page after this many minutes hidden in the tray (0 = never) to free RAM. */
   unloadWhenHiddenMinutes: number
+  /** Update channel: 'stable' releases only, or 'beta' prereleases too. */
+  updateChannel: 'stable' | 'beta'
+  /** Last app version whose „Újdonságok” card was shown ('' = never). */
+  lastSeenVersion: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -28,6 +32,8 @@ export const DEFAULT_SETTINGS: Settings = {
   labelPrinter: null,
   quickSearchShortcut: 'CommandOrControl+Shift+H',
   unloadWhenHiddenMinutes: 15,
+  updateChannel: 'stable',
+  lastSeenVersion: '',
 }
 
 export function parseSettings(raw: unknown): Settings {
@@ -37,7 +43,9 @@ export function parseSettings(raw: unknown): Settings {
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
     const v = r[key]
     const d = DEFAULT_SETTINGS[key]
-    if (key === 'labelPrinter') {
+    if (key === 'updateChannel') {
+      if (v === 'stable' || v === 'beta') s.updateChannel = v
+    } else if (key === 'labelPrinter') {
       if (v === null || (typeof v === 'string' && v.length > 0 && v.length < 256)) s.labelPrinter = v as string | null
     } else if (typeof v === typeof d) {
       if (typeof v === 'number' && !(Number.isFinite(v) && v >= 0 && v <= 24 * 60)) continue
