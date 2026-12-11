@@ -313,3 +313,31 @@ test('updater: a failed download is reported once, as user-initiated', async () 
   assert.equal(errors.length, 1)
   assert.equal(errors[0].state === 'error' && errors[0].userInitiated, true)
 })
+
+test('updater: a download failure is reported even while a background check is in flight', async () => {
+  const { fake, updater } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  let finishCheck: () => void = () => {}
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    await new Promise<void>((r) => { finishCheck = r })
+    return null
+  }
+  let failDownload: (e: Error) => void = () => {}
+  fake.downloadUpdate = async function (this: FakeAutoUpdater) {
+    this.downloads++
+    await new Promise<void>((_r, rej) => { failDownload = rej })
+    return []
+  }
+  const pending = updater.checkNow()
+  updater.download()
+  const err = new Error('disk full')
+  fake.emit('error', err)
+  failDownload(err)
+  await new Promise((r) => setImmediate(r))
+  assert.equal(updater.getStatus().state, 'error')
+  finishCheck()
+  await pending
+  assert.equal(updater.getStatus().state, 'error')
+})

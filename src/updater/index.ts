@@ -122,9 +122,9 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     u.on('error', (err: Error) => {
       // A background check failing while a download runs must not replace the download state;
       // the download's own failure arrives through downloadUpdate()'s rejection.
+      // Not counted: if it was really the download failing, downloadUpdate()'s rejection still reports it.
       if (inflight && (status.state === 'downloading' || status.state === 'downloaded')) {
-        errorCount += 1
-        log('update check failed during download', err)
+        log('update error during download (check in flight)', err)
         return
       }
       setError(err)
