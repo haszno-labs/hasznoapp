@@ -29,6 +29,9 @@
     "typescript": "^5.9.3"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["electron"]
-  }
+    "onlyBuiltDependencies": [
+      "electron"
+    ]
+  },
+  "desktopName": "hasznoapp.desktop"
 }

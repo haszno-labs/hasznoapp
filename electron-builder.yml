@@ -4,6 +4,7 @@ directories:
   output: release
 files:
   - dist/**/*
+  - assets/**/*
   - package.json
 extraResources: []
 linux:
@@ -11,8 +12,11 @@ linux:
     - AppImage
     - deb
   category: Office
-  icon: build/icon.png
+  icon: assets/icon.png
   executableName: hasznoapp
+  desktop:
+    entry:
+      StartupWMClass: hasznoapp
   artifactName: "Haszno-${version}-${arch}.${ext}"
   synopsis: "Haszno asztali alkalmazás"
   description: "A Haszno asztali alkalmazás a haszno.com/app webalkalmazás futtatásához Linux rendszeren. Automatikus frissítéssel rendelkezik."

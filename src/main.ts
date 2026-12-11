@@ -5,9 +5,11 @@ import { createUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
 import { buildMenu } from './menu'
 import { createUpdateCard } from './update-card'
+import { attachSplash } from './splash'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 const APP_URL = process.env.HASZNO_URL || DEFAULT_APP_URL
+const ASSETS_DIR = path.join(app.getAppPath(), 'assets')
 
 interface WindowState extends Rectangle {
   maximized?: boolean
@@ -63,7 +65,9 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     title: 'Haszno',
-    icon: path.join(app.getAppPath(), 'build', 'icon.png'),
+    icon: path.join(ASSETS_DIR, 'icon.png'),
+    backgroundColor: '#f7f9fa',
+    autoHideMenuBar: true,
     show: false,
     webPreferences: {
       contextIsolation: true,
@@ -75,7 +79,10 @@ function createWindow(): void {
   })
   win = w
   if (st.maximized) w.maximize()
-  w.once('ready-to-show', () => w.show())
+  // App-like chrome: no permanent Fájl/Nézet/Súgó bar (Alt still reveals it, shortcuts keep working).
+  w.setMenuBarVisibility(false)
+  const splash = attachSplash(w, ASSETS_DIR)
+  w.show()
   w.on('close', () => saveState(w))
   w.on('closed', () => {
     win = null
@@ -94,6 +101,7 @@ function createWindow(): void {
     e.preventDefault()
     openExternal(url)
   })
+  wc.on('did-finish-load', () => splash.done())
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || code === -3 || validatedURL.startsWith('data:')) return
     void wc.loadURL(offlinePage(APP_URL))
