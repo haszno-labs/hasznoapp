@@ -4,6 +4,8 @@ export interface MenuActions {
   checkForUpdates(): void
   /** Items of the shared „Beállítások” menu (tray, notifications, printing, quick search, memory). */
   settingsItems(): MenuItemConstructorOptions[]
+  openWhatsNew(): void
+  openDiagnostics(): void
 }
 
 export function buildMenu(actions: MenuActions): Menu {
@@ -37,6 +39,8 @@ export function buildMenu(actions: MenuActions): Menu {
       label: 'Súgó',
       submenu: [
         { label: 'Frissítések keresése…', click: () => actions.checkForUpdates() },
+        { label: 'Újdonságok', click: () => actions.openWhatsNew() },
+        { label: 'Diagnosztika', click: () => actions.openDiagnostics() },
         {
           label: 'Névjegy',
           click: () => {

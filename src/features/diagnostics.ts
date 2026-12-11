@@ -92,7 +92,7 @@ async function collect(ctx: AppContext, opts: DiagnosticsOptions): Promise<DiagS
     {
       title: 'Beállítások',
       rows: [
-        { label: 'Frissítési csatorna', value: s.updateChannel },
+        { label: 'Frissítési csatorna', value: s.updateChannel === 'beta' ? 'béta' : 'stabil' },
         { label: 'Frissítés állapota', value: opts.getUpdateStatus?.() ?? 'ismeretlen' },
         { label: 'Nyomtatók száma', value: printers },
         { label: 'Címkenyomtató', value: s.labelPrinter ?? 'nincs beállítva' },
