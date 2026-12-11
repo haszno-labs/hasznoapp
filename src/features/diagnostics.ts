@@ -140,6 +140,7 @@ button.sec{background:var(--code);color:var(--fg)}#msg{color:var(--muted);font-s
 
 export function installDiagnostics(ctx: AppContext, opts: DiagnosticsOptions = {}): { open(): void } {
   let diagWin: BrowserWindow | null = null
+  let opening = false // probes take up to ~6 s: a second click must not open a second window
 
   const open = (): void => {
     if (diagWin && !diagWin.isDestroyed()) {
@@ -147,8 +148,12 @@ export function installDiagnostics(ctx: AppContext, opts: DiagnosticsOptions = {
       diagWin.focus()
       return
     }
+    if (opening) return
+    opening = true
     void (async () => {
-      const sections = await collect(ctx, opts)
+      const sections = await collect(ctx, opts).finally(() => {
+        opening = false
+      })
       const report = formatReport(sections, new Date())
       const parent = ctx.getWindow() ?? undefined
       const w = new BrowserWindow({
