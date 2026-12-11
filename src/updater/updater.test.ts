@@ -241,3 +241,35 @@ test('updater: quitAndInstall can be retried after an error', async () => {
   assert.equal(fake.quits, 2)
   updater.stop()
 })
+
+test('updater: a check in flight does not undo a download the user started', async () => {
+  const { fake, updater } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  let finishCheck: () => void = () => {}
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    await new Promise<void>((r) => { finishCheck = r })
+    this.emit('update-available', { version: '1.1.0' })
+    return null
+  }
+  const pending = updater.checkNow()
+  updater.download()
+  assert.equal(updater.getStatus().state, 'downloading')
+  finishCheck()
+  await pending
+  assert.equal(updater.getStatus().state, 'downloading')
+  assert.equal(fake.downloads, 1)
+})
+
+test('updater: an error that is both emitted and thrown is handled once', async () => {
+  const { fake, updater, seen } = setup()
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    const err = new Error('offline')
+    this.emit('error', err)
+    throw err
+  }
+  await updater.checkNow()
+  assert.equal(seen.filter((s) => s.state === 'error').length, 1)
+})

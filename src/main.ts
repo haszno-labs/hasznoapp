@@ -127,6 +127,8 @@ function createWindow(): void {
   // did-finish-load is the first real paint on haszno.com (measured: capturePage/FCP produce no frame before it),
   // so revealing earlier would only show the blank background.
   wc.on('did-finish-load', () => reveal('did-finish-load'))
+  // A page that never finishes loading must not keep the splash (or the updater) waiting forever.
+  setTimeout(() => reveal('failsafe'), 20_000).unref?.()
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || code === -3 || validatedURL.startsWith('data:')) return
     void wc.loadURL(offlinePage(APP_URL))
@@ -184,7 +186,7 @@ function scheduleDeferred(): void {
 }
 
 function initUpdates(): void {
-  if (!win || win.isDestroyed()) return
+  if (updater || !win || win.isDestroyed()) return
   mark('initUpdates start')
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { createUpdater } = require('./updater') as { createUpdater: typeof CreateUpdater }
@@ -220,6 +222,7 @@ if (!app.requestSingleInstanceLock()) {
     // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
     Menu.setApplicationMenu(buildMenu({
       checkForUpdates: () => {
+        if (!updater) initUpdates()
         updateCard?.undismiss()
         void updater?.checkNow()
       }

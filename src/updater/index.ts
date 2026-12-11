@@ -48,8 +48,12 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     }
   }
 
+  let errorCount = 0
   const setError = (err: unknown): void => {
+    errorCount += 1
     installAfterDownload = false
+    // A failed quit stopped the schedule: resume background checks.
+    if (quitRequested) queueMicrotask(() => scheduler.start())
     // A failed attempt to quit must not block a genuine retry.
     quitRequested = false
     if (quitTimer) clearTimeout(quitTimer)
@@ -79,6 +83,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
 
     u.on('update-available', (info: UpdateInfo) => {
       announcedBeforeCheck = null
+      // A check that was in flight when the user clicked "Frissítés" must not undo the download state.
+      if (status.state === 'downloading' || status.state === 'downloaded' || quitRequested) return
       setStatus({ state: 'available', version: info.version })
     })
     u.on('update-not-available', () => {
@@ -138,6 +144,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     installAfterDownload = false
     const announced = status.state === 'available' ? status : null
     announcedBeforeCheck = initiatedByUser ? null : announced
+    const errorsBefore = errorCount
     inflight = (async () => {
       try {
         const u = init()
@@ -151,7 +158,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
         announcedBeforeCheck = null
         return status.state !== 'error'
       } catch (err) {
-        if (status.state !== 'error') setError(err)
+        // electron-updater both emits 'error' and rejects: handle the failure once.
+        if (errorCount === errorsBefore) setError(err)
         return false
       } finally {
         inflight = null
