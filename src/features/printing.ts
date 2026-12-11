@@ -122,11 +122,26 @@ export function installLabelPrinting(ctx: AppContext): { dispose: () => void } {
             void shell.openPath(file)
           } else {
             notify(`Címke elküldve a nyomtatóra: ${printer}`)
+            // lp has spooled its own copy: don't keep customer names/addresses on disk.
+            setTimeout(() => fs.rm(file, { force: true }, () => undefined), 60_000)
           }
         })
       })()
     })
   }
+
+  // Labels opened in a viewer (fallback) are kept for a day, then removed on the next start.
+  const labelDir = path.join(app.getPath('temp'), 'haszno-labels')
+  fs.readdir(labelDir, (err, names) => {
+    if (err) return
+    const cutoff = Date.now() - 24 * 3600_000
+    for (const n of names) {
+      const f = path.join(labelDir, n)
+      fs.stat(f, (e, st) => {
+        if (!e && st.mtimeMs < cutoff) fs.rm(f, { force: true }, () => undefined)
+      })
+    }
+  })
 
   const target = session.defaultSession
   target.on('will-download', onWillDownload)

@@ -14,6 +14,11 @@ let activeCtx: AppContext | null = null
 let lastExtra: MenuItemConstructorOptions[] = []
 let badge = 0
 
+/** True once a tray icon exists (some desktops have no status area). */
+export function hasTray(): boolean {
+  return tray !== null
+}
+
 function ownSettings(ctx: AppContext): MenuItemConstructorOptions[] {
   const s = ctx.settings.get()
   return [

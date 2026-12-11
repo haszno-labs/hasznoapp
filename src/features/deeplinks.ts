@@ -5,6 +5,16 @@ import { PROTOCOL, findDeepLink, toHttpsUrl } from './deeplinks-logic'
 
 export { toHttpsUrl } from './deeplinks-logic'
 
+const earlyUrls: string[] = []
+const onEarlyOpenUrl = (e: Electron.Event, url: string): void => {
+  e.preventDefault()
+  earlyUrls.push(url)
+}
+/** Call at module load (before 'ready'): keeps macOS open-url events until installDeepLinks runs. */
+export function captureEarlyOpenUrls(): void {
+  app.on('open-url', onEarlyOpenUrl)
+}
+
 export function installDeepLinks(ctx: AppContext): { dispose: () => void } {
   if (app.isPackaged) {
     try {
@@ -32,8 +42,10 @@ export function installDeepLinks(ctx: AppContext): { dispose: () => void } {
     e.preventDefault()
     open([url])
   }
+  app.removeListener('open-url', onEarlyOpenUrl)
   app.on('open-url', onOpenUrl)
   open(process.argv)
+  for (const url of earlyUrls.splice(0)) open([url])
 
   return {
     dispose: () => {

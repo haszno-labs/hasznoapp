@@ -10,11 +10,11 @@ import { restorableBounds } from './window-bounds'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
-import { installTray, refreshTrayMenu, setBadgeCount } from './features/tray'
+import { hasTray, installTray, refreshTrayMenu, setBadgeCount } from './features/tray'
 import { installAutostart, isLaunchedHidden } from './features/autostart'
 import { installNotifications } from './features/notifications'
 import { installLabelPrinting } from './features/printing'
-import { installDeepLinks } from './features/deeplinks'
+import { captureEarlyOpenUrls, installDeepLinks } from './features/deeplinks'
 import { installQuickSearch } from './features/quick-search'
 import { installMemorySaver } from './features/memory'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
@@ -310,7 +310,12 @@ function installFeatures(): void {
   }
   settings.onChange(() => refreshMenus())
   refreshMenus()
+  // Started hidden at login but there is no tray icon to open it from: show the window instead.
+  if (startHidden && !hasTray()) win?.show()
 }
+
+// macOS delivers a cold-start haszno:// link via 'open-url' before 'ready': queue it now.
+captureEarlyOpenUrls()
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
