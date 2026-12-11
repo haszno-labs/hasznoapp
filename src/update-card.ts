@@ -81,7 +81,8 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   // Dismissed card stays hidden until the update moves to a different state (progress ticks don't count).
   // A different version of the same state (newer release announced) un-dismisses it.
   let dismissedKey: string | null = null
-  const keyOf = (s: UpdateStatus): string => `${s.state}:${'version' in s ? s.version : ''}`
+  const keyOf = (s: UpdateStatus): string =>
+    `${s.state}:${'version' in s ? s.version : ''}:${s.state === 'downloaded' && s.installing ? 'installing' : ''}`
   let ready = false
 
   const layout = (): void => {

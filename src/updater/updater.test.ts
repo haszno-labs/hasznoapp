@@ -273,3 +273,25 @@ test('updater: an error that is both emitted and thrown is handled once', async 
   await updater.checkNow()
   assert.equal(seen.filter((s) => s.state === 'error').length, 1)
 })
+
+test('updater: a check failing while a download runs keeps the download state', async () => {
+  const { fake, updater } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  let failCheck: () => void = () => {}
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    await new Promise<void>((r) => { failCheck = r })
+    const err = new Error('offline')
+    this.emit('error', err)
+    throw err
+  }
+  const pending = updater.checkNow()
+  updater.download()
+  failCheck()
+  await pending
+  assert.equal(updater.getStatus().state, 'downloading')
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/x.AppImage' })
+  const st = updater.getStatus()
+  assert.equal(st.state === 'downloaded' && st.installing, true)
+})

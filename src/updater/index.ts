@@ -116,6 +116,13 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       }
     })
     u.on('error', (err: Error) => {
+      // A background check failing while a download runs must not replace the download state;
+      // the download's own failure arrives through downloadUpdate()'s rejection.
+      if (inflight && (status.state === 'downloading' || status.state === 'downloaded')) {
+        errorCount += 1
+        log('update check failed during download', err)
+        return
+      }
       setError(err)
     })
     autoUpdater = u
@@ -159,7 +166,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
         return status.state !== 'error'
       } catch (err) {
         // electron-updater both emits 'error' and rejects: handle the failure once.
-        if (errorCount === errorsBefore) setError(err)
+        if (status.state === 'downloading' || status.state === 'downloaded') log('update check failed during download', err)
+        else if (errorCount === errorsBefore) setError(err)
         return false
       } finally {
         inflight = null
@@ -203,6 +211,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       quitTimer = setTimeout(() => {
         quitRequested = false
         quitTimer = null
+        // Still running: drop the "installing" flag so the card offers the restart again.
+        if (status.state === 'downloaded' && status.installing) setStatus({ ...status, installing: false })
         scheduler.start()
       }, 10_000)
       quitTimer.unref?.()
