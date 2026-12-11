@@ -40,7 +40,7 @@ test('unloads after N minutes hidden, restores on show', () => {
   f.advance(1)
   assert.equal(c.isUnloaded(), true)
   c.onShow()
-  assert.deepEqual(f.calls, ['throttle true', 'unload https://haszno.com/app/orders', 'throttle false', 'restore https://haszno.com/app/orders'])
+  assert.deepEqual(f.calls, ['throttle true', 'unload https://haszno.com/app/orders', 'restore https://haszno.com/app/orders'])
   assert.equal(c.isUnloaded(), false)
 })
 
@@ -87,4 +87,16 @@ test('hide twice does not stack timers; dispose clears', () => {
   assert.equal(f.pending(), 1)
   c.dispose()
   assert.equal(f.pending(), 0)
+})
+
+test('a requested navigation while unloaded wins over the restore', () => {
+  const f = fake()
+  const c = createUnloadController(f.actions, APP, f.scheduler)
+  c.onHide(1)
+  f.advance(MIN)
+  assert.equal(c.isUnloaded(), true)
+  c.forget()
+  c.onShow()
+  assert.ok(!f.calls.some((x) => x.startsWith('restore')))
+  assert.ok(!f.calls.includes('throttle false'))
 })

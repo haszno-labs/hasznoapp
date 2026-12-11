@@ -35,6 +35,7 @@ export function installMemorySaver(ctx: AppContext): { dispose: () => void } {
   if (!win.isVisible()) onHide()
 
   const off = ctx.settings.onChange(() => controller.onMinutesChanged(minutes()))
+  const offNav = ctx.onNavigate(() => controller.forget())
 
   ctx.registerSettingsItems(() => [
     {
@@ -53,6 +54,7 @@ export function installMemorySaver(ctx: AppContext): { dispose: () => void } {
 
   const dispose = (): void => {
     off()
+    offNav()
     controller.dispose()
     if (!win.isDestroyed()) {
       win.removeListener('hide', onHide)

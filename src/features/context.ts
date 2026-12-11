@@ -17,6 +17,8 @@ export interface AppContext {
   showWindow(): void
   /** Load an internal haszno.com URL in the main window and show it. External URLs are refused. */
   navigate(url: string): void
+  /** Called right before navigate() loads a URL (e.g. the memory saver drops its pending restore). */
+  onNavigate(listener: (url: string) => void): () => void
   /** Open an http(s)/mailto URL in the system browser. */
   openExternal(url: string): void
   /** True once the user really quits (menu Kilépés, tray Kilépés, update install) — not on window close. */

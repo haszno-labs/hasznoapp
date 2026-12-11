@@ -23,6 +23,16 @@ export function installQuickSearch(ctx: AppContext): { dispose: () => void } {
     const wc = ctx.getWindow()?.webContents
     if (!wc || wc.isDestroyed()) return
     try {
+      // Coming back from the tray the page may still be reloading (memory saver): wait for it first.
+      if (wc.isLoading() || wc.getURL() === 'about:blank') {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 15_000)
+          wc.once('did-finish-load', () => {
+            clearTimeout(t)
+            resolve()
+          })
+        })
+      }
       const found = (await wc.executeJavaScript(FOCUS_SEARCH_SNIPPET)) === true
       if (!found) ctx.navigate(ctx.appOrigin + SEARCH_FALLBACK_PATH)
     } catch (err) {

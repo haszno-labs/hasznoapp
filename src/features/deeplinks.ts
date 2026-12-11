@@ -27,7 +27,18 @@ export function installDeepLinks(ctx: AppContext): { dispose: () => void } {
 
   const onSecond = (_e: unknown, argv: string[]): void => open(argv)
   app.on('second-instance', onSecond)
+  // macOS delivers protocol URLs through 'open-url', not argv.
+  const onOpenUrl = (e: Electron.Event, url: string): void => {
+    e.preventDefault()
+    open([url])
+  }
+  app.on('open-url', onOpenUrl)
   open(process.argv)
 
-  return { dispose: () => void app.removeListener('second-instance', onSecond) }
+  return {
+    dispose: () => {
+      app.removeListener('second-instance', onSecond)
+      app.removeListener('open-url', onOpenUrl)
+    }
+  }
 }

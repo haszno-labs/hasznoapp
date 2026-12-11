@@ -231,6 +231,7 @@ function initUpdates(): void {
 
 // ---- Desktop features (tray, notifications, label printing, deep links, quick search, memory saver) ----
 let quitting = false
+const navigateListeners = new Set<(url: string) => void>()
 type SettingsBuilder = { owner: string; build: () => MenuItemConstructorOptions[] }
 const settingsBuilders: SettingsBuilder[] = []
 const settingsItems = (exceptOwner?: string): MenuItemConstructorOptions[] =>
@@ -272,8 +273,13 @@ function installFeatures(): void {
     showWindow: focusWindow,
     navigate: (url) => {
       if (!win || win.isDestroyed() || !isInternalUrl(url, APP_URL)) return
-      void win.loadURL(url)
+      for (const l of [...navigateListeners]) l(url)
       focusWindow()
+      void win.loadURL(url)
+    },
+    onNavigate: (listener) => {
+      navigateListeners.add(listener)
+      return () => void navigateListeners.delete(listener)
     },
     openExternal,
     isQuitting: () => quitting,

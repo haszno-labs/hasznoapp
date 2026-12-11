@@ -46,6 +46,8 @@ export interface UnloadController {
   /** Settings changed while the window may be hidden. */
   onMinutesChanged(minutes: number): void
   isUnloaded(): boolean
+  /** A new destination was requested: don't restore the old page on show. */
+  forget(): void
   dispose(): void
 }
 
@@ -78,7 +80,7 @@ export function createUnloadController(actions: UnloadActions, appUrl: string, s
     onShow() {
       hidden = false
       clearTimer()
-      actions.setThrottling(false)
+      // Leave Electron's default (throttling on): it only bites while the page is hidden/occluded anyway.
       if (remembered !== null) {
         const url = remembered
         remembered = null
@@ -89,6 +91,9 @@ export function createUnloadController(actions: UnloadActions, appUrl: string, s
       arm(minutes)
     },
     isUnloaded: () => remembered !== null,
+    forget() {
+      remembered = null
+    },
     dispose: clearTimer,
   }
 }

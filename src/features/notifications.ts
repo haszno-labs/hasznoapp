@@ -54,8 +54,10 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
     n.show()
   }
 
+  let generation = 0
   async function poll(): Promise<void> {
     if (running || disposed) return
+    const gen = generation
     running = true
     let ok = false
     try {
@@ -63,6 +65,8 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
         const [o, c] = await Promise.all([getJson('/api/orders'), getJson('/api/chat/conversations')])
         const orders = o.status === 200 ? parseOrders(o.json) : null
         const convs = c.status === 200 ? parseConversations(c.json) : null
+        // Switched off (and re-baselined) while this poll was in flight: drop its results.
+        if (gen !== generation) return
         const notes: Note[] = []
         if (orders) {
           const d = diffOrders(seenOrders, orders)
@@ -103,6 +107,7 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
     } else {
       if (timer) clearTimeout(timer)
       timer = null
+      generation += 1
       seenOrders = null // re-baseline when switched on again, so nothing old pops up
       seenConvs = null
       opts.setBadgeCount(0)

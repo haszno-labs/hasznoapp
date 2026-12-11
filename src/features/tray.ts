@@ -104,7 +104,8 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
 
   const win = ctx.getWindow()
   const onClose = (e: Electron.Event): void => {
-    if (ctx.isQuitting() || !ctx.settings.get().runInBackground) return
+    // Without a tray icon (no status area) a hidden window could never be reopened: close normally.
+    if (ctx.isQuitting() || !ctx.settings.get().runInBackground || !tray) return
     e.preventDefault()
     win?.hide()
     showHintOnce(ctx)
