@@ -40,6 +40,10 @@ export interface AgentSessionOptions {
   /** Haszno API token; passed ONLY inside session/new mcpServers headers, never in argv or env. */
   token: string
   scope: AgentScope
+  /** Absolute path of the local `haszno` CLI; when set, its `ads mcp` server is added as `haszno-ads`. */
+  adsCommand?: string
+  /** Only the haszno-ads server (no Haszno HTTP server): used by the unattended weekly review. */
+  adsOnly?: boolean
   /** Private working directory for the agent process (e.g. userData/agent-workdir). */
   cwd: string
   log: (msg: string, err?: unknown) => void
