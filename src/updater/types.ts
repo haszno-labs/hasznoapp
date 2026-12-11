@@ -1,0 +1,26 @@
+// Shared contract between the app shell (src/main.ts, src/menu.ts) and the updater (src/updater/*).
+// Ported in spirit from stablyai/orca src/main/updater (MIT, Copyright (c) 2026 Lovecast Inc.).
+
+export type UpdateStatus =
+  | { state: 'idle' }
+  | { state: 'checking'; userInitiated: boolean }
+  | { state: 'not-available'; userInitiated: boolean }
+  | { state: 'available'; version: string }
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'downloaded'; version: string; packageType: LinuxPackageType; installCommand?: string }
+  | { state: 'error'; message: string; userInitiated: boolean }
+
+/** AppImage updates itself; deb/rpm need a privileged package-manager command the user confirms. */
+export type LinuxPackageType = 'AppImage' | 'deb' | 'rpm' | 'unknown'
+
+export interface Updater {
+  /** Starts the background schedule (first check shortly after launch, then every 24h). */
+  start(): void
+  stop(): void
+  /** Menu/tray "Frissítések keresése". Resolves when the check settles. */
+  checkNow(): Promise<void>
+  /** Only meaningful in state 'downloaded' with packageType 'AppImage': quits and installs. */
+  quitAndInstall(): void
+  getStatus(): UpdateStatus
+  onStatus(listener: (status: UpdateStatus) => void): () => void
+}

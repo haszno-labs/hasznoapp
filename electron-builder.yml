@@ -1,0 +1,30 @@
+appId: com.haszno.app
+productName: Haszno
+directories:
+  output: release
+files:
+  - dist/**/*
+  - assets/**/*
+  - package.json
+extraResources: []
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Office
+  icon: assets/icon.png
+  executableName: hasznoapp
+  desktop:
+    entry:
+      StartupWMClass: hasznoapp
+  artifactName: "Haszno-${version}-${arch}.${ext}"
+  synopsis: "Haszno asztali alkalmazás"
+  description: "A Haszno asztali alkalmazás a haszno.com/app webalkalmazás futtatásához Linux rendszeren. Automatikus frissítéssel rendelkezik."
+deb:
+  packageName: hasznoapp
+publish:
+  provider: github
+  owner: haszno-labs
+  repo: hasznoapp
+  releaseType: release
+afterPack: build/after-pack.cjs
