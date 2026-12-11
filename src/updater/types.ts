@@ -23,6 +23,8 @@ export interface Updater {
   download(): void
   /** Only meaningful in state 'downloaded' with packageType 'AppImage': quits and installs. */
   quitAndInstall(): void
+  /** Switches stable/beta (beta = also GitHub prereleases); checks right away unless busy. */
+  setChannel(channel: 'stable' | 'beta'): void
   getStatus(): UpdateStatus
   onStatus(listener: (status: UpdateStatus) => void): () => void
 }

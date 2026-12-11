@@ -17,6 +17,11 @@ import { installLabelPrinting } from './features/printing'
 import { captureEarlyOpenUrls, installDeepLinks } from './features/deeplinks'
 import { installQuickSearch } from './features/quick-search'
 import { installMemorySaver } from './features/memory'
+import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
+import { installCommandPalette, type PaletteAction } from './features/palette'
+import { installWhatsNew } from './features/whats-new'
+import { installDiagnostics } from './features/diagnostics'
+import type { SettingsStore } from './features/context'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -183,6 +188,7 @@ function focusWindow(): void {
 let updateCard: ReturnType<typeof CreateUpdateCard> | null = null
 
 function handleUpdateStatus(status: UpdateStatus): void {
+  lastUpdateStatus = status
   if (status.state === 'downloading') {
     win?.setProgressBar(Math.max(0, Math.min(1, status.percent / 100)))
   } else {
@@ -222,7 +228,7 @@ function initUpdates(): void {
   const { createUpdater } = require('./updater') as { createUpdater: typeof CreateUpdater }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
-  const u = createUpdater()
+  const u = createUpdater({ channel: settingsStore?.get().updateChannel ?? 'stable' })
   updater = u
   updateCard = createUpdateCard(win, {
     install: () => u.quitAndInstall(),
@@ -240,6 +246,10 @@ function initUpdates(): void {
 
 // ---- Desktop features (tray, notifications, label printing, deep links, quick search, memory saver) ----
 let quitting = false
+let settingsStore: SettingsStore | null = null
+let lastUpdateStatus: UpdateStatus | null = null
+let whatsNew: { open(): void } | null = null
+let diagnostics: { open(): void } | null = null
 const navigateListeners = new Set<(url: string) => void>()
 type SettingsBuilder = { owner: string; build: () => MenuItemConstructorOptions[] }
 const settingsBuilders: SettingsBuilder[] = []
@@ -261,11 +271,59 @@ function refreshMenus(): void {
         updateCard?.undismiss()
         void updater?.checkNow()
       },
-      settingsItems: () => settingsItems()
+      settingsItems: () => settingsItems(),
+      openWhatsNew: () => whatsNew?.open(),
+      openDiagnostics: () => diagnostics?.open()
     })
   )
   // The tray adds its own two items itself; give it everyone else's.
   refreshTrayMenu(settingsItems('tray'))
+}
+
+function updateStatusText(): string {
+  const s = lastUpdateStatus
+  if (!s) return updater ? 'még nem ellenőrizte' : 'nem indult el'
+  switch (s.state) {
+    case 'idle': return 'várakozik'
+    case 'checking': return 'ellenőrzés…'
+    case 'not-available': return 'naprakész'
+    case 'available': return `új verzió érhető el: ${s.version}`
+    case 'downloading': return `letöltés: ${Math.round(s.percent)}%`
+    case 'downloaded': return `letöltve: ${s.version}`
+    case 'error': return `hiba: ${s.message}`
+  }
+}
+
+function channelItems(settings: SettingsStore): MenuItemConstructorOptions[] {
+  const set = (ch: 'stable' | 'beta'): void => {
+    settings.set({ updateChannel: ch })
+    updater?.setChannel(ch)
+  }
+  const cur = settings.get().updateChannel
+  return [
+    {
+      label: 'Frissítési csatorna',
+      submenu: [
+        { label: 'Stabil', type: 'radio', checked: cur === 'stable', click: () => set('stable') },
+        { label: 'Béta (előzetes verziók)', type: 'radio', checked: cur === 'beta', click: () => set('beta') }
+      ]
+    }
+  ]
+}
+
+function paletteActions(): PaletteAction[] {
+  return [
+    {
+      id: 'updates', title: 'Frissítések keresése', keywords: ['frissítés', 'update', 'verzió'],
+      run: () => {
+        if (!updater) initUpdates()
+        updateCard?.undismiss()
+        void updater?.checkNow()
+      }
+    },
+    { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
+    { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() }
+  ]
 }
 
 function makeContext(owner: string, base: Omit<AppContext, 'registerSettingsItems'>): AppContext {
@@ -274,6 +332,7 @@ function makeContext(owner: string, base: Omit<AppContext, 'registerSettingsItem
 
 function installFeatures(): void {
   const settings = createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))
+  settingsStore = settings
   const base: Omit<AppContext, 'registerSettingsItems'> = {
     appUrl: APP_URL,
     appOrigin: new URL(APP_URL).origin,
@@ -307,7 +366,12 @@ function installFeatures(): void {
     ['printing', () => installLabelPrinting(makeContext('printing', base))],
     ['deeplinks', () => installDeepLinks(makeContext('deeplinks', base))],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
-    ['memory', () => installMemorySaver(makeContext('memory', base))]
+    ['memory', () => installMemorySaver(makeContext('memory', base))],
+    ['crash', () => installCrashRecovery(makeContext('crash', base))],
+    ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
+    ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText }))],
+    ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
+    ['palette', () => installCommandPalette(makeContext('palette', base), paletteActions)]
   ]
   // One broken feature must never take the app down.
   for (const [name, install] of steps) {
@@ -322,6 +386,9 @@ function installFeatures(): void {
   // Started hidden at login but there is no tray icon to open it from: show the window instead.
   if (startHidden && !hasTray()) win?.show()
 }
+
+// Local-only minidumps (no upload) so Diagnosztika can export startup crashes too.
+startLocalCrashReporter()
 
 // macOS delivers a cold-start haszno:// link via 'open-url' before 'ready': queue it now.
 captureEarlyOpenUrls()

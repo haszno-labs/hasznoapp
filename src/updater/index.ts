@@ -2,6 +2,7 @@
 import type { AppUpdater, ProgressInfo, UpdateDownloadedEvent, UpdateInfo } from 'electron-updater'
 import { buildLinuxInstallCommand } from './linux-install-command'
 import { readLinuxPackageType } from './linux-package-type'
+import { channelFlags, type UpdateChannel } from './rollout'
 import { createScheduler } from './scheduling'
 import type { LinuxPackageType, Updater, UpdateStatus } from './types'
 
@@ -11,6 +12,8 @@ export interface UpdaterOptions {
   /** Override for tests/diagnostics. */
   loadAutoUpdater?: () => AppUpdater
   packageType?: LinuxPackageType
+  /** 'beta' also offers GitHub prereleases (v0.3.0-beta.1). Default 'stable'. */
+  channel?: UpdateChannel
   log?: (message: string, err?: unknown) => void
 }
 
@@ -28,6 +31,12 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   const listeners = new Set<(s: UpdateStatus) => void>()
   let status: UpdateStatus = { state: 'idle' }
   let autoUpdater: AppUpdater | null = null
+  let channel: UpdateChannel = opts.channel ?? 'stable'
+  const applyChannel = (u: AppUpdater): void => {
+    const f = channelFlags(channel)
+    u.allowPrerelease = f.allowPrerelease
+    u.allowDowngrade = f.allowDowngrade
+  }
   let packageType: LinuxPackageType = 'unknown'
   let quitRequested = false
   let userInitiated = false
@@ -82,6 +91,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       readLinuxPackageType({ resourcesPath: process.resourcesPath, env: process.env })
     // Orca: announce first, download when the user clicks "Frissítés".
     u.autoDownload = false
+    applyChannel(u)
     // Only AppImage can install itself silently; deb/rpm need a user-confirmed privileged command.
     u.autoInstallOnAppQuit = packageType === 'AppImage'
 
@@ -233,6 +243,16 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       } catch (err) {
         userInitiated = true
         setError(err)
+      }
+    },
+    setChannel(next) {
+      if (next === channel) return
+      channel = next
+      if (autoUpdater) applyChannel(autoUpdater)
+      // A stale announcement belongs to the old channel; re-check only when nothing is in progress.
+      if (!busy() && status.state !== 'downloaded' && !quitRequested) {
+        if (status.state === 'available') setStatus({ state: 'idle' })
+        void runCheck(false)
       }
     },
     getStatus: () => status,
