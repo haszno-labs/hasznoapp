@@ -69,6 +69,8 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   let visible = false
   let current: UpdateStatus = { state: 'idle' }
   let autoHide: NodeJS.Timeout | null = null
+  // Dismissed card stays hidden until the update moves to a different state (progress ticks don't count).
+  let dismissedState: UpdateStatus['state'] | null = null
   let ready = false
 
   const layout = (): void => {
@@ -97,7 +99,10 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   })
   ipcMain.on('update-card:action', (e, action: unknown) => {
     if (!isOwn(e)) return
-    if (action === 'dismiss') hide()
+    if (action === 'dismiss') {
+      dismissedState = current.state
+      hide()
+    }
     else if (action === 'install') actions.install()
     else if (action === 'check') actions.check()
     else if (action === 'copy' && current.state === 'downloaded' && current.installCommand) {
@@ -130,6 +135,8 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
         return
       }
       current = status
+      if (dismissedState !== null && dismissedState === status.state) return
+      dismissedState = null
       visible = true
       send()
       layout()

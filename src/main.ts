@@ -92,8 +92,9 @@ function createWindow(): void {
 
   const wc = w.webContents
   wc.setWindowOpenHandler(({ url }) => {
-    if (isInternalUrl(url, APP_URL)) return { action: 'allow' }
-    openExternal(url)
+    // No child windows: they would escape the navigation guards below. Internal links open in place.
+    if (isInternalUrl(url, APP_URL)) void wc.loadURL(url)
+    else openExternal(url)
     return { action: 'deny' }
   })
   wc.on('will-navigate', (e, url) => {
