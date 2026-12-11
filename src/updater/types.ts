@@ -7,7 +7,7 @@ export type UpdateStatus =
   | { state: 'not-available'; userInitiated: boolean }
   | { state: 'available'; version: string }
   | { state: 'downloading'; version: string; percent: number }
-  | { state: 'downloaded'; version: string; packageType: LinuxPackageType; installCommand?: string }
+  | { state: 'downloaded'; version: string; packageType: LinuxPackageType; installCommand?: string; installing?: boolean }
   | { state: 'error'; message: string; userInitiated: boolean }
 
 /** AppImage updates itself; deb/rpm need a privileged package-manager command the user confirms. */
@@ -19,6 +19,8 @@ export interface Updater {
   stop(): void
   /** Menu/tray "Frissítések keresése". Resolves when the check settles. */
   checkNow(): Promise<void>
+  /** Orca flow: the card's "Frissítés" button. Downloads, then restarts into the update (AppImage). */
+  download(): void
   /** Only meaningful in state 'downloaded' with packageType 'AppImage': quits and installs. */
   quitAndInstall(): void
   getStatus(): UpdateStatus

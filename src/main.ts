@@ -135,6 +135,7 @@ function previewStatus(kind: string | undefined): UpdateStatus | null {
   const version = '0.2.0'
   switch (kind) {
     case 'available': return { state: 'available', version }
+    case 'installing': return { state: 'downloaded', version, packageType: 'AppImage', installing: true }
     case 'downloading': return { state: 'downloading', version, percent: 62 }
     case 'downloaded': return { state: 'downloaded', version, packageType: 'AppImage' }
     case 'deb': return { state: 'downloaded', version, packageType: 'deb', installCommand: "/usr/bin/sudo /usr/bin/apt install -- '/home/user/.cache/hasznoapp-updater/pending/Haszno-0.2.0-amd64.deb'" }
@@ -153,12 +154,20 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(isPermissionAllowed(permission)))
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission))
 
-    Menu.setApplicationMenu(buildMenu({ checkForUpdates: () => void updater.checkNow() }))
+    Menu.setApplicationMenu(buildMenu({
+      checkForUpdates: () => {
+        updateCard?.undismiss()
+        void updater.checkNow()
+      }
+    }))
     createWindow()
     if (win) {
       updateCard = createUpdateCard(win, {
         install: () => updater.quitAndInstall(),
-        check: () => void updater.checkNow()
+        check: () => void updater.checkNow(),
+        download: () => updater.download(),
+        openNotes: (version) =>
+          openExternal(`https://github.com/haszno-labs/hasznoapp/releases/tag/v${encodeURIComponent(version)}`)
       })
     }
 

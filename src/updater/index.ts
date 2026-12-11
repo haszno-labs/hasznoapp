@@ -31,6 +31,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   let quitRequested = false
   let userInitiated = false
   let inflight: Promise<boolean> | null = null
+  let installAfterDownload = false
 
   const setStatus = (next: UpdateStatus): void => {
     status = next
@@ -54,7 +55,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     packageType =
       opts.packageType ??
       readLinuxPackageType({ resourcesPath: process.resourcesPath, env: process.env })
-    u.autoDownload = true
+    // Orca: announce first, download when the user clicks "Frissítés".
+    u.autoDownload = false
     // Only AppImage can install itself silently; deb/rpm need a user-confirmed privileged command.
     u.autoInstallOnAppQuit = packageType === 'AppImage'
 
@@ -77,6 +79,10 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
           packageType,
           installCommand: r.ok ? r.command : undefined
         })
+      } else if (installAfterDownload && packageType === 'AppImage') {
+        // Orca's UpdateCard: a download the user started ends in an automatic restart.
+        setStatus({ state: 'downloaded', version: e.version, packageType, installing: true })
+        setTimeout(() => api.quitAndInstall(), 1200)
       } else {
         setStatus({ state: 'downloaded', version: e.version, packageType })
       }
@@ -89,7 +95,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   }
 
   const busy = (): boolean => status.state === 'checking' || status.state === 'downloading'
-  const canCheck = (): boolean => !quitRequested && !busy() && status.state !== 'downloaded'
+  const canCheck = (): boolean =>
+    !quitRequested && !busy() && status.state !== 'downloaded' && status.state !== 'available'
 
   /** Returns true when the check itself succeeded. */
   async function runCheck(initiatedByUser: boolean): Promise<boolean> {
@@ -98,7 +105,11 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       return true
     }
     if (inflight) return inflight
-    if (!canCheck()) return true
+    if (!canCheck()) {
+      // Already know about an update: re-announce it so "Frissítések keresése…" shows the card again.
+      if (initiatedByUser && status.state === 'available') setStatus({ ...status })
+      return true
+    }
     userInitiated = initiatedByUser
     inflight = (async () => {
       try {
@@ -121,7 +132,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     runCheck: () => runCheck(false)
   })
 
-  return {
+  const api: Updater = {
     start() {
       if (!isPackaged) return
       scheduler.start()
@@ -131,6 +142,16 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     },
     async checkNow() {
       await runCheck(true)
+    },
+    download() {
+      if (!autoUpdater || status.state !== 'available' || quitRequested) return
+      installAfterDownload = packageType === 'AppImage'
+      setStatus({ state: 'downloading', version: status.version, percent: 0 })
+      autoUpdater.downloadUpdate().catch((err: unknown) => {
+        installAfterDownload = false
+        userInitiated = true
+        setError(err)
+      })
     },
     quitAndInstall() {
       if (quitRequested || !autoUpdater) return
@@ -147,4 +168,5 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       }
     }
   }
+  return api
 }

@@ -15,7 +15,7 @@ test('backoff: 1h, 2h, 4h, capped 6h', () => {
   assert.equal(backoffDelayMs(0), H)
 })
 
-test('scheduler: first check 10s, 24h after success, backoff after failure, stop clears', async () => {
+test('scheduler: first check 10s, hourly after success, backoff after failure, stop clears', async () => {
   const timers: { fn: () => void; ms: number; cleared: boolean }[] = []
   const results = [false, false, true]
   let checks = 0
@@ -43,7 +43,7 @@ test('scheduler: first check 10s, 24h after success, backoff after failure, stop
   await fire()
   assert.equal(timers[2].ms, 2 * H)
   await fire()
-  assert.equal(timers[3].ms, 24 * H)
+  assert.equal(timers[3].ms, H)
   s.stop()
   assert.equal(timers[3].cleared, true)
 })
