@@ -1,0 +1,68 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  diffConversations,
+  diffOrders,
+  messageNotes,
+  nextDelay,
+  orderNotes,
+  parseConversations,
+  parseOrders,
+  totalUnread,
+} from './notifications-core'
+
+test('nextDelay: 60 s base, doubling, capped at 5 min', () => {
+  assert.equal(nextDelay(0), 60_000)
+  assert.equal(nextDelay(1), 120_000)
+  assert.equal(nextDelay(2), 240_000)
+  assert.equal(nextDelay(3), 300_000)
+  assert.equal(nextDelay(50), 300_000)
+})
+
+test('diffOrders: baseline yields nothing, then only new ids', () => {
+  const a = [{ id: 1 }, { id: 2 }]
+  const base = diffOrders(null, a)
+  assert.equal(base.fresh.length, 0)
+  const next = diffOrders(base.seen, [...a, { id: 3, customerName: 'Kiss Pál', totalGross: 12990 }])
+  assert.deepEqual(next.fresh.map((o) => o.id), [3])
+})
+
+test('orderNotes: single, summary above 3, empty', () => {
+  assert.deepEqual(orderNotes([]), [])
+  const one = orderNotes([{ id: 3, externalId: 'A-1', customerName: 'Kiss Pál', totalGross: 12990 }])
+  assert.equal(one.length, 1)
+  assert.match(one[0].title, /Új rendelés: A-1/)
+  assert.match(one[0].body, /Kiss Pál/)
+  assert.equal(orderNotes([{ id: 1 }, { id: 2 }, { id: 3 }]).length, 3)
+  const many = orderNotes([1, 2, 3, 4, 5].map((id) => ({ id })))
+  assert.equal(many.length, 1)
+  assert.equal(many[0].title, '5 új rendelés')
+})
+
+const conv = (id: number, unread: number, at: string, mine = false) => ({
+  id, unread, lastMessageAt: at, counterpartName: 'Vevő ' + id, lastBody: 'Szia', lastMine: mine,
+})
+
+test('diffConversations: baseline silent; new incoming message detected; own message ignored', () => {
+  const base = diffConversations(null, [conv(1, 2, 't1')])
+  assert.equal(base.fresh.length, 0)
+  assert.equal(diffConversations(base.seen, [conv(1, 2, 't1')]).fresh.length, 0)
+  assert.deepEqual(diffConversations(base.seen, [conv(1, 3, 't2'), conv(2, 1, 't9')]).fresh.map((c) => c.id), [1, 2])
+  assert.equal(diffConversations(base.seen, [conv(1, 0, 't2', true)]).fresh.length, 0)
+})
+
+test('messageNotes: summary above 3, totalUnread sums', () => {
+  const list = [1, 2, 3, 4].map((i) => conv(i, 2, 't'))
+  const n = messageNotes(list)
+  assert.equal(n.length, 1)
+  assert.equal(n[0].title, '8 új üzenet')
+  assert.equal(totalUnread(list), 8)
+  assert.equal(messageNotes([conv(1, 1, 't')])[0].route, '/app/uzenetek')
+})
+
+test('parsers reject wrong shapes', () => {
+  assert.equal(parseOrders({}), null)
+  assert.equal(parseConversations([]), null)
+  assert.deepEqual(parseOrders([{ id: 'x' }, { id: 4, externalId: 'E' }])?.map((o) => o.id), [4])
+  assert.equal(parseConversations({ conversations: [{ id: 1, unread: 2, lastMessageAt: 't', counterpart: { name: 'N' }, lastMessage: { body: 'b', mine: false } }] })?.[0].unread, 2)
+})

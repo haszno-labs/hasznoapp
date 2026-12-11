@@ -1,43 +1,81 @@
-# Haszno
+# Haszno asztali alkalmazás
 
-**Haszno** asztali alkalmazás – a `haszno.com/app` webalkalmazás natív ablakban, Linux‑el kezdve.
+A [haszno.com](https://haszno.com) webalkalmazás saját ablakban, Windowsra, Linuxra és macOS-re.
+Rendelések, üzenetek és címkék egy helyen, a böngészőtől függetlenül. Az új verziókat magától telepíti.
 
-## Telepítés
+## Letöltés
 
-### AppImage (ajánlott)
-```bash
-chmod +x Haszno-0.1.0-amd64.AppImage
-./Haszno-0.1.0-amd64.AppImage
-```
+A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github.com/haszno-labs/hasznoapp/releases/latest)**
 
-### .deb csomag
-```bash
-sudo apt install ./Haszno-0.1.0-amd64.deb
-```
+| Rendszer | Fájl | Telepítés |
+|---|---|---|
+| **Windows** 10/11 | `Haszno-Setup-<verzió>.exe` | Dupla kattintás. Rendszergazdai jog nem kell, az asztalon parancsikon lesz. |
+| **Linux** – Debian, Ubuntu, Mint | `Haszno-<verzió>-amd64.deb` | `sudo apt install ./Haszno-<verzió>-amd64.deb` |
+| **Linux** – bármely disztribúció | `Haszno-<verzió>-x86_64.AppImage` | `chmod +x Haszno-*.AppImage && ./Haszno-*.AppImage` |
+| **macOS** (Intel és Apple Silicon) | `Haszno-<verzió>.dmg` | Húzd az appot az Alkalmazások mappába. |
 
-## Automatikus frissítés
+> **Windows SmartScreen:** a telepítő még nincs digitálisan aláírva, ezért a Windows figyelmeztethet
+> („A Windows megvédte a számítógépet”). Kattints a **További információ**, majd a **Futtatás mindenképp** gombra.
+>
+> **macOS:** az app nincs aláírva. Első indításkor jobb klikk az appon → **Megnyitás** → **Megnyitás**.
 
-Az alkalmazás a **GitHub Releases**‐ről (`haszno-labs/hasznoapp`) frissül:
+## Mit tud
 
-- **AppImage**: a frissítés letöltése a háttérben történik, és a következő újraindításkor települ.
-- **.deb**: a frissítés letöltődik, majd az alkalmazás megmutatja a telepítő parancsot (pl. `sudo apt install …`), amit manuálisan kell futtatni.
+- **Saját ablak**, menüsor nélkül, Haszno-ikonnal és betöltőképernyővel.
+- **Tálca:** bezáráskor a háttérben fut tovább (kikapcsolható), és indulhat a gép bekapcsolásakor.
+- **Értesítések** új rendelésről és új üzenetről, olvasatlan-számlálóval az ikonon.
+- **Címkenyomtatás:** a szállítási címke egyenesen a kiválasztott nyomtatóra megy (Linux, CUPS).
+- **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
+- **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
+- A **Beállítások** menüből minden kapcsolható.
 
-A frissítések keresése automatikusan történik (kb. 24 óránként), vagy manuálisan a **Súgó → Frissítések keresése…** menüponttal.
+## Frissítés
+
+Az app indításkor és utána óránként megnézi, van-e új verzió. Ha van, a jobb alsó sarokban kiírja:
+**„Frissítés érhető el”**. A **Frissítés** gombra letölti, majd újraindul az új verzióval.
+Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** billentyű mutatja).
+
+| Telepítés módja | Hogyan frissül |
+|---|---|
+| Windows `.exe` | Magától: letölti, majd újraindul az új verzióval. |
+| Linux AppImage | Magától: letölti, majd újraindul az új verzióval. |
+| Linux `.deb` | Letölti, és megmutatja a telepítő parancsot (`sudo apt install …`), amit egy kattintással kimásolhatsz. |
+| macOS | Aláírás nélkül nem tud magától frissülni: töltsd le az új `.dmg`-t. |
+
+## Biztonság és adatok
+
+Az app csak egy vékony ablak: **minden üzleti logika és adat a Haszno szerverén** marad, az app nem tárol
+jelszót, kulcsot vagy rendelési adatot. Csak a haszno.com oldalait nyitja meg, minden más link a böngésződben
+nyílik. Az oldal elszigetelve fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
 
 ## Fejlesztés
 
 ```bash
 pnpm install
-pnpm start
+pnpm start          # fejlesztői indítás
+pnpm typecheck
+pnpm test
+pnpm dist:linux     # helyi .deb + AppImage a release/ mappába
 ```
 
-A `HASZNO_URL` környezeti változóval lehet átirányítani az alkalmazást egy másik URL‑re (pl. lokális fejlesztői szerver).
+- `HASZNO_URL=http://localhost:5173/app pnpm start` — másik szerver (pl. helyi fejlesztői környezet).
+- `HASZNO_TIMING=1` — indulási időmérés a konzolra.
+- `HASZNO_UPDATE_PREVIEW=available|downloading|downloaded|installing|deb|uptodate|error` — a frissítő kártya kipróbálása.
 
-## Kiadás (release) folyamata
+## Új verzió kiadása
 
-1. Verziószám emelése a `package.json`‐ban.
-2. Git tag létrehozása: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. A GitHub Actions (`release.yml`) lefordítja az AppImage‑ot és a .deb‑et, és közzéteszi őket a GitHub Release‐en.
-4. A futó alkalmazások automatikusan megkapják a frissítést 24 órán belül, vagy azonnal a „Frissítések keresése” gombbal.
+**Csak a verziószámot kell emelni.** Minden más automatikus:
 
-> **Megjegyzés:** A frissítő kód (`src/updater`) a **stablyai/orca** projektből (MIT licenc) lett adaptálva.
+1. A `package.json`-ban emeld a `version` mezőt (pl. `0.2.0` → `0.2.1`), és mergeld a `main`-be (PR-en át).
+2. A **Release** workflow (`.github/workflows/release.yml`) észreveszi, hogy ehhez a verzióhoz még nincs kiadás, és:
+   - piszkozatot nyit `vX.Y.Z` néven, automatikus változáslistával;
+   - lefuttatja a teszteket, majd párhuzamosan megépíti a **Windows `.exe`**, a **Linux `.deb` + AppImage** és a **macOS** csomagot;
+   - ha mindhárom sikerült, közzéteszi a kiadást. A futó appok ettől kezdve egy órán belül felajánlják a frissítést.
+3. Ha bármelyik platform elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést.
+
+Kézi `vX.Y.Z` tag és kézi indítás (Actions → Release → Run workflow) is működik. Ugyanaz a verzió soha nem jelenik meg kétszer.
+A `-beta.1` végű verziók előzetes kiadásként jelennek meg.
+
+---
+
+A frissítő (`src/updater`) a [stablyai/orca](https://github.com/stablyai/orca) projektből lett átvéve (MIT licenc).

@@ -93,6 +93,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     })
     u.on('update-not-available', () => {
       announcedBeforeCheck = null
+      // Same guard as update-available: a check finishing mid-download must not show „naprakész”.
+      if (status.state === 'downloading' || status.state === 'downloaded' || quitRequested) return
       setStatus({ state: 'not-available', userInitiated })
     })
     u.on('download-progress', (p: ProgressInfo) => {

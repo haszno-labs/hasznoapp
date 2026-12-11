@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell, session, type Rectangle } from 'electron'
+import { app, BrowserWindow, Menu, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
@@ -6,6 +6,17 @@ import type { UpdateStatus } from './updater/types'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
+import { restorableBounds } from './window-bounds'
+import type { MenuItemConstructorOptions } from 'electron'
+import type { AppContext } from './features/context'
+import { createSettingsStore } from './features/settings'
+import { hasTray, installTray, refreshTrayMenu, setBadgeCount } from './features/tray'
+import { installAutostart, isLaunchedHidden } from './features/autostart'
+import { installNotifications } from './features/notifications'
+import { installLabelPrinting } from './features/printing'
+import { captureEarlyOpenUrls, installDeepLinks } from './features/deeplinks'
+import { installQuickSearch } from './features/quick-search'
+import { installMemorySaver } from './features/memory'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -17,6 +28,20 @@ const mark = (label: string): void => {
 mark('main.js evaluating')
 
 const APP_URL = process.env.HASZNO_URL || DEFAULT_APP_URL
+/** Launched at login with --hidden: stay in the tray until the user opens the window. */
+const startHidden = isLaunchedHidden(process.argv) || openedAtLoginOnMac()
+function openedAtLoginOnMac(): boolean {
+  // macOS ignores login-item args, so --hidden never arrives there.
+  if (process.platform !== 'darwin') return false
+  try {
+    return app.getLoginItemSettings().wasOpenedAtLogin === true
+  } catch {
+    return false
+  }
+}
+// Hungarian UI: haszno.com picks its language from navigator.language / Accept-Language. Without this the app
+// inherits the OS locale and haszno.com offers „Looks like you speak English — switch to English?”.
+app.commandLine.appendSwitch('lang', process.env.HASZNO_LANG || 'hu')
 const ASSETS_DIR = path.join(app.getAppPath(), 'assets')
 
 interface WindowState extends Rectangle {
@@ -65,7 +90,11 @@ main{text-align:center;max-width:420px;padding:24px}button{margin-top:16px;paddi
 }
 
 function createWindow(): void {
-  const st = loadState()
+  const saved = loadState()
+  const st: Partial<WindowState> = {
+    ...restorableBounds(saved, screen.getAllDisplays().map((d) => d.workArea), { width: 900, height: 600 }),
+    maximized: saved.maximized,
+  }
   const w = new BrowserWindow({
     width: st.width ?? 1280,
     height: st.height ?? 820,
@@ -139,7 +168,8 @@ function createWindow(): void {
   void w.loadURL(APP_URL)
   splash = attachSplash(w, ASSETS_DIR)
   mark('splash attached')
-  w.show()
+  if (startHidden) mark('started hidden (tray)')
+  else w.show()
   mark('window shown')
 }
 
@@ -208,6 +238,94 @@ function initUpdates(): void {
   mark('initUpdates done')
 }
 
+// ---- Desktop features (tray, notifications, label printing, deep links, quick search, memory saver) ----
+let quitting = false
+const navigateListeners = new Set<(url: string) => void>()
+type SettingsBuilder = { owner: string; build: () => MenuItemConstructorOptions[] }
+const settingsBuilders: SettingsBuilder[] = []
+const settingsItems = (exceptOwner?: string): MenuItemConstructorOptions[] =>
+  settingsBuilders.filter((b) => b.owner !== exceptOwner).flatMap((b) => {
+    try {
+      return b.build()
+    } catch (err) {
+      console.warn('[settings menu]', err)
+      return []
+    }
+  })
+
+function refreshMenus(): void {
+  Menu.setApplicationMenu(
+    buildMenu({
+      checkForUpdates: () => {
+        if (!updater) initUpdates()
+        updateCard?.undismiss()
+        void updater?.checkNow()
+      },
+      settingsItems: () => settingsItems()
+    })
+  )
+  // The tray adds its own two items itself; give it everyone else's.
+  refreshTrayMenu(settingsItems('tray'))
+}
+
+function makeContext(owner: string, base: Omit<AppContext, 'registerSettingsItems'>): AppContext {
+  return { ...base, registerSettingsItems: (build) => void settingsBuilders.push({ owner, build }) }
+}
+
+function installFeatures(): void {
+  const settings = createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))
+  const base: Omit<AppContext, 'registerSettingsItems'> = {
+    appUrl: APP_URL,
+    appOrigin: new URL(APP_URL).origin,
+    assetsDir: ASSETS_DIR,
+    getWindow: () => (win && !win.isDestroyed() ? win : null),
+    showWindow: focusWindow,
+    navigate: (url) => {
+      if (!win || win.isDestroyed() || !isInternalUrl(url, APP_URL)) return
+      for (const l of [...navigateListeners]) l(url)
+      focusWindow()
+      void win.loadURL(url)
+    },
+    onNavigate: (listener) => {
+      navigateListeners.add(listener)
+      return () => void navigateListeners.delete(listener)
+    },
+    openExternal,
+    isQuitting: () => quitting,
+    quit: () => {
+      quitting = true
+      app.quit()
+    },
+    settings,
+    refreshMenus,
+    log: (m, err) => console.warn(`[haszno] ${m}`, err ?? '')
+  }
+  const steps: [string, () => unknown][] = [
+    ['tray', () => installTray(makeContext('tray', base))],
+    ['autostart', () => installAutostart(makeContext('tray', base))],
+    ['notifications', () => installNotifications(makeContext('notifications', base), { setBadgeCount })],
+    ['printing', () => installLabelPrinting(makeContext('printing', base))],
+    ['deeplinks', () => installDeepLinks(makeContext('deeplinks', base))],
+    ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
+    ['memory', () => installMemorySaver(makeContext('memory', base))]
+  ]
+  // One broken feature must never take the app down.
+  for (const [name, install] of steps) {
+    try {
+      install()
+    } catch (err) {
+      console.warn(`[haszno] feature ${name} failed to start`, err)
+    }
+  }
+  settings.onChange(() => refreshMenus())
+  refreshMenus()
+  // Started hidden at login but there is no tray icon to open it from: show the window instead.
+  if (startHidden && !hasTray()) win?.show()
+}
+
+// macOS delivers a cold-start haszno:// link via 'open-url' before 'ready': queue it now.
+captureEarlyOpenUrls()
+
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
@@ -220,18 +338,16 @@ if (!app.requestSingleInstanceLock()) {
 
     createWindow()
     // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
-    Menu.setApplicationMenu(buildMenu({
-      checkForUpdates: () => {
-        if (!updater) initUpdates()
-        updateCard?.undismiss()
-        void updater?.checkNow()
-      }
-    }))
-    mark('menu set')
+    installFeatures()
+    mark('menu + features set')
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })
+  })
+
+  app.on('before-quit', () => {
+    quitting = true
   })
 
   app.on('window-all-closed', () => {

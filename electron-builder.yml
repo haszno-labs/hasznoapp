@@ -22,6 +22,30 @@ linux:
   description: "A Haszno asztali alkalmazás a haszno.com/app webalkalmazás futtatásához Linux rendszeren. Automatikus frissítéssel rendelkezik."
 deb:
   packageName: hasznoapp
+win:
+  target:
+    - nsis
+  icon: assets/icon.png
+  artifactName: "Haszno-Setup-${version}.${ext}"
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  shortcutName: Haszno
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.business
+  icon: assets/icon.png
+  # Nincs kódaláíró tanúsítvány (identity: null): a macOS csomagokat aláíratlanul építjük.
+  # Így a Squirrel.Mac automatikus frissítése nem elérhető macOS-en — frissítések kézi letöltéssel
+  # történnek a GitHub Releases-ről (lásd a README macOS fejezetét).
+  identity: null
+protocols:
+  - name: Haszno
+    schemes:
+      - haszno
 publish:
   provider: github
   owner: haszno-labs
