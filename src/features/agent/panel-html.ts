@@ -1,0 +1,253 @@
+import { createHash } from 'node:crypto'
+import type { AgentEvent, AgentScope } from './types'
+
+export interface AgentPanelState {
+  status: Extract<AgentEvent, { type: 'status' }>
+  scope: AgentScope | null
+  command: string
+  notice: { text: string; error: boolean } | null
+  conversation: number
+  open: boolean
+  prefill?: string
+}
+
+interface AgentPanelBridge {
+  send(text: string): void
+  cancel(): void
+  permission(id: string, allow: boolean): void
+  copy(text: string): void
+  openPairing(): void
+  retry(): void
+  close(): void
+  onEvent(cb: (event: AgentEvent) => void): void
+  onState(cb: (state: AgentPanelState) => void): void
+}
+
+export function escapeAgentHtml(text: string): string {
+  const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+  return text.replace(/[&<>"']/g, (char) => entities[char])
+}
+
+export function renderAgentMarkdown(text: string): string {
+  return escapeAgentHtml(text).replace(/`([^`\r\n]+)`|\*\*([^*\r\n]+)\*\*|\r\n?|\n/g, (_match, code, bold) => {
+    if (code !== undefined) return `<code>${code}</code>`
+    if (bold !== undefined) return `<strong>${bold}</strong>`
+    return '<br>'
+  })
+}
+
+function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkdown): void {
+  const panel = document.querySelector<HTMLElement>('.panel')!
+  const messages = document.querySelector<HTMLElement>('#messages')!
+  const scope = document.querySelector<HTMLElement>('#scope')!
+  const status = document.querySelector<HTMLElement>('#status')!
+  const notice = document.querySelector<HTMLElement>('#notice')!
+  const setup = document.querySelector<HTMLElement>('#setup')!
+  const command = document.querySelector<HTMLElement>('#command')!
+  const pair = document.querySelector<HTMLButtonElement>('#pair')!
+  const copy = document.querySelector<HTMLButtonElement>('#copy')!
+  const retry = document.querySelector<HTMLButtonElement>('#retry')!
+  const stop = document.querySelector<HTMLButtonElement>('#stop')!
+  const input = document.querySelector<HTMLTextAreaElement>('#prompt')!
+  const send = document.querySelector<HTMLButtonElement>('#send')!
+  const form = document.querySelector<HTMLFormElement>('#composer')!
+  const toolLabels = { pending: 'Várakozik', running: 'Folyamatban', done: 'Kész', failed: 'Sikertelen' }
+  const toolCards = new Map<string, HTMLElement>()
+  const permissions = new Map<string, HTMLButtonElement[]>()
+  let agentBubble: { node: HTMLElement; text: string } | null = null
+  let current: AgentPanelState | undefined
+
+  function refreshSend(): void {
+    send.disabled = current?.status.state !== 'ready' || !input.value.trim()
+  }
+
+  function add<K extends keyof HTMLElementTagNameMap>(
+    parent: HTMLElement, tag: K, className: string, text = ''
+  ): HTMLElementTagNameMap[K] {
+    const node = document.createElement(tag)
+    node.className = className
+    node.textContent = text
+    parent.append(node)
+    return node
+  }
+
+  function closePermissions(): void {
+    for (const buttons of permissions.values()) for (const button of buttons) button.disabled = true
+    permissions.clear()
+  }
+
+  bridge.onEvent((event) => {
+    const stickToEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48
+    switch (event.type) {
+      case 'text': {
+        if (event.role === 'user') {
+          agentBubble = null
+          add(messages, 'div', 'bubble user', event.text)
+        } else {
+          agentBubble ??= { node: add(messages, 'div', 'bubble agent'), text: '' }
+          agentBubble.text += event.text
+          agentBubble.node.innerHTML = markdown(agentBubble.text)
+        }
+        break
+      }
+      case 'tool': {
+        let card = toolCards.get(event.id)
+        if (!card) {
+          agentBubble = null
+          card = add(messages, 'div', 'tool card')
+          toolCards.set(event.id, card)
+        }
+        card.replaceChildren()
+        add(card, 'strong', '', event.title)
+        add(card, 'span', 'chip', toolLabels[event.status])
+        if (event.detail) add(card, 'p', 'detail', event.detail)
+        break
+      }
+      case 'permission': {
+        agentBubble = null
+        const card = add(messages, 'div', 'card')
+        add(card, 'strong', '', event.title)
+        if (event.detail) add(card, 'p', 'detail', event.detail)
+        const actions = add(card, 'div', 'actions')
+        const buttons = [add(actions, 'button', '', 'Engedélyezem'), add(actions, 'button', 'secondary', 'Elutasítom')]
+        permissions.set(event.id, buttons)
+        buttons.forEach((button, index) => {
+          button.onclick = () => {
+            buttons.forEach((choice) => { choice.disabled = true })
+            permissions.delete(event.id)
+            bridge.permission(event.id, index === 0)
+          }
+        })
+        break
+      }
+      case 'turn-end':
+        agentBubble = null
+        toolCards.clear()
+        closePermissions()
+        break
+    }
+    if (stickToEnd || (event.type === 'text' && event.role === 'user')) messages.scrollTop = messages.scrollHeight
+  })
+
+  bridge.onState((state) => {
+    const opening = state.open && !current?.open
+    if (current && current.conversation !== state.conversation) {
+      messages.replaceChildren()
+      toolCards.clear()
+      closePermissions()
+      agentBubble = null
+      input.value = ''
+    }
+    current = state
+    panel.classList.toggle('open', state.open)
+    scope.hidden = state.scope === null
+    scope.textContent = state.scope === 'write' ? 'Módosíthat' : 'Csak olvasás'
+    notice.hidden = state.notice === null
+    notice.classList.toggle('error', state.notice?.error === true)
+    notice.textContent = state.notice?.text ?? ''
+
+    const { state: phase, message } = state.status
+    pair.hidden = phase !== 'not-paired'
+    command.hidden = !state.command
+    command.textContent = state.command
+    copy.hidden = !state.command
+    retry.hidden = !['missing-adapter', 'needs-login', 'error'].includes(phase)
+    stop.hidden = phase !== 'busy'
+    if (phase !== 'busy' && phase !== 'starting') closePermissions()
+
+    const setupText: Partial<Record<typeof phase, string>> = {
+      'not-paired': 'A párosításkor az asztali alkalmazás saját Haszno-kulcsot kap.',
+      'missing-adapter': 'Telepítsd az adaptert a terminálban. Az agent a saját Claude-előfizetésed keretét használja.',
+      'needs-login': 'Jelentkezz be a Claude Code-ba a terminálban.',
+      starting: 'Az agent indul…',
+      error: 'Az agent nem érhető el.'
+    }
+    status.textContent = phase === 'missing-adapter' || phase === 'needs-login'
+      ? [setupText[phase], message].filter(Boolean).join('\n')
+      : message || setupText[phase] || ''
+    status.hidden = !status.textContent
+    setup.hidden = status.hidden && pair.hidden && retry.hidden && command.hidden
+    if (state.prefill !== undefined) input.value = state.prefill
+    if (opening || state.prefill !== undefined) {
+      const focus = phase === 'not-paired' && state.prefill === undefined ? pair : input
+      focus.focus()
+    }
+    refreshSend()
+  })
+
+  panel.querySelector<HTMLButtonElement>('#close')!.onclick = () => bridge.close()
+  pair.onclick = () => bridge.openPairing()
+  retry.onclick = () => bridge.retry()
+  stop.onclick = () => bridge.cancel()
+  copy.onclick = () => { if (current?.command) bridge.copy(current.command) }
+  input.oninput = refreshSend
+  input.onkeydown = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault()
+      form.requestSubmit()
+    }
+  }
+  form.onsubmit = (event) => {
+    event.preventDefault()
+    if (send.disabled) return
+    bridge.send(input.value.trim())
+    input.value = ''
+    refreshSend()
+  }
+  document.onkeydown = (event) => { if (event.key === 'Escape') bridge.close() }
+}
+
+const style = `
+:root{color:#111827;background:transparent;font:14px/1.45 Inter,system-ui,sans-serif;--accent:#0f766e;--border:#dce7e5;--muted:#4b5563}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;overflow:hidden}
+.panel{height:100vh;display:flex;flex-direction:column;background:#fff;border:1px solid var(--border);border-radius:14px 0 0 14px;overflow:hidden}
+.panel.open{animation:slide-in .2s ease-out both}@keyframes slide-in{from{transform:translateX(100%)}to{transform:none}}
+@media(prefers-reduced-motion:reduce){.panel.open{animation:none}}
+header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
+h1{font-size:16px;margin:0 auto 0 0}.chip{padding:3px 8px;border-radius:20px;background:#e6f4f1;color:#115e59;font-size:12px}
+button{border:0;border-radius:8px;background:var(--accent);color:#fff;padding:7px 10px;font:inherit;font-weight:600;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}button.secondary{color:#134e4a;background:#edf5f4}.close{font-size:20px;line-height:1}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.body{min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;padding:14px;gap:10px}
+#messages{min-height:0;flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
+#messages>*{flex-shrink:0}.bubble{max-width:92%;padding:8px 11px;border-radius:14px}.user{align-self:flex-end;background:#e6f4f1;white-space:pre-wrap}
+.agent{align-self:flex-start;background:#f3f5f7}.card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
+.card .chip{margin-left:8px}.detail{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:4px 0 0}
+.actions{display:flex;flex-wrap:wrap;gap:8px}.card .actions{margin-top:8px}
+p{margin:0}#setup,#notice{overflow-wrap:anywhere}#status{white-space:pre-line}#notice{color:#115e59}#notice.error{color:#991b1b}
+#setup:has(.actions button:not([hidden])) .actions{margin-top:8px}#command{display:block;margin-top:8px;padding:6px;white-space:pre-wrap}
+code{border-radius:4px;background:#e8edee;padding:1px 3px}
+footer{border-top:1px solid var(--border);padding:10px 14px;display:grid;gap:8px}
+form{display:flex;gap:8px;align-items:flex-end}textarea{flex:1;min-width:0;resize:vertical;max-height:30vh;border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit;color:inherit}
+small{font-size:12px;color:var(--muted)}
+`
+
+const script = `(${renderPanel.toString()})(window.hasznoAgent, (text) => {
+  const escapeAgentHtml = ${escapeAgentHtml.toString()};
+  return (${renderAgentMarkdown.toString()})(text);
+});`
+const hash = (content: string): string => `'sha256-${createHash('sha256').update(content).digest('base64')}'`
+
+export const AGENT_PANEL_HTML = `<!doctype html>
+<html lang="hu"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; base-uri 'none'; form-action 'none'">
+<style>${style}</style></head>
+<body><main class="panel" aria-label="Haszno agent">
+  <header><h1>Haszno agent</h1><span id="scope" class="chip" hidden></span><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
+  <div class="body">
+    <p id="notice" role="status" hidden></p>
+    <div id="setup" hidden><p id="status" role="status"></p><code id="command" hidden></code>
+      <div class="actions">
+        <button id="pair" hidden>Csatlakoztasd a Haszno-fiókod</button>
+        <button id="copy" class="secondary" hidden>Parancs másolása</button>
+        <button id="retry" class="secondary" hidden>Újrapróbálom</button>
+      </div>
+    </div>
+    <div id="messages" role="log" aria-label="Beszélgetés"></div>
+  </div>
+  <footer>
+    <button id="stop" class="secondary" hidden>Leállítás</button>
+    <form id="composer"><textarea id="prompt" rows="2" aria-label="Üzenet" placeholder="Írj egy üzenetet…"></textarea><button id="send" disabled>Küldés</button></form>
+    <small>A saját Claude-előfizetésedet használja.</small>
+  </footer>
+</main><script>${script}</script></body></html>`

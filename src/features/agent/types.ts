@@ -1,0 +1,67 @@
+// Shared contract between the agent core (ACP process, session) and the agent UI (panel, pairing, token store).
+// Both sides import only from here; neither imports the other's implementation directly except through main.ts wiring.
+
+/** Scope of the Haszno token the agent works with. 'read' is the default; 'write' is an explicit opt-in. */
+export type AgentScope = 'read' | 'write'
+
+export type AgentState =
+  | 'idle' // not started yet
+  | 'starting' // spawning the adapter / opening the session
+  | 'ready' // waiting for a prompt
+  | 'busy' // a turn is running
+  | 'missing-adapter' // claude-agent-acp not found
+  | 'needs-login' // adapter says "Authentication required" (-32000)
+  | 'not-paired' // no Haszno token stored yet
+  | 'error'
+
+export type AgentEvent =
+  | { type: 'status'; state: AgentState; message?: string }
+  | { type: 'text'; role: 'agent' | 'user'; text: string } // agent text arrives as streamed chunks; append them
+  | { type: 'thought'; text: string } // optional reasoning chunks; the UI may collapse them
+  | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed'; detail?: string }
+  | { type: 'permission'; id: string; title: string; detail?: string } // answer with respondPermission(id, allow)
+  | { type: 'turn-end'; stopReason: string }
+
+export interface AdapterInfo {
+  found: boolean
+  path?: string
+  version?: string
+  /** Shown to the user with a copy button when the adapter is missing. Never run automatically. */
+  installHint: string
+  /** Shown when the adapter needs the user's Claude login. Never run automatically. */
+  loginHint: string
+}
+
+export interface AgentSessionOptions {
+  /** Absolute path of claude-agent-acp (from detectAdapter). */
+  command: string
+  /** e.g. https://haszno.com/api/mcp */
+  mcpUrl: string
+  /** Haszno API token; passed ONLY inside session/new mcpServers headers, never in argv or env. */
+  token: string
+  scope: AgentScope
+  /** Private working directory for the agent process (e.g. userData/agent-workdir). */
+  cwd: string
+  log: (msg: string, err?: unknown) => void
+}
+
+export interface AgentSession {
+  readonly state: AgentState
+  start(): Promise<void>
+  prompt(text: string): Promise<void>
+  cancel(): void
+  respondPermission(id: string, allow: boolean): void
+  onEvent(listener: (e: AgentEvent) => void): () => void
+  dispose(): void
+}
+
+/** Result of POST {appOrigin}/api/auth/desktop-pair/exchange */
+export interface PairResult {
+  token: string
+  scope: AgentScope
+  expiresAt: string | null
+  shopName: string | null
+}
+
+/** Deep link the haszno.com pairing page opens: haszno://pair?code=<one-time code> */
+export const PAIR_DEEPLINK_HOST = 'pair'

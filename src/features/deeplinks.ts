@@ -15,7 +15,8 @@ export function captureEarlyOpenUrls(): void {
   app.on('open-url', onEarlyOpenUrl)
 }
 
-export function installDeepLinks(ctx: AppContext): { dispose: () => void } {
+/** @param intercept gets every haszno:// link first (e.g. haszno://pair → agent panel); true = handled. */
+export function installDeepLinks(ctx: AppContext, intercept?: (url: string) => boolean): { dispose: () => void } {
   if (app.isPackaged) {
     try {
       app.setAsDefaultProtocolClient(PROTOCOL)
@@ -26,7 +27,7 @@ export function installDeepLinks(ctx: AppContext): { dispose: () => void } {
 
   const open = (argv: readonly string[]): void => {
     const link = findDeepLink(argv)
-    if (!link) return
+    if (!link || intercept?.(link)) return
     const url = toHttpsUrl(link, ctx.appOrigin)
     if (!url) {
       ctx.log('Elutasított haszno:// hivatkozás: ' + link.slice(0, 200))

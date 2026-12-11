@@ -1,0 +1,15 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { AgentEvent } from './types'
+import type { AgentPanelState } from './panel-html'
+
+contextBridge.exposeInMainWorld('hasznoAgent', {
+  send: (text: string) => ipcRenderer.send('agent-panel:action', 'send', text),
+  cancel: () => ipcRenderer.send('agent-panel:action', 'cancel'),
+  permission: (id: string, allow: boolean) => ipcRenderer.send('agent-panel:action', 'permission', id, allow),
+  copy: (text: string) => ipcRenderer.send('agent-panel:action', 'copy', text),
+  openPairing: () => ipcRenderer.send('agent-panel:action', 'open-pairing'),
+  retry: () => ipcRenderer.send('agent-panel:action', 'retry'),
+  close: () => ipcRenderer.send('agent-panel:action', 'close'),
+  onEvent: (cb: (event: AgentEvent) => void) => ipcRenderer.on('agent-panel:event', (_e, event) => { cb(event) }),
+  onState: (cb: (state: AgentPanelState) => void) => ipcRenderer.on('agent-panel:state', (_e, state) => { cb(state) })
+})

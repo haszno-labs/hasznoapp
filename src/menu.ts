@@ -6,6 +6,7 @@ export interface MenuActions {
   settingsItems(): MenuItemConstructorOptions[]
   openWhatsNew(): void
   openDiagnostics(): void
+  toggleAgent(): void
 }
 
 export function buildMenu(actions: MenuActions): Menu {
@@ -39,6 +40,7 @@ export function buildMenu(actions: MenuActions): Menu {
       label: 'Súgó',
       submenu: [
         { label: 'Frissítések keresése…', click: () => actions.checkForUpdates() },
+        { label: 'Haszno agent', accelerator: 'CmdOrCtrl+Shift+A', click: () => actions.toggleAgent() },
         { label: 'Újdonságok', click: () => actions.openWhatsNew() },
         { label: 'Diagnosztika', click: () => actions.openDiagnostics() },
         {
