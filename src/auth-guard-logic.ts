@@ -1,0 +1,40 @@
+// The desktop app is Éles-only and needs a signed-in account (owner 2026-12-11).
+// Pure rules (no electron import) so they can be unit tested under plain node.
+
+/** haszno.com serves its pages under an optional language prefix (/hu/belepes, /en/app…). */
+export function stripLang(pathname: string): string {
+  const m = /^\/(hu|en|sk|de|ro|es|pl|zh|cs|uk)(?=\/|$)/.exec(pathname)
+  return m ? pathname.slice(m[0].length) || '/' : pathname
+}
+
+/** Pages that require a signed-in account inside the desktop app: the whole app and the marketplace. */
+export function needsSignIn(pathname: string): boolean {
+  const p = stripLang(pathname)
+  return p === '/' || p === '/app' || p.startsWith('/app/') || p === '/shop' || p.startsWith('/shop/')
+}
+
+/** The sign-in / sign-up pages: leaving them means the session may just have changed. */
+export function isAuthPage(pathname: string): boolean {
+  const p = stripLang(pathname)
+  return p === '/belepes' || p.startsWith('/belepes/') || p === '/regisztracio' || p.startsWith('/regisztracio/')
+}
+
+/** Where a signed-out visitor goes instead, keeping where they wanted to be. */
+export function signInUrl(origin: string, wanted: URL | null): string {
+  const u = new URL('/belepes', origin)
+  if (wanted && wanted.origin === origin && stripLang(wanted.pathname) !== '/' && needsSignIn(wanted.pathname)) {
+    u.searchParams.set('next', wanted.pathname + wanted.search)
+  }
+  return u.href
+}
+
+/** /api/auth/me answered 200 with a real account (the public demo answers 401 / no id). */
+export function isSignedInAnswer(status: number, body: unknown): boolean {
+  return status === 200 && typeof body === 'object' && body !== null && typeof (body as { id?: unknown }).id === 'number'
+}
+
+/** User-agent marker the web app reads (web/src/lib/desktop-app.ts) to hide the demo and the Demó ↔ Éles switch. */
+export function desktopUserAgent(base: string, version: string): string {
+  const clean = base.replace(/\s*HasznoDesktop\/\S+/g, '').replace(/\s*Electron\/\S+/g, '').replace(/\s*hasznoapp\/\S+/gi, '')
+  return `${clean} HasznoDesktop/${version}`
+}

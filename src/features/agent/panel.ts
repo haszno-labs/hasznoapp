@@ -1,0 +1,279 @@
+import { clipboard, ipcMain, WebContentsView } from 'electron'
+import { hostname } from 'node:os'
+import * as path from 'node:path'
+import type { AppContext } from '../context'
+import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
+import { exchangePairCode, parsePairLink } from './pairing'
+import type { createTokenStore } from './token-store'
+import type { AdapterInfo, AgentEvent, AgentSession, AgentState } from './types'
+
+interface AgentPanelDeps {
+  getSession(): AgentSession | null
+  ensureSession(): Promise<AgentSession | null>
+  adapter(): Promise<AdapterInfo>
+  tokens: ReturnType<typeof createTokenStore>
+  pairUrl: string
+}
+
+const WIDTH = 420
+const MIN_PAGE_WIDTH = 680
+
+export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
+  open(prefill?: string): void
+  toggle(): void
+  handlePairLink(url: string): Promise<void>
+  dispose(): void
+} {
+  const win = ctx.getWindow()
+  if (!win) throw new Error('Az agent panelhez szükség van a főablakra.')
+  const view = new WebContentsView({
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'panel-preload.js')
+    }
+  })
+  const wc = view.webContents
+  const page = win.webContents
+  const pageView = win.contentView.children.find((child) => child instanceof WebContentsView && child.webContents === page)
+  const state: AgentPanelState = {
+    status: { type: 'status', state: 'idle' }, scope: null, command: '', notice: null, conversation: 0, open: false
+  }
+  const queued: AgentEvent[] = []
+  const permissions = new Set<string>()
+  let info: AdapterInfo | null = null
+  let bound: AgentSession | null = null
+  let unsubscribe: (() => void) | undefined
+  let credential: string | null = null
+  let refreshTask: Promise<void> | null = null
+  let pairing = false
+  let prompting: AgentSession | null = null
+  let dockedViewport = false
+  let ready = false
+  let disposed = false
+
+  function layout(): void {
+    if (!win || win.isDestroyed()) return
+    const { width, height } = win.getContentBounds()
+    const panelWidth = Math.min(WIDTH, width)
+    const docked = state.open && width - panelWidth >= MIN_PAGE_WIDTH
+    const pageWidth = docked ? width - panelWidth : width
+    if (pageView) {
+      pageView.setBounds({ x: 0, y: 0, width: pageWidth, height })
+    } else if (docked && !page.isDestroyed() && page.getURL()) {
+      // BrowserWindow keeps its primary view private. Reserve room in its viewport at native scale.
+      page.enableDeviceEmulation({
+        screenPosition: 'desktop', screenSize: { width: 0, height: 0 }, viewPosition: { x: 0, y: 0 },
+        viewSize: { width: pageWidth, height }, deviceScaleFactor: 0, scale: 1
+      })
+      dockedViewport = true
+    } else if (dockedViewport && !page.isDestroyed()) {
+      page.disableDeviceEmulation()
+      dockedViewport = false
+    }
+    view.setBounds({ x: width - panelWidth, y: 0, width: panelWidth, height })
+  }
+
+  function publish(): void {
+    if (!ready || disposed || wc.isDestroyed()) return
+    wc.send('agent-panel:state', state)
+    delete state.prefill
+  }
+
+  function setStatus(phase: AgentState, message?: string): void {
+    state.status = { type: 'status', state: phase, message }
+    state.command = phase === 'missing-adapter' ? info?.installHint ?? '' :
+      phase === 'needs-login' ? info?.loginHint ?? '' : ''
+    if (phase !== 'busy' && phase !== 'starting') permissions.clear()
+    publish()
+  }
+
+  function bind(session: AgentSession | null): void {
+    if (bound === session) return
+    unsubscribe?.()
+    permissions.clear()
+    bound = session
+    unsubscribe = session?.onEvent((event) => {
+      if (disposed || bound !== session) return
+      if (event.type === 'status') {
+        setStatus(event.state, event.message)
+        return
+      }
+      if (event.type === 'permission') permissions.add(event.id)
+      if (event.type === 'turn-end') permissions.clear()
+      if (ready && !wc.isDestroyed()) wc.send('agent-panel:event', event)
+      else if (!ready) queued.push(event)
+    })
+  }
+
+  function syncToken(): boolean {
+    const stored = deps.tokens.get()
+    const next = stored?.token ?? null
+    if (next !== credential) {
+      if (credential !== null) state.conversation++
+      queued.length = 0
+      bind(null)
+      credential = next
+    }
+    state.scope = stored?.scope ?? null
+    return stored !== null
+  }
+
+  async function loadAgent(): Promise<void> {
+    if (!syncToken()) return setStatus('not-paired')
+    if (bound && deps.getSession() === bound && ['ready', 'busy', 'starting'].includes(bound.state)) {
+      return publish()
+    }
+    bind(null)
+    setStatus('starting')
+    try {
+      info = await deps.adapter()
+      if (disposed) return
+      if (!info.found) return setStatus('missing-adapter')
+      const session = await deps.ensureSession()
+      if (disposed) return
+      if (!session) return setStatus(syncToken() ? 'error' : 'not-paired')
+      bind(session)
+      if (session.state === 'idle') await session.start()
+      if (!disposed && state.status.state !== session.state) setStatus(session.state)
+    } catch {
+      if (!disposed && state.status.state === 'starting') setStatus('error')
+    }
+  }
+
+  function refresh(): Promise<void> {
+    refreshTask ??= loadAgent().finally(() => { refreshTask = null })
+    return refreshTask
+  }
+
+  function reveal(prefill?: string): void {
+    if (disposed || !win || win.isDestroyed()) return
+    ctx.showWindow()
+    state.open = true
+    if (prefill !== undefined) state.prefill = prefill
+    win.contentView.addChildView(view)
+    view.setVisible(true)
+    layout()
+    wc.focus()
+    publish()
+  }
+
+  function open(prefill?: string): void {
+    if (disposed) return
+    void refresh()
+    reveal(prefill)
+  }
+
+  function close(): void {
+    if (!state.open) return
+    state.open = false
+    publish()
+    view.setVisible(false)
+    layout()
+    if (win && !win.isDestroyed()) win.webContents.focus()
+  }
+
+  function toggle(): void {
+    if (state.open) close()
+    else open()
+  }
+
+  async function handlePairLink(url: string): Promise<void> {
+    if (disposed || pairing) return
+    const code = parsePairLink(url)
+    if (!code) {
+      state.notice = { text: 'A párosítási hivatkozás érvénytelen. Kérj új kódot a Haszno oldalán.', error: true }
+      open()
+      return
+    }
+    pairing = true
+    try {
+      const result = await exchangePairCode(ctx.appOrigin, code, hostname())
+      await refreshTask
+      if (disposed) return
+      deps.tokens.set(result)
+      state.notice = { text: 'A Haszno-fiók párosítása sikerült.', error: false }
+      const updating = refresh()
+      reveal()
+      await updating
+    } catch (error) {
+      if (disposed) return
+      state.notice = { text: error instanceof Error ? error.message : 'Nem sikerült párosítani a Haszno-fiókot.', error: true }
+      open()
+    } finally {
+      pairing = false
+    }
+  }
+
+  async function prompt(text: string): Promise<void> {
+    if (!bound || prompting === bound || deps.getSession() !== bound || bound.state !== 'ready') return
+    const session = bound
+    if (!syncToken() || bound !== session) {
+      void refresh()
+      return
+    }
+    prompting = session
+    try {
+      await session.prompt(text)
+    } catch {
+      if (disposed || bound !== session) return
+      state.notice = { text: 'Nem sikerült elküldeni az üzenetet. Próbáld újra.', error: true }
+      publish()
+    } finally {
+      if (prompting === session) prompting = null
+    }
+  }
+
+  function action(event: Electron.IpcMainEvent, name: unknown, value: unknown, allow: unknown): void {
+    if (disposed || !state.open || event.sender !== wc) return
+    if (name === 'close') close()
+    else if (name === 'open-pairing' && state.status.state === 'not-paired') ctx.openExternal(deps.pairUrl)
+    else if (name === 'retry') void refresh()
+    else if (name === 'copy' && state.command && value === state.command) clipboard.writeText(state.command)
+    else if (name === 'send' && typeof value === 'string' && value.trim()) void prompt(value.trim())
+    else if (bound && deps.getSession() === bound) {
+      if (name === 'cancel' && bound.state === 'busy') bound.cancel()
+      else if (name === 'permission' && typeof value === 'string' && typeof allow === 'boolean' && permissions.delete(value)) {
+        bound.respondPermission(value, allow)
+      }
+    }
+  }
+
+  function dispose(): void {
+    if (disposed) return
+    disposed = true
+    bind(null)
+    queued.length = 0
+    ipcMain.removeListener('agent-panel:action', action)
+    if (!page.isDestroyed()) page.removeListener('dom-ready', layout)
+    win?.removeListener('resize', layout)
+    win?.removeListener('closed', dispose)
+    if (win && !win.isDestroyed()) {
+      state.open = false
+      layout()
+      win.contentView.removeChildView(view)
+    }
+    if (!wc.isDestroyed()) wc.close()
+  }
+
+  view.setBackgroundColor('#00000000')
+  view.setVisible(false)
+  win.contentView.addChildView(view)
+  page.on('dom-ready', layout)
+  win.on('resize', layout)
+  win.once('closed', dispose)
+  ipcMain.on('agent-panel:action', action)
+  wc.on('will-navigate', (event) => event.preventDefault())
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  wc.on('did-finish-load', () => {
+    ready = true
+    publish()
+    for (const event of queued.splice(0)) wc.send('agent-panel:event', event)
+  })
+  void wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(AGENT_PANEL_HTML)).catch(() => {
+    if (!disposed) ctx.log('Az agent panel felülete nem töltődött be.')
+  })
+
+  return { open, toggle, handlePairLink, dispose }
+}

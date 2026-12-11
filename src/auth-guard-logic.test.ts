@@ -1,0 +1,32 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInUrl } from './auth-guard-logic'
+
+const O = 'https://haszno.com'
+
+test('the app and the marketplace need an account; sign-in, sign-up and legal pages do not', () => {
+  for (const p of ['/', '/app', '/app/rendelesek', '/shop', '/shop/hirdetes/12', '/hu', '/hu/app', '/en/app/x']) assert.equal(needsSignIn(p), true, p)
+  for (const p of ['/belepes', '/hu/belepes', '/hu/regisztracio']) assert.equal(isAuthPage(p), true, p)
+  for (const p of ['/belepes', '/regisztracio', '/elfelejtett-jelszo', '/aszf', '/adatkezeles', '/application']) assert.equal(needsSignIn(p), false, p)
+})
+
+test('sign-in url keeps an internal destination only', () => {
+  assert.equal(signInUrl(O, new URL(O + '/app/rendelesek?status=uj')), O + '/belepes?next=%2Fapp%2Frendelesek%3Fstatus%3Duj')
+  assert.equal(signInUrl(O, new URL(O + '/')), O + '/belepes')
+  assert.equal(signInUrl(O, new URL('https://evil.example/app/x')), O + '/belepes')
+  assert.equal(signInUrl(O, null), O + '/belepes')
+})
+
+test('only a 200 with an account id counts as signed in (public demo does not)', () => {
+  assert.equal(isSignedInAnswer(200, { id: 7, email: 'a@b.hu' }), true)
+  assert.equal(isSignedInAnswer(401, { error: 'x' }), false)
+  assert.equal(isSignedInAnswer(200, null), false)
+  assert.equal(isSignedInAnswer(200, { demo: true }), false)
+})
+
+test('desktop user agent: one marker, no Electron token', () => {
+  const ua = desktopUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) hasznoapp/0.4.0 Chrome/140.0 Electron/45.4.1 Safari/537.36', '0.4.0')
+  assert.match(ua, /HasznoDesktop\/0\.4\.0$/)
+  assert.doesNotMatch(ua, /Electron\//)
+  assert.equal(desktopUserAgent(ua, '0.4.1').match(/HasznoDesktop/g)?.length, 1)
+})

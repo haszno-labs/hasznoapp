@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, screen, shell, session, type Rectangle } from 'electron'
+import { app, BrowserWindow, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
@@ -7,6 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
+import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInUrl } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -22,6 +23,11 @@ import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
+import { detectAdapter } from './features/agent/detect'
+import { installAgentPanel } from './features/agent/panel'
+import { createAgentSession } from './features/agent/session'
+import { createTokenStore } from './features/agent/token-store'
+import type { AdapterInfo, AgentSession, PairResult } from './features/agent/types'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -92,6 +98,53 @@ main{text-align:center;max-width:420px;padding:24px}button{margin-top:16px;paddi
 <button id="r">Újrapróbálás</button></main>
 <script>document.getElementById('r').addEventListener('click',function(){location.href=${JSON.stringify(target).replace(/</g, '\\u003c')}})</script></body></html>`
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html)
+}
+
+// ---- Sign-in guard (the desktop app has no public demo) ----
+const APP_ORIGIN = new URL(APP_URL).origin
+let signedIn: { value: boolean; at: number } | null = null
+let lastPath = ''
+
+async function checkSignedIn(maxAgeMs: number): Promise<boolean | null> {
+  if (signedIn && Date.now() - signedIn.at < maxAgeMs) return signedIn.value
+  try {
+    const res = await session.defaultSession.fetch(APP_ORIGIN + '/api/auth/me', {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(4000)
+    })
+    const body: unknown = res.ok ? await res.json().catch(() => null) : null
+    signedIn = { value: isSignedInAnswer(res.status, body), at: Date.now() }
+    return signedIn.value
+  } catch {
+    return null // offline / slow: don't bounce the user around on a network error
+  }
+}
+
+/** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
+async function startUrl(): Promise<string> {
+  const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
+  return ok === false ? signInUrl(APP_ORIGIN, new URL(APP_URL)) : APP_URL
+}
+
+async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return
+  }
+  const from = lastPath
+  lastPath = u.pathname
+  if (u.origin !== APP_ORIGIN || !needsSignIn(u.pathname)) {
+    if (u.origin === APP_ORIGIN && isAuthPage(u.pathname)) signedIn = null // a sign-in may follow: ask again next time
+    return
+  }
+  // Coming from the sign-in / sign-up page the answer has just changed: never trust the cache then.
+  const fresh = from === '' || isAuthPage(from)
+  const ok = await checkSignedIn(fresh ? 0 : 30_000)
+  if (ok === false && !wc.isDestroyed() && new URL(wc.getURL() || url).pathname === u.pathname) {
+    void wc.loadURL(signInUrl(APP_ORIGIN, u))
+  }
 }
 
 function createWindow(): void {
@@ -169,8 +222,15 @@ function createWindow(): void {
   })
 
   // Network starts first; splash view + show() are set up while the request is already in flight.
+  // Éles-only desktop app: signed out → straight to the sign-in page, never into the public demo.
+  wc.on('did-navigate', (_e, u) => void guardPage(wc, u))
+  wc.on('did-navigate-in-page', (_e, u, isMainFrame) => {
+    if (isMainFrame) void guardPage(wc, u)
+  })
   mark('loadURL start')
-  void w.loadURL(APP_URL)
+  void startUrl().then((u) => {
+    if (!w.isDestroyed()) void w.loadURL(u)
+  })
   splash = attachSplash(w, ASSETS_DIR)
   mark('splash attached')
   if (startHidden) mark('started hidden (tray)')
@@ -250,6 +310,52 @@ let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
+let agentPanel: ReturnType<typeof installAgentPanel> | null = null
+
+/** Local Haszno agent: the user's own Claude Code via ACP, with Haszno as its only MCP server. */
+function installAgent(agentCtx: AppContext): (url: string) => boolean {
+  const userData = app.getPath('userData')
+  const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage)
+  const cwd = path.join(userData, 'agent-workdir')
+  let current: AgentSession | null = null
+  let active: PairResult | null = null
+  let detected: AdapterInfo | undefined
+  const panel = installAgentPanel(agentCtx, {
+    tokens,
+    pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
+    getSession: () => current,
+    adapter: async () => (detected = await detectAdapter()),
+    async ensureSession() {
+      const saved = tokens.get()
+      const command = detected?.path
+      if (!saved || !command) return null
+      if (current && active?.token === saved.token && active.scope === saved.scope &&
+        ['idle', 'starting', 'ready', 'busy'].includes(current.state)) return current
+      current?.dispose()
+      current = null
+      fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
+      current = createAgentSession({
+        command, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
+        token: saved.token, scope: saved.scope, log: agentCtx.log
+      })
+      active = saved
+      return current
+    }
+  })
+  agentPanel = panel
+  const disposeAgent = (): void => {
+    panel.dispose()
+    current?.dispose()
+    current = null
+  }
+  app.once('before-quit', disposeAgent)
+  agentCtx.getWindow()?.once('closed', disposeAgent)
+  return (url) => {
+    if (!/^haszno:\/\/pair(?:[/?#:]|$)/i.test(url)) return false
+    void panel.handlePairLink(url)
+    return true
+  }
+}
 const navigateListeners = new Set<(url: string) => void>()
 type SettingsBuilder = { owner: string; build: () => MenuItemConstructorOptions[] }
 const settingsBuilders: SettingsBuilder[] = []
@@ -273,7 +379,8 @@ function refreshMenus(): void {
       },
       settingsItems: () => settingsItems(),
       openWhatsNew: () => whatsNew?.open(),
-      openDiagnostics: () => diagnostics?.open()
+      openDiagnostics: () => diagnostics?.open(),
+      toggleAgent: () => agentPanel?.toggle()
     })
   )
   // The tray adds its own two items itself; give it everyone else's.
@@ -322,7 +429,8 @@ function paletteActions(): PaletteAction[] {
       }
     },
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
-    { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() }
+    { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
+    { id: 'agent', title: 'Haszno agent', subtitle: 'A saját Claude-oddal dolgozik a boltodon', keywords: ['agent', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() }
   ]
 }
 
@@ -364,7 +472,16 @@ function installFeatures(): void {
     ['autostart', () => installAutostart(makeContext('tray', base))],
     ['notifications', () => installNotifications(makeContext('notifications', base), { setBadgeCount })],
     ['printing', () => installLabelPrinting(makeContext('printing', base))],
-    ['deeplinks', () => installDeepLinks(makeContext('deeplinks', base))],
+    ['deeplinks', () => {
+      // The agent must exist first: haszno://pair links go to its panel, not to the page.
+      let intercept: ((url: string) => boolean) | undefined
+      try {
+        intercept = installAgent(makeContext('agent', base))
+      } catch (err) {
+        console.warn('[haszno] feature agent failed to start', err)
+      }
+      return installDeepLinks(makeContext('deeplinks', base), intercept)
+    }],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
     ['memory', () => installMemorySaver(makeContext('memory', base))],
     ['crash', () => installCrashRecovery(makeContext('crash', base))],
@@ -400,6 +517,8 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     mark('app ready')
+    // Marks the desktop app for haszno.com (web/src/lib/desktop-app.ts): no demo, no Demó ↔ Éles switch.
+    session.defaultSession.setUserAgent(desktopUserAgent(session.defaultSession.getUserAgent(), app.getVersion()))
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(isPermissionAllowed(permission)))
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission))
 
