@@ -29,7 +29,16 @@ mark('main.js evaluating')
 
 const APP_URL = process.env.HASZNO_URL || DEFAULT_APP_URL
 /** Launched at login with --hidden: stay in the tray until the user opens the window. */
-const startHidden = isLaunchedHidden(process.argv)
+const startHidden = isLaunchedHidden(process.argv) || openedAtLoginOnMac()
+function openedAtLoginOnMac(): boolean {
+  // macOS ignores login-item args, so --hidden never arrives there.
+  if (process.platform !== 'darwin') return false
+  try {
+    return app.getLoginItemSettings().wasOpenedAtLogin === true
+  } catch {
+    return false
+  }
+}
 // Hungarian UI: haszno.com picks its language from navigator.language / Accept-Language. Without this the app
 // inherits the OS locale and haszno.com offers „Looks like you speak English — switch to English?”.
 app.commandLine.appendSwitch('lang', process.env.HASZNO_LANG || 'hu')

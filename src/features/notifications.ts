@@ -79,7 +79,12 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
           notes.push(...messageNotes(d.fresh))
           opts.setBadgeCount(totalUnread(convs))
         }
-        if (!convs && (c.status === 401 || c.status === 403)) opts.setBadgeCount(0) // signed out: no stale count
+        if (!orders && !convs && [401, 403].includes(o.status) && [401, 403].includes(c.status)) {
+          // Signed out: forget the old account's baseline so a different sign-in starts fresh.
+          seenOrders = null
+          seenConvs = null
+          opts.setBadgeCount(0)
+        }
         ok = !!orders || !!convs // 401/403 (signed out, demo) on both => back off quietly
         if (ok && !windowActive() && ctx.settings.get().notifications) for (const n of notes) show(n)
       }

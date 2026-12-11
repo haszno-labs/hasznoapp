@@ -33,8 +33,17 @@ export function installQuickSearch(ctx: AppContext): { dispose: () => void } {
           })
         })
       }
-      const found = (await wc.executeJavaScript(FOCUS_SEARCH_SNIPPET)) === true
-      if (!found) ctx.navigate(ctx.appOrigin + SEARCH_FALLBACK_PATH)
+      // The SPA may still be mounting its header: retry for ~2 s before falling back.
+      let found = false
+      for (let i = 0; i < 8 && !found; i++) {
+        found = (await wc.executeJavaScript(FOCUS_SEARCH_SNIPPET)) === true
+        if (!found) await new Promise((r) => setTimeout(r, 250))
+      }
+      // Only jump to the catalogue from inside the app, never away from a sign-in or half-filled form page.
+      const here = wc.getURL()
+      if (!found && here.startsWith(ctx.appOrigin + '/app') && !/\/(uj|szerkeszt|belepes)/.test(here)) {
+        ctx.navigate(ctx.appOrigin + SEARCH_FALLBACK_PATH)
+      }
     } catch (err) {
       ctx.log('Gyorskeresés: a keresőmező fókuszálása sikertelen', err)
     }
