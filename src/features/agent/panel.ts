@@ -18,9 +18,9 @@ interface AgentPanelDeps {
   /** Google Ads availability (local haszno CLI); `fresh` forces a re-detect. */
   adsInfo(fresh: boolean): Promise<AdsInfo>
   adsSummary(): WeeklySummary | null
-  /** Drop the current session and make the next one write scope (every execute=true still needs approval). */
+  /** Drop the current session so the proposals run in a fresh conversation (scope stays the paired token's). */
   startExecuteSession(): void
-  /** Scope the next/current session really uses (may differ from the stored token's scope after startExecuteSession). */
+  /** Scope the next/current session uses: always the paired token's scope. */
   effectiveScope(): AgentScope | null
   /** True when the running session was started without the haszno-ads server although it is available now (or the reverse). */
   sessionStale(): boolean
@@ -209,6 +209,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   async function executeProposals(): Promise<void> {
     const summary = deps.adsSummary()
     if (!summary || state.ads?.state !== 'ready' || state.status.state !== 'ready' || !syncToken()) return
+    // Executing proposals needs a write pairing; a read-only pairing never gets write tools.
+    if (deps.tokens.get()?.scope !== 'write') return
     deps.startExecuteSession()
     state.conversation++
     queued.length = 0

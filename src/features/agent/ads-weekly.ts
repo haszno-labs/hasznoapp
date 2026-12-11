@@ -45,7 +45,11 @@ export async function runWeeklyReview(opts: {
   })
   const timer = setTimeout(() => { reason ??= 'Időtúllépés.'; session.cancel(); finish() }, opts.timeoutMs ?? WEEKLY_TIMEOUT_MS)
   try {
-    await session.start()
+    // A stalled adapter start must not block the scheduler: the timeout's `finished` wins the race.
+    const started = session.start()
+    started.catch(() => {})
+    await Promise.race([started, finished])
+    if (reason) return { ok: false, reason }
     if (session.state !== 'ready') {
       if (!reason) reason = 'Az agent nem indult el.'
       return { ok: false, reason }

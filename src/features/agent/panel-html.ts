@@ -208,7 +208,8 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       if (state.summaryOpen) summaryBox.open = true
     }
     execute.hidden = !state.summary || !state.summary.count
-    execute.disabled = phase !== 'ready' || ads?.state !== 'ready'
+    execute.disabled = phase !== 'ready' || ads?.state !== 'ready' || state.scope !== 'write'
+    execute.title = state.scope !== 'write' ? 'Csak írási jogú párosítással: párosítsd újra az appot írási joggal.' : ''
     refreshSend()
   })
 

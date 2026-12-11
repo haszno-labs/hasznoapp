@@ -301,6 +301,13 @@ test('weekly runner: sends the fixed prompt, collects the summary, auto-denies p
   assert.ok(session.disposed)
 })
 
+test('weekly runner: a stalled adapter start times out instead of blocking the scheduler', async () => {
+  const stalled = fakeSession(() => {})
+  stalled.start = () => new Promise<void>(() => {})
+  const r = await runWeeklyReview({ createSession: () => stalled, timeoutMs: 30 })
+  assert.deepEqual(r, { ok: false, reason: 'Időtúllépés.' })
+})
+
 test('weekly runner failures: no session, login needed, cancelled turn, empty answer, timeout', async () => {
   assert.deepEqual(await runWeeklyReview({ createSession: () => null }), { ok: false, reason: 'Az agent nem indítható (adapter vagy párosítás hiányzik).' })
   const login = fakeSession(() => {}, 'needs-login')

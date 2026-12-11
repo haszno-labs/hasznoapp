@@ -334,8 +334,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     return adsCache.info
   }
   const adsCommandOf = (info: AdsInfo | undefined): string | undefined => (info?.state === 'ready' ? info.path : undefined)
-  // „Javaslatok végrehajtása” starts a write-scope conversation (until restart / re-pair); execute=true still asks every time.
-  let scopeOverride: AgentScope | null = null
+  // The session scope is always the paired token's scope: a read-only pairing never gets write tools, and
+  // „Javaslatok végrehajtása” only starts a fresh conversation (execute=true still asks every time).
   let currentAds: string | undefined
   let currentScope: AgentScope | undefined
   const panel = installAgentPanel(agentCtx, {
@@ -343,11 +343,10 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     adsInfo,
     adsSummary: () => weeklyStore.get().summary,
     startExecuteSession: () => {
-      scopeOverride = 'write'
       current?.dispose()
       current = null
     },
-    effectiveScope: () => scopeOverride ?? tokens.get()?.scope ?? null,
+    effectiveScope: () => tokens.get()?.scope ?? null,
     sessionStale: () => !!current && currentAds !== adsCommandOf(adsCache?.info),
     pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
     getSession: () => current,
@@ -356,8 +355,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       const saved = tokens.get()
       const command = detected?.path
       if (!saved || !command) return null
-      if (active && active.token !== saved.token) scopeOverride = null
-      const scope = scopeOverride ?? saved.scope
+      const scope = saved.scope
       const adsCommand = adsCommandOf(adsCache?.info)
       if (current && active?.token === saved.token && currentScope === scope && currentAds === adsCommand &&
         ['idle', 'starting', 'ready', 'busy'].includes(current.state)) return current
