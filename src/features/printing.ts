@@ -1,0 +1,135 @@
+// Direct label printing: shipping-label PDFs go straight to a CUPS printer (Linux), no save dialog.
+// Evidence (arfutar): labels are opened via <a target="_blank"> to the label URL
+// (web/src/components/FulfilmentSettings.tsx:414); the routes answer with
+// `Content-Disposition: attachment; filename="cimke-<id>.pdf"` (api/src/fulfilment/routes.ts:475, 535),
+// so the new tab turns into a download -> session 'will-download'.
+import { execFile } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { app, Notification, session, shell } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
+import type { AppContext } from './context'
+import { isKnownPrinter, isLabelDownload, lpArgs, safeLabelFilename } from './printing-logic'
+
+const LP = '/usr/bin/lp'
+
+export function installLabelPrinting(ctx: AppContext): { dispose: () => void } {
+  if (process.platform !== 'linux') return { dispose() {} }
+
+  let printers: string[] = []
+  let defaultPrinter: string | null = null
+
+  const notify = (body: string): void => {
+    try {
+      new Notification({ title: 'Haszno', body }).show()
+    } catch (err) {
+      ctx.log('printing: notification failed', err)
+    }
+  }
+
+  const refreshPrinters = async (): Promise<void> => {
+    try {
+      const list = (await ctx.getWindow()?.webContents.getPrintersAsync()) ?? []
+      const names = list.map((p) => p.name)
+      const def = list.find((p) => (p as { isDefault?: boolean }).isDefault)?.name ?? null
+      if (names.join('\n') !== printers.join('\n') || def !== defaultPrinter) {
+        printers = names
+        defaultPrinter = def
+        ctx.refreshMenus()
+      }
+    } catch (err) {
+      ctx.log('printing: printer list failed', err)
+    }
+  }
+
+  const hookWindow = (): boolean => {
+    const win = ctx.getWindow()
+    if (!win) return false
+    win.on('focus', () => void refreshPrinters())
+    void refreshPrinters()
+    return true
+  }
+  if (!hookWindow()) setTimeout(hookWindow, 2000)
+
+  ctx.registerSettingsItems(
+    (): MenuItemConstructorOptions[] => {
+      const s = ctx.settings.get()
+      const printerItems: MenuItemConstructorOptions[] = printers.length
+        ? printers.map((name) => ({
+            label: name === defaultPrinter ? `${name} (alapértelmezett)` : name,
+            type: 'radio' as const,
+            checked: s.labelPrinter === name,
+            click: () => {
+              ctx.settings.set({ labelPrinter: name })
+              ctx.refreshMenus()
+            },
+          }))
+        : [{ label: 'Nem található nyomtató', enabled: false }]
+      return [
+        {
+          label: 'Címkék közvetlen nyomtatása',
+          type: 'checkbox',
+          checked: s.directLabelPrint,
+          click: (item) => {
+            ctx.settings.set({ directLabelPrint: item.checked })
+            ctx.refreshMenus()
+            if (item.checked && !ctx.settings.get().labelPrinter) {
+              notify('Válassz címkenyomtatót a Beállítások → Címkenyomtató menüben.')
+            }
+          },
+        },
+        { label: 'Címkenyomtató', submenu: printerItems },
+      ]
+    },
+  )
+
+  const onWillDownload = (_e: Electron.Event, item: Electron.DownloadItem): void => {
+    const s = ctx.settings.get()
+    if (!s.directLabelPrint) return
+    if (!isLabelDownload([...item.getURLChain(), item.getURL()], item.getMimeType(), item.getFilename(), ctx.appOrigin)) {
+      return
+    }
+    if (!s.labelPrinter) {
+      notify('Válassz címkenyomtatót a Beállítások → Címkenyomtató menüben.')
+      return // normal download
+    }
+    const printer = s.labelPrinter
+    const dir = path.join(app.getPath('temp'), 'haszno-labels')
+    try {
+      fs.mkdirSync(dir, { recursive: true })
+    } catch (err) {
+      ctx.log('printing: mkdir failed', err)
+      return
+    }
+    const file = path.join(dir, `${Date.now()}-${safeLabelFilename(item.getFilename())}`)
+    item.setSavePath(file)
+    item.once('done', (_ev, state) => {
+      void (async () => {
+        if (state !== 'completed') {
+          notify('A címke letöltése nem sikerült.')
+          return
+        }
+        await refreshPrinters()
+        if (!isKnownPrinter(printer, printers)) {
+          notify(`A(z) ${printer} nyomtató nem érhető el, ezért megnyitottam a címkét.`)
+          void shell.openPath(file)
+          return
+        }
+        execFile(LP, lpArgs(printer, file), (err) => {
+          if (err) {
+            ctx.log('printing: lp failed', err)
+            notify(`A címke nyomtatása nem sikerült (${printer}), ezért megnyitottam.`)
+            void shell.openPath(file)
+          } else {
+            notify(`Címke elküldve a nyomtatóra: ${printer}`)
+          }
+        })
+      })()
+    })
+  }
+
+  const target = session.defaultSession
+  target.on('will-download', onWillDownload)
+
+  return { dispose: () => void target.removeListener('will-download', onWillDownload) }
+}

@@ -2,6 +2,8 @@ import { app, shell, dialog, Menu, type MenuItemConstructorOptions } from 'elect
 
 export interface MenuActions {
   checkForUpdates(): void
+  /** Items of the shared „Beállítások” menu (tray, notifications, printing, quick search, memory). */
+  settingsItems(): MenuItemConstructorOptions[]
 }
 
 export function buildMenu(actions: MenuActions): Menu {
@@ -30,6 +32,7 @@ export function buildMenu(actions: MenuActions): Menu {
           : [])
       ]
     },
+    { label: 'Beállítások', submenu: actions.settingsItems() },
     {
       label: 'Súgó',
       submenu: [
