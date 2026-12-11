@@ -49,6 +49,10 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   }
 
   let errorCount = 0
+  let quitAt = 0
+  /** Slow shutdowns (AppImage handoff) are normal: the card's own 15 s fallback comes first, the reset much later. */
+  const QUIT_RETRY_AFTER_MS = 12_000
+  const QUIT_GIVE_UP_MS = 45_000
   const setError = (err: unknown): void => {
     errorCount += 1
     installAfterDownload = false
@@ -195,17 +199,23 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     download() {
       if (!autoUpdater || status.state !== 'available' || quitRequested) return
       installAfterDownload = packageType === 'AppImage'
+      // The user started this: its failure must be shown, and only once (electron-updater emits 'error' AND rejects).
+      userInitiated = true
+      const errorsBefore = errorCount
       setStatus({ state: 'downloading', version: status.version, percent: 0 })
       autoUpdater.downloadUpdate().catch((err: unknown) => {
         installAfterDownload = false
-        userInitiated = true
-        setError(err)
+        if (errorCount === errorsBefore) setError(err)
       })
     },
     quitAndInstall() {
-      if (quitRequested || !autoUpdater) return
+      if (!autoUpdater) return
+      // A retry is allowed only once the first attempt clearly did not quit (the card offers it after 15 s).
+      if (quitRequested && Date.now() - quitAt < QUIT_RETRY_AFTER_MS) return
       if (status.state !== 'downloaded' || status.packageType !== 'AppImage') return
       quitRequested = true
+      quitAt = Date.now()
+      if (quitTimer) clearTimeout(quitTimer)
       scheduler.stop()
       // If the process is still alive shortly after, allow a genuine retry.
       quitTimer = setTimeout(() => {
@@ -214,7 +224,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
         // Still running: drop the "installing" flag so the card offers the restart again.
         if (status.state === 'downloaded' && status.installing) setStatus({ ...status, installing: false })
         scheduler.start()
-      }, 10_000)
+      }, QUIT_GIVE_UP_MS)
       quitTimer.unref?.()
       try {
         autoUpdater.quitAndInstall(false, true)

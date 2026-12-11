@@ -295,3 +295,21 @@ test('updater: a check failing while a download runs keeps the download state', 
   const st = updater.getStatus()
   assert.equal(st.state === 'downloaded' && st.installing, true)
 })
+
+test('updater: a failed download is reported once, as user-initiated', async () => {
+  const { fake, updater, seen } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  fake.downloadUpdate = async function (this: FakeAutoUpdater) {
+    this.downloads++
+    const err = new Error('disk full')
+    this.emit('error', err)
+    throw err
+  }
+  seen.length = 0
+  updater.download()
+  await new Promise((r) => setImmediate(r))
+  const errors = seen.filter((s) => s.state === 'error')
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0].state === 'error' && errors[0].userInitiated, true)
+})
