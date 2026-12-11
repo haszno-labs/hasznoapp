@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -13,7 +13,8 @@ const mcpUrl = 'https://haszno.example/api/mcp'
 const posix = { skip: process.platform === 'win32', timeout: 10_000 }
 
 async function tempDir(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'haszno-agent-'))
+  // realpath: on macOS tmpdir() is /var/… but the child's process.cwd() reports /private/var/…
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'haszno-agent-')))
   t.after(() => rm(dir, { force: true, recursive: true }))
   return dir
 }
