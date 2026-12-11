@@ -1,0 +1,55 @@
+import { app, shell, dialog, Menu, type MenuItemConstructorOptions } from 'electron'
+
+export interface MenuActions {
+  checkForUpdates(): void
+}
+
+export function buildMenu(actions: MenuActions): Menu {
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: 'Fájl',
+      submenu: [
+        { label: 'Újratöltés', accelerator: 'CmdOrCtrl+R', role: 'reload' },
+        { type: 'separator' },
+        { label: 'Kilépés', accelerator: 'CmdOrCtrl+Q', role: 'quit' }
+      ]
+    },
+    {
+      label: 'Nézet',
+      submenu: [
+        { label: 'Nagyítás', accelerator: 'CmdOrCtrl+Plus', role: 'zoomIn' },
+        { label: 'Kicsinyítés', accelerator: 'CmdOrCtrl+-', role: 'zoomOut' },
+        { label: 'Eredeti méret', accelerator: 'CmdOrCtrl+0', role: 'resetZoom' },
+        { type: 'separator' },
+        { label: 'Teljes képernyő', accelerator: 'F11', role: 'togglefullscreen' },
+        ...(!app.isPackaged
+          ? ([
+              { type: 'separator' },
+              { label: 'Fejlesztői eszközök', accelerator: 'CmdOrCtrl+Shift+I', role: 'toggleDevTools' }
+            ] as MenuItemConstructorOptions[])
+          : [])
+      ]
+    },
+    {
+      label: 'Súgó',
+      submenu: [
+        { label: 'Frissítések keresése…', click: () => actions.checkForUpdates() },
+        {
+          label: 'Névjegy',
+          click: () => {
+            void dialog.showMessageBox({
+              type: 'info',
+              title: 'Névjegy',
+              message: 'Haszno',
+              detail: `Verzió: ${app.getVersion()}`,
+              buttons: ['Rendben']
+            })
+          }
+        },
+        { type: 'separator' },
+        { label: 'haszno.com megnyitása', click: () => void shell.openExternal('https://haszno.com') }
+      ]
+    }
+  ]
+  return Menu.buildFromTemplate(template)
+}
