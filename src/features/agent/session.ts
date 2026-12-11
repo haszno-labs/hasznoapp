@@ -1,4 +1,8 @@
 import { AcpConnection, adapterEnv, spawnAdapter, type RpcError } from './acp'
+import {
+  ADS_SERVER, ADS_WRITE_TOOLS, buildMcpServers, decideAdsPermission, deniedExecuteMessage, describeAdsApproval,
+  isExecute, parseToolName, parseToolOutput, sameTarget, stripToolPrefix, type DryRun,
+} from './ads-logic'
 import type { AgentEvent, AgentSession, AgentSessionOptions, AgentState } from './types'
 
 const SYSTEM_PROMPT = `Te vagy a Haszno Vászon-AI, a bolt tulajdonosának saját Claude Code-jában. A Haszno eszközeivel segítesz a webáruház kezelésében.
@@ -18,15 +22,18 @@ Versenyjogi szabályok:
 - Ne sugallj árkoordinációt vagy árak megosztását a boltok között. Ne javasolj olyan árat, amelyet minden boltnak használnia kellene.
 - Ne használj olyan kifejezéseket, mint „összehangolt ár” vagy „közös ár”.`
 
+const ADS_PROMPT = `
+
+A haszno-ads MCP-szerver a Google Ads-fiókot kezeli (ads_* eszközök). Az olvasó eszközök szabadon hívhatók. Minden módosító eszköz először előnézetet ad (execute elhagyva vagy false): azt mindig kérd előbb, és foglald össze. Valódi módosítást (execute=true) csak akkor hívj, ha a felhasználó kérte; azt a felület külön jóváhagyásra viszi. A költségkeret-védelem (budget_guard) tiltását nem lehet megkerülni; ha elutasít, magyarázd el.`
+
 const TOOL_LIMIT = 40
-const MCP_PREFIX = 'mcp__haszno__'
 const WRITE_OPERATION = /\b(?:write|edit|create|add|update|set|save|delete|remove|publish|unpublish|apply|undo|restore|batch|import|upload|insert|patch|rename|move|execute|mutate|cancel|refund|approve|reject|enable|disable|archive|send|reorder|duplicate|replace|post|put|commit|upsert|sync|bulk)\b/i
 const TOOL_STATUS = new Map<string, ToolEvent['status']>([
   ['pending', 'pending'], ['in_progress', 'running'], ['completed', 'done'], ['failed', 'failed'],
 ])
 
 type ToolEvent = Extract<AgentEvent, { type: 'tool' }>
-type Tool = { name?: string; title?: string; kind?: string; status: ToolEvent['status']; detail?: string }
+type Tool = { name?: string; input?: Record<string, unknown>; title?: string; kind?: string; status: ToolEvent['status']; detail?: string }
 type Permission = { options: unknown[]; resolve: (result: unknown) => void }
 const cancelled = { outcome: { outcome: 'cancelled' } }
 const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -66,6 +73,7 @@ class LocalAgentSession implements AgentSession {
   private permissions = new Map<string, Permission>()
   private nextPermissionId = 1
   private tools = new Map<string, Tool>()
+  private dryRuns: DryRun[] = []
   private cancelling = false
 
   constructor(private opts: AgentSessionOptions) {}
@@ -93,7 +101,7 @@ class LocalAgentSession implements AgentSession {
 
     let conn: AcpConnection | undefined
     try {
-      const { command, cwd, token, mcpUrl, scope } = this.opts
+      const { command, cwd, token, mcpUrl, scope, adsCommand, adsOnly } = this.opts
       conn = new AcpConnection(
         spawnAdapter(command, [], adapterEnv(token), cwd),
         (method, params) => { if (this.connection === conn) this.onNotification(method, params) },
@@ -120,9 +128,9 @@ class LocalAgentSession implements AgentSession {
       })
       const session = await conn.request<{ sessionId: string; modes?: { currentModeId?: string } }>('session/new', {
         cwd,
-        mcpServers: [{ type: 'http', name: 'haszno', url: mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }],
+        mcpServers: buildMcpServers({ mcpUrl, token, adsCommand, adsOnly }),
         _meta: {
-          systemPrompt: SYSTEM_PROMPT + (scope === 'read' ? '\n\nCsak olvasási jogod van; ne próbálj módosítani.' : ''),
+          systemPrompt: SYSTEM_PROMPT + (adsCommand ? ADS_PROMPT : '') + (scope === 'read' ? '\n\nCsak olvasási jogod van; ne próbálj módosítani.' : ''),
           claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true } },
         },
       })
@@ -145,6 +153,7 @@ class LocalAgentSession implements AgentSession {
     const trimmed = text.trim()
     if (this.state !== 'ready' || !conn || !sessionId || !trimmed) return
     this.tools.clear()
+    this.dryRuns = []
     this.cancelling = false
     const userText = this.redactToken(trimmed)
     const response = conn.request<{ stopReason?: string }>('session/prompt', {
@@ -244,17 +253,29 @@ class LocalAgentSession implements AgentSession {
     const output = resultPreview(call.rawOutput)
     const tool: Tool = {
       name: toolName(call) ?? previous?.name,
+      input: record(call.rawInput) ?? previous?.input,
       title: str(call.title) ?? previous?.title,
       kind: str(call.kind) ?? previous?.kind,
       status: TOOL_STATUS.get(str(call.status) ?? '') ?? previous?.status ?? 'pending',
       detail: output === undefined ? previous?.detail : this.redactToken(output).slice(0, 2000),
     }
     this.tools.set(id, tool)
+    this.rememberDryRun(tool, call)
     return tool
   }
 
+  /** Keeps a completed ads dry-run so a later execute=true approval card can show old → new values. */
+  private rememberDryRun(tool: Tool, call: Record<string, unknown>): void {
+    const ref = parseToolName(tool.name)
+    if (ref?.server !== ADS_SERVER || !ADS_WRITE_TOOLS.has(ref.tool) || tool.status !== 'done' || !tool.input || isExecute(tool.input)) return
+    const output = parseToolOutput(call.rawOutput)
+    if (!output || output.error !== undefined) return
+    this.dryRuns.push({ tool: ref.tool, input: tool.input, output })
+    if (this.dryRuns.length > 20) this.dryRuns.shift()
+  }
+
   private title(tool: Tool): string {
-    return this.redactToken((tool.title || tool.name || 'Haszno').replace(/^mcp__haszno__/, ''))
+    return this.redactToken(stripToolPrefix(tool.title || tool.name || 'Haszno'))
   }
 
   private async onRequest(method: string, params: unknown): Promise<unknown> {
@@ -270,17 +291,37 @@ class LocalAgentSession implements AgentSession {
     const options: unknown[] = request.options
     const name = tool.name ?? tool.title
     const title = this.title(tool)
+    const ref = parseToolName(tool.name)
+    if (ref?.server === ADS_SERVER) return this.onAdsPermission(ref.tool, tool, options, title)
     if (this.opts.scope === 'read' && looksLikeWrite(name, tool.kind, tool.title)) {
       this.emit({ type: 'text', role: 'agent', text: `Csak olvasási jogom van, ezért elutasítottam a módosítást (${title}).` })
       return permissionOutcome(options, false)
     }
-    if (!name?.startsWith(MCP_PREFIX)) return permissionOutcome(options, false)
+    if (ref?.server !== 'haszno') return permissionOutcome(options, false)
 
     const permissionId = String(this.nextPermissionId++)
     return new Promise((resolve) => {
       this.permissions.set(permissionId, { options, resolve })
       const detail = resultPreview(call.rawInput)
       this.emit({ type: 'permission', id: permissionId, title, ...(detail && { detail: this.redactToken(detail).slice(0, 2000) }) })
+    })
+  }
+
+  /** Google Ads policy (see ads-logic): reads and dry-runs pass, execute=true asks (write scope) or is denied (read scope). */
+  private onAdsPermission(toolName: string, tool: Tool, options: unknown[], title: string): unknown {
+    const decision = decideAdsPermission({ scope: this.opts.scope, tool: toolName, input: tool.input })
+    if (decision === 'allow') return permissionOutcome(options, true)
+    if (decision === 'deny') {
+      if (ADS_WRITE_TOOLS.has(toolName)) this.emit({ type: 'text', role: 'agent', text: deniedExecuteMessage(toolName) })
+      else this.emit({ type: 'text', role: 'agent', text: `Ismeretlen Google Ads eszközt elutasítottam (${title}).` })
+      return permissionOutcome(options, false)
+    }
+    const dryRun = [...this.dryRuns].reverse().find((d) => d.tool === toolName && tool.input && sameTarget(d.input, tool.input))
+    const card = describeAdsApproval(toolName, tool.input, dryRun)
+    const permissionId = String(this.nextPermissionId++)
+    return new Promise((resolve) => {
+      this.permissions.set(permissionId, { options, resolve })
+      this.emit({ type: 'permission', id: permissionId, title: this.redactToken(card.title), detail: this.redactToken(card.detail).slice(0, 2000) })
     })
   }
 

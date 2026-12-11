@@ -16,12 +16,18 @@ const windows = process.platform === 'win32'
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
 const systemCommand = (name: string) => join(systemRoot, 'System32', name)
 
-export function spawnAdapter(command: string, args: [] | ['--version'], env: NodeJS.ProcessEnv, cwd?: string): ChildProcessWithoutNullStreams {
+/** Fixed, app-chosen arguments only: anything beyond plain words would need cmd.exe escaping, so refuse it. */
+function cmdArgs(args: readonly string[]): string {
+  if (!args.every((arg) => /^[\w.-]+$/.test(arg))) throw new Error('Unsafe argument for a .cmd launcher.')
+  return args.map((arg) => ` ${arg}`).join('')
+}
+
+export function spawnAdapter(command: string, args: readonly string[], env: NodeJS.ProcessEnv, cwd?: string): ChildProcessWithoutNullStreams {
   const options = { cwd, env, shell: false, detached: true, windowsHide: true }
   if (windows && /\.cmd$/i.test(command)) {
     // Adapted from stablyai/orca (MIT). /s removes the outer quotes and preserves the quoted script path.
     // Expand the path from an environment variable so percent signs in it are treated as data.
-    return spawn(systemCommand('cmd.exe'), ['/d', '/v:off', '/s', '/c', `""%HASZNO_ACP_ENTRY%"${args.length ? ' --version' : ''}"`], {
+    return spawn(systemCommand('cmd.exe'), ['/d', '/v:off', '/s', '/c', `""%HASZNO_ACP_ENTRY%"${cmdArgs(args)}"`], {
       ...options,
       env: { ...env, HASZNO_ACP_ENTRY: command },
       windowsVerbatimArguments: true,

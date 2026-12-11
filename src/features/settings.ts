@@ -22,6 +22,12 @@ export interface Settings {
   updateChannel: 'stable' | 'beta'
   /** Last app version whose „Újdonságok” card was shown ('' = never). */
   lastSeenVersion: string
+  /** Weekly unattended Google Ads review (read scope) via the local agent. Off by default. */
+  adsWeeklyEnabled: boolean
+  /** 0 = vasárnap … 6 = szombat. */
+  adsWeeklyDay: number
+  /** Local hour 0–23. */
+  adsWeeklyHour: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -34,6 +40,9 @@ export const DEFAULT_SETTINGS: Settings = {
   unloadWhenHiddenMinutes: 15,
   updateChannel: 'stable',
   lastSeenVersion: '',
+  adsWeeklyEnabled: false,
+  adsWeeklyDay: 1,
+  adsWeeklyHour: 8,
 }
 
 export function parseSettings(raw: unknown): Settings {
@@ -47,6 +56,9 @@ export function parseSettings(raw: unknown): Settings {
       if (v === 'stable' || v === 'beta') s.updateChannel = v
     } else if (key === 'labelPrinter') {
       if (v === null || (typeof v === 'string' && v.length > 0 && v.length < 256)) s.labelPrinter = v as string | null
+    } else if (key === 'adsWeeklyDay' || key === 'adsWeeklyHour') {
+      const max = key === 'adsWeeklyDay' ? 6 : 23
+      if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max) s[key] = v
     } else if (typeof v === typeof d) {
       if (typeof v === 'number' && !(Number.isFinite(v) && v >= 0 && v <= 24 * 60)) continue
       ;(s as unknown as Record<string, unknown>)[key] = v

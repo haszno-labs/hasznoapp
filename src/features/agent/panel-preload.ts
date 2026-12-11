@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('hasznoAgent', {
   permission: (id: string, allow: boolean) => ipcRenderer.send('agent-panel:action', 'permission', id, allow),
   copy: (text: string) => ipcRenderer.send('agent-panel:action', 'copy', text),
   openPairing: () => ipcRenderer.send('agent-panel:action', 'open-pairing'),
+  ads: (name: string) => ipcRenderer.send('agent-panel:action', 'ads', name),
+  adsExecute: () => ipcRenderer.send('agent-panel:action', 'ads-execute'),
   retry: () => ipcRenderer.send('agent-panel:action', 'retry'),
   close: () => ipcRenderer.send('agent-panel:action', 'close'),
   onEvent: (cb: (event: AgentEvent) => void) => ipcRenderer.on('agent-panel:event', (_e, event) => { cb(event) }),

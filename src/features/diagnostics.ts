@@ -16,6 +16,7 @@ import {
   probeText,
   reportFileName,
   stripUrl,
+  type DiagRow,
   type DiagSection,
   type ProbeResult
 } from './diagnostics-logic'
@@ -23,6 +24,8 @@ import {
 export interface DiagnosticsOptions {
   /** Short human text of the updater state, e.g. „naprakész”. Optional; the planner may pass it from the updater. */
   getUpdateStatus?: () => string
+  /** Extra rows for a „Google Ads” section (CLI state, weekly review last run / skip reason). */
+  getAdsRows?: () => DiagRow[]
 }
 
 async function probe(ctx: AppContext, urlPath: string, withSession: boolean): Promise<ProbeResult> {
@@ -103,7 +106,8 @@ async function collect(ctx: AppContext, opts: DiagnosticsOptions): Promise<DiagS
         { label: 'Gyorskeresés', value: s.quickSearchShortcut },
         { label: 'Memóriakímélés (perc)', value: String(s.unloadWhenHiddenMinutes) }
       ]
-    }
+    },
+    ...(opts.getAdsRows ? [{ title: 'Google Ads', rows: opts.getAdsRows() }] : [])
   ]
 }
 

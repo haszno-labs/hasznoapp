@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { adapterEnv, killAdapter, spawnAdapter } from './acp'
+import { adsConfigured, MIN_CLI_VERSION, versionAtLeast, type AdsInfo } from './ads-logic'
 import type { AdapterInfo } from './types'
 
 const hints = {
@@ -45,20 +46,24 @@ async function versionOf(path: string): Promise<string | undefined> {
   }
 }
 
-export async function detectAdapter(): Promise<AdapterInfo> {
+async function searchDirectories(): Promise<string[]> {
   const home = homedir()
   const nvm = join(home, '.nvm', 'versions', 'node')
   const nodeVersions = await readdir(nvm).catch(() => [] as string[])
   nodeVersions.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
   const windows = process.platform === 'win32'
-  const directories = new Set([
+  return [...new Set([
     ...(process.env.PATH ?? '').split(delimiter).map((entry) => entry.replace(/^"(.*)"$/, '$1')).filter(Boolean),
     join(home, '.local', 'bin'), join(home, '.npm-global', 'bin'), '/usr/local/bin', '/opt/homebrew/bin',
     ...nodeVersions.map((version) => join(nvm, version, 'bin')),
     ...(windows && process.env.APPDATA ? [join(process.env.APPDATA, 'npm')] : []),
-  ].map((dir) => resolve(dir)))
+  ].map((dir) => resolve(dir)))]
+}
+
+export async function detectAdapter(): Promise<AdapterInfo> {
+  const windows = process.platform === 'win32'
   const names = windows ? ['claude-agent-acp.exe', 'claude-agent-acp.cmd'] : ['claude-agent-acp']
-  for (const directory of directories) {
+  for (const directory of await searchDirectories()) {
     for (const name of names) {
       const path = join(directory, name)
       const version = await versionOf(path)
@@ -66,4 +71,49 @@ export async function detectAdapter(): Promise<AdapterInfo> {
     }
   }
   return { found: false, ...hints }
+}
+
+/** Runs the haszno CLI with fixed arguments and returns stdout (null on failure / timeout). The Google Ads token stays inside the CLI. */
+async function runCli(path: string, args: string[], timeoutMs: number): Promise<string | null> {
+  try {
+    await access(path, constants.X_OK)
+    const child = spawnAdapter(path, args, adapterEnv())
+    return await new Promise((done) => {
+      let output = ''
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => { output = (output + chunk).slice(0, 65536) })
+      child.stderr.on('data', () => {})
+      child.stdin.on('error', () => {})
+      child.stdin.end()
+      const timeout = setTimeout(() => {
+        killAdapter(child)
+        child.stdout.destroy()
+        child.stderr.destroy()
+        done(null)
+      }, timeoutMs)
+      child.once('error', () => { clearTimeout(timeout); done(null) })
+      child.once('close', (code) => { clearTimeout(timeout); done(code === 0 ? output : null) })
+    })
+  } catch {
+    return null
+  }
+}
+
+/** Finds the `haszno` CLI, checks it is ≥ MIN_CLI_VERSION and that Google Ads is configured (`haszno ads status --json`). */
+export async function detectAds(): Promise<AdsInfo> {
+  const windows = process.platform === 'win32'
+  const names = windows ? ['haszno.exe', 'haszno.cmd'] : ['haszno']
+  let oldest: AdsInfo | undefined
+  for (const directory of await searchDirectories()) {
+    for (const name of names) {
+      const path = join(directory, name)
+      if (inShims(path)) continue
+      const out = await runCli(path, ['--version'], 4000)
+      const version = out?.match(/\bv?\d+\.\d+\.\d+/)?.[0]?.replace(/^v/, '')
+      if (!version) continue
+      if (!versionAtLeast(version, MIN_CLI_VERSION)) { oldest ??= { state: 'old-cli', path, version }; continue }
+      const status = await runCli(path, ['ads', 'status', '--json'], 8000)
+      return { state: status !== null && adsConfigured(status) ? 'ready' : 'not-configured', path, version }
+    }
+  }
+  return oldest ?? { state: 'no-cli' }
 }

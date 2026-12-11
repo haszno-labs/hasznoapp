@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import type { AdsStatusView } from './ads-logic'
+import type { WeeklySummary } from './ads-weekly-store'
 import type { AgentEvent, AgentScope } from './types'
 
 export interface AgentPanelState {
@@ -8,6 +10,12 @@ export interface AgentPanelState {
   notice: { text: string; error: boolean } | null
   conversation: number
   open: boolean
+  /** Google Ads setup state (null = not detected yet). */
+  ads: AdsStatusView | null
+  /** Last weekly review summary (text only). */
+  summary: WeeklySummary | null
+  /** Transient: open the summary section (set when the notification was clicked). */
+  summaryOpen?: boolean
   prefill?: string
 }
 
@@ -17,6 +25,8 @@ interface AgentPanelBridge {
   permission(id: string, allow: boolean): void
   copy(text: string): void
   openPairing(): void
+  ads(name: string): void
+  adsExecute(): void
   retry(): void
   close(): void
   onEvent(cb: (event: AgentEvent) => void): void
@@ -47,6 +57,15 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   const pair = document.querySelector<HTMLButtonElement>('#pair')!
   const copy = document.querySelector<HTMLButtonElement>('#copy')!
   const retry = document.querySelector<HTMLButtonElement>('#retry')!
+  const adsBox = document.querySelector<HTMLElement>('#ads')!
+  const adsHint = document.querySelector<HTMLElement>('#adsHint')!
+  const adsCommand = document.querySelector<HTMLElement>('#adsCommand')!
+  const adsCopy = document.querySelector<HTMLButtonElement>('#adsCopy')!
+  const adsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#adsActions button'))
+  const summaryBox = document.querySelector<HTMLDetailsElement>('#summary')!
+  const summaryTitle = document.querySelector<HTMLElement>('#summaryTitle')!
+  const summaryText = document.querySelector<HTMLElement>('#summaryText')!
+  const execute = document.querySelector<HTMLButtonElement>('#execute')!
   const stop = document.querySelector<HTMLButtonElement>('#stop')!
   const input = document.querySelector<HTMLTextAreaElement>('#prompt')!
   const send = document.querySelector<HTMLButtonElement>('#send')!
@@ -172,12 +191,34 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       const focus = phase === 'not-paired' && state.prefill === undefined ? pair : input
       focus.focus()
     }
+    const live = phase === 'ready' || phase === 'busy'
+    const ads = state.ads
+    adsBox.hidden = !live || !ads
+    adsHint.textContent = ads?.text ?? ''
+    adsCommand.hidden = !ads?.command
+    adsCommand.textContent = ads?.command ?? ''
+    adsCopy.hidden = !ads?.command
+    document.querySelector<HTMLElement>('#adsActions')!.hidden = ads?.state !== 'ready'
+    for (const button of adsButtons) button.disabled = phase !== 'ready'
+    summaryBox.hidden = !state.summary
+    if (state.summary) {
+      const when = new Date(state.summary.at).toLocaleString('hu-HU', { dateStyle: 'medium', timeStyle: 'short' })
+      summaryTitle.textContent = 'Heti Google Ads áttekintés — ' + when + (state.summary.count ? ' (' + state.summary.count + ' javaslat)' : '')
+      summaryText.textContent = state.summary.text
+      if (state.summaryOpen) summaryBox.open = true
+    }
+    execute.hidden = !state.summary || !state.summary.count
+    execute.disabled = phase !== 'ready' || ads?.state !== 'ready' || state.scope !== 'write'
+    execute.title = state.scope !== 'write' ? 'Csak írási jogú párosítással: párosítsd újra az appot írási joggal.' : ''
     refreshSend()
   })
 
   panel.querySelector<HTMLButtonElement>('#close')!.onclick = () => bridge.close()
   pair.onclick = () => bridge.openPairing()
   retry.onclick = () => bridge.retry()
+  for (const button of adsButtons) button.onclick = () => bridge.ads(button.dataset.ads ?? '')
+  adsCopy.onclick = () => { if (current?.ads?.command) bridge.copy(current.ads.command) }
+  execute.onclick = () => bridge.adsExecute()
   stop.onclick = () => bridge.cancel()
   copy.onclick = () => { if (current?.command) bridge.copy(current.command) }
   input.oninput = refreshSend
@@ -214,6 +255,7 @@ button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outl
 .agent{align-self:flex-start;background:#f3f5f7}.card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
 .card .chip{margin-left:8px}.detail{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:4px 0 0}
 .actions{display:flex;flex-wrap:wrap;gap:8px}.card .actions{margin-top:8px}
+#ads,#summary{border:1px solid var(--border);border-radius:10px;padding:10px}#ads .actions,#summary .actions{margin-top:8px}#adsHint{font-size:13px;color:var(--muted)}#adsCommand{display:block;margin-top:6px;padding:6px}#summary summary{cursor:pointer;font-weight:600}#summaryText{max-height:30vh;overflow:auto}
 p{margin:0}#setup,#notice{overflow-wrap:anywhere}#status{white-space:pre-line}#notice{color:#115e59}#notice.error{color:#991b1b}
 #setup:has(.actions button:not([hidden])) .actions{margin-top:8px}#command{display:block;margin-top:8px;padding:6px;white-space:pre-wrap}
 code{border-radius:4px;background:#e8edee;padding:1px 3px}
@@ -243,6 +285,17 @@ export const AGENT_PANEL_HTML = `<!doctype html>
         <button id="retry" class="secondary" hidden>Újrapróbálom</button>
       </div>
     </div>
+    <section id="ads" hidden><p id="adsHint"></p><code id="adsCommand" hidden></code>
+      <div class="actions"><button id="adsCopy" class="secondary" hidden>Parancs másolása</button></div>
+      <div id="adsActions" class="actions" hidden aria-label="Google Ads">
+        <button class="secondary" data-ads="weekly">Heti áttekintés</button>
+        <button class="secondary" data-ads="waste">Pazarló kampányok</button>
+        <button class="secondary" data-ads="sync">Költés szinkron (előnézet)</button>
+      </div>
+    </section>
+    <details id="summary" hidden><summary id="summaryTitle"></summary><p id="summaryText" class="detail"></p>
+      <div class="actions"><button id="execute" hidden>Javaslatok végrehajtása</button></div>
+    </details>
     <div id="messages" role="log" aria-label="Beszélgetés"></div>
   </div>
   <footer>

@@ -27,7 +27,22 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Címkenyomtatás:** a szállítási címke egyenesen a kiválasztott nyomtatóra megy (Linux, CUPS).
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
+- **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
 - A **Beállítások** menüből minden kapcsolható.
+
+## Google Ads az agentben
+
+Ha a gépen van **`haszno` CLI ≥ 0.14.0** (`npm i -g @haszno/cli`) és be van állítva a Google Ads (`haszno ads setup`),
+az agent a helyi `haszno ads mcp` szervert is megkapja (`haszno-ads`). A Google Ads-kulcs a CLI-nél marad, az app nem olvassa.
+A panel jelzi, ha valami hiányzik („bekötve / nincs beállítva / frissítsd a CLI-t”), és három gyorsgombot ad:
+**Heti áttekintés**, **Pazarló kampányok**, **Költés szinkron (előnézet)**.
+
+- Olvasó eszközök és az előnézetek (`execute` nélkül) jóváhagyás nélkül futnak.
+- Minden valódi módosítás (`execute=true`) **mindig külön jóváhagyást kér**, írási módban is; olvasási módban automatikusan elutasítva.
+- **Heti Google Ads áttekintés** (Beállítások, alapból ki): választható nap és óra (alapból hétfő 8:00). Csak olvasási módban fut,
+  csak ha be vagy jelentkezve, párosítva vagy, és a Google Ads elérhető. Alvás után is pótolja, de legfeljebb egyszer.
+  Az összefoglaló szövege (kulcsok nélkül) eltárolódik, értesítés jelzi, a **Javaslatok végrehajtása** gomb pedig
+  interaktív beszélgetést indít, ahol minden módosítást külön jóvá kell hagynod. A kihagyások oka a Diagnosztikában látszik.
 
 ## Frissítés
 

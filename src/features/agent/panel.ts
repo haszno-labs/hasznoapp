@@ -5,7 +5,9 @@ import type { AppContext } from '../context'
 import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
 import { createPkce, exchangePairCode, pairingPageUrl, parsePairLink } from './pairing'
 import type { createTokenStore } from './token-store'
-import type { AdapterInfo, AgentEvent, AgentSession, AgentState } from './types'
+import { adsActionPrompt, adsStatusView, EXECUTE_PROPOSALS_PROMPT, type AdsInfo } from './ads-logic'
+import type { WeeklySummary } from './ads-weekly-store'
+import type { AdapterInfo, AgentEvent, AgentScope, AgentSession, AgentState } from './types'
 
 interface AgentPanelDeps {
   getSession(): AgentSession | null
@@ -13,6 +15,15 @@ interface AgentPanelDeps {
   adapter(): Promise<AdapterInfo>
   tokens: ReturnType<typeof createTokenStore>
   pairUrl: string
+  /** Google Ads availability (local haszno CLI); `fresh` forces a re-detect. */
+  adsInfo(fresh: boolean): Promise<AdsInfo>
+  adsSummary(): WeeklySummary | null
+  /** Drop the current session so the proposals run in a fresh conversation (scope stays the paired token's). */
+  startExecuteSession(): void
+  /** Scope the next/current session uses: always the paired token's scope. */
+  effectiveScope(): AgentScope | null
+  /** True when the running session was started without the haszno-ads server although it is available now (or the reverse). */
+  sessionStale(): boolean
 }
 
 const WIDTH = 420
@@ -20,6 +31,7 @@ const MIN_PAGE_WIDTH = 680
 
 export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   open(prefill?: string): void
+  showSummary(): void
   toggle(): void
   handlePairLink(url: string): Promise<void>
   dispose(): void
@@ -38,7 +50,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   const page = win.webContents
   const pageView = win.contentView.children.find((child) => child instanceof WebContentsView && child.webContents === page)
   const state: AgentPanelState = {
-    status: { type: 'status', state: 'idle' }, scope: null, command: '', notice: null, conversation: 0, open: false
+    status: { type: 'status', state: 'idle' }, scope: null, command: '', notice: null, conversation: 0, open: false,
+    ads: null, summary: null
   }
   const queued: AgentEvent[] = []
   const permissions = new Set<string>()
@@ -77,8 +90,10 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
 
   function publish(): void {
     if (!ready || disposed || wc.isDestroyed()) return
+    state.summary = deps.adsSummary()
     wc.send('agent-panel:state', state)
     delete state.prefill
+    delete state.summaryOpen
   }
 
   function setStatus(phase: AgentState, message?: string): void {
@@ -116,13 +131,24 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       bind(null)
       credential = next
     }
-    state.scope = stored?.scope ?? null
+    state.scope = stored ? deps.effectiveScope() ?? stored.scope : null
     return stored !== null
   }
 
+  async function loadAds(): Promise<void> {
+    try {
+      state.ads = adsStatusView(await deps.adsInfo(true))
+    } catch {
+      state.ads = null
+    }
+  }
+
   async function loadAgent(): Promise<void> {
+    await loadAds()
+    if (disposed) return
     if (!syncToken()) return setStatus('not-paired')
-    if (bound && deps.getSession() === bound && ['ready', 'busy', 'starting'].includes(bound.state)) {
+    if (bound && deps.getSession() === bound && ['ready', 'busy', 'starting'].includes(bound.state) &&
+      !(bound.state === 'ready' && deps.sessionStale())) {
       return publish()
     }
     bind(null)
@@ -172,6 +198,26 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     view.setVisible(false)
     layout()
     if (win && !win.isDestroyed()) win.webContents.focus()
+  }
+
+  function showSummary(): void {
+    state.summaryOpen = true
+    open()
+  }
+
+  /** „Javaslatok végrehajtása”: a fresh interactive write-scope conversation; the agent still needs approval per execute=true. */
+  async function executeProposals(): Promise<void> {
+    const summary = deps.adsSummary()
+    if (!summary || state.ads?.state !== 'ready' || state.status.state !== 'ready' || !syncToken()) return
+    // Executing proposals needs a write pairing; a read-only pairing never gets write tools.
+    if (deps.tokens.get()?.scope !== 'write') return
+    deps.startExecuteSession()
+    state.conversation++
+    queued.length = 0
+    bind(null)
+    await refresh()
+    if (disposed || !bound || bound.state !== 'ready') return
+    await prompt(EXECUTE_PROPOSALS_PROMPT(summary.text))
   }
 
   function toggle(): void {
@@ -244,7 +290,12 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       ctx.openExternal(pairingPageUrl(deps.pairUrl, pkce.challenge))
     }
     else if (name === 'retry') void refresh()
-    else if (name === 'copy' && state.command && value === state.command) clipboard.writeText(state.command)
+    else if (name === 'copy' && typeof value === 'string' && value && (value === state.command || value === state.ads?.command)) clipboard.writeText(value)
+    else if (name === 'ads' && state.ads?.state === 'ready' && state.status.state === 'ready') {
+      const text = adsActionPrompt(value)
+      if (text) void prompt(text)
+    }
+    else if (name === 'ads-execute') void executeProposals()
     else if (name === 'send' && typeof value === 'string' && value.trim()) void prompt(value.trim())
     else if (bound && deps.getSession() === bound) {
       if (name === 'cancel' && bound.state === 'busy') bound.cancel()
@@ -289,5 +340,5 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (!disposed) ctx.log('Az agent panel felülete nem töltődött be.')
   })
 
-  return { open, toggle, handlePairLink, dispose }
+  return { open, showSummary, toggle, handlePairLink, dispose }
 }

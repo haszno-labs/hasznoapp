@@ -23,11 +23,14 @@ import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
-import { detectAdapter } from './features/agent/detect'
+import { detectAdapter, detectAds } from './features/agent/detect'
+import { installAdsWeekly } from './features/agent/ads-install'
+import { createWeeklyStore } from './features/agent/ads-weekly-store'
+import type { AdsInfo } from './features/agent/ads-logic'
 import { installAgentPanel } from './features/agent/panel'
 import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
-import type { AdapterInfo, AgentSession, PairResult } from './features/agent/types'
+import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -311,6 +314,7 @@ let lastUpdateStatus: UpdateStatus | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
+let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | null = null
 
 /** Local Haszno agent: the user's own Claude Code via ACP, with Haszno as its only MCP server. */
 function installAgent(agentCtx: AppContext): (url: string) => boolean {
@@ -320,8 +324,30 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   let current: AgentSession | null = null
   let active: PairResult | null = null
   let detected: AdapterInfo | undefined
+  const weeklyStore = createWeeklyStore(path.join(userData, 'ads-weekly.json'))
+  // Google Ads (local haszno CLI) detection, cached for a minute so reopening the panel does not respawn the CLI.
+  let adsCache: { info: AdsInfo; at: number } | null = null
+  const adsInfo = async (fresh: boolean): Promise<AdsInfo> => {
+    if (!adsCache || fresh && Date.now() - adsCache.at > 60_000 || Date.now() - adsCache.at > 10 * 60_000) {
+      adsCache = { info: await detectAds(), at: Date.now() }
+    }
+    return adsCache.info
+  }
+  const adsCommandOf = (info: AdsInfo | undefined): string | undefined => (info?.state === 'ready' ? info.path : undefined)
+  // The session scope is always the paired token's scope: a read-only pairing never gets write tools, and
+  // „Javaslatok végrehajtása” only starts a fresh conversation (execute=true still asks every time).
+  let currentAds: string | undefined
+  let currentScope: AgentScope | undefined
   const panel = installAgentPanel(agentCtx, {
     tokens,
+    adsInfo,
+    adsSummary: () => weeklyStore.get().summary,
+    startExecuteSession: () => {
+      current?.dispose()
+      current = null
+    },
+    effectiveScope: () => tokens.get()?.scope ?? null,
+    sessionStale: () => !!current && currentAds !== adsCommandOf(adsCache?.info),
     pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
     getSession: () => current,
     adapter: async () => (detected = await detectAdapter()),
@@ -329,21 +355,45 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       const saved = tokens.get()
       const command = detected?.path
       if (!saved || !command) return null
-      if (current && active?.token === saved.token && active.scope === saved.scope &&
+      const scope = saved.scope
+      const adsCommand = adsCommandOf(adsCache?.info)
+      if (current && active?.token === saved.token && currentScope === scope && currentAds === adsCommand &&
         ['idle', 'starting', 'ready', 'busy'].includes(current.state)) return current
       current?.dispose()
       current = null
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
       current = createAgentSession({
         command, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
-        token: saved.token, scope: saved.scope, log: agentCtx.log
+        token: saved.token, scope, adsCommand, log: agentCtx.log
       })
       active = saved
+      currentScope = scope
+      currentAds = adsCommand
       return current
     }
   })
   agentPanel = panel
+  const weekly = installAdsWeekly(agentCtx, {
+    store: weeklyStore,
+    isSignedIn: () => checkSignedIn(5 * 60_000),
+    isPaired: () => tokens.get() !== null,
+    adsInfo,
+    showSummary: () => panel.showSummary(),
+    async createReadSession(adsCommand) {
+      const saved = tokens.get()
+      const adapter = await detectAdapter()
+      if (!saved || !adapter.path) return null
+      fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
+      // Always READ scope and ads-only: every execute=true is auto-denied, whatever the stored token allows.
+      return createAgentSession({
+        command: adapter.path, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
+        token: saved.token, scope: 'read', adsCommand, adsOnly: true, log: agentCtx.log
+      })
+    }
+  })
+  adsWeeklyRows = weekly.rows
   const disposeAgent = (): void => {
+    weekly.dispose()
     panel.dispose()
     current?.dispose()
     current = null
@@ -486,7 +536,7 @@ function installFeatures(): void {
     ['memory', () => installMemorySaver(makeContext('memory', base))],
     ['crash', () => installCrashRecovery(makeContext('crash', base))],
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
-    ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText }))],
+    ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }))],
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
     ['palette', () => installCommandPalette(makeContext('palette', base), paletteActions)]
   ]
