@@ -1,3 +1,4 @@
+import * as path from 'node:path'
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -116,7 +117,7 @@ test('package type marker parsing and fallbacks', () => {
   assert.equal(parsePackageTypeMarker('snap'), null)
 
   const marker = (v: string) => (f: string) => {
-    assert.equal(f, '/res/package-type')
+    assert.equal(f, path.join('/res', 'package-type')) // Windows: \res\package-type
     return v
   }
   assert.equal(readLinuxPackageType({ resourcesPath: '/res', env: {}, readFile: marker('deb') }), 'deb')
