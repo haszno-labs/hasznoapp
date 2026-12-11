@@ -9,6 +9,11 @@ on:
     paths: [package.json]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      rollout:
+        description: 'Fokozatos kiadás: a felhasználók hány százaléka kapja meg (1-100). 100 = mindenki.'
+        required: false
+        default: '100'
 
 permissions:
   contents: write
@@ -98,9 +103,19 @@ jobs:
     needs: [prepare, build]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      ROLLOUT: ${{ inputs.rollout || '100' }}
     steps:
+      - uses: actions/checkout@v4
+      - name: Fokozatos kiadás a frissítési feedekben
+        if: env.ROLLOUT != '100'
+        run: |
+          mkdir -p feeds
+          gh release download "$TAG" --dir feeds --pattern 'latest*.yml' --pattern 'beta*.yml' --pattern 'alpha*.yml'
+          node scripts/set-rollout.mjs "$ROLLOUT" feeds/*.yml
+          gh release upload "$TAG" --clobber feeds/*.yml
       - name: Kiadás közzététele (ettől kezdve kapják meg a futó appok)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release edit "${{ needs.prepare.outputs.tag }}" --draft=false
+        run: gh release edit "$TAG" --draft=false

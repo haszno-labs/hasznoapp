@@ -74,7 +74,11 @@ pnpm dist:linux     # helyi .deb + AppImage a release/ mappába
 3. Ha bármelyik platform elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést.
 
 Kézi `vX.Y.Z` tag és kézi indítás (Actions → Release → Run workflow) is működik. Ugyanaz a verzió soha nem jelenik meg kétszer.
-A `-beta.1` végű verziók előzetes kiadásként jelennek meg.
+A `-beta.1` végű verziók előzetes kiadásként jelennek meg: csak azok kapják meg, akik a
+**Beállítások → Frissítési csatorna → Béta** opciót választották.
+
+**Fokozatos kiadás:** Actions → Release → Run workflow, `rollout` = pl. `10`. Ekkor a felhasználók ~10%-a kapja meg
+az új verziót (gépenként állandó sorsolással). Bővítés később: Actions → **Rollout** → tag + új százalék (`100` = mindenki).
 
 ---
 

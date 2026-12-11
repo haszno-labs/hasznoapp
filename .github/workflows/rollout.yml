@@ -1,0 +1,34 @@
+name: Rollout
+
+# Widen (or pause) the staged rollout of an already published release.
+# Run: Actions -> Rollout -> tag (e.g. v0.3.0) + percentage (1-100). 100 removes the limit.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, e.g. v0.3.0'
+        required: true
+      percentage:
+        description: 'New rollout percentage (1-100)'
+        required: true
+        default: '100'
+
+permissions:
+  contents: write
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+      PCT: ${{ inputs.percentage }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rewrite stagingPercentage in the update feeds
+        run: |
+          mkdir -p feeds
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir feeds \
+            --pattern 'latest*.yml' --pattern 'beta*.yml' --pattern 'alpha*.yml'
+          node scripts/set-rollout.mjs "$PCT" feeds/*.yml
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber feeds/*.yml
