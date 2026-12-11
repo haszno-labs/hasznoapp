@@ -1,7 +1,7 @@
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.)
 
 export const FIRST_CHECK_DELAY_MS = 10_000
-export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
+export const CHECK_INTERVAL_MS = 60 * 60 * 1000
 export const RETRY_BASE_MS = 60 * 60 * 1000
 export const RETRY_MAX_MS = 6 * 60 * 60 * 1000
 

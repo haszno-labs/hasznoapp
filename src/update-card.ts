@@ -12,6 +12,8 @@ const MARGIN = 16
 export interface UpdateCardActions {
   install: () => void
   check: () => void
+  download: () => void
+  openNotes: (version: string) => void
 }
 
 const CARD_HTML = `<!doctype html><html lang="hu"><head><meta charset="utf-8">
@@ -30,19 +32,26 @@ p{margin:0;color:var(--muted)}small{font-size:12px;color:var(--muted)}
 .close{position:absolute;top:8px;right:8px;width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
 .close:hover{background:var(--code);color:var(--fg)}
 .btn{width:100%;height:34px;border:0;border-radius:8px;background:var(--primary);color:var(--primary-fg);font:600 13px Inter,system-ui,sans-serif;cursor:pointer}
-.btn:hover{filter:brightness(1.08)}.btn.secondary{background:var(--code);color:var(--fg)}
+.btn:hover{filter:brightness(1.08)}
+.link{align-self:flex-start;border:0;background:none;padding:0;color:var(--muted);font:12px Inter,system-ui,sans-serif;text-decoration:underline;cursor:pointer}.link:hover{color:var(--fg)}.btn.secondary{background:var(--code);color:var(--fg)}
 .track{height:6px;border-radius:999px;background:var(--track);overflow:hidden}.bar{height:100%;background:var(--primary);transition:width .3s ease-out}
 code{display:block;font:12px ui-monospace,monospace;background:var(--code);border-radius:8px;padding:8px;word-break:break-all;user-select:all}
 </style></head><body><div class="card" id="card"></div>
 <script>
 const card=document.getElementById('card');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let instTimer=null,instOn=false;
 function render(s){
+  const installing=s.state==='downloaded'&&s.installing;
+  if(!installing){instOn=false;if(instTimer){clearTimeout(instTimer);instTimer=null;}}
   const close='<button class="close" aria-label="Bezárás" data-a="dismiss">×</button>';
   let h='';
-  if(s.state==='available'){h=close+'<h3>Frissítés érhető el</h3><p>A Haszno v'+esc(s.version)+' letöltése elindult.</p>';}
+  if(s.state==='available'){h=close+'<h3>Frissítés érhető el</h3><p>A Haszno v'+esc(s.version)+' kész a telepítésre.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Frissítés</button>';}
   else if(s.state==='downloading'){const p=Math.max(0,Math.min(100,Math.round(s.percent)));
     h=close+'<h3>Frissítés letöltése</h3><p>Haszno v'+esc(s.version)+'</p><div class="track"><div class="bar" style="width:'+p+'%"></div></div><small>'+p+'%</small>';}
+  else if(installing){
+    if(!instOn){instOn=true;instTimer=setTimeout(()=>{instTimer=null;card.innerHTML=close+'<h3>Az újraindítás késik</h3><p>A Haszno v'+esc(s.version)+' telepítése nem indult el magától. Próbáld újra.</p><button class="btn" data-a="install">Újraindítás most</button>';requestAnimationFrame(()=>window.hasznoCard.resize(Math.ceil(card.getBoundingClientRect().height)+16));},15000);}
+    if(instTimer||!card.querySelector('[data-a="install"]'))h=close+'<h3>Újraindítás…</h3><p>A Haszno v'+esc(s.version)+' települ, mindjárt visszajön.</p>';else return;}
   else if(s.state==='downloaded'&&s.packageType==='AppImage'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' telepítésre kész. A munkád a haszno.com-on mentve marad.</p><button class="btn" data-a="install">Újraindítás és frissítés</button>';}
   else if(s.state==='downloaded'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' letöltve. A csomagkezelő telepíti — futtasd terminálban:</p>'+(s.installCommand?'<code>'+esc(s.installCommand)+'</code><button class="btn" data-a="copy">Parancs másolása</button>':'<p>Frissítsd a rendszered csomagkezelőjével.</p>');}
   else if(s.state==='not-available'){h=close+'<h3>A Haszno naprakész</h3><p>Nincs újabb verzió.</p>';}
@@ -70,7 +79,10 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   let current: UpdateStatus = { state: 'idle' }
   let autoHide: NodeJS.Timeout | null = null
   // Dismissed card stays hidden until the update moves to a different state (progress ticks don't count).
-  let dismissedState: UpdateStatus['state'] | null = null
+  // A different version of the same state (newer release announced) un-dismisses it.
+  let dismissedKey: string | null = null
+  const keyOf = (s: UpdateStatus): string =>
+    `${s.state}:${'version' in s ? s.version : ''}:${s.state === 'downloaded' && s.installing ? 'installing' : ''}`
   let ready = false
 
   const layout = (): void => {
@@ -100,11 +112,13 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   ipcMain.on('update-card:action', (e, action: unknown) => {
     if (!isOwn(e)) return
     if (action === 'dismiss') {
-      dismissedState = current.state
+      dismissedKey = keyOf(current)
       hide()
     }
     else if (action === 'install') actions.install()
     else if (action === 'check') actions.check()
+    else if (action === 'download') actions.download()
+    else if (action === 'notes' && 'version' in current) actions.openNotes(current.version)
     else if (action === 'copy' && current.state === 'downloaded' && current.installCommand) {
       clipboard.writeText(current.installCommand)
     }
@@ -123,6 +137,10 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
   hide()
 
   return {
+    /** Menu "Frissítések keresése…": an explicit check may re-show a dismissed card. */
+    undismiss(): void {
+      dismissedKey = null
+    },
     show(status: UpdateStatus): void {
       if (autoHide) clearTimeout(autoHide)
       autoHide = null
@@ -135,8 +153,8 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
         return
       }
       current = status
-      if (dismissedState !== null && dismissedState === status.state) return
-      dismissedState = null
+      if (dismissedKey !== null && dismissedKey === keyOf(status)) return
+      dismissedKey = null
       visible = true
       send()
       layout()

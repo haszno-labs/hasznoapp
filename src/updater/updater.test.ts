@@ -15,7 +15,7 @@ test('backoff: 1h, 2h, 4h, capped 6h', () => {
   assert.equal(backoffDelayMs(0), H)
 })
 
-test('scheduler: first check 10s, 24h after success, backoff after failure, stop clears', async () => {
+test('scheduler: first check 10s, hourly after success, backoff after failure, stop clears', async () => {
   const timers: { fn: () => void; ms: number; cleared: boolean }[] = []
   const results = [false, false, true]
   let checks = 0
@@ -43,7 +43,7 @@ test('scheduler: first check 10s, 24h after success, backoff after failure, stop
   await fire()
   assert.equal(timers[2].ms, 2 * H)
   await fire()
-  assert.equal(timers[3].ms, 24 * H)
+  assert.equal(timers[3].ms, H)
   s.stop()
   assert.equal(timers[3].cleared, true)
 })
@@ -128,4 +128,216 @@ test('package type marker parsing and fallbacks', () => {
   assert.equal(readLinuxPackageType({ resourcesPath: '/res', env: { APPIMAGE: '/a' }, readFile: missing }), 'AppImage')
   assert.equal(readLinuxPackageType({ resourcesPath: '/res', env: {}, readFile: missing }), 'unknown')
   assert.equal(readLinuxPackageType({ resourcesPath: '/res', env: {}, readFile: marker('junk') }), 'unknown')
+})
+
+// ---- createUpdater with a fake electron-updater (no 'electron' import) ----
+import { EventEmitter } from 'node:events'
+import type { AppUpdater } from 'electron-updater'
+import { createUpdater } from './index'
+import type { LinuxPackageType, UpdateStatus } from './types'
+
+class FakeAutoUpdater extends EventEmitter {
+  autoDownload = true
+  autoInstallOnAppQuit = false
+  checks = 0
+  downloads = 0
+  quits = 0
+  onCheck: () => void = () => {}
+  async checkForUpdates(): Promise<null> {
+    this.checks++
+    this.onCheck()
+    return null
+  }
+  async downloadUpdate(): Promise<string[]> {
+    this.downloads++
+    return []
+  }
+  quitAndInstall(): void {
+    this.quits++
+  }
+}
+
+function setup(packageType: LinuxPackageType = 'AppImage') {
+  const fake = new FakeAutoUpdater()
+  const updater = createUpdater({
+    isPackaged: true,
+    packageType,
+    loadAutoUpdater: () => fake as unknown as AppUpdater,
+    log: () => {}
+  })
+  const seen: UpdateStatus[] = []
+  updater.onStatus((s) => seen.push(s))
+  return { fake, updater, seen }
+}
+
+test('updater: newer version is detected while an older one is announced, without flashing "checking"', async () => {
+  const { fake, updater, seen } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  assert.deepEqual(updater.getStatus(), { state: 'available', version: '1.1.0' })
+  seen.length = 0
+  fake.onCheck = () => fake.emit('update-available', { version: '1.2.0' })
+  await updater.checkNow()
+  assert.equal(fake.checks, 2)
+  assert.deepEqual(updater.getStatus(), { state: 'available', version: '1.2.0' })
+  assert.ok(!seen.some((s) => s.state === 'checking'))
+})
+
+test('updater: user-initiated failed check surfaces the error', async () => {
+  const { fake, updater } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  fake.onCheck = () => fake.emit('error', new Error('offline'))
+  await updater.checkNow()
+  assert.equal(updater.getStatus().state, 'error')
+})
+
+test('updater: installAfterDownload is reset after a download', async () => {
+  const { fake, updater } = setup('AppImage')
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  updater.download()
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/a.AppImage' })
+  const first = updater.getStatus()
+  assert.equal(first.state === 'downloaded' && first.installing, true)
+  // A later download that the user did not click must not auto-restart.
+  fake.emit('update-available', { version: '1.2.0' })
+  fake.emit('update-downloaded', { version: '1.2.0', downloadedFile: '/tmp/b.AppImage' })
+  const second = updater.getStatus()
+  assert.equal(second.state, 'downloaded')
+  assert.equal(second.state === 'downloaded' && second.installing, undefined)
+})
+
+test('updater: user-initiated check re-emits downloaded and downloading status', async () => {
+  const { fake, updater, seen } = setup('deb')
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  updater.download()
+  fake.emit('download-progress', { percent: 40 })
+  seen.length = 0
+  await updater.checkNow()
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].state, 'downloading')
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/Haszno_1.1.0_amd64.deb' })
+  seen.length = 0
+  const checksBefore = fake.checks
+  await updater.checkNow()
+  assert.equal(fake.checks, checksBefore)
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].state, 'downloaded')
+})
+
+test('updater: quitAndInstall can be retried after an error', async () => {
+  const { fake, updater } = setup('AppImage')
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/a.AppImage' })
+  updater.quitAndInstall()
+  updater.quitAndInstall()
+  assert.equal(fake.quits, 1)
+  fake.emit('error', new Error('quit failed'))
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/a.AppImage' })
+  updater.quitAndInstall()
+  assert.equal(fake.quits, 2)
+  updater.stop()
+})
+
+test('updater: a check in flight does not undo a download the user started', async () => {
+  const { fake, updater } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  let finishCheck: () => void = () => {}
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    await new Promise<void>((r) => { finishCheck = r })
+    this.emit('update-available', { version: '1.1.0' })
+    return null
+  }
+  const pending = updater.checkNow()
+  updater.download()
+  assert.equal(updater.getStatus().state, 'downloading')
+  finishCheck()
+  await pending
+  assert.equal(updater.getStatus().state, 'downloading')
+  assert.equal(fake.downloads, 1)
+})
+
+test('updater: an error that is both emitted and thrown is handled once', async () => {
+  const { fake, updater, seen } = setup()
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    const err = new Error('offline')
+    this.emit('error', err)
+    throw err
+  }
+  await updater.checkNow()
+  assert.equal(seen.filter((s) => s.state === 'error').length, 1)
+})
+
+test('updater: a check failing while a download runs keeps the download state', async () => {
+  const { fake, updater } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  let failCheck: () => void = () => {}
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    await new Promise<void>((r) => { failCheck = r })
+    const err = new Error('offline')
+    this.emit('error', err)
+    throw err
+  }
+  const pending = updater.checkNow()
+  updater.download()
+  failCheck()
+  await pending
+  assert.equal(updater.getStatus().state, 'downloading')
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/x.AppImage' })
+  const st = updater.getStatus()
+  assert.equal(st.state === 'downloaded' && st.installing, true)
+})
+
+test('updater: a failed download is reported once, as user-initiated', async () => {
+  const { fake, updater, seen } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  fake.downloadUpdate = async function (this: FakeAutoUpdater) {
+    this.downloads++
+    const err = new Error('disk full')
+    this.emit('error', err)
+    throw err
+  }
+  seen.length = 0
+  updater.download()
+  await new Promise((r) => setImmediate(r))
+  const errors = seen.filter((s) => s.state === 'error')
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0].state === 'error' && errors[0].userInitiated, true)
+})
+
+test('updater: a download failure is reported even while a background check is in flight', async () => {
+  const { fake, updater } = setup()
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  let finishCheck: () => void = () => {}
+  fake.checkForUpdates = async function (this: FakeAutoUpdater) {
+    this.checks++
+    await new Promise<void>((r) => { finishCheck = r })
+    return null
+  }
+  let failDownload: (e: Error) => void = () => {}
+  fake.downloadUpdate = async function (this: FakeAutoUpdater) {
+    this.downloads++
+    await new Promise<void>((_r, rej) => { failDownload = rej })
+    return []
+  }
+  const pending = updater.checkNow()
+  updater.download()
+  const err = new Error('disk full')
+  fake.emit('error', err)
+  failDownload(err)
+  await new Promise((r) => setImmediate(r))
+  assert.equal(updater.getStatus().state, 'error')
+  finishCheck()
+  await pending
+  assert.equal(updater.getStatus().state, 'error')
 })

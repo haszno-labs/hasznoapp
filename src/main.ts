@@ -1,12 +1,20 @@
 import { app, BrowserWindow, Menu, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { createUpdater } from './updater'
+import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
+import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
-import { createUpdateCard } from './update-card'
 import { attachSplash } from './splash'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
+
+// HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
+const TIMING = process.env.HASZNO_TIMING === '1'
+const t0 = Date.now() - Math.round(process.uptime() * 1000)
+const mark = (label: string): void => {
+  if (TIMING) console.log(`[timing] ${String(Date.now() - t0).padStart(5)} ms  ${label}`)
+}
+mark('main.js evaluating')
 
 const APP_URL = process.env.HASZNO_URL || DEFAULT_APP_URL
 const ASSETS_DIR = path.join(app.getAppPath(), 'assets')
@@ -16,7 +24,8 @@ interface WindowState extends Rectangle {
 }
 
 let win: BrowserWindow | null = null
-const updater = createUpdater()
+// The updater (electron-updater is heavy to load) and the update card are created only after the page is up.
+let updater: ReturnType<typeof CreateUpdater> | null = null
 
 const stateFile = () => path.join(app.getPath('userData'), 'window-state.json')
 
@@ -81,8 +90,6 @@ function createWindow(): void {
   if (st.maximized) w.maximize()
   // App-like chrome: no permanent Fájl/Nézet/Súgó bar (Alt still reveals it, shortcuts keep working).
   w.setMenuBarVisibility(false)
-  const splash = attachSplash(w, ASSETS_DIR)
-  w.show()
   w.on('close', () => saveState(w))
   w.on('closed', () => {
     win = null
@@ -102,13 +109,38 @@ function createWindow(): void {
     e.preventDefault()
     openExternal(url)
   })
-  wc.on('did-finish-load', () => splash.done())
+  let splash: ReturnType<typeof attachSplash> | null = null
+  let revealed = false
+  const reveal = (why: string): void => {
+    if (revealed) return
+    revealed = true
+    mark(`splash.done() <- ${why}`)
+    splash?.done()
+    scheduleDeferred()
+  }
+  if (TIMING) {
+    wc.on('did-start-loading', () => mark('did-start-loading'))
+    wc.on('did-navigate', (_e, u) => mark('did-navigate ' + u))
+    wc.on('dom-ready', () => mark('dom-ready'))
+    wc.on('did-finish-load', () => mark('did-finish-load'))
+  }
+  // did-finish-load is the first real paint on haszno.com (measured: capturePage/FCP produce no frame before it),
+  // so revealing earlier would only show the blank background.
+  wc.on('did-finish-load', () => reveal('did-finish-load'))
+  // A page that never finishes loading must not keep the splash (or the updater) waiting forever.
+  setTimeout(() => reveal('failsafe'), 20_000).unref?.()
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || code === -3 || validatedURL.startsWith('data:')) return
     void wc.loadURL(offlinePage(APP_URL))
   })
 
+  // Network starts first; splash view + show() are set up while the request is already in flight.
+  mark('loadURL start')
   void w.loadURL(APP_URL)
+  splash = attachSplash(w, ASSETS_DIR)
+  mark('splash attached')
+  w.show()
+  mark('window shown')
 }
 
 function focusWindow(): void {
@@ -118,7 +150,7 @@ function focusWindow(): void {
   win.focus()
 }
 
-let updateCard: ReturnType<typeof createUpdateCard> | null = null
+let updateCard: ReturnType<typeof CreateUpdateCard> | null = null
 
 function handleUpdateStatus(status: UpdateStatus): void {
   if (status.state === 'downloading') {
@@ -135,6 +167,7 @@ function previewStatus(kind: string | undefined): UpdateStatus | null {
   const version = '0.2.0'
   switch (kind) {
     case 'available': return { state: 'available', version }
+    case 'installing': return { state: 'downloaded', version, packageType: 'AppImage', installing: true }
     case 'downloading': return { state: 'downloading', version, percent: 62 }
     case 'downloaded': return { state: 'downloaded', version, packageType: 'AppImage' }
     case 'deb': return { state: 'downloaded', version, packageType: 'deb', installCommand: "/usr/bin/sudo /usr/bin/apt install -- '/home/user/.cache/hasznoapp-updater/pending/Haszno-0.2.0-amd64.deb'" }
@@ -144,28 +177,57 @@ function previewStatus(kind: string | undefined): UpdateStatus | null {
   }
 }
 
+/** Updater + update card: not needed to show the page, so they are set up once the page is visible. */
+let deferredScheduled = false
+function scheduleDeferred(): void {
+  if (deferredScheduled) return
+  deferredScheduled = true
+  setTimeout(initUpdates, 0)
+}
+
+function initUpdates(): void {
+  if (updater || !win || win.isDestroyed()) return
+  mark('initUpdates start')
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createUpdater } = require('./updater') as { createUpdater: typeof CreateUpdater }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
+  const u = createUpdater()
+  updater = u
+  updateCard = createUpdateCard(win, {
+    install: () => u.quitAndInstall(),
+    check: () => void u.checkNow(),
+    download: () => u.download(),
+    openNotes: (version) =>
+      openExternal(`https://github.com/haszno-labs/hasznoapp/releases/tag/v${encodeURIComponent(version)}`)
+  })
+  u.onStatus(handleUpdateStatus)
+  const preview = previewStatus(process.env.HASZNO_UPDATE_PREVIEW)
+  if (preview) setTimeout(() => handleUpdateStatus(preview), 1500)
+  else u.start()
+  mark('initUpdates done')
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', focusWindow)
 
   void app.whenReady().then(() => {
+    mark('app ready')
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(isPermissionAllowed(permission)))
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission))
 
-    Menu.setApplicationMenu(buildMenu({ checkForUpdates: () => void updater.checkNow() }))
     createWindow()
-    if (win) {
-      updateCard = createUpdateCard(win, {
-        install: () => updater.quitAndInstall(),
-        check: () => void updater.checkNow()
-      })
-    }
-
-    updater.onStatus(handleUpdateStatus)
-    const preview = previewStatus(process.env.HASZNO_UPDATE_PREVIEW)
-    if (preview) setTimeout(() => handleUpdateStatus(preview), 1500)
-    else updater.start()
+    // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
+    Menu.setApplicationMenu(buildMenu({
+      checkForUpdates: () => {
+        if (!updater) initUpdates()
+        updateCard?.undismiss()
+        void updater?.checkNow()
+      }
+    }))
+    mark('menu set')
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -173,7 +235,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.on('window-all-closed', () => {
-    updater.stop()
+    updater?.stop()
     app.quit()
   })
 }
