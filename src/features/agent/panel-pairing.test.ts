@@ -82,15 +82,28 @@ test('launches an approval for a loaded setup page, but ignores navigation outsi
   assert.equal(f.page.listenerCount('did-navigate-in-page'), 0)
 })
 
-test('retrying from the native panel renews a nearly expired approval', async (t) => {
+test('retrying from the native panel renews a still-reusable approval', async (t) => {
   const f = fixture(pairUrl)
   t.after(() => f.panel.dispose())
   const first = f.visits[0]
-  const openingTime = Date.now()
-  t.mock.method(Date, 'now', () => openingTime + 14 * 60_000)
   f.panel.open()
   await new Promise<void>((resolve) => setImmediate(resolve))
   f.retry()
+  assert.equal(f.visits.length, 2)
+  assert.notEqual(f.visits[1], first)
+})
+
+test('reloading a matching approval renews it when the verifier expires', (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const first = f.visits[0]
+  now += 15 * 60_000 - 1
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [first])
+  now += 1
+  f.page.emit('did-finish-load')
   assert.equal(f.visits.length, 2)
   assert.notEqual(f.visits[1], first)
 })

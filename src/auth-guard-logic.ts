@@ -54,9 +54,11 @@ export function createPageSignInGuard(origin: string, check: (fresh: boolean) =>
   }
 }
 
-/** /api/auth/me answered 200 with a real account (the public demo answers 401 / no id). */
-export function isSignedInAnswer(status: number, body: unknown): boolean {
-  return status === 200 && typeof body === 'object' && body !== null && typeof (body as { id?: unknown }).id === 'number'
+/** Only explicit session answers can replace a cached result; failures leave it alone. */
+export function isSignedInAnswer(status: number, body: unknown): boolean | null {
+  if (status === 401) return false
+  if (status === 200 && typeof body === 'object' && body !== null && typeof (body as { id?: unknown }).id === 'number') return true
+  return null
 }
 
 export function createSignInCache(request: () => Promise<boolean | null>) {

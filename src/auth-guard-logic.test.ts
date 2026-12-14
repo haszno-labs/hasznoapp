@@ -81,8 +81,9 @@ test('sign-in url keeps an internal destination only', () => {
 test('only a 200 with an account id counts as signed in (public demo does not)', () => {
   assert.equal(isSignedInAnswer(200, { id: 7, email: 'a@b.hu' }), true)
   assert.equal(isSignedInAnswer(401, { error: 'x' }), false)
-  assert.equal(isSignedInAnswer(200, null), false)
-  assert.equal(isSignedInAnswer(200, { demo: true }), false)
+  assert.equal(isSignedInAnswer(503, { error: 'temporarily unavailable' }), null)
+  assert.equal(isSignedInAnswer(200, null), null)
+  assert.equal(isSignedInAnswer(200, { demo: true }), null)
 })
 
 test('desktop user agent: one marker, no Electron token', () => {
