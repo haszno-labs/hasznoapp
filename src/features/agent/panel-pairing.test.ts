@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { EventEmitter, once } from 'node:events'
+import test from 'node:test'
+import type { AppContext } from '../context'
+import type { installAgentPanel as InstallAgentPanel } from './panel'
+import type { PairResult } from './types'
+
+const appOrigin = 'https://haszno.example'
+const pairUrl = appOrigin + '/app/asztali-app'
+const pairLink = 'haszno://pair?code=AHJKMNPZ29'
+const token: PairResult = { token: 'fixture-only', scope: 'read', expiresAt: null, shopName: 'Test' }
+
+function fixture(initialUrl: string, initiallyLoading = false) {
+  const page = Object.assign(new EventEmitter(), {
+    url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
+    isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}
+  })
+  const viewPage = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false, focus() {}, async loadURL() {}, setWindowOpenHandler() {}, close() {}, send() {}
+  })
+  class View {
+    webContents = viewPage
+    setBackgroundColor() {}
+    setVisible() {}
+    setBounds() {}
+  }
+  const ipc = new EventEmitter()
+  const electronPath = require.resolve('electron')
+  const original = require.cache[electronPath]
+  require.cache[electronPath] = { exports: { ipcMain: ipc, WebContentsView: View } } as NodeModule
+  let installAgentPanel: typeof InstallAgentPanel
+  try {
+    installAgentPanel = require('./panel').installAgentPanel
+  } finally {
+    if (original) require.cache[electronPath] = original
+    else delete require.cache[electronPath]
+  }
+
+  const win = Object.assign(new EventEmitter(), {
+    webContents: page, isDestroyed: () => false, getContentBounds: () => ({ width: 1100, height: 900 }),
+    contentView: { children: [], addChildView() {}, removeChildView() {} }
+  })
+  let saved: PairResult | null = null
+  const nav = new EventEmitter()
+  const visits: string[] = []
+  const panel = installAgentPanel({
+    appOrigin, getWindow: () => win, showWindow() {}, log() {},
+    navigate(url: string) { visits.push(url); page.url = url; nav.emit('navigate', url) }
+  } as unknown as AppContext, {
+    tokens: { get: () => saved, set: (result) => { saved = result }, clear: () => { saved = null } },
+    pairUrl, getSession: () => null, ensureSession: async () => null, effectiveScope: () => 'read',
+    adsInfo: async () => ({ state: 'no-cli' }), adsSummary: () => null, sessionStale: () => false,
+    startExecuteSession() {}, adapter: async () => ({ found: false, installHint: '', loginHint: '' })
+  })
+
+  return {
+    panel, page, nav, visits, getSaved: () => saved,
+    retry: () => ipc.emit('agent-panel:action', { sender: viewPage }, 'open-pairing')
+  }
+}
+
+test('launches an approval for a loaded setup page, but ignores navigation outside the main frame', (t) => {
+  const f = fixture(pairUrl, true)
+  t.after(() => f.panel.dispose())
+  assert.deepEqual(f.visits, [])
+  f.page.emit('did-navigate-in-page', {}, pairUrl, false)
+  assert.deepEqual(f.visits, [])
+  f.page.emit('did-finish-load')
+  assert.match(new URL(f.visits[0]).searchParams.get('challenge') ?? '', /^[A-Za-z0-9_-]{43}$/)
+  f.page.emit('did-finish-load')
+  assert.equal(f.visits.length, 1)
+  f.panel.dispose()
+  assert.equal(f.page.listenerCount('did-finish-load'), 0)
+  assert.equal(f.page.listenerCount('did-navigate-in-page'), 0)
+})
+
+test('retrying from the native panel renews a nearly expired approval', async (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const first = f.visits[0]
+  const openingTime = Date.now()
+  t.mock.method(Date, 'now', () => openingTime + 14 * 60_000)
+  f.panel.open()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  f.retry()
+  assert.equal(f.visits.length, 2)
+  assert.notEqual(f.visits[1], first)
+})
+
+test('same-document setup starts a fresh approval, consumes only its callback and returns to status after saving', async (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const first = f.visits[0]
+  assert.equal(f.getSaved(), null)
+  f.page.url = pairUrl
+  f.page.emit('did-navigate-in-page', {}, pairUrl, true)
+  const approval = f.visits[1]
+  assert.notEqual(approval, first)
+  const challenge = new URL(approval).searchParams.get('challenge')
+
+  f.page.url = first
+  assert.equal(f.panel.handlePairNavigation(pairLink), false)
+  f.page.url = approval
+  assert.equal(f.panel.handlePairNavigation('haszno://pair?code=bad'), false)
+
+  const exchange = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const { verifier, code } = JSON.parse(String(init?.body))
+    assert.equal(code, 'AHJKMNPZ29')
+    assert.equal(createHash('sha256').update(verifier).digest('base64url'), challenge)
+    return Response.json(token)
+  })
+  const redirect = once(f.nav, 'navigate', { signal: AbortSignal.timeout(2000) })
+  assert.equal(f.panel.handlePairNavigation(pairLink), true)
+  assert.deepEqual(await redirect, [pairUrl])
+  assert.deepEqual(f.getSaved(), token)
+  assert.equal(exchange.mock.callCount(), 1)
+  f.page.emit('did-finish-load')
+  assert.equal(f.visits.at(-1), pairUrl)
+  assert.equal(f.visits.length, 3)
+})

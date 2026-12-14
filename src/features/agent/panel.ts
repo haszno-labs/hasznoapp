@@ -231,7 +231,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
 
   function startPairing(): void {
     if (disposed || pairing || deps.tokens.get()) return
-    const pkce = activeChallenge() ?? { ...createPkce(), at: Date.now() }
+    const pkce = { ...createPkce(), at: Date.now() }
     pendingPkce = pkce
     if (state.open) close()
     ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))

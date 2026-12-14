@@ -16,7 +16,7 @@ const token: PairResult = { token: 'test-secret', scope: 'write', expiresAt: nul
 
 const VERIFIER = 'v'.repeat(43)
 
-test('opening the desktop setup page starts a challenge only on the trusted unchallenged route', () => {
+test('pairing page matcher requires the trusted route and the expected challenge state', () => {
   const setup = origin + '/app/asztali-app'
   const { challenge } = createPkce()
   const approval = pairingPageUrl(setup, challenge)
