@@ -104,12 +104,13 @@ test('same-document setup starts a fresh approval, consumes only its callback an
   f.page.url = approval
   assert.equal(f.panel.handlePairNavigation('haszno://pair?code=bad'), false)
 
-  const exchange = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+  const fetchFixture: typeof fetch = async (_url, init) => {
     const { verifier, code } = JSON.parse(String(init?.body))
     assert.equal(code, 'AHJKMNPZ29')
     assert.equal(createHash('sha256').update(verifier).digest('base64url'), challenge)
     return Response.json(token)
-  })
+  }
+  const exchange = t.mock.method(globalThis, 'fetch', fetchFixture)
   const redirect = once(f.nav, 'navigate', { signal: AbortSignal.timeout(2000) })
   assert.equal(f.panel.handlePairNavigation(pairLink), true)
   assert.deepEqual(await redirect, [pairUrl])
