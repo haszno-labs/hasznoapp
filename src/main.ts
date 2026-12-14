@@ -112,7 +112,7 @@ const { check: checkSignedIn, reset: resetSignIn } = createSignInCache(async () 
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(4000)
     })
-    const body: unknown = res.ok ? await res.json().catch(() => null) : null
+    const body: unknown = res.status === 200 ? await res.json() : null
     return isSignedInAnswer(res.status, body)
   } catch {
     return null // offline / slow: don't bounce the user around on a network error
