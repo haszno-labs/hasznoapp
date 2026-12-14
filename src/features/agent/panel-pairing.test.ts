@@ -107,6 +107,7 @@ test('reloading a matching approval renews it when the verifier expires', (t) =>
   now += 15 * 60_000 - 1
   f.page.emit('did-finish-load')
   assert.deepEqual(f.visits, [first])
+  f.page.emit('did-stop-loading')
   now += 1
   f.page.emit('did-finish-load')
   assert.equal(f.visits.length, 2)
@@ -121,6 +122,7 @@ test('opening setup near expiry renews the challenge but reloading its approval 
   t.mock.method(Date, 'now', () => openingTime + 14 * 60_000)
   f.page.emit('did-finish-load')
   assert.deepEqual(f.visits, [first])
+  f.page.emit('did-stop-loading')
   f.page.url = pairUrl
   f.page.emit('did-navigate-in-page', {}, pairUrl, true)
   assert.equal(f.visits.length, 2)
@@ -135,10 +137,12 @@ test('a stale approval reuses a just-started challenge, then renews it at the re
   t.after(() => f.panel.dispose())
   const first = f.visits[0]
   const stale = pairUrl + '?challenge=stale'
+  f.page.emit('did-stop-loading')
   now += 14 * 60_000 - 1
   f.page.url = stale
   f.page.emit('did-finish-load')
   assert.equal(f.visits[1], first)
+  f.page.emit('did-stop-loading')
   now += 1
   f.page.url = stale
   f.page.emit('did-finish-load')
@@ -159,7 +163,7 @@ test('same-document setup opens approval, consumes only its callback and returns
   // A second load notification can still see the setup URL while navigation is committing.
   f.page.url = pairUrl
   f.page.emit('did-finish-load')
-  assert.deepEqual(f.visits, [approval, approval])
+  assert.deepEqual(f.visits, [approval])
 
   f.page.url = pairUrl + '?challenge=stale'
   f.viewPage.emit('did-finish-load')
@@ -186,7 +190,7 @@ test('same-document setup opens approval, consumes only its callback and returns
   assert.equal(exchange.mock.callCount(), 1)
   f.page.emit('did-finish-load')
   assert.equal(f.visits.at(-1), pairUrl)
-  assert.equal(f.visits.length, 3)
+  assert.equal(f.visits.length, 2)
 })
 
 test('an expired or rejected callback cannot save a credential or leave the approval page', async (t) => {

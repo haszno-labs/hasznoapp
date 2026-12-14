@@ -227,17 +227,23 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   let pendingPkce: (ReturnType<typeof createPkce> & { at: number }) | null = null
+  let loadingApproval = false
   const activeChallenge = () => pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
 
   function startPairing(renew = false): void {
-    if (disposed || pairing || deps.tokens.get()) return
+    if (disposed || pairing || (loadingApproval && !renew) || deps.tokens.get()) return
     const active = activeChallenge()
     // Keep duplicate load notifications idempotent, but give a reopened setup a full approval window.
     const pkce = !renew && active && Date.now() - active.at < 14 * 60_000
       ? active : { ...createPkce(), at: Date.now() }
     pendingPkce = pkce
     if (state.open) close()
+    loadingApproval = true
     ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))
+  }
+
+  function onMainLoadStopped(): void {
+    loadingApproval = false
   }
 
   function onPairPageLoaded(): void {
@@ -352,6 +358,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       page.removeListener('dom-ready', layout)
       page.removeListener('did-finish-load', onPairPageLoaded)
       page.removeListener('did-navigate-in-page', onPairPageChanged)
+      page.removeListener('did-stop-loading', onMainLoadStopped)
     }
     win?.removeListener('resize', layout)
     win?.removeListener('closed', dispose)
@@ -369,6 +376,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   page.on('dom-ready', layout)
   page.on('did-finish-load', onPairPageLoaded)
   page.on('did-navigate-in-page', onPairPageChanged)
+  page.on('did-stop-loading', onMainLoadStopped)
   if (!page.isLoadingMainFrame()) onPairPageLoaded()
   win.on('resize', layout)
   win.once('closed', dispose)
