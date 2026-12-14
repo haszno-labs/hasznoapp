@@ -28,6 +28,14 @@ export function signInUrl(origin: string, wanted: URL | null): string {
   return u.href
 }
 
+/** Ignore fragment changes, but never redirect a newer destination using an older auth check. */
+export function signInForCurrentPage(origin: string, checked: URL, currentHref: string): string | null {
+  const current = currentHref ? URL.parse(currentHref) : checked
+  if (!current || current.origin !== checked.origin || current.pathname !== checked.pathname ||
+      current.search !== checked.search) return null
+  return signInUrl(origin, current)
+}
+
 /** /api/auth/me answered 200 with a real account (the public demo answers 401 / no id). */
 export function isSignedInAnswer(status: number, body: unknown): boolean {
   return status === 200 && typeof body === 'object' && body !== null && typeof (body as { id?: unknown }).id === 'number'

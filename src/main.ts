@@ -7,7 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInUrl } from './auth-guard-logic'
+import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -28,6 +28,7 @@ import { installAdsWeekly } from './features/agent/ads-install'
 import { createWeeklyStore } from './features/agent/ads-weekly-store'
 import type { AdsInfo } from './features/agent/ads-logic'
 import { installAgentPanel } from './features/agent/panel'
+import { parsePairLink } from './features/agent/pairing'
 import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
@@ -107,6 +108,7 @@ main{text-align:center;max-width:420px;padding:24px}button{margin-top:16px;paddi
 const APP_ORIGIN = new URL(APP_URL).origin
 let signedIn: { value: boolean; at: number } | null = null
 let lastPath = ''
+let guardGeneration = 0
 
 async function checkSignedIn(maxAgeMs: number): Promise<boolean | null> {
   if (signedIn && Date.now() - signedIn.at < maxAgeMs) return signedIn.value
@@ -138,6 +140,7 @@ async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
   }
   const from = lastPath
   lastPath = u.pathname
+  const generation = ++guardGeneration
   if (u.origin !== APP_ORIGIN || !needsSignIn(u.pathname)) {
     if (u.origin === APP_ORIGIN && isAuthPage(u.pathname)) signedIn = null // a sign-in may follow: ask again next time
     return
@@ -145,8 +148,9 @@ async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
   // Coming from the sign-in / sign-up page the answer has just changed: never trust the cache then.
   const fresh = from === '' || isAuthPage(from)
   const ok = await checkSignedIn(fresh ? 0 : 30_000)
-  if (ok === false && !wc.isDestroyed() && new URL(wc.getURL() || url).pathname === u.pathname) {
-    void wc.loadURL(signInUrl(APP_ORIGIN, u))
+  if (ok === false && generation === guardGeneration && !wc.isDestroyed()) {
+    const signIn = signInForCurrentPage(APP_ORIGIN, u, wc.getURL())
+    if (signIn) void wc.loadURL(signIn)
   }
 }
 
@@ -188,16 +192,23 @@ function createWindow(): void {
   w.on('page-title-updated', (e) => e.preventDefault())
 
   const wc = w.webContents
+  const routeExternalLink = (url: string): void => {
+    if (parsePairLink(url)) {
+      agentPanel?.handlePairNavigation(url)
+      return
+    }
+    openExternal(url)
+  }
   wc.setWindowOpenHandler(({ url }) => {
     // No child windows: they would escape the navigation guards below. Internal links open in place.
     if (isInternalUrl(url, APP_URL)) void wc.loadURL(url)
-    else openExternal(url)
+    else routeExternalLink(url)
     return { action: 'deny' }
   })
   wc.on('will-navigate', (e, url) => {
     if (isInternalUrl(url, APP_URL)) return
     e.preventDefault()
-    openExternal(url)
+    routeExternalLink(url)
   })
   let splash: ReturnType<typeof attachSplash> | null = null
   let revealed = false

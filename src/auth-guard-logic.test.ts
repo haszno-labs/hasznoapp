@@ -1,6 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInUrl } from './auth-guard-logic'
+import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+
+test('sign-in keeps the setup challenge through fragments and an empty initial URL, not a replaced route', () => {
+  const origin = 'https://haszno.com'
+  const setup = new URL(origin + '/app/asztali-app?challenge=original')
+  const expected = signInUrl(origin, setup)
+  assert.equal(signInForCurrentPage(origin, setup, ''), expected)
+  assert.equal(signInForCurrentPage(origin, setup, setup.href + '#help'), expected)
+  assert.equal(signInForCurrentPage(origin, setup, setup.href.replace('original', 'new')), null)
+  assert.equal(signInForCurrentPage(origin, setup, origin + '/app'), null)
+})
 
 const O = 'https://haszno.com'
 
