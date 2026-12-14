@@ -16,9 +16,10 @@ function fixture(initialUrl: string, initiallyLoading = false) {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}
   })
-  const viewPage = Object.assign(new EventEmitter(), {
+  const viewEvents = new EventEmitter()
+  const viewPage = Object.assign(viewEvents, {
     isDestroyed: () => false, focus() {}, async loadURL() {}, setWindowOpenHandler() {}, close() {},
-    send(name: string, value: unknown) { this.emit(name, structuredClone(value)) }
+    send(name: string, value: unknown) { viewEvents.emit(name, structuredClone(value)) }
   })
   class View {
     webContents = viewPage
@@ -116,13 +117,14 @@ test('a stale approval reuses a just-started challenge, then renews it at the re
   t.after(() => f.panel.dispose())
   const first = f.visits[0]
   const stale = pairUrl + '?challenge=stale'
-  now += 59_999
+  now += 14 * 60_000 - 1
   f.page.url = stale
   f.page.emit('did-finish-load')
   assert.equal(f.visits[1], first)
   now += 1
   f.page.url = stale
   f.page.emit('did-finish-load')
+  assert.equal(f.visits.length, 3)
   assert.notEqual(f.visits[2], first)
 })
 
