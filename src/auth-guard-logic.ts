@@ -59,6 +59,21 @@ export function isSignedInAnswer(status: number, body: unknown): boolean {
   return status === 200 && typeof body === 'object' && body !== null && typeof (body as { id?: unknown }).id === 'number'
 }
 
+export function createSignInCache(request: () => Promise<boolean | null>) {
+  let cached: { value: boolean; at: number } | null = null
+  let generation = 0
+  return {
+    async check(maxAgeMs: number): Promise<boolean | null> {
+      if (cached && Date.now() - cached.at < maxAgeMs) return cached.value
+      const current = ++generation
+      const value = await request()
+      if (value !== null && current === generation) cached = { value, at: Date.now() }
+      return value
+    },
+    reset() { cached = null; generation++ }
+  }
+}
+
 /** User-agent marker the web app reads (web/src/lib/desktop-app.ts) to hide the demo and the Demó ↔ Éles switch. */
 export function desktopUserAgent(base: string, version: string): string {
   const clean = base.replace(/\s*HasznoDesktop\/\S+/g, '').replace(/\s*Electron\/\S+/g, '').replace(/\s*hasznoapp\/\S+/gi, '')

@@ -7,7 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { createPageSignInGuard, desktopUserAgent, isSignedInAnswer, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, isSignedInAnswer, signInUrl } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -106,25 +106,18 @@ main{text-align:center;max-width:420px;padding:24px}button{margin-top:16px;paddi
 
 // ---- Sign-in guard (the desktop app has no public demo) ----
 const APP_ORIGIN = new URL(APP_URL).origin
-let signedIn: { value: boolean; at: number } | null = null
-let sessionCheckGeneration = 0
-
-async function checkSignedIn(maxAgeMs: number): Promise<boolean | null> {
-  if (signedIn && Date.now() - signedIn.at < maxAgeMs) return signedIn.value
-  const generation = ++sessionCheckGeneration
+const { check: checkSignedIn, reset: resetSignIn } = createSignInCache(async () => {
   try {
     const res = await session.defaultSession.fetch(APP_ORIGIN + '/api/auth/me', {
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(4000)
     })
     const body: unknown = res.ok ? await res.json().catch(() => null) : null
-    const value = isSignedInAnswer(res.status, body)
-    if (generation === sessionCheckGeneration) signedIn = { value, at: Date.now() }
-    return value
+    return isSignedInAnswer(res.status, body)
   } catch {
     return null // offline / slow: don't bounce the user around on a network error
   }
-}
+})
 
 /** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
 async function startUrl(): Promise<string> {
@@ -170,10 +163,7 @@ function createWindow(): void {
   w.on('page-title-updated', (e) => e.preventDefault())
 
   const wc = w.webContents
-  const authDestination = createPageSignInGuard(APP_ORIGIN, (fresh) => checkSignedIn(fresh ? 0 : 30_000), () => {
-    signedIn = null
-    sessionCheckGeneration++
-  })
+  const authDestination = createPageSignInGuard(APP_ORIGIN, (fresh) => checkSignedIn(fresh ? 0 : 30_000), resetSignIn)
   const guardPage = async (url: string): Promise<void> => {
     const signIn = await authDestination(url, () => wc.isDestroyed() ? '' : wc.getURL())
     if (signIn && !wc.isDestroyed()) void wc.loadURL(signIn)

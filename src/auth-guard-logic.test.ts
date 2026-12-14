@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createPageSignInGuard, desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 
 test('sign-in keeps the setup challenge through fragments and an empty initial URL, not a replaced route', () => {
   const origin = 'https://haszno.com'
@@ -30,6 +30,29 @@ test('a late signed-out response cannot redirect a newer visit after sign-in', a
   assert.deepEqual(await Promise.all([old, latest]), [null, null])
   assert.deepEqual(freshChecks, [true, true])
   assert.equal(resets, 1)
+})
+
+test('superseded checks cannot overwrite a newer auth result or repopulate the cache after reset', async () => {
+  const waiting: Array<(value: boolean) => void> = []
+  const cache = createSignInCache(() => new Promise((resolve) => waiting.push(resolve)))
+  for (const latest of [true, false]) {
+    const old = cache.check(0)
+    const current = cache.check(0)
+    const finishOld = waiting.shift()!
+    waiting.shift()!(latest)
+    await current
+    finishOld(!latest)
+    await Promise.all([old, current])
+    assert.equal(await cache.check(30_000), latest)
+  }
+  const beforeReset = cache.check(0)
+  cache.reset()
+  waiting.shift()!(false)
+  await beforeReset
+  const afterReset = cache.check(30_000)
+  assert.equal(waiting.length, 1)
+  waiting.shift()!(true)
+  assert.equal(await afterReset, true)
 })
 
 const O = 'https://haszno.com'

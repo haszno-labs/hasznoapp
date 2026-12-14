@@ -103,6 +103,10 @@ test('same-document setup opens approval, consumes only its callback and returns
   const approval = f.visits[0]
   const challenge = new URL(approval).searchParams.get('challenge')
   assert.notEqual(challenge, 'restored-old-challenge')
+  // A second load notification can still see the setup URL while navigation is committing.
+  f.page.url = pairUrl
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [approval, approval])
 
   f.page.url = pairUrl + '?challenge=stale'
   assert.equal(f.panel.handlePairNavigation(pairLink), false)
@@ -124,7 +128,7 @@ test('same-document setup opens approval, consumes only its callback and returns
   assert.equal(exchange.mock.callCount(), 1)
   f.page.emit('did-finish-load')
   assert.equal(f.visits.at(-1), pairUrl)
-  assert.equal(f.visits.length, 2)
+  assert.equal(f.visits.length, 3)
 })
 
 test('an expired or rejected callback cannot save a credential or leave the approval page', async (t) => {
