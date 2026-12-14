@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 
 test('sign-in keeps the setup challenge through fragments and an empty initial URL, not a replaced route', () => {
   const origin = 'https://haszno.com'
@@ -10,6 +10,26 @@ test('sign-in keeps the setup challenge through fragments and an empty initial U
   assert.equal(signInForCurrentPage(origin, setup, setup.href + '#help'), expected)
   assert.equal(signInForCurrentPage(origin, setup, setup.href.replace('original', 'new')), null)
   assert.equal(signInForCurrentPage(origin, setup, origin + '/app'), null)
+})
+
+test('a late signed-out response cannot redirect a newer visit after sign-in', async () => {
+  const origin = 'https://haszno.com'
+  const setup = origin + '/app/asztali-app?challenge=original'
+  const pending: Array<(value: boolean) => void> = []
+  const freshChecks: boolean[] = []
+  let resets = 0
+  const guard = createPageSignInGuard(origin, (fresh) => {
+    freshChecks.push(fresh)
+    return new Promise((resolve) => pending.push(resolve))
+  }, () => { resets++ })
+  const old = guard(setup, () => setup)
+  assert.equal(await guard(origin + '/belepes', () => origin + '/belepes'), null)
+  const latest = guard(setup, () => setup)
+  pending[1](true)
+  pending[0](false)
+  assert.deepEqual(await Promise.all([old, latest]), [null, null])
+  assert.deepEqual(freshChecks, [true, true])
+  assert.equal(resets, 1)
 })
 
 const O = 'https://haszno.com'

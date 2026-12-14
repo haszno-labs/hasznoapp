@@ -20,8 +20,8 @@ test('pairing page matcher requires the trusted route and the expected challenge
   const setup = origin + '/app/asztali-app'
   const { challenge } = createPkce()
   const approval = pairingPageUrl(setup, challenge)
-  assert.equal(isPairingPage(setup, setup), true)
-  assert.equal(isPairingPage(approval, setup), false)
+  assert.equal(isPairingPage(setup, setup, null), true)
+  assert.equal(isPairingPage(approval, setup, null), false)
   assert.equal(isPairingPage(approval, setup, challenge), true)
   assert.equal(isPairingPage(approval, setup, 'other-challenge'), false)
   assert.equal(isPairingPage(approval + '&challenge=' + challenge, setup, challenge), false)

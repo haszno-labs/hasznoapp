@@ -229,16 +229,20 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   let pendingPkce: (ReturnType<typeof createPkce> & { at: number }) | null = null
   const activeChallenge = () => pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
 
-  function startPairing(): void {
+  function startPairing(renew = false): void {
     if (disposed || pairing || deps.tokens.get()) return
-    const pkce = { ...createPkce(), at: Date.now() }
+    const pkce = (!renew && activeChallenge()) || { ...createPkce(), at: Date.now() }
     pendingPkce = pkce
     if (state.open) close()
     ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))
   }
 
   function onPairPageLoaded(): void {
-    if (isPairingPage(page.getURL(), deps.pairUrl)) startPairing()
+    const url = page.getURL()
+    const active = activeChallenge()
+    if (isPairingPage(url, deps.pairUrl) && (!active || !isPairingPage(url, deps.pairUrl, active.challenge))) {
+      startPairing()
+    }
   }
 
   function onPairPageChanged(_event: unknown, _url: string, isMainFrame: boolean): void {
@@ -249,7 +253,13 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (!parsePairLink(url)) return false
     // Do not hand codes to the OS when this window can complete the exchange itself.
     const challenge = pendingPkce?.challenge
-    if (!challenge || !isPairingPage(page.getURL(), deps.pairUrl, challenge)) return false
+    const urlNow = page.getURL()
+    if (!isPairingPage(urlNow, deps.pairUrl)) return false
+    if (!challenge || !isPairingPage(urlNow, deps.pairUrl, challenge)) {
+      state.notice = { text: 'Ez a jóváhagyás már nem érvényes. Indítsd újra a csatlakoztatást.', error: true }
+      open()
+      return false
+    }
     void handlePairLink(url)
     return true
   }
@@ -312,7 +322,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   function action(event: Electron.IpcMainEvent, name: unknown, value: unknown, allow: unknown): void {
     if (disposed || !state.open || event.sender !== wc) return
     if (name === 'close') close()
-    else if (name === 'open-pairing' && state.status.state === 'not-paired') startPairing()
+    else if (name === 'open-pairing' && state.status.state === 'not-paired') startPairing(true)
     else if (name === 'retry') void refresh()
     else if (name === 'copy' && typeof value === 'string' && value && (value === state.command || value === state.ads?.command)) clipboard.writeText(value)
     else if (name === 'ads' && state.ads?.state === 'ready' && state.status.state === 'ready') {
