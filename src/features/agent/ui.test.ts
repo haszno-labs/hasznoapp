@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AGENT_PANEL_HTML, escapeAgentHtml, renderAgentMarkdown } from './panel-html'
-import { exchangePairCode, parsePairLink, createPkce, pairingPageUrl } from './pairing'
+import { exchangePairCode, isPairingPage, parsePairLink, createPkce, pairingPageUrl } from './pairing'
 import { createTokenStore } from './token-store'
 import type { PairResult } from './types'
 
@@ -15,6 +15,21 @@ const origin = 'https://haszno.example'
 const token: PairResult = { token: 'test-secret', scope: 'write', expiresAt: null, shopName: 'Próbabolt' }
 
 const VERIFIER = 'v'.repeat(43)
+
+test('opening the desktop setup page starts a challenge only on the trusted unchallenged route', () => {
+  const setup = origin + '/app/asztali-app'
+  const { challenge } = createPkce()
+  const approval = pairingPageUrl(setup, challenge)
+  assert.equal(isPairingPage(setup, setup), true)
+  assert.equal(isPairingPage(approval, setup), false)
+  assert.equal(isPairingPage(approval, setup, challenge), true)
+  assert.equal(isPairingPage(approval, setup, 'other-challenge'), false)
+  assert.equal(isPairingPage(approval + '&challenge=' + challenge, setup, challenge), false)
+  for (const url of ['', origin + '/app', setup + '-other', setup.replace('https:', 'http:'),
+    setup.replace('https://', 'https://name@'), setup.replace('haszno.example', 'elsewhere.example')]) {
+    assert.equal(isPairingPage(url, setup), false)
+  }
+})
 
 test('parsePairLink only accepts the exact scheme, host, parameter and code alphabet', () => {
   assert.equal(parsePairLink(link), code)

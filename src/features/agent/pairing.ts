@@ -34,6 +34,16 @@ export function pairingPageUrl(pairUrl: string, challenge: string): string {
   return u.href
 }
 
+/** Match only the app's own setup page, including credential-free origin and path. */
+export function isPairingPage(url: string, pairUrl: string, challenge?: string): boolean {
+  const page = URL.parse(url)
+  const expected = URL.parse(pairUrl)
+  if (!page || !expected || page.username || page.password || page.origin !== expected.origin ||
+      page.pathname !== expected.pathname) return false
+  const values = page.searchParams.getAll('challenge')
+  return challenge === undefined ? values.length === 0 : values.length === 1 && values[0] === challenge
+}
+
 export async function exchangePairCode(
   appOrigin: string, code: string, verifier: string, device: string, fetchImpl: typeof fetch = fetch
 ): Promise<PairResult> {

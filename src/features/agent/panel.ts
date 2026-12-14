@@ -3,7 +3,7 @@ import { hostname } from 'node:os'
 import * as path from 'node:path'
 import type { AppContext } from '../context'
 import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
-import { createPkce, exchangePairCode, pairingPageUrl, parsePairLink } from './pairing'
+import { createPkce, exchangePairCode, isPairingPage, pairingPageUrl, parsePairLink } from './pairing'
 import type { createTokenStore } from './token-store'
 import { adsActionPrompt, adsStatusView, EXECUTE_PROPOSALS_PROMPT, type AdsInfo } from './ads-logic'
 import type { WeeklySummary } from './ads-weekly-store'
@@ -34,6 +34,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   showSummary(): void
   toggle(): void
   handlePairLink(url: string): Promise<void>
+  handlePairNavigation(url: string): boolean
   dispose(): void
 } {
   const win = ctx.getWindow()
@@ -225,7 +226,33 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     else open()
   }
 
-  let pendingPkce: { verifier: string; at: number } | null = null
+  let pendingPkce: (ReturnType<typeof createPkce> & { at: number }) | null = null
+  const activeChallenge = () => pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
+
+  function startPairing(): void {
+    if (disposed || pairing || deps.tokens.get()) return
+    const pkce = activeChallenge() ?? { ...createPkce(), at: Date.now() }
+    pendingPkce = pkce
+    if (state.open) close()
+    ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))
+  }
+
+  function onPairPageLoaded(): void {
+    if (isPairingPage(page.getURL(), deps.pairUrl)) startPairing()
+  }
+
+  function onPairPageChanged(_event: unknown, _url: string, isMainFrame: boolean): void {
+    if (isMainFrame) onPairPageLoaded()
+  }
+
+  function handlePairNavigation(url: string): boolean {
+    if (!parsePairLink(url)) return false
+    // Do not hand codes to the OS when this window can complete the exchange itself.
+    const challenge = pendingPkce?.challenge
+    if (!challenge || !isPairingPage(page.getURL(), deps.pairUrl, challenge)) return false
+    void handlePairLink(url)
+    return true
+  }
 
   async function handlePairLink(url: string): Promise<void> {
     if (disposed || pairing) return
@@ -236,7 +263,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       return
     }
     // Only a pairing this app started (within 15 minutes) can be finished: the verifier never left this process.
-    const pending = pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
+    const pending = activeChallenge()
     if (!pending) {
       state.notice = { text: 'Ezt a párosítást nem ebből az appból indították. Kattints itt a „Csatlakoztatás” gombra, és onnan párosíts.', error: true }
       open()
@@ -249,6 +276,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       await refreshTask
       if (disposed) return
       deps.tokens.set(result)
+      if (isPairingPage(page.getURL(), deps.pairUrl, pending.challenge)) ctx.navigate(deps.pairUrl)
       state.notice = { text: 'A Haszno-fiók párosítása sikerült.', error: false }
       const updating = refresh()
       reveal()
@@ -284,11 +312,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   function action(event: Electron.IpcMainEvent, name: unknown, value: unknown, allow: unknown): void {
     if (disposed || !state.open || event.sender !== wc) return
     if (name === 'close') close()
-    else if (name === 'open-pairing' && state.status.state === 'not-paired') {
-      const pkce = createPkce()
-      pendingPkce = { verifier: pkce.verifier, at: Date.now() }
-      ctx.openExternal(pairingPageUrl(deps.pairUrl, pkce.challenge))
-    }
+    else if (name === 'open-pairing' && state.status.state === 'not-paired') startPairing()
     else if (name === 'retry') void refresh()
     else if (name === 'copy' && typeof value === 'string' && value && (value === state.command || value === state.ads?.command)) clipboard.writeText(value)
     else if (name === 'ads' && state.ads?.state === 'ready' && state.status.state === 'ready') {
@@ -311,7 +335,11 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     bind(null)
     queued.length = 0
     ipcMain.removeListener('agent-panel:action', action)
-    if (!page.isDestroyed()) page.removeListener('dom-ready', layout)
+    if (!page.isDestroyed()) {
+      page.removeListener('dom-ready', layout)
+      page.removeListener('did-finish-load', onPairPageLoaded)
+      page.removeListener('did-navigate-in-page', onPairPageChanged)
+    }
     win?.removeListener('resize', layout)
     win?.removeListener('closed', dispose)
     if (win && !win.isDestroyed()) {
@@ -326,6 +354,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   view.setVisible(false)
   win.contentView.addChildView(view)
   page.on('dom-ready', layout)
+  page.on('did-finish-load', onPairPageLoaded)
+  page.on('did-navigate-in-page', onPairPageChanged)
+  if (!page.isLoadingMainFrame()) onPairPageLoaded()
   win.on('resize', layout)
   win.once('closed', dispose)
   ipcMain.on('agent-panel:action', action)
@@ -340,5 +371,5 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (!disposed) ctx.log('Az agent panel felülete nem töltődött be.')
   })
 
-  return { open, showSummary, toggle, handlePairLink, dispose }
+  return { open, showSummary, toggle, handlePairLink, handlePairNavigation, dispose }
 }

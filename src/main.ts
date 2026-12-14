@@ -145,7 +145,7 @@ async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
   // Coming from the sign-in / sign-up page the answer has just changed: never trust the cache then.
   const fresh = from === '' || isAuthPage(from)
   const ok = await checkSignedIn(fresh ? 0 : 30_000)
-  if (ok === false && !wc.isDestroyed() && new URL(wc.getURL() || url).pathname === u.pathname) {
+  if (ok === false && !wc.isDestroyed() && wc.getURL() === url) {
     void wc.loadURL(signInUrl(APP_ORIGIN, u))
   }
 }
@@ -191,13 +191,13 @@ function createWindow(): void {
   wc.setWindowOpenHandler(({ url }) => {
     // No child windows: they would escape the navigation guards below. Internal links open in place.
     if (isInternalUrl(url, APP_URL)) void wc.loadURL(url)
-    else openExternal(url)
+    else if (!agentPanel?.handlePairNavigation(url)) openExternal(url)
     return { action: 'deny' }
   })
   wc.on('will-navigate', (e, url) => {
     if (isInternalUrl(url, APP_URL)) return
     e.preventDefault()
-    openExternal(url)
+    if (!agentPanel?.handlePairNavigation(url)) openExternal(url)
   })
   let splash: ReturnType<typeof attachSplash> | null = null
   let revealed = false
