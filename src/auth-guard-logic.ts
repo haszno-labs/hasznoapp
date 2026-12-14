@@ -36,6 +36,24 @@ export function signInForCurrentPage(origin: string, checked: URL, currentHref: 
   return signInUrl(origin, current)
 }
 
+export function createPageSignInGuard(origin: string, check: (fresh: boolean) => Promise<boolean | null>, reset: () => void) {
+  let previousPath = ''
+  let generation = 0
+  return async (href: string, currentHref: () => string): Promise<string | null> => {
+    const url = URL.parse(href)
+    if (!url) return null
+    const currentGeneration = ++generation
+    const fresh = previousPath === '' || isAuthPage(previousPath)
+    previousPath = url.pathname
+    if (url.origin !== origin || !needsSignIn(url.pathname)) {
+      if (url.origin === origin && isAuthPage(url.pathname)) reset()
+      return null
+    }
+    const signedIn = await check(fresh)
+    return signedIn === false && currentGeneration === generation ? signInForCurrentPage(origin, url, currentHref()) : null
+  }
+}
+
 /** /api/auth/me answered 200 with a real account (the public demo answers 401 / no id). */
 export function isSignedInAnswer(status: number, body: unknown): boolean {
   return status === 200 && typeof body === 'object' && body !== null && typeof (body as { id?: unknown }).id === 'number'

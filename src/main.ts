@@ -7,7 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, desktopUserAgent, isSignedInAnswer, signInUrl } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -107,19 +107,20 @@ main{text-align:center;max-width:420px;padding:24px}button{margin-top:16px;paddi
 // ---- Sign-in guard (the desktop app has no public demo) ----
 const APP_ORIGIN = new URL(APP_URL).origin
 let signedIn: { value: boolean; at: number } | null = null
-let lastPath = ''
-let guardGeneration = 0
+let sessionCheckGeneration = 0
 
 async function checkSignedIn(maxAgeMs: number): Promise<boolean | null> {
   if (signedIn && Date.now() - signedIn.at < maxAgeMs) return signedIn.value
+  const generation = ++sessionCheckGeneration
   try {
     const res = await session.defaultSession.fetch(APP_ORIGIN + '/api/auth/me', {
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(4000)
     })
     const body: unknown = res.ok ? await res.json().catch(() => null) : null
-    signedIn = { value: isSignedInAnswer(res.status, body), at: Date.now() }
-    return signedIn.value
+    const value = isSignedInAnswer(res.status, body)
+    if (generation === sessionCheckGeneration) signedIn = { value, at: Date.now() }
+    return value
   } catch {
     return null // offline / slow: don't bounce the user around on a network error
   }
@@ -129,29 +130,6 @@ async function checkSignedIn(maxAgeMs: number): Promise<boolean | null> {
 async function startUrl(): Promise<string> {
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
   return ok === false ? signInUrl(APP_ORIGIN, new URL(APP_URL)) : APP_URL
-}
-
-async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
-  let u: URL
-  try {
-    u = new URL(url)
-  } catch {
-    return
-  }
-  const from = lastPath
-  lastPath = u.pathname
-  const generation = ++guardGeneration
-  if (u.origin !== APP_ORIGIN || !needsSignIn(u.pathname)) {
-    if (u.origin === APP_ORIGIN && isAuthPage(u.pathname)) signedIn = null // a sign-in may follow: ask again next time
-    return
-  }
-  // Coming from the sign-in / sign-up page the answer has just changed: never trust the cache then.
-  const fresh = from === '' || isAuthPage(from)
-  const ok = await checkSignedIn(fresh ? 0 : 30_000)
-  if (ok === false && generation === guardGeneration && !wc.isDestroyed()) {
-    const signIn = signInForCurrentPage(APP_ORIGIN, u, wc.getURL())
-    if (signIn) void wc.loadURL(signIn)
-  }
 }
 
 function createWindow(): void {
@@ -192,6 +170,14 @@ function createWindow(): void {
   w.on('page-title-updated', (e) => e.preventDefault())
 
   const wc = w.webContents
+  const authDestination = createPageSignInGuard(APP_ORIGIN, (fresh) => checkSignedIn(fresh ? 0 : 30_000), () => {
+    signedIn = null
+    sessionCheckGeneration++
+  })
+  const guardPage = async (url: string): Promise<void> => {
+    const signIn = await authDestination(url, () => wc.isDestroyed() ? '' : wc.getURL())
+    if (signIn && !wc.isDestroyed()) void wc.loadURL(signIn)
+  }
   const routeExternalLink = (url: string): void => {
     if (parsePairLink(url)) {
       agentPanel?.handlePairNavigation(url)
@@ -237,9 +223,9 @@ function createWindow(): void {
 
   // Network starts first; splash view + show() are set up while the request is already in flight.
   // Éles-only desktop app: signed out → straight to the sign-in page, never into the public demo.
-  wc.on('did-navigate', (_e, u) => void guardPage(wc, u))
+  wc.on('did-navigate', (_e, u) => void guardPage(u))
   wc.on('did-navigate-in-page', (_e, u, isMainFrame) => {
-    if (isMainFrame) void guardPage(wc, u)
+    if (isMainFrame) void guardPage(u)
   })
   mark('loadURL start')
   void startUrl().then((u) => {
