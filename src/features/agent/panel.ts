@@ -228,6 +228,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
 
   let pendingPkce: (ReturnType<typeof createPkce> & { at: number }) | null = null
   let loadingApproval = false
+  let retriedApprovalRedirect = false
   const activeChallenge = () => pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
 
   function startPairing(renew = false): void {
@@ -236,6 +237,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     // Keep duplicate load notifications idempotent, but give a reopened setup a full approval window.
     const pkce = !renew && active && Date.now() - active.at < 14 * 60_000
       ? active : { ...createPkce(), at: Date.now() }
+    if (pkce !== pendingPkce) retriedApprovalRedirect = false
     pendingPkce = pkce
     if (state.open) close()
     loadingApproval = true
@@ -243,7 +245,19 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   function onMainLoadStopped(): void {
+    if (!loadingApproval || page.isDestroyed() || page.isLoadingMainFrame()) return
     loadingApproval = false
+    const url = page.getURL()
+    if (!isPairingPage(url, deps.pairUrl)) return
+    if (pendingPkce && isPairingPage(url, deps.pairUrl, pendingPkce.challenge)) {
+      retriedApprovalRedirect = false
+    } else if (!retriedApprovalRedirect) {
+      retriedApprovalRedirect = true
+      onPairPageLoaded()
+    } else {
+      state.notice = { text: 'Nem sikerült megnyitni a jóváhagyást. Indítsd újra a csatlakoztatást.', error: true }
+      open()
+    }
   }
 
   function onPairPageLoaded(): void {

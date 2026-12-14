@@ -150,6 +150,29 @@ test('a stale approval reuses a just-started challenge, then renews it at the re
   assert.notEqual(f.visits[2], first)
 })
 
+test('a stripped challenge is retried once, without an automatic redirect loop', (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const approval = f.visits[0]
+  for (let i = 0; i < 2; i++) {
+    f.page.url = pairUrl
+    f.page.emit('did-finish-load')
+    f.page.emit('did-stop-loading')
+  }
+  assert.deepEqual(f.visits, [approval, approval])
+})
+
+test('a failed navigation does not block pairing on the next visit to setup', (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const approval = f.visits[0]
+  f.page.url = 'data:text/html,offline'
+  f.page.emit('did-stop-loading')
+  f.page.url = pairUrl
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [approval, approval])
+})
+
 test('same-document setup opens approval, consumes only its callback and returns to status after saving', async (t) => {
   const f = fixture(appOrigin + '/app')
   t.after(() => f.panel.dispose())
