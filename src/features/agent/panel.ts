@@ -227,18 +227,45 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   let pendingPkce: (ReturnType<typeof createPkce> & { at: number }) | null = null
+  let loadingApproval = false
+  let retriedApprovalRedirect = false
   const activeChallenge = () => pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
 
-  function startPairing(): void {
-    if (disposed || pairing || deps.tokens.get()) return
-    const pkce = { ...createPkce(), at: Date.now() }
+  function startPairing(renew = false): void {
+    if (disposed || pairing || (loadingApproval && !renew) || deps.tokens.get()) return
+    const active = activeChallenge()
+    // Keep duplicate load notifications idempotent, but give a reopened setup a full approval window.
+    const pkce = !renew && active && Date.now() - active.at < 14 * 60_000
+      ? active : { ...createPkce(), at: Date.now() }
+    if (pkce !== pendingPkce) retriedApprovalRedirect = false
     pendingPkce = pkce
     if (state.open) close()
+    loadingApproval = true
     ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))
   }
 
+  function onMainLoadStopped(): void {
+    if (!loadingApproval || page.isDestroyed() || page.isLoadingMainFrame()) return
+    loadingApproval = false
+    const url = page.getURL()
+    if (!isPairingPage(url, deps.pairUrl)) return
+    if (pendingPkce && isPairingPage(url, deps.pairUrl, pendingPkce.challenge)) {
+      retriedApprovalRedirect = false
+    } else if (!retriedApprovalRedirect) {
+      retriedApprovalRedirect = true
+      onPairPageLoaded()
+    } else {
+      state.notice = { text: 'Nem sikerült megnyitni a jóváhagyást. Indítsd újra a csatlakoztatást.', error: true }
+      open()
+    }
+  }
+
   function onPairPageLoaded(): void {
-    if (isPairingPage(page.getURL(), deps.pairUrl)) startPairing()
+    const url = page.getURL()
+    const active = activeChallenge()
+    if (isPairingPage(url, deps.pairUrl) && (!active || !isPairingPage(url, deps.pairUrl, active.challenge))) {
+      startPairing()
+    }
   }
 
   function onPairPageChanged(_event: unknown, _url: string, isMainFrame: boolean): void {
@@ -249,7 +276,13 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (!parsePairLink(url)) return false
     // Do not hand codes to the OS when this window can complete the exchange itself.
     const challenge = pendingPkce?.challenge
-    if (!challenge || !isPairingPage(page.getURL(), deps.pairUrl, challenge)) return false
+    const urlNow = page.getURL()
+    if (!isPairingPage(urlNow, deps.pairUrl)) return false
+    if (!challenge || !isPairingPage(urlNow, deps.pairUrl, challenge)) {
+      state.notice = { text: 'Ez a jóváhagyás már nem érvényes. Indítsd újra a csatlakoztatást.', error: true }
+      open()
+      return false
+    }
     void handlePairLink(url)
     return true
   }
@@ -312,7 +345,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   function action(event: Electron.IpcMainEvent, name: unknown, value: unknown, allow: unknown): void {
     if (disposed || !state.open || event.sender !== wc) return
     if (name === 'close') close()
-    else if (name === 'open-pairing' && state.status.state === 'not-paired') startPairing()
+    else if (name === 'open-pairing' && state.status.state === 'not-paired') startPairing(true)
     else if (name === 'retry') void refresh()
     else if (name === 'copy' && typeof value === 'string' && value && (value === state.command || value === state.ads?.command)) clipboard.writeText(value)
     else if (name === 'ads' && state.ads?.state === 'ready' && state.status.state === 'ready') {
@@ -339,6 +372,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       page.removeListener('dom-ready', layout)
       page.removeListener('did-finish-load', onPairPageLoaded)
       page.removeListener('did-navigate-in-page', onPairPageChanged)
+      page.removeListener('did-stop-loading', onMainLoadStopped)
     }
     win?.removeListener('resize', layout)
     win?.removeListener('closed', dispose)
@@ -356,6 +390,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   page.on('dom-ready', layout)
   page.on('did-finish-load', onPairPageLoaded)
   page.on('did-navigate-in-page', onPairPageChanged)
+  page.on('did-stop-loading', onMainLoadStopped)
   if (!page.isLoadingMainFrame()) onPairPageLoaded()
   win.on('resize', layout)
   win.once('closed', dispose)

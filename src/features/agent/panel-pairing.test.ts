@@ -16,8 +16,10 @@ function fixture(initialUrl: string, initiallyLoading = false) {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}
   })
-  const viewPage = Object.assign(new EventEmitter(), {
-    isDestroyed: () => false, focus() {}, async loadURL() {}, setWindowOpenHandler() {}, close() {}, send() {}
+  const viewEvents = new EventEmitter()
+  const viewPage = Object.assign(viewEvents, {
+    isDestroyed: () => false, focus() {}, async loadURL() {}, setWindowOpenHandler() {}, close() {},
+    send(name: string, value: unknown) { viewEvents.emit(name, structuredClone(value)) }
   })
   class View {
     webContents = viewPage
@@ -60,7 +62,7 @@ function fixture(initialUrl: string, initiallyLoading = false) {
   })
 
   return {
-    panel, page, nav, visits, getSaved: () => saved,
+    panel, page, nav, visits, viewPage, getSaved: () => saved,
     retry: () => ipc.emit('agent-panel:action', { sender: viewPage }, 'open-pairing')
   }
 }
@@ -80,32 +82,119 @@ test('launches an approval for a loaded setup page, but ignores navigation outsi
   assert.equal(f.page.listenerCount('did-navigate-in-page'), 0)
 })
 
-test('retrying from the native panel renews a nearly expired approval', async (t) => {
+test('retrying from the native panel renews a still-reusable approval', async (t) => {
   const f = fixture(pairUrl)
   t.after(() => f.panel.dispose())
   const first = f.visits[0]
-  const openingTime = Date.now()
-  t.mock.method(Date, 'now', () => openingTime + 14 * 60_000)
   f.panel.open()
   await new Promise<void>((resolve) => setImmediate(resolve))
   f.retry()
   assert.equal(f.visits.length, 2)
   assert.notEqual(f.visits[1], first)
+  const exchange = t.mock.method(globalThis, 'fetch', async () => Response.json(token))
+  f.page.url = first
+  assert.equal(f.panel.handlePairNavigation(pairLink), false)
+  assert.equal(exchange.mock.callCount(), 0)
+  assert.equal(f.getSaved(), null)
 })
 
-test('same-document setup starts a fresh approval, consumes only its callback and returns to status after saving', async (t) => {
+test('reloading a matching approval renews it when the verifier expires', (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
   const f = fixture(pairUrl)
   t.after(() => f.panel.dispose())
   const first = f.visits[0]
-  assert.equal(f.getSaved(), null)
+  now += 15 * 60_000 - 1
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [first])
+  f.page.emit('did-stop-loading')
+  now += 1
+  f.page.emit('did-finish-load')
+  assert.equal(f.visits.length, 2)
+  assert.notEqual(f.visits[1], first)
+})
+
+test('opening setup near expiry renews the challenge but reloading its approval page does not', (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const first = f.visits[0]
+  const openingTime = Date.now()
+  t.mock.method(Date, 'now', () => openingTime + 14 * 60_000)
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [first])
+  f.page.emit('did-stop-loading')
   f.page.url = pairUrl
   f.page.emit('did-navigate-in-page', {}, pairUrl, true)
-  const approval = f.visits[1]
-  assert.notEqual(approval, first)
-  const challenge = new URL(approval).searchParams.get('challenge')
+  assert.equal(f.visits.length, 2)
+  assert.notEqual(f.visits[1], first)
+})
 
-  f.page.url = first
+test('a stale approval reuses a just-started challenge, then renews it at the reuse cutoff', (t) => {
+  const started = Date.now()
+  let now = started
+  t.mock.method(Date, 'now', () => now)
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const first = f.visits[0]
+  const stale = pairUrl + '?challenge=stale'
+  f.page.emit('did-stop-loading')
+  now += 14 * 60_000 - 1
+  f.page.url = stale
+  f.page.emit('did-finish-load')
+  assert.equal(f.visits[1], first)
+  f.page.emit('did-stop-loading')
+  now += 1
+  f.page.url = stale
+  f.page.emit('did-finish-load')
+  assert.equal(f.visits.length, 3)
+  assert.notEqual(f.visits[2], first)
+})
+
+test('a stripped challenge is retried once, without an automatic redirect loop', (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const approval = f.visits[0]
+  for (let i = 0; i < 2; i++) {
+    f.page.url = pairUrl
+    f.page.emit('did-finish-load')
+    f.page.emit('did-stop-loading')
+  }
+  assert.deepEqual(f.visits, [approval, approval])
+})
+
+test('a failed navigation does not block pairing on the next visit to setup', (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const approval = f.visits[0]
+  f.page.url = 'data:text/html,offline'
+  f.page.emit('did-stop-loading')
+  f.page.url = pairUrl
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [approval, approval])
+})
+
+test('same-document setup opens approval, consumes only its callback and returns to status after saving', async (t) => {
+  const f = fixture(appOrigin + '/app')
+  t.after(() => f.panel.dispose())
+  assert.deepEqual(f.visits, [])
+  assert.equal(f.getSaved(), null)
+  f.page.url = pairUrl + '?challenge=restored-old-challenge'
+  f.page.emit('did-navigate-in-page', {}, f.page.url, true)
+  const approval = f.visits[0]
+  const challenge = new URL(approval).searchParams.get('challenge')
+  assert.notEqual(challenge, 'restored-old-challenge')
+  // A second load notification can still see the setup URL while navigation is committing.
+  f.page.url = pairUrl
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [approval])
+
+  f.page.url = pairUrl + '?challenge=stale'
+  f.viewPage.emit('did-finish-load')
+  const rejected = once(f.viewPage, 'agent-panel:state', { signal: AbortSignal.timeout(2000) })
   assert.equal(f.panel.handlePairNavigation(pairLink), false)
+  const [noticeState] = await rejected
+  assert.equal(noticeState.open, true)
+  assert.match(noticeState.notice.text, /nem érvényes/)
   f.page.url = approval
   assert.equal(f.panel.handlePairNavigation('haszno://pair?code=bad'), false)
 
@@ -124,7 +213,7 @@ test('same-document setup starts a fresh approval, consumes only its callback an
   assert.equal(exchange.mock.callCount(), 1)
   f.page.emit('did-finish-load')
   assert.equal(f.visits.at(-1), pairUrl)
-  assert.equal(f.visits.length, 3)
+  assert.equal(f.visits.length, 2)
 })
 
 test('an expired or rejected callback cannot save a credential or leave the approval page', async (t) => {

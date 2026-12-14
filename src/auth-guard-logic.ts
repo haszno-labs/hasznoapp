@@ -36,9 +36,58 @@ export function signInForCurrentPage(origin: string, checked: URL, currentHref: 
   return signInUrl(origin, current)
 }
 
-/** /api/auth/me answered 200 with a real account (the public demo answers 401 / no id). */
-export function isSignedInAnswer(status: number, body: unknown): boolean {
-  return status === 200 && typeof body === 'object' && body !== null && typeof (body as { id?: unknown }).id === 'number'
+export function createPageSignInGuard(origin: string, check: (fresh: boolean) => Promise<boolean | null>, reset: () => void) {
+  let previousPath = ''
+  let generation = 0
+  return async (href: string, currentHref: () => string): Promise<string | null> => {
+    const url = URL.parse(href)
+    if (!url) return null
+    const currentGeneration = ++generation
+    const fresh = previousPath === '' || isAuthPage(previousPath)
+    previousPath = url.pathname
+    if (url.origin !== origin || !needsSignIn(url.pathname)) {
+      if (url.origin === origin && isAuthPage(url.pathname)) reset()
+      return null
+    }
+    const signedIn = await check(fresh)
+    return signedIn === false && currentGeneration === generation ? signInForCurrentPage(origin, url, currentHref()) : null
+  }
+}
+
+/** Only explicit session answers can replace a cached result; failures leave it alone. */
+export function isSignedInAnswer(status: number, body: unknown): boolean | null {
+  if (status === 401) return false
+  if (status !== 200) return null
+  const account = typeof body === 'object' && body !== null ? body as { id?: unknown; demo?: unknown } : null
+  return account?.demo !== true && typeof account?.id === 'number'
+}
+
+export async function readSignInResponse(response: Pick<Response, 'status' | 'json'>): Promise<boolean | null> {
+  if (response.status !== 200) return isSignedInAnswer(response.status, null)
+  try {
+    return isSignedInAnswer(response.status, await response.json())
+  } catch (error) {
+    return error instanceof SyntaxError ? false : null
+  }
+}
+
+export function createSignInCache(request: () => Promise<boolean | null>) {
+  let cached: { value: boolean; at: number } | null = null
+  let generation = 0
+  let pending: Promise<boolean | null> | null = null
+  return {
+    async check(maxAgeMs: number): Promise<boolean | null> {
+      if (maxAgeMs > 0 && pending) return pending
+      if (cached && Date.now() - cached.at < maxAgeMs) return cached.value
+      const current = ++generation
+      pending = request().then((value) => {
+        if (value !== null && current === generation) cached = { value, at: Date.now() }
+        return value
+      }).finally(() => { if (current === generation) pending = null })
+      return pending
+    },
+    reset() { cached = null; pending = null; generation++ }
+  }
 }
 
 /** User-agent marker the web app reads (web/src/lib/desktop-app.ts) to hide the demo and the Demó ↔ Éles switch. */

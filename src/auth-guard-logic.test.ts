@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, readSignInResponse, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 
 test('sign-in keeps the setup challenge through fragments and an empty initial URL, not a replaced route', () => {
   const origin = 'https://haszno.com'
@@ -10,6 +10,86 @@ test('sign-in keeps the setup challenge through fragments and an empty initial U
   assert.equal(signInForCurrentPage(origin, setup, setup.href + '#help'), expected)
   assert.equal(signInForCurrentPage(origin, setup, setup.href.replace('original', 'new')), null)
   assert.equal(signInForCurrentPage(origin, setup, origin + '/app'), null)
+})
+
+test('a late signed-out response cannot redirect a newer visit after sign-in', async () => {
+  const origin = 'https://haszno.com'
+  const setup = origin + '/app/asztali-app?challenge=original'
+  const pending: Array<(value: boolean) => void> = []
+  const freshChecks: boolean[] = []
+  let resets = 0
+  const guard = createPageSignInGuard(origin, (fresh) => {
+    freshChecks.push(fresh)
+    return new Promise((resolve) => pending.push(resolve))
+  }, () => { resets++ })
+  const old = guard(setup, () => setup)
+  assert.equal(await guard(origin + '/belepes', () => origin + '/belepes'), null)
+  const latest = guard(setup, () => setup)
+  pending[1](true)
+  pending[0](false)
+  assert.deepEqual(await Promise.all([old, latest]), [null, null])
+  assert.deepEqual(freshChecks, [true, true])
+  assert.equal(resets, 1)
+})
+
+test('superseded checks cannot overwrite a newer auth result or repopulate the cache after reset', async () => {
+  const waiting: Array<(value: boolean) => void> = []
+  const cache = createSignInCache(() => new Promise((resolve) => waiting.push(resolve)))
+  for (const latest of [true, false]) {
+    const old = cache.check(0)
+    const current = cache.check(0)
+    const finishOld = waiting.shift()!
+    waiting.shift()!(latest)
+    await current
+    finishOld(!latest)
+    await Promise.all([old, current])
+    assert.equal(await cache.check(30_000), latest)
+  }
+  const beforeReset = cache.check(0)
+  cache.reset()
+  waiting.shift()!(false)
+  await beforeReset
+  const afterReset = cache.check(30_000)
+  assert.equal(waiting.length, 1)
+  waiting.shift()!(true)
+  assert.equal(await afterReset, true)
+})
+
+test('a failed refresh leaves an unexpired auth cache intact', async () => {
+  const responses = [true, null]
+  const cache = createSignInCache(async () => responses.shift() ?? null)
+  assert.equal(await cache.check(0), true)
+  assert.equal(await cache.check(0), null)
+  assert.equal(await cache.check(30_000), true)
+})
+
+test('malformed account JSON clears a sign-in cache but an interrupted transfer does not', async () => {
+  const interrupted = new Response(new ReadableStream({
+    start(controller) { controller.error(new DOMException('interrupted', 'AbortError')) }
+  }))
+  const responses = [Response.json({ id: 1 }), interrupted, new Response('<html>')]
+  const cache = createSignInCache(() => readSignInResponse(responses.shift()!))
+  assert.equal(await cache.check(0), true)
+  assert.equal(await cache.check(0), null)
+  assert.equal(await cache.check(30_000), true)
+  assert.equal(await cache.check(0), false)
+  assert.equal(await cache.check(30_000), false)
+})
+
+test('a same-document navigation waits for a fresh account check instead of trusting an old cache hit', async () => {
+  const origin = 'https://haszno.com'
+  const setup = origin + '/app/asztali-app'
+  const approval = setup + '?challenge=new'
+  let finish!: (value: boolean) => void
+  let calls = 0
+  const cache = createSignInCache(async () => ++calls === 1 ? true : new Promise((resolve) => { finish = resolve }))
+  assert.equal(await cache.check(0), true)
+  const guard = createPageSignInGuard(origin, (fresh) => cache.check(fresh ? 0 : 30_000), cache.reset)
+  const initial = guard(setup, () => approval)
+  const duringLoad = guard(approval, () => approval)
+  assert.equal(calls, 2)
+  finish(false)
+  assert.deepEqual(await Promise.all([initial, duringLoad]), [null, signInUrl(origin, new URL(approval))])
 })
 
 const O = 'https://haszno.com'
@@ -30,7 +110,11 @@ test('sign-in url keeps an internal destination only', () => {
 test('only a 200 with an account id counts as signed in (public demo does not)', () => {
   assert.equal(isSignedInAnswer(200, { id: 7, email: 'a@b.hu' }), true)
   assert.equal(isSignedInAnswer(401, { error: 'x' }), false)
+  assert.equal(isSignedInAnswer(503, { error: 'temporarily unavailable' }), null)
   assert.equal(isSignedInAnswer(200, null), false)
+  assert.equal(isSignedInAnswer(200, {}), false)
+  assert.equal(isSignedInAnswer(200, { id: null }), false)
+  assert.equal(isSignedInAnswer(200, { demo: true, id: 7 }), false)
   assert.equal(isSignedInAnswer(200, { demo: true }), false)
 })
 
