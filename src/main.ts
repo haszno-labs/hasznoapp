@@ -7,7 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { createPageSignInGuard, createSignInCache, desktopUserAgent, isSignedInAnswer, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, readSignInResponse, signInUrl } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -112,8 +112,7 @@ const { check: checkSignedIn, reset: resetSignIn } = createSignInCache(async () 
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(4000)
     })
-    const body: unknown = res.status === 200 ? await res.json().catch(() => null) : null
-    return isSignedInAnswer(res.status, body)
+    return await readSignInResponse(res)
   } catch {
     return null // offline / slow: don't bounce the user around on a network error
   }

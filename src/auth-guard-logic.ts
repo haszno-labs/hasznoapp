@@ -62,6 +62,15 @@ export function isSignedInAnswer(status: number, body: unknown): boolean | null 
   return account?.demo !== true && typeof account?.id === 'number'
 }
 
+export async function readSignInResponse(response: Pick<Response, 'status' | 'json'>): Promise<boolean | null> {
+  if (response.status !== 200) return isSignedInAnswer(response.status, null)
+  try {
+    return isSignedInAnswer(response.status, await response.json())
+  } catch (error) {
+    return error instanceof SyntaxError ? false : null
+  }
+}
+
 export function createSignInCache(request: () => Promise<boolean | null>) {
   let cached: { value: boolean; at: number } | null = null
   let generation = 0

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createPageSignInGuard, createSignInCache, desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, readSignInResponse, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 
 test('sign-in keeps the setup challenge through fragments and an empty initial URL, not a replaced route', () => {
   const origin = 'https://haszno.com'
@@ -61,6 +61,19 @@ test('a failed refresh leaves an unexpired auth cache intact', async () => {
   assert.equal(await cache.check(0), true)
   assert.equal(await cache.check(0), null)
   assert.equal(await cache.check(30_000), true)
+})
+
+test('malformed account JSON clears a sign-in cache but an interrupted transfer does not', async () => {
+  const interrupted = new Response(new ReadableStream({
+    start(controller) { controller.error(new DOMException('interrupted', 'AbortError')) }
+  }))
+  const responses = [Response.json({ id: 1 }), interrupted, new Response('<html>')]
+  const cache = createSignInCache(() => readSignInResponse(responses.shift()!))
+  assert.equal(await cache.check(0), true)
+  assert.equal(await cache.check(0), null)
+  assert.equal(await cache.check(30_000), true)
+  assert.equal(await cache.check(0), false)
+  assert.equal(await cache.check(30_000), false)
 })
 
 test('a same-document navigation waits for a fresh account check instead of trusting an old cache hit', async () => {
