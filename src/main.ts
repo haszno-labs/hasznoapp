@@ -7,7 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInUrl } from './auth-guard-logic'
+import { desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -108,6 +108,7 @@ main{text-align:center;max-width:420px;padding:24px}button{margin-top:16px;paddi
 const APP_ORIGIN = new URL(APP_URL).origin
 let signedIn: { value: boolean; at: number } | null = null
 let lastPath = ''
+let guardGeneration = 0
 
 async function checkSignedIn(maxAgeMs: number): Promise<boolean | null> {
   if (signedIn && Date.now() - signedIn.at < maxAgeMs) return signedIn.value
@@ -139,6 +140,7 @@ async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
   }
   const from = lastPath
   lastPath = u.pathname
+  const generation = ++guardGeneration
   if (u.origin !== APP_ORIGIN || !needsSignIn(u.pathname)) {
     if (u.origin === APP_ORIGIN && isAuthPage(u.pathname)) signedIn = null // a sign-in may follow: ask again next time
     return
@@ -146,12 +148,9 @@ async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
   // Coming from the sign-in / sign-up page the answer has just changed: never trust the cache then.
   const fresh = from === '' || isAuthPage(from)
   const ok = await checkSignedIn(fresh ? 0 : 30_000)
-  if (ok === false && !wc.isDestroyed()) {
-    const current = URL.parse(wc.getURL())
-    if (current?.origin === u.origin && current.pathname === u.pathname) {
-      // The setup page may have added a fresh challenge while authentication was pending.
-      void wc.loadURL(signInUrl(APP_ORIGIN, current))
-    }
+  if (ok === false && generation === guardGeneration && !wc.isDestroyed()) {
+    const signIn = signInForCurrentPage(APP_ORIGIN, u, wc.getURL())
+    if (signIn) void wc.loadURL(signIn)
   }
 }
 
