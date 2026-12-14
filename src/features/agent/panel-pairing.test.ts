@@ -91,6 +91,11 @@ test('retrying from the native panel renews a still-reusable approval', async (t
   f.retry()
   assert.equal(f.visits.length, 2)
   assert.notEqual(f.visits[1], first)
+  const exchange = t.mock.method(globalThis, 'fetch', async () => Response.json(token))
+  f.page.url = first
+  assert.equal(f.panel.handlePairNavigation(pairLink), false)
+  assert.equal(exchange.mock.callCount(), 0)
+  assert.equal(f.getSaved(), null)
 })
 
 test('reloading a matching approval renews it when the verifier expires', (t) => {
