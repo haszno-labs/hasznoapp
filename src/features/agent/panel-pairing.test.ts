@@ -93,6 +93,20 @@ test('retrying from the native panel renews a nearly expired approval', async (t
   assert.notEqual(f.visits[1], first)
 })
 
+test('opening setup near expiry renews the challenge but reloading its approval page does not', (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const first = f.visits[0]
+  const openingTime = Date.now()
+  t.mock.method(Date, 'now', () => openingTime + 14 * 60_000)
+  f.page.emit('did-finish-load')
+  assert.deepEqual(f.visits, [first])
+  f.page.url = pairUrl
+  f.page.emit('did-navigate-in-page', {}, pairUrl, true)
+  assert.equal(f.visits.length, 2)
+  assert.notEqual(f.visits[1], first)
+})
+
 test('same-document setup opens approval, consumes only its callback and returns to status after saving', async (t) => {
   const f = fixture(appOrigin + '/app')
   t.after(() => f.panel.dispose())

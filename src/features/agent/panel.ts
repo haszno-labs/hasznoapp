@@ -231,7 +231,10 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
 
   function startPairing(renew = false): void {
     if (disposed || pairing || deps.tokens.get()) return
-    const pkce = (!renew && activeChallenge()) || { ...createPkce(), at: Date.now() }
+    const active = activeChallenge()
+    // Keep duplicate load notifications idempotent, but give a reopened setup a full approval window.
+    const pkce = !renew && active && Date.now() - active.at < 60_000
+      ? active : { ...createPkce(), at: Date.now() }
     pendingPkce = pkce
     if (state.open) close()
     ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))
