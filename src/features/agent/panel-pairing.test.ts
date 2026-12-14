@@ -17,7 +17,8 @@ function fixture(initialUrl: string, initiallyLoading = false) {
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}
   })
   const viewPage = Object.assign(new EventEmitter(), {
-    isDestroyed: () => false, focus() {}, async loadURL() {}, setWindowOpenHandler() {}, close() {}, send() {}
+    isDestroyed: () => false, focus() {}, async loadURL() {}, setWindowOpenHandler() {}, close() {},
+    send(name: string, value: unknown) { this.emit(name, structuredClone(value)) }
   })
   class View {
     webContents = viewPage
@@ -60,7 +61,7 @@ function fixture(initialUrl: string, initiallyLoading = false) {
   })
 
   return {
-    panel, page, nav, visits, getSaved: () => saved,
+    panel, page, nav, visits, viewPage, getSaved: () => saved,
     retry: () => ipc.emit('agent-panel:action', { sender: viewPage }, 'open-pairing')
   }
 }
@@ -107,6 +108,24 @@ test('opening setup near expiry renews the challenge but reloading its approval 
   assert.notEqual(f.visits[1], first)
 })
 
+test('a stale approval reuses a just-started challenge, then renews it at the reuse cutoff', (t) => {
+  const started = Date.now()
+  let now = started
+  t.mock.method(Date, 'now', () => now)
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const first = f.visits[0]
+  const stale = pairUrl + '?challenge=stale'
+  now += 59_999
+  f.page.url = stale
+  f.page.emit('did-finish-load')
+  assert.equal(f.visits[1], first)
+  now += 1
+  f.page.url = stale
+  f.page.emit('did-finish-load')
+  assert.notEqual(f.visits[2], first)
+})
+
 test('same-document setup opens approval, consumes only its callback and returns to status after saving', async (t) => {
   const f = fixture(appOrigin + '/app')
   t.after(() => f.panel.dispose())
@@ -123,7 +142,12 @@ test('same-document setup opens approval, consumes only its callback and returns
   assert.deepEqual(f.visits, [approval, approval])
 
   f.page.url = pairUrl + '?challenge=stale'
+  f.viewPage.emit('did-finish-load')
+  const rejected = once(f.viewPage, 'agent-panel:state', { signal: AbortSignal.timeout(2000) })
   assert.equal(f.panel.handlePairNavigation(pairLink), false)
+  const [noticeState] = await rejected
+  assert.equal(noticeState.open, true)
+  assert.match(noticeState.notice.text, /nem érvényes/)
   f.page.url = approval
   assert.equal(f.panel.handlePairNavigation('haszno://pair?code=bad'), false)
 

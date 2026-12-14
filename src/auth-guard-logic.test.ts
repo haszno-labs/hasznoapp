@@ -55,6 +55,14 @@ test('superseded checks cannot overwrite a newer auth result or repopulate the c
   assert.equal(await afterReset, true)
 })
 
+test('a failed refresh leaves an unexpired auth cache intact', async () => {
+  const responses = [true, null]
+  const cache = createSignInCache(async () => responses.shift() ?? null)
+  assert.equal(await cache.check(0), true)
+  assert.equal(await cache.check(0), null)
+  assert.equal(await cache.check(30_000), true)
+})
+
 const O = 'https://haszno.com'
 
 test('the app and the marketplace need an account; sign-in, sign-up and legal pages do not', () => {
