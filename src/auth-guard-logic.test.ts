@@ -63,6 +63,22 @@ test('a failed refresh leaves an unexpired auth cache intact', async () => {
   assert.equal(await cache.check(30_000), true)
 })
 
+test('a same-document navigation waits for a fresh account check instead of trusting an old cache hit', async () => {
+  const origin = 'https://haszno.com'
+  const setup = origin + '/app/asztali-app'
+  const approval = setup + '?challenge=new'
+  let finish!: (value: boolean) => void
+  let calls = 0
+  const cache = createSignInCache(async () => ++calls === 1 ? true : new Promise((resolve) => { finish = resolve }))
+  assert.equal(await cache.check(0), true)
+  const guard = createPageSignInGuard(origin, (fresh) => cache.check(fresh ? 0 : 30_000), cache.reset)
+  const initial = guard(setup, () => approval)
+  const duringLoad = guard(approval, () => approval)
+  assert.equal(calls, 2)
+  finish(false)
+  assert.deepEqual(await Promise.all([initial, duringLoad]), [null, signInUrl(origin, new URL(approval))])
+})
+
 const O = 'https://haszno.com'
 
 test('the app and the marketplace need an account; sign-in, sign-up and legal pages do not', () => {

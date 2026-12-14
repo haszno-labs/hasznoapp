@@ -65,15 +65,19 @@ export function isSignedInAnswer(status: number, body: unknown): boolean | null 
 export function createSignInCache(request: () => Promise<boolean | null>) {
   let cached: { value: boolean; at: number } | null = null
   let generation = 0
+  let pending: Promise<boolean | null> | null = null
   return {
     async check(maxAgeMs: number): Promise<boolean | null> {
+      if (maxAgeMs > 0 && pending) return pending
       if (cached && Date.now() - cached.at < maxAgeMs) return cached.value
       const current = ++generation
-      const value = await request()
-      if (value !== null && current === generation) cached = { value, at: Date.now() }
-      return value
+      pending = request().then((value) => {
+        if (value !== null && current === generation) cached = { value, at: Date.now() }
+        return value
+      }).finally(() => { if (current === generation) pending = null })
+      return pending
     },
-    reset() { cached = null; generation++ }
+    reset() { cached = null; pending = null; generation++ }
   }
 }
 
