@@ -27,14 +27,19 @@ function fixture(initialUrl: string, initiallyLoading = false) {
   }
   const ipc = new EventEmitter()
   const electronPath = require.resolve('electron')
+  const panelPath = require.resolve('./panel')
   const original = require.cache[electronPath]
+  const originalPanel = require.cache[panelPath]
   require.cache[electronPath] = { exports: { ipcMain: ipc, WebContentsView: View } } as NodeModule
+  delete require.cache[panelPath]
   let installAgentPanel: typeof InstallAgentPanel
   try {
     installAgentPanel = require('./panel').installAgentPanel
   } finally {
     if (original) require.cache[electronPath] = original
     else delete require.cache[electronPath]
+    if (originalPanel) require.cache[panelPath] = originalPanel
+    else delete require.cache[panelPath]
   }
 
   const win = Object.assign(new EventEmitter(), {
@@ -113,10 +118,42 @@ test('same-document setup starts a fresh approval, consumes only its callback an
   const exchange = t.mock.method(globalThis, 'fetch', fetchFixture)
   const redirect = once(f.nav, 'navigate', { signal: AbortSignal.timeout(2000) })
   assert.equal(f.panel.handlePairNavigation(pairLink), true)
+  assert.equal(f.panel.handlePairNavigation(pairLink), true)
   assert.deepEqual(await redirect, [pairUrl])
   assert.deepEqual(f.getSaved(), token)
   assert.equal(exchange.mock.callCount(), 1)
   f.page.emit('did-finish-load')
   assert.equal(f.visits.at(-1), pairUrl)
   assert.equal(f.visits.length, 3)
+})
+
+test('an expired or rejected callback cannot save a credential or leave the approval page', async (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  const initialTime = Date.now()
+  let now = initialTime + 16 * 60_000
+  t.mock.method(Date, 'now', () => now)
+  const exchange = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 410 }))
+  assert.equal(f.panel.handlePairNavigation(pairLink), true)
+  assert.equal(exchange.mock.callCount(), 0)
+  now = initialTime
+  assert.equal(f.panel.handlePairNavigation(pairLink), true)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(exchange.mock.callCount(), 1)
+  assert.equal(f.getSaved(), null)
+  assert.equal(f.visits.length, 1)
+})
+
+test('an in-flight approval does not save a credential after the panel is disposed', async (t) => {
+  const f = fixture(pairUrl)
+  let complete!: (response: Response) => void
+  const response = new Promise<Response>((resolve) => { complete = resolve })
+  const exchange = t.mock.method(globalThis, 'fetch', () => response)
+  assert.equal(f.panel.handlePairNavigation(pairLink), true)
+  assert.equal(exchange.mock.callCount(), 1)
+  f.panel.dispose()
+  complete(Response.json(token))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(f.getSaved(), null)
+  assert.equal(f.visits.length, 1)
 })

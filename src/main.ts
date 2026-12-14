@@ -28,6 +28,7 @@ import { installAdsWeekly } from './features/agent/ads-install'
 import { createWeeklyStore } from './features/agent/ads-weekly-store'
 import type { AdsInfo } from './features/agent/ads-logic'
 import { installAgentPanel } from './features/agent/panel'
+import { parsePairLink } from './features/agent/pairing'
 import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
@@ -145,8 +146,12 @@ async function guardPage(wc: Electron.WebContents, url: string): Promise<void> {
   // Coming from the sign-in / sign-up page the answer has just changed: never trust the cache then.
   const fresh = from === '' || isAuthPage(from)
   const ok = await checkSignedIn(fresh ? 0 : 30_000)
-  if (ok === false && !wc.isDestroyed() && wc.getURL() === url) {
-    void wc.loadURL(signInUrl(APP_ORIGIN, u))
+  if (ok === false && !wc.isDestroyed()) {
+    const current = URL.parse(wc.getURL())
+    if (current?.origin === u.origin && current.pathname === u.pathname) {
+      // The setup page may have added a fresh challenge while authentication was pending.
+      void wc.loadURL(signInUrl(APP_ORIGIN, current))
+    }
   }
 }
 
@@ -188,16 +193,23 @@ function createWindow(): void {
   w.on('page-title-updated', (e) => e.preventDefault())
 
   const wc = w.webContents
+  const routeExternalLink = (url: string): void => {
+    if (parsePairLink(url)) {
+      agentPanel?.handlePairNavigation(url)
+      return
+    }
+    openExternal(url)
+  }
   wc.setWindowOpenHandler(({ url }) => {
     // No child windows: they would escape the navigation guards below. Internal links open in place.
     if (isInternalUrl(url, APP_URL)) void wc.loadURL(url)
-    else if (!agentPanel?.handlePairNavigation(url)) openExternal(url)
+    else routeExternalLink(url)
     return { action: 'deny' }
   })
   wc.on('will-navigate', (e, url) => {
     if (isInternalUrl(url, APP_URL)) return
     e.preventDefault()
-    if (!agentPanel?.handlePairNavigation(url)) openExternal(url)
+    routeExternalLink(url)
   })
   let splash: ReturnType<typeof attachSplash> | null = null
   let revealed = false
