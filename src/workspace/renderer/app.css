@@ -22,6 +22,8 @@
   --ok: #10b981;
   --busy: #eab308;
   --terminal: #282c34;
+  --brand: #2dd4bf;
+  --claude: #e08060;
 }
 
 @theme inline {
@@ -44,6 +46,8 @@
   --color-ok: var(--ok);
   --color-busy: var(--busy);
   --color-terminal: var(--terminal);
+  --color-brand: var(--brand);
+  --color-claude: var(--claude);
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;
   --text-2xs: 11px;
