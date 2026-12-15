@@ -7,6 +7,7 @@ export interface MenuActions {
   openWhatsNew(): void
   openDiagnostics(): void
   toggleAgent(): void
+  openWorkspace(): void
 }
 
 export function buildMenu(actions: MenuActions): Menu {
@@ -22,6 +23,8 @@ export function buildMenu(actions: MenuActions): Menu {
     {
       label: 'Nézet',
       submenu: [
+        { label: 'Munkaterület', accelerator: 'CmdOrCtrl+Shift+M', click: () => actions.openWorkspace() },
+        { type: 'separator' },
         { label: 'Nagyítás', accelerator: 'CmdOrCtrl+Plus', role: 'zoomIn' },
         { label: 'Kicsinyítés', accelerator: 'CmdOrCtrl+-', role: 'zoomOut' },
         { label: 'Eredeti méret', accelerator: 'CmdOrCtrl+0', role: 'resetZoom' },
