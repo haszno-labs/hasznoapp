@@ -10,7 +10,7 @@ const READ_MAX = 512 * 1024
 const FIND_MAX = 100
 
 /** A message written for the user; everything else git prints is shown only as its last line. */
-class UserError extends Error {}
+export class UserError extends Error {}
 
 /** No shell, no prompts, and no fsmonitor helper from the repository's own config. `ok` lists accepted exit codes. */
 export function git(cwd: string, args: string[], opts: { input?: string; ok?: number[]; timeout?: number } = {}): Promise<string> {
@@ -131,6 +131,21 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
     return 'HEAD'
   }
 
+  async function createWorktree(projectId: string, name: string): Promise<Worktree> {
+    const p = await project(projectId)
+    const branch = branchName(name)
+    if (!branch) throw new UserError('Adj nevet az új worktree-nek.')
+    if (await git(p.path, ['check-ref-format', '--branch', branch], { ok: [1, 128] }) === '') throw new UserError('Ez a név nem használható ágnévként.')
+    if ((await git(p.path, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { ok: [1] })).trim()) throw new UserError(`Már van „${branch}” nevű ág.`)
+    const main0 = parseWorktrees(await git(p.path, ['worktree', 'list', '--porcelain', '-z']))[0]?.path ?? p.path
+    const dir = path.join(path.dirname(main0), `${path.basename(main0)}-worktrees`, branch.replaceAll('/', '-'))
+    if (existsSync(dir)) throw new UserError('Ilyen nevű mappa már létezik.')
+    await git(p.path, ['worktree', 'add', '--no-track', '-b', branch, dir, await defaultBase(p)], { timeout: 300_000 })
+    const created = (await listWorktrees(p.id)).find((w) => w.branch === branch)
+    if (!created) throw new UserError('A worktree létrejött, de nem található a listában.')
+    return created
+  }
+
   main.handle('projects.list', load)
   main.handle('projects.add', async () => {
     const picked = await main.pickFolder()
@@ -155,20 +170,7 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
 
   main.handle('worktrees.list', (id) => listWorktrees(str(id)))
   main.handle('worktrees.changes', (id) => changes(worktree(id)))
-  main.handle('worktrees.create', async (projectId, name) => {
-    const p = await project(projectId)
-    const branch = branchName(str(name))
-    if (!branch) throw new UserError('Adj nevet az új worktree-nek.')
-    if (await git(p.path, ['check-ref-format', '--branch', branch], { ok: [1, 128] }) === '') throw new UserError('Ez a név nem használható ágnévként.')
-    if ((await git(p.path, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { ok: [1] })).trim()) throw new UserError(`Már van „${branch}” nevű ág.`)
-    const main0 = parseWorktrees(await git(p.path, ['worktree', 'list', '--porcelain', '-z']))[0]?.path ?? p.path
-    const dir = path.join(path.dirname(main0), `${path.basename(main0)}-worktrees`, branch.replaceAll('/', '-'))
-    if (existsSync(dir)) throw new UserError('Ilyen nevű mappa már létezik.')
-    await git(p.path, ['worktree', 'add', '--no-track', '-b', branch, dir, await defaultBase(p)], { timeout: 300_000 })
-    const created = (await listWorktrees(p.id)).find((w) => w.branch === branch)
-    if (!created) throw new UserError('A worktree létrejött, de nem található a listában.')
-    return created
-  })
+  main.handle('worktrees.create', (projectId, name) => createWorktree(str(projectId), str(name)))
   main.handle('worktrees.remove', async (id, force) => {
     const known = worktree(id)
     const w = (await listWorktrees(known.projectId)).find((x) => x.id === known.id)
@@ -220,5 +222,5 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
       .slice(0, FIND_MAX)
   })
 
-  return { worktreePath: (id) => worktree(id).path, listWorktrees, resolveInside }
+  return { worktreePath: (id) => worktree(id).path, listWorktrees, resolveInside, worktree, createWorktree, baseRef: async (id) => defaultBase(await project(id)) }
 }

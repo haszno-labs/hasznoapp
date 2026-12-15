@@ -24,7 +24,16 @@ const api: WorkspaceApi = {
     list: call('terminals.list'), create: call('terminals.create'), history: call('terminals.history'), close: call('terminals.close'),
     write: (id, data) => ipcRenderer.send('workspace:terminals.write', id, data),
     resize: (id, cols, rows) => ipcRenderer.send('workspace:terminals.resize', id, cols, rows),
+    seen: (id) => ipcRenderer.send('workspace:terminals.seen', id), onActivity: listen('terminals.activity'),
     onData: listen('terminals.data'), onExit: listen('terminals.exit')
+  },
+  changes: { get: call('changes.get'), diff: call('changes.diff'), commit: call('changes.commit'), discard: call('changes.discard'), openPr: call('changes.openPr') },
+  races: { list: call('races.list'), start: call('races.start'), choose: call('races.choose'), forget: call('races.forget') },
+  preview: {
+    open: call('preview.open'),
+    place: (bounds) => ipcRenderer.send('workspace:preview.place', bounds), reload: () => ipcRenderer.send('workspace:preview.reload'),
+    pick: (on) => ipcRenderer.send('workspace:preview.pick', on), close: () => ipcRenderer.send('workspace:preview.close'),
+    onState: listen('preview.state'), onPicked: listen('preview.picked')
   },
   artifacts: { list: call('artifacts.list'), read: call('artifacts.read'), openExternally: call('artifacts.openExternally') },
   usage: { get: call('usage.get') }

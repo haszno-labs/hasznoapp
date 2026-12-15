@@ -5,7 +5,7 @@ import { ageText, emptyTabs, filterWorktrees, paletteItems, splitWorktrees, tabR
 
 const project: Project = { id: 'p', name: 'bolt', path: '/bolt' }
 const wt = (branch: string, day = 1, isMain = false): Worktree => ({ id: branch, projectId: 'p', branch, path: `/${branch}`, isMain, locked: false, lastCommitAt: `2026-12-${String(day).padStart(2, '0')}T00:00:00Z`, changes: null })
-const term = (id: string, worktreeId = 'main'): TerminalInfo => ({ id, worktreeId, kind: 'shell', title: id, running: true })
+const term = (id: string, worktreeId = 'main'): TerminalInfo => ({ id, worktreeId, kind: 'shell', title: id, running: true, activity: 'idle', agent: false })
 
 test('age is short and never negative', () => {
   const now = Date.parse('2026-12-15T12:00:00Z')

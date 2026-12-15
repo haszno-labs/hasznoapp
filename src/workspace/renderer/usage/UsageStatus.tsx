@@ -16,7 +16,8 @@ function Bar({ w, mode, wide }: { w: UsageWindow; mode: 'used' | 'left'; wide?: 
   </span>
 }
 
-export function UsageStatus() {
+/** version: a new number means that an agent has just stopped, so there may be new numbers. */
+export function UsageStatus({ version }: { version: number }) {
   const [list, setList] = useState<ProviderUsage[]>([])
   const [mode, setMode] = useState<'used' | 'left'>('used')
   const [view, setView] = useState<'full' | 'compact'>('compact')
@@ -35,7 +36,7 @@ export function UsageStatus() {
     void load(false)
     const timer = setInterval(() => void load(false), 300_000)
     return () => clearInterval(timer)
-  }, [load])
+  }, [load, version])
   useEffect(() => {
     if (!open) return
     const outside = (e: PointerEvent): void => { if (!box.current?.contains(e.target as Node)) setOpen(false) }

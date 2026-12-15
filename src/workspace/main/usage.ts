@@ -69,14 +69,13 @@ async function codexUsage(home: string): Promise<ProviderUsage> {
   return none('unavailable')
 }
 
-export function installUsage(main: WorkspaceMainContext): void {
-  let cache: { at: number; value: ProviderUsage[] } | null = null
+export function installUsage(main: WorkspaceMainContext, claudeUsage: () => ProviderUsage | null): void {
+  let cache: { at: number; codex: ProviderUsage } | null = null
   main.handle('usage.get', async (refresh) => {
-    if (cache && refresh !== true && Date.now() - cache.at < 60_000) return cache.value
+    if (!cache || refresh === true || Date.now() - cache.at >= 60_000) cache = { at: Date.now(), codex: await codexUsage(process.env.CODEX_HOME || path.join(homedir(), '.codex')) }
     const claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')
-    // Claude Code keeps no usage numbers on disk; asking for them would need the user's login token, which this app does not read.
-    const claude: ProviderUsage = { provider: 'claude', state: existsSync(claudeHome) ? 'unavailable' : 'not-installed', plan: null, windows: [], measuredAt: null }
-    cache = { at: Date.now(), value: [claude, await codexUsage(process.env.CODEX_HOME || path.join(homedir(), '.codex'))] }
-    return cache.value
+    // Claude Code hands its numbers to the status line of the terminals opened here; the login token is never read.
+    const claude: ProviderUsage = claudeUsage() ?? { provider: 'claude', state: existsSync(claudeHome) ? 'unavailable' : 'not-installed', plan: null, windows: [], measuredAt: null }
+    return [claude, cache.codex]
   })
 }

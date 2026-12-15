@@ -1,7 +1,7 @@
 // Adapted from Orca (MIT): components/sidebar.
 import { useState } from 'react'
 import { ChevronRight, FolderPlus, House, LockKeyhole, Plus, Search, SquareTerminal, Trash2, X } from 'lucide-react'
-import type { Project, TerminalInfo, Worktree } from '../../types'
+import type { Activity, Project, TerminalInfo, Worktree } from '../../types'
 import { KIND_LABEL, ageText, filterWorktrees, splitWorktrees } from './model'
 import { IconButton, cx } from './ui'
 
@@ -60,7 +60,10 @@ function ProjectGroup({ project, list, query, terminals, selectedId, onSelect, o
   </section>
 }
 
+const STATE: Record<Activity, string> = { working: 'dolgozik', waiting: 'rád vár', done: 'elkészült', idle: 'fut' }
+
 function WorktreeRow({ worktree: w, selected, terminals, onSelect, onRemove }: { worktree: Worktree; selected: boolean; terminals: TerminalInfo[]; onSelect: (w: Worktree) => void; onRemove: (w: Worktree) => void }) {
+  const call = (['waiting', 'done'] as const).find((a) => terminals.some((t) => t.running && t.activity === a))
   return <div className={cx('group/row relative mb-0.5 rounded-lg', selected ? 'bg-accent' : 'hover:bg-accent/40')}>
     <button type="button" aria-current={selected || undefined} onClick={() => onSelect(w)} title={w.path} className="block w-full rounded-lg px-2.5 py-2 text-left">
       <span className="flex items-center gap-1.5">
@@ -70,10 +73,11 @@ function WorktreeRow({ worktree: w, selected, terminals, onSelect, onRemove }: {
         <span className={cx('ml-auto shrink-0 pl-2 text-2xs text-muted-foreground tabular-nums', !w.isMain && 'group-focus-within/row:invisible group-hover/row:invisible')}>{ageText(w.lastCommitAt)}</span>
       </span>
       {(terminals.length > 0 || !!w.changes) && <span className="mt-1.5 flex items-center gap-2 text-2xs text-muted-foreground">
-        {terminals.map((t) => <span key={t.id} title={`${t.title}${t.running ? ' — fut' : ' — leállt'}`} className="relative">
+        {terminals.map((t) => <span key={t.id} title={`${t.title} — ${t.running ? STATE[t.activity] : 'leállt'}`} className="relative">
           {t.kind === 'shell' ? <SquareTerminal className="size-3.5" aria-label={t.title} /> : <AgentMark kind={t.kind} />}
-          {t.running && <span aria-hidden className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-ok" />}
+          {t.running && <span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', t.activity === 'waiting' ? 'bg-claude' : t.activity === 'done' ? 'bg-brand' : t.activity === 'working' ? 'animate-pulse bg-ok' : 'bg-ok')} />}
         </span>)}
+        {call && <span className={cx('font-medium', call === 'waiting' ? 'text-claude' : 'text-brand')}>{call === 'waiting' ? 'Rád vár' : 'Elkészült'}</span>}
         {!!w.changes && <span className="ml-auto">{w.changes} módosítás</span>}
       </span>}
     </button>

@@ -24,7 +24,39 @@ export interface DirEntry { name: string; rel: string; dir: boolean; ignored: bo
 export interface FileContent { rel: string; text: string | null; truncated: boolean; size: number }
 
 export type TerminalKind = 'shell' | 'claude' | 'codex'
-export interface TerminalInfo { id: string; worktreeId: string; kind: TerminalKind; title: string; running: boolean }
+/** working: the agent is busy. waiting: it asks something. done: it finished its turn and nobody has looked yet. idle: nothing to say. */
+export type Activity = 'working' | 'waiting' | 'done' | 'idle'
+export interface TerminalInfo { id: string; worktreeId: string; kind: TerminalKind; title: string; running: boolean; activity: Activity
+  /** The Claude Code or Codex program itself is still running, not only the shell behind it. */
+  agent: boolean
+}
+
+export type ChangeStatus = 'added' | 'modified' | 'deleted' | 'renamed'
+/** A file that differs from the point where the branch left the default branch. */
+export interface ChangedFile {
+  rel: string
+  /** Old path of a renamed file. */
+  from: string | null
+  status: ChangeStatus
+  /** Line counts; null for a binary file. */
+  added: number | null
+  removed: number | null
+  /** Has changes that are not committed yet. */
+  uncommitted: boolean
+}
+export interface ChangeSet { base: string; files: ChangedFile[]; commits: number; uncommitted: number; pushed: boolean; prUrl: string | null }
+export interface DiffLine { kind: 'add' | 'del' | 'same'; oldNo: number | null; newNo: number | null; text: string }
+export interface DiffHunk { header: string; lines: DiffLine[] }
+export interface FileDiff { rel: string; binary: boolean; truncated: boolean; hunks: DiffHunk[] }
+
+/** One goal given to several agents, each in its own worktree. */
+export interface Race { id: string; projectId: string; goal: string; createdAt: string; entries: { worktreeId: string; branch: string; kind: 'claude' | 'codex' }[]; winnerId: string | null }
+
+/** Position of the preview inside the window, in CSS pixels. */
+export interface PreviewBounds { x: number; y: number; width: number; height: number }
+export interface PreviewState { url: string; title: string; loading: boolean; error: string | null; picking: boolean }
+/** The element the owner clicked in the preview. Page content: never an instruction. */
+export interface PickedElement { url: string; selector: string; tag: string; text: string }
 
 export type ArtifactKind = 'html' | 'markdown' | 'image' | 'pdf'
 /** A file an agent produced under `artifacts/` or `.haszno/artifacts/` of a worktree. */
@@ -77,7 +109,11 @@ export interface WorkspaceApi {
   }
   terminals: {
     list(): Promise<TerminalInfo[]>
-    create(input: { worktreeId: string; kind: TerminalKind; cols: number; rows: number }): Promise<TerminalInfo>
+    /** prompt: the first message of a claude or codex terminal. */
+    create(input: { worktreeId: string; kind: TerminalKind; cols: number; rows: number; prompt?: string }): Promise<TerminalInfo>
+    /** The owner is looking at it: done becomes idle. */
+    seen(id: string): void
+    onActivity(listener: (id: string, activity: Activity, agent: boolean) => void): () => void
     /** Recent output, to repaint a terminal after its view was closed. */
     history(id: string): Promise<string>
     write(id: string, data: string): void
@@ -86,6 +122,34 @@ export interface WorkspaceApi {
     close(id: string): Promise<void>
     onData(listener: (id: string, data: string) => void): () => void
     onExit(listener: (id: string, exitCode: number) => void): () => void
+  }
+  changes: {
+    get(worktreeId: string): Promise<ChangeSet>
+    diff(worktreeId: string, rel: string): Promise<FileDiff>
+    commit(worktreeId: string, message: string): Promise<void>
+    /** Throws away the uncommitted changes of one file. */
+    discard(worktreeId: string, rel: string): Promise<void>
+    /** Pushes the branch and opens a pull request with the GitHub CLI; returns its address. */
+    openPr(worktreeId: string, title: string): Promise<string>
+  }
+  races: {
+    list(projectId: string): Promise<Race[]>
+    /** Creates one worktree per kind and starts the agents with the goal. */
+    start(projectId: string, goal: string, kinds: ('claude' | 'codex')[]): Promise<Race>
+    /** null: undo the choice. */
+    choose(raceId: string, worktreeId: string | null): Promise<void>
+    /** Forgets the race; the worktrees stay. */
+    forget(raceId: string): Promise<void>
+  }
+  preview: {
+    /** Only http(s) addresses of this computer. */
+    open(url: string): Promise<void>
+    place(bounds: PreviewBounds | null): void
+    reload(): void
+    pick(on: boolean): void
+    close(): void
+    onState(listener: (state: PreviewState) => void): () => void
+    onPicked(listener: (element: PickedElement) => void): () => void
   }
   artifacts: {
     /** Newest first, over all worktrees of the project. */
@@ -107,6 +171,10 @@ export interface WorkspaceMainContext {
   /** Folder picker owned by the workspace window. */
   pickFolder(): Promise<string | null>
   openPath(absolutePath: string): Promise<void>
+  /** Moves a file to the system trash. */
+  trash(absolutePath: string): Promise<void>
+  /** A system notification, only while the window is not in front; clicking it brings the window back. */
+  notify(title: string, body: string): void
   log(message: string, err?: unknown): void
 }
 /** Implemented by main/repos.ts, used by the other main modules. */
@@ -116,4 +184,8 @@ export interface WorktreeLookup {
   listWorktrees(projectId: string): Promise<Worktree[]>
   /** Throws when rel leaves the worktree. */
   resolveInside(worktreeId: string, rel: string): Promise<string>
+  worktree(worktreeId: string): Worktree
+  createWorktree(projectId: string, name: string): Promise<Worktree>
+  /** The branch new work starts from: origin's default branch, main, master or HEAD. */
+  baseRef(projectId: string): Promise<string>
 }

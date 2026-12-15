@@ -1,9 +1,13 @@
 // Adapted from Orca (MIT): components/{activity-bar,tab-bar,status-bar} and the workspace layout.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Columns2, FileText, Files, FolderPlus, GitBranch, Layers, PanelLeft, PanelRight, Plus, Rows2, Search, SquareTerminal, X } from 'lucide-react'
-import type { Project, TerminalInfo, TerminalKind, Worktree } from '../../types'
+import { Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, PanelRight, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
+import type { Project, Race, TerminalInfo, TerminalKind, Worktree } from '../../types'
 import { api } from '../api'
 import { ArtifactsPage } from '../artifacts/ArtifactsPage'
+import { Changes, DiffPane } from '../changes/Changes'
+import { Preview } from '../preview/Preview'
+import { RaceDialog } from '../race/RaceDialog'
+import { Races } from '../race/Races'
 import { TerminalSplit } from '../terminal/TerminalSplit'
 import { TerminalView } from '../terminal/TerminalView'
 import { UsageStatus } from '../usage/UsageStatus'
@@ -14,7 +18,9 @@ import { KIND_LABEL, emptyTabs, tabReducer, type PaletteItem, type Tab } from '.
 import { Button, IconButton, Modal, cx, errorText } from './ui'
 
 const KINDS: TerminalKind[] = ['claude', 'codex', 'shell']
-type Dialog = { type: 'create'; project: Project; name: string } | { type: 'remove'; worktree: Worktree; changes: number | null } | null
+type Dialog = { type: 'create'; project: Project; name: string } | { type: 'remove'; worktree: Worktree; changes: number | null }
+  | { type: 'race'; project: Project } | { type: 'confirm'; title: string; text: string; label: string; run: () => Promise<void> } | null
+type Panel = 'files' | 'changes' | 'preview'
 
 export function Shell() {
   const [projects, setProjects] = useState<Project[] | null>(null)
@@ -22,10 +28,14 @@ export function Shell() {
   const [terminals, setTerminals] = useState<TerminalInfo[]>([])
   const [tabs, dispatch] = useReducer(tabReducer, emptyTabs)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [page, setPage] = useState<'work' | 'artifacts'>('work')
+  const [page, setPage] = useState<'work' | 'artifacts' | 'races'>('work')
   const [left, setLeft] = useState(true)
-  const [right, setRight] = useState(true)
-  const [files, setFiles] = useState<Record<string, { rel: string; active: boolean }>>({})
+  const [right, setRight] = useState<Panel | null>('files')
+  const [previews, setPreviews] = useState<Record<string, string>>({})
+  const [races, setRaces] = useState<Race[]>([])
+  const [raceId, setRaceId] = useState<string | null>(null)
+  const [version, setVersion] = useState(0)
+  const [files, setFiles] = useState<Record<string, { rel: string; active: boolean; diff?: boolean }>>({})
   const [palette, setPalette] = useState(false)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [busy, setBusy] = useState(false)
@@ -36,6 +46,8 @@ export function Shell() {
   const worktree = all.find((w) => w.id === selectedId) ?? null
   const project = projects?.find((p) => p.id === worktree?.projectId) ?? projects?.[0] ?? null
   const running = new Set(terminals.filter((t) => t.running).map((t) => t.worktreeId))
+  const bump = useCallback(() => setVersion((v) => v + 1), [])
+  const toggle = (panel: Panel): void => setRight((r) => r === panel ? null : panel)
   const fail = useCallback((err: unknown) => setError(errorText(err)), [])
 
   const loadWorktrees = useCallback(async (p: Project): Promise<Worktree[]> => {
@@ -57,15 +69,30 @@ export function Shell() {
       const loaded = await Promise.all(list.map((p) => loadWorktrees(p).catch((err) => { fail(new Error(`${p.name}: ${errorText(err)}`)); setWorktrees((all) => ({ ...all, [p.id]: [] })); return [] })))
       setSelectedId((id) => id ?? live[0]?.worktreeId ?? loaded.flat()[0]?.id ?? null)
     })().catch(fail)
-    return api.terminals.onExit((id) => setTerminals((list) => list.map((t) => t.id === id ? { ...t, running: false } : t)))
-  }, [loadWorktrees, fail])
+    const offs = [
+      api.terminals.onExit((id) => setTerminals((list) => list.map((t) => t.id === id ? { ...t, running: false, agent: false, activity: 'idle' } : t))),
+      api.terminals.onActivity((id, activity, agent) => {
+        setTerminals((list) => list.map((t) => t.id === id ? { ...t, activity, agent } : t))
+        if (activity !== 'working') bump()
+      })
+    ]
+    return () => { for (const off of offs) off() }
+  }, [loadWorktrees, fail, bump])
+  const projectId = project?.id
+  useEffect(() => {
+    setRaces([])
+    if (!projectId) return
+    let stale = false
+    api.races.list(projectId).then((list) => { if (!stale) setRaces(list) }, fail)
+    return () => { stale = true }
+  }, [projectId, fail])
 
   const current = worktree && { id: worktree.id, projectId: worktree.projectId }
   const currentId = current?.id
-  useEffect(() => { if (current) loadChanges(current) }, [currentId, loadChanges]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (current) loadChanges(current) }, [currentId, version, loadChanges]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // Agents create and remove worktrees while the window is in the background.
-    const refresh = (): void => { for (const p of projects ?? []) loadWorktrees(p).catch(() => undefined); if (current) loadChanges(current) }
+    const refresh = (): void => { for (const p of projects ?? []) loadWorktrees(p).catch(() => undefined); bump() }
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
   })
@@ -134,10 +161,59 @@ export function Shell() {
     } catch (err) { setDialog(null); fail(err) } finally { setBusy(false) }
   }
 
+  const startRace = async (p: Project, goal: string, kinds: ('claude' | 'codex')[]): Promise<void> => {
+    setBusy(true)
+    try {
+      const race = await api.races.start(p.id, goal, kinds)
+      setRaceId(race.id)
+      setPage('races')
+      setDialog(null)
+    } catch (err) { fail(err) } finally {
+      // Also after an error: the worktrees made so far are there.
+      const [list, live] = await Promise.all([api.races.list(p.id), api.terminals.list(), loadWorktrees(p)]).catch(() => [null, null])
+      if (list) setRaces(list)
+      for (const t of live ?? []) if (!terminals.some((x) => x.id === t.id)) { setTerminals((all) => all.some((x) => x.id === t.id) ? all : [...all, t]); dispatch({ type: 'open', terminal: t }) }
+      setBusy(false)
+    }
+  }
+  const updateRaces = async (p: string, work: () => Promise<void>): Promise<void> => {
+    try { await work(); setRaces(await api.races.list(p)) } catch (err) { fail(err) }
+  }
+  const askRemoveLosers = async (race: Race): Promise<void> => {
+    try {
+      const losers = race.entries.map((e) => all.find((w) => w.id === e.worktreeId)).filter((w) => w !== undefined).filter((w) => w.id !== race.winnerId)
+      const counts = await Promise.all(losers.map((w) => api.worktrees.changes(w.id)))
+      const lost = counts.reduce((a, b) => a + b, 0)
+      setDialog({
+        type: 'confirm', title: `Törlöd a többi ${losers.length} másolatot?`, label: 'Törlés',
+        text: `${losers.map((w) => w.branch).join(', ')}. A bennük futó ügynökök leállnak.${lost ? ` ${lost} nem commitolt módosítás végleg elvész.` : ''} Az ágak és a commitok megmaradnak.`,
+        run: async () => {
+          for (const [i, w] of losers.entries()) {
+            for (const t of terminals.filter((t) => t.worktreeId === w.id)) await closeTerminal(t.id)
+            // Work that appeared after the question is not deleted without a new question.
+            const now = await api.worktrees.changes(w.id)
+            if (now > (counts[i] ?? 0)) throw new Error(`Közben új módosítás került ide: ${w.branch}. Nézd meg, mielőtt törlöd.`)
+            await api.worktrees.remove(w.id, now > 0)
+          }
+        }
+      })
+    } catch (err) { fail(err) }
+  }
+  const confirm = async (run: () => Promise<void>): Promise<void> => {
+    setBusy(true)
+    try { await run() } catch (err) { fail(err) } finally {
+      setBusy(false)
+      setDialog(null)
+      for (const p of projects ?? []) await loadWorktrees(p).catch(() => undefined)
+      bump()
+    }
+  }
+
   const actions = [
     ...(worktree ? KINDS.map((k) => ({ id: `open-${k}`, title: `Új ${KIND_LABEL[k]}` })) : []),
     { id: 'artifacts', title: 'Artifactok megnyitása' }, { id: 'sidebar', title: 'Bal oldalsáv be/ki', hint: 'Ctrl+Shift+B' },
-    { id: 'files', title: 'Fájlok be/ki' }, { id: 'add', title: 'Projekt hozzáadása' }
+    { id: 'files', title: 'Fájlok be/ki' }, { id: 'changes', title: 'Változások be/ki' }, { id: 'preview', title: 'Előnézet be/ki' },
+    ...(project ? [{ id: 'race', title: 'Verseny indítása több ügynökkel' }] : []), { id: 'add', title: 'Projekt hozzáadása' }
   ]
   const run = (item: PaletteItem): void => {
     setPalette(false)
@@ -147,7 +223,8 @@ export function Shell() {
     if (id.startsWith('open-')) void openTerminal(id.slice(5) as TerminalKind)
     if (id === 'artifacts') setPage('artifacts')
     if (id === 'sidebar') setLeft(!left)
-    if (id === 'files') setRight(!right)
+    if (id === 'files' || id === 'changes' || id === 'preview') { setPage('work'); toggle(id) }
+    if (id === 'race' && project) setDialog({ type: 'race', project })
     if (id === 'add') void addProject()
   }
   useEffect(() => {
@@ -166,18 +243,45 @@ export function Shell() {
   const info = (id: string): TerminalInfo | undefined => terminals.find((t) => t.id === id)
   const showFile = !!file && (file.active || here.length === 0)
   const modal = palette || dialog !== null
+  const shown = page === 'work' && !showFile ? activeTab?.terminals.find((id) => info(id)?.activity === 'done') : undefined
+  useEffect(() => {
+    if (!shown) return
+    const seen = (): void => { if (document.hasFocus()) api.terminals.seen(shown) }
+    // Long enough to notice what has finished.
+    const timer = setTimeout(seen, 1500)
+    window.addEventListener('focus', seen)
+    return () => { clearTimeout(timer); window.removeEventListener('focus', seen) }
+  }, [shown])
+  // Never into a plain shell, where the text would run as a command, and not while the agent waits for a yes or no.
+  const agents = terminals.filter((t) => t.worktreeId === worktree?.id && t.agent && t.activity !== 'waiting')
+  const agent = agents.find((t) => activeTab?.terminals.some((id) => id === t.id)) ?? agents[0]
+  const tellAgent = (text: string): void => {
+    if (!agent || !worktree) return
+    // A paste without Enter: the owner reads it and sends it.
+    api.terminals.write(agent.id, `\x1b[200~${text}\x1b[201~`)
+    const tab = here.find((t) => t.terminals.some((id) => id === agent.id))
+    focused.current = agent.id
+    hideFile(worktree.id)
+    if (tab) dispatch({ type: 'select', worktreeId: worktree.id, tabId: tab.id })
+  }
 
   return <div className="flex h-full flex-col">
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
         <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8"><Layers /></IconButton>
         <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8"><Files /></IconButton>
+        <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8"><Trophy /></IconButton>
         <IconButton label="Ugrás (Ctrl+K)" onClick={() => setPalette(true)} className="size-8"><Search /></IconButton>
         <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-8"><PanelLeft /></IconButton>
       </nav>
-      {left && <Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
-        onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove} />}
+      {/* A small window has no room for the list next to the preview. */}
+      {left && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
+        onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove} /></div>}
       {page === 'artifacts' && project && <ArtifactsPage projectId={project.id} />}
+      {page === 'races' && project && <Races races={races} activeId={raceId} worktrees={all} terminals={terminals} version={version} onPick={setRaceId}
+        onNew={() => setDialog({ type: 'race', project })} onOpen={select} onCompare={(w) => { select(w); setRight('changes') }}
+        onChoose={(race, id) => void updateRaces(race.projectId, () => api.races.choose(race.id, id))}
+        onRemoveLosers={(race) => void askRemoveLosers(race)} onForget={(race) => void updateRaces(race.projectId, () => api.races.forget(race.id))} />}
       <main className={cx('flex min-w-0 flex-1 flex-col bg-background', page !== 'work' && 'hidden')}>
         {projects?.length === 0 ? <Empty title="Adj hozzá egy projektet" text="Válassz egy mappát, amelyben git van. Minden feladat külön worktree-ben, vagyis külön munkapéldányban futhat, így az ügynökök nem zavarják egymást.">
           <Button primary onClick={() => void addProject()}><FolderPlus />Projekt hozzáadása</Button></Empty>
@@ -186,7 +290,7 @@ export function Shell() {
               <div role="tablist" aria-label="Fülek" className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none]">
                 {here.map((t) => <TabHead key={t.id} tab={t} info={info(t.terminals[0])} active={!showFile && t.id === activeTab?.id}
                   onSelect={() => { hideFile(worktree.id); dispatch({ type: 'select', worktreeId: worktree.id, tabId: t.id }) }} onClose={() => { for (const id of t.terminals) void closeTerminal(id) }} />)}
-                {file && <Head active={showFile} icon={<FileText className="size-4" />} title={file.rel.slice(file.rel.lastIndexOf('/') + 1)}
+                {file && <Head active={showFile} icon={file.diff ? <FileDiff className="size-4" /> : <FileText className="size-4" />} title={file.rel.slice(file.rel.lastIndexOf('/') + 1)}
                   onSelect={() => setFiles({ ...files, [worktree.id]: { ...file, active: true } })} onClose={() => setFiles(({ [worktree.id]: _gone, ...rest }) => rest)} />}
               </div>
               <NewMenu onPick={(k) => void openTerminal(k)} />
@@ -194,10 +298,12 @@ export function Shell() {
                 {activeTab?.terminals.length === 1 && !showFile && <>
                   <IconButton label="Osztás jobbra" onClick={() => void openTerminal('shell', 'row')}><Columns2 /></IconButton>
                   <IconButton label="Osztás lefelé" onClick={() => void openTerminal('shell', 'column')}><Rows2 /></IconButton></>}
-                <IconButton label="Fájlok" aria-pressed={right} onClick={() => setRight(!right)}><PanelRight /></IconButton>
+                <IconButton label="Előnézet" aria-pressed={right === 'preview'} onClick={() => toggle('preview')}><MonitorSmartphone /></IconButton>
+                <IconButton label="Változások" aria-pressed={right === 'changes'} onClick={() => toggle('changes')}><GitCompare /></IconButton>
+                <IconButton label="Fájlok" aria-pressed={right === 'files'} onClick={() => toggle('files')}><PanelRight /></IconButton>
               </div>
             </div>
-            {showFile && file && <FileView worktreeId={worktree.id} rel={file.rel} />}
+            {showFile && file && (file.diff ? <DiffPane worktreeId={worktree.id} rel={file.rel} version={version} /> : <FileView worktreeId={worktree.id} rel={file.rel} />)}
             {here.length === 0 && !file && <Empty title={worktree.branch} text="Indíts itt egy ügynököt vagy egy sima terminált.">
               {KINDS.map((k) => <Button key={k} primary={k === 'claude'} onClick={() => void openTerminal(k)}>{k === 'shell' ? <SquareTerminal /> : null}{KIND_LABEL[k]}</Button>)}</Empty>}
           </>}
@@ -214,14 +320,19 @@ export function Shell() {
           }))}
         </div>
       </main>
-      {right && page === 'work' && worktree && <FilePanel key={worktree.id} worktree={worktree} openRel={showFile ? file?.rel ?? null : null} onOpen={(rel) => setFiles({ ...files, [worktree.id]: { rel, active: true } })} />}
+      {right === 'files' && page === 'work' && worktree && <FilePanel key={worktree.id} worktree={worktree} openRel={showFile && !file?.diff ? file?.rel ?? null : null} onOpen={(rel) => setFiles({ ...files, [worktree.id]: { rel, active: true } })} />}
+      {right === 'changes' && page === 'work' && worktree && <Changes key={worktree.id} worktreeId={worktree.id} version={version} selected={showFile && file?.diff ? file.rel : null}
+        onSelect={(rel) => setFiles({ ...files, [worktree.id]: { rel, active: true, diff: true } })} onChanged={bump} onError={fail}
+        onDiscard={(rel) => setDialog({ type: 'confirm', title: 'Eldobod a módosításokat?', text: `${rel}: a nem commitolt módosítások elvesznek. Az új fájl a kukába kerül.`, label: 'Eldobás', run: () => api.changes.discard(worktree.id, rel) })} />}
+      {right === 'preview' && page === 'work' && worktree && <Preview key={worktree.id} terminals={terminals.filter((t) => t.worktreeId === worktree.id)} url={previews[worktree.id] ?? null} hidden={modal} agent={!!agent}
+        onUrl={(url) => setPreviews({ ...previews, [worktree.id]: url })} onSend={tellAgent} onClose={() => setRight(null)} onError={fail} />}
     </div>
     <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-border px-2 text-xs text-muted-foreground">
-      <UsageStatus />
+      <UsageStatus version={version} />
       <span className="ml-auto flex items-center gap-1.5 truncate">{worktree && <><GitBranch className="size-3.5 shrink-0" /><span className="max-w-72 truncate">{worktree.branch}</span>{!!worktree.changes && <span>· {worktree.changes} módosítás</span>}</>}</span>
       <span className="flex shrink-0 items-center gap-1.5 pr-1" title="Futó terminálok"><SquareTerminal className="size-3.5" />{terminals.filter((t) => t.running).length} fut</span>
     </footer>
-    {error && <div role="alert" className="fixed right-4 bottom-11 z-40 flex max-w-md items-start gap-3 rounded-lg bg-popover p-3.5 shadow-floating">
+    {error && <div role="alert" className="fixed bottom-11 left-14 z-40 flex max-w-md items-start gap-3 rounded-lg bg-popover p-3.5 shadow-floating">
       <span className="flex-1 select-text">{error}</span><button type="button" aria-label="Üzenet bezárása" onClick={() => setError('')}><X className="size-4 text-muted-foreground" /></button></div>}
     {palette && <Palette projects={projects ?? []} worktrees={all} actions={actions} currentProject={project} busy={running} onRun={run} onClose={() => setPalette(false)} />}
     {dialog?.type === 'create' && <Modal label="Új worktree" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(440px,92vw)]">
@@ -239,6 +350,10 @@ export function Shell() {
         <div className="mt-5 flex justify-end gap-2"><Button autoFocus disabled={busy} onClick={() => setDialog(null)}>Mégse</Button>
           <Button danger disabled={busy || dialog.changes === null} onClick={() => void remove(dialog.worktree, !!dialog.changes)}>{dialog.changes === null ? 'Ellenőrzés…' : busy ? 'Törlés…' : dialog.changes ? 'Törlés a módosításokkal' : 'Törlés'}</Button></div>
       </div></Modal>}
+    {dialog?.type === 'race' && <RaceDialog projectName={dialog.project.name} busy={busy} onStart={(goal, kinds) => void startRace(dialog.project, goal, kinds)} onClose={() => { if (!busy) setDialog(null) }} />}
+    {dialog?.type === 'confirm' && <Modal label={dialog.title} onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)]">
+      <div className="p-5"><h2 className="text-base font-semibold">{dialog.title}</h2><p className="mt-2 text-muted-foreground [overflow-wrap:anywhere]">{dialog.text}</p>
+        <div className="mt-5 flex justify-end gap-2"><Button autoFocus disabled={busy} onClick={() => setDialog(null)}>Mégse</Button><Button danger disabled={busy} onClick={() => void confirm(dialog.run)}>{dialog.label}</Button></div></div></Modal>}
   </div>
 }
 

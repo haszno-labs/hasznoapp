@@ -1,8 +1,11 @@
-import { BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, Notification, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import type { WorkspaceMainContext } from '../types'
 import { installArtifacts } from './artifacts'
+import { installChanges } from './changes'
+import { installPreview } from './preview'
+import { installRaces } from './races'
 import { installRepos } from './repos'
 import { installTerminals } from './terminals'
 import { installUsage } from './usage'
@@ -44,12 +47,22 @@ export function installWorkspace(ctx: AppContext, userDataDir: string): { open()
       const problem = await shell.openPath(p)
       if (problem) throw new Error('A fájlt nem sikerült megnyitni.')
     },
+    trash: (p) => shell.trashItem(p),
+    notify: (title, body) => {
+      if (!win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return
+      const n = new Notification({ title, body })
+      n.on('click', open)
+      n.show()
+    },
     log: ctx.log
   }
   const terminals = installTerminals(main, () => repos)
   const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
   installArtifacts(main, repos)
-  installUsage(main)
+  installUsage(main, terminals.claudeUsage)
+  installChanges(main, repos)
+  installRaces(main, repos, terminals.start)
+  const preview = installPreview(main, () => win, ctx.openExternal)
 
   function open(): void {
     if (win && !win.isDestroyed()) {
@@ -79,6 +92,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string): { open()
       if (!e.isMainFrame) e.preventDefault()
     })
     w.once('ready-to-show', () => w.show())
+    w.on('close', preview.dispose)
     w.on('closed', () => {
       if (win === w) win = null
     })
