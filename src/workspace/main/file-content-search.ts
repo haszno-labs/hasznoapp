@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 
-export type FileContentMatch = { rel: string; line: number; preview: string }
+import type { FileContentMatch } from '../types'
 
 const MATCH_LIMIT = 100
 

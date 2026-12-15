@@ -75,6 +75,10 @@ export function installWorkspace(ctx: AppContext, userDataDir: string): { open()
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Haszno munkaterület', icon: path.join(ctx.assetsDir, 'icon.png'),
       backgroundColor: '#0a0a0a', autoHideMenuBar: true, show: false,
+      titleBarStyle: 'hidden',
+      ...(process.platform === 'darwin'
+        ? { trafficLightPosition: { x: 12, y: 12 } }
+        : { titleBarOverlay: { height: 36, color: '#171717', symbolColor: '#fafafa' } }),
       webPreferences: {
         contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false,
         partition: 'workspace', preload: path.join(__dirname, '..', 'preload.js')

@@ -22,6 +22,7 @@ export interface Worktree {
 
 export interface DirEntry { name: string; rel: string; dir: boolean; ignored: boolean }
 export interface FileContent { rel: string; text: string | null; truncated: boolean; size: number }
+export interface FileContentMatch { rel: string; line: number; preview: string }
 
 export type TerminalKind = 'shell' | 'claude' | 'codex'
 /** working: the agent is busy. waiting: it asks something. done: it finished its turn and nobody has looked yet. idle: nothing to say. */
@@ -106,6 +107,7 @@ export interface WorkspaceApi {
     read(worktreeId: string, rel: string): Promise<FileContent>
     /** File names matching the query, max 100. */
     find(worktreeId: string, query: string): Promise<string[]>
+    searchContents(worktreeId: string, query: string): Promise<FileContentMatch[]>
   }
   terminals: {
     list(): Promise<TerminalInfo[]>

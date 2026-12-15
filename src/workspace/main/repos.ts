@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import { open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { DirEntry, FileContent, Project, WorkspaceMainContext, Worktree, WorktreeLookup } from '../types'
+import { searchFileContents } from './file-content-search'
 
 const READ_MAX = 512 * 1024
 const FIND_MAX = 100
@@ -221,6 +222,8 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
       .sort((a, b) => Number(base(b).includes(words[0]!)) - Number(base(a).includes(words[0]!)) || a.length - b.length)
       .slice(0, FIND_MAX)
   })
+
+  main.handle('files.searchContents', (id, query) => searchFileContents(worktree(id).path, str(query)))
 
   return { worktreePath: (id) => worktree(id).path, listWorktrees, resolveInside, worktree, createWorktree, baseRef: async (id) => defaultBase(await project(id)) }
 }

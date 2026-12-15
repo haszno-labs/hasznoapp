@@ -1,6 +1,6 @@
 // Adapted from Orca (MIT): components/{activity-bar,tab-bar,status-bar} and the workspace layout.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, PanelRight, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
+import { Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
 import type { Project, Race, TerminalInfo, TerminalKind, Worktree } from '../../types'
 import { api } from '../api'
 import { ArtifactsPage } from '../artifacts/ArtifactsPage'
@@ -35,7 +35,7 @@ export function Shell() {
   const [races, setRaces] = useState<Race[]>([])
   const [raceId, setRaceId] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
-  const [files, setFiles] = useState<Record<string, { rel: string; active: boolean; diff?: boolean }>>({})
+  const [files, setFiles] = useState<Record<string, { rel: string; active: boolean; diff?: boolean; line?: number }>>({})
   const [palette, setPalette] = useState(false)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [busy, setBusy] = useState(false)
@@ -48,6 +48,11 @@ export function Shell() {
   const running = new Set(terminals.filter((t) => t.running).map((t) => t.worktreeId))
   const bump = useCallback(() => setVersion((v) => v + 1), [])
   const toggle = (panel: Panel): void => setRight((r) => r === panel ? null : panel)
+  const toggleFiles = useCallback(() => {
+    if (!worktree) return
+    setPage('work')
+    setRight((r) => page === 'work' && r === 'files' ? null : 'files')
+  }, [page, worktree])
   const fail = useCallback((err: unknown) => setError(errorText(err)), [])
 
   const loadWorktrees = useCallback(async (p: Project): Promise<Worktree[]> => {
@@ -212,7 +217,8 @@ export function Shell() {
   const actions = [
     ...(worktree ? KINDS.map((k) => ({ id: `open-${k}`, title: `Új ${KIND_LABEL[k]}` })) : []),
     { id: 'artifacts', title: 'Artifactok megnyitása' }, { id: 'sidebar', title: 'Bal oldalsáv be/ki', hint: 'Ctrl+Shift+B' },
-    { id: 'files', title: 'Fájlok be/ki' }, { id: 'changes', title: 'Változások be/ki' }, { id: 'preview', title: 'Előnézet be/ki' },
+    ...(worktree ? [{ id: 'files', title: 'Fájlok be/ki', hint: 'Ctrl+L' }] : []),
+    { id: 'changes', title: 'Változások be/ki' }, { id: 'preview', title: 'Előnézet be/ki' },
     ...(project ? [{ id: 'race', title: 'Verseny indítása több ügynökkel' }] : []), { id: 'add', title: 'Projekt hozzáadása' }
   ]
   const run = (item: PaletteItem): void => {
@@ -223,7 +229,8 @@ export function Shell() {
     if (id.startsWith('open-')) void openTerminal(id.slice(5) as TerminalKind)
     if (id === 'artifacts') setPage('artifacts')
     if (id === 'sidebar') setLeft(!left)
-    if (id === 'files' || id === 'changes' || id === 'preview') { setPage('work'); toggle(id) }
+    if (id === 'files') toggleFiles()
+    if (id === 'changes' || id === 'preview') { setPage('work'); toggle(id) }
     if (id === 'race' && project) setDialog({ type: 'race', project })
     if (id === 'add') void addProject()
   }
@@ -232,10 +239,15 @@ export function Shell() {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return
       if (e.code === 'KeyK' && !e.shiftKey && !dialog) { e.preventDefault(); setPalette((p) => !p) }
       if (e.code === 'KeyB' && e.shiftKey) { e.preventDefault(); setLeft((l) => !l) }
+      if (e.code === 'KeyL' && !e.shiftKey && !dialog && !palette && worktree) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.repeat) toggleFiles()
+      }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [dialog])
+  }, [dialog, palette, toggleFiles, worktree])
 
   const file = worktree ? files[worktree.id] : undefined
   const here = worktree ? tabs.tabs[worktree.id] ?? [] : []
@@ -266,6 +278,22 @@ export function Shell() {
   }
 
   return <div className="flex h-full flex-col">
+    <header className="shrink-0 border-b border-border bg-card">
+      <div className="flex items-center justify-between gap-2 px-2 [-webkit-app-region:drag]"
+        style={{ marginLeft: 'env(titlebar-area-x, 78px)', width: 'env(titlebar-area-width, calc(100% - 78px))', height: 'env(titlebar-area-height, 36px)' }}>
+        <span className="truncate text-xs font-medium text-muted-foreground">Haszno munkaterület</span>
+        <IconButton label="Jobb oldali fájlpanel (Ctrl+L)" className="[-webkit-app-region:no-drag] disabled:opacity-40"
+          disabled={!worktree} aria-pressed={page === 'work' && right === 'files'} aria-keyshortcuts="Control+L Meta+L"
+          aria-controls={page === 'work' && right === 'files' && worktree ? 'workspace-file-panel' : undefined}
+          active={page === 'work' && right === 'files'} onClick={toggleFiles}>
+          {/* Right variant of Orca's SidebarToggleIcon, MIT, Copyright (c) 2026 Lovecast Inc. See NOTICE. */}
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="1.5" y="3.5" width="13" height="9" rx="2.2" stroke="currentColor" strokeWidth="1.4" />
+            <path d="M12.3 3.5H10V12.5H12.3A2.2 2.2 0 0 0 14.5 10.3V5.7A2.2 2.2 0 0 0 12.3 3.5Z" fill="currentColor" />
+          </svg>
+        </IconButton>
+      </div>
+    </header>
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
         <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8"><Layers /></IconButton>
@@ -300,10 +328,9 @@ export function Shell() {
                   <IconButton label="Osztás lefelé" onClick={() => void openTerminal('shell', 'column')}><Rows2 /></IconButton></>}
                 <IconButton label="Előnézet" aria-pressed={right === 'preview'} onClick={() => toggle('preview')}><MonitorSmartphone /></IconButton>
                 <IconButton label="Változások" aria-pressed={right === 'changes'} onClick={() => toggle('changes')}><GitCompare /></IconButton>
-                <IconButton label="Fájlok" aria-pressed={right === 'files'} onClick={() => toggle('files')}><PanelRight /></IconButton>
               </div>
             </div>
-            {showFile && file && (file.diff ? <DiffPane worktreeId={worktree.id} rel={file.rel} version={version} /> : <FileView worktreeId={worktree.id} rel={file.rel} />)}
+            {showFile && file && (file.diff ? <DiffPane worktreeId={worktree.id} rel={file.rel} version={version} /> : <FileView worktreeId={worktree.id} rel={file.rel} line={file.line} />)}
             {here.length === 0 && !file && <Empty title={worktree.branch} text="Indíts itt egy ügynököt vagy egy sima terminált.">
               {KINDS.map((k) => <Button key={k} primary={k === 'claude'} onClick={() => void openTerminal(k)}>{k === 'shell' ? <SquareTerminal /> : null}{KIND_LABEL[k]}</Button>)}</Empty>}
           </>}
@@ -320,7 +347,7 @@ export function Shell() {
           }))}
         </div>
       </main>
-      {right === 'files' && page === 'work' && worktree && <FilePanel key={worktree.id} worktree={worktree} openRel={showFile && !file?.diff ? file?.rel ?? null : null} onOpen={(rel) => setFiles({ ...files, [worktree.id]: { rel, active: true } })} />}
+      {right === 'files' && page === 'work' && worktree && <FilePanel key={worktree.id} worktree={worktree} openRel={showFile && !file?.diff ? file?.rel ?? null : null} onOpen={(rel, line) => setFiles({ ...files, [worktree.id]: { rel, line, active: true } })} />}
       {right === 'changes' && page === 'work' && worktree && <Changes key={worktree.id} worktreeId={worktree.id} version={version} selected={showFile && file?.diff ? file.rel : null}
         onSelect={(rel) => setFiles({ ...files, [worktree.id]: { rel, active: true, diff: true } })} onChanged={bump} onError={fail}
         onDiscard={(rel) => setDialog({ type: 'confirm', title: 'Eldobod a módosításokat?', text: `${rel}: a nem commitolt módosítások elvesznek. Az új fájl a kukába kerül.`, label: 'Eldobás', run: () => api.changes.discard(worktree.id, rel) })} />}

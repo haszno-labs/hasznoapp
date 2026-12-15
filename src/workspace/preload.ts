@@ -19,7 +19,7 @@ const api: WorkspaceApi = {
     list: call('worktrees.list'), changes: call('worktrees.changes'),
     create: call('worktrees.create'), remove: call('worktrees.remove')
   },
-  files: { list: call('files.list'), read: call('files.read'), find: call('files.find') },
+  files: { list: call('files.list'), read: call('files.read'), find: call('files.find'), searchContents: call('files.searchContents') },
   terminals: {
     list: call('terminals.list'), create: call('terminals.create'), history: call('terminals.history'), close: call('terminals.close'),
     write: (id, data) => ipcRenderer.send('workspace:terminals.write', id, data),
