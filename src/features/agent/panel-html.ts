@@ -59,6 +59,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   const retry = document.querySelector<HTMLButtonElement>('#retry')!
   const adsBox = document.querySelector<HTMLElement>('#ads')!
   const adsHint = document.querySelector<HTMLElement>('#adsHint')!
+  const adsCommandRow = document.querySelector<HTMLElement>('#adsCommandRow')!
   const adsCommand = document.querySelector<HTMLElement>('#adsCommand')!
   const adsCopy = document.querySelector<HTMLButtonElement>('#adsCopy')!
   const adsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#adsActions button'))
@@ -195,9 +196,8 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     const ads = state.ads
     adsBox.hidden = !live || !ads
     adsHint.textContent = ads?.text ?? ''
-    adsCommand.hidden = !ads?.command
+    adsCommandRow.hidden = !ads?.command
     adsCommand.textContent = ads?.command ?? ''
-    adsCopy.hidden = !ads?.command
     document.querySelector<HTMLElement>('#adsActions')!.hidden = ads?.state !== 'ready'
     for (const button of adsButtons) button.disabled = phase !== 'ready'
     summaryBox.hidden = !state.summary
@@ -255,7 +255,11 @@ button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outl
 .agent{align-self:flex-start;background:#f3f5f7}.card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
 .card .chip{margin-left:8px}.detail{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:4px 0 0}
 .actions{display:flex;flex-wrap:wrap;gap:8px}.card .actions{margin-top:8px}
-#ads,#summary{border:1px solid var(--border);border-radius:10px;padding:10px}#ads .actions,#summary .actions{margin-top:8px}#adsHint{font-size:13px;color:var(--muted)}#adsCommand{display:block;margin-top:6px;padding:6px}#summary summary{cursor:pointer;font-weight:600}#summaryText{max-height:30vh;overflow:auto}
+#ads,#summary{border:1px solid var(--border);border-radius:10px;padding:10px}#ads .actions,#summary .actions{margin-top:8px}#adsHint{font-size:13px;color:var(--muted)}#summary summary{cursor:pointer;font-weight:600}#summaryText{max-height:30vh;overflow:auto}
+#adsCommandRow{display:flex;align-items:center;gap:6px;margin-top:6px}
+#adsCommand{flex:1;min-width:0;padding:6px;overflow-wrap:anywhere}
+#adsCopy{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0}
+#adsCopy:hover{background:#dcece9}
 p{margin:0}#setup,#notice{overflow-wrap:anywhere}#status{white-space:pre-line}#notice{color:#115e59}#notice.error{color:#991b1b}
 #setup:has(.actions button:not([hidden])) .actions{margin-top:8px}#command{display:block;margin-top:8px;padding:6px;white-space:pre-wrap}
 code{border-radius:4px;background:#e8edee;padding:1px 3px}
@@ -285,8 +289,13 @@ export const AGENT_PANEL_HTML = `<!doctype html>
         <button id="retry" class="secondary" hidden>Újrapróbálom</button>
       </div>
     </div>
-    <section id="ads" hidden><p id="adsHint"></p><code id="adsCommand" hidden></code>
-      <div class="actions"><button id="adsCopy" class="secondary" hidden>Parancs másolása</button></div>
+    <section id="ads" hidden><p id="adsHint"></p>
+      <div id="adsCommandRow" hidden>
+        <code id="adsCommand"></code>
+        <button id="adsCopy" type="button" class="secondary" aria-label="Parancs másolása" title="Másolás">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+        </button>
+      </div>
       <div id="adsActions" class="actions" hidden aria-label="Google Ads">
         <button class="secondary" data-ads="weekly">Heti áttekintés</button>
         <button class="secondary" data-ads="waste">Pazarló kampányok</button>

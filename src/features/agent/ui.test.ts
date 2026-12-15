@@ -113,6 +113,13 @@ test('markdown escapes raw HTML, event attributes, and leaves javascript links a
     '[Megnyitás](javascript:alert(1)) &lt;a href=&quot;javascript:alert(1)&quot;&gt;Kattints&lt;/a&gt;')
 })
 
+test('Google Ads command uses a named, icon-only copy button', () => {
+  const copy = AGENT_PANEL_HTML.match(/<button\b[^>]*\bid="adsCopy"[^>]*>([\s\S]*?)<\/button>/)
+  assert.ok(copy)
+  assert.match(copy[0], /aria-label="Parancs másolása"/)
+  assert.match(copy[1], /^\s*<svg\b[^>]*aria-hidden="true"[^>]*>[\s\S]*<\/svg>\s*$/)
+})
+
 test('panel CSP pins its only inline script and style', () => {
   for (const tag of ['script', 'style']) {
     const content = AGENT_PANEL_HTML.match(new RegExp(`<${tag}>([\\s\\S]+?)</${tag}>`))?.[1]
