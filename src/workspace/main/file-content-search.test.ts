@@ -67,4 +67,6 @@ test('workspace content search resolves a registered worktree ID, not a path', a
     { rel: 'sample.txt', line: 2, preview: 'find this' }
   ])
   await assert.rejects(call('files.searchContents', root, 'find this'), /worktree már nem létezik/)
+  await call('projects.remove', project.id)
+  await assert.rejects(call('files.searchContents', worktree.id, 'find this'), /worktree már nem létezik/)
 })

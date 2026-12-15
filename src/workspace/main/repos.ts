@@ -87,7 +87,7 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
   }
   function worktree(id: unknown): Worktree {
     const found = worktrees.get(str(id))
-    if (!found) throw new UserError('Ez a worktree már nem létezik. Frissítsd a listát.')
+    if (!found || !projects?.some((p) => p.id === found.projectId)) throw new UserError('Ez a worktree már nem létezik. Frissítsd a listát.')
     return found
   }
 
@@ -102,6 +102,7 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
       id: idOf(w.path), projectId, path: w.path, branch: w.branch ?? w.head.slice(0, 8), isMain: i === 0, locked: w.locked,
       lastCommitAt: (w.branch && dates.get(`refs/heads/${w.branch}`)) || null, changes: null
     }))
+    if (!projects?.includes(p)) return []
     for (const [id, w] of worktrees) if (w.projectId === projectId) worktrees.delete(id)
     for (const w of list) worktrees.set(w.id, w)
     return list
@@ -115,11 +116,11 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
   async function resolveInside(worktreeId: string, rel: string): Promise<string> {
     const root = await realpath(worktree(worktreeId).path)
     const target = path.resolve(root, str(rel))
-    const parts = path.relative(root, target).split(path.sep)
-    if (!inside(root, target) || parts[0]?.toLowerCase() === '.git') throw new UserError('Ez a fájl a worktree-n kívül van.')
+    const allowed = (file: string): boolean => inside(root, file) && !path.relative(root, file).split(path.sep).some((part) => part.toLowerCase() === '.git')
+    if (!allowed(target)) throw new UserError('Ez a fájl a worktree-n kívül van.')
     let real: string
     try { real = await realpath(target) } catch { throw new UserError('Ez a fájl már nem létezik.') }
-    if (!inside(root, real) || path.relative(root, real).split(path.sep)[0]?.toLowerCase() === '.git') throw new UserError('Ez a fájl a worktree-n kívül van.')
+    if (!allowed(real)) throw new UserError('Ez a fájl a worktree-n kívül van.')
     return real
   }
 
@@ -167,6 +168,7 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
   main.handle('projects.remove', async (id) => {
     const p = await project(id)
     await save((await load()).filter((x) => x.id !== p.id))
+    for (const [id, w] of worktrees) if (w.projectId === p.id) worktrees.delete(id)
   })
 
   main.handle('worktrees.list', (id) => listWorktrees(str(id)))

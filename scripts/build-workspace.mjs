@@ -1,11 +1,20 @@
 // Bundles the workspace window (React + xterm) and its sandboxed preload into dist/workspace.
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { build } from 'esbuild'
 
 const require = createRequire(import.meta.url)
+// node-pty 1.1.0 publishes the macOS prebuilt helpers without execute bits.
+// Fix both architectures before the tests and packaging use them.
+if (process.platform === 'darwin') {
+  const pty = dirname(require.resolve('node-pty/package.json'))
+  for (const dir of ['build/Release', 'prebuilds/darwin-arm64', 'prebuilds/darwin-x64']) {
+    const helper = join(pty, dir, 'spawn-helper')
+    if (existsSync(helper)) chmodSync(helper, 0o755)
+  }
+}
 const out = 'dist/workspace/renderer'
 mkdirSync(out, { recursive: true })
 await build({

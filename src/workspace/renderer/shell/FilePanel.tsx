@@ -43,7 +43,7 @@ export function FilePanel({ worktree, openRel, onOpen }: { worktree: Worktree; o
   const line = (key: string, depth: number, selected: boolean, ignored: boolean, onClick: () => void, children: React.ReactNode, expanded?: boolean) =>
     <button key={key} type="button" title={key} aria-expanded={expanded} aria-current={selected || undefined} onClick={onClick} style={{ paddingLeft: 8 + depth * 14 }}
       className={cx('flex h-[26px] w-full items-center gap-1.5 rounded-md pr-2 text-left hover:bg-accent/50 [&_svg]:size-4 [&_svg]:shrink-0', selected && 'bg-accent', ignored && 'text-muted-foreground/70 italic')}>{children}</button>
-  const tree = (rel: string, depth: number): React.ReactNode => dirs[rel]?.map((e) => {
+  const tree = (rel: string, depth: number): React.ReactNode => (Object.hasOwn(dirs, rel) ? dirs[rel] : undefined)?.map((e) => {
     const isOpen = open.has(e.rel)
     const Icon = e.dir ? (isOpen ? FolderOpen : Folder) : icon(e.name)
     return <div key={e.rel}>

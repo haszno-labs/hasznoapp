@@ -76,7 +76,7 @@ test('adds a project once, and its root when a subfolder is picked', async () =>
 test('creates a worktree and removes it only when nothing is lost', async () => {
   const w = await call<Worktree>('worktrees.create', project.id, 'Új hero szöveg')
   assert.equal(w.branch, 'Uj-hero-szoveg')
-  assert.equal(w.path, path.join(box, 'bolt-worktrees', 'Uj-hero-szoveg'))
+  assert.equal(realpathSync(w.path), realpathSync(path.join(box, 'bolt-worktrees', 'Uj-hero-szoveg')))
   await assert.rejects(call('worktrees.create', project.id, 'Új hero szöveg'), /Már van/)
   for (const bad of ['  ', '--', 'a..b', 'x.lock']) await assert.rejects(call('worktrees.create', project.id, bad))
   await assert.rejects(call('worktrees.remove', root.id, true), /fő worktree/)

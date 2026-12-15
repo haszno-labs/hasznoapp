@@ -8,6 +8,8 @@ files:
   - package.json
   - NOTICE
 extraResources: []
+asarUnpack:
+  - "**/node_modules/node-pty/**"
 linux:
   target:
     - AppImage

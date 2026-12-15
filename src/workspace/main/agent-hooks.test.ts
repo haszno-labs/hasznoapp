@@ -24,7 +24,10 @@ function makeTempDir(): string {
   return dir;
 }
 
-test('claudeSettings JSON structure and quoting', () => {
+// The workspace deliberately generates these POSIX hooks only off Windows.
+const posix = { skip: process.platform === 'win32' }
+
+test('claudeSettings JSON structure and quoting', posix, () => {
   const dir = makeTempDir();
   const jsonStr = claudeSettings(dir, null);
   const settings = JSON.parse(jsonStr);
@@ -42,7 +45,7 @@ test('claudeSettings JSON structure and quoting', () => {
   assert.match(statusCmd, /cat > '\/.*\/status\.json'/);
 });
 
-test('activity command writes the correct file', () => {
+test('activity command writes the correct file', posix, () => {
   const dir = makeTempDir();
   const settings = JSON.parse(claudeSettings(dir, null));
   const cmd = settings.hooks.UserPromptSubmit[0].hooks[0].command as string;
@@ -52,7 +55,7 @@ test('activity command writes the correct file', () => {
   assert.equal(content, 'working');
 });
 
-test('statusLine command creates status.json (null status line)', () => {
+test('statusLine command creates status.json (null status line)', posix, () => {
   const dir = makeTempDir();
   const settings = JSON.parse(claudeSettings(dir, null));
   const cmd = settings.statusLine.command as string;
@@ -61,7 +64,7 @@ test('statusLine command creates status.json (null status line)', () => {
   assert.ok(readFileSync(statusPath, 'utf8') !== undefined);
 });
 
-test('statusLine command with custom status line', () => {
+test('statusLine command with custom status line', posix, () => {
   const dir = makeTempDir();
   const settings = JSON.parse(claudeSettings(dir, 'cat'));
   const cmd = settings.statusLine.command as string;
