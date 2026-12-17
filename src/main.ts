@@ -31,6 +31,7 @@ import { installAgentPanel } from './features/agent/panel'
 import { parsePairLink } from './features/agent/pairing'
 import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
+import { installWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
@@ -299,6 +300,7 @@ let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
+let workspace: ReturnType<typeof installWorkspace> | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
 let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | null = null
 
@@ -416,7 +418,8 @@ function refreshMenus(): void {
       settingsItems: () => settingsItems(),
       openWhatsNew: () => whatsNew?.open(),
       openDiagnostics: () => diagnostics?.open(),
-      toggleAgent: () => agentPanel?.toggle()
+      toggleAgent: () => agentPanel?.toggle(),
+      openWorkspace: () => workspace?.open()
     })
   )
   // The tray adds its own two items itself; give it everyone else's.
@@ -466,7 +469,8 @@ function paletteActions(): PaletteAction[] {
     },
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
-    { id: 'agent', title: 'Haszno agent', subtitle: 'A saját Claude-oddal dolgozik a boltodon', keywords: ['agent', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() }
+    { id: 'agent', title: 'Haszno agent', subtitle: 'A saját Claude-oddal dolgozik a boltodon', keywords: ['agent', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
+    { id: 'workspace', title: 'Munkaterület', subtitle: 'Projektek, worktree-k, terminálok, artifactok', keywords: ['worktree', 'terminál', 'terminal', 'artifact', 'projekt', 'orca'], run: () => workspace?.open() }
   ]
 }
 
@@ -524,6 +528,10 @@ function installFeatures(): void {
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
     ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }))],
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
+    ['workspace', () => {
+      workspace = installWorkspace(makeContext('workspace', base), app.getPath('userData'))
+      app.once('will-quit', () => workspace?.dispose())
+    }],
     ['palette', () => installCommandPalette(makeContext('palette', base), paletteActions)]
   ]
   // One broken feature must never take the app down.

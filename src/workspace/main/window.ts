@@ -1,0 +1,106 @@
+import { BrowserWindow, Notification, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import * as path from 'node:path'
+import type { AppContext } from '../../features/context'
+import type { WorkspaceMainContext } from '../types'
+import { installArtifacts } from './artifacts'
+import { installChanges } from './changes'
+import { installPreview } from './preview'
+import { installRaces } from './races'
+import { installRepos } from './repos'
+import { installTerminals } from './terminals'
+import { installUsage } from './usage'
+
+/**
+ * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
+ * haszno.com page in the main window can never reach a terminal or a file.
+ */
+export function installWorkspace(ctx: AppContext, userDataDir: string): { open(): void; dispose(): void } {
+  let win: BrowserWindow | null = null
+  const page = path.join(__dirname, '..', 'renderer', 'index.html')
+
+  const trusted = (e: IpcMainEvent | IpcMainInvokeEvent): boolean =>
+    !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame
+
+  const main: WorkspaceMainContext = {
+    userDataDir,
+    handle: (channel, fn) => ipcMain.handle(`workspace:${channel}`, async (e, ...args: unknown[]) => {
+      if (!trusted(e)) return { ok: false, message: 'Nem engedélyezett hívás.' }
+      try {
+        return { ok: true, value: await fn(...args) }
+      } catch (err) {
+        ctx.log(`workspace ${channel}`, err)
+        return { ok: false, message: err instanceof Error ? err.message : 'Ismeretlen hiba.' }
+      }
+    }),
+    on: (channel, fn) => void ipcMain.on(`workspace:${channel}`, (e, ...args: unknown[]) => {
+      if (trusted(e)) fn(...args)
+    }),
+    send: (channel, ...args) => {
+      if (win && !win.isDestroyed()) win.webContents.send(`workspace:${channel}`, ...args)
+    },
+    pickFolder: async () => {
+      if (!win) return null
+      const res = await dialog.showOpenDialog(win, { title: 'Projekt mappája', properties: ['openDirectory'] })
+      return res.canceled ? null : res.filePaths[0] ?? null
+    },
+    openPath: async (p) => {
+      const problem = await shell.openPath(p)
+      if (problem) throw new Error('A fájlt nem sikerült megnyitni.')
+    },
+    trash: (p) => shell.trashItem(p),
+    notify: (title, body) => {
+      if (!win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return
+      const n = new Notification({ title, body })
+      n.on('click', open)
+      n.show()
+    },
+    log: ctx.log
+  }
+  const terminals = installTerminals(main, () => repos)
+  const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
+  installArtifacts(main, repos)
+  installUsage(main, terminals.claudeUsage)
+  installChanges(main, repos)
+  installRaces(main, repos, terminals.start)
+  const preview = installPreview(main, () => win, ctx.openExternal)
+
+  function open(): void {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      return
+    }
+    const w = new BrowserWindow({
+      width: 1440, height: 900, minWidth: 900, minHeight: 600,
+      title: 'Haszno munkaterület', icon: path.join(ctx.assetsDir, 'icon.png'),
+      backgroundColor: '#0a0a0a', autoHideMenuBar: true, show: false,
+      titleBarStyle: 'hidden',
+      ...(process.platform === 'darwin'
+        ? { trafficLightPosition: { x: 12, y: 12 } }
+        : { titleBarOverlay: { height: 36, color: '#171717', symbolColor: '#fafafa' } }),
+      webPreferences: {
+        contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false,
+        partition: 'workspace', preload: path.join(__dirname, '..', 'preload.js')
+      }
+    })
+    win = w
+    w.setMenuBarVisibility(false)
+    w.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'))
+    w.webContents.setWindowOpenHandler(({ url }) => {
+      ctx.openExternal(url)
+      return { action: 'deny' }
+    })
+    w.webContents.on('will-navigate', (e) => e.preventDefault())
+    w.webContents.on('will-frame-navigate', (e) => {
+      if (!e.isMainFrame) e.preventDefault()
+    })
+    w.once('ready-to-show', () => w.show())
+    w.on('close', preview.dispose)
+    w.on('closed', () => {
+      if (win === w) win = null
+    })
+    void w.loadFile(page)
+  }
+  return { open, dispose: () => terminals.dispose() }
+}
