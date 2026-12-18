@@ -95,7 +95,9 @@ test('a same-document navigation waits for a fresh account check instead of trus
 const O = 'https://haszno.com'
 
 test('the app and the marketplace need an account; sign-in, sign-up and legal pages do not', () => {
-  for (const p of ['/', '/app', '/app/rendelesek', '/shop', '/shop/hirdetes/12', '/hu', '/hu/app', '/en/app/x']) assert.equal(needsSignIn(p), true, p)
+  for (const p of ['/app', '/app/rendelesek', '/shop', '/shop/hirdetes/12', '/hu/app', '/en/app/x']) assert.equal(needsSignIn(p), true, p)
+  // The public home page in every language stays reachable without an account.
+  for (const p of ['/', '/hu', '/hu/', '/en', '/sk']) assert.equal(needsSignIn(p), false, p)
   for (const p of ['/belepes', '/hu/belepes', '/hu/regisztracio']) assert.equal(isAuthPage(p), true, p)
   for (const p of ['/belepes', '/regisztracio', '/elfelejtett-jelszo', '/aszf', '/adatkezeles', '/application']) assert.equal(needsSignIn(p), false, p)
 })

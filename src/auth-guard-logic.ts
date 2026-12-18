@@ -7,10 +7,11 @@ export function stripLang(pathname: string): string {
   return m ? pathname.slice(m[0].length) || '/' : pathname
 }
 
-/** Pages that require a signed-in account inside the desktop app: the whole app and the marketplace. */
+/** Pages that require a signed-in account inside the desktop app: the whole app and the marketplace.
+ *  The public home page (/, /hu, /en…) stays open: forcing sign-in there sent every visit of haszno.com/hu to /belepes. */
 export function needsSignIn(pathname: string): boolean {
   const p = stripLang(pathname)
-  return p === '/' || p === '/app' || p.startsWith('/app/') || p === '/shop' || p.startsWith('/shop/')
+  return p === '/app' || p.startsWith('/app/') || p === '/shop' || p.startsWith('/shop/')
 }
 
 /** The sign-in / sign-up pages: leaving them means the session may just have changed. */
