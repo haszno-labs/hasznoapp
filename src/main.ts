@@ -145,6 +145,11 @@ async function startUrl(): Promise<string> {
   // One budget for the whole choice: the first page is decided within 5 s, however slow the API is.
   const deadline = Date.now() + 5000
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
+  const seen = path.join(app.getPath('userData'), 'auto-login-v1')
+  if (ok === true) {
+    // Signed in at the first start of this version: nobody signed out, so later expiries may sign in automatically.
+    try { if (!fs.existsSync(seen)) fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ }
+  }
   if (ok !== false) return APP_URL
   let hasSaved = false
   let setting: boolean | undefined
@@ -152,7 +157,6 @@ async function startUrl(): Promise<string> {
   try {
     hasSaved = getSavedLoginStore(app.getPath('userData')).get() !== null
     const marker = getSignedOutMarker(app.getPath('userData'))
-    const seen = path.join(app.getPath('userData'), 'auto-login-v1')
     const firstRun = !fs.existsSync(seen)
     if (firstRun) {
       if (upgradeTreatsAsSignedOut({ firstRun, hasSaved, signedIn: ok })) marker.set()
