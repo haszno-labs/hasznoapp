@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as nodeFs from 'node:fs'
 import * as path from 'node:path'
-import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, createLoginCapture, ARM_MS, shouldAutoLogin, classifySignIn, createSignedOutMarker, type SafeStorage } from './saved-login-logic'
+import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, createLoginCapture, ARM_MS, shouldAutoLogin, classifySignIn, createSignedOutMarker, upgradeTreatsAsSignedOut, type SafeStorage } from './saved-login-logic'
 
 const APP = 'https://haszno.com/app'
 
@@ -146,7 +146,7 @@ test('classifySignIn: only a plain Me is ok; 401/403 rejects; a 2FA answer is no
   assert.equal(classifySignIn(200, {}), 'error')
   assert.equal(classifySignIn(200, null), 'error')
   assert.equal(classifySignIn(401, { error: 'x' }), 'rejected')
-  assert.equal(classifySignIn(403, null), 'rejected')
+  assert.equal(classifySignIn(403, null), 'error')
   assert.equal(classifySignIn(500, null), 'error')
   assert.equal(classifySignIn(0, null), 'error')
 })
@@ -161,4 +161,17 @@ test('signed-out marker: set, read and cleared on a real directory', () => {
   assert.equal(m.isSet(), false)
   m.clear() // clearing twice is fine
   nodeFs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('403 keeps the saved pair (proxy, firewall), only 401 deletes it', () => {
+  assert.equal(classifySignIn(401, {}), 'rejected')
+  assert.equal(classifySignIn(403, {}), 'error')
+})
+
+test('the first start after an update treats a signed-out saved pair as an explicit sign-out', () => {
+  assert.equal(upgradeTreatsAsSignedOut({ firstRun: true, hasSaved: true, signedIn: false }), true)
+  assert.equal(upgradeTreatsAsSignedOut({ firstRun: true, hasSaved: true, signedIn: true }), false)
+  assert.equal(upgradeTreatsAsSignedOut({ firstRun: true, hasSaved: true, signedIn: null }), false)
+  assert.equal(upgradeTreatsAsSignedOut({ firstRun: true, hasSaved: false, signedIn: false }), false)
+  assert.equal(upgradeTreatsAsSignedOut({ firstRun: false, hasSaved: true, signedIn: false }), false)
 })
