@@ -28,9 +28,11 @@ export function takeColdStartLink(appOrigin: string): string | null {
   for (const raw of candidates) {
     const url = toHttpsUrl(raw, appOrigin)
     if (!url) continue
-    coldStartRaw = raw
     const i = earlyUrls.indexOf(raw)
+    // A queued macOS open-url is consumed here and never replayed; only an argv link (which installDeepLinks reads
+    // again from process.argv) needs the skip-once marker — otherwise a later click on the same link would be dropped.
     if (i >= 0) earlyUrls.splice(i, 1)
+    else coldStartRaw = raw
     return url
   }
   return null
