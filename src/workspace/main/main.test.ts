@@ -12,7 +12,8 @@ import { branchName, installRepos, parseWorktrees } from './repos'
 import { appendHistory, command, installTerminals, terminalEnv } from './terminals'
 import { parseCodexUsage } from './usage'
 
-const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'haszno-ws-')))
+// realpathSync.native also expands Windows 8.3 short names (C:\\Users\\RUNNER~1 → runneradmin); the JS realpathSync does not.
+const box = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'haszno-ws-')))
 const repo = path.join(box, 'bolt')
 const sh = (...args: string[]): string => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 mkdirSync(path.join(repo, 'artifacts'), { recursive: true })
@@ -76,7 +77,7 @@ test('adds a project once, and its root when a subfolder is picked', async () =>
 test('creates a worktree and removes it only when nothing is lost', async () => {
   const w = await call<Worktree>('worktrees.create', project.id, 'Új hero szöveg')
   assert.equal(w.branch, 'Uj-hero-szoveg')
-  assert.equal(realpathSync(w.path), realpathSync(path.join(box, 'bolt-worktrees', 'Uj-hero-szoveg')))
+  assert.equal(realpathSync.native(w.path), realpathSync.native(path.join(box, 'bolt-worktrees', 'Uj-hero-szoveg')))
   await assert.rejects(call('worktrees.create', project.id, 'Új hero szöveg'), /Már van/)
   for (const bad of ['  ', '--', 'a..b', 'x.lock']) await assert.rejects(call('worktrees.create', project.id, bad))
   await assert.rejects(call('worktrees.remove', root.id, true), /fő worktree/)
