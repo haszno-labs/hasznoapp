@@ -28,7 +28,7 @@ test('builds the browser page with the PKCE challenge', () => {
 test('keeps the return path on haszno.com and off the sign-in pages', () => {
   assert.equal(safeNextPath('/app/rendelesek?x=1#y'), '/app/rendelesek?x=1#y')
   for (const bad of ['//evil.com', 'https://evil.com', '/\\x', '/api/auth/logout', '/belepes', '/hu/belepes?next=/app',
-    '/regisztracio', 'app', undefined, '/a b']) {
+    '/regisztracio', '/app/../api/auth/logout', '/app/./../belepes', '/.//evil.com', '/a/..//evil.com', 'app', undefined, '/a b']) {
     assert.equal(safeNextPath(bad), '/app', String(bad))
   }
   assert.equal(currentPath('https://haszno.com/shop/allasok?q=1', O), '/shop/allasok?q=1')

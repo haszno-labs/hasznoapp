@@ -48,15 +48,16 @@ export function installSessionSync(ctx: AppContext, deps: SessionSyncDeps) {
   }
 
   async function redeem(code: string): Promise<void> {
-    const p = pending.take()
     ctx.showWindow()
+    // The OS may deliver one link twice (open-url + second-instance): the first one is already being redeemed.
+    if (exchanging) return
+    const p = pending.take()
     if (!p) {
       // Not started here (or too long ago): an unexpected link must not sign anyone in.
       ctx.log('haszno://login link without a pending browser sign-in ignored')
       if (!(await deps.checkSignedIn(0))) showError('Ez a belépési link nem ehhez a kéréshez tartozik. Kattints újra a „Belépés a böngészővel” gombra.')
       return
     }
-    if (exchanging) return
     exchanging = true
     try {
       let status: number | null = null

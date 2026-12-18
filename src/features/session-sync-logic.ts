@@ -32,9 +32,13 @@ export function loginPageUrl(origin: string, challenge: string): string {
 /** A same-origin path to return to after signing in; anything else (and the sign-in pages) becomes /app. */
 export function safeNextPath(raw: unknown): string {
   if (typeof raw !== 'string' || raw.length > 512 || !raw.startsWith('/') || raw.startsWith('//')) return '/app'
-  if (/[\\\u0000-\u001f\u007f\s]/.test(raw) || raw.startsWith('/api/')) return '/app'
-  if (/^\/(?:(?:hu|en|sk|de|ro|es|pl|zh|cs|uk)\/)?(?:belepes|regisztracio)(?:[/?#]|$)/.test(raw)) return '/app'
-  return raw
+  if (/[\\\u0000-\u001f\u007f\s]/.test(raw)) return '/app'
+  // Judge the normalized path: dot segments ('/app/../api/…', '/.//x') must not get past the checks below.
+  const u = URL.parse(raw, 'https://x.invalid')
+  if (!u || u.origin !== 'https://x.invalid' || u.pathname.startsWith('//')) return '/app'
+  if (/^\/api\//i.test(u.pathname)) return '/app'
+  if (/^\/(?:(?:hu|en|sk|de|ro|es|pl|zh|cs|uk)\/)?(?:belepes|regisztracio)(?:\/|$)/i.test(u.pathname)) return '/app'
+  return u.pathname + u.search + u.hash
 }
 
 /** The page the window shows, as a path for the browser to open; /app when it is not on haszno.com. */
