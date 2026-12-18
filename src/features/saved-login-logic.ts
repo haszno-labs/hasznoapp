@@ -87,6 +87,36 @@ export function parseLoginBody(uploadData: ReadonlyArray<{ bytes?: Buffer }> | u
   }
 }
 
+/** Auto sign-in at start: only when the session is gone (false), the setting is not off and a saved login exists. */
+/**
+ * Automatic sign-in at startup: only when signed out, the setting is on, a pair is saved — and the user did not sign
+ * out on purpose (`signedOut`): an explicit „Kijelentkezés” must not be undone by the next start (shared computers).
+ */
+export function shouldAutoLogin(i: { signedIn: boolean | null; setting: boolean | undefined; hasSaved: boolean; signedOut: boolean }): boolean {
+  return i.signedIn === false && i.setting !== false && i.hasSaved && !i.signedOut
+}
+
+/** Marker file „the user signed out on purpose”: written after a successful sign-out, removed by the next sign-in. */
+export function createSignedOutMarker(file: string, fsx: { existsSync(f: string): boolean; writeFileSync(f: string, d: string, o: { mode: number }): void; rmSync(f: string, o: { force: boolean }): void }) {
+  return {
+    isSet: (): boolean => { try { return fsx.existsSync(file) } catch { return false } },
+    set: (): void => { try { fsx.writeFileSync(file, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ } },
+    clear: (): void => { try { fsx.rmSync(file, { force: true }) } catch { /* best effort */ } },
+  }
+}
+
+export type SignInOutcome = 'ok' | 'two-factor' | 'rejected' | 'error'
+
+/** What the API's answer to POST /api/auth/login means. Only a plain Me (numeric id) counts as signed in. */
+export function classifySignIn(status: number, body: unknown): SignInOutcome {
+  if (status === 401 || status === 403) return 'rejected'
+  if (status !== 200) return 'error'
+  const b = typeof body === 'object' && body !== null ? body as Record<string, unknown> : null
+  if (!b) return 'error'
+  if (Object.keys(b).some((k) => /two.?factor|2fa|mfa|totp|challenge/i.test(k))) return 'two-factor'
+  return typeof b.id === 'number' && b.demo !== true ? 'ok' : 'error'
+}
+
 /** Remember / forget only for a sign-in the page announced in the last minute. */
 export const ARM_MS = 60_000
 

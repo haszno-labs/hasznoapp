@@ -28,6 +28,8 @@ export interface Settings {
   adsWeeklyDay: number
   /** Local hour 0–23. */
   adsWeeklyHour: number
+  /** Sign in by itself at start from the saved sign-in when the session has expired. */
+  autoLogin: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -43,6 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   adsWeeklyEnabled: false,
   adsWeeklyDay: 1,
   adsWeeklyHour: 8,
+  autoLogin: true,
 }
 
 export function parseSettings(raw: unknown): Settings {
