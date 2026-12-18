@@ -1,7 +1,8 @@
 import { ipcMain, safeStorage, session } from 'electron'
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AppContext } from './context'
-import { classifySignIn, createLoginCapture, createSavedLoginStore, isTrustedSignInSender, type SignInOutcome } from './saved-login-logic'
+import { classifySignIn, createLoginCapture, createSavedLoginStore, createSignedOutMarker, isTrustedSignInSender, type SignInOutcome } from './saved-login-logic'
 
 type Store = ReturnType<typeof createSavedLoginStore>
 let sharedStore: Store | null = null
@@ -9,6 +10,14 @@ let sharedStore: Store | null = null
 /** The one store of the app, created on first use (startUrl needs it before the features install). */
 export function getSavedLoginStore(userData: string): Store {
   return (sharedStore ??= createSavedLoginStore(path.join(userData, 'saved-login.enc'), safeStorage))
+}
+
+type Marker = ReturnType<typeof createSignedOutMarker>
+let sharedMarker: Marker | null = null
+
+/** Set after the user signs out on purpose; automatic sign-in at startup stays off until the next sign-in. */
+export function getSignedOutMarker(userData: string): Marker {
+  return (sharedMarker ??= createSignedOutMarker(path.join(userData, 'signed-out'), fs))
 }
 
 /**
@@ -31,6 +40,7 @@ export async function signInWithSaved(
     const body: unknown = await res.json().catch(() => ({}))
     const outcome = classifySignIn(res.status, body)
     if (outcome === 'rejected') store.clear()
+    if (outcome === 'ok') sharedMarker?.clear()
     return { status: res.status, body, outcome }
   } catch {
     return { status: 0, body: null, outcome: 'error' }
@@ -57,16 +67,28 @@ export function installSavedLogin(ctx: AppContext, userData: string): void {
 
   // Electron keeps one listener per webRequest event and session: no other feature of the app uses webRequest
   // (keep it that way, or move these into one shared dispatcher).
-  const filter = { urls: [loginUrl, `${loginUrl}?*`] }
+  const logoutUrl = `${ctx.appOrigin}/api/auth/logout`
+  const marker = getSignedOutMarker(userData)
+  const isLogin = (url: string) => url === loginUrl || url.startsWith(`${loginUrl}?`)
+  const filter = { urls: [loginUrl, `${loginUrl}?*`, logoutUrl, `${logoutUrl}?*`] }
   ses.webRequest.onBeforeRequest(filter, (d, callback) => {
+    if (!isLogin(d.url)) return callback({})
     const w = ctx.getWindow()
     // Only the window's own top frame: an embedded frame must not be able to plant another account's sign-in.
     const fromOwnTopFrame = !!w && d.webContentsId === w.webContents.id && !!d.frame && d.frame === w.webContents.mainFrame
     capture.before(d.id, fromOwnTopFrame, d.method, d.uploadData)
     callback({})
   })
-  ses.webRequest.onCompleted(filter, (d) => capture.completed(d.id, d.statusCode))
-  ses.webRequest.onErrorOccurred(filter, (d) => capture.failed(d.id))
+  ses.webRequest.onCompleted(filter, (d) => {
+    if (!isLogin(d.url)) {
+      // A successful sign-out: the next start must not sign the user back in.
+      if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) marker.set()
+      return
+    }
+    if (d.statusCode === 200) marker.clear()
+    capture.completed(d.id, d.statusCode)
+  })
+  ses.webRequest.onErrorOccurred(filter, (d) => { if (isLogin(d.url)) capture.failed(d.id) })
 
   ipcMain.handle('saved-login:email', (e) => (fromSignInPage(e) ? store.get()?.email ?? null : null))
   ipcMain.handle('saved-login:remember', (e, keep: unknown) => {

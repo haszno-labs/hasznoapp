@@ -2,8 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import * as nodeFs from 'node:fs'
 import * as path from 'node:path'
-import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, createLoginCapture, ARM_MS, shouldAutoLogin, classifySignIn, type SafeStorage } from './saved-login-logic'
+import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, createLoginCapture, ARM_MS, shouldAutoLogin, classifySignIn, createSignedOutMarker, type SafeStorage } from './saved-login-logic'
 
 const APP = 'https://haszno.com/app'
 
@@ -127,12 +128,14 @@ test('remembers only an announced sign-in from the window\'s top frame that the 
 })
 
 test('auto-login only when signed out, the setting is not off and a login is saved', () => {
-  assert.equal(shouldAutoLogin({ signedIn: false, setting: true, hasSaved: true }), true)
-  assert.equal(shouldAutoLogin({ signedIn: false, setting: undefined, hasSaved: true }), true)
-  assert.equal(shouldAutoLogin({ signedIn: false, setting: false, hasSaved: true }), false)
-  assert.equal(shouldAutoLogin({ signedIn: false, setting: true, hasSaved: false }), false)
-  assert.equal(shouldAutoLogin({ signedIn: true, setting: true, hasSaved: true }), false)
-  assert.equal(shouldAutoLogin({ signedIn: null, setting: true, hasSaved: true }), false)
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: true, hasSaved: true, signedOut: false }), true)
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: undefined, hasSaved: true, signedOut: false }), true)
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: false, hasSaved: true, signedOut: false }), false)
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: true, hasSaved: false, signedOut: false }), false)
+  assert.equal(shouldAutoLogin({ signedIn: true, setting: true, hasSaved: true, signedOut: false }), false)
+  assert.equal(shouldAutoLogin({ signedIn: null, setting: true, hasSaved: true, signedOut: false }), false)
+  // An explicit sign-out is never undone by the next start.
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: true, hasSaved: true, signedOut: true }), false)
 })
 
 test('classifySignIn: only a plain Me is ok; 401/403 rejects; a 2FA answer is not a success', () => {
@@ -146,4 +149,16 @@ test('classifySignIn: only a plain Me is ok; 401/403 rejects; a 2FA answer is no
   assert.equal(classifySignIn(403, null), 'rejected')
   assert.equal(classifySignIn(500, null), 'error')
   assert.equal(classifySignIn(0, null), 'error')
+})
+
+test('signed-out marker: set, read and cleared on a real directory', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'haszno-marker-'))
+  const m = createSignedOutMarker(path.join(dir, 'signed-out'), nodeFs)
+  assert.equal(m.isSet(), false)
+  m.set()
+  assert.equal(m.isSet(), true)
+  m.clear()
+  assert.equal(m.isSet(), false)
+  m.clear() // clearing twice is fine
+  nodeFs.rmSync(dir, { recursive: true, force: true })
 })

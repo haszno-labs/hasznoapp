@@ -21,7 +21,7 @@ import { installMemorySaver } from './features/memory'
 import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
-import { getSavedLoginStore, installSavedLogin, signInWithSaved } from './features/saved-login'
+import { getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved } from './features/saved-login'
 import { shouldAutoLogin } from './features/saved-login-logic'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
@@ -142,19 +142,23 @@ async function autoSignIn(ms: number): Promise<boolean> {
 
 /** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
 async function startUrl(): Promise<string> {
+  // One budget for the whole choice: the first page is decided within 5 s, however slow the API is.
+  const deadline = Date.now() + 5000
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
   if (ok !== false) return APP_URL
   let hasSaved = false
   let setting: boolean | undefined
+  let signedOut = false
   try {
     hasSaved = getSavedLoginStore(app.getPath('userData')).get() !== null
+    signedOut = getSignedOutMarker(app.getPath('userData')).isSet()
     setting = autoLoginSetting()
   } catch {
     /* no store: plain sign-in page */
   }
-  if (shouldAutoLogin({ signedIn: ok, setting, hasSaved })) {
-    // Hard cap: startup never waits longer than 5 s for the automatic sign-in.
-    const signedIn = await Promise.race([autoSignIn(5000), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))])
+  const left = deadline - Date.now()
+  if (left > 500 && shouldAutoLogin({ signedIn: ok, setting, hasSaved, signedOut })) {
+    const signedIn = await Promise.race([autoSignIn(left), new Promise<boolean>((r) => setTimeout(() => r(false), left))])
     if (signedIn) return APP_URL
   }
   return signInUrl(APP_ORIGIN, new URL(APP_URL))
