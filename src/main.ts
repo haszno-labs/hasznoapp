@@ -21,6 +21,7 @@ import { installMemorySaver } from './features/memory'
 import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
+import { installSavedLogin } from './features/saved-login'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
 import { detectAdapter, detectAds } from './features/agent/detect'
@@ -523,6 +524,7 @@ function installFeatures(): void {
       return installDeepLinks(makeContext('deeplinks', base), intercept)
     }],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
+    ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'))],
     ['memory', () => installMemorySaver(makeContext('memory', base))],
     ['crash', () => installCrashRecovery(makeContext('crash', base))],
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],

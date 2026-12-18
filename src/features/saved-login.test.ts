@@ -1,0 +1,61 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { createSavedLoginStore, isSavedLogin, isSignInPage, type SafeStorage } from './saved-login-logic'
+
+const APP = 'https://haszno.com/app'
+
+function fakeStorage(backend = 'gnome_libsecret', available = true): SafeStorage {
+  return {
+    isEncryptionAvailable: () => available,
+    getSelectedStorageBackend: () => backend,
+    encryptString: (v) => Buffer.from(`enc:${Buffer.from(v).toString('base64')}`),
+    decryptString: (b) => Buffer.from(b.toString().replace(/^enc:/, ''), 'base64').toString()
+  }
+}
+const file = () => path.join(mkdtempSync(path.join(tmpdir(), 'saved-login-')), 'saved-login.enc')
+
+test('only the app\'s own sign-in page may use the saved sign-in', () => {
+  assert.equal(isSignInPage('https://haszno.com/belepes', APP), true)
+  assert.equal(isSignInPage('https://haszno.com/belepes?next=%2Fapp%2Frendelesek', APP), true)
+  assert.equal(isSignInPage('https://haszno.com/en/belepes/', APP), true)
+  assert.equal(isSignInPage('https://haszno.com/app', APP), false)
+  assert.equal(isSignInPage('https://haszno.com/regisztracio', APP), false)
+  assert.equal(isSignInPage('https://haszno.com/shop/belepes-trukk/x', APP), false)
+  assert.equal(isSignInPage('https://evil.example/belepes', APP), false)
+  assert.equal(isSignInPage('http://haszno.com/belepes', APP), false)
+  assert.equal(isSignInPage('not a url', APP), false)
+})
+
+test('validates the stored shape', () => {
+  assert.equal(isSavedLogin({ email: 'a@b.hu', password: 'x' }), true)
+  assert.equal(isSavedLogin({ email: '', password: 'x' }), false)
+  assert.equal(isSavedLogin({ email: 'a@b.hu', password: 'x'.repeat(201) }), false)
+  assert.equal(isSavedLogin(null), false)
+})
+
+test('stores the sign-in encrypted, reads it back and forgets it', () => {
+  const f = file()
+  const store = createSavedLoginStore(f, fakeStorage())
+  assert.equal(store.get(), null)
+  assert.equal(store.set({ email: 'anna@pelda.hu', password: 'titok-jelszo' }), true)
+  assert.ok(!readFileSync(f, 'utf8').includes('titok-jelszo'))
+  if (process.platform !== 'win32') assert.equal(statSync(f).mode & 0o777, 0o600)
+  assert.deepEqual(store.get(), { email: 'anna@pelda.hu', password: 'titok-jelszo' })
+  store.clear()
+  assert.equal(existsSync(f), false)
+  assert.equal(store.get(), null)
+})
+
+test('never stores a password without a real keyring', () => {
+  for (const s of [fakeStorage('basic_text'), fakeStorage('unknown'), fakeStorage('gnome_libsecret', false)]) {
+    const f = file()
+    const store = createSavedLoginStore(f, s)
+    if (process.platform === 'linux' || !s.isEncryptionAvailable()) {
+      assert.equal(store.set({ email: 'anna@pelda.hu', password: 'titok' }), false)
+      assert.equal(existsSync(f), false)
+    }
+  }
+})
