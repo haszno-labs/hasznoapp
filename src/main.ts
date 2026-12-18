@@ -7,7 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { createPageSignInGuard, createSignInCache, desktopUserAgent, readSignInResponse, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, firstPageUrl, readSignInResponse } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -15,7 +15,7 @@ import { hasTray, installTray, refreshTrayMenu, setBadgeCount } from './features
 import { installAutostart, isLaunchedHidden } from './features/autostart'
 import { installNotifications } from './features/notifications'
 import { installLabelPrinting } from './features/printing'
-import { captureEarlyOpenUrls, installDeepLinks } from './features/deeplinks'
+import { captureEarlyOpenUrls, installDeepLinks, takeColdStartLink } from './features/deeplinks'
 import { installQuickSearch } from './features/quick-search'
 import { installMemorySaver } from './features/memory'
 import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
@@ -141,7 +141,7 @@ async function autoSignIn(ms: number): Promise<boolean> {
 }
 
 /** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
-async function startUrl(): Promise<string> {
+async function startUrl(deepLink: string | null): Promise<string> {
   // One budget for the whole choice: the first page is decided within 5 s, however slow the API is.
   const deadline = Date.now() + 5000
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
@@ -150,7 +150,7 @@ async function startUrl(): Promise<string> {
     // Signed in at the first start of this version: nobody signed out, so later expiries may sign in automatically.
     try { if (!fs.existsSync(seen)) fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ }
   }
-  if (ok !== false) return APP_URL
+  if (ok !== false) return firstPageUrl(ok, deepLink, APP_ORIGIN, APP_URL)
   let hasSaved = false
   let setting: boolean | undefined
   let signedOut = false
@@ -171,12 +171,13 @@ async function startUrl(): Promise<string> {
   const left = deadline - Date.now()
   if (left > 500 && shouldAutoLogin({ signedIn: ok, setting, hasSaved, signedOut })) {
     const signedIn = await Promise.race([autoSignIn(left), new Promise<boolean>((r) => setTimeout(() => r(false), left))])
-    if (signedIn) return APP_URL
+    if (signedIn) return firstPageUrl(true, deepLink, APP_ORIGIN, APP_URL)
   }
-  return signInUrl(APP_ORIGIN, new URL(APP_URL))
+  // Signed out: the sign-in page, returning to the deep link (or the app) afterwards.
+  return firstPageUrl(false, deepLink, APP_ORIGIN, APP_URL)
 }
 
-function createWindow(): void {
+function createWindow(deepLink: string | null = null): void {
   const saved = loadState()
   const st: Partial<WindowState> = {
     ...restorableBounds(saved, screen.getAllDisplays().map((d) => d.workArea), { width: 900, height: 600 }),
@@ -269,7 +270,7 @@ function createWindow(): void {
     if (isMainFrame) void guardPage(u)
   })
   mark('loadURL start')
-  void startUrl().then((u) => {
+  void startUrl(deepLink).then((u) => {
     if (!w.isDestroyed()) void w.loadURL(u)
   })
   splash = attachSplash(w, ASSETS_DIR)
@@ -630,7 +631,10 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(isPermissionAllowed(permission)))
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission))
 
-    createWindow()
+    // The haszno:// link the app was started with: the first page opens it (or keeps it as the sign-in's next=).
+    const initialDeepLink = takeColdStartLink(APP_ORIGIN)
+
+    createWindow(initialDeepLink)
     // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
     installFeatures()
     mark('menu + features set')

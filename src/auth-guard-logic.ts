@@ -29,6 +29,15 @@ export function signInUrl(origin: string, wanted: URL | null): string {
   return u.href
 }
 
+/**
+ * The first page the window loads. Signed out → the sign-in page with the cold-start deep link (else /app) as next=.
+ * Signed in or unknown (offline/slow check) → the deep link itself, else the app.
+ */
+export function firstPageUrl(signedIn: boolean | null, deepLink: string | null, origin: string, appUrl: string): string {
+  if (signedIn === false) return signInUrl(origin, URL.parse(deepLink ?? appUrl))
+  return deepLink ?? appUrl
+}
+
 /** Ignore fragment changes, but never redirect a newer destination using an older auth check. */
 export function signInForCurrentPage(origin: string, checked: URL, currentHref: string): string | null {
   const current = currentHref ? URL.parse(currentHref) : checked

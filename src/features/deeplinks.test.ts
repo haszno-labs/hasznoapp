@@ -4,6 +4,15 @@ import { findDeepLink, toHttpsUrl } from './deeplinks-logic'
 
 const O = 'https://haszno.com'
 
+test('deep link resolution for cold start scenarios', () => {
+  // Test that toHttpsUrl correctly resolves deep link URLs
+  // This is what consumeFirstDeepLink uses internally
+  assert.equal(toHttpsUrl('haszno://app/rendelesek/123', O), 'https://haszno.com/app/rendelesek/123')
+  assert.equal(toHttpsUrl('haszno://app/rendelesek/123?status=uj', O), 'https://haszno.com/app/rendelesek/123?status=uj')
+  assert.equal(toHttpsUrl('haszno://shop/hirdetes/456', O), 'https://haszno.com/shop/hirdetes/456')
+  assert.equal(toHttpsUrl('haszno://app/x?a=1&b=2', O), 'https://haszno.com/app/x?a=1&b=2')
+})
+
 test('maps allow-listed paths with query', () => {
   assert.equal(toHttpsUrl('haszno://app/rendelesek?status=uj', O), 'https://haszno.com/app/rendelesek?status=uj')
   assert.equal(toHttpsUrl('haszno://app', O), 'https://haszno.com/app')
