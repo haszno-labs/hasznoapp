@@ -1,7 +1,7 @@
 import { ipcMain, safeStorage, session } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from './context'
-import { ARM_MS, createSavedLoginStore, isTrustedSignInSender, parseLoginBody, type SavedLogin } from './saved-login-logic'
+import { createLoginCapture, createSavedLoginStore, isTrustedSignInSender } from './saved-login-logic'
 
 /**
  * „Belépési adatok megjegyzése ezen a gépen”. The page never receives the saved password:
@@ -13,37 +13,30 @@ import { ARM_MS, createSavedLoginStore, isTrustedSignInSender, parseLoginBody, t
  */
 export function installSavedLogin(ctx: AppContext, userData: string): void {
   const store = createSavedLoginStore(path.join(userData, 'saved-login.enc'), safeStorage)
-  const ses = session.defaultSession
+  // The main window's own session: the page's sign-in request is seen there, and the cookie of signIn lands there.
+  const ses = ctx.getWindow()?.webContents.session ?? session.defaultSession
   const loginUrl = `${ctx.appOrigin}/api/auth/login`
-  let armed: { keep: boolean; until: number } | null = null
-  const pending = new Map<number, SavedLogin>()
+  const capture = createLoginCapture(store)
 
   const fromSignInPage = (e: Electron.IpcMainInvokeEvent): boolean =>
     isTrustedSignInSender({ sender: e.sender, senderFrame: e.senderFrame, mainFrame: e.sender.mainFrame }, ctx.getWindow()?.webContents ?? null, ctx.appUrl)
 
+  // Electron keeps one listener per webRequest event and session: no other feature of the app uses webRequest
+  // (keep it that way, or move these into one shared dispatcher).
   const filter = { urls: [loginUrl, `${loginUrl}?*`] }
   ses.webRequest.onBeforeRequest(filter, (d, callback) => {
     const w = ctx.getWindow()
-    if (armed && armed.until > Date.now() && d.method === 'POST' && w && d.webContentsId === w.webContents.id) {
-      const login = parseLoginBody(d.uploadData)
-      if (login) pending.set(d.id, login)
-    }
+    // Only the window's own top frame: an embedded frame must not be able to plant another account's sign-in.
+    const fromOwnTopFrame = !!w && d.webContentsId === w.webContents.id && !!d.frame && d.frame === w.webContents.mainFrame
+    capture.before(d.id, fromOwnTopFrame, d.method, d.uploadData)
     callback({})
   })
-  ses.webRequest.onCompleted(filter, (d) => {
-    const login = pending.get(d.id)
-    pending.delete(d.id)
-    if (!login || !armed || d.statusCode !== 200) return
-    const keep = armed.keep
-    armed = null
-    if (keep) store.set(login)
-    else store.clear()
-  })
-  ses.webRequest.onErrorOccurred(filter, (d) => void pending.delete(d.id))
+  ses.webRequest.onCompleted(filter, (d) => capture.completed(d.id, d.statusCode))
+  ses.webRequest.onErrorOccurred(filter, (d) => capture.failed(d.id))
 
   ipcMain.handle('saved-login:email', (e) => (fromSignInPage(e) ? store.get()?.email ?? null : null))
   ipcMain.handle('saved-login:remember', (e, keep: unknown) => {
-    if (fromSignInPage(e)) armed = { keep: keep === true, until: Date.now() + ARM_MS }
+    if (fromSignInPage(e)) capture.arm(keep === true)
   })
   ipcMain.handle('saved-login:sign-in', async (e) => {
     const w = ctx.getWindow()

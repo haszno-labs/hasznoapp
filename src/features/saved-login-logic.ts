@@ -94,3 +94,31 @@ export const ARM_MS = 60_000
 export function isTrustedSignInSender(e: { sender: unknown; senderFrame: { url: string } | null | undefined; mainFrame: unknown }, windowContents: unknown, appUrl: string): boolean {
   return windowContents != null && e.sender === windowContents && !!e.senderFrame && e.senderFrame === e.mainFrame && isSignInPage(e.senderFrame.url, appUrl)
 }
+
+/**
+ * Remember / forget a sign-in the page announced: `arm` before the page's request, `before` for each sign-in request
+ * (only those from the main window's top frame count), `completed` / `failed` when it ends. Stores only after a 200.
+ */
+export function createLoginCapture(store: { set(v: SavedLogin): boolean; clear(): void }, now: () => number = Date.now) {
+  let armed: { keep: boolean; until: number } | null = null
+  const pending = new Map<number, SavedLogin>()
+  return {
+    arm(keep: boolean) { armed = { keep, until: now() + ARM_MS } },
+    before(id: number, fromOwnTopFrame: boolean, method: string, uploadData: ReadonlyArray<{ bytes?: Buffer }> | undefined) {
+      if (!armed || armed.until <= now() || !fromOwnTopFrame || method !== 'POST') return
+      const login = parseLoginBody(uploadData)
+      if (login) pending.set(id, login)
+    },
+    completed(id: number, statusCode: number) {
+      const login = pending.get(id)
+      pending.delete(id)
+      if (!login || !armed || statusCode !== 200) return
+      const keep = armed.keep
+      armed = null
+      if (keep) store.set(login)
+      else store.clear()
+    },
+    failed(id: number) { pending.delete(id) },
+    pendingCount: () => pending.size
+  }
+}
