@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, createLoginCapture, ARM_MS, type SafeStorage } from './saved-login-logic'
+import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, createLoginCapture, ARM_MS, shouldAutoLogin, classifySignIn, type SafeStorage } from './saved-login-logic'
 
 const APP = 'https://haszno.com/app'
 
@@ -124,4 +124,26 @@ test('remembers only an announced sign-in from the window\'s top frame that the 
   c.before(9, true, 'POST', body('kesei@pelda.hu'))
   c.completed(9, 200)
   assert.deepEqual(calls, ['set:anna@pelda.hu', 'clear'], 'arming expires')
+})
+
+test('auto-login only when signed out, the setting is not off and a login is saved', () => {
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: true, hasSaved: true }), true)
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: undefined, hasSaved: true }), true)
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: false, hasSaved: true }), false)
+  assert.equal(shouldAutoLogin({ signedIn: false, setting: true, hasSaved: false }), false)
+  assert.equal(shouldAutoLogin({ signedIn: true, setting: true, hasSaved: true }), false)
+  assert.equal(shouldAutoLogin({ signedIn: null, setting: true, hasSaved: true }), false)
+})
+
+test('classifySignIn: only a plain Me is ok; 401/403 rejects; a 2FA answer is not a success', () => {
+  assert.equal(classifySignIn(200, { id: 7, email: 'a@b.hu' }), 'ok')
+  assert.equal(classifySignIn(200, { id: 7, demo: true }), 'error')
+  assert.equal(classifySignIn(200, { twoFactorRequired: true }), 'two-factor')
+  assert.equal(classifySignIn(200, { id: 7, requires2fa: true }), 'two-factor')
+  assert.equal(classifySignIn(200, {}), 'error')
+  assert.equal(classifySignIn(200, null), 'error')
+  assert.equal(classifySignIn(401, { error: 'x' }), 'rejected')
+  assert.equal(classifySignIn(403, null), 'rejected')
+  assert.equal(classifySignIn(500, null), 'error')
+  assert.equal(classifySignIn(0, null), 'error')
 })

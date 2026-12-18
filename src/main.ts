@@ -21,7 +21,8 @@ import { installMemorySaver } from './features/memory'
 import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
-import { installSavedLogin } from './features/saved-login'
+import { getSavedLoginStore, installSavedLogin, signInWithSaved } from './features/saved-login'
+import { shouldAutoLogin } from './features/saved-login-logic'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
 import { detectAdapter, detectAds } from './features/agent/detect'
@@ -120,10 +121,43 @@ const { check: checkSignedIn, reset: resetSignIn } = createSignInCache(async () 
   }
 })
 
+/** The desktop settings file, read directly: startUrl runs before the features (and their store) exist. */
+function autoLoginSetting(): boolean | undefined {
+  return (settingsStore ?? createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))).get().autoLogin
+}
+
+/** Auto sign-in from the saved pair (main process only), at most `ms` in total. True only for a plain 200 with a Me. */
+async function autoSignIn(ms: number): Promise<boolean> {
+  try {
+    const store = getSavedLoginStore(app.getPath('userData'))
+    const ses = session.defaultSession
+    const r = await signInWithSaved(ses, APP_ORIGIN, ses.getUserAgent(), store, ms)
+    if (r.outcome !== 'ok') return false
+    resetSignIn()
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
 async function startUrl(): Promise<string> {
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
-  return ok === false ? signInUrl(APP_ORIGIN, new URL(APP_URL)) : APP_URL
+  if (ok !== false) return APP_URL
+  let hasSaved = false
+  let setting: boolean | undefined
+  try {
+    hasSaved = getSavedLoginStore(app.getPath('userData')).get() !== null
+    setting = autoLoginSetting()
+  } catch {
+    /* no store: plain sign-in page */
+  }
+  if (shouldAutoLogin({ signedIn: ok, setting, hasSaved })) {
+    // Hard cap: startup never waits longer than 5 s for the automatic sign-in.
+    const signedIn = await Promise.race([autoSignIn(5000), new Promise<boolean>((r) => setTimeout(() => r(false), 5000))])
+    if (signedIn) return APP_URL
+  }
+  return signInUrl(APP_ORIGIN, new URL(APP_URL))
 }
 
 function createWindow(): void {
@@ -458,6 +492,17 @@ function channelItems(settings: SettingsStore): MenuItemConstructorOptions[] {
   ]
 }
 
+function autoLoginItems(settings: SettingsStore): MenuItemConstructorOptions[] {
+  return [
+    {
+      label: 'Automatikus belépés indításkor',
+      type: 'checkbox',
+      checked: settings.get().autoLogin,
+      click: (item) => void settings.set({ autoLogin: item.checked })
+    }
+  ]
+}
+
 function paletteActions(): PaletteAction[] {
   return [
     {
@@ -530,6 +575,7 @@ function installFeatures(): void {
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
     ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }))],
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
+    ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => autoLoginItems(settings))],
     ['workspace', () => {
       workspace = installWorkspace(makeContext('workspace', base), app.getPath('userData'))
       app.once('will-quit', () => workspace?.dispose())

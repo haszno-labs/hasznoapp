@@ -1,7 +1,41 @@
 import { ipcMain, safeStorage, session } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from './context'
-import { createLoginCapture, createSavedLoginStore, isTrustedSignInSender } from './saved-login-logic'
+import { classifySignIn, createLoginCapture, createSavedLoginStore, isTrustedSignInSender, type SignInOutcome } from './saved-login-logic'
+
+type Store = ReturnType<typeof createSavedLoginStore>
+let sharedStore: Store | null = null
+
+/** The one store of the app, created on first use (startUrl needs it before the features install). */
+export function getSavedLoginStore(userData: string): Store {
+  return (sharedStore ??= createSavedLoginStore(path.join(userData, 'saved-login.enc'), safeStorage))
+}
+
+/**
+ * Signs in with the saved pair from the main process (the pair never leaves it). The cookie lands in `ses`.
+ * A 401/403 means the password changed elsewhere: the saved pair is deleted.
+ */
+export async function signInWithSaved(
+  ses: Electron.Session, appOrigin: string, userAgent: string, store: Store, timeoutMs = 15_000
+): Promise<{ status: number; body: unknown; outcome: SignInOutcome }> {
+  const saved = store.get()
+  if (!saved) return { status: 0, body: null, outcome: 'error' }
+  try {
+    const res = await ses.fetch(`${appOrigin}/api/auth/login`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': userAgent },
+      body: JSON.stringify(saved),
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    const body: unknown = await res.json().catch(() => ({}))
+    const outcome = classifySignIn(res.status, body)
+    if (outcome === 'rejected') store.clear()
+    return { status: res.status, body, outcome }
+  } catch {
+    return { status: 0, body: null, outcome: 'error' }
+  }
+}
 
 /**
  * „Belépési adatok megjegyzése ezen a gépen”. The page never receives the saved password:
@@ -12,7 +46,7 @@ import { createLoginCapture, createSavedLoginStore, isTrustedSignInSender } from
  * Every call is answered only for the main window's top frame on haszno.com/belepes.
  */
 export function installSavedLogin(ctx: AppContext, userData: string): void {
-  const store = createSavedLoginStore(path.join(userData, 'saved-login.enc'), safeStorage)
+  const store = getSavedLoginStore(userData)
   // The main window's own session: the page's sign-in request is seen there, and the cookie of signIn lands there.
   const ses = ctx.getWindow()?.webContents.session ?? session.defaultSession
   const loginUrl = `${ctx.appOrigin}/api/auth/login`
@@ -40,20 +74,8 @@ export function installSavedLogin(ctx: AppContext, userData: string): void {
   })
   ipcMain.handle('saved-login:sign-in', async (e) => {
     const w = ctx.getWindow()
-    const saved = fromSignInPage(e) ? store.get() : null
-    if (!w || !saved) return { status: 0, body: null }
-    try {
-      const res = await ses.fetch(loginUrl, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': w.webContents.getUserAgent() },
-        body: JSON.stringify(saved),
-        signal: AbortSignal.timeout(15_000)
-      })
-      const body: unknown = await res.json().catch(() => ({}))
-      return { status: res.status, body }
-    } catch {
-      return { status: 0, body: null }
-    }
+    if (!w || !fromSignInPage(e)) return { status: 0, body: null }
+    const { status, body } = await signInWithSaved(ses, ctx.appOrigin, w.webContents.getUserAgent(), store)
+    return { status, body }
   })
 }

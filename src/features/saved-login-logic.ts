@@ -87,6 +87,23 @@ export function parseLoginBody(uploadData: ReadonlyArray<{ bytes?: Buffer }> | u
   }
 }
 
+/** Auto sign-in at start: only when the session is gone (false), the setting is not off and a saved login exists. */
+export function shouldAutoLogin(i: { signedIn: boolean | null; setting: boolean | undefined; hasSaved: boolean }): boolean {
+  return i.signedIn === false && i.setting !== false && i.hasSaved
+}
+
+export type SignInOutcome = 'ok' | 'two-factor' | 'rejected' | 'error'
+
+/** What the API's answer to POST /api/auth/login means. Only a plain Me (numeric id) counts as signed in. */
+export function classifySignIn(status: number, body: unknown): SignInOutcome {
+  if (status === 401 || status === 403) return 'rejected'
+  if (status !== 200) return 'error'
+  const b = typeof body === 'object' && body !== null ? body as Record<string, unknown> : null
+  if (!b) return 'error'
+  if (Object.keys(b).some((k) => /two.?factor|2fa|mfa|totp|challenge/i.test(k))) return 'two-factor'
+  return typeof b.id === 'number' && b.demo !== true ? 'ok' : 'error'
+}
+
 /** Remember / forget only for a sign-in the page announced in the last minute. */
 export const ARM_MS = 60_000
 
