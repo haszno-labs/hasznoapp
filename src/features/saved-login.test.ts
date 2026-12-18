@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { createSavedLoginStore, isSavedLogin, isSignInPage, type SafeStorage } from './saved-login-logic'
+import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, type SafeStorage } from './saved-login-logic'
 
 const APP = 'https://haszno.com/app'
 
@@ -64,4 +64,27 @@ test('never stores or returns a password without a real keyring', () => {
   }
   // Other systems use their own keychain (no basic_text fallback there).
   assert.equal(createSavedLoginStore(file(), { ...fakeStorage(), getSelectedStorageBackend: undefined }, 'darwin').set({ email: 'a@b.hu', password: 'x' }), true)
+})
+
+test('reads e-mail and password only from a well-formed sign-in body', () => {
+  const part = (v: unknown) => [{ bytes: Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)) }]
+  assert.deepEqual(parseLoginBody(part({ email: ' anna@pelda.hu ', password: 'titok' })), { email: 'anna@pelda.hu', password: 'titok' })
+  assert.equal(parseLoginBody(part({ email: 'anna@pelda.hu' })), null)
+  assert.equal(parseLoginBody(part({ email: 1, password: 'x' })), null)
+  assert.equal(parseLoginBody(part('not json')), null)
+  assert.equal(parseLoginBody(part({ email: 'a@b.hu', password: 'x'.repeat(5000) })), null)
+  assert.equal(parseLoginBody(undefined), null)
+  assert.equal(parseLoginBody([]), null)
+})
+
+test('answers only the main window\'s top frame on the sign-in page', () => {
+  const wc = {}
+  const top = { url: 'https://haszno.com/belepes' }
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: top, mainFrame: top }, wc, APP), true)
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: { url: top.url }, mainFrame: top }, wc, APP), false, 'subframe')
+  assert.equal(isTrustedSignInSender({ sender: {}, senderFrame: top, mainFrame: top }, wc, APP), false, 'other webContents')
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: top, mainFrame: top }, null, APP), false, 'no window')
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: null, mainFrame: top }, wc, APP), false, 'no frame')
+  const app = { url: 'https://haszno.com/app' }
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: app, mainFrame: app }, wc, APP), false, 'not the sign-in page')
 })
