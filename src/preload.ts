@@ -4,13 +4,14 @@ import { contextBridge, ipcRenderer } from 'electron'
 const prefix = '--haszno-version='
 const version = process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.length) ?? ''
 
-// The page learns the app version and platform. savedLogin answers only on haszno.com/belepes (checked in main).
+// The page learns the app version and platform. savedLogin answers only on haszno.com/belepes (checked in main) and
+// never returns the saved password: only its e-mail, and the API's answer when main signs in with it.
 contextBridge.exposeInMainWorld('hasznoDesktop', Object.freeze({
   version,
   platform: process.platform,
   savedLogin: Object.freeze({
-    get: (): Promise<unknown> => ipcRenderer.invoke('saved-login:get'),
-    save: (email: string, password: string): Promise<boolean> => ipcRenderer.invoke('saved-login:save', String(email), String(password)),
-    clear: (): Promise<void> => ipcRenderer.invoke('saved-login:clear')
+    email: (): Promise<string | null> => ipcRenderer.invoke('saved-login:email'),
+    remember: (keep: boolean): Promise<void> => ipcRenderer.invoke('saved-login:remember', keep === true),
+    signIn: (): Promise<{ status: number; body: unknown }> => ipcRenderer.invoke('saved-login:sign-in')
   })
 }))

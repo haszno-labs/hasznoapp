@@ -1,6 +1,7 @@
 // Pure rules for the remembered sign-in (no electron import) so they can be unit tested under plain node.
 // Electron has no password manager: the app keeps the last accepted e-mail + password encrypted with the OS keyring
-// (safeStorage) and hands them back only to its own sign-in page.
+// (safeStorage). The password never goes back to the page: main reads it from the sign-in request itself and later
+// signs in with it on the page's behalf; the page only ever learns the saved e-mail.
 import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { stripLang } from '../auth-guard-logic'
@@ -68,4 +69,28 @@ export function createSavedLoginStore(file: string, safeStorage: SafeStorage, pl
       rmSync(file, { force: true })
     }
   }
+}
+
+/** The e-mail + password of a sign-in request body (the page's own JSON POST to /api/auth/login), or null. */
+export function parseLoginBody(uploadData: ReadonlyArray<{ bytes?: Buffer }> | undefined): SavedLogin | null {
+  if (!uploadData?.length) return null
+  try {
+    const raw = Buffer.concat(uploadData.map((p) => p.bytes ?? Buffer.alloc(0)))
+    if (raw.length > 4096) return null
+    const value: unknown = JSON.parse(raw.toString('utf8'))
+    if (typeof value !== 'object' || value === null) return null
+    const v = value as Record<string, unknown>
+    const login = { email: typeof v.email === 'string' ? v.email.trim() : '', password: v.password }
+    return isSavedLogin(login) ? login : null
+  } catch {
+    return null
+  }
+}
+
+/** Remember / forget only for a sign-in the page announced in the last minute. */
+export const ARM_MS = 60_000
+
+/** The IPC gate: the main window's own top frame, and that frame is on the sign-in page. */
+export function isTrustedSignInSender(e: { sender: unknown; senderFrame: { url: string } | null | undefined; mainFrame: unknown }, windowContents: unknown, appUrl: string): boolean {
+  return windowContents != null && e.sender === windowContents && !!e.senderFrame && e.senderFrame === e.mainFrame && isSignInPage(e.senderFrame.url, appUrl)
 }
