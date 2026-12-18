@@ -55,7 +55,7 @@ export function installSessionSync(ctx: AppContext, deps: SessionSyncDeps) {
     if (!p) {
       // Not started here (or too long ago): an unexpected link must not sign anyone in.
       ctx.log('haszno://login link without a pending browser sign-in ignored')
-      if (!(await deps.checkSignedIn(0))) showError('Ez a belépési link nem ehhez a kéréshez tartozik. Kattints újra a „Belépés a böngészővel” gombra.')
+      if ((await deps.checkSignedIn(0)) === false) showError('Ez a belépési link nem ehhez a kéréshez tartozik. Kattints újra a „Belépés a böngészővel” gombra.')
       return
     }
     exchanging = true
