@@ -95,19 +95,17 @@ function showHintOnce(ctx: AppContext): void {
   }
 }
 
+/** Today's summary, or null when there is nothing to show (signed out, no shop, older server). Throws on network
+ *  errors and other failures, so the poll backs off instead of hammering a struggling server. */
 async function fetchTodayStats(ctx: AppContext): Promise<TodaySummary | null> {
-  try {
-    // Only the day's count and total (GET /api/orders/today-summary) — never the order list with customer data.
-    const res = await session.defaultSession.fetch(ctx.appOrigin + '/api/orders/today-summary', {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(20_000),
-    })
-    if (!res.ok) return null // signed out (401), no shop (403), older server (404): no stats item
-    return parseTodaySummary(await res.json().catch(() => null))
-  } catch (err) {
-    ctx.log('tray stats: fetch failed', err)
-    return null
-  }
+  // Only the day's count and total (GET /api/orders/today-summary) — never the order list with customer data.
+  const res = await session.defaultSession.fetch(ctx.appOrigin + '/api/orders/today-summary', {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (res.status === 401 || res.status === 403 || res.status === 404) return null
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return parseTodaySummary(await res.json().catch(() => null))
 }
 
 function scheduleStatsPoll(ctx: AppContext): void {
@@ -125,18 +123,14 @@ async function pollStats(ctx: AppContext): Promise<void> {
   let ok = false
   try {
     const result = await fetchTodayStats(ctx)
-    if (result) {
-      todayStatsText = todayStatsLabel(result)
-      ok = true
-    } else {
-      // Signed out or error: hide the stats item
-      todayStatsText = null
-      ok = true // don't back off on 401/403
-    }
-    refreshTrayMenu()
+    todayStatsText = result ? todayStatsLabel(result) : null
+    ok = true
   } catch (err) {
+    // Hide rather than show a figure that may belong to another account or an earlier day.
+    todayStatsText = null
     ctx.log('tray stats: poll failed', err)
   } finally {
+    refreshTrayMenu()
     statsRunning = false
     statsFailures = ok ? 0 : statsFailures + 1
     scheduleStatsPoll(ctx)
@@ -185,6 +179,10 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
     showHintOnce(ctx)
   }
   win?.on('close', onClose)
+  // Showing or leaving the window (e.g. after a sign-in or shop switch there) refreshes the figures.
+  const onWindowFocusChange = () => void pollStats(ctx)
+  win?.on('focus', onWindowFocusChange)
+  win?.on('hide', onWindowFocusChange)
   const off = ctx.settings.onChange(() => refreshTrayMenu())
 
   // Start periodic stats polling
@@ -194,6 +192,8 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
     dispose: () => {
       off()
       win?.removeListener('close', onClose)
+      win?.removeListener('focus', onWindowFocusChange)
+      win?.removeListener('hide', onWindowFocusChange)
       tray?.destroy()
       tray = null
       activeCtx = null
