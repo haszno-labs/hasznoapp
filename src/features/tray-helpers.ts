@@ -2,6 +2,35 @@
 
 export const HIDDEN_FLAG = '--hidden'
 
+/** Format an integer number of forints with Hungarian grouping (space as thousands separator). */
+export function formatForints(n: number): string {
+  if (!Number.isFinite(n)) return '0 Ft'
+  const rounded = Math.round(n)
+  const sign = rounded < 0 ? '-' : ''
+  const abs = Math.abs(rounded)
+  const grouped = abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+  return `${sign}${grouped} Ft`
+}
+
+/** GET /api/orders/today-summary (haszno API): today's live orders of the signed-in shop. */
+export interface TodaySummary { orders: number; totalGross: number }
+
+/** The API answer, or null when it is not a well-formed summary (then the tray shows no stats item). */
+export function parseTodaySummary(raw: unknown): TodaySummary | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const orders = r.orders
+  const totalGross = r.totalGross
+  if (typeof orders !== 'number' || !Number.isInteger(orders) || orders < 0) return null
+  if (typeof totalGross !== 'number' || !Number.isFinite(totalGross) || totalGross < 0) return null
+  return { orders, totalGross }
+}
+
+/** „Ma: 3 rendelés · 45 990 Ft” (Hungarian: the noun stays singular after a number). */
+export function todayStatsLabel(s: TodaySummary): string {
+  return `Ma: ${s.orders} rendelés · ${formatForints(s.totalGross)}`
+}
+
 /** True when the app was started by the login autostart and should stay in the tray. */
 export function isLaunchedHidden(argv: readonly string[]): boolean {
   return argv.includes(HIDDEN_FLAG)

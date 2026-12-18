@@ -1,11 +1,11 @@
 // Tray icon, background run (close hides the window) and unread badge.
-import { app, Menu, nativeImage, Notification, Tray } from 'electron'
+import { app, Menu, nativeImage, Notification, Tray, session } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AppContext } from './context'
 import { buildTrayMenu } from './tray-menu'
-import { normalizeBadge, trayTooltip } from './tray-helpers'
+import { normalizeBadge, parseTodaySummary, todayStatsLabel, trayTooltip, type TodaySummary } from './tray-helpers'
 
 export { isLaunchedHidden } from './autostart'
 
@@ -13,6 +13,11 @@ let tray: Tray | null = null
 let activeCtx: AppContext | null = null
 let lastExtra: MenuItemConstructorOptions[] = []
 let badge = 0
+let todayStatsText: string | null = null
+let statsTimer: NodeJS.Timeout | null = null
+let statsRunning = false
+let statsDisposed = false
+let statsFailures = 0
 
 /** True once a tray icon exists (some desktops have no status area). */
 export function hasTray(): boolean {
@@ -48,7 +53,10 @@ export function buildTrayMenuTemplate(extraSettings: MenuItemConstructorOptions[
   lastExtra = extraSettings
   const ctx = activeCtx
   if (!ctx) return [{ label: 'Kilépés', click: () => app.quit() }]
-  return buildTrayMenu({ showWindow: () => ctx.showWindow(), quit: () => ctx.quit(), ownSettings: () => ownSettings(ctx) }, extraSettings)
+  return buildTrayMenu(
+    { showWindow: () => ctx.showWindow(), quit: () => ctx.quit(), ownSettings: () => ownSettings(ctx), todayStats: () => todayStatsText },
+    extraSettings,
+  )
 }
 
 /** Re-apply the tray context menu (call from ctx.refreshMenus handling). */
@@ -87,9 +95,67 @@ function showHintOnce(ctx: AppContext): void {
   }
 }
 
+async function fetchTodayStats(ctx: AppContext): Promise<TodaySummary | null> {
+  try {
+    // Only the day's count and total (GET /api/orders/today-summary) — never the order list with customer data.
+    const res = await session.defaultSession.fetch(ctx.appOrigin + '/api/orders/today-summary', {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (!res.ok) return null // signed out (401), no shop (403), older server (404): no stats item
+    return parseTodaySummary(await res.json().catch(() => null))
+  } catch (err) {
+    ctx.log('tray stats: fetch failed', err)
+    return null
+  }
+}
+
+function scheduleStatsPoll(ctx: AppContext): void {
+  if (statsTimer) clearTimeout(statsTimer)
+  statsTimer = null
+  if (statsDisposed) return
+  // Base 5 min, double on failure, cap at 30 min
+  const delay = statsFailures === 0 ? 5 * 60_000 : Math.min(30 * 60_000, 5 * 60_000 * 2 ** Math.min(statsFailures, 10))
+  statsTimer = setTimeout(() => void pollStats(ctx), delay)
+}
+
+async function pollStats(ctx: AppContext): Promise<void> {
+  if (statsRunning || statsDisposed) return
+  statsRunning = true
+  let ok = false
+  try {
+    const result = await fetchTodayStats(ctx)
+    if (result) {
+      todayStatsText = todayStatsLabel(result)
+      ok = true
+    } else {
+      // Signed out or error: hide the stats item
+      todayStatsText = null
+      ok = true // don't back off on 401/403
+    }
+    refreshTrayMenu()
+  } catch (err) {
+    ctx.log('tray stats: poll failed', err)
+  } finally {
+    statsRunning = false
+    statsFailures = ok ? 0 : statsFailures + 1
+    scheduleStatsPoll(ctx)
+  }
+}
+
+function refreshStatsOnMenuOpen(ctx: AppContext): void {
+  // Fire-and-forget immediate refresh when menu opens (no debounce needed, pollStats guards against concurrent runs)
+  void pollStats(ctx)
+}
+
 export function installTray(ctx: AppContext): { dispose: () => void } {
   activeCtx = ctx
   ctx.registerSettingsItems(() => ownSettings(ctx))
+
+  // Reset stats state on (re)install
+  statsDisposed = false
+  statsFailures = 0
+  todayStatsText = null
 
   try {
     const img = nativeImage.createFromPath(path.join(ctx.assetsDir, 'icon.png'))
@@ -101,6 +167,9 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
       if (win && win.isVisible() && !win.isMinimized() && win.isFocused()) win.hide()
       else ctx.showWindow()
     })
+    // Refresh stats when the tray menu is about to open (right-click on Windows/Linux, left-click on macOS)
+    tray.on('right-click', () => refreshStatsOnMenuOpen(ctx))
+    tray.on('double-click', () => refreshStatsOnMenuOpen(ctx)) // fallback for some DEs
     refreshTrayMenu()
   } catch (err) {
     ctx.log('tray unavailable', err)
@@ -118,6 +187,9 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
   win?.on('close', onClose)
   const off = ctx.settings.onChange(() => refreshTrayMenu())
 
+  // Start periodic stats polling
+  void pollStats(ctx)
+
   return {
     dispose: () => {
       off()
@@ -125,6 +197,9 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
       tray?.destroy()
       tray = null
       activeCtx = null
+      statsDisposed = true
+      if (statsTimer) clearTimeout(statsTimer)
+      statsTimer = null
     },
   }
 }
