@@ -1,0 +1,71 @@
+// Pure rules for the remembered sign-in (no electron import) so they can be unit tested under plain node.
+// Electron has no password manager: the app keeps the last accepted e-mail + password encrypted with the OS keyring
+// (safeStorage) and hands them back only to its own sign-in page.
+import { randomUUID } from 'node:crypto'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { stripLang } from '../auth-guard-logic'
+import { isInternalUrl } from '../url-policy'
+
+export interface SavedLogin { email: string; password: string }
+
+export interface SafeStorage {
+  isEncryptionAvailable(): boolean
+  encryptString(value: string): Buffer
+  decryptString(value: Buffer): string
+  getSelectedStorageBackend?(): string
+}
+
+export function isSavedLogin(value: unknown): value is SavedLogin {
+  if (typeof value !== 'object' || value === null) return false
+  const v = value as Record<string, unknown>
+  return typeof v.email === 'string' && typeof v.password === 'string' &&
+    v.email.length > 0 && v.email.length <= 200 && v.password.length > 0 && v.password.length <= 200
+}
+
+/** Only the app's own sign-in page (haszno.com/belepes, any language prefix) may read or change the saved sign-in. */
+export function isSignInPage(url: string, appUrl: string): boolean {
+  if (!isInternalUrl(url, appUrl)) return false
+  const u = URL.parse(url)
+  return u !== null && /^\/belepes\/?$/.test(stripLang(u.pathname))
+}
+
+export function createSavedLoginStore(file: string, safeStorage: SafeStorage, platform: NodeJS.Platform = process.platform): {
+  get(): SavedLogin | null
+  set(value: SavedLogin): boolean
+  clear(): void
+} {
+  function canEncrypt(): boolean {
+    if (!safeStorage.isEncryptionAvailable()) return false
+    // Linux may "encrypt" with a public hardcoded key when no keyring is unlocked: never store a password then.
+    // Fail closed: a Linux build that cannot name its backend is treated as having none.
+    if (platform !== 'linux') return true
+    const backend = safeStorage.getSelectedStorageBackend?.()
+    return backend !== undefined && backend !== 'basic_text' && backend !== 'unknown'
+  }
+  return {
+    get() {
+      try {
+        if (!canEncrypt()) return null
+        const value: unknown = JSON.parse(safeStorage.decryptString(readFileSync(file)))
+        return isSavedLogin(value) ? { email: value.email, password: value.password } : null
+      } catch {
+        return null
+      }
+    },
+    set(value) {
+      if (!isSavedLogin(value) || !canEncrypt()) return false
+      const temp = `${file}.${randomUUID()}.tmp`
+      try {
+        writeFileSync(temp, safeStorage.encryptString(JSON.stringify({ email: value.email, password: value.password })), { mode: 0o600, flag: 'wx' })
+        renameSync(temp, file)
+        return true
+      } catch {
+        rmSync(temp, { force: true })
+        return false
+      }
+    },
+    clear() {
+      rmSync(file, { force: true })
+    }
+  }
+}
