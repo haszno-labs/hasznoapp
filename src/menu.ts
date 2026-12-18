@@ -8,6 +8,8 @@ export interface MenuActions {
   openDiagnostics(): void
   toggleAgent(): void
   openWorkspace(): void
+  /** The current page in the system browser, signed in to the same account (features/session-sync.ts). */
+  openInBrowser(): void
 }
 
 export function buildMenu(actions: MenuActions): Menu {
@@ -16,6 +18,7 @@ export function buildMenu(actions: MenuActions): Menu {
       label: 'Fájl',
       submenu: [
         { label: 'Újratöltés', accelerator: 'CmdOrCtrl+R', role: 'reload' },
+        { label: 'Megnyitás a böngészőben', accelerator: 'CmdOrCtrl+Shift+B', click: () => actions.openInBrowser() },
         { type: 'separator' },
         { label: 'Kilépés', accelerator: 'CmdOrCtrl+Q', role: 'quit' }
       ]
