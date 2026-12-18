@@ -109,7 +109,10 @@ export type SignInOutcome = 'ok' | 'two-factor' | 'rejected' | 'error'
 
 /** What the API's answer to POST /api/auth/login means. Only a plain Me (numeric id) counts as signed in. */
 export function classifySignIn(status: number, body: unknown): SignInOutcome {
-  if (status === 401 || status === 403) return 'rejected'
+  // Only 401 means „wrong e-mail or password” (the pair is deleted). A 403 can come from a proxy, a firewall or a
+  // temporary restriction: the pair is kept and the sign-in page is shown.
+  if (status === 401) return 'rejected'
+  if (status === 403) return 'error'
   if (status !== 200) return 'error'
   const b = typeof body === 'object' && body !== null ? body as Record<string, unknown> : null
   if (!b) return 'error'
@@ -151,4 +154,13 @@ export function createLoginCapture(store: { set(v: SavedLogin): boolean; clear()
     failed(id: number) { pending.delete(id) },
     pendingCount: () => pending.size
   }
+}
+
+/**
+ * First start of a version with automatic sign-in: a pair saved by an older version (which had no signed-out marker)
+ * may belong to someone who signed out on purpose. Signed out at that first start → treat it as an explicit sign-out
+ * once, so updating never reopens an account; the next manual sign-in turns automatic sign-in on again.
+ */
+export function upgradeTreatsAsSignedOut(i: { firstRun: boolean; hasSaved: boolean; signedIn: boolean | null }): boolean {
+  return i.firstRun && i.hasSaved && i.signedIn === false
 }

@@ -22,7 +22,7 @@ import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
 import { getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved } from './features/saved-login'
-import { shouldAutoLogin } from './features/saved-login-logic'
+import { shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
 import { detectAdapter, detectAds } from './features/agent/detect'
@@ -145,13 +145,25 @@ async function startUrl(): Promise<string> {
   // One budget for the whole choice: the first page is decided within 5 s, however slow the API is.
   const deadline = Date.now() + 5000
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
+  const seen = path.join(app.getPath('userData'), 'auto-login-v1')
+  if (ok === true) {
+    // Signed in at the first start of this version: nobody signed out, so later expiries may sign in automatically.
+    try { if (!fs.existsSync(seen)) fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ }
+  }
   if (ok !== false) return APP_URL
   let hasSaved = false
   let setting: boolean | undefined
   let signedOut = false
   try {
     hasSaved = getSavedLoginStore(app.getPath('userData')).get() !== null
-    signedOut = getSignedOutMarker(app.getPath('userData')).isSet()
+    const marker = getSignedOutMarker(app.getPath('userData'))
+    const firstRun = !fs.existsSync(seen)
+    if (firstRun) {
+      if (upgradeTreatsAsSignedOut({ firstRun, hasSaved, signedIn: ok })) marker.set()
+      // Here ok is false (true/null returned above): the decision is made, so this is no longer the first run.
+      fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 })
+    }
+    signedOut = marker.isSet()
     setting = autoLoginSetting()
   } catch {
     /* no store: plain sign-in page */
