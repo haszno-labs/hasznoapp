@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
-import { createSavedLoginStore, isSavedLogin, isSignInPage, type SafeStorage } from './saved-login-logic'
+import { createSavedLoginStore, isSavedLogin, isSignInPage, parseLoginBody, isTrustedSignInSender, createLoginCapture, ARM_MS, type SafeStorage } from './saved-login-logic'
 
 const APP = 'https://haszno.com/app'
 
@@ -64,4 +64,64 @@ test('never stores or returns a password without a real keyring', () => {
   }
   // Other systems use their own keychain (no basic_text fallback there).
   assert.equal(createSavedLoginStore(file(), { ...fakeStorage(), getSelectedStorageBackend: undefined }, 'darwin').set({ email: 'a@b.hu', password: 'x' }), true)
+})
+
+test('reads e-mail and password only from a well-formed sign-in body', () => {
+  const part = (v: unknown) => [{ bytes: Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)) }]
+  assert.deepEqual(parseLoginBody(part({ email: ' anna@pelda.hu ', password: 'titok' })), { email: 'anna@pelda.hu', password: 'titok' })
+  assert.equal(parseLoginBody(part({ email: 'anna@pelda.hu' })), null)
+  assert.equal(parseLoginBody(part({ email: 1, password: 'x' })), null)
+  assert.equal(parseLoginBody(part('not json')), null)
+  assert.equal(parseLoginBody(part({ email: 'a@b.hu', password: 'x'.repeat(5000) })), null)
+  assert.equal(parseLoginBody(undefined), null)
+  assert.equal(parseLoginBody([]), null)
+})
+
+test('answers only the main window\'s top frame on the sign-in page', () => {
+  const wc = {}
+  const top = { url: 'https://haszno.com/belepes' }
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: top, mainFrame: top }, wc, APP), true)
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: { url: top.url }, mainFrame: top }, wc, APP), false, 'subframe')
+  assert.equal(isTrustedSignInSender({ sender: {}, senderFrame: top, mainFrame: top }, wc, APP), false, 'other webContents')
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: top, mainFrame: top }, null, APP), false, 'no window')
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: null, mainFrame: top }, wc, APP), false, 'no frame')
+  const app = { url: 'https://haszno.com/app' }
+  assert.equal(isTrustedSignInSender({ sender: wc, senderFrame: app, mainFrame: app }, wc, APP), false, 'not the sign-in page')
+})
+
+test('remembers only an announced sign-in from the window\'s top frame that the server accepted', () => {
+  let now = 1000
+  const calls: string[] = []
+  const store = { set: (v: { email: string }) => { calls.push(`set:${v.email}`); return true }, clear: () => { calls.push('clear') } }
+  const c = createLoginCapture(store, () => now)
+  const body = (email: string) => [{ bytes: Buffer.from(JSON.stringify({ email, password: 'titok' })) }]
+  c.before(1, true, 'POST', body('nem@jelzett.hu'))
+  c.completed(1, 200)
+  assert.deepEqual(calls, [], 'not armed')
+  c.arm(true)
+  c.before(2, false, 'POST', body('keret@tamado.hu'))
+  c.completed(2, 200)
+  c.before(3, true, 'GET', body('get@pelda.hu'))
+  c.completed(3, 200)
+  c.before(4, true, 'POST', body('rossz@pelda.hu'))
+  c.completed(4, 401)
+  c.before(5, true, 'POST', body('halozat@pelda.hu'))
+  c.failed(5)
+  assert.equal(c.pendingCount(), 0)
+  assert.deepEqual(calls, [], 'subframe, GET, 401 and network errors store nothing')
+  c.before(6, true, 'POST', body('anna@pelda.hu'))
+  c.completed(6, 200)
+  assert.deepEqual(calls, ['set:anna@pelda.hu'])
+  c.before(7, true, 'POST', body('masodik@pelda.hu'))
+  c.completed(7, 200)
+  assert.deepEqual(calls, ['set:anna@pelda.hu'], 'disarmed after one success')
+  c.arm(false)
+  c.before(8, true, 'POST', body('anna@pelda.hu'))
+  c.completed(8, 200)
+  assert.deepEqual(calls, ['set:anna@pelda.hu', 'clear'], 'unticked box forgets')
+  c.arm(true)
+  now += ARM_MS + 1
+  c.before(9, true, 'POST', body('kesei@pelda.hu'))
+  c.completed(9, 200)
+  assert.deepEqual(calls, ['set:anna@pelda.hu', 'clear'], 'arming expires')
 })
