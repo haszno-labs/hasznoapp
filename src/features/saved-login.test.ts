@@ -24,6 +24,8 @@ test('only the app\'s own sign-in page may use the saved sign-in', () => {
   assert.equal(isSignInPage('https://haszno.com/app', APP), false)
   assert.equal(isSignInPage('https://haszno.com/regisztracio', APP), false)
   assert.equal(isSignInPage('https://haszno.com/shop/belepes-trukk/x', APP), false)
+  assert.equal(isSignInPage('https://haszno.com/app/x/belepes', APP), false)
+  assert.equal(isSignInPage('https://haszno.com/belepes/x/belepes', APP), false)
   assert.equal(isSignInPage('https://evil.example/belepes', APP), false)
   assert.equal(isSignInPage('http://haszno.com/belepes', APP), false)
   assert.equal(isSignInPage('not a url', APP), false)
@@ -38,7 +40,7 @@ test('validates the stored shape', () => {
 
 test('stores the sign-in encrypted, reads it back and forgets it', () => {
   const f = file()
-  const store = createSavedLoginStore(f, fakeStorage())
+  const store = createSavedLoginStore(f, fakeStorage(), 'linux')
   assert.equal(store.get(), null)
   assert.equal(store.set({ email: 'anna@pelda.hu', password: 'titok-jelszo' }), true)
   assert.ok(!readFileSync(f, 'utf8').includes('titok-jelszo'))
@@ -49,13 +51,17 @@ test('stores the sign-in encrypted, reads it back and forgets it', () => {
   assert.equal(store.get(), null)
 })
 
-test('never stores a password without a real keyring', () => {
-  for (const s of [fakeStorage('basic_text'), fakeStorage('unknown'), fakeStorage('gnome_libsecret', false)]) {
+test('never stores or returns a password without a real keyring', () => {
+  const bad: SafeStorage[] = [fakeStorage('basic_text'), fakeStorage('unknown'), fakeStorage('gnome_libsecret', false), { ...fakeStorage(), getSelectedStorageBackend: undefined }]
+  for (const s of bad) {
     const f = file()
-    const store = createSavedLoginStore(f, s)
-    if (process.platform === 'linux' || !s.isEncryptionAvailable()) {
-      assert.equal(store.set({ email: 'anna@pelda.hu', password: 'titok' }), false)
-      assert.equal(existsSync(f), false)
-    }
+    const store = createSavedLoginStore(f, s, 'linux')
+    assert.equal(store.set({ email: 'anna@pelda.hu', password: 'titok' }), false)
+    assert.equal(existsSync(f), false)
+    // A file written while the keyring worked is not decrypted once it degrades.
+    createSavedLoginStore(f, fakeStorage(), 'linux').set({ email: 'anna@pelda.hu', password: 'titok' })
+    assert.equal(store.get(), null)
   }
+  // Other systems use their own keychain (no basic_text fallback there).
+  assert.equal(createSavedLoginStore(file(), { ...fakeStorage(), getSelectedStorageBackend: undefined }, 'darwin').set({ email: 'a@b.hu', password: 'x' }), true)
 })

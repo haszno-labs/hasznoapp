@@ -3,7 +3,7 @@
 // (safeStorage) and hands them back only to its own sign-in page.
 import { randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { isAuthPage } from '../auth-guard-logic'
+import { stripLang } from '../auth-guard-logic'
 import { isInternalUrl } from '../url-policy'
 
 export interface SavedLogin { email: string; password: string }
@@ -26,10 +26,10 @@ export function isSavedLogin(value: unknown): value is SavedLogin {
 export function isSignInPage(url: string, appUrl: string): boolean {
   if (!isInternalUrl(url, appUrl)) return false
   const u = URL.parse(url)
-  return u !== null && isAuthPage(u.pathname) && /\/belepes\/?$/.test(u.pathname)
+  return u !== null && /^\/belepes\/?$/.test(stripLang(u.pathname))
 }
 
-export function createSavedLoginStore(file: string, safeStorage: SafeStorage): {
+export function createSavedLoginStore(file: string, safeStorage: SafeStorage, platform: NodeJS.Platform = process.platform): {
   get(): SavedLogin | null
   set(value: SavedLogin): boolean
   clear(): void
@@ -37,8 +37,10 @@ export function createSavedLoginStore(file: string, safeStorage: SafeStorage): {
   function canEncrypt(): boolean {
     if (!safeStorage.isEncryptionAvailable()) return false
     // Linux may "encrypt" with a public hardcoded key when no keyring is unlocked: never store a password then.
-    const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend?.() : undefined
-    return backend !== 'basic_text' && backend !== 'unknown'
+    // Fail closed: a Linux build that cannot name its backend is treated as having none.
+    if (platform !== 'linux') return true
+    const backend = safeStorage.getSelectedStorageBackend?.()
+    return backend !== undefined && backend !== 'basic_text' && backend !== 'unknown'
   }
   return {
     get() {
