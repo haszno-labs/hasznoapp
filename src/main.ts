@@ -22,7 +22,7 @@ import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
 import { getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved } from './features/saved-login'
-import { shouldAutoLogin } from './features/saved-login-logic'
+import { shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
 import { detectAdapter, detectAds } from './features/agent/detect'
@@ -151,7 +151,15 @@ async function startUrl(): Promise<string> {
   let signedOut = false
   try {
     hasSaved = getSavedLoginStore(app.getPath('userData')).get() !== null
-    signedOut = getSignedOutMarker(app.getPath('userData')).isSet()
+    const marker = getSignedOutMarker(app.getPath('userData'))
+    const seen = path.join(app.getPath('userData'), 'auto-login-v1')
+    const firstRun = !fs.existsSync(seen)
+    if (firstRun) {
+      if (upgradeTreatsAsSignedOut({ firstRun, hasSaved, signedIn: ok })) marker.set()
+      // Here ok is false (true/null returned above): the decision is made, so this is no longer the first run.
+      fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 })
+    }
+    signedOut = marker.isSet()
     setting = autoLoginSetting()
   } catch {
     /* no store: plain sign-in page */
