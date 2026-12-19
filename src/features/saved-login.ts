@@ -2,7 +2,7 @@ import { ipcMain, safeStorage, session, systemPreferences } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AppContext } from './context'
-import { classifySignIn, createLoginCapture, createSavedLoginStore, createSignedOutMarker, decideSavedSignIn, isSignInPage, isTrustedSignInSender, mayOfferSavedEmail, mayUseSavedPair, signInCompleted, type SignInOutcome } from './saved-login-logic'
+import { classifySignIn, createLoginCapture, createSavedLoginStore, createSignedOutMarker, decideSavedSignIn, isSignInPage, isTrustedSignInSender, mayOfferSavedEmail, mayUseSavedPair, signInCompleted, type SignInOutcome, SIGN_IN_PATHS } from './saved-login-logic'
 
 type Store = ReturnType<typeof createSavedLoginStore>
 let sharedStore: Store | null = null
@@ -97,7 +97,9 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
   const logoutUrl = `${ctx.appOrigin}/api/auth/logout`
   const marker = getSignedOutMarker(userData)
   const isLogin = (url: string) => url === loginUrl || url.startsWith(`${loginUrl}?`)
-  const filter = { urls: [loginUrl, `${loginUrl}?*`, logoutUrl, `${logoutUrl}?*`] }
+  const isLogout = (url: string) => url === logoutUrl || url.startsWith(`${logoutUrl}?`)
+  const watched = [...SIGN_IN_PATHS.map((p) => ctx.appOrigin + p), logoutUrl]
+  const filter = { urls: watched.flatMap((u) => [u, `${u}?*`]) }
   ses.webRequest.onBeforeRequest(filter, (d, callback) => {
     if (!isLogin(d.url)) return callback({})
     const w = ctx.getWindow()
@@ -107,13 +109,13 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
     callback({})
   })
   ses.webRequest.onCompleted(filter, (d) => {
-    if (!isLogin(d.url)) {
+    if (isLogout(d.url)) {
       // A successful sign-out: the next start must not sign the user back in.
       if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) marker.set()
       return
     }
-    // A 200 can also be „enter the 2FA code”: the markers go only when the session really exists afterwards.
-    if (d.statusCode === 200) {
+    // The password step's 200 can also mean „enter the 2FA code”: the markers go only when the session really exists.
+    if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) {
       const status = d.statusCode
       void deps.isSignedIn().then((after) => {
         if (!signInCompleted(status, after)) return
@@ -121,7 +123,7 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
         locked.clear()
       }, () => undefined)
     }
-    capture.completed(d.id, d.statusCode)
+    if (isLogin(d.url)) capture.completed(d.id, d.statusCode)
   })
   ses.webRequest.onErrorOccurred(filter, (d) => { if (isLogin(d.url)) capture.failed(d.id) })
 

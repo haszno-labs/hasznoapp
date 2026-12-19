@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { confirmIsActive, decideSavedSignIn, mayOfferSavedEmail, mayUseSavedPair, performLock, shouldAutoLock, shouldAutoLogin, signInCompleted } from './saved-login-logic'
+import { confirmIsActive, decideSavedSignIn, mayOfferSavedEmail, mayUseSavedPair, performLock, shouldAutoLock, shouldAutoLogin, signInCompleted, SIGN_IN_PATHS } from './saved-login-logic'
 import { parseSettings } from './settings'
 
 test('saved sign-in decision: touch available or not, locked or not', () => {
@@ -94,4 +94,13 @@ test('settings: confirmSavedLogin defaults off, autoLockMinutes only accepts the
   assert.equal(parseSettings({ autoLockMinutes: 7 }).autoLockMinutes, 0)
   assert.equal(parseSettings({ autoLockMinutes: '15' }).autoLockMinutes, 0)
   assert.equal(parseSettings({ confirmSavedLogin: true }).confirmSavedLogin, true)
+})
+
+test('every way of finishing a sign-in is watched, so 2FA and passkey users are unlocked too', () => {
+  for (const p of ['/api/auth/login', '/api/auth/login/2fa', '/api/auth/passkeys/login/verify', '/api/auth/register']) {
+    assert.ok((SIGN_IN_PATHS as readonly string[]).includes(p), p)
+  }
+  assert.ok(!(SIGN_IN_PATHS as readonly string[]).includes('/api/auth/logout'))
+  assert.equal(signInCompleted(201, true), true)
+  assert.equal(signInCompleted(302, true), false)
 })

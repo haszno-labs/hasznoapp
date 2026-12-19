@@ -134,11 +134,17 @@ export function shouldAutoLock(i: { minutes: number; idleSeconds: number; signed
 }
 
 /**
+ * Every endpoint that can finish a sign-in: password, the 2FA code step, passkey, and a new registration. Watching
+ * only the password step would leave the signed-out and locked markers set for 2FA and passkey users.
+ */
+export const SIGN_IN_PATHS = ['/api/auth/login', '/api/auth/login/2fa', '/api/auth/passkeys/login/verify', '/api/auth/register'] as const
+
+/**
  * A page sign-in answered 200 only completes the sign-in when the session really exists afterwards: an answer that
  * just asks for the 2FA code is a 200 too, and must clear neither the signed-out nor the locked marker.
  */
 export function signInCompleted(status: number, signedInAfter: boolean | null): boolean {
-  return status === 200 && signedInAfter === true
+  return status >= 200 && status < 300 && signedInAfter === true
 }
 
 /**
