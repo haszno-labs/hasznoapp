@@ -45,6 +45,35 @@ export function isPairingPage(url: string, pairUrl: string, challenge?: string |
   return challenge === null ? values.length === 0 : values.length === 1 && values[0] === challenge
 }
 
+/**
+ * Connects the agent with the app's own session, without the approval page: opening the agent in the signed-in app is
+ * the request. Always read-only; a key that may change things still needs the page. Null = use the page instead
+ * (signed out, demo shop, key limit, offline).
+ */
+export async function pairFromSession(
+  appOrigin: string, device: string, sessionFetch: typeof fetch, fetchImpl: typeof fetch = fetch
+): Promise<PairResult | null> {
+  const { verifier, challenge } = createPkce()
+  try {
+    const started = await sessionFetch(new URL('/api/auth/desktop-pair/start', appOrigin).href, {
+      method: 'POST',
+      // Same-origin marker for haszno.com's CSRF check on cookie-authenticated writes.
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: appOrigin },
+      body: JSON.stringify({ scope: 'read', challenge }),
+      credentials: 'include',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000)
+    })
+    if (started.status !== 201) return null
+    const { code } = await started.json() as { code?: unknown }
+    if (typeof code !== 'string') return null
+    const result = await exchangePairCode(appOrigin, code, verifier, device, fetchImpl)
+    return result.scope === 'read' ? result : null
+  } catch {
+    return null
+  }
+}
+
 export async function exchangePairCode(
   appOrigin: string, code: string, verifier: string, device: string, fetchImpl: typeof fetch = fetch
 ): Promise<PairResult> {

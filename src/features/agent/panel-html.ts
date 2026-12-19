@@ -55,6 +55,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   const setup = document.querySelector<HTMLElement>('#setup')!
   const command = document.querySelector<HTMLElement>('#command')!
   const pair = document.querySelector<HTMLButtonElement>('#pair')!
+  const upgrade = document.querySelector<HTMLButtonElement>('#upgrade')!
   const copy = document.querySelector<HTMLButtonElement>('#copy')!
   const retry = document.querySelector<HTMLButtonElement>('#retry')!
   const adsBox = document.querySelector<HTMLElement>('#ads')!
@@ -168,6 +169,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
 
     const { state: phase, message } = state.status
     pair.hidden = phase !== 'not-paired'
+    upgrade.hidden = phase !== 'ready' || state.scope !== 'read'
     command.hidden = !state.command
     command.textContent = state.command
     copy.hidden = !state.command
@@ -215,6 +217,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
 
   panel.querySelector<HTMLButtonElement>('#close')!.onclick = () => bridge.close()
   pair.onclick = () => bridge.openPairing()
+  upgrade.onclick = () => bridge.openPairing()
   retry.onclick = () => bridge.retry()
   for (const button of adsButtons) button.onclick = () => bridge.ads(button.dataset.ads ?? '')
   adsCopy.onclick = () => { if (current?.ads?.command) bridge.copy(current.ads.command) }
@@ -310,6 +313,7 @@ export const AGENT_PANEL_HTML = `<!doctype html>
   <footer>
     <button id="stop" class="secondary" hidden>Leállítás</button>
     <form id="composer"><textarea id="prompt" rows="2" aria-label="Üzenet" placeholder="Írj egy üzenetet…"></textarea><button id="send" disabled>Küldés</button></form>
+    <button id="upgrade" class="secondary" title="Megnyitja a jóváhagyó oldalt: ott válaszd a módosítási jogot." hidden>Módosítási jog kérése</button>
     <small>A saját Claude-előfizetésedet használja.</small>
   </footer>
 </main><script>${script}</script></body></html>`
