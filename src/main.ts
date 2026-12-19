@@ -36,6 +36,7 @@ import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
 import { installWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
+import { installSessionKeep } from './features/session-keep'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -655,6 +656,14 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setUserAgent(desktopUserAgent(session.defaultSession.getUserAgent(), app.getVersion()))
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(isPermissionAllowed(permission)))
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission))
+
+    // Before the first sign-in check, so no change of the session cookie is missed.
+    installSessionKeep({
+      cookies: session.defaultSession.cookies,
+      host: new URL(APP_ORIGIN).hostname,
+      userData: app.getPath('userData'),
+      currentPath: () => URL.parse(win && !win.isDestroyed() ? win.webContents.getURL() : '')?.pathname ?? '-'
+    })
 
     // The haszno:// link the app was started with: the first page opens it (or keeps it as the sign-in's next=).
     const initialDeepLink = takeColdStartLink(APP_ORIGIN)
