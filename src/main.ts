@@ -21,8 +21,9 @@ import { installMemorySaver } from './features/memory'
 import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installWhatsNew } from './features/whats-new'
-import { getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved } from './features/saved-login'
-import { shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
+import { getLockedMarker, getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved, touchIdAvailable } from './features/saved-login'
+import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
+import { installAutoLock } from './features/auto-lock'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
 import { detectAdapter, detectAds } from './features/agent/detect'
@@ -122,8 +123,9 @@ const { check: checkSignedIn, reset: resetSignIn } = createSignInCache(async () 
 })
 
 /** The desktop settings file, read directly: startUrl runs before the features (and their store) exist. */
-function autoLoginSetting(): boolean | undefined {
-  return (settingsStore ?? createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))).get().autoLogin
+function startupSettings(): { autoLogin: boolean | undefined; confirmSavedLogin: boolean } {
+  const s = (settingsStore ?? createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))).get()
+  return { autoLogin: s.autoLogin, confirmSavedLogin: s.confirmSavedLogin }
 }
 
 /** Auto sign-in from the saved pair (main process only), at most `ms` in total. True only for a plain 200 with a Me. */
@@ -154,6 +156,8 @@ async function startUrl(deepLink: string | null): Promise<string> {
   let hasSaved = false
   let setting: boolean | undefined
   let signedOut = false
+  let locked = false
+  let confirm = false
   try {
     hasSaved = getSavedLoginStore(app.getPath('userData')).get() !== null
     const marker = getSignedOutMarker(app.getPath('userData'))
@@ -164,12 +168,16 @@ async function startUrl(deepLink: string | null): Promise<string> {
       fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 })
     }
     signedOut = marker.isSet()
-    setting = autoLoginSetting()
+    locked = getLockedMarker(app.getPath('userData')).isSet()
+    const startup = startupSettings()
+    setting = startup.autoLogin
+    // With „Touch ID kérése” on, the prompt must not run inside the 5 s budget: the „Belépés mint” button asks instead.
+    confirm = confirmIsActive(startup.confirmSavedLogin, touchIdAvailable())
   } catch {
     /* no store: plain sign-in page */
   }
   const left = deadline - Date.now()
-  if (left > 500 && shouldAutoLogin({ signedIn: ok, setting, hasSaved, signedOut })) {
+  if (left > 500 && shouldAutoLogin({ signedIn: ok, setting, hasSaved, signedOut, locked, confirm })) {
     const signedIn = await Promise.race([autoSignIn(left), new Promise<boolean>((r) => setTimeout(() => r(false), left))])
     if (signedIn) return firstPageUrl(true, deepLink, APP_ORIGIN, APP_URL)
   }
@@ -520,6 +528,19 @@ function autoLoginItems(settings: SettingsStore): MenuItemConstructorOptions[] {
   ]
 }
 
+function confirmSavedLoginItems(settings: SettingsStore): MenuItemConstructorOptions[] {
+  // Only where the OS can prompt for Touch ID (macOS). Windows Hello is not available in Electron: no item there.
+  if (!touchIdAvailable()) return []
+  return [
+    {
+      label: 'Touch ID kérése a mentett belépéshez',
+      type: 'checkbox',
+      checked: settings.get().confirmSavedLogin,
+      click: (item) => void settings.set({ confirmSavedLogin: item.checked })
+    }
+  ]
+}
+
 function paletteActions(): PaletteAction[] {
   return [
     {
@@ -586,13 +607,17 @@ function installFeatures(): void {
       return installDeepLinks(makeContext('deeplinks', base), intercept)
     }],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
-    ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'))],
+    ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })],
+    ['auto-lock', () => {
+      const lock = installAutoLock(makeContext('auto-lock', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })
+      app.once('will-quit', lock.dispose)
+    }],
     ['memory', () => installMemorySaver(makeContext('memory', base))],
     ['crash', () => installCrashRecovery(makeContext('crash', base))],
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
     ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }))],
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
-    ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => autoLoginItems(settings))],
+    ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => [...autoLoginItems(settings), ...confirmSavedLoginItems(settings)])],
     ['workspace', () => {
       workspace = installWorkspace(makeContext('workspace', base), app.getPath('userData'))
       app.once('will-quit', () => workspace?.dispose())

@@ -92,8 +92,73 @@ export function parseLoginBody(uploadData: ReadonlyArray<{ bytes?: Buffer }> | u
  * Automatic sign-in at startup: only when signed out, the setting is on, a pair is saved — and the user did not sign
  * out on purpose (`signedOut`): an explicit „Kijelentkezés” must not be undone by the next start (shared computers).
  */
-export function shouldAutoLogin(i: { signedIn: boolean | null; setting: boolean | undefined; hasSaved: boolean; signedOut: boolean }): boolean {
-  return i.signedIn === false && i.setting !== false && i.hasSaved && !i.signedOut
+export function shouldAutoLogin(i: {
+  signedIn: boolean | null; setting: boolean | undefined; hasSaved: boolean; signedOut: boolean
+  /** Locked by the auto-lock: never signs in by itself. */
+  locked?: boolean
+  /** „Touch ID kérése” is on and available: the prompt must not run inside startUrl's budget, so the button asks. */
+  confirm?: boolean
+}): boolean {
+  return i.signedIn === false && i.setting !== false && i.hasSaved && !i.signedOut && !i.locked && !i.confirm
+}
+
+/** The confirm setting only counts where the OS can really prompt (macOS Touch ID); never faked elsewhere. */
+export function confirmIsActive(setting: boolean, touchAvailable: boolean): boolean {
+  return setting && touchAvailable
+}
+
+export type SavedSignInDecision = 'allow' | 'touch' | 'refuse'
+
+/**
+ * May the saved pair be used by the page's signIn()? Locked: only after Touch ID (refused when there is none).
+ * Not locked: Touch ID first only when the setting is on and available.
+ */
+export function decideSavedSignIn(i: { locked: boolean; confirmSetting: boolean; touchAvailable: boolean }): SavedSignInDecision {
+  if (i.locked) return i.touchAvailable ? 'touch' : 'refuse'
+  return confirmIsActive(i.confirmSetting, i.touchAvailable) ? 'touch' : 'allow'
+}
+
+/** The page may learn the saved e-mail unless the saved sign-in is refused (locked without Touch ID). */
+export function mayOfferSavedEmail(decision: SavedSignInDecision): boolean {
+  return decision !== 'refuse'
+}
+
+/** After a decision: does a sign-in request go out? Cancelled / failed Touch ID → no. */
+export function mayUseSavedPair(decision: SavedSignInDecision, touchPassed: boolean): boolean {
+  return decision === 'allow' || (decision === 'touch' && touchPassed)
+}
+
+/** Idle time long enough to lock: setting on, signed in (known), not locked yet. */
+export function shouldAutoLock(i: { minutes: number; idleSeconds: number; signedIn: boolean | null; locked: boolean }): boolean {
+  return i.minutes > 0 && i.signedIn === true && !i.locked && Number.isFinite(i.idleSeconds) && i.idleSeconds >= i.minutes * 60
+}
+
+/**
+ * A page sign-in answered 200 only completes the sign-in when the session really exists afterwards: an answer that
+ * just asks for the 2FA code is a 200 too, and must clear neither the signed-out nor the locked marker.
+ */
+export function signInCompleted(status: number, signedInAfter: boolean | null): boolean {
+  return status === 200 && signedInAfter === true
+}
+
+/**
+ * The lock itself, with everything it touches injected. The markers are written first (a crash half-way still
+ * leaves the app locked); a failed logout request (offline) never stops the local cookie removal or the page change.
+ */
+export async function performLock(d: {
+  setMarkers(): void
+  logout(): Promise<void>
+  removeSessionCookies(): Promise<void>
+  afterSignedOut(): void
+  showSignIn(): void
+}): Promise<{ logoutFailed: boolean }> {
+  d.setMarkers()
+  let logoutFailed = false
+  try { await d.logout() } catch { logoutFailed = true }
+  try { await d.removeSessionCookies() } catch { /* best effort: the markers still keep the lock */ }
+  d.afterSignedOut()
+  d.showSignIn()
+  return { logoutFailed }
 }
 
 /** Marker file „the user signed out on purpose”: written after a successful sign-out, removed by the next sign-in. */
