@@ -332,11 +332,14 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       return
     }
     pairing = true
+    const mine = account
     try {
       const result = await exchangePairCode(ctx.appOrigin, code, pending.verifier, hostname())
+      // Another account signed in meanwhile: this key is not theirs.
+      if (mine !== account) return
       pendingPkce = null
       await refreshTask
-      if (disposed) return
+      if (disposed || mine !== account) return
       deps.tokens.set(result)
       upgrading = false
       if (isPairingPage(page.getURL(), deps.pairUrl, pending.challenge)) ctx.navigate(deps.pairUrl)

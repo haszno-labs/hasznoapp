@@ -247,6 +247,18 @@ test('an in-flight approval does not save a credential after the panel is dispos
   assert.equal(f.visits.length, 1)
 })
 
+test('an approval that finishes after an account switch is not saved for the other account', async (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  let complete!: (response: Response) => void
+  t.mock.method(globalThis, 'fetch', () => new Promise<Response>((resolve) => { complete = resolve }))
+  assert.equal(f.panel.handlePairNavigation(pairLink), true)
+  f.panel.accountChanged()
+  complete(Response.json(token))
+  await settle()
+  assert.equal(f.getSaved(), null)
+})
+
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve)) }
 
 test('opening the panel in a signed-in app connects read-only, without the approval page', async (t) => {
