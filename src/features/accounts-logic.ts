@@ -28,7 +28,7 @@ function isStored(v: unknown): v is StoredAccount {
   const a = v as Record<string, unknown>
   const c = a.cookie as Record<string, unknown> | null | undefined
   return Number.isInteger(a.id) && typeof a.email === 'string' && typeof a.shopName === 'string' &&
-    typeof c === 'object' && c !== null && typeof c.value === 'string' && /^[\w.~-]{16,512}$/.test(c.value) &&
+    typeof c === 'object' && c !== null && typeof c.value === 'string' && /^[!#-+\--:<-[\]-~]{1,4096}$/.test(c.value) &&
     (c.expires === undefined || typeof c.expires === 'number')
 }
 
@@ -88,7 +88,7 @@ export interface AccountDeps {
   leavePage(): Promise<boolean>
   /** Cached answers of the previous account. */
   clearCaches(): Promise<void>
-  /** Ends one kept session on the server. */
+  /** Ends one kept session on the server; rejects when that could not be confirmed. */
   revoke(c: SessionCookie): Promise<void>
   /** Locked app / „Touch ID kérése”: may a kept session be opened now? */
   allowed(): Promise<boolean>
@@ -110,11 +110,13 @@ export function createAccounts(d: AccountDeps) {
     if (other) d.changed(next)
   }
 
-  /** Asks the server who is signed in. Called at start and after every sign-in. */
-  async function sync(): Promise<void> {
-    if (busy) return
+  /** Asks the server who is signed in (null: nobody, unknown, or a switch is under way). Called at start and after every sign-in. */
+  async function sync(): Promise<Account | null> {
+    if (busy) return null
     const me = await d.me()
-    if (!busy && me !== null) setActive(me || null)
+    if (busy || me === null) return null
+    setActive(me || null)
+    return active
   }
 
   /** Puts the current session away. 'ok' also when nobody is signed in. */
@@ -181,11 +183,13 @@ export function createAccounts(d: AccountDeps) {
       return 'ok'
     }),
     /** Forgets a kept account and ends its session. The signed-in account leaves with „Kijelentkezés”. */
-    async remove(id: number): Promise<void> {
+    async remove(id: number): Promise<boolean> {
       const a = d.store.get(id)
-      if (!a || id === active?.id) return
+      if (!a || id === active?.id) return true
+      // Kept until the server confirmed, so a failed attempt can be repeated.
+      try { await d.revoke(a.cookie) } catch { return false }
       d.store.remove(id)
-      await d.revoke(a.cookie).catch(() => undefined)
+      return true
     },
     /** The window signed out: its session is gone on the server, so it must not stay in the list. */
     signedOut(): void {

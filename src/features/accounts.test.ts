@@ -109,6 +109,18 @@ test('removing ends the kept session; signing out drops only the signed-in accou
   assert.deepEqual(store.all(), [])
 })
 
+test('a removal the server did not confirm keeps the account, so it can be repeated', async () => {
+  const t = setup()
+  const accounts = createAccounts({
+    store: t.store, me: async () => A, getCookie: async () => null, setCookie: async () => undefined, removeCookie: async () => undefined,
+    leavePage: async () => true, clearCaches: async () => undefined, revoke: async () => { throw new Error('offline') }, allowed: async () => true, show: () => undefined, changed: () => undefined,
+  })
+  await accounts.sync()
+  t.store.put({ ...B, cookie: { value: 'owner:abc+/=%', expires: 4e9 } })
+  assert.equal(await accounts.remove(2), false)
+  assert.deepEqual(accounts.list().map((a) => a.id), [1, 2])
+})
+
 test('the store: encrypted file only, no file for short sessions or without a keyring, five at most', () => {
   const file = path.join(dir(), 'accounts.enc')
   const store = createAccountStore(file, keyring(), 'linux')
