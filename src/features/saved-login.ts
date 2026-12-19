@@ -81,7 +81,7 @@ export async function signInWithSaved(
  *   the request with the window's session, so the session cookie lands in the window, and returns the API's answer.
  * Every call is answered only for the main window's top frame on haszno.com/belepes.
  */
-export function installSavedLogin(ctx: AppContext, userData: string, deps: { isSignedIn(): Promise<boolean | null>; resetSignIn(): void }): void {
+export function installSavedLogin(ctx: AppContext, userData: string, deps: { isSignedIn(): Promise<boolean | null>; resetSignIn(): void; signedIn(): void; signedOut(): void }): void {
   const store = getSavedLoginStore(userData)
   const locked = getLockedMarker(userData)
   // The main window's own session: the page's sign-in request is seen there, and the cookie of signIn lands there.
@@ -111,9 +111,14 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
   ses.webRequest.onCompleted(filter, (d) => {
     if (isLogout(d.url)) {
       // A successful sign-out: the next start must not sign the user back in.
-      if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) marker.set()
+      if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) {
+        marker.set()
+        deps.signedOut()
+      }
       return
     }
+    // 202 = the QR sign-in is still waiting for the phone.
+    if (d.statusCode === 202) return
     // The password step's 200 can also mean „enter the 2FA code”: the markers go only when the session really exists.
     if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) {
       const status = d.statusCode
@@ -121,6 +126,7 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
         if (!signInCompleted(status, after)) return
         marker.clear()
         locked.clear()
+        deps.signedIn()
       }, () => undefined)
     }
     if (isLogin(d.url)) capture.completed(d.id, d.statusCode)
@@ -147,7 +153,8 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
       if (touchPassed && (w.isDestroyed() || !isSignInPage(w.webContents.getURL(), ctx.appUrl))) touchPassed = false
     }
     if (!mayUseSavedPair(verdict, touchPassed)) return { status: 0, body: null }
-    const { status, body } = await signInWithSaved(ses, ctx.appOrigin, w.webContents.getUserAgent(), store)
+    const { status, body, outcome } = await signInWithSaved(ses, ctx.appOrigin, w.webContents.getUserAgent(), store)
+    if (outcome === 'ok') deps.signedIn()
     return { status, body }
   })
 }
