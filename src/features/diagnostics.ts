@@ -8,6 +8,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import type { AppContext } from './context'
+import { lastSessionEnd } from './session-keep'
 import { escapeHtml } from './whats-new-logic'
 import {
   describeProbe,
@@ -89,7 +90,8 @@ async function collect(ctx: AppContext, opts: DiagnosticsOptions): Promise<DiagS
         // Signed out answers 401 — that is reachable, just "no".
         me.error
           ? { label: 'Bejelentkezve', value: 'nem ellenőrizhető', level: 'warn' as const }
-          : { label: 'Bejelentkezve', value: me.status === 200 ? 'igen' : 'nem', level: me.status === 200 ? ('ok' as const) : undefined }
+          : { label: 'Bejelentkezve', value: me.status === 200 ? 'igen' : 'nem', level: me.status === 200 ? ('ok' as const) : undefined },
+        { label: 'Utolsó kijelentkezés', value: lastSessionEnd(app.getPath('userData')) ?? 'nincs feljegyezve' }
       ]
     },
     {
