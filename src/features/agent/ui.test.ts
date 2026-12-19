@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AGENT_PANEL_HTML, escapeAgentHtml, renderAgentMarkdown } from './panel-html'
-import { exchangePairCode, isPairingPage, parsePairLink, createPkce, pairingPageUrl } from './pairing'
+import { exchangePairCode, isPairingPage, pairFromSession, parsePairLink, createPkce, pairingPageUrl } from './pairing'
 import { createTokenStore } from './token-store'
 import type { PairResult } from './types'
 
@@ -140,4 +140,26 @@ test('pkce: a fresh 43-char verifier per pairing, challenge = base64url(sha256(v
   const url = pairingPageUrl('https://haszno.com/app/asztali-app', a.challenge)
   assert.equal(url, 'https://haszno.com/app/asztali-app?challenge=' + a.challenge)
   assert.ok(!url.includes(a.verifier))
+})
+
+test('pairFromSession asks for a read-only key with the session and redeems it with its own verifier', async () => {
+  let challenge = ''
+  const start = (async (url: string, init: RequestInit) => {
+    assert.equal(url, `${origin}/api/auth/desktop-pair/start`)
+    const body = JSON.parse(String(init.body)) as { scope: string; challenge: string }
+    assert.equal(body.scope, 'read')
+    challenge = body.challenge
+    return Response.json({ code }, { status: 201 })
+  }) as unknown as typeof fetch
+  const exchange: typeof fetch = async (_url, init) => {
+    const { verifier } = JSON.parse(String(init?.body)) as { verifier: string }
+    assert.equal(createHash('sha256').update(verifier).digest('base64url'), challenge)
+    return Response.json({ ...token, scope: 'read' })
+  }
+  assert.equal((await pairFromSession(origin, 'host', start, exchange))?.scope, 'read')
+  const never: typeof fetch = async () => { throw new Error('must not be called') }
+  for (const status of [401, 403, 500]) {
+    assert.equal(await pairFromSession(origin, 'host', async () => Response.json({}, { status }), never), null)
+  }
+  assert.equal(await pairFromSession(origin, 'host', start, async () => Response.json({ ...token, scope: 'write' })), null)
 })

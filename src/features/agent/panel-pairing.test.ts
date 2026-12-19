@@ -11,7 +11,7 @@ const pairUrl = appOrigin + '/app/asztali-app'
 const pairLink = 'haszno://pair?code=AHJKMNPZ29'
 const token: PairResult = { token: 'fixture-only', scope: 'read', expiresAt: null, shopName: 'Test' }
 
-function fixture(initialUrl: string, initiallyLoading = false) {
+function fixture(initialUrl: string, initiallyLoading = false, autoPair?: () => Promise<PairResult | null>) {
   const page = Object.assign(new EventEmitter(), {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}
@@ -56,9 +56,9 @@ function fixture(initialUrl: string, initiallyLoading = false) {
     navigate(url: string) { visits.push(url); page.url = url; nav.emit('navigate', url) }
   } as unknown as AppContext, {
     tokens: { get: () => saved, set: (result) => { saved = result }, clear: () => { saved = null } },
-    pairUrl, getSession: () => null, ensureSession: async () => null, effectiveScope: () => 'read',
+    pairUrl, autoPair: autoPair ?? (async () => null), getSession: () => null, ensureSession: async () => null, effectiveScope: () => 'read',
     adsInfo: async () => ({ state: 'no-cli' }), adsSummary: () => null, sessionStale: () => false,
-    startExecuteSession() {}, adapter: async () => ({ found: false, installHint: '', loginHint: '' })
+    startExecuteSession() {}, adapter: async () => ({ found: !!autoPair, installHint: '', loginHint: '' })
   })
 
   return {
@@ -245,4 +245,45 @@ test('an in-flight approval does not save a credential after the panel is dispos
   await new Promise<void>((resolve) => setImmediate(resolve))
   assert.equal(f.getSaved(), null)
   assert.equal(f.visits.length, 1)
+})
+
+test('an approval that finishes after an account switch is not saved for the other account', async (t) => {
+  const f = fixture(pairUrl)
+  t.after(() => f.panel.dispose())
+  let complete!: (response: Response) => void
+  t.mock.method(globalThis, 'fetch', () => new Promise<Response>((resolve) => { complete = resolve }))
+  assert.equal(f.panel.handlePairNavigation(pairLink), true)
+  f.panel.accountChanged()
+  complete(Response.json(token))
+  await settle()
+  assert.equal(f.getSaved(), null)
+})
+
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve)) }
+
+test('opening the panel in a signed-in app connects read-only, without the approval page', async (t) => {
+  let asked = 0
+  const f = fixture(appOrigin + '/app', false, async () => { asked++; return token })
+  t.after(() => f.panel.dispose())
+  assert.equal(asked, 0)
+  f.panel.open()
+  await settle()
+  assert.deepEqual(f.getSaved(), token)
+  assert.deepEqual(f.visits, [])
+  f.panel.toggle()
+  f.panel.open()
+  await settle()
+  assert.equal(asked, 1)
+})
+
+test('a key that arrives after an account switch is not saved', async (t) => {
+  let answer: (r: PairResult) => void = () => undefined
+  const f = fixture(appOrigin + '/app', false, () => new Promise((resolve) => { answer = resolve }))
+  t.after(() => f.panel.dispose())
+  f.panel.open()
+  await settle()
+  f.panel.accountChanged()
+  answer(token)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(f.getSaved(), null)
 })

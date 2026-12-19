@@ -7,7 +7,7 @@ import { createPkce, exchangePairCode, isPairingPage, pairingPageUrl, parsePairL
 import type { createTokenStore } from './token-store'
 import { adsActionPrompt, adsStatusView, EXECUTE_PROPOSALS_PROMPT, type AdsInfo } from './ads-logic'
 import type { WeeklySummary } from './ads-weekly-store'
-import type { AdapterInfo, AgentEvent, AgentScope, AgentSession, AgentState } from './types'
+import type { AdapterInfo, AgentEvent, AgentScope, AgentSession, AgentState, PairResult } from './types'
 
 interface AgentPanelDeps {
   getSession(): AgentSession | null
@@ -15,6 +15,8 @@ interface AgentPanelDeps {
   adapter(): Promise<AdapterInfo>
   tokens: ReturnType<typeof createTokenStore>
   pairUrl: string
+  /** A read-only key from the app's own signed-in session; null = the approval page is needed. */
+  autoPair(): Promise<PairResult | null>
   /** Google Ads availability (local haszno CLI); `fresh` forces a re-detect. */
   adsInfo(fresh: boolean): Promise<AdsInfo>
   adsSummary(): WeeklySummary | null
@@ -64,6 +66,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   let credential: string | null = null
   let refreshTask: Promise<void> | null = null
   let pairing = false
+  let account = 0
+  /** The approval page was opened to replace a read-only key. */
+  let upgrading = false
   let prompting: AgentSession | null = null
   let dockedViewport = false
   let ready = false
@@ -146,10 +151,32 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     }
   }
 
+  /** First opening in a signed-in app: connects read-only by itself. The button with the approval page is the fallback. */
+  async function connect(): Promise<boolean> {
+    // No key for an agent that cannot run, and none while an approval is under way.
+    if (pairing || activeChallenge()) return false
+    setStatus('starting')
+    const mine = account
+    info = await deps.adapter().catch(() => null)
+    if (!info?.found || disposed) return false
+    const result = await deps.autoPair()
+    // Signed out or switched account meanwhile: this key is not the current account's.
+    if (!result || disposed || mine !== account || deps.tokens.get()) return syncToken()
+    try {
+      deps.tokens.set(result)
+    } catch (error) {
+      state.notice = { text: error instanceof Error ? error.message : 'Nem sikerült menteni a Haszno-kulcsot.', error: true }
+      return false
+    }
+    state.notice = { text: 'Az agent csatlakozott a fiókodhoz, csak olvasási joggal. Módosítási jogot külön kérhetsz.', error: false }
+    return syncToken()
+  }
+
   async function loadAgent(): Promise<void> {
     await loadAds()
     if (disposed) return
-    if (!syncToken()) return setStatus('not-paired')
+    if (!syncToken() && !(await connect())) return setStatus('not-paired')
+    if (disposed) return
     if (bound && deps.getSession() === bound && ['ready', 'busy', 'starting'].includes(bound.state) &&
       !(bound.state === 'ready' && deps.sessionStale())) {
       return publish()
@@ -234,13 +261,15 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   const activeChallenge = () => pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
 
   function startPairing(renew = false): void {
-    if (disposed || pairing || (loadingApproval && !renew) || deps.tokens.get()) return
+    const upgrade = (renew || (upgrading && activeChallenge() !== null)) && deps.tokens.get()?.scope === 'read'
+    if (disposed || pairing || (loadingApproval && !renew) || (deps.tokens.get() && !upgrade)) return
     const active = activeChallenge()
     // Keep duplicate load notifications idempotent, but give a reopened setup a full approval window.
     const pkce = !renew && active && Date.now() - active.at < 14 * 60_000
       ? active : { ...createPkce(), at: Date.now() }
     if (pkce !== pendingPkce) retriedApprovalRedirect = false
     pendingPkce = pkce
+    upgrading = upgrade
     if (state.open) close()
     loadingApproval = true
     ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))
@@ -305,12 +334,16 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       return
     }
     pairing = true
+    const mine = account
     try {
       const result = await exchangePairCode(ctx.appOrigin, code, pending.verifier, hostname())
+      // Another account signed in meanwhile: this key is not theirs.
+      if (mine !== account) return
       pendingPkce = null
       await refreshTask
-      if (disposed) return
+      if (disposed || mine !== account) return
       deps.tokens.set(result)
+      upgrading = false
       if (isPairingPage(page.getURL(), deps.pairUrl, pending.challenge)) ctx.navigate(deps.pairUrl)
       state.notice = { text: 'A Haszno-fiók párosítása sikerült.', error: false }
       const updating = refresh()
@@ -348,6 +381,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (disposed || !state.open || event.sender !== wc) return
     if (name === 'close') close()
     else if (name === 'open-pairing' && state.status.state === 'not-paired') startPairing(true)
+    else if (name === 'open-pairing' && state.scope === 'read' && state.status.state === 'ready') startPairing(true)
     else if (name === 'retry') void refresh()
     else if (name === 'copy' && typeof value === 'string' && value && (value === state.command || value === state.ads?.command)) clipboard.writeText(value)
     else if (name === 'ads' && state.ads?.state === 'ready' && state.status.state === 'ready') {
@@ -411,7 +445,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   /** Another account is signed in: its own key (or none) applies, and a pairing started before must not finish. */
   function accountChanged(): void {
     if (disposed) return
+    account++
     pendingPkce = null
+    upgrading = false
     state.notice = null
     if (state.open) void (refreshTask ?? Promise.resolve()).then(() => refresh())
     else syncToken()

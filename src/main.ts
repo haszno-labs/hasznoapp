@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
+import { hostname } from 'node:os'
 import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
@@ -33,7 +34,7 @@ import { installAdsWeekly } from './features/agent/ads-install'
 import { createWeeklyStore } from './features/agent/ads-weekly-store'
 import type { AdsInfo } from './features/agent/ads-logic'
 import { installAgentPanel } from './features/agent/panel'
-import { parsePairLink } from './features/agent/pairing'
+import { pairFromSession, parsePairLink } from './features/agent/pairing'
 import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
 import { installWorkspace } from './workspace/main/window'
@@ -402,6 +403,13 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     effectiveScope: () => tokens.get()?.scope ?? null,
     sessionStale: () => !!current && currentAds !== adsCommandOf(adsCache?.info),
     pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
+    async autoPair() {
+      // Asked before and after: a key made while the account was changing must not be filed under the wrong one.
+      const before = await accounts?.current()
+      if (!before) return null
+      const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch)
+      return (await accounts?.current())?.id === before.id ? result : null
+    },
     getSession: () => current,
     adapter: async () => (detected = await detectAdapter()),
     async ensureSession() {
