@@ -37,6 +37,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   toggle(): void
   handlePairLink(url: string): Promise<void>
   handlePairNavigation(url: string): boolean
+  /** Another account (or none) is signed in now. */
+  accountChanged(): void
   dispose(): void
 } {
   const win = ctx.getWindow()
