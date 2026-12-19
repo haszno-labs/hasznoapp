@@ -65,6 +65,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   let refreshTask: Promise<void> | null = null
   let pairing = false
   let account = 0
+  /** The approval page was opened to replace a read-only key. */
+  let upgrading = false
   let prompting: AgentSession | null = null
   let dockedViewport = false
   let ready = false
@@ -257,7 +259,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   const activeChallenge = () => pendingPkce && Date.now() - pendingPkce.at < 15 * 60_000 ? pendingPkce : null
 
   function startPairing(renew = false): void {
-    const upgrade = renew && deps.tokens.get()?.scope === 'read'
+    const upgrade = (renew || (upgrading && activeChallenge() !== null)) && deps.tokens.get()?.scope === 'read'
     if (disposed || pairing || (loadingApproval && !renew) || (deps.tokens.get() && !upgrade)) return
     const active = activeChallenge()
     // Keep duplicate load notifications idempotent, but give a reopened setup a full approval window.
@@ -265,6 +267,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       ? active : { ...createPkce(), at: Date.now() }
     if (pkce !== pendingPkce) retriedApprovalRedirect = false
     pendingPkce = pkce
+    upgrading = upgrade
     if (state.open) close()
     loadingApproval = true
     ctx.navigate(pairingPageUrl(deps.pairUrl, pkce.challenge))
@@ -335,6 +338,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       await refreshTask
       if (disposed) return
       deps.tokens.set(result)
+      upgrading = false
       if (isPairingPage(page.getURL(), deps.pairUrl, pending.challenge)) ctx.navigate(deps.pairUrl)
       state.notice = { text: 'A Haszno-fiók párosítása sikerült.', error: false }
       const updating = refresh()
@@ -438,6 +442,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (disposed) return
     account++
     pendingPkce = null
+    upgrading = false
     state.notice = null
     if (state.open) void (refreshTask ?? Promise.resolve()).then(() => refresh())
     else syncToken()
