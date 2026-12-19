@@ -50,17 +50,22 @@ export function currentPath(currentUrl: string, origin: string): string {
 
 export type PendingLogin = { verifier: string; next: string; at: number }
 
-/** One browser sign-in at a time: a new click replaces the earlier verifier; a code is redeemed at most once. */
+/**
+ * One browser sign-in at a time: a new click replaces the earlier verifier. It stays pending until a sign-in succeeds or
+ * it expires, so a network error or a stray link does not cancel it; the server redeems each code at most once.
+ */
 export function createPendingLogins(now: () => number = Date.now) {
   let pending: PendingLogin | null = null
   return {
     start(verifier: string, next: string): void {
       pending = { verifier, next: safeNextPath(next), at: now() }
     },
-    take(): PendingLogin | null {
-      const p = pending
-      pending = null
-      return p && now() - p.at <= PENDING_TTL_MS ? p : null
+    current(): PendingLogin | null {
+      return pending && now() - pending.at <= PENDING_TTL_MS ? pending : null
+    },
+    /** Forgets `p` after it signed in, unless a newer click has replaced it meanwhile. */
+    finish(p: PendingLogin): void {
+      if (pending === p) pending = null
     },
     get active(): boolean {
       return pending !== null && now() - pending.at <= PENDING_TTL_MS

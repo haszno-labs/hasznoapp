@@ -51,7 +51,7 @@ export function installSessionSync(ctx: AppContext, deps: SessionSyncDeps) {
     ctx.showWindow()
     // The OS may deliver one link twice (open-url + second-instance): the first one is already being redeemed.
     if (exchanging) return
-    const p = pending.take()
+    const p = pending.current()
     if (!p) {
       // Not started here (or too long ago): an unexpected link must not sign anyone in.
       ctx.log('haszno://login link without a pending browser sign-in ignored')
@@ -79,6 +79,7 @@ export function installSessionSync(ctx: AppContext, deps: SessionSyncDeps) {
         showError(exchangeErrorMessage(status))
         return
       }
+      pending.finish(p)
       deps.resetSignIn()
       if ((await deps.checkSignedIn(0)) === false) {
         showError(exchangeErrorMessage(500))

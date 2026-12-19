@@ -17,6 +17,6 @@ contextBridge.exposeInMainWorld('hasznoDesktop', Object.freeze({
     signIn: (): Promise<{ status: number; body: unknown }> => ipcRenderer.invoke('saved-login:sign-in')
   }),
   signInWithBrowser: (next?: unknown) => {
-    ipcRenderer.send('haszno:sign-in-with-browser', typeof next === 'string' ? next.slice(0, 512) : undefined)
+    ipcRenderer.send('haszno:sign-in-with-browser', typeof next === 'string' && next.length <= 512 ? next : undefined)
   }
 }))

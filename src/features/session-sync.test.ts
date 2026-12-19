@@ -37,19 +37,25 @@ test('keeps the return path on haszno.com and off the sign-in pages', () => {
   assert.equal(currentPath('', O), '/app')
 })
 
-test('redeems one pending sign-in once, and only while it is fresh', () => {
+test('keeps one pending sign-in until it succeeds, and only while it is fresh', () => {
   let now = 1_000
   const pending = createPendingLogins(() => now)
-  assert.equal(pending.take(), null)
+  assert.equal(pending.current(), null)
   pending.start('v1', '/app/x')
   pending.start('v2', '//evil')
   assert.equal(pending.active, true)
-  assert.deepEqual(pending.take(), { verifier: 'v2', next: '/app', at: 1_000 })
-  assert.equal(pending.take(), null)
+  const failed = pending.current()
+  assert.deepEqual(failed, { verifier: 'v2', next: '/app', at: 1_000 })
+  assert.equal(pending.current(), failed, 'a failed exchange can be retried')
+  pending.start('v2b', '/app')
+  pending.finish(failed!)
+  assert.equal(pending.current()?.verifier, 'v2b', 'finishing an old sign-in keeps the newer one')
+  pending.finish(pending.current()!)
+  assert.equal(pending.current(), null)
   pending.start('v3', '/app')
   now += PENDING_TTL_MS + 1
   assert.equal(pending.active, false)
-  assert.equal(pending.take(), null)
+  assert.equal(pending.current(), null)
 })
 
 test('explains failed exchanges in Hungarian', () => {
