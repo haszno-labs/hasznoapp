@@ -16,6 +16,8 @@ export interface SessionSyncDeps {
   /** Forget the cached „signed in?” answer so the sign-in guard asks the server again. */
   resetSignIn(): void
   checkSignedIn(maxAgeMs: number): Promise<boolean | null>
+  /** The browser's sign-in landed in the app. */
+  signedIn(): void
 }
 
 export function installSessionSync(ctx: AppContext, deps: SessionSyncDeps) {
@@ -85,6 +87,7 @@ export function installSessionSync(ctx: AppContext, deps: SessionSyncDeps) {
         showError(exchangeErrorMessage(500))
         return
       }
+      deps.signedIn()
       ctx.navigate(new URL(p.next, ctx.appOrigin).href)
     } finally {
       exchanging = false

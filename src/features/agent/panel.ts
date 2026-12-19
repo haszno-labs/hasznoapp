@@ -35,6 +35,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   toggle(): void
   handlePairLink(url: string): Promise<void>
   handlePairNavigation(url: string): boolean
+  /** Another account (or none) is signed in now. */
+  accountChanged(): void
   dispose(): void
 } {
   const win = ctx.getWindow()
@@ -406,5 +408,14 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (!disposed) ctx.log('Az agent panel felülete nem töltődött be.')
   })
 
-  return { open, showSummary, toggle, handlePairLink, handlePairNavigation, dispose }
+  /** Another account is signed in: its own key (or none) applies, and a pairing started before must not finish. */
+  function accountChanged(): void {
+    if (disposed) return
+    pendingPkce = null
+    state.notice = null
+    if (state.open) void (refreshTask ?? Promise.resolve()).then(() => refresh())
+    else syncToken()
+  }
+
+  return { open, accountChanged, showSummary, toggle, handlePairLink, handlePairNavigation, dispose }
 }

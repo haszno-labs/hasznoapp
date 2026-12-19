@@ -22,6 +22,7 @@ import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installSessionSync } from './features/session-sync'
 import { installWhatsNew } from './features/whats-new'
+import { installAccounts } from './features/accounts'
 import { getLockedMarker, getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved, touchIdAvailable } from './features/saved-login'
 import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
 import { installAutoLock } from './features/auto-lock'
@@ -425,6 +426,12 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     }
   })
   agentPanel = panel
+  // The key and the conversation belong to the account that was signed in.
+  agentCtx.onAccountChange(() => {
+    current?.dispose()
+    current = null
+    panel.accountChanged()
+  })
   const weekly = installAdsWeekly(agentCtx, {
     store: weeklyStore,
     isSignedIn: () => checkSignedIn(5 * 60_000),
@@ -459,6 +466,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   }
 }
 const navigateListeners = new Set<(url: string) => void>()
+const accountListeners = new Set<() => void>()
+let accounts: ReturnType<typeof installAccounts> | null = null
 type SettingsBuilder = { owner: string; build: () => MenuItemConstructorOptions[] }
 const settingsBuilders: SettingsBuilder[] = []
 const settingsItems = (exceptOwner?: string): MenuItemConstructorOptions[] =>
@@ -560,8 +569,16 @@ function paletteActions(): PaletteAction[] {
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'agent', title: 'Haszno agent', subtitle: 'A saját Claude-oddal dolgozik a boltodon', keywords: ['agent', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
-    { id: 'workspace', title: 'Munkaterület', subtitle: 'Projektek, worktree-k, terminálok, artifactok', keywords: ['worktree', 'terminál', 'terminal', 'artifact', 'projekt', 'orca'], run: () => workspace?.open() }
+    { id: 'workspace', title: 'Munkaterület', subtitle: 'Projektek, worktree-k, terminálok, artifactok', keywords: ['worktree', 'terminál', 'terminal', 'artifact', 'projekt', 'orca'], run: () => workspace?.open() },
+    ...(accounts?.paletteActions() ?? [])
   ]
+}
+
+/** A sign-in that did not go through the sign-in page's own request (browser handoff): same effects. */
+function sessionOpened(): void {
+  getSignedOutMarker(app.getPath('userData')).clear()
+  getLockedMarker(app.getPath('userData')).clear()
+  accounts?.signedIn()
 }
 
 function makeContext(owner: string, base: Omit<AppContext, 'registerSettingsItems'>): AppContext {
@@ -586,6 +603,10 @@ function installFeatures(): void {
     onNavigate: (listener) => {
       navigateListeners.add(listener)
       return () => void navigateListeners.delete(listener)
+    },
+    onAccountChange: (listener) => {
+      accountListeners.add(listener)
+      return () => void accountListeners.delete(listener)
     },
     openExternal,
     isQuitting: () => quitting,
@@ -612,7 +633,7 @@ function installFeatures(): void {
       }
       // haszno://login (browser sign-in handoff) is handled before the agent's haszno://pair.
       try {
-        sessionSync = installSessionSync(makeContext('session-sync', base), { resetSignIn, checkSignedIn })
+        sessionSync = installSessionSync(makeContext('session-sync', base), { resetSignIn, checkSignedIn, signedIn: sessionOpened })
         app.once('will-quit', () => sessionSync?.dispose())
       } catch (err) {
         console.warn('[haszno] feature session-sync failed to start', err)
@@ -621,7 +642,10 @@ function installFeatures(): void {
       return installDeepLinks(makeContext('deeplinks', base), (url) => (sessionSync?.intercept(url) ?? false) || (agentIntercept?.(url) ?? false))
     }],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
-    ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })],
+    ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn, signedIn: () => accounts?.signedIn(), signedOut: () => accounts?.signedOut() })],
+    ['accounts', () => {
+      accounts = installAccounts(makeContext('accounts', base), app.getPath('userData'), { resetSignIn, accountChanged: () => { for (const l of [...accountListeners]) l() } })
+    }],
     ['auto-lock', () => {
       const lock = installAutoLock(makeContext('auto-lock', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })
       app.once('will-quit', lock.dispose)

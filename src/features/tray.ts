@@ -18,6 +18,7 @@ let statsTimer: NodeJS.Timeout | null = null
 let statsRunning = false
 let statsDisposed = false
 let statsFailures = 0
+let statsAccount = 0
 
 /** True once a tray icon exists (some desktops have no status area). */
 export function hasTray(): boolean {
@@ -121,9 +122,11 @@ async function pollStats(ctx: AppContext): Promise<void> {
   if (statsRunning || statsDisposed) return
   statsRunning = true
   let ok = false
+  const account = statsAccount
   try {
     const result = await fetchTodayStats(ctx)
-    todayStatsText = result ? todayStatsLabel(result) : null
+    // Read for the account that was signed in before a switch: drop it.
+    todayStatsText = result && account === statsAccount ? todayStatsLabel(result) : null
     ok = true
   } catch (err) {
     // Hide rather than show a figure that may belong to another account or an earlier day.
@@ -185,12 +188,20 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
   win?.on('hide', onWindowFocusChange)
   const off = ctx.settings.onChange(() => refreshTrayMenu())
 
+  const offAccount = ctx.onAccountChange(() => {
+    statsAccount++
+    todayStatsText = null
+    refreshTrayMenu()
+    void pollStats(ctx)
+  })
+
   // Start periodic stats polling
   void pollStats(ctx)
 
   return {
     dispose: () => {
       off()
+      offAccount()
       win?.removeListener('close', onClose)
       win?.removeListener('focus', onWindowFocusChange)
       win?.removeListener('hide', onWindowFocusChange)

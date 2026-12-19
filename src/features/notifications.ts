@@ -120,6 +120,15 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
     }
   })
 
+  const offAccount = ctx.onAccountChange(() => {
+    generation += 1
+    seenOrders = null
+    seenConvs = null
+    opts.setBadgeCount(0)
+    failures = 0
+    if (!running && ctx.settings.get().notifications) void poll()
+  })
+
   ctx.registerSettingsItems(() => [
     {
       label: 'Értesítések (új rendelés, üzenet)',
@@ -138,6 +147,7 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
     dispose() {
       disposed = true
       off()
+      offAccount()
       if (timer) clearTimeout(timer)
       timer = null
     },
