@@ -20,6 +20,7 @@ import { installQuickSearch } from './features/quick-search'
 import { installMemorySaver } from './features/memory'
 import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
+import { installSessionSync } from './features/session-sync'
 import { installWhatsNew } from './features/whats-new'
 import { getLockedMarker, getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved, touchIdAvailable } from './features/saved-login'
 import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
@@ -234,6 +235,7 @@ function createWindow(deepLink: string | null = null): void {
       agentPanel?.handlePairNavigation(url)
       return
     }
+    if (sessionSync?.intercept(url)) return
     openExternal(url)
   }
   wc.setWindowOpenHandler(({ url }) => {
@@ -363,6 +365,7 @@ let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
 let workspace: ReturnType<typeof installWorkspace> | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
+let sessionSync: ReturnType<typeof installSessionSync> | null = null
 let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | null = null
 
 /** Local Haszno agent: the user's own Claude Code via ACP, with Haszno as its only MCP server. */
@@ -480,6 +483,7 @@ function refreshMenus(): void {
       openWhatsNew: () => whatsNew?.open(),
       openDiagnostics: () => diagnostics?.open(),
       toggleAgent: () => agentPanel?.toggle(),
+      openInBrowser: () => void sessionSync?.openInBrowser(),
       openWorkspace: () => workspace?.open()
     })
   )
@@ -554,6 +558,7 @@ function paletteActions(): PaletteAction[] {
     },
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
+    { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'agent', title: 'Haszno agent', subtitle: 'A saját Claude-oddal dolgozik a boltodon', keywords: ['agent', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
     { id: 'workspace', title: 'Munkaterület', subtitle: 'Projektek, worktree-k, terminálok, artifactok', keywords: ['worktree', 'terminál', 'terminal', 'artifact', 'projekt', 'orca'], run: () => workspace?.open() }
   ]
@@ -605,7 +610,15 @@ function installFeatures(): void {
       } catch (err) {
         console.warn('[haszno] feature agent failed to start', err)
       }
-      return installDeepLinks(makeContext('deeplinks', base), intercept)
+      // haszno://login (browser sign-in handoff) is handled before the agent's haszno://pair.
+      try {
+        sessionSync = installSessionSync(makeContext('session-sync', base), { resetSignIn, checkSignedIn })
+        app.once('will-quit', () => sessionSync?.dispose())
+      } catch (err) {
+        console.warn('[haszno] feature session-sync failed to start', err)
+      }
+      const agentIntercept = intercept
+      return installDeepLinks(makeContext('deeplinks', base), (url) => (sessionSync?.intercept(url) ?? false) || (agentIntercept?.(url) ?? false))
     }],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
     ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })],

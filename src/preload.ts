@@ -6,6 +6,8 @@ const version = process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.len
 
 // The page learns the app version and platform. savedLogin answers only on haszno.com/belepes (checked in main) and
 // never returns the saved password: only its e-mail, and the API's answer when main signs in with it.
+// signInWithBrowser asks main to open the system browser for „Belépés a böngészővel” (features/session-sync.ts);
+// nothing secret ever comes back to the page from it.
 contextBridge.exposeInMainWorld('hasznoDesktop', Object.freeze({
   version,
   platform: process.platform,
@@ -13,5 +15,8 @@ contextBridge.exposeInMainWorld('hasznoDesktop', Object.freeze({
     email: (): Promise<string | null> => ipcRenderer.invoke('saved-login:email'),
     remember: (keep: boolean): Promise<void> => ipcRenderer.invoke('saved-login:remember', keep === true),
     signIn: (): Promise<{ status: number; body: unknown }> => ipcRenderer.invoke('saved-login:sign-in')
-  })
+  }),
+  signInWithBrowser: (next?: unknown) => {
+    ipcRenderer.send('haszno:sign-in-with-browser', typeof next === 'string' && next.length <= 512 ? next : undefined)
+  }
 }))

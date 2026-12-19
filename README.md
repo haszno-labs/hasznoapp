@@ -30,6 +30,20 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
 - A **Beállítások** menüből minden kapcsolható.
 
+## Belépés a böngészővel
+
+Ha a böngésződben már be vagy lépve a Hasznóba, az appba nem kell újra beírnod a jelszót:
+
+- **Böngésző → app:** az app belépési oldalán kattints a **Belépés a böngészővel** gombra. Megnyílik a böngésződ,
+  ott egy kattintással jóváhagyod, és az app magától belép ugyanabba a fiókba (és ugyanabba a boltba).
+- **App → böngésző:** **Fájl → Megnyitás a böngészőben** (Ctrl+Shift+B, vagy a keresőben). Az aktuális oldal a
+  böngésződben nyílik meg; ha ott még nem vagy belépve, egy megerősítő oldal után ugyanazzal a fiókkal lépsz be.
+
+Az app nem olvassa a böngésző sütijeit. A belépett oldal a haszno.com-tól kér egy egyszer használható, két percig
+érvényes kódot, és azt váltja be a másik oldal. A böngészőből az appba menő kód PKCE-vel az appot elindító kéréshez
+kötött: más program, ami elkapja a `haszno://login` linket, nem tud vele belépni. A kijelentkezés nem szinkronizálódik:
+mindkét helyen külön kell kilépni.
+
 ## Google Ads az agentben
 
 Ha a gépen van **`haszno` CLI ≥ 0.14.0** (`npm i -g @haszno/cli`) és be van állítva a Google Ads (`haszno ads setup`),
