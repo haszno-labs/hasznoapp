@@ -45,7 +45,7 @@ export function createAccountStore(file: string, safeStorage: SafeStorage, platf
     if (!cache) {
       try {
         const v: unknown = canEncrypt() ? JSON.parse(safeStorage.decryptString(readFileSync(file))) : []
-        cache = Array.isArray(v) ? v.filter(isStored).slice(0, MAX_ACCOUNTS) : []
+        cache = Array.isArray(v) ? v.filter(isStored).slice(0, MAX_ACCOUNTS + 1) : []
       } catch {
         cache = []
       }
@@ -67,10 +67,13 @@ export function createAccountStore(file: string, safeStorage: SafeStorage, platf
   return {
     all,
     get: (id: number) => all().find((a) => a.id === id) ?? null,
-    /** False when the list is full: the caller must then not give up the session it wanted to keep. */
-    put(a: StoredAccount): boolean {
+    /**
+     * False when the list is full: the caller must then not give up the session it wanted to keep.
+     * `opening`: the kept account that is about to be opened; it makes room for this one.
+     */
+    put(a: StoredAccount, opening?: number): boolean {
       const rest = all().filter((x) => x.id !== a.id)
-      if (!isStored(a) || rest.length >= MAX_ACCOUNTS) return false
+      if (!isStored(a) || rest.filter((x) => x.id !== opening).length >= MAX_ACCOUNTS) return false
       save([...rest, a])
       return true
     },
@@ -103,6 +106,8 @@ export type SwitchResult = 'ok' | 'sign-in' | 'busy' | 'refused' | 'offline' | '
 export function createAccounts(d: AccountDeps) {
   let active: Account | null = null
   let busy = false
+  /** Signed out while a switch was under way: the account whose session is gone. */
+  let left: number | null = null
 
   function setActive(next: Account | null): void {
     const other = active?.id !== next?.id
@@ -120,17 +125,36 @@ export function createAccounts(d: AccountDeps) {
   }
 
   /** Puts the current session away. 'ok' also when nobody is signed in. */
-  async function stash(): Promise<'ok' | 'offline' | 'full'> {
+  async function stash(opening?: number): Promise<'ok' | 'offline' | 'full'> {
     const me = await d.me()
     if (me === null) return 'offline'
     const cookie = me && await d.getCookie()
-    return !me || !cookie || d.store.put({ ...me, cookie }) ? 'ok' : 'full'
+    return !me || !cookie || d.store.put({ ...me, cookie }, opening) ? 'ok' : 'full'
   }
 
   async function exclusive(run: () => Promise<SwitchResult>): Promise<SwitchResult> {
     if (busy) return 'busy'
     busy = true
-    try { return await run() } finally { busy = false }
+    try { return await run() } finally {
+      busy = false
+      if (left !== null) {
+        d.store.remove(left)
+        if (active?.id === left) setActive(null)
+        left = null
+      }
+    }
+  }
+
+  /** Leaves the page and swaps the session; when a step fails, the previous session and page come back. */
+  async function leaving(swap: () => Promise<SwitchResult>): Promise<SwitchResult> {
+    const before = await d.getCookie()
+    if (!(await d.leavePage())) return 'unsaved'
+    try {
+      return await swap()
+    } catch {
+      try { await (before ? d.setCookie(before) : d.removeCookie()) } finally { d.show('back') }
+      return 'offline'
+    }
   }
 
   return {
@@ -146,41 +170,39 @@ export function createAccounts(d: AccountDeps) {
       const target = d.store.get(id)
       if (!target) return 'sign-in'
       if (!(await d.allowed())) return 'refused'
-      const kept = await stash()
+      const kept = await stash(id)
       if (kept !== 'ok') return kept
-      const before = await d.getCookie()
-      if (!(await d.leavePage())) return 'unsaved'
-      await d.setCookie(target.cookie)
-      const me = await d.me()
-      if (me === null) {
-        if (before) await d.setCookie(before)
-        else await d.removeCookie()
-        d.show('back')
-        return 'offline'
-      }
-      await d.clearCaches()
-      if (!me || me.id !== id) {
-        // Ended meanwhile (password change, signed out from another device, expired).
+      return leaving(async () => {
+        await d.setCookie(target.cookie)
+        const me = await d.me()
+        if (me === null) throw new Error('offline')
+        await d.clearCaches()
+        if (!me || me.id !== id) {
+          // Ended meanwhile (password change, signed out from another device, expired).
+          await d.removeCookie()
+          d.store.remove(id)
+          setActive(null)
+          d.show('sign-in')
+          return 'sign-in'
+        }
+        // The window holds this session now; it is put away again when the user leaves it.
         d.store.remove(id)
-        await d.removeCookie()
-        setActive(null)
-        d.show('sign-in')
-        return 'sign-in'
-      }
-      setActive(me)
-      d.show('app')
-      return 'ok'
+        setActive(me)
+        d.show('app')
+        return 'ok'
+      })
     }),
     /** Keeps the current account and opens the sign-in page for another one. */
     addAnother: () => exclusive(async () => {
       const kept = await stash()
       if (kept !== 'ok') return kept
-      if (!(await d.leavePage())) return 'unsaved'
-      await d.removeCookie()
-      await d.clearCaches()
-      setActive(null)
-      d.show('sign-in')
-      return 'ok'
+      return leaving(async () => {
+        await d.removeCookie()
+        await d.clearCaches()
+        setActive(null)
+        d.show('sign-in')
+        return 'ok'
+      })
     }),
     /** Forgets a kept account and ends its session. The signed-in account leaves with „Kijelentkezés”. */
     async remove(id: number): Promise<boolean> {
@@ -193,7 +215,7 @@ export function createAccounts(d: AccountDeps) {
     },
     /** The window signed out: its session is gone on the server, so it must not stay in the list. */
     signedOut(): void {
-      if (busy) return
+      if (busy) { left = active?.id ?? null; return }
       if (active) d.store.remove(active.id)
       setActive(null)
     },
@@ -202,18 +224,20 @@ export function createAccounts(d: AccountDeps) {
 
 /**
  * The agent's key belongs to one account. `agent-token.enc` is always the signed-in account's key; the keys of the
- * others wait in `agent-token-<id>.enc`. A key from before this file existed is taken to be the first account's seen.
+ * others wait in `agent-token-<id>.enc`. A key whose owner was never
+ * recorded could belong to anybody who used the app before, so it is dropped and the app has to be paired again.
  */
 export function adoptAgentToken(userData: string, id: number): void {
   const main = path.join(userData, 'agent-token.enc')
   const ownerFile = path.join(userData, 'agent-token.owner')
   const of = (n: number) => path.join(userData, `agent-token-${n}.enc`)
-  let owner = id
+  let owner: number | null = null
   try {
     const n = Number(readFileSync(ownerFile, 'utf8'))
     if (Number.isInteger(n) && n > 0) owner = n
   } catch { /* first run */ }
-  if (owner !== id && existsSync(main)) renameSync(main, of(owner))
+  if (owner === null) rmSync(main, { force: true })
+  else if (owner !== id && existsSync(main)) renameSync(main, of(owner))
   // Written before the new key is put in place: stopping in between leaves the key waiting, never misfiled.
   writeFileSync(ownerFile, String(id), { mode: 0o600 })
   if (!existsSync(main) && existsSync(of(id))) renameSync(of(id), main)

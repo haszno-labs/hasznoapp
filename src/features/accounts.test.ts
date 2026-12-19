@@ -21,7 +21,7 @@ function setup(opts: { page?: boolean; allowed?: boolean } = {}) {
   const folder = dir()
   const store = createAccountStore(path.join(folder, 'accounts.enc'), keyring(), 'linux')
   const sessions = new Map<string, Account>([[cookie('a').value, A], [cookie('b').value, B]])
-  const s = { jar: cookie('a') as SessionCookie | null, online: true, shown: [] as string[], changes: [] as (number | null)[], revoked: [] as string[], cleared: 0 }
+  const s = { jar: cookie('a') as SessionCookie | null, online: true, failCaches: false, shown: [] as string[], changes: [] as (number | null)[], revoked: [] as string[], cleared: 0 }
   const accounts = createAccounts({
     store,
     me: async () => (!s.online ? null : s.jar ? sessions.get(s.jar.value) ?? false : false),
@@ -29,7 +29,7 @@ function setup(opts: { page?: boolean; allowed?: boolean } = {}) {
     setCookie: async (c) => { s.jar = c },
     removeCookie: async () => { s.jar = null },
     leavePage: async () => opts.page ?? true,
-    clearCaches: async () => { s.cleared++ },
+    clearCaches: async () => { if (s.failCaches) throw new Error('disk'); s.cleared++ },
     revoke: async (c) => { s.revoked.push(c.value) },
     allowed: async () => opts.allowed ?? true,
     show: (p) => { s.shown.push(p) },
@@ -97,6 +97,34 @@ test('the connection drops after the swap: the previous session is put back', as
   assert.equal(d.shown.at(-1), 'back')
 })
 
+test('a step that fails mid-switch puts the previous session and page back', async () => {
+  const t = await withBoth()
+  t.s.failCaches = true
+  assert.equal(await t.accounts.switchTo(1), 'offline')
+  assert.equal(await t.accounts.addAnother(), 'offline')
+  assert.equal(t.s.jar?.value, cookie('b').value)
+  assert.deepEqual(t.s.shown.slice(-2), ['back', 'back'])
+  t.s.failCaches = false
+  assert.equal(await t.accounts.switchTo(1), 'ok')
+})
+
+test('with a full list the account being opened makes room for the one left behind', async () => {
+  const t = await withBoth()
+  for (const id of [3, 4, 5, 6]) assert.equal(t.store.put({ id, email: '', shopName: '', cookie: cookie('c') }), true)
+  assert.equal(t.store.put({ ...B, cookie: cookie('b') }), false)
+  assert.equal(await t.accounts.switchTo(1), 'ok')
+  assert.equal(t.store.all().length, 5)
+  assert.equal(await t.accounts.switchTo(2), 'ok')
+})
+
+test('signing out while a switch is under way still drops that account', async () => {
+  const t = await withBoth()
+  const going = t.accounts.switchTo(1)
+  t.accounts.signedOut()
+  assert.equal(await going, 'ok')
+  assert.deepEqual(t.accounts.list().map((a) => a.id), [1])
+})
+
 test('removing ends the kept session; signing out drops only the signed-in account', async () => {
   const { accounts, s, store } = await withBoth()
   await accounts.remove(2)
@@ -150,6 +178,9 @@ test('who is signed in: only a real account counts, an error is unknown', () => 
 test('the agent key follows its own account', () => {
   const d = dir()
   const main = path.join(d, 'agent-token.enc')
+  writeFileSync(main, 'key of somebody')
+  adoptAgentToken(d, 1)
+  assert.equal(existsSync(main), false, 'a key without a recorded owner is not given to anyone')
   writeFileSync(main, 'key of 1')
   adoptAgentToken(d, 1)
   assert.equal(readFileSync(main, 'utf8'), 'key of 1')

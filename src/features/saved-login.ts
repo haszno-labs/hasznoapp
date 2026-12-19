@@ -118,7 +118,7 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
       return
     }
     // 202 = the QR sign-in is still waiting for the phone.
-    if (d.statusCode === 202) return
+    if (d.statusCode === 202 && !isLogin(d.url)) return
     // The password step's 200 can also mean „enter the 2FA code”: the markers go only when the session really exists.
     if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) {
       const status = d.statusCode
