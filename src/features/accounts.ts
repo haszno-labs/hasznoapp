@@ -61,13 +61,17 @@ export function installAccounts(ctx: AppContext, userData: string, deps: { reset
       await Promise.race([w.loadURL('about:blank').catch(() => undefined), new Promise((r) => setTimeout(r, 3000))])
       return !w.isDestroyed() && w.webContents.getURL() === 'about:blank'
     },
-    clearCaches: () => ses.clearStorageData({ origin: ctx.appOrigin, storages: ['serviceworkers', 'cachestorage'] }),
+    async clearCaches() {
+      await ses.clearStorageData({ origin: ctx.appOrigin, storages: ['serviceworkers', 'cachestorage'] })
+      await ses.clearCache()
+    },
     async revoke(c) {
       // Not the window's session: the request carries only the removed account's cookie.
-      await fetch(`${ctx.appOrigin}/api/auth/logout`, {
+      const res = await fetch(`${ctx.appOrigin}/api/auth/logout`, {
         method: 'POST', headers: { accept: 'application/json', origin: ctx.appOrigin, cookie: `${COOKIE}=${c.value}` },
         redirect: 'error', signal: AbortSignal.timeout(8000)
       })
+      if (!res.ok && res.status !== 401) throw new Error(`logout ${res.status}`)
     },
     async allowed() {
       const decision = decideSavedSignIn({ locked: locked.isSet(), confirmSetting: ctx.settings.get().confirmSavedLogin, touchAvailable: touchIdAvailable() })
@@ -84,14 +88,16 @@ export function installAccounts(ctx: AppContext, userData: string, deps: { reset
     }
   })
 
+  const warn = (message: string, detail: string): void => {
+    const w = ctx.getWindow()
+    const opts = { type: 'warning' as const, title: 'Fiókok', message, detail, buttons: ['Rendben'] }
+    void (w ? dialog.showMessageBox(w, opts) : dialog.showMessageBox(opts))
+  }
   const run = (action: Promise<SwitchResult>): void => {
     void action.then((result) => {
       ctx.refreshMenus()
       const detail = MESSAGES[result]
-      if (!detail) return
-      const w = ctx.getWindow()
-      const opts = { type: 'warning' as const, title: 'Fiókok', message: 'Nem sikerült fiókot váltani', detail, buttons: ['Rendben'] }
-      void (w ? dialog.showMessageBox(w, opts) : dialog.showMessageBox(opts))
+      if (detail) warn('Nem sikerült fiókot váltani', detail)
     }, (err) => ctx.log('account switch failed', err))
   }
   const add = () => run(accounts.addAnother())
@@ -108,7 +114,10 @@ export function installAccounts(ctx: AppContext, userData: string, deps: { reset
         { label: 'Másik fiók hozzáadása…', enabled: active !== null, click: add },
         ...(others.length ? [{
           label: 'Fiók eltávolítása',
-          submenu: others.map((a) => ({ label: nameOf(a), click: () => void accounts.remove(a.id).then(ctx.refreshMenus) }))
+          submenu: others.map((a) => ({ label: nameOf(a), click: () => void accounts.remove(a.id).then((done) => {
+            ctx.refreshMenus()
+            if (!done) warn('Nem sikerült eltávolítani a fiókot', MESSAGES.offline!)
+          }) }))
         }] : [])
       ]
     }]
@@ -117,6 +126,8 @@ export function installAccounts(ctx: AppContext, userData: string, deps: { reset
   void accounts.sync()
 
   return {
+    /** The signed-in account as the server sees it now; null also while switching. */
+    current: () => accounts.sync(),
     /** A sign-in finished in the window or in the app. */
     signedIn: () => void accounts.sync(),
     signedOut: () => accounts.signedOut(),
