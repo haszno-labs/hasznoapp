@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createPageSignInGuard, createSignInCache, desktopUserAgent, isAuthPage, isSignedInAnswer, needsSignIn, readSignInResponse, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, firstPageUrl, isAuthPage, isSignedInAnswer, needsSignIn, readSignInResponse, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 
 test('sign-in keeps the setup challenge through fragments and an empty initial URL, not a replaced route', () => {
   const origin = 'https://haszno.com'
@@ -107,6 +107,37 @@ test('sign-in url keeps an internal destination only', () => {
   assert.equal(signInUrl(O, new URL(O + '/')), O + '/belepes')
   assert.equal(signInUrl(O, new URL('https://evil.example/app/x')), O + '/belepes')
   assert.equal(signInUrl(O, null), O + '/belepes')
+})
+
+test('deep link cold start signed out lands on sign-in with next pointing to deep link', () => {
+  // Simulates cold start: user receives haszno://app/rendelesek/123?status=uj
+  // while signed out, should redirect to sign-in with next= target
+  const deepLink = new URL('https://haszno.com/app/rendelesek/123?status=uj')
+  const result = signInUrl(O, deepLink)
+  assert.equal(result, O + '/belepes?next=%2Fapp%2Frendelesek%2F123%3Fstatus%3Duj')
+})
+
+test('first page: cold-start deep link opens directly when signed in, becomes next= when signed out', () => {
+  const app = O + '/app'
+  const link = O + '/app/rendelesek/123?status=uj'
+  assert.equal(firstPageUrl(true, link, O, app), link)
+  assert.equal(firstPageUrl(null, link, O, app), link, 'offline/slow check: open it, the page guard decides')
+  assert.equal(firstPageUrl(false, link, O, app), O + '/belepes?next=%2Fapp%2Frendelesek%2F123%3Fstatus%3Duj')
+  assert.equal(firstPageUrl(true, null, O, app), app)
+  assert.equal(firstPageUrl(false, null, O, app), O + '/belepes?next=%2Fapp')
+})
+
+test('deep link with shop path requires sign-in', () => {
+  const deepLink = new URL('https://haszno.com/shop/hirdetes/456')
+  const result = signInUrl(O, deepLink)
+  assert.equal(result, O + '/belepes?next=%2Fshop%2Fhirdetes%2F456')
+})
+
+test('deep link preserves query string in next parameter', () => {
+  const deepLink = new URL('https://haszno.com/app/kapcsolat?message=hello&from=app#section')
+  const result = signInUrl(O, deepLink)
+  // Fragment is stripped, query is preserved
+  assert.equal(result, O + '/belepes?next=%2Fapp%2Fkapcsolat%3Fmessage%3Dhello%26from%3Dapp')
 })
 
 test('only a 200 with an account id counts as signed in (public demo does not)', () => {

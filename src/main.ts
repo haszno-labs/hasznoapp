@@ -7,7 +7,7 @@ import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { createPageSignInGuard, createSignInCache, desktopUserAgent, readSignInResponse, signInUrl } from './auth-guard-logic'
+import { createPageSignInGuard, createSignInCache, desktopUserAgent, firstPageUrl, readSignInResponse } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -15,14 +15,16 @@ import { hasTray, installTray, refreshTrayMenu, setBadgeCount } from './features
 import { installAutostart, isLaunchedHidden } from './features/autostart'
 import { installNotifications } from './features/notifications'
 import { installLabelPrinting } from './features/printing'
-import { captureEarlyOpenUrls, installDeepLinks } from './features/deeplinks'
+import { captureEarlyOpenUrls, installDeepLinks, takeColdStartLink } from './features/deeplinks'
 import { installQuickSearch } from './features/quick-search'
 import { installMemorySaver } from './features/memory'
 import { installCrashRecovery, startLocalCrashReporter } from './features/crash'
 import { installCommandPalette, type PaletteAction } from './features/palette'
 import { installSessionSync } from './features/session-sync'
 import { installWhatsNew } from './features/whats-new'
-import { installSavedLogin } from './features/saved-login'
+import { getLockedMarker, getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved, touchIdAvailable } from './features/saved-login'
+import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
+import { installAutoLock } from './features/auto-lock'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
 import { detectAdapter, detectAds } from './features/agent/detect'
@@ -35,6 +37,7 @@ import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
 import { installWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
+import { installSessionKeep } from './features/session-keep'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -121,13 +124,70 @@ const { check: checkSignedIn, reset: resetSignIn } = createSignInCache(async () 
   }
 })
 
-/** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
-async function startUrl(): Promise<string> {
-  const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
-  return ok === false ? signInUrl(APP_ORIGIN, new URL(APP_URL)) : APP_URL
+/** The desktop settings file, read directly: startUrl runs before the features (and their store) exist. */
+function startupSettings(): { autoLogin: boolean | undefined; confirmSavedLogin: boolean } {
+  const s = (settingsStore ?? createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))).get()
+  return { autoLogin: s.autoLogin, confirmSavedLogin: s.confirmSavedLogin }
 }
 
-function createWindow(): void {
+/** Auto sign-in from the saved pair (main process only), at most `ms` in total. True only for a plain 200 with a Me. */
+async function autoSignIn(ms: number): Promise<boolean> {
+  try {
+    const store = getSavedLoginStore(app.getPath('userData'))
+    const ses = session.defaultSession
+    const r = await signInWithSaved(ses, APP_ORIGIN, ses.getUserAgent(), store, ms)
+    if (r.outcome !== 'ok') return false
+    resetSignIn()
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
+async function startUrl(deepLink: string | null): Promise<string> {
+  // One budget for the whole choice: the first page is decided within 5 s, however slow the API is.
+  const deadline = Date.now() + 5000
+  const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
+  const seen = path.join(app.getPath('userData'), 'auto-login-v1')
+  if (ok === true) {
+    // Signed in at the first start of this version: nobody signed out, so later expiries may sign in automatically.
+    try { if (!fs.existsSync(seen)) fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ }
+  }
+  if (ok !== false) return firstPageUrl(ok, deepLink, APP_ORIGIN, APP_URL)
+  let hasSaved = false
+  let setting: boolean | undefined
+  let signedOut = false
+  let locked = false
+  let confirm = false
+  try {
+    hasSaved = getSavedLoginStore(app.getPath('userData')).get() !== null
+    const marker = getSignedOutMarker(app.getPath('userData'))
+    const firstRun = !fs.existsSync(seen)
+    if (firstRun) {
+      if (upgradeTreatsAsSignedOut({ firstRun, hasSaved, signedIn: ok })) marker.set()
+      // Here ok is false (true/null returned above): the decision is made, so this is no longer the first run.
+      fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 })
+    }
+    signedOut = marker.isSet()
+    locked = getLockedMarker(app.getPath('userData')).isSet()
+    const startup = startupSettings()
+    setting = startup.autoLogin
+    // With „Touch ID kérése” on, the prompt must not run inside the 5 s budget: the „Belépés mint” button asks instead.
+    confirm = confirmIsActive(startup.confirmSavedLogin, touchIdAvailable())
+  } catch {
+    /* no store: plain sign-in page */
+  }
+  const left = deadline - Date.now()
+  if (left > 500 && shouldAutoLogin({ signedIn: ok, setting, hasSaved, signedOut, locked, confirm })) {
+    const signedIn = await Promise.race([autoSignIn(left), new Promise<boolean>((r) => setTimeout(() => r(false), left))])
+    if (signedIn) return firstPageUrl(true, deepLink, APP_ORIGIN, APP_URL)
+  }
+  // Signed out: the sign-in page, returning to the deep link (or the app) afterwards.
+  return firstPageUrl(false, deepLink, APP_ORIGIN, APP_URL)
+}
+
+function createWindow(deepLink: string | null = null): void {
   const saved = loadState()
   const st: Partial<WindowState> = {
     ...restorableBounds(saved, screen.getAllDisplays().map((d) => d.workArea), { width: 900, height: 600 }),
@@ -221,7 +281,7 @@ function createWindow(): void {
     if (isMainFrame) void guardPage(u)
   })
   mark('loadURL start')
-  void startUrl().then((u) => {
+  void startUrl(deepLink).then((u) => {
     if (!w.isDestroyed()) void w.loadURL(u)
   })
   splash = attachSplash(w, ASSETS_DIR)
@@ -462,6 +522,30 @@ function channelItems(settings: SettingsStore): MenuItemConstructorOptions[] {
   ]
 }
 
+function autoLoginItems(settings: SettingsStore): MenuItemConstructorOptions[] {
+  return [
+    {
+      label: 'Automatikus belépés indításkor',
+      type: 'checkbox',
+      checked: settings.get().autoLogin,
+      click: (item) => void settings.set({ autoLogin: item.checked })
+    }
+  ]
+}
+
+function confirmSavedLoginItems(settings: SettingsStore): MenuItemConstructorOptions[] {
+  // Only where the OS can prompt for Touch ID (macOS). Windows Hello is not available in Electron: no item there.
+  if (!touchIdAvailable()) return []
+  return [
+    {
+      label: 'Touch ID kérése a mentett belépéshez',
+      type: 'checkbox',
+      checked: settings.get().confirmSavedLogin,
+      click: (item) => void settings.set({ confirmSavedLogin: item.checked })
+    }
+  ]
+}
+
 function paletteActions(): PaletteAction[] {
   return [
     {
@@ -537,12 +621,17 @@ function installFeatures(): void {
       return installDeepLinks(makeContext('deeplinks', base), (url) => (sessionSync?.intercept(url) ?? false) || (agentIntercept?.(url) ?? false))
     }],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
-    ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'))],
+    ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })],
+    ['auto-lock', () => {
+      const lock = installAutoLock(makeContext('auto-lock', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })
+      app.once('will-quit', lock.dispose)
+    }],
     ['memory', () => installMemorySaver(makeContext('memory', base))],
     ['crash', () => installCrashRecovery(makeContext('crash', base))],
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
     ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }))],
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
+    ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => [...autoLoginItems(settings), ...confirmSavedLoginItems(settings)])],
     ['workspace', () => {
       workspace = installWorkspace(makeContext('workspace', base), app.getPath('userData'))
       app.once('will-quit', () => workspace?.dispose())
@@ -581,7 +670,18 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(isPermissionAllowed(permission)))
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission))
 
-    createWindow()
+    // Before the first sign-in check, so no change of the session cookie is missed.
+    installSessionKeep({
+      cookies: session.defaultSession.cookies,
+      host: new URL(APP_ORIGIN).hostname,
+      userData: app.getPath('userData'),
+      currentPath: () => URL.parse(win && !win.isDestroyed() ? win.webContents.getURL() : '')?.pathname ?? '-'
+    })
+
+    // The haszno:// link the app was started with: the first page opens it (or keeps it as the sign-in's next=).
+    const initialDeepLink = takeColdStartLink(APP_ORIGIN)
+
+    createWindow(initialDeepLink)
     // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
     installFeatures()
     mark('menu + features set')

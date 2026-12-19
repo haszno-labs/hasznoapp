@@ -28,7 +28,15 @@ export interface Settings {
   adsWeeklyDay: number
   /** Local hour 0–23. */
   adsWeeklyHour: number
+  /** Sign in by itself at start from the saved sign-in when the session has expired. */
+  autoLogin: boolean
+  /** Ask for Touch ID before the saved sign-in is used (only offered where the OS can prompt for it). */
+  confirmSavedLogin: boolean
+  /** Lock (sign out) after this many minutes of system idle time; 0 = off. */
+  autoLockMinutes: number
 }
+
+export const AUTO_LOCK_CHOICES = [0, 5, 15, 30, 60] as const
 
 export const DEFAULT_SETTINGS: Settings = {
   runInBackground: true,
@@ -43,6 +51,9 @@ export const DEFAULT_SETTINGS: Settings = {
   adsWeeklyEnabled: false,
   adsWeeklyDay: 1,
   adsWeeklyHour: 8,
+  autoLogin: true,
+  confirmSavedLogin: false,
+  autoLockMinutes: 0,
 }
 
 export function parseSettings(raw: unknown): Settings {
@@ -56,6 +67,8 @@ export function parseSettings(raw: unknown): Settings {
       if (v === 'stable' || v === 'beta') s.updateChannel = v
     } else if (key === 'labelPrinter') {
       if (v === null || (typeof v === 'string' && v.length > 0 && v.length < 256)) s.labelPrinter = v as string | null
+    } else if (key === 'autoLockMinutes') {
+      if (typeof v === 'number' && (AUTO_LOCK_CHOICES as readonly number[]).includes(v)) s.autoLockMinutes = v
     } else if (key === 'adsWeeklyDay' || key === 'adsWeeklyHour') {
       const max = key === 'adsWeeklyDay' ? 6 : 23
       if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max) s[key] = v

@@ -15,6 +15,29 @@ export function captureEarlyOpenUrls(): void {
   app.on('open-url', onEarlyOpenUrl)
 }
 
+/** A link the start page already opens (cold start), so installDeepLinks must not open it a second time. */
+let coldStartRaw: string | null = null
+
+/**
+ * Call once at 'ready', before the first page loads: the haszno:// link the app was started with (argv on
+ * Linux/Windows, an open-url queued before 'ready' on macOS) as an allow-listed https URL, or null. The first page
+ * then opens it directly (signed in) or keeps it as the sign-in page's next= (signed out).
+ */
+export function takeColdStartLink(appOrigin: string): string | null {
+  const candidates = [findDeepLink(process.argv), ...earlyUrls].filter((l): l is string => !!l)
+  for (const raw of candidates) {
+    const url = toHttpsUrl(raw, appOrigin)
+    if (!url) continue
+    const i = earlyUrls.indexOf(raw)
+    // A queued macOS open-url is consumed here and never replayed; only an argv link (which installDeepLinks reads
+    // again from process.argv) needs the skip-once marker — otherwise a later click on the same link would be dropped.
+    if (i >= 0) earlyUrls.splice(i, 1)
+    else coldStartRaw = raw
+    return url
+  }
+  return null
+}
+
 /** @param intercept gets every haszno:// link first (e.g. haszno://pair → agent panel); true = handled. */
 export function installDeepLinks(ctx: AppContext, intercept?: (url: string) => boolean): { dispose: () => void } {
   if (app.isPackaged) {
@@ -28,6 +51,10 @@ export function installDeepLinks(ctx: AppContext, intercept?: (url: string) => b
   const open = (argv: readonly string[]): void => {
     const link = findDeepLink(argv)
     if (!link || intercept?.(link)) return
+    if (link === coldStartRaw) {
+      coldStartRaw = null // the start page opened it already; a later identical click opens it again
+      return
+    }
     const url = toHttpsUrl(link, ctx.appOrigin)
     if (!url) {
       ctx.log('Elutasított haszno:// hivatkozás: ' + link.slice(0, 200))

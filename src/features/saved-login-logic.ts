@@ -87,6 +87,110 @@ export function parseLoginBody(uploadData: ReadonlyArray<{ bytes?: Buffer }> | u
   }
 }
 
+/** Auto sign-in at start: only when the session is gone (false), the setting is not off and a saved login exists. */
+/**
+ * Automatic sign-in at startup: only when signed out, the setting is on, a pair is saved — and the user did not sign
+ * out on purpose (`signedOut`): an explicit „Kijelentkezés” must not be undone by the next start (shared computers).
+ */
+export function shouldAutoLogin(i: {
+  signedIn: boolean | null; setting: boolean | undefined; hasSaved: boolean; signedOut: boolean
+  /** Locked by the auto-lock: never signs in by itself. */
+  locked?: boolean
+  /** „Touch ID kérése” is on and available: the prompt must not run inside startUrl's budget, so the button asks. */
+  confirm?: boolean
+}): boolean {
+  return i.signedIn === false && i.setting !== false && i.hasSaved && !i.signedOut && !i.locked && !i.confirm
+}
+
+/** The confirm setting only counts where the OS can really prompt (macOS Touch ID); never faked elsewhere. */
+export function confirmIsActive(setting: boolean, touchAvailable: boolean): boolean {
+  return setting && touchAvailable
+}
+
+export type SavedSignInDecision = 'allow' | 'touch' | 'refuse'
+
+/**
+ * May the saved pair be used by the page's signIn()? Locked: only after Touch ID (refused when there is none).
+ * Not locked: Touch ID first only when the setting is on and available.
+ */
+export function decideSavedSignIn(i: { locked: boolean; confirmSetting: boolean; touchAvailable: boolean }): SavedSignInDecision {
+  if (i.locked) return i.touchAvailable ? 'touch' : 'refuse'
+  return confirmIsActive(i.confirmSetting, i.touchAvailable) ? 'touch' : 'allow'
+}
+
+/** The page may learn the saved e-mail unless the saved sign-in is refused (locked without Touch ID). */
+export function mayOfferSavedEmail(decision: SavedSignInDecision): boolean {
+  return decision !== 'refuse'
+}
+
+/** After a decision: does a sign-in request go out? Cancelled / failed Touch ID → no. */
+export function mayUseSavedPair(decision: SavedSignInDecision, touchPassed: boolean): boolean {
+  return decision === 'allow' || (decision === 'touch' && touchPassed)
+}
+
+/** Idle time long enough to lock: setting on, signed in (known), not locked yet. */
+export function shouldAutoLock(i: { minutes: number; idleSeconds: number; signedIn: boolean | null; locked: boolean }): boolean {
+  return i.minutes > 0 && i.signedIn === true && !i.locked && Number.isFinite(i.idleSeconds) && i.idleSeconds >= i.minutes * 60
+}
+
+/**
+ * Every endpoint that can finish a sign-in: password, the 2FA code step, passkey, and a new registration. Watching
+ * only the password step would leave the signed-out and locked markers set for 2FA and passkey users.
+ */
+export const SIGN_IN_PATHS = ['/api/auth/login', '/api/auth/login/2fa', '/api/auth/passkeys/login/verify', '/api/auth/register'] as const
+
+/**
+ * A page sign-in answered 200 only completes the sign-in when the session really exists afterwards: an answer that
+ * just asks for the 2FA code is a 200 too, and must clear neither the signed-out nor the locked marker.
+ */
+export function signInCompleted(status: number, signedInAfter: boolean | null): boolean {
+  return status >= 200 && status < 300 && signedInAfter === true
+}
+
+/**
+ * The lock itself, with everything it touches injected. The markers are written first (a crash half-way still
+ * leaves the app locked); a failed logout request (offline) never stops the local cookie removal or the page change.
+ */
+export async function performLock(d: {
+  setMarkers(): void
+  logout(): Promise<void>
+  removeSessionCookies(): Promise<void>
+  afterSignedOut(): void
+  showSignIn(): void
+}): Promise<{ logoutFailed: boolean }> {
+  d.setMarkers()
+  let logoutFailed = false
+  try { await d.logout() } catch { logoutFailed = true }
+  try { await d.removeSessionCookies() } catch { /* best effort: the markers still keep the lock */ }
+  d.afterSignedOut()
+  d.showSignIn()
+  return { logoutFailed }
+}
+
+/** Marker file „the user signed out on purpose”: written after a successful sign-out, removed by the next sign-in. */
+export function createSignedOutMarker(file: string, fsx: { existsSync(f: string): boolean; writeFileSync(f: string, d: string, o: { mode: number }): void; rmSync(f: string, o: { force: boolean }): void }) {
+  return {
+    isSet: (): boolean => { try { return fsx.existsSync(file) } catch { return false } },
+    set: (): void => { try { fsx.writeFileSync(file, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ } },
+    clear: (): void => { try { fsx.rmSync(file, { force: true }) } catch { /* best effort */ } },
+  }
+}
+
+export type SignInOutcome = 'ok' | 'two-factor' | 'rejected' | 'error'
+
+/** What the API's answer to POST /api/auth/login means. Only a plain Me (numeric id) counts as signed in. */
+export function classifySignIn(status: number, body: unknown): SignInOutcome {
+  // Only 401 means „wrong e-mail or password” (the pair is deleted). A 403 can come from a proxy, a firewall or a
+  // temporary restriction: the pair is kept and the sign-in page is shown.
+  if (status === 401) return 'rejected'
+  if (status === 403) return 'error'
+  if (status !== 200) return 'error'
+  const b = typeof body === 'object' && body !== null ? body as Record<string, unknown> : null
+  if (!b) return 'error'
+  if (Object.keys(b).some((k) => /two.?factor|2fa|mfa|totp|challenge/i.test(k))) return 'two-factor'
+  return typeof b.id === 'number' && b.demo !== true ? 'ok' : 'error'
+}
+
 /** Remember / forget only for a sign-in the page announced in the last minute. */
 export const ARM_MS = 60_000
 
@@ -121,4 +225,13 @@ export function createLoginCapture(store: { set(v: SavedLogin): boolean; clear()
     failed(id: number) { pending.delete(id) },
     pendingCount: () => pending.size
   }
+}
+
+/**
+ * First start of a version with automatic sign-in: a pair saved by an older version (which had no signed-out marker)
+ * may belong to someone who signed out on purpose. Signed out at that first start → treat it as an explicit sign-out
+ * once, so updating never reopens an account; the next manual sign-in turns automatic sign-in on again.
+ */
+export function upgradeTreatsAsSignedOut(i: { firstRun: boolean; hasSaved: boolean; signedIn: boolean | null }): boolean {
+  return i.firstRun && i.hasSaved && i.signedIn === false
 }
