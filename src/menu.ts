@@ -9,6 +9,8 @@ export interface MenuActions {
   openDiagnostics(): void
   toggleAgent(): void
   openWorkspace(): void
+  /** The workspace on BLUE's page. */
+  openBlueTeam(): void
   /** The current page in the system browser, signed in to the same account (features/session-sync.ts). */
   openInBrowser(): void
 }
@@ -28,6 +30,7 @@ export function buildMenu(actions: MenuActions): Menu {
       label: 'Nézet',
       submenu: [
         { label: 'Munkaterület', accelerator: 'CmdOrCtrl+Shift+M', click: () => actions.openWorkspace() },
+        { label: 'BLUE csapata', click: () => actions.openBlueTeam() },
         { type: 'separator' },
         { label: 'Nagyítás', accelerator: 'CmdOrCtrl+Plus', role: 'zoomIn' },
         { label: 'Kicsinyítés', accelerator: 'CmdOrCtrl+-', role: 'zoomOut' },
@@ -47,7 +50,7 @@ export function buildMenu(actions: MenuActions): Menu {
       label: 'Súgó',
       submenu: [
         { label: 'Frissítések keresése…', click: () => actions.checkForUpdates() },
-        { label: 'Haszno agent', accelerator: 'CmdOrCtrl+Shift+A', click: () => actions.toggleAgent() },
+        { label: 'BLUE', accelerator: 'CmdOrCtrl+Shift+A', click: () => actions.toggleAgent() },
         { label: 'Újdonságok', click: () => actions.openWhatsNew() },
         { label: 'Diagnosztika', click: () => actions.openDiagnostics() },
         {

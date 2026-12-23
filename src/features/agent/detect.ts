@@ -12,6 +12,19 @@ const hints = {
 }
 const inShims = (path: string) => /(?:^|[/\\])shims(?:[/\\]|$)/i.test(path)
 
+/** The first real program with this name; launchers of version managers are skipped, they may ask questions first. */
+export async function findProgram(name: string): Promise<string | null> {
+  for (const directory of await searchDirectories()) {
+    const file = join(directory, name)
+    try {
+      if (inShims(file) || inShims(await realpath(file)) || !(await stat(file)).isFile()) continue
+      await access(file, constants.X_OK)
+      return file
+    } catch { /* not here */ }
+  }
+  return null
+}
+
 async function versionOf(path: string): Promise<string | undefined> {
   if (inShims(path)) return
   try {

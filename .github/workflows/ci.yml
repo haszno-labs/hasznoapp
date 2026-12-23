@@ -7,11 +7,13 @@ on:
 
 jobs:
   build:
+    # ubuntu-22.04 on purpose: the terminal library needs the glibc it was built with, or a newer one. Built on
+    # ubuntu-latest, no terminal opened on Ubuntu 24.04 (0.6.2).
     # Same three systems as the release, so a platform-only test failure shows up in the PR, not at release time.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,9 +24,22 @@ jobs:
         with:
           node-version: 22
           cache: 'pnpm'
-      - run: pnpm install --frozen-lockfile
+      # Native modules are built here: the shared cache may hold one built against another system's glibc.
+      - run: pnpm install --frozen-lockfile --config.side-effects-cache=false
+      # BLUE's panels are tested in a real tmux.
+      - if: runner.os == 'Linux'
+        run: command -v tmux || (sudo apt-get update -q && sudo apt-get install -yq tmux)
       - run: pnpm typecheck
       - run: pnpm test
+      # The built app without packaging, to try a pull request: npx electron <folder>.
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist
+            node_modules/node-pty/build/Release/pty.node
+          retention-days: 3
       # A release csomagja: érvényes aláírás és induló app, különben a letöltött app „sérült” az Apple-chipes gépeken.
       - name: macOS csomag aláírása és indulása
         if: runner.os == 'macOS'

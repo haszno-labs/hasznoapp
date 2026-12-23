@@ -1,9 +1,10 @@
 // Adapted from Orca (MIT): components/{activity-bar,tab-bar,status-bar} and the workspace layout.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
+import { Bot, Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
 import type { Project, Race, TerminalInfo, TerminalKind, Worktree } from '../../types'
 import { api } from '../api'
 import { ArtifactsPage } from '../artifacts/ArtifactsPage'
+import { BluePage } from '../blue/BluePage'
 import { Changes, DiffPane } from '../changes/Changes'
 import { Preview } from '../preview/Preview'
 import { RaceDialog } from '../race/RaceDialog'
@@ -28,7 +29,7 @@ export function Shell() {
   const [terminals, setTerminals] = useState<TerminalInfo[]>([])
   const [tabs, dispatch] = useReducer(tabReducer, emptyTabs)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [page, setPage] = useState<'work' | 'artifacts' | 'races'>('work')
+  const [page, setPage] = useState<'work' | 'artifacts' | 'races' | 'blue'>(location.hash === '#blue' ? 'blue' : 'work')
   const [left, setLeft] = useState(true)
   const [right, setRight] = useState<Panel | null>('files')
   const [previews, setPreviews] = useState<Record<string, string>>({})
@@ -67,7 +68,8 @@ export function Shell() {
 
   useEffect(() => {
     void (async () => {
-      const [list, live] = await Promise.all([api.projects.list(), api.terminals.list()])
+      const [list, every] = await Promise.all([api.projects.list(), api.terminals.list()])
+      const live = every.filter((t) => t.worktreeId !== 'blue') // BLUE's page shows its own
       setProjects(list)
       setTerminals(live)
       dispatch({ type: 'restore', terminals: live })
@@ -75,6 +77,7 @@ export function Shell() {
       setSelectedId((id) => id ?? live[0]?.worktreeId ?? loaded.flat()[0]?.id ?? null)
     })().catch(fail)
     const offs = [
+      api.onPage(setPage),
       api.terminals.onExit((id) => setTerminals((list) => list.map((t) => t.id === id ? { ...t, running: false, agent: false, activity: 'idle' } : t))),
       api.terminals.onActivity((id, activity, agent) => {
         setTerminals((list) => list.map((t) => t.id === id ? { ...t, activity, agent } : t))
@@ -216,7 +219,7 @@ export function Shell() {
 
   const actions = [
     ...(worktree ? KINDS.map((k) => ({ id: `open-${k}`, title: `Új ${KIND_LABEL[k]}` })) : []),
-    { id: 'artifacts', title: 'Artifactok megnyitása' }, { id: 'sidebar', title: 'Bal oldalsáv be/ki', hint: 'Ctrl+Shift+B' },
+    { id: 'blue', title: 'BLUE csapata: weboldal szerkesztése több ügynökkel' }, { id: 'artifacts', title: 'Artifactok megnyitása' }, { id: 'sidebar', title: 'Bal oldalsáv be/ki', hint: 'Ctrl+Shift+B' },
     ...(worktree ? [{ id: 'files', title: 'Fájlok be/ki', hint: 'Ctrl+L' }] : []),
     { id: 'changes', title: 'Változások be/ki' }, { id: 'preview', title: 'Előnézet be/ki' },
     ...(project ? [{ id: 'race', title: 'Verseny indítása több ügynökkel' }] : []), { id: 'add', title: 'Projekt hozzáadása' }
@@ -227,6 +230,7 @@ export function Shell() {
     if (item.type === 'create') return setDialog({ type: 'create', project: item.project, name: item.name })
     const id = item.id.slice(2)
     if (id.startsWith('open-')) void openTerminal(id.slice(5) as TerminalKind)
+    if (id === 'blue') setPage('blue')
     if (id === 'artifacts') setPage('artifacts')
     if (id === 'sidebar') setLeft(!left)
     if (id === 'files') toggleFiles()
@@ -296,6 +300,7 @@ export function Shell() {
     </header>
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
+        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8"><Bot /></IconButton>
         <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8"><Layers /></IconButton>
         <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8"><Files /></IconButton>
         <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8"><Trophy /></IconButton>
@@ -303,8 +308,9 @@ export function Shell() {
         <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-8"><PanelLeft /></IconButton>
       </nav>
       {/* A small window has no room for the list next to the preview. */}
-      {left && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
+      {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
         onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove} /></div>}
+      {page === 'blue' && <BluePage />}
       {page === 'artifacts' && project && <ArtifactsPage projectId={project.id} />}
       {page === 'races' && project && <Races races={races} activeId={raceId} worktrees={all} terminals={terminals} version={version} onPick={setRaceId}
         onNew={() => setDialog({ type: 'race', project })} onOpen={select} onCompare={(w) => { select(w); setRight('changes') }}

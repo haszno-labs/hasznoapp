@@ -1,8 +1,10 @@
 import { BrowserWindow, Notification, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
-import type { WorkspaceMainContext } from '../types'
+import { findProgram } from '../../features/agent/detect'
+import type { HasznoAccess, WorkspaceMainContext } from '../types'
 import { installArtifacts } from './artifacts'
+import { installBlue } from './blue'
 import { installChanges } from './changes'
 import { installPreview } from './preview'
 import { installRaces } from './races'
@@ -14,7 +16,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string): { open(): void; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess): { open(at?: 'blue'): void; dispose(): void } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
 
@@ -51,7 +53,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string): { open()
     notify: (title, body) => {
       if (!win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return
       const n = new Notification({ title, body })
-      n.on('click', open)
+      n.on('click', () => open())
       n.show()
     },
     log: ctx.log
@@ -62,10 +64,12 @@ export function installWorkspace(ctx: AppContext, userDataDir: string): { open()
   installUsage(main, terminals.claudeUsage)
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
+  const blue = installBlue(main, { access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning })
   const preview = installPreview(main, () => win, ctx.openExternal)
 
-  function open(): void {
+  function open(at?: 'blue'): void {
     if (win && !win.isDestroyed()) {
+      if (at) main.send('page', at)
       if (win.isMinimized()) win.restore()
       win.show()
       win.focus()
@@ -100,7 +104,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string): { open()
     w.on('closed', () => {
       if (win === w) win = null
     })
-    void w.loadFile(page)
+    void w.loadFile(page, at ? { hash: at } : undefined)
   }
-  return { open, dispose: () => terminals.dispose() }
+  return { open, dispose: () => { blue.dispose(); terminals.dispose() } }
 }

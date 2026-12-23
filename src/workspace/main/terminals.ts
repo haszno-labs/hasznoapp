@@ -9,6 +9,8 @@ import { claudeSettings, outputActivity, parseActivity, parseClaudeUsage } from 
 import { launchArgs, parseSavedTerminals, stringifySavedTerminals, type SavedTerminal } from './session-state'
 
 const MAX_TERMINALS = 24
+/** Worktree id of a terminal that belongs to no worktree. */
+const ATTACHED = 'blue'
 const HISTORY_MAX = 400_000
 const BATCH_MS = 12
 const TITLE: Record<TerminalKind, string> = { shell: 'Terminál', claude: 'Claude Code', codex: 'Codex' }
@@ -17,7 +19,7 @@ const TITLE: Record<TerminalKind, string> = { shell: 'Terminál', claude: 'Claud
 export function terminalEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || /^(?:ELECTRON_|CHROME_|CLAUDE_CODE_|CLAUDECODE$|NODE_OPTIONS$|NODE_ENV$|INIT_CWD$|npm_|pnpm_)/i.test(key)) continue
+    if (value === undefined || /^(?:ELECTRON_|CHROME_|CLAUDE_CODE_|CLAUDECODE$|NODE_OPTIONS$|NODE_ENV$|INIT_CWD$|TMUX$|TMUX_PANE$|npm_|pnpm_)/i.test(key)) continue
     out[key] = value
   }
   return { ...out, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Haszno' }
@@ -64,12 +66,15 @@ interface Running {
   outputAt: number
   inputAt: number
 }
-interface StartOptions { worktreeId: string; kind: TerminalKind; cwd: string; cols?: unknown; rows?: unknown; prompt?: string; resume?: SavedTerminal }
+interface StartOptions { worktreeId: string; kind: TerminalKind; cwd: string; cols?: unknown; rows?: unknown; prompt?: string; resume?: SavedTerminal; attach?: { title: string; file: string; args: string[] } }
 
 export function installTerminals(main: WorkspaceMainContext, lookup: () => WorktreeLookup): {
   hasRunning(worktreeId: string): boolean
   dispose(): void
   start(o: { worktreeId: string; kind: 'claude' | 'codex'; prompt: string }): Promise<TerminalInfo>
+  /** A view of a tmux session. It belongs to no worktree and is not restored. */
+  attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
+  isRunning(id: string): boolean
   claudeUsage(): ProviderUsage | null
 } {
   const file = path.join(main.userDataDir, 'workspace-terminals.json')
@@ -98,7 +103,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
 
   function save(): void {
     if (disposed) return
-    const list = [...all.values()].filter((t) => t.info.running).map((t): SavedTerminal => ({ worktreeId: t.info.worktreeId, path: t.cwd, kind: t.info.agent || process.platform === 'win32' ? t.info.kind : 'shell', title: t.info.title, sessionId: t.info.agent ? t.sessionId : null }))
+    const list = [...all.values()].filter((t) => t.info.running && t.info.worktreeId !== ATTACHED).map((t): SavedTerminal => ({ worktreeId: t.info.worktreeId, path: t.cwd, kind: t.info.agent || process.platform === 'win32' ? t.info.kind : 'shell', title: t.info.title, sessionId: t.info.agent ? t.sessionId : null }))
     try {
       writeFileSync(`${file}.tmp`, stringifySavedTerminals(list))
       renameSync(`${file}.tmp`, file)
@@ -138,13 +143,13 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
     // A goal that starts with a dash must not be read as an option.
     const prompt = o.prompt?.replace(/^(?=-)/, ' ')
     const words = launchArgs(kind, { resume, sessionId: newSessionId, settingsFile, hasPrompt: !!prompt })
-    const { file: shell, args } = command(kind, words, process.env, process.platform)
+    const { file: shell, args } = o.attach ?? command(kind, words, process.env, process.platform)
     let pty: IPty
     try {
       const { spawn } = await import('node-pty')
       pty = spawn(shell, args, {
         name: 'xterm-256color', cwd, cols: size(o.cols, 500, 100), rows: size(o.rows, 300, 30),
-        env: { ...terminalEnv({ ...process.env, SHELL: windows ? process.env.SHELL : shell }), ...(prompt ? { HASZNO_PROMPT: prompt } : {}) }
+        env: { ...terminalEnv({ ...process.env, SHELL: windows || o.attach ? process.env.SHELL : shell }), ...(prompt ? { HASZNO_PROMPT: prompt } : {}) }
       })
     } catch (err) {
       main.log('terminál indítása', err)
@@ -154,7 +159,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
     const n = (numbers.get(key) ?? 0) + 1
     numbers.set(key, n)
     const t: Running = {
-      info: { id, worktreeId, kind, title: n > 1 ? `${TITLE[kind]} ${n}` : TITLE[kind], running: true, activity: 'idle', agent: kind !== 'shell' && !windows },
+      info: { id, worktreeId, kind, title: o.attach ? o.attach.title : n > 1 ? `${TITLE[kind]} ${n}` : TITLE[kind], running: true, activity: 'idle', agent: kind !== 'shell' && !windows },
       pty, history: '', pending: '', timer: null, cwd, sessionId: resume ? newSessionId : null, newSessionId, dir, watcher: null, outputAt: 0, inputAt: 0
     }
     all.set(id, t)
@@ -184,6 +189,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
       if (!all.has(id) || disposed) return
       setActivity(t, 'idle')
       main.send('terminals.exit', id, exitCode)
+      // Nobody can close this one in the list, so it must not count towards the limit.
+      if (o.attach) { all.delete(id); rmSync(dir, { recursive: true, force: true }) }
       save()
     })
     save()
@@ -263,6 +270,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   return {
     hasRunning: (worktreeId) => [...all.values()].some((t) => t.info.worktreeId === worktreeId && t.info.running),
     start: (o) => start({ ...o, cwd: lookup().worktreePath(o.worktreeId) }),
+    attach: ({ cwd, ...attach }) => start({ worktreeId: ATTACHED, kind: 'shell', cwd, attach }),
+    isRunning: (id) => all.get(id)?.info.running ?? false,
     claudeUsage: () => usage,
     dispose: () => {
       disposed = true

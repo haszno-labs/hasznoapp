@@ -376,13 +376,15 @@ let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
 let workspace: ReturnType<typeof installWorkspace> | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
+let agentKey: (() => PairResult | null) | null = null
 let sessionSync: ReturnType<typeof installSessionSync> | null = null
 let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | null = null
 
-/** Local Haszno agent: the user's own Claude Code via ACP, with Haszno as its only MCP server. */
+/** BLUE, the local Haszno agent: the user's own Claude Code via ACP, with Haszno as its only MCP server. */
 function installAgent(agentCtx: AppContext): (url: string) => boolean {
   const userData = app.getPath('userData')
   const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage)
+  agentKey = tokens.get
   const cwd = path.join(userData, 'agent-workdir')
   let current: AgentSession | null = null
   let active: PairResult | null = null
@@ -510,7 +512,8 @@ function refreshMenus(): void {
       openDiagnostics: () => diagnostics?.open(),
       toggleAgent: () => agentPanel?.toggle(),
       openInBrowser: () => void sessionSync?.openInBrowser(),
-      openWorkspace: () => workspace?.open()
+      openWorkspace: () => workspace?.open(),
+      openBlueTeam: () => workspace?.open('blue')
     })
   )
   // The tray adds its own two items itself; give it everyone else's.
@@ -585,7 +588,8 @@ function paletteActions(): PaletteAction[] {
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
-    { id: 'agent', title: 'Haszno agent', subtitle: 'A saját Claude-oddal dolgozik a boltodon', keywords: ['agent', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
+    { id: 'blue-team', title: 'BLUE csapata', subtitle: 'Több ügynök szerkeszti a weboldalad, külön panelekben', keywords: ['blue', 'swarm', 'csapat', 'tmux', 'weboldal', 'szerkesztő', 'ügynök'], run: () => workspace?.open('blue') },
+    { id: 'agent', title: 'BLUE', subtitle: 'A Haszno ügynöke: a saját Claude-oddal dolgozik a boltodon', keywords: ['blue', 'agent', 'ügynök', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
     { id: 'workspace', title: 'Munkaterület', subtitle: 'Projektek, worktree-k, terminálok, artifactok', keywords: ['worktree', 'terminál', 'terminal', 'artifact', 'projekt', 'orca'], run: () => workspace?.open() },
     ...(accounts?.paletteActions() ?? [])
   ]
@@ -674,7 +678,13 @@ function installFeatures(): void {
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
     ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => [...autoLoginItems(settings), ...confirmSavedLoginItems(settings)])],
     ['workspace', () => {
-      workspace = installWorkspace(makeContext('workspace', base), app.getPath('userData'))
+      const workspaceCtx = makeContext('workspace', base)
+      workspace = installWorkspace(workspaceCtx, app.getPath('userData'), {
+        origin: workspaceCtx.appOrigin,
+        get: () => agentKey?.() ?? null,
+        connect: () => { workspaceCtx.showWindow(); agentPanel?.open() },
+        openEditor: () => workspaceCtx.navigate(new URL('/app/webshop/editor', workspaceCtx.appOrigin).href)
+      })
       app.once('will-quit', () => workspace?.dispose())
     }],
     ['palette', () => installCommandPalette(makeContext('palette', base), paletteActions)]
