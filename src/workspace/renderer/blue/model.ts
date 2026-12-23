@@ -1,0 +1,38 @@
+// Texts and small rules of BLUE's page; no React here.
+import type { BlueAgentState, BlueRun, BlueState } from '../../types'
+
+export const STATE_LABEL: Record<BlueAgentState, string> = { working: 'Dolgozik', waiting: 'Rád vár', done: 'Kész', blocked: 'Elakadt', idle: 'Várakozik', stopped: 'Leállt' }
+export const STATE_DOT: Record<BlueAgentState, string> = {
+  working: 'bg-busy motion-safe:animate-pulse', waiting: 'bg-claude', done: 'bg-ok', blocked: 'bg-destructive', idle: 'bg-muted-foreground', stopped: 'bg-accent'
+}
+
+export const pageName = (page: string): string => page === 'home' ? 'főoldal' : page
+
+export function whoName(run: BlueRun, id: string): string {
+  if (id === 'owner') return 'Te'
+  if (id === 'blue') return 'BLUE'
+  return run.agents.find((a) => a.id === id)?.name ?? 'Ügynök'
+}
+
+export interface Need { title: string; text: string; copy?: string; connect?: string }
+/** What is still missing before BLUE can start; one thing at a time, in the order it must be done. */
+export function missing(s: BlueState): Need | null {
+  if (!s.supported) return { title: 'Windowson még nem megy', text: 'BLUE csapata tmux-panelekben dolgozik, ez egyelőre Linuxon és macOS-en érhető el.' }
+  if (!s.tmux) return { title: 'Hiányzik a tmux', text: 'Ez nyitja a paneleket. Linuxon ezzel telepítheted, macOS-en: brew install tmux.', copy: 'sudo apt install tmux' }
+  if (!s.claude) return { title: 'Hiányzik a Claude Code', text: 'BLUE és a csapata a saját Claude-előfizetéseddel dolgozik.', copy: 'curl -fsSL https://claude.ai/install.sh | bash' }
+  if (s.access === 'none') return { title: 'Kösd össze a Haszno-fiókoddal', text: 'BLUE így éri el a webshopod. A kulcs ezen a gépen, titkosítva marad, az ügynökök nem látják.', connect: 'Összekötés' }
+  if (s.access === 'read') return { title: 'Írási jog kell hozzá', text: 'A mostani kulcs csak olvas. BLUE írási joggal vázlatot tud menteni, közzétenni azzal sem tud.', connect: 'Írási jog megadása' }
+  return null
+}
+
+export const EXAMPLES: readonly string[] = [
+  'Frissítsd a főoldalt és a Rólunk oldalt karácsonyi hangulatúra. Az árakhoz ne nyúlj.',
+  'Nézd át az összes oldalt: javítsd a szövegeket, és szólj, ha valami hiányzik.',
+  'Készíts Gyakori kérdések és Szállítás oldalt, és tedd be őket a menübe.'
+]
+
+/** "13:45" in local time. */
+export function clock(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('hu', { hour: '2-digit', minute: '2-digit' })
+}

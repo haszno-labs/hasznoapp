@@ -46,6 +46,19 @@ Az app nem olvassa a böngésző sütijeit. A belépett oldal a haszno.com-tól 
 kötött: más program, ami elkapja a `haszno://login` linket, nem tud vele belépni. A kijelentkezés nem szinkronizálódik:
 mindkét helyen külön kell kilépni.
 
+## BLUE és a csapata
+
+**BLUE** a Haszno ügynöke. A jobb oldali panelen egyedül segít, a **Nézet → BLUE csapata** oldalon pedig ő a koordinátor:
+leírod, mit szeretnél a weboldaladon, ő szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
+
+- Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
+- **Minden változás vázlatba kerül.** Közzétenni vagy oldalt törölni egyik ügynök sem tud, azt te teszed a szerkesztőben.
+- Egy munkás csak a saját oldalát írhatja. Ezt az app ellenőrzi, nem az ügynök jóindulata.
+- A Haszno-kulcs az appban marad: az ügynökök egy helyi (127.0.0.1) kapun át, saját, a futással megszűnő kulccsal dolgoznak.
+  Parancssoruk, fájlhozzáférésük és böngészőjük nincs.
+- A panelek saját tmux-szerveren futnak, a te munkameneteidhez nem nyúlnak: `tmux -L haszno-blue attach`.
+  Az app bezárása után is megmaradnak, a következő indításkor BLUE folytatja. Végleg a **Csapat leállítása** gomb zárja be őket.
+
 ## Google Ads az agentben
 
 Ha a gépen van **`haszno` CLI ≥ 0.14.0** (`npm i -g @haszno/cli`) és be van állítva a Google Ads (`haszno ads setup`),

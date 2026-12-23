@@ -53,6 +53,35 @@ export interface FileDiff { rel: string; binary: boolean; truncated: boolean; hu
 /** One goal given to several agents, each in its own worktree. */
 export interface Race { id: string; projectId: string; goal: string; createdAt: string; entries: { worktreeId: string; branch: string; kind: 'claude' | 'codex' }[]; winnerId: string | null }
 
+/** BLUE, the coordinator, and its workers. working: busy. waiting: asks the owner something. done/blocked: reported to BLUE. */
+export type BlueAgentState = 'working' | 'waiting' | 'done' | 'blocked' | 'idle' | 'stopped'
+/** page: the one page of the webshop a worker edits; null for BLUE itself. pane: its tmux pane. */
+export interface BlueAgent { id: string; name: string; page: string | null; state: BlueAgentState; pane: string | null }
+/** from/to: 'owner', 'blue' or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
+export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string }
+export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[] }
+export interface BlueShop { slug: string; name: string }
+export interface BlueState {
+  /** false on Windows: there is no tmux. */
+  supported: boolean
+  tmux: boolean
+  claude: boolean
+  access: 'none' | 'read' | 'write'
+  starting: boolean
+  run: BlueRun | null
+  past: BlueRun[]
+  /** For the owner's own terminal. */
+  attachCommand: string
+}
+/** The app's Haszno key and the main window; implemented in main.ts. */
+export interface HasznoAccess {
+  origin: string
+  get(): { token: string; scope: 'read' | 'write' } | null
+  /** Opens the panel where the key is made or upgraded. */
+  connect(): void
+  openEditor(): void
+}
+
 /** Position of the preview inside the window, in CSS pixels. */
 export interface PreviewBounds { x: number; y: number; width: number; height: number }
 export interface PreviewState { url: string; title: string; loading: boolean; error: string | null; picking: boolean }
@@ -160,6 +189,23 @@ export interface WorkspaceApi {
     openExternally(artifactId: string): Promise<void>
   }
   usage: { get(refresh: boolean): Promise<ProviderUsage[]> }
+  blue: {
+    state(): Promise<BlueState>
+    onState(listener: (state: BlueState) => void): () => void
+    shops(): Promise<BlueShop[]>
+    start(goal: string, shop: string | null): Promise<void>
+    say(text: string): Promise<void>
+    /** Ends every panel; saved draft changes stay. */
+    stop(): Promise<void>
+    /** Brings an agent's panel to the front, alone when zoom is set. */
+    show(agentId: string, zoom: boolean): Promise<void>
+    /** The terminal that shows the tmux session. */
+    terminal(): Promise<TerminalInfo>
+    connect(): Promise<void>
+    openEditor(): Promise<void>
+  }
+  /** The app asks for a page of this window. */
+  onPage(listener: (page: 'blue') => void): () => void
 }
 
 /** What each main-process module gets. */

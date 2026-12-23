@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { after, test } from 'node:test'
+import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
+import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
+import { installBlue, teamEnv } from './index'
+import { cleanName, cleanText, guardCall, hasznoToolAllowed, launchScript, parseSaved } from './logic'
+
+const WORKER = { id: 'w-1', page: 'rolunk' }
+const batch = (...ops: unknown[]) => guardCall(WORKER, null, 'haszno_webshop_page_batch', { ops })
+
+test('a worker writes only its own page', () => {
+  assert.equal(batch({ op: 'update_widget', page: 'rolunk', id: 'a', set: {} }).ok, true)
+  for (const op of [
+    { op: 'update_widget', page: 'home', id: 'a', set: {} },
+    { op: 'move_widget', page: 'rolunk', id: 'a', toPage: 'home' },
+    { op: 'update_page', page: 'rolunk', set: { slug: 'masik' } },
+    { op: 'delete_page', page: 'rolunk' }, { op: 'create_page', slug: 'uj', title: 'Új' },
+    { op: 'some_new_op', page: 'rolunk' }, { op: 'update_widget', id: 'a' }, null, 'x'
+  ]) assert.equal(batch({ op: 'remove_widget', page: 'rolunk', id: 'a' }, op).ok, false, JSON.stringify(op))
+  assert.equal(guardCall(WORKER, null, 'haszno_webshop_set_page_seo', { page: 'home', seo: null }).ok, false)
+})
+
+test('an op without a page hands back the ids to look up', () => {
+  const v = batch({ op: 'set_visibility', id: 'w1', hidden: true }, { op: 'add_column', sectionId: 's1' },
+    { op: 'add_widget', page: 'rolunk', into: { columnId: 'c1' }, widget: {} }, { op: 'move_widget', page: 'rolunk', id: 'x', toColumnId: 'c2' })
+  assert.deepEqual(v.ok && v.ids, ['w1', 's1', 'c1', 'c2'])
+})
+
+test('nobody can publish or delete, and the shop is fixed', () => {
+  for (const id of ['blue', 'w-1']) {
+    for (const tool of ['haszno_webshop_publish', 'haszno_webshop_unpublish_page', 'haszno_webshop_apply_theme_patch', 'haszno_api_call', 'haszno_create_coupon']) {
+      assert.equal(hasznoToolAllowed(id, tool), false)
+    }
+  }
+  assert.equal(hasznoToolAllowed('blue', 'haszno_webshop_page_batch'), false)
+  const v = guardCall({ id: 'blue', page: null }, 'bolt', 'haszno_webshop_set_brand', { slug: 'masik-bolt', primaryColor: '#112233' })
+  assert.deepEqual(v.ok && v.args, { slug: 'bolt', primaryColor: '#112233' })
+  const w = guardCall({ id: 'blue', page: null }, null, 'haszno_webshop_inspect', { slug: 'masik-bolt' })
+  assert.deepEqual(w.ok && w.args, {})
+})
+
+test('text that reaches a terminal or a tmux border is harmless', () => {
+  assert.equal(cleanText('a\x1b[201~\x03b\r\nc', 100), 'a [201~ b\nc')
+  assert.equal(cleanName('Fő#{oldal}  #(rm) "x"'), 'Fő oldal rm x')
+  assert.ok(launchScript({ claude: "/a b/cla'ude", dir: '/d', name: 'BLUE' }).includes(`exec '/a b/cla'\\''ude' --tools ''`))
+  assert.deepEqual(Object.keys(teamEnv({ PATH: '/bin', HASZNO_API_TOKEN: 'x', MY_SECRET: 'x', TMUX: 'x', CLAUDECODE: '1' })).sort(), ['COLORTERM', 'PATH', 'TERM', 'TERM_PROGRAM'])
+})
+
+test('a damaged state file is an empty state', () => {
+  for (const s of ['', '{', '{"version":1,"run":{"id":"../x"}}', '{"version":2}']) assert.equal(parseSaved(s).run, null)
+})
+
+test('the gate knows who speaks', async () => {
+  const keys: Record<string, string> = { blue: 'k1', 'w-1': 'k2' }
+  const gate = await openGate(null, () => keys, { tools: async () => [], call: async (id, tool) => ok(`${id}:${tool}`), log: () => undefined })
+  try {
+    const post = (key: string, headers: Record<string, string> = {}): Promise<Response> => fetch(`http://127.0.0.1:${gate.port}/mcp`, {
+      method: 'POST', headers: { authorization: `Bearer ${key}`, ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } })
+    })
+    const said = parseRpc(await (await post('k2')).text()).result as ToolResult
+    assert.equal(said.content[0].text, 'w-1:x')
+    assert.equal((await post('rossz')).status, 401)
+    assert.equal((await post('k2', { origin: 'https://haszno.com' })).status, 403)
+    delete keys['w-1']
+    assert.equal((await post('k2')).status, 401)
+  } finally { gate.close() }
+})
+
+const tmux = ((): string | null => {
+  if (process.platform === 'win32') return null
+  try { return execFileSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim() || null } catch { return null }
+})()
+
+test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 'no tmux here' }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'haszno-blue-'))
+  // Stands in for Claude Code: keeps its panel open and shows what is typed into it.
+  const claude = path.join(box, 'bin', 'claude')
+  mkdirSync(path.dirname(claude))
+  writeFileSync(claude, '#!/bin/sh\nexec cat\n')
+  chmodSync(claude, 0o755)
+  const socket = `haszno-test-${process.pid}`
+  const onTmux = (...args: string[]): string => execFileSync(tmux!, ['-L', socket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const handlers = new Map<string, (...a: unknown[]) => unknown>()
+  const calls: [string, unknown][] = []
+  let token = 'haszno_kulcs'
+  const main: WorkspaceMainContext = {
+    userDataDir: box, handle: (c, fn) => void handlers.set(c, fn), on: () => undefined, send: () => undefined, pickFolder: async () => null,
+    openPath: async () => undefined, trash: async () => undefined, notify: () => undefined, log: () => undefined
+  }
+  const deps: Parameters<typeof installBlue>[1] = {
+    socket, access: { origin: 'https://haszno.test', get: () => ({ token, scope: 'write' }), connect: () => undefined, openEditor: () => undefined },
+    find: async (p) => p === 'tmux' ? tmux : claude, isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
+    haszno: {
+      tools: async () => ['haszno_webshop_page_batch', 'haszno_webshop_publish', 'haszno_webshop_inspect'].map((name) => ({ name, description: '', inputSchema: {} })),
+      call: async (t, name, args) => { calls.push([name, args]); return t === 'haszno_kulcs' ? ok('{"widgets":[{"id":"sajat"}]}') : refused('?') }
+    }
+  }
+  const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T
+  let blue = installBlue(main, deps)
+  const state = (): Promise<BlueState> => call('blue.state')
+  const agent = async (name: string): Promise<BlueAgent> => (await state()).run!.agents.find((a) => a.name === name)!
+  /** Speaks as one agent, with the key from its own file. */
+  const as = async (name: string, method: string, params: unknown): Promise<unknown> => {
+    const file = path.join(box, 'blue', 'runs', (await state()).run!.id, (await agent(name)).id, 'mcp.json')
+    const server = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: { blue: { url: string; headers: Record<string, string> } } }).mcpServers.blue
+    const res = await fetch(server.url, { method: 'POST', headers: server.headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+    return parseRpc(await res.text()).result
+  }
+  const use = async (name: string, tool: string, args: unknown): Promise<ToolResult> => await as(name, 'tools/call', { name: tool, arguments: args }) as ToolResult
+  const toolsOf = async (name: string): Promise<string[]> => (await as(name, 'tools/list', {}) as { tools: { name: string }[] }).tools.map((t) => t.name)
+
+  try {
+    await call('blue.start', 'Karácsonyi főoldal', 'bolt')
+    assert.deepEqual((await toolsOf('BLUE')).filter((n) => n.startsWith('haszno')), ['haszno_webshop_inspect'])
+    assert.equal((await use('BLUE', 'start_agent', { name: 'Főoldal', page: 'home', task: 'Írd át a címet.' })).isError, undefined)
+    assert.equal((await use('BLUE', 'start_agent', { name: 'Másik', page: 'home', task: 'x' })).isError, true)
+    await use('BLUE', 'start_agent', { name: 'Rólunk', page: 'rolunk', task: 'x' })
+    assert.deepEqual(await toolsOf('Főoldal'), ['report', 'haszno_webshop_page_batch'])
+    assert.equal(onTmux('list-panes', '-s', '-t', '=blue').trim().split('\n').length, 3)
+
+    // A worker: its own page passes; a foreign widget and BLUE's tools do not.
+    assert.equal((await use('Főoldal', 'start_agent', { name: 'x', page: 'x', task: 'x' })).isError, true)
+    assert.equal((await use('Főoldal', 'haszno_webshop_page_batch', { ops: [{ op: 'set_visibility', id: 'idegen', hidden: true }] })).isError, true)
+    const ops = [{ op: 'set_visibility', id: 'sajat', hidden: true }]
+    assert.equal((await use('Főoldal', 'haszno_webshop_page_batch', { ops })).isError, undefined)
+    assert.deepEqual(calls.filter(([n]) => n === 'haszno_webshop_page_batch'), [['haszno_webshop_page_batch', { ops, slug: 'bolt' }]])
+
+    await use('Főoldal', 'report', { status: 'done', text: 'Új cím a hero-ban.' })
+    assert.equal((await agent('Főoldal')).state, 'done')
+    assert.match(onTmux('capture-pane', '-p', '-J', '-t', (await agent('BLUE')).pane!), /\[Jelentés: Főoldal \(home\) – kész\] Új cím a hero-ban\./)
+
+    // The app restarts while the panels go on.
+    blue.dispose()
+    blue = installBlue(main, deps)
+    await blue.ready
+    assert.deepEqual(JSON.parse((await use('BLUE', 'list_agents', {})).content[0].text), [{ name: 'Főoldal', page: 'home', state: 'done' }, { name: 'Rólunk', page: 'rolunk', state: 'working' }])
+
+    // Another account's key must not be used for this run.
+    token = 'masik_fiok'
+    assert.equal((await use('BLUE', 'haszno_webshop_inspect', {})).isError, true)
+    token = 'haszno_kulcs'
+
+    await use('BLUE', 'finish_run', { summary: 'Kész a főoldal.' })
+    const done = (await state()).run!
+    assert.deepEqual([done.state, done.summary, done.agents.map((a) => a.state)], ['finished', 'Kész a főoldal.', ['working', 'stopped', 'stopped']])
+    await call('blue.stop')
+    const end = await state()
+    assert.deepEqual([end.run, end.past.length], [null, 1])
+    assert.equal(readFileSync(path.join(box, 'blue', 'state.json'), 'utf8').includes('haszno_kulcs'), false)
+  } finally {
+    blue.dispose()
+    try { onTmux('kill-server') } catch { /* already gone */ }
+    rmSync(box, { recursive: true, force: true })
+  }
+})

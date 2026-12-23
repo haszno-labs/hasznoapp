@@ -1,0 +1,432 @@
+// BLUE: the owner gives one goal, BLUE opens tmux panels with workers and leads them through the Haszno website editor.
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { rename, writeFile } from 'node:fs/promises'
+import * as path from 'node:path'
+import type { BlueAgent, BlueRun, BlueShop, BlueState, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
+import { claudeSettings, parseActivity } from '../agent-hooks'
+import { UserError } from '../repos'
+import { terminalEnv } from '../terminals'
+import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolResult } from './gate'
+import {
+  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, isPage, isReportStatus, isWrite, launchScript,
+  MAX_WORKERS, parseSaved, reportText, saveLabel, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
+} from './logic'
+import { attachArgs, createPanels, type Panels } from './tmux'
+
+const TICK_MS = 1500
+const MESSAGES_MAX = 300
+
+export interface BlueDeps {
+  access: HasznoAccess
+  /** Absolute path of a program, or null. Launchers that ask questions first (version-manager shims) are skipped. */
+  find(program: 'tmux' | 'claude'): Promise<string | null>
+  attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
+  isRunning(terminalId: string): boolean
+  haszno?: Haszno
+  socket?: string
+}
+
+/** The user's environment without keys, and without a tmux that happens to surround this app. */
+export function teamEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
+}
+
+interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean }
+
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
+  const { access, socket = TMUX_SOCKET } = deps
+  const haszno = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href)
+  const root = path.join(main.userDataDir, 'blue')
+  const work = path.join(root, 'work')
+  const file = path.join(root, 'state.json')
+  let saved = parseSaved((() => { try { return readFileSync(file, 'utf8') } catch { return '' } })())
+  let gate: Gate | null = null
+  let panels: Panels | null = null
+  let ticker: NodeJS.Timeout | null = null
+  let upstream: Promise<ToolDef[]> | null = null
+  let terminal: TerminalInfo | null = null
+  let starting = false
+  let disposed = false
+  const live = new Map<string, Live>()
+
+  const run = (): BlueRun | null => saved.run
+  const open = (): BlueRun => {
+    if (!saved.run || saved.run.state === 'stopped' || !panels) throw new UserError('BLUE most nem fut.')
+    return saved.run
+  }
+  const account = (token: string): string => createHash('sha256').update(token).digest('hex').slice(0, 32)
+  const dirOf = (runId: string, agentId: string): string => path.join(root, 'runs', runId, agentId)
+  const liveOf = (id: string): Live => {
+    let l = live.get(id)
+    if (!l) live.set(id, l = { seenAt: 0, toldAt: Date.now(), reported: false, nudged: false })
+    return l
+  }
+
+  let saving: Promise<void> = Promise.resolve()
+  function changed(): void {
+    const json = JSON.stringify({ version: 1, ...saved })
+    saving = saving.then(async () => {
+      await writeFile(`${file}.tmp`, json, { mode: 0o600 })
+      await rename(`${file}.tmp`, file)
+    }).catch((err) => main.log('blue: save', err))
+    void state().then((s) => { if (!disposed) main.send('blue.state', s) }, (err) => main.log('blue: state', err))
+  }
+  function patch(p: Partial<BlueRun>): void {
+    if (saved.run) saved = { ...saved, run: { ...saved.run, ...p } }
+    changed()
+  }
+  const patchAgent = (id: string, p: Partial<BlueAgent>): void => patch({ agents: (run()?.agents ?? []).map((a) => a.id === id ? { ...a, ...p } : a) })
+  const note = (from: string, to: string, text: string, kind: 'message' | 'save' = 'message'): void =>
+    patch({ messages: [...(run()?.messages ?? []), { at: new Date().toISOString(), from, to, kind, text: text.slice(0, 4000) }].slice(-MESSAGES_MAX) })
+
+  async function state(): Promise<BlueState> {
+    const [tmux, claude] = process.platform === 'win32' ? [null, null] : await Promise.all([deps.find('tmux'), deps.find('claude')])
+    return {
+      supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', starting,
+      run: saved.run, past: saved.past, attachCommand: `tmux -L ${socket} attach`
+    }
+  }
+
+  // ── Agents ──────────────────────────────────────────────────────────────
+
+  async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
+    const claude = await deps.find('claude')
+    const r = saved.run
+    if (!claude || !panels || !gate || !r) throw new UserError('A Claude Code nem található ezen a gépen.')
+    const dir = dirOf(r.id, agent.id)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const key = randomBytes(32).toString('hex')
+    const put = (name: string, text: string): void => writeFileSync(path.join(dir, name), text, { mode: 0o600 })
+    put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }))
+    put('settings.json', claudeSettings(dir, null))
+    put('system.txt', o.system)
+    put('task.txt', o.task)
+    put('start.sh', launchScript({ claude, dir, name: agent.name }))
+    saved = { ...saved, keys: { ...saved.keys, [agent.id]: key } }
+    live.set(agent.id, { seenAt: 0, toldAt: Date.now(), reported: false, nudged: false })
+    patch({ agents: [...r.agents, agent] })
+    const panel = { cwd: work, script: path.join(dir, 'start.sh'), name: agent.page ? `${agent.name} (${agent.page})` : agent.name }
+    try {
+      const pane = agent.id === BLUE_ID ? await panels.open({ ...panel, conf: path.join(root, 'tmux.conf') }) : await panels.add(panel)
+      patchAgent(agent.id, { pane })
+    } catch (err) {
+      forgetKey(agent.id)
+      patch({ agents: (run()?.agents ?? []).filter((a) => a.id !== agent.id) })
+      main.log('blue: panel', err)
+      throw new UserError('A tmux-panel nem nyílt meg.')
+    }
+  }
+  function forgetKey(id: string): void {
+    const { [id]: _gone, ...keys } = saved.keys
+    saved = { ...saved, keys }
+  }
+  /** Types a message into a panel; what the agent did before it no longer counts as its answer. */
+  async function tell(id: string, text: string): Promise<void> {
+    const agent = run()?.agents.find((a) => a.id === id)
+    if (!agent?.pane || agent.state === 'stopped' || !panels) throw new UserError('Ez az ügynök már nem fut.')
+    await panels.type(agent.pane, text)
+    Object.assign(liveOf(id), { toldAt: Date.now(), reported: false, nudged: false })
+    patchAgent(id, { state: 'working' })
+  }
+  async function stopWorker(a: BlueAgent): Promise<void> {
+    forgetKey(a.id)
+    patchAgent(a.id, { state: 'stopped', pane: null })
+    if (a.pane) await panels?.close(a.pane)
+  }
+  const worker = (r: BlueRun, name: unknown): BlueAgent => {
+    const wanted = cleanName(name).toLocaleLowerCase('hu')
+    const found = activeWorkers(r).find((a) => a.name.toLocaleLowerCase('hu') === wanted)
+    if (!found) throw new UserError(`No running agent has this name. Running: ${activeWorkers(r).map((a) => a.name).join(', ') || 'none'}.`)
+    return found
+  }
+
+  // ── The team's tools ────────────────────────────────────────────────────
+
+  // One at a time, so two quick start_agent calls cannot take the same page or one panel too many.
+  let opening: Promise<unknown> = Promise.resolve()
+  function startWorker(args: Record<string, unknown>): Promise<ToolResult> {
+    const job = opening.then(async () => {
+      const r = open()
+      const name = cleanName(args.name)
+      const task = cleanText(args.task, 8000)
+      if (!name || !task) return refused('name and task are required.')
+      if (!isPage(args.page)) return refused('page must be "home" or the slug of a page.')
+      const now = activeWorkers(r)
+      if (now.length >= MAX_WORKERS) return refused(`Already ${MAX_WORKERS} workers. Stop one that has finished, or wait for a report.`)
+      if (now.some((a) => a.page === args.page)) return refused(`"${args.page}" already has a worker: ${now.find((a) => a.page === args.page)!.name}. Use message_agent.`)
+      if (name.toLocaleLowerCase('hu') === 'blue' || now.some((a) => a.name.toLocaleLowerCase('hu') === name.toLocaleLowerCase('hu'))) return refused('This name is taken.')
+      const agent: BlueAgent = { id: `w-${randomUUID().slice(0, 8)}`, name, page: args.page, state: 'working', pane: null }
+      await launch(agent, { system: workerPrompt({ name, page: args.page, shop: r.shop }), task })
+      note(BLUE_ID, agent.id, task)
+      return ok(`Started "${name}" on "${args.page}". Its report arrives here as a message; end your turn when nothing else is left to start.`)
+    })
+    opening = job.catch(() => undefined)
+    return job
+  }
+
+  async function teamCall(agent: BlueAgent, name: string, args: Record<string, unknown>): Promise<ToolResult | null> {
+    const r = open()
+    if (agent.id !== BLUE_ID) {
+      if (name !== 'report') return null
+      const text = cleanText(args.text, 3000)
+      if (!isReportStatus(args.status) || !text) return refused('status and text are required.')
+      note(agent.id, BLUE_ID, text)
+      if (args.status !== 'progress') {
+        liveOf(agent.id).reported = true
+        patchAgent(agent.id, { state: args.status })
+        await tell(BLUE_ID, reportText(agent.name, agent.page, args.status, text))
+      }
+      return ok(args.status === 'progress' ? 'Noted.' : 'BLUE has it. End your turn now.')
+    }
+    switch (name) {
+      case 'start_agent': return startWorker(args)
+      case 'list_agents': return ok(r.agents.filter((a) => a.id !== BLUE_ID).map((a) => ({ name: a.name, page: a.page, state: a.state })))
+      case 'message_agent': {
+        const to = worker(r, args.name)
+        const text = cleanText(args.text, 8000)
+        if (!text) return refused('text is required.')
+        await tell(to.id, fromBlue(text))
+        note(BLUE_ID, to.id, text)
+        return ok('Sent.')
+      }
+      case 'read_agent': {
+        const { pane } = worker(r, args.name)
+        return ok(pane && panels ? await panels.read(pane, 40) : '')
+      }
+      case 'stop_agent': {
+        await stopWorker(worker(r, args.name))
+        return ok('Closed.')
+      }
+      case 'tell_owner': {
+        const text = cleanText(args.text, 3000)
+        if (!text) return refused('text is required.')
+        note(BLUE_ID, 'owner', text)
+        main.notify('BLUE', text.slice(0, 200))
+        return ok('Shown to the owner. An answer arrives here as a message.')
+      }
+      case 'finish_run': {
+        const summary = cleanText(args.summary, 4000)
+        if (!summary) return refused('summary is required.')
+        for (const a of activeWorkers(r)) await stopWorker(a)
+        note(BLUE_ID, 'owner', summary)
+        patch({ state: 'finished', summary })
+        main.notify('BLUE elkészült', summary.slice(0, 200))
+        return ok('The owner sees the summary. End your turn.')
+      }
+      default: return null
+    }
+  }
+
+  // ── Haszno's tools, through the app ─────────────────────────────────────
+
+  function token(): string {
+    const a = access.get()
+    if (!a) throw new UserError('Nincs Haszno-kulcs: a tulajdonosnak csatlakoztatnia kell az appot.')
+    if (account(a.token) !== saved.account) throw new UserError('Közben másik Haszno-fiók vagy kulcs lett aktív. Ez a futás nem folytatható, a tulajdonosnak újat kell indítania.')
+    return a.token
+  }
+  // Writes go one after the other: each saves the whole draft, and Haszno refuses the slower of two at the same moment.
+  let writing: Promise<unknown> = Promise.resolve()
+  async function hasznoCall(agent: BlueAgent, name: string, raw: unknown): Promise<ToolResult> {
+    const verdict = guardCall(agent, open().shop, name, raw)
+    if (!verdict.ok) return refused(verdict.error)
+    if (!isWrite(name)) return haszno.call(token(), name, verdict.args)
+    const job = writing.then(async () => {
+      if (verdict.ids.length) {
+        const page = await haszno.call(token(), 'haszno_webshop_inspect_page', { page: agent.page, ...(open().shop ? { slug: open().shop } : {}) })
+        const text = page.content.map((c) => c.text).join('')
+        const foreign = verdict.ids.find((id) => !text.includes(JSON.stringify(id)))
+        if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
+      }
+      const result = await haszno.call(token(), name, verdict.args)
+      if (!result.isError && verdict.args.dryRun !== true) note(agent.id, 'owner', agent.page ?? saveLabel(name, verdict.args), 'save')
+      return result
+    })
+    writing = job.catch(() => undefined)
+    return job
+  }
+
+  const agentOf = (id: string): BlueAgent => {
+    const agent = run()?.agents.find((a) => a.id === id)
+    if (!agent) throw new UserError('Unknown agent.')
+    return agent
+  }
+  async function ensureGate(): Promise<void> {
+    gate ??= await openGate(saved.port, () => saved.keys, {
+      log: main.log,
+      async tools(id) {
+        upstream ??= haszno.tools(token())
+        const theirs = await upstream.catch((err: unknown) => { upstream = null; throw err })
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
+      },
+      async call(id, name, args) {
+        const agent = agentOf(id)
+        const own = await teamCall(agent, name, typeof args === 'object' && args !== null ? args as Record<string, unknown> : {})
+        return own ?? hasznoCall(agent, name, args)
+      }
+    })
+    saved = { ...saved, port: gate.port }
+  }
+
+  // ── Watching the panels ─────────────────────────────────────────────────
+
+  let looking = false
+  async function look(): Promise<void> {
+    const r = saved.run
+    if (looking || !panels || !r || r.state === 'stopped') return
+    looking = true
+    try {
+      const panes = await panels.list()
+      for (const a of r.agents) {
+        if (a.state === 'stopped' || !a.pane) continue
+        if (panes.get(a.pane) !== false) {
+          forgetKey(a.id)
+          patchAgent(a.id, { state: 'stopped' })
+          if (a.id !== BLUE_ID && !liveOf(a.id).reported) await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'A panel bezárult jelentés nélkül.')).catch(() => undefined)
+          continue
+        }
+        const l = liveOf(a.id)
+        const f = path.join(dirOf(r.id, a.id), 'activity')
+        let at = 0, activity: ReturnType<typeof parseActivity> = null
+        try { at = statSync(f).mtimeMs; activity = parseActivity(readFileSync(f, 'utf8')) } catch { continue }
+        if (at <= l.seenAt || at < l.toldAt || !activity) continue
+        l.seenAt = at
+        if (l.reported) continue
+        if (activity === 'working') { if (a.state !== 'working') patchAgent(a.id, { state: 'working' }); continue }
+        // Claude Code also "notifies" when it has been idle for a while after its turn: that is no question.
+        if (activity === 'waiting' && a.state === 'working') {
+          patchAgent(a.id, { state: 'waiting' })
+          main.notify(`${a.name} rád vár`, 'Nézd meg a paneljét.')
+        }
+        if (activity !== 'done') continue
+        patchAgent(a.id, { state: 'idle' })
+        if (a.id === BLUE_ID || l.nudged) continue
+        l.nudged = true
+        await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'Befejezte a kört jelentés nélkül. Nézd meg a panelját (read_agent), vagy írj neki.'))
+      }
+    } catch (err) { main.log('blue: watch', err) } finally { looking = false }
+  }
+  function watchPanels(): void {
+    if (ticker) clearInterval(ticker)
+    ticker = setInterval(() => void look(), TICK_MS)
+    ticker.unref()
+  }
+
+  async function end(): Promise<void> {
+    if (ticker) clearInterval(ticker)
+    ticker = null
+    await panels?.end()
+    gate?.close()
+    gate = null
+    upstream = null
+    terminal = null
+    const r = saved.run
+    if (r) {
+      rmSync(path.join(root, 'runs', r.id), { recursive: true, force: true })
+      const done: BlueRun = { ...r, state: r.state === 'finished' ? 'finished' : 'stopped', agents: r.agents.map((a) => ({ ...a, state: 'stopped' as const, pane: null })) }
+      saved = { ...saved, past: [...saved.past, done].slice(-20) }
+    }
+    saved = { ...saved, run: null, keys: {}, account: null }
+    live.clear()
+    changed()
+  }
+
+  /** The panels outlive the app (for example an update): take the team over again. */
+  async function restore(): Promise<void> {
+    const r = saved.run
+    if (!r) return
+    const tmux = await deps.find('tmux')
+    if (tmux) {
+      panels = createPanels(tmux, teamEnv(process.env), socket)
+      const blue = r.agents.find((a) => a.id === BLUE_ID)
+      if (blue?.pane && (await panels.list()).get(blue.pane) === false) {
+        try {
+          await ensureGate()
+          for (const a of r.agents) liveOf(a.id)
+          watchPanels()
+          return
+        } catch (err) { main.log('blue: restore', err) }
+      }
+    }
+    await end()
+  }
+  const ready = restore().catch((err) => main.log('blue: restore', err))
+
+  // ── The window ──────────────────────────────────────────────────────────
+
+  main.handle('blue.state', async () => { await ready; return state() })
+  main.handle('blue.connect', () => access.connect())
+  main.handle('blue.openEditor', () => access.openEditor())
+  main.handle('blue.shops', async (): Promise<BlueShop[]> => {
+    const a = access.get()
+    if (!a) return []
+    const r = await haszno.call(a.token, 'haszno_webshop_list', {})
+    if (r.isError) throw new UserError('A webshopok listája most nem érhető el.')
+    const data = JSON.parse(r.content[0]?.text ?? '{}') as { webshops?: unknown } | unknown[]
+    const list = Array.isArray(data) ? data : Array.isArray(data.webshops) ? data.webshops as unknown[] : []
+    return list.flatMap((s): BlueShop[] => {
+      const { slug, name } = (s ?? {}) as Record<string, unknown>
+      return typeof slug === 'string' && slug.length <= 40 ? [{ slug, name: cleanText(name, 80) || slug }] : []
+    })
+  })
+  main.handle('blue.start', async (goalArg, shopArg): Promise<void> => {
+    await ready
+    const goal = cleanText(goalArg, 4000)
+    const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg : null
+    if (!goal) throw new UserError('Írd le BLUE-nak, mit szeretnél.')
+    if (starting || saved.run) throw new UserError('BLUE már dolgozik. Előbb állítsd le a mostani futást.')
+    const a = access.get()
+    if (a?.scope !== 'write') throw new UserError('BLUE-nak írási jogú Haszno-kulcs kell, hogy vázlatot menthessen.')
+    const tmux = await deps.find('tmux')
+    if (!tmux) throw new UserError('Ehhez a tmux program kell a gépedre.')
+    if (starting || saved.run) throw new UserError('BLUE már indul.')
+    starting = true
+    try {
+      mkdirSync(work, { recursive: true, mode: 0o700 })
+      writeFileSync(path.join(root, 'tmux.conf'), TMUX_CONF)
+      panels = createPanels(tmux, teamEnv(process.env), socket)
+      await panels.end() // left behind by a crash
+      saved = { ...saved, keys: {}, account: account(a.token), port: null, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop, summary: null, agents: [], messages: [] } }
+      await ensureGate()
+      note('owner', BLUE_ID, goal)
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop), task: goal })
+      watchPanels()
+    } catch (err) {
+      await end()
+      throw err
+    } finally {
+      starting = false
+      changed()
+    }
+  })
+  main.handle('blue.say', async (textArg): Promise<void> => {
+    open()
+    const text = cleanText(textArg, 4000)
+    if (!text) throw new UserError('Írj be egy üzenetet.')
+    await tell(BLUE_ID, fromOwner(text))
+    note('owner', BLUE_ID, text)
+    if (run()?.state === 'finished') patch({ state: 'running', summary: null })
+  })
+  main.handle('blue.show', async (id, zoom): Promise<void> => {
+    const pane = open().agents.find((a) => a.id === id)?.pane
+    if (pane) await panels!.show(pane, zoom === true)
+  })
+  main.handle('blue.stop', async (): Promise<void> => { await ready; if (saved.run) await end() })
+  main.handle('blue.terminal', async (): Promise<TerminalInfo> => {
+    open()
+    const tmux = await deps.find('tmux')
+    if (!tmux) throw new UserError('Ehhez a tmux program kell a gépedre.')
+    if (terminal && deps.isRunning(terminal.id)) return terminal
+    return terminal = await deps.attach({ title: 'BLUE', file: tmux, args: attachArgs(socket), cwd: work })
+  })
+
+  return {
+    ready,
+    dispose() {
+      disposed = true
+      if (ticker) clearInterval(ticker)
+      gate?.close()
+    }
+  }
+}

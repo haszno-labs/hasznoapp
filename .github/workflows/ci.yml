@@ -23,8 +23,18 @@ jobs:
           node-version: 22
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
+      # BLUE's panels are tested in a real tmux.
+      - if: runner.os == 'Linux'
+        run: command -v tmux || (sudo apt-get update -q && sudo apt-get install -yq tmux)
       - run: pnpm typecheck
       - run: pnpm test
+      # The built app without packaging, to try a pull request: npx electron <folder>.
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 3
       # A release csomagja: érvényes aláírás és induló app, különben a letöltött app „sérült” az Apple-chipes gépeken.
       - name: macOS csomag aláírása és indulása
         if: runner.os == 'macOS'

@@ -281,8 +281,8 @@ export const AGENT_PANEL_HTML = `<!doctype html>
 <html lang="hu"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; base-uri 'none'; form-action 'none'">
 <style>${style}</style></head>
-<body><main class="panel" aria-label="Haszno agent">
-  <header><h1>Haszno agent</h1><span id="scope" class="chip" hidden></span><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
+<body><main class="panel" aria-label="BLUE, a Haszno ügynöke">
+  <header><h1>BLUE</h1><span id="scope" class="chip" hidden></span><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
   <div class="body">
     <p id="notice" role="status" hidden></p>
     <div id="setup" hidden><p id="status" role="status"></p><code id="command" hidden></code>
