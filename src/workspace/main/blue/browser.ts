@@ -19,7 +19,7 @@ function inspect(): { problem: string; where: string }[] {
   const name = (e: Element): string => `${e.tagName.toLowerCase()} „${(e.getAttribute('aria-label') ?? e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)}”`
   const add = (problem: string, list: Element[]): void => { for (const e of list.slice(0, 5)) found.push({ problem, where: name(e) }) }
   const seen = (e: Element): boolean => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.opacity !== '0' }
-  const all = [...document.body.querySelectorAll('*')].filter((e) => !e.closest('[role=status], svg') && seen(e))
+  const all = Array.from(document.body.querySelectorAll('*')).filter((e) => !e.closest('[role=status], svg') && seen(e))
   if (document.documentElement.scrollWidth > innerWidth + 1) {
     // Only the innermost: every wrapper around it is as wide.
     const wide = all.filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
