@@ -65,6 +65,10 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     const m = createMachine({ tmux, fcc, env: { PATH: process.env.PATH ?? '' }, ownSocket: 'haszno-blue', socketDir: sockets })
     const list = await m.list()
     assert.deepEqual(list.map((a) => a.kind), ['claude', 'worker'])
+    assert.deepEqual(await m.waiting(), [])
+    // Nobody is attached here, so there is no terminal to bring it to.
+    await assert.rejects(m.show(list[0].id), /No terminal/)
+    await assert.rejects(m.show('tmux:default:%99'))
     await m.send(list[0].id, 'Szia;\n$(touch x)')
     await new Promise((done) => setTimeout(done, 400))
     assert.match(await m.read(list[0].id), /KAPTAM:Szia; \$\(touch x\)/)

@@ -3,7 +3,9 @@
 import { execFile } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import * as path from 'node:path'
+import type { BlueWaiting } from '../../types'
 import { cleanText, noFiles } from './logic'
+import { wants } from './waiting'
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -24,6 +26,10 @@ export interface MachineDeps {
 export interface Machine {
   list(): Promise<MachineAgent[]>
   read(id: string): Promise<string>
+  /** What the agents in the panels want from the owner. */
+  waiting(): Promise<BlueWaiting[]>
+  /** Brings an agent's panel to the front in the owner's own tmux. */
+  show(id: string): Promise<void>
   send(id: string, text: string): Promise<void>
 }
 
@@ -162,6 +168,24 @@ export function createMachine(deps: MachineDeps): Machine {
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
       const { server, pane } = split(id)
       return hideSecrets((await tmux(server, ['capture-pane', '-p', '-J', '-S', '-60', '-t', pane])).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-60).join('\n'))
+    },
+    async waiting() {
+      const found = await Promise.all((await panels()).map(async (a): Promise<BlueWaiting[]> => {
+        const { server, pane } = split(a.id)
+        const w = wants(await tmux(server, ['capture-pane', '-p', '-J', '-S', '-60', '-t', pane]).catch(() => ''))
+        return w ? [{ id: a.id, title: a.title.replace(/^[^\p{L}\p{N}[]+/u, '') || 'Névtelen ablak', where: a.where, kind: w.kind, text: hideSecrets(cleanText(w.text, 900)) }] : []
+      }))
+      // A permission holds up work that is under way, so it comes first.
+      return found.flat().sort((a, b) => Number(b.kind === 'permission') - Number(a.kind === 'permission'))
+    },
+    async show(id) {
+      if ((await find(id)).kind === 'worker') return
+      const { server, pane } = split(id)
+      const client = (await tmux(server, ['list-clients', '-F', '#{client_activity} #{client_name}'])).split('\n').filter(Boolean).sort().at(-1)?.replace(/^\d+ /, '')
+      if (!client) throw new Error('No terminal shows this tmux server.')
+      await tmux(server, ['switch-client', '-c', client, '-t', pane])
+      await tmux(server, ['select-window', '-t', pane])
+      await tmux(server, ['select-pane', '-t', pane])
     },
     send(id, text) {
       const job = sending.then(async () => {

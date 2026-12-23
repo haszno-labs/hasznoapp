@@ -73,6 +73,8 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
   üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.
 - BLUE magától is szól: a **Nézd át** gombbal (vagy ha kéred, minden reggel) átnézi a webshopot, semmin nem változtat, és javaslatokat tesz. Csak az indul el, amire rábólintasz. Ilyenkor a gép többi részét nem látja.
+- **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
+  előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted nem felel.
 - A kész munkánál a **Mi változott?** gomb oldalanként megmutatja az előtte és utána képet, telefonon és asztalin, és egy kattintással visszavonható.
 - Bármelyik ügynököd feladatot adhat BLUE-nak a `blue "feladat"` paranccsal (`~/.local/bin/blue`; `blue help`). Ez egy unix socketen át
   éri el a futó appot, amit csak a te felhasználód nyithat meg. Kikapcsoláskor a parancs és a socket is megszűnik.
