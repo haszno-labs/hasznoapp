@@ -342,7 +342,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const blue = r.agents.find((a) => a.id === BLUE_ID)
       if (blue?.pane && (await panels.list()).get(blue.pane) === false) {
         try {
-          await ensureGate()
+          // After an update the previous app may still hold the port for a moment; the panels know only this one.
+          for (let left = 20; ; left--) {
+            try { await ensureGate(); break } catch (err) {
+              if (left === 0 || disposed || (err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
+              await new Promise((done) => setTimeout(done, 500))
+            }
+          }
           for (const a of r.agents) liveOf(a.id)
           watchPanels()
           return

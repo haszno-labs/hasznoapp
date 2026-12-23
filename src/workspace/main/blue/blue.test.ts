@@ -134,8 +134,10 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     assert.match(onTmux('capture-pane', '-p', '-J', '-t', (await agent('BLUE')).pane!), /\[Jelentés: Főoldal \(home\) – kész\] Új cím a hero-ban\./)
 
     // The app restarts while the panels go on.
-    blue.dispose()
+    // The old app still holds the port when the new one starts.
+    const before = blue
     blue = installBlue(main, deps)
+    setTimeout(() => before.dispose(), 700)
     await blue.ready
     assert.deepEqual(JSON.parse((await use('BLUE', 'list_agents', {})).content[0].text), [{ name: 'Főoldal', page: 'home', state: 'done' }, { name: 'Rólunk', page: 'rolunk', state: 'working' }])
 
