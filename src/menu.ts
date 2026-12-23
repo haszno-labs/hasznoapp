@@ -1,4 +1,5 @@
 import { app, shell, dialog, Menu, type MenuItemConstructorOptions } from 'electron'
+import { macMenuTemplate } from './features/mac-menu'
 
 export interface MenuActions {
   checkForUpdates(): void
@@ -66,5 +67,5 @@ export function buildMenu(actions: MenuActions): Menu {
       ]
     }
   ]
-  return Menu.buildFromTemplate(template)
+  return Menu.buildFromTemplate(process.platform === 'darwin' ? macMenuTemplate(template) : template)
 }

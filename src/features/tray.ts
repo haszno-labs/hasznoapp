@@ -4,8 +4,11 @@ import type { MenuItemConstructorOptions } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AppContext } from './context'
+import { paintTrayBadge } from './linux-tray-badge'
+import { trayTitle } from './mac-logic'
 import { buildTrayMenu } from './tray-menu'
 import { normalizeBadge, parseTodaySummary, todayStatsLabel, trayTooltip, type TodaySummary } from './tray-helpers'
+import { setTaskbarBadge } from './windows'
 
 export { isLaunchedHidden } from './autostart'
 
@@ -76,10 +79,19 @@ export function setBadgeCount(n: number): void {
   } catch {
     /* unsupported platform */
   }
+  setTaskbarBadge(badge) // Windows: app.setBadgeCount does nothing there
   try {
     tray?.setToolTip(trayTooltip(badge))
+    if (process.platform === 'darwin') tray?.setTitle(trayTitle(badge))
   } catch {
     /* ignore */
+  }
+  if (process.platform === 'linux' && tray && activeCtx) {
+    try {
+      paintTrayBadge(tray, path.join(activeCtx.assetsDir, 'icon.png'), badge)
+    } catch (err) {
+      activeCtx.log('tray badge', err)
+    }
   }
 }
 
@@ -155,11 +167,15 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
   todayStatsText = null
 
   try {
-    const img = nativeImage.createFromPath(path.join(ctx.assetsDir, 'icon.png'))
-    const icon = img.isEmpty() ? img : img.resize({ width: 24, height: 24 })
+    const mac = process.platform === 'darwin'
+    const img = nativeImage.createFromPath(path.join(ctx.assetsDir, mac ? 'trayTemplate.png' : 'icon.png'))
+    const icon = mac || img.isEmpty() ? img : img.resize({ width: 24, height: 24 })
+    if (mac) icon.setTemplateImage(true)
     tray = new Tray(icon)
     tray.setToolTip(trayTooltip(badge))
-    tray.on('click', () => {
+    if (mac) tray.setTitle(trayTitle(badge))
+    // macOS: a click already opens the context menu, so it must not toggle the window too.
+    else tray.on('click', () => {
       const win = ctx.getWindow()
       if (win && win.isVisible() && !win.isMinimized() && win.isFocused()) win.hide()
       else ctx.showWindow()

@@ -4,6 +4,7 @@
 // haszno.com page never gets access to updater actions.
 import { BrowserWindow, clipboard, ipcMain, WebContentsView } from 'electron'
 import * as path from 'node:path'
+import { DEB_CARD_JS } from './update-card-linux'
 import type { UpdateStatus } from './updater/types'
 
 const CARD_WIDTH = 340
@@ -41,18 +42,21 @@ code{display:block;font:12px ui-monospace,monospace;background:var(--code);borde
 const card=document.getElementById('card');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let instTimer=null,instOn=false;
+${DEB_CARD_JS}
 function render(s){
-  const installing=s.state==='downloaded'&&s.installing;
+  const installing=s.state==='downloaded'&&s.installing&&s.packageType!=='deb';
   if(!installing){instOn=false;if(instTimer){clearTimeout(instTimer);instTimer=null;}}
   const close='<button class="close" aria-label="Bezárás" data-a="dismiss">×</button>';
   let h='';
-  if(s.state==='available'){h=close+'<h3>Frissítés érhető el</h3><p>A Haszno v'+esc(s.version)+' kész a telepítésre.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Frissítés</button>';}
+  if(s.state==='available'&&s.manual){h=close+'<h3>Új verzió érhető el</h3><p>Haszno v'+esc(s.version)+'. A letöltés után lépj ki a Hasznóból (⌘Q), nyisd meg a fájlt, húzd a Hasznót az Alkalmazások mappába, és válaszd a Cserét.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Letöltés</button>';}
+  else if(s.state==='available'){h=close+'<h3>Frissítés érhető el</h3><p>A Haszno v'+esc(s.version)+' kész a telepítésre.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Frissítés</button>';}
   else if(s.state==='downloading'){const p=Math.max(0,Math.min(100,Math.round(s.percent)));
     h=close+'<h3>Frissítés letöltése</h3><p>Haszno v'+esc(s.version)+'</p><div class="track"><div class="bar" style="width:'+p+'%"></div></div><small>'+p+'%</small>';}
   else if(installing){
     if(!instOn){instOn=true;instTimer=setTimeout(()=>{instTimer=null;card.innerHTML=close+'<h3>Az újraindítás késik</h3><p>A Haszno v'+esc(s.version)+' telepítése nem indult el magától. Próbáld újra.</p><button class="btn" data-a="install">Újraindítás most</button>';requestAnimationFrame(()=>window.hasznoCard.resize(Math.ceil(card.getBoundingClientRect().height)+16));},15000);}
     if(instTimer||!card.querySelector('[data-a="install"]'))h=close+'<h3>Újraindítás…</h3><p>A Haszno v'+esc(s.version)+' települ, mindjárt visszajön.</p>';else return;}
   else if(s.state==='downloaded'&&s.packageType==='AppImage'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' telepítésre kész. A munkád a haszno.com-on mentve marad.</p><button class="btn" data-a="install">Újraindítás és frissítés</button>';}
+  else if(s.state==='downloaded'&&s.packageType==='deb'){h=debCard(s,close);}
   else if(s.state==='downloaded'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' letöltve. A csomagkezelő telepíti — futtasd terminálban:</p>'+(s.installCommand?'<code>'+esc(s.installCommand)+'</code><button class="btn" data-a="copy">Parancs másolása</button>':'<p>Frissítsd a rendszered csomagkezelőjével.</p>');}
   else if(s.state==='not-available'){h=close+'<h3>A Haszno naprakész</h3><p>Nincs újabb verzió.</p>';}
   else if(s.state==='checking'){h='<h3>Frissítések keresése…</h3><div class="track"><div class="bar" style="width:35%"></div></div>';}

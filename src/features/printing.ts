@@ -1,4 +1,4 @@
-// Direct label printing: shipping-label PDFs go straight to a CUPS printer (Linux), no save dialog.
+// Direct label printing: shipping-label PDFs go straight to a CUPS printer (Linux, macOS), no save dialog.
 // Evidence (arfutar): labels are opened via <a target="_blank"> to the label URL
 // (web/src/components/FulfilmentSettings.tsx:414); the routes answer with
 // `Content-Disposition: attachment; filename="cimke-<id>.pdf"` (api/src/fulfilment/routes.ts:475, 535),
@@ -14,9 +14,11 @@ import { isKnownPrinter, isLabelDownload, lpArgs, safeLabelFilename } from './pr
 const LP = '/usr/bin/lp'
 
 export function installLabelPrinting(ctx: AppContext): { dispose: () => void } {
-  if (process.platform !== 'linux') return { dispose() {} }
+  if (process.platform !== 'linux' && process.platform !== 'darwin') return { dispose() {} }
 
   let printers: string[] = []
+  // macOS: `name` is the CUPS queue (for lp), `displayName` is what System Settings shows.
+  const labels = new Map<string, string>()
   let defaultPrinter: string | null = null
 
   const notify = (body: string): void => {
@@ -31,6 +33,7 @@ export function installLabelPrinting(ctx: AppContext): { dispose: () => void } {
     try {
       const list = (await ctx.getWindow()?.webContents.getPrintersAsync()) ?? []
       const names = list.map((p) => p.name)
+      if (process.platform === 'darwin') for (const p of list) labels.set(p.name, p.displayName || p.name)
       const def = list.find((p) => (p as { isDefault?: boolean }).isDefault)?.name ?? null
       if (names.join('\n') !== printers.join('\n') || def !== defaultPrinter) {
         printers = names
@@ -56,7 +59,7 @@ export function installLabelPrinting(ctx: AppContext): { dispose: () => void } {
       const s = ctx.settings.get()
       const printerItems: MenuItemConstructorOptions[] = printers.length
         ? printers.map((name) => ({
-            label: name === defaultPrinter ? `${name} (alapértelmezett)` : name,
+            label: name === defaultPrinter ? `${name} (alapértelmezett)` : (labels.get(name) ?? name),
             type: 'radio' as const,
             checked: s.labelPrinter === name,
             click: () => {

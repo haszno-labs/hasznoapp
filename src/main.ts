@@ -4,6 +4,7 @@ import { hostname } from 'node:os'
 import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
+import { macDownloadUrl } from './updater/mac-download'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
@@ -40,6 +41,7 @@ import { createTokenStore } from './features/agent/token-store'
 import { installWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
 import { installSessionKeep } from './features/session-keep'
+import { attachTaskbarBadge, installJumpList, setAppIdentity } from './features/windows'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -216,6 +218,7 @@ function createWindow(deepLink: string | null = null): void {
     }
   })
   win = w
+  attachTaskbarBadge(w)
   if (st.maximized) w.maximize()
   // App-like chrome: no permanent Fájl/Nézet/Súgó bar (Alt still reveals it, shortcuts keep working).
   w.setMenuBarVisibility(false)
@@ -343,7 +346,13 @@ function initUpdates(): void {
   const { createUpdater } = require('./updater') as { createUpdater: typeof CreateUpdater }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
-  const u = createUpdater({ channel: settingsStore?.get().updateChannel ?? 'stable' })
+  const u = createUpdater({
+    channel: settingsStore?.get().updateChannel ?? 'stable',
+    // No Developer ID, so Squirrel.Mac cannot install: the card downloads the .dmg in the browser.
+    manualDownload: process.platform === 'darwin'
+      ? (version) => openExternal(macDownloadUrl(process.arch, app.runningUnderARM64Translation, version))
+      : undefined
+  })
   updater = u
   updateCard = createUpdateCard(win, {
     install: () => u.quitAndInstall(),
@@ -684,6 +693,9 @@ function installFeatures(): void {
   if (startHidden && !hasTray()) win?.show()
 }
 
+// Windows: notifications and the taskbar need the installer's app id.
+setAppIdentity()
+
 // Local-only minidumps (no upload) so Diagnosztika can export startup crashes too.
 startLocalCrashReporter()
 
@@ -714,12 +726,15 @@ if (!app.requestSingleInstanceLock()) {
     const initialDeepLink = takeColdStartLink(APP_ORIGIN)
 
     createWindow(initialDeepLink)
+    installJumpList()
     // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
     installFeatures()
     mark('menu + features set')
 
-    app.on('activate', () => {
+    app.on('activate', (_e, hasVisibleWindows) => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      // macOS Dock click: bring back the window that closing only hid.
+      else if (!hasVisibleWindows) focusWindow()
     })
   })
 

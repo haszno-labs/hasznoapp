@@ -135,6 +135,7 @@ test('package type marker parsing and fallbacks', () => {
 import { EventEmitter } from 'node:events'
 import type { AppUpdater } from 'electron-updater'
 import { createUpdater } from './index'
+import { macDownloadUrl } from './mac-download'
 import type { LinuxPackageType, UpdateStatus } from './types'
 
 class FakeAutoUpdater extends EventEmitter {
@@ -341,4 +342,31 @@ test('updater: a download failure is reported even while a background check is i
   finishCheck()
   await pending
   assert.equal(updater.getStatus().state, 'error')
+})
+
+test('macDownloadUrl: the Apple build also for an Intel app under Rosetta', () => {
+  const base = 'https://haszno.com/api/desktop/download/'
+  assert.equal(macDownloadUrl('arm64', false, '1.1.0'), `${base}mac-arm`)
+  assert.equal(macDownloadUrl('x64', true, '1.1.0'), `${base}mac-arm`)
+  assert.equal(macDownloadUrl('x64', false, '1.1.0'), `${base}mac-intel`)
+  assert.equal(macDownloadUrl('arm64', false, '1.2.0-beta.1'), 'https://github.com/haszno-labs/hasznoapp/releases/tag/v1.2.0-beta.1')
+})
+
+test('updater: with manualDownload the button opens the installer and nothing is downloaded', async () => {
+  const fake = new FakeAutoUpdater()
+  let opened = 0
+  const updater = createUpdater({
+    isPackaged: true,
+    packageType: 'unknown',
+    loadAutoUpdater: () => fake as unknown as AppUpdater,
+    manualDownload: () => void opened++,
+    log: () => {}
+  })
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  updater.download()
+  updater.download()
+  assert.equal(opened, 2)
+  assert.equal(fake.downloads, 0)
+  assert.deepEqual(updater.getStatus(), { state: 'available', version: '1.1.0', manual: true })
 })
