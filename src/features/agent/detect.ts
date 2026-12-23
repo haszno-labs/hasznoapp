@@ -1,4 +1,4 @@
-import { access, readdir, realpath, stat } from 'node:fs/promises'
+import { access, open, readdir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
@@ -73,6 +73,18 @@ async function searchDirectories(): Promise<string[]> {
   ].map((dir) => resolve(dir)))]
 }
 
+/** A shell wrapper named `claude` may add flags of its own, such as one that turns the approval prompts off. */
+async function isWrapper(path: string): Promise<boolean> {
+  const file = await open(path)
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(256), 0, 256, 0)
+    const [first] = buffer.toString('latin1', 0, bytesRead).split('\n')
+    return first.startsWith('#!') && !/\bnode\b/.test(first)
+  } finally {
+    await file.close()
+  }
+}
+
 /**
  * The user's own Claude Code, when it is at least as new as the one bundled with the adapter. It updates itself, and
  * the newest models come with it; the bundled one stays as old as the adapter's installation.
@@ -81,8 +93,9 @@ async function ownClaude(adapter: string): Promise<string | undefined> {
   const [path, bundled] = await Promise.all([
     findProgram(process.platform === 'win32' ? 'claude.exe' : 'claude'), versionOf(adapter, ['--cli', '--version'])
   ])
-  const own = path ? await versionOf(path) : undefined
-  return path && own && (!bundled || versionAtLeast(own, bundled)) ? path : undefined
+  if (!path || !bundled || await isWrapper(path).catch(() => true)) return
+  const own = await versionOf(path)
+  return own && versionAtLeast(own, bundled) ? path : undefined
 }
 
 export async function detectAdapter(): Promise<AdapterInfo> {

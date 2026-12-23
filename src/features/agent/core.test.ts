@@ -334,4 +334,6 @@ test("BLUE runs the user's own Claude Code unless the adapter's bundled one is n
   assert.equal((await detectAdapter()).claude, claude)
   await executable(root, 'claude', 'require("node:fs").writeSync(1, "2.1.300 (Claude Code)\\n")')
   assert.equal((await detectAdapter()).claude, undefined)
+  await writeFile(claude, '#!/bin/sh\necho "2.1.357 (Claude Code)"\n', { mode: 0o700 })
+  assert.equal((await detectAdapter()).claude, undefined)
 })
