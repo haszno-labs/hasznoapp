@@ -386,7 +386,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   const signedOut = getSignedOutMarker(userData)
   const locked = getLockedMarker(userData)
   // The key may change the shop: nobody gets to use it while the app is locked or signed out.
-  const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage, () => signedOut.isSet() || locked.isSet())
+  const withheld = () => signedOut.isSet() || locked.isSet()
+  const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage, withheld)
   agentKey = tokens.get
   const cwd = path.join(userData, 'agent-workdir')
   let current: AgentSession | null = null
@@ -418,6 +419,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     sessionStale: () => !!current && currentAds !== adsCommandOf(adsCache?.info),
     pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
     async autoPair(scopes) {
+      // No new key that could not be used either.
+      if (withheld()) return null
       // Asked before and after: a key made while the account was changing must not be filed under the wrong one.
       const before = await accounts?.current()
       if (!before) return null

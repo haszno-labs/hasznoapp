@@ -4,7 +4,7 @@ import { EventEmitter, once } from 'node:events'
 import test from 'node:test'
 import type { AppContext } from '../context'
 import type { installAgentPanel as InstallAgentPanel } from './panel'
-import type { AgentSession, PairResult } from './types'
+import type { AgentEvent, AgentSession, PairResult } from './types'
 
 const appOrigin = 'https://haszno.example'
 const pairUrl = appOrigin + '/app/asztali-app'
@@ -49,13 +49,14 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
     contentView: { children: [], addChildView() {}, removeChildView() {} }
   })
   let saved: PairResult | null = null
+  let withheld = false
   const nav = new EventEmitter()
   const visits: string[] = []
   const panel = installAgentPanel({
     appOrigin, getWindow: () => win, showWindow() {}, log() {},
     navigate(url: string) { visits.push(url); page.url = url; nav.emit('navigate', url) }
   } as unknown as AppContext, {
-    tokens: { get: () => saved, set: (result) => { saved = result }, clear: () => { saved = null } },
+    tokens: { get: () => (withheld ? null : saved), set: (result) => { saved = result }, clear: () => { saved = null } },
     pairUrl, autoPair: autoPair ?? (async () => null), getSession: () => session, ensureSession: async () => session, effectiveScope: () => saved?.scope ?? null,
     adsInfo: async () => ({ state: 'no-cli' }), adsSummary: () => null, sessionStale: () => false,
     startExecuteSession() {}, adapter: async () => ({ found: !!autoPair, installHint: '', loginHint: '' })
@@ -64,6 +65,8 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
   return {
     panel, page, nav, visits, viewPage, getSaved: () => saved,
     appearance: (dark: boolean, sender: unknown = page) => ipc.emit('haszno:appearance', { sender }, dark),
+    lock: () => { withheld = true },
+    allow: (id: string) => ipc.emit('agent-panel:action', { sender: viewPage }, 'permission', id, true),
     retry: () => ipc.emit('agent-panel:action', { sender: viewPage }, 'open-pairing')
   }
 }
@@ -331,4 +334,24 @@ test('the panel follows the dark mode of the page, and of nobody else', (t) => {
   f.appearance(false, {})
   f.appearance(false)
   assert.deepEqual(seen, [false, true, false])
+})
+
+test('an approval card left open when the app is locked can only be refused', async (t) => {
+  let emit: (event: AgentEvent) => void = () => undefined
+  const answers: [string, boolean][] = []
+  const session = {
+    state: 'ready', start: async () => undefined,
+    onEvent: (listener: typeof emit) => { emit = listener; return () => undefined },
+    respondPermission: (id: string, allow: boolean) => { answers.push([id, allow]) }
+  } as unknown as AgentSession
+  const f = fixture(appOrigin + '/app', false, async () => token, session)
+  t.after(() => f.panel.dispose())
+  f.panel.open()
+  await settle()
+  emit({ type: 'permission', id: '1', title: 'x' })
+  f.allow('1')
+  emit({ type: 'permission', id: '2', title: 'x' })
+  f.lock()
+  f.allow('2')
+  assert.deepEqual(answers, [['1', true], ['2', false]])
 })
