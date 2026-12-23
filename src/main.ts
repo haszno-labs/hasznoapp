@@ -414,11 +414,11 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     effectiveScope: () => tokens.get()?.scope ?? null,
     sessionStale: () => !!current && currentAds !== adsCommandOf(adsCache?.info),
     pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
-    async autoPair() {
+    async autoPair(scopes) {
       // Asked before and after: a key made while the account was changing must not be filed under the wrong one.
       const before = await accounts?.current()
       if (!before) return null
-      const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch)
+      const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch, scopes)
       return (await accounts?.current())?.id === before.id ? result : null
     },
     getSession: () => current,

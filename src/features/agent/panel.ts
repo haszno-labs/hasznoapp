@@ -15,8 +15,8 @@ interface AgentPanelDeps {
   adapter(): Promise<AdapterInfo>
   tokens: ReturnType<typeof createTokenStore>
   pairUrl: string
-  /** A read-only key from the app's own signed-in session; null = the approval page is needed. */
-  autoPair(): Promise<PairResult | null>
+  /** A key from the app's own signed-in session: write for the shop's owner, else read; null = the approval page is needed. */
+  autoPair(scopes?: readonly AgentScope[]): Promise<PairResult | null>
   /** Google Ads availability (local haszno CLI); `fresh` forces a re-detect. */
   adsInfo(fresh: boolean): Promise<AdsInfo>
   adsSummary(): WeeklySummary | null
@@ -30,6 +30,7 @@ interface AgentPanelDeps {
 
 const WIDTH = 420
 const MIN_PAGE_WIDTH = 680
+const WRITE_NOTICE = 'BLUE csatlakozott a fiókodhoz, és módosíthat is. Itt minden módosítás előtt megkérdez.'
 
 export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   open(prefill?: string): void
@@ -55,7 +56,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   const page = win.webContents
   const pageView = win.contentView.children.find((child) => child instanceof WebContentsView && child.webContents === page)
   const state: AgentPanelState = {
-    status: { type: 'status', state: 'idle' }, scope: null, command: '', notice: null, conversation: 0, open: false,
+    status: { type: 'status', state: 'idle' }, scope: null, command: '', notice: null, conversation: 0, open: false, dark: false,
     ads: null, summary: null
   }
   const queued: AgentEvent[] = []
@@ -151,7 +152,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     }
   }
 
-  /** First opening in a signed-in app: connects read-only by itself. The button with the approval page is the fallback. */
+  /** First opening in a signed-in app: connects by itself. The button with the approval page is the fallback. */
   async function connect(): Promise<boolean> {
     // No key for an agent that cannot run, and none while an approval is under way.
     if (pairing || activeChallenge()) return false
@@ -168,8 +169,34 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       state.notice = { text: error instanceof Error ? error.message : 'Nem sikerült menteni a Haszno-kulcsot.', error: true }
       return false
     }
-    state.notice = { text: 'Az agent csatlakozott a fiókodhoz, csak olvasási joggal. Módosítási jogot külön kérhetsz.', error: false }
+    state.notice = {
+      text: result.scope === 'write' ? WRITE_NOTICE : 'BLUE csatlakozott a fiókodhoz, csak olvasási joggal. Módosítási jogot a bolt tulajdonosa adhat.',
+      error: false
+    }
     return syncToken()
+  }
+
+  /** „Módosítási jog megadása”: swaps a read-only key for a write one, with the approval page only as the fallback. */
+  async function upgradeKey(): Promise<void> {
+    if (pairing) return
+    pairing = true
+    const mine = account
+    let result: PairResult | null = null
+    try {
+      result = await deps.autoPair(['write'])
+      await refreshTask
+    } finally {
+      pairing = false
+    }
+    if (disposed || mine !== account) return
+    if (!result) return startPairing(true)
+    try {
+      deps.tokens.set(result)
+      state.notice = { text: WRITE_NOTICE, error: false }
+    } catch (error) {
+      state.notice = { text: error instanceof Error ? error.message : 'Nem sikerült menteni a Haszno-kulcsot.', error: true }
+    }
+    await refresh()
   }
 
   async function loadAgent(): Promise<void> {
@@ -381,7 +408,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (disposed || !state.open || event.sender !== wc) return
     if (name === 'close') close()
     else if (name === 'open-pairing' && state.status.state === 'not-paired') startPairing(true)
-    else if (name === 'open-pairing' && state.scope === 'read' && state.status.state === 'ready') startPairing(true)
+    else if (name === 'open-pairing' && state.scope === 'read' && state.status.state === 'ready') void upgradeKey()
     else if (name === 'retry') void refresh()
     else if (name === 'copy' && typeof value === 'string' && value && (value === state.command || value === state.ads?.command)) clipboard.writeText(value)
     else if (name === 'ads' && state.ads?.state === 'ready' && state.status.state === 'ready') {
@@ -398,12 +425,19 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     }
   }
 
+  function appearance(event: Electron.IpcMainEvent, dark: unknown): void {
+    if (disposed || event.sender !== page || state.dark === (dark === true)) return
+    state.dark = dark === true
+    publish()
+  }
+
   function dispose(): void {
     if (disposed) return
     disposed = true
     bind(null)
     queued.length = 0
     ipcMain.removeListener('agent-panel:action', action)
+    ipcMain.removeListener('haszno:appearance', appearance)
     if (!page.isDestroyed()) {
       page.removeListener('dom-ready', layout)
       page.removeListener('did-finish-load', onPairPageLoaded)
@@ -431,6 +465,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   win.on('resize', layout)
   win.once('closed', dispose)
   ipcMain.on('agent-panel:action', action)
+  ipcMain.on('haszno:appearance', appearance)
+  // A page loaded before this listener existed has already reported.
+  page.send('haszno:ask-appearance')
   wc.on('will-navigate', (event) => event.preventDefault())
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('did-finish-load', () => {

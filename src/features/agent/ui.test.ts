@@ -142,24 +142,34 @@ test('pkce: a fresh 43-char verifier per pairing, challenge = base64url(sha256(v
   assert.ok(!url.includes(a.verifier))
 })
 
-test('pairFromSession asks for a read-only key with the session and redeems it with its own verifier', async () => {
+test('pairFromSession asks for a write key with the session, falls back to read-only, and redeems with its own verifier', async () => {
   let challenge = ''
+  let owner = true
+  let asked: string[] = []
   const start = (async (url: string, init: RequestInit) => {
     assert.equal(url, `${origin}/api/auth/desktop-pair/start`)
     const body = JSON.parse(String(init.body)) as { scope: string; challenge: string }
-    assert.equal(body.scope, 'read')
+    asked.push(body.scope)
+    if (body.scope === 'write' && !owner) return Response.json({}, { status: 403 })
     challenge = body.challenge
     return Response.json({ code }, { status: 201 })
   }) as unknown as typeof fetch
   const exchange: typeof fetch = async (_url, init) => {
     const { verifier } = JSON.parse(String(init?.body)) as { verifier: string }
     assert.equal(createHash('sha256').update(verifier).digest('base64url'), challenge)
-    return Response.json({ ...token, scope: 'read' })
+    return Response.json({ ...token, scope: asked.at(-1) })
   }
-  assert.equal((await pairFromSession(origin, 'host', start, exchange))?.scope, 'read')
+  assert.equal((await pairFromSession(origin, 'host', start, undefined, exchange))?.scope, 'write')
+  assert.deepEqual(asked, ['write'])
+  owner = false
+  asked = []
+  assert.equal((await pairFromSession(origin, 'host', start, undefined, exchange))?.scope, 'read')
+  assert.deepEqual(asked, ['write', 'read'])
+  assert.equal(await pairFromSession(origin, 'host', start, ['write'], exchange), null)
+  owner = true
   const never: typeof fetch = async () => { throw new Error('must not be called') }
   for (const status of [401, 403, 500]) {
-    assert.equal(await pairFromSession(origin, 'host', async () => Response.json({}, { status }), never), null)
+    assert.equal(await pairFromSession(origin, 'host', async () => Response.json({}, { status }), undefined, never), null)
   }
-  assert.equal(await pairFromSession(origin, 'host', start, async () => Response.json({ ...token, scope: 'write' })), null)
+  assert.equal(await pairFromSession(origin, 'host', start, ['read'], async () => Response.json({ ...token, scope: 'write' })), null)
 })

@@ -4,17 +4,17 @@ import { EventEmitter, once } from 'node:events'
 import test from 'node:test'
 import type { AppContext } from '../context'
 import type { installAgentPanel as InstallAgentPanel } from './panel'
-import type { PairResult } from './types'
+import type { AgentSession, PairResult } from './types'
 
 const appOrigin = 'https://haszno.example'
 const pairUrl = appOrigin + '/app/asztali-app'
 const pairLink = 'haszno://pair?code=AHJKMNPZ29'
 const token: PairResult = { token: 'fixture-only', scope: 'read', expiresAt: null, shopName: 'Test' }
 
-function fixture(initialUrl: string, initiallyLoading = false, autoPair?: () => Promise<PairResult | null>) {
+function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[]) => Promise<PairResult | null>, session: AgentSession | null = null) {
   const page = Object.assign(new EventEmitter(), {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
-    isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}
+    isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}, send() {}
   })
   const viewEvents = new EventEmitter()
   const viewPage = Object.assign(viewEvents, {
@@ -56,13 +56,14 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: () => 
     navigate(url: string) { visits.push(url); page.url = url; nav.emit('navigate', url) }
   } as unknown as AppContext, {
     tokens: { get: () => saved, set: (result) => { saved = result }, clear: () => { saved = null } },
-    pairUrl, autoPair: autoPair ?? (async () => null), getSession: () => null, ensureSession: async () => null, effectiveScope: () => 'read',
+    pairUrl, autoPair: autoPair ?? (async () => null), getSession: () => session, ensureSession: async () => session, effectiveScope: () => saved?.scope ?? null,
     adsInfo: async () => ({ state: 'no-cli' }), adsSummary: () => null, sessionStale: () => false,
     startExecuteSession() {}, adapter: async () => ({ found: !!autoPair, installHint: '', loginHint: '' })
   })
 
   return {
     panel, page, nav, visits, viewPage, getSaved: () => saved,
+    appearance: (dark: boolean, sender: unknown = page) => ipc.emit('haszno:appearance', { sender }, dark),
     retry: () => ipc.emit('agent-panel:action', { sender: viewPage }, 'open-pairing')
   }
 }
@@ -261,7 +262,7 @@ test('an approval that finishes after an account switch is not saved for the oth
 
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve)) }
 
-test('opening the panel in a signed-in app connects read-only, without the approval page', async (t) => {
+test('opening the panel in a signed-in app connects by itself, without the approval page', async (t) => {
   let asked = 0
   const f = fixture(appOrigin + '/app', false, async () => { asked++; return token })
   t.after(() => f.panel.dispose())
@@ -286,4 +287,48 @@ test('a key that arrives after an account switch is not saved', async (t) => {
   answer(token)
   await new Promise<void>((resolve) => setImmediate(resolve))
   assert.equal(f.getSaved(), null)
+})
+
+test('a read-only key is swapped for a write one with one click; the approval page is only the fallback', async (t) => {
+  const session = { state: 'ready', onEvent: () => () => undefined, start: async () => undefined } as unknown as AgentSession
+  let owner = false
+  const f = fixture(appOrigin + '/app', false, async (scopes) => {
+    if (!scopes) return token
+    assert.deepEqual(scopes, ['write'])
+    return owner ? { ...token, token: 'fixture-write', scope: 'write' } : null
+  }, session)
+  t.after(() => f.panel.dispose())
+  f.panel.open()
+  await settle()
+  assert.equal(f.getSaved()?.scope, 'read')
+  owner = true
+  f.retry()
+  await settle()
+  assert.equal(f.getSaved()?.scope, 'write')
+  assert.deepEqual(f.visits, [])
+})
+
+test('without a write key from the session the approval page opens and the read-only key stays', async (t) => {
+  const session = { state: 'ready', onEvent: () => () => undefined, start: async () => undefined } as unknown as AgentSession
+  const f = fixture(appOrigin + '/app', false, async (scopes) => (scopes ? null : token), session)
+  t.after(() => f.panel.dispose())
+  f.panel.open()
+  await settle()
+  f.retry()
+  await settle()
+  assert.equal(f.getSaved()?.scope, 'read')
+  assert.equal(f.visits.length, 1)
+})
+
+test('the panel follows the dark mode of the page, and of nobody else', (t) => {
+  const f = fixture(appOrigin + '/app')
+  t.after(() => f.panel.dispose())
+  const seen: boolean[] = []
+  f.viewPage.on('agent-panel:state', (state: { dark: boolean }) => seen.push(state.dark))
+  f.viewPage.emit('did-finish-load')
+  f.appearance(true)
+  f.appearance(true)
+  f.appearance(false, {})
+  f.appearance(false)
+  assert.deepEqual(seen, [false, true, false])
 })
