@@ -4,6 +4,9 @@ import { layoutFor, parsePanes, TMUX_SOCKET } from './logic'
 
 const SESSION = 'blue'
 const TIMEOUT = 5000
+/** Runs a program without the files and ports Chromium leaves open in its children: the tmux server outlives the app and
+ *  would hold them. Bash, because other shells cannot close a file number above 9. */
+const CLEAN = 'for f in /dev/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] && eval "exec $n>&-"; done; exec "$@"'
 
 export interface Panels {
   /** Starts the session with its first panel; returns the pane id. */
@@ -21,9 +24,10 @@ export interface Panels {
 }
 
 export function createPanels(tmux: string, env: Record<string, string>, socket = TMUX_SOCKET): Panels {
-  function run(args: string[], input?: string): Promise<string> {
+  function run(args: string[], input?: string, startsServer = false): Promise<string> {
     return new Promise((resolve, reject) => {
-      const child = spawn(tmux, ['-L', socket, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: TIMEOUT })
+      const own = ['-L', socket, ...args]
+      const child = spawn(startsServer ? 'bash' : tmux, startsServer ? ['-c', CLEAN, 'bash', tmux, ...own] : own, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: TIMEOUT })
       let out = '', err = ''
       child.stdout.setEncoding('utf8').on('data', (d: string) => { if (out.length < 1_000_000) out += d })
       child.stderr.setEncoding('utf8').on('data', (d: string) => { if (err.length < 4000) err += d })
@@ -55,7 +59,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
 
   return {
     async open({ conf, cwd, script, name }) {
-      const pane = paneOf(await run(['-f', conf, 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', SESSION, '-n', 'csapat', '-x', '200', '-y', '50', '-c', cwd, 'sh', script]))
+      const pane = paneOf(await run(['-f', conf, 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', SESSION, '-n', 'csapat', '-x', '200', '-y', '50', '-c', cwd, 'sh', script], undefined, true))
       await label(pane, name)
       return pane
     },
