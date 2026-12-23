@@ -13,7 +13,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import {
   activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
-  MAX_WORKERS, noFiles, parseSaved, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, urlsIn, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
+  MAX_WORKERS, noFiles, outsideAddress, ownerAddresses, parseSaved, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, type Machine } from './machine'
@@ -49,8 +49,6 @@ function freeMemory(): number | null {
   try { return Math.round(Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))![1]) / 1024) } catch { return null }
 }
 
-const parsed = (text: string | undefined): unknown => { try { return JSON.parse(text ?? 'null') } catch { return text } }
-
 interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean }
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
@@ -67,10 +65,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let terminal: TerminalInfo | null = null
   let starting = false
   let disposed = false
-  /** Addresses the owner or Haszno itself has named in this run. */
-  const known = new Set<string>()
-  /** BLUE has looked beyond the webshop in this run; it still knows that after the switch is turned off. */
-  let sawMachine = false
+  /** Addresses in the owner's own words of this run. */
+  const ownerSaid = new Set<string>()
+  /** The owner has stopped a team that was still starting. */
+  let cancelled = false
   const live = new Map<string, Live>()
 
   const run = (): BlueRun | null => saved.run
@@ -355,6 +353,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         return ok('Closed.')
       }
       case 'tell_owner': {
+        if (r.survey) return refused('In a look-around the owner cannot answer. Put it in the summary of finish_run.')
         const text = cleanText(args.text, 3000)
         if (!text) return refused('text is required.')
         note(BLUE_ID, 'owner', text)
@@ -366,7 +365,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const [title, why, task] = [cleanText(args.title, 120), cleanText(args.why, 600), cleanText(args.task, 3000)]
         if (!(page === null || isPage(page)) || !title || !why || !task) return refused('page, title, why and task are required.')
         if (saved.suggestions.some((x) => x.shop === r.shop && x.title.toLocaleLowerCase('hu') === title.toLocaleLowerCase('hu'))) return refused('This is on the list already.')
-        saved = { ...saved, suggestions: [...saved.suggestions, { id: randomUUID(), at: new Date().toISOString(), shop: r.shop, page, title, why, task }].slice(-SUGGESTIONS_MAX) }
+        saved = { ...saved, suggestions: [...saved.suggestions, { id: randomUUID(), at: new Date().toISOString(), shop: r.shop, page, title, why, task, sawMachine: r.sawMachine }].slice(-SUGGESTIONS_MAX) }
         changed()
         return ok('It is on the owner\'s list.')
       }
@@ -386,7 +385,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
         if (!mayLeaveShop()) return refused('In this run you see the webshop only.')
-        sawMachine = true
+        if (!r.sawMachine) patch({ sawMachine: true })
         return name.endsWith('_browser') ? browserCall(name, args) : machineCall(name, args)
       default: return null
     }
@@ -406,16 +405,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const verdict = guardCall(agent, open().shop, name, raw)
     if (!verdict.ok) return refused(verdict.error)
     // An address can carry what BLUE has read in the owner's other panels, and a picture in the draft would send it off.
-    // So with the whole computer in sight only addresses that the owner or Haszno has already named may be used.
-    const watched = saved.machine || sawMachine
-    const own = new URL(access.origin).origin
-    const strange = watched ? urlsIn(verdict.args).find((u) => !known.has(u) && URL.parse(u, own)?.origin !== own) : undefined
-    if (strange) return refused(`Refused: ${strange.slice(0, 120)} is a new outside address. While you may see the owner's computer, use only addresses that are in the webshop already or that the owner has given.`)
-    const learn = (result: ToolResult): ToolResult => {
-      if (!result.isError) for (const c of result.content) for (const u of urlsIn(parsed(c.text))) known.add(u)
-      return result
-    }
-    if (!isWrite(name)) return learn(await haszno.call(token(), name, verdict.args))
+    const strange = open().sawMachine ? outsideAddress(verdict.args, new URL(access.origin).origin, ownerSaid) : null
+    if (strange) return refused(`Refused: "${strange.slice(0, 120)}" holds an outside address or code. In a run that has looked at the owner's other agents, only addresses of Haszno, or ones the owner has written, may be used; send such an address alone, not inside a text. If it is needed, ask the owner to start a new run for it.`)
+    if (!isWrite(name)) return haszno.call(token(), name, verdict.args)
     if (open().survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
     const job = writing.then(async () => {
       if (verdict.ids.length) {
@@ -424,7 +416,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const foreign = verdict.ids.find((id) => !own.has(id))
         if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
       }
-      const result = learn(await haszno.call(token(), name, verdict.args))
+      const result = await haszno.call(token(), name, verdict.args)
       if (!result.isError && verdict.args.dryRun !== true) note(agent.id, 'owner', agent.page ?? saveLabel(name, verdict.args), 'save')
       return result
     })
@@ -587,7 +579,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return typeof slug === 'string' && slug.length <= 40 ? [{ slug, name: cleanText(name, 80) || slug }] : []
     })
   })
-  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false): Promise<void> => {
+  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false): Promise<void> => {
     await ready
     const goal = cleanText(goalArg, 4000)
     const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg : null
@@ -599,6 +591,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!tmux) throw new UserError('Ehhez a tmux program kell a gépedre.')
     if (starting || saved.run) throw new UserError('BLUE már indul.')
     starting = true
+    cancelled = false
     try {
       mkdirSync(work, { recursive: true, mode: 0o700 })
       writeFileSync(path.join(root, 'tmux.conf'), TMUX_CONF)
@@ -606,10 +599,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await panels.end() // left behind by a crash
       saved = { ...saved, keys: {}, account: account(a.token), port: null }
       const before = await draftNow(shop)
-      known.clear()
-      sawMachine = false
-      if (from === 'owner') for (const u of urlsIn(goal)) known.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion',
+      if (cancelled) throw new UserError('Leállítottad, mielőtt elindult.')
+      ownerSaid.clear()
+      if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
+      saved = { ...saved, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion', sawMachine,
         draft: before && !survey ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       await ensureGate()
       note(from === 'suggestion' ? 'owner' : from, BLUE_ID, goal)
@@ -624,12 +617,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       changed()
     }
   }
+  const stop = async (): Promise<void> => {
+    if (starting) cancelled = true
+    if (saved.run) await end()
+  }
   const say = async (textArg: unknown, from = 'owner'): Promise<void> => {
     open()
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
     if (open().survey) throw new UserError('BLUE most csak átnézi a webshopot, semmit nem változtat. Ha végzett, indíts új feladatot.')
-    if (from === 'owner') for (const u of urlsIn(text)) known.add(u)
+    if (from === 'owner') for (const u of ownerAddresses(text)) ownerSaid.add(u)
     await tell(BLUE_ID, from === 'owner' ? fromOwner(text) : fromOther(text))
     note(from, BLUE_ID, text)
     if (run()?.state === 'finished') patch({ state: 'running', summary: null })
@@ -644,7 +641,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const r = run()
       if (r && (r.state === 'running' || starting)) throw new UserError('BLUE most dolgozik. Várd meg, míg végez, vagy állítsd le.')
       if (r) await end()
-      await start(`${s.title}${s.page ? ` (oldal: ${s.page})` : ''}\n${s.task}`, s.shop, 'suggestion')
+      await start(`${s.title}${s.page ? ` (oldal: ${s.page})` : ''}\n${s.task}`, s.shop, 'suggestion', false, s.sawMachine)
     }
     saved = { ...saved, suggestions: saved.suggestions.filter((x) => x.id !== id) }
     changed()
@@ -726,7 +723,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && last) ? 'waiting' : 'running'
       return { state, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last }
     },
-    stop: async (): Promise<void> => { if (run()) await end() }
+    stop: (): Promise<void> => stop()
   }
   let switching: Promise<void> = ready
   let appointing: Promise<void> = Promise.resolve()
@@ -778,7 +775,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const pane = open().agents.find((a) => a.id === id)?.pane
     if (pane) await panels!.show(pane, zoom === true)
   })
-  main.handle('blue.stop', async (): Promise<void> => { await ready; if (saved.run) await end() })
+  main.handle('blue.stop', async (): Promise<void> => { await ready; await stop() })
   main.handle('blue.terminal', async (): Promise<TerminalInfo> => {
     open()
     const tmux = await deps.find('tmux')

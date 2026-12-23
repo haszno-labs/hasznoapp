@@ -64,11 +64,13 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
   shopOnly: boolean
+  /** BLUE has looked at the owner's other agents; from then on the team may use no new outside address. */
+  sawMachine: boolean
   /** The draft before the team began and when it was done; null when Haszno did not tell. */
   draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
 }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
-export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string }
+export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
 export interface BluePictures { phone: string | null; desktop: string | null }
 /** A message BLUE wants to send to an agent outside its team; the owner decides. */

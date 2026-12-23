@@ -140,7 +140,7 @@ function Changes({ run, onError, className }: { run: BlueRun; onError: (err: unk
   if (!draft?.after || draft.after === draft.before) return null
   if (draft.undone) return <p className={cx('text-muted-foreground', className)}>Visszavontad, a vázlat a korábbi állapotában van.</p>
   return <div className={className}><Button onClick={() => setOpen(true)}><Images aria-hidden />Mi változott?</Button>
-    {open && <Modal label="Mi változott?" onClose={() => setOpen(false)} className="flex h-[88vh] w-[min(1240px,95vw)] flex-col"><Compare run={run} onClose={() => setOpen(false)} onError={onError} /></Modal>}</div>
+    {open && <Modal label="Mi változott?" onClose={() => setOpen(false)} className="flex h-[80vh] w-[min(1240px,95vw)] flex-col"><Compare run={run} onClose={() => setOpen(false)} onError={onError} /></Modal>}</div>
 }
 
 function Compare({ run, onClose, onError }: { run: BlueRun; onClose: () => void; onError: (err: unknown) => void }) {

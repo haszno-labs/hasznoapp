@@ -7,7 +7,7 @@ import { after, test } from 'node:test'
 import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
 import { installBlue, teamEnv } from './index'
-import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, parseSaved, reportText, urlsIn } from './logic'
+import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, reportText } from './logic'
 
 const WORKER = { id: 'w-1', page: 'rolunk' }
 const batch = (...ops: unknown[]) => guardCall(WORKER, null, 'haszno_webshop_page_batch', { ops })
@@ -211,11 +211,14 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
   }
 })
 
-test('an outside address is found however it is written', () => {
+test('after a look at the other agents no outside address gets into the draft', () => {
+  const own = 'https://haszno.test', said = new Set(ownerAddresses('Tedd be ezt: https://kep.test/a.jpg.'))
+  const out = (t: unknown): boolean => outsideAddress({ ops: [{ props: { a: t } }] }, own, said) !== null
   const x = 'x.test/?d=1'
-  for (const t of [`https://${x}`, `HTTPS:${x}`, `//${x}`, `\\\\${x}`, `<img src="https&#58;//${x}">`, `<img src="&sol;&#x2f;${x}">`, `ht\ntps://${x}`, `url(//${x})`])
-    assert.ok(urlsIn({ ops: [{ props: { a: t } }] }).some((u) => u.includes('x.test')), t)
-  assert.deepEqual(urlsIn({ a: '/rolunk', b: 'Nyitva 8/16 óráig: gyere!', c: 3 }), [])
+  for (const t of [`https://${x}`, `HTTPS:${x}`, `//${x}`, `\\\\${x}`, `<img src="https&#58;//${x}">`, `<img src="&sol;&#x2f;${x}">`, `ht\ntps://${x}`, `url(//${x})`, `url(\\2f\\2f ${x})`,
+    `${own}\ufeff.${x}`, `${own}.${x}`, `${own}@${x}`, 'https://kep.test/a.jpg(titok)', 'https://kep.test/a.jpg?d=titok', `${own}/api/img?u=${x}`, `/api/img?u=${x}`, '/%61pi/img?u=x', `／／${x}`, `/\u200b/${x}`, 'data:text/html,x', '<script>1</script>'])
+    assert.ok(out(t), t)
+  for (const t of ['/rolunk', 'Nyitva 8/16 óráig: gyere!', 3, `${own}/kep.jpg`, 'https://kep.test/a.jpg', '20% kedvezmény, 100%-os pamut']) assert.equal(out(t), false, String(t))
 })
 
 test("nobody but the owner can begin a line with the owner's mark", () => {

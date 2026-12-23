@@ -16,7 +16,7 @@ export interface Browser {
 /** Runs in the page. Only what a visitor would notice; the texts go back as data, cut short. */
 function inspect(): { problem: string; where: string }[] {
   const found: { problem: string; where: string }[] = []
-  const name = (e: Element): string => `${e.tagName.toLowerCase()} „${(e.getAttribute('aria-label') ?? e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)}”`
+  const name = (e: Element): string => `${e.tagName.toLowerCase()} „${(e.getAttribute('aria-label') || e.getAttribute('alt') || e.textContent || (e.getAttribute('src') ?? '').split(/[?#]/)[0].split('/').pop() || '').replace(/\s+/g, ' ').trim().slice(0, 60)}”`
   const add = (problem: string, list: Element[]): void => { for (const e of list.slice(0, 5)) found.push({ problem, where: name(e) }) }
   const seen = (e: Element): boolean => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.opacity !== '0' }
   const all = Array.from(document.body.querySelectorAll('*')).filter((e) => !e.closest('[role=status], svg') && seen(e))
@@ -97,7 +97,7 @@ export function createBrowser(ego: string, env: Record<string, string>, key: str
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(input)
   })
-  const cut = (t: string): string => t.trim().split('\n').at(-1)?.slice(0, 200) ?? ''
+  const cut = (t: string): string => { const lines = t.trim().split('\n'); return (lines.find((l) => /error/i.test(l)) ?? lines.at(-1) ?? '').trim().slice(0, 200) }
   return {
     check: async (url, version) => parseCheck(await run(['nodejs'], 90_000, checkScript(url, version))),
     spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),

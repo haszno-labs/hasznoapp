@@ -36,19 +36,37 @@ const WRITES = new Set(['haszno_webshop_create_page', 'haszno_webshop_set_brand'
 export const hasznoToolAllowed = (agentId: string, tool: string): boolean => (agentId === BLUE_ID ? BLUE_TOOLS : WORKER_TOOLS).has(tool)
 export const isWrite = (tool: string): boolean => WRITES.has(tool)
 
-const NAMED: Readonly<Record<string, string>> = { colon: ':', sol: '/', bsol: '\\', quot: '"', apos: "'", amp: '&' }
-/** Every address in a tool's arguments or answer that a page could load from another site, however it is written. */
-export function urlsIn(value: unknown): string[] {
+const NAMED: Readonly<Record<string, string>> = { colon: ':', sol: '/', bsol: '\\', quot: '"', apos: "'", amp: '&', tab: '', newline: '' }
+/** Signs of an address, a picture service of ours that fetches from elsewhere, or code that could build either. */
+const REACHES_OUT = /https?:|[\\/]{2}|[\\/]?api[\\/]|(?:data|blob|javascript):|<script|\bon\w+\s*=|\\[0-9a-f]/i
+/**
+ * The first text in a tool's arguments that could make a page load something from another site. It is judged as a whole:
+ * picking the address out of a text would be a second opinion, and a browser could read it differently.
+ * Allowed are exactly an address of our own site, or exactly one the owner has written.
+ */
+export function outsideAddress(value: unknown, origin: string, ownerSaid: ReadonlySet<string>): string | null {
   if (typeof value === 'string') {
-    const plain = value
-      .replace(/&#(x[0-9a-f]+|\d+);?/gi, (all, n: string) => { const code = /^x/i.test(n) ? parseInt(n.slice(1), 16) : Number(n); return code <= 0x10ffff ? String.fromCodePoint(code) : all })
-      .replace(/&(colon|sol|bsol|quot|apos|amp);/gi, (_all, n: string) => NAMED[n.toLowerCase()])
-      .replace(/[\t\r\n]/g, '') // a browser leaves these out of an address
-    return plain.match(/(?:https?:|[\\/]{2})[^\s"'<>()]*/gi) ?? []
+    if (ownerSaid.has(value)) return null
+    let text = value
+    for (let i = 0; i < 3; i++) {
+      text = text.replace(/&#(x[0-9a-f]+|\d+);?/gi, (all, n: string) => { const code = /^x/i.test(n) ? parseInt(n.slice(1), 16) : Number(n); return code <= 0x10ffff ? String.fromCodePoint(code) : all })
+        .replace(/&(colon|sol|bsol|quot|apos|amp|tab|newline);/gi, (_all, n: string) => NAMED[n.toLowerCase()])
+        .replace(/%[0-9a-f]{2}/gi, (hex) => String.fromCharCode(parseInt(hex.slice(1), 16)))
+        // Full-width and other look-alike forms count as the plain sign; invisible ones do not separate.
+        .normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu, '')
+    }
+    if (!REACHES_OUT.test(text)) return null
+    const url = /^[\x21-\x7e]+$/.test(value) ? URL.parse(value) : null
+    return url?.origin === origin && !/api[\\/]/i.test(text) ? null : value
   }
-  if (Array.isArray(value)) return value.flatMap(urlsIn)
-  return isObject(value) ? Object.entries(value).flatMap(([k, v]) => [...urlsIn(k), ...urlsIn(v)]) : []
+  for (const v of Array.isArray(value) ? value as unknown[] : isObject(value) ? Object.entries(value).flat() : []) {
+    const found = outsideAddress(v, origin, ownerSaid)
+    if (found !== null) return found
+  }
+  return null
 }
+/** The addresses in the owner's own words, without the sign that ends the sentence. */
+export const ownerAddresses = (t: string): string[] => (t.match(/https?:\/\/[^\s"'<>]+/gi) ?? []).flatMap((u) => [u, u.replace(/[.,;:!?)]+$/, '')])
 
 /** What was saved, for the owner's list. */
 export const saveLabel = (tool: string, args: Record<string, unknown>): string =>
@@ -268,7 +286,7 @@ function parseDraft(v: unknown): BlueRun['draft'] {
 }
 function parseSuggestion(v: unknown): BlueSuggestion[] {
   return isObject(v) && isText(v.id, 40) && isText(v.at, 40) && (v.shop === null || isText(v.shop, 40)) && (v.page === null || isPage(v.page)) && isText(v.title, 120) && isText(v.why, 600) && isText(v.task, 3000)
-    ? [{ id: v.id, at: v.at, shop: v.shop, page: v.page, title: v.title, why: v.why, task: v.task }] : []
+    ? [{ id: v.id, at: v.at, shop: v.shop, page: v.page, title: v.title, why: v.why, task: v.task, sawMachine: v.sawMachine === true }] : []
 }
 /** Once a day from eight in the morning. */
 export const dayOf = (d: Date): string => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
@@ -283,7 +301,7 @@ function parseRun(v: unknown): BlueRun | null {
   if (agents.length !== v.agents.length) return null
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
     isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text }] : [])
-  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, draft: parseDraft(v.draft) }
+  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft) }
 }
 export function parseSaved(json: string): Saved {
   const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null }
