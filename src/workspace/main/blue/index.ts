@@ -9,8 +9,8 @@ import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolResult } from './gate'
 import {
-  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, isPage, isReportStatus, isWrite, launchScript,
-  MAX_WORKERS, parseSaved, reportText, saveLabel, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
+  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript,
+  MAX_WORKERS, noFiles, parseSaved, reportText, saveLabel, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
 } from './logic'
 import { attachArgs, createPanels, type Panels } from './tmux'
 
@@ -76,7 +76,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (saved.run) saved = { ...saved, run: { ...saved.run, ...p } }
     changed()
   }
-  const patchAgent = (id: string, p: Partial<BlueAgent>): void => patch({ agents: (run()?.agents ?? []).map((a) => a.id === id ? { ...a, ...p } : a) })
+  /** A stopped agent stays stopped, whatever was still under way for it. */
+  const patchAgent = (id: string, p: Partial<BlueAgent>): void => patch({ agents: (run()?.agents ?? []).map((a) => a.id === id && a.state !== 'stopped' ? { ...a, ...p } : a) })
   const note = (from: string, to: string, text: string, kind: 'message' | 'save' = 'message'): void =>
     patch({ messages: [...(run()?.messages ?? []), { at: new Date().toISOString(), from, to, kind, text: text.slice(0, 4000) }].slice(-MESSAGES_MAX) })
 
@@ -99,9 +100,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const key = randomBytes(32).toString('hex')
     const put = (name: string, text: string): void => writeFileSync(path.join(dir, name), text, { mode: 0o600 })
     put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }))
-    put('settings.json', claudeSettings(dir, null))
+    // The agents have no file tools; this also closes the way of a file named in a message.
+    put('settings.json', JSON.stringify({ ...JSON.parse(claudeSettings(dir, null)) as object, permissions: { deny: ['Read(//**)'] } }))
     put('system.txt', o.system)
-    put('task.txt', o.task)
+    put('task.txt', noFiles(o.task))
     put('start.sh', launchScript({ claude, dir, name: agent.name }))
     saved = { ...saved, keys: { ...saved.keys, [agent.id]: key } }
     live.set(agent.id, { seenAt: 0, toldAt: Date.now(), reported: false, nudged: false })
@@ -109,6 +111,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const panel = { cwd: work, script: path.join(dir, 'start.sh'), name: agent.page ? `${agent.name} (${agent.page})` : agent.name }
     try {
       const pane = agent.id === BLUE_ID ? await panels.open({ ...panel, conf: path.join(root, 'tmux.conf') }) : await panels.add(panel)
+      const now = run()?.agents.find((a) => a.id === agent.id)
+      if (!now || now.state === 'stopped') { await panels?.close(pane); throw new Error('stopped while it was starting') }
       patchAgent(agent.id, { pane })
     } catch (err) {
       forgetKey(agent.id)
@@ -125,7 +129,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function tell(id: string, text: string): Promise<void> {
     const agent = run()?.agents.find((a) => a.id === id)
     if (!agent?.pane || agent.state === 'stopped' || !panels) throw new UserError('Ez az ügynök már nem fut.')
-    await panels.type(agent.pane, text)
+    await panels.type(agent.pane, noFiles(text))
     Object.assign(liveOf(id), { toldAt: Date.now(), reported: false, nudged: false })
     patchAgent(id, { state: 'working' })
   }
@@ -157,7 +161,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (now.some((a) => a.page === args.page)) return refused(`"${args.page}" already has a worker: ${now.find((a) => a.page === args.page)!.name}. Use message_agent.`)
       if (name.toLocaleLowerCase('hu') === 'blue' || now.some((a) => a.name.toLocaleLowerCase('hu') === name.toLocaleLowerCase('hu'))) return refused('This name is taken.')
       const agent: BlueAgent = { id: `w-${randomUUID().slice(0, 8)}`, name, page: args.page, state: 'working', pane: null }
-      await launch(agent, { system: workerPrompt({ name, page: args.page, shop: r.shop }), task })
+      await launch(agent, { system: workerPrompt({ name, page: args.page, shop: r.shop }), task: fromBlue(task) })
       note(BLUE_ID, agent.id, task)
       return ok(`Started "${name}" on "${args.page}". Its report arrives here as a message; end your turn when nothing else is left to start.`)
     })
@@ -235,8 +239,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const job = writing.then(async () => {
       if (verdict.ids.length) {
         const page = await haszno.call(token(), 'haszno_webshop_inspect_page', { page: agent.page, ...(open().shop ? { slug: open().shop } : {}) })
-        const text = page.content.map((c) => c.text).join('')
-        const foreign = verdict.ids.find((id) => !text.includes(JSON.stringify(id)))
+        const own = idsOnPage(page.content.map((c) => c.text).join(''))
+        const foreign = verdict.ids.find((id) => !own.has(id))
         if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
       }
       const result = await haszno.call(token(), name, verdict.args)
@@ -256,8 +260,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     gate ??= await openGate(saved.port, () => saved.keys, {
       log: main.log,
       async tools(id) {
-        upstream ??= haszno.tools(token())
-        const theirs = await upstream.catch((err: unknown) => { upstream = null; throw err })
+        // The list is asked for once per agent, so a short outage is waited out; the team's own tools are there in any case.
+        let theirs: ToolDef[] = []
+        for (let left = 3; left > 0; left--) {
+          try { theirs = await (upstream ??= haszno.tools(token())); break } catch (err) {
+            upstream = null
+            main.log('blue: haszno tools', err)
+            if (left > 1) await new Promise((done) => setTimeout(done, 1000))
+          }
+        }
         return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
       },
       async call(id, name, args) {
@@ -278,8 +289,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     looking = true
     try {
       const panes = await panels.list()
-      for (const a of r.agents) {
-        if (a.state === 'stopped' || !a.pane) continue
+      for (const before of r.agents) {
+        // Read again: telling BLUE something takes a moment, and the agent may have been stopped in it.
+        const a = run()?.agents.find((x) => x.id === before.id)
+        if (!before.pane || !a?.pane || a.state === 'stopped') continue
         if (panes.get(a.pane) !== false) {
           forgetKey(a.id)
           patchAgent(a.id, { state: 'stopped' })
@@ -349,10 +362,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
               await new Promise((done) => setTimeout(done, 500))
             }
           }
-          for (const a of r.agents) liveOf(a.id)
+          // What the agents did while the app was closed still counts; what was already told does not count again.
+          for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle' })
           watchPanels()
           return
-        } catch (err) { main.log('blue: restore', err) }
+        } catch (err) {
+          if (disposed) return // the app is closing: the team goes on
+          main.log('blue: restore', err)
+        }
       }
     }
     await end()
@@ -395,7 +412,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, keys: {}, account: account(a.token), port: null, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop, summary: null, agents: [], messages: [] } }
       await ensureGate()
       note('owner', BLUE_ID, goal)
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop), task: goal })
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop), task: fromOwner(goal) })
       watchPanels()
     } catch (err) {
       await end()

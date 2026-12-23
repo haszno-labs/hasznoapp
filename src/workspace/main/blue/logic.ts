@@ -18,6 +18,9 @@ export const cleanText = (v: unknown, max: number): string =>
 export const cleanName = (v: unknown): string =>
   typeof v === 'string' ? v.normalize('NFC').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 30).trim() : ''
 
+/** Claude Code attaches a file that a prompt names as @/path. No text from here may do that; an e-mail address stays as it is. */
+export const noFiles = (t: string): string => t.replace(/(^|[^\p{L}\p{N}_.+-])@(?=["'~]|[^\s@]*[/\\])/gu, '$1@ ')
+
 export const isPage = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(v)
 
 export const activeWorkers = (run: Pick<BlueRun, 'agents'>): BlueAgent[] => run.agents.filter((a) => a.id !== BLUE_ID && a.state !== 'stopped')
@@ -39,7 +42,7 @@ export const saveLabel = (tool: string, args: Record<string, unknown>): string =
 
 const PAGE_OPS = new Set(['update_page', 'add_widget', 'update_widget', 'replace_widget', 'move_widget', 'remove_widget', 'duplicate_widget', 'add_section', 'wrap_in_section'])
 /** These name a section, a column or a widget only, not its page. */
-const ID_OPS = new Set(['add_column', 'remove_column', 'set_column_widths', 'set_visibility'])
+const ID_OPS: Readonly<Record<string, string>> = { add_column: 'sectionId', remove_column: 'columnId', set_column_widths: 'sectionId', set_visibility: 'id' }
 
 export type Verdict = { ok: true; args: Record<string, unknown>; /** Must exist on the agent's own page. */ ids: string[] } | { ok: false; error: string }
 
@@ -62,12 +65,31 @@ export function guardCall(agent: Pick<BlueAgent, 'id' | 'page'>, shop: string | 
     if (PAGE_OPS.has(op.op)) {
       if (op.page !== own || (op.toPage !== undefined && op.toPage !== own)) return refuse(`${op.op} touches another page`)
       if (op.op === 'update_page' && isObject(op.set) && 'slug' in op.set) return refuse('the address of a page must not change while the team works')
-    } else if (ID_OPS.has(op.op)) {
-      if (op.op === 'set_visibility') { if (typeof op.id !== 'string') return refuse('set_visibility needs an id'); ids.push(op.id) }
+    } else if (Object.hasOwn(ID_OPS, op.op)) {
+      const id = op[ID_OPS[op.op]]
+      if (typeof id !== 'string') return refuse(`${op.op} needs ${ID_OPS[op.op]}`)
+      ids.push(id)
     } else return refuse(`${op.op} is not allowed for a worker`)
     for (const id of [op.sectionId, op.columnId, op.toColumnId, isObject(op.into) ? op.into.columnId : undefined]) if (typeof id === 'string') ids.push(id)
   }
   return { ok: true, args, ids: [...new Set(ids)] }
+}
+
+/** The ids of a page's own widgets and columns, from haszno_webshop_inspect_page. Never from its texts: an agent writes those. */
+export function idsOnPage(answer: string): Set<string> {
+  const ids = new Set<string>()
+  const walk = (list: unknown, inside: 'columns' | 'widgets'): void => {
+    for (const item of Array.isArray(list) ? list as unknown[] : []) {
+      if (!isObject(item)) continue
+      if (typeof item.id === 'string') ids.add(item.id)
+      walk(item[inside], inside === 'columns' ? 'widgets' : 'columns')
+    }
+  }
+  try {
+    const page: unknown = JSON.parse(answer)
+    if (isObject(page)) walk(page.widgets, 'columns')
+  } catch { /* not a page */ }
+  return ids
 }
 
 // ── The team's own tools ────────────────────────────────────────────────────

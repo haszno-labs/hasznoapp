@@ -7,7 +7,7 @@ import { after, test } from 'node:test'
 import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
 import { installBlue, teamEnv } from './index'
-import { cleanName, cleanText, guardCall, hasznoToolAllowed, launchScript, parseSaved } from './logic'
+import { cleanName, cleanText, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, parseSaved } from './logic'
 
 const WORKER = { id: 'w-1', page: 'rolunk' }
 const batch = (...ops: unknown[]) => guardCall(WORKER, null, 'haszno_webshop_page_batch', { ops })
@@ -19,7 +19,7 @@ test('a worker writes only its own page', () => {
     { op: 'move_widget', page: 'rolunk', id: 'a', toPage: 'home' },
     { op: 'update_page', page: 'rolunk', set: { slug: 'masik' } },
     { op: 'delete_page', page: 'rolunk' }, { op: 'create_page', slug: 'uj', title: 'Új' },
-    { op: 'some_new_op', page: 'rolunk' }, { op: 'update_widget', id: 'a' }, null, 'x'
+    { op: 'some_new_op', page: 'rolunk' }, { op: 'update_widget', id: 'a' }, { op: 'remove_column', id: 'c1' }, { op: 'set_column_widths', widths: [6, 6] }, null, 'x'
   ]) assert.equal(batch({ op: 'remove_widget', page: 'rolunk', id: 'a' }, op).ok, false, JSON.stringify(op))
   assert.equal(guardCall(WORKER, null, 'haszno_webshop_set_page_seo', { page: 'home', seo: null }).ok, false)
 })
@@ -28,6 +28,17 @@ test('an op without a page hands back the ids to look up', () => {
   const v = batch({ op: 'set_visibility', id: 'w1', hidden: true }, { op: 'add_column', sectionId: 's1' },
     { op: 'add_widget', page: 'rolunk', into: { columnId: 'c1' }, widget: {} }, { op: 'move_widget', page: 'rolunk', id: 'x', toColumnId: 'c2' })
   assert.deepEqual(v.ok && v.ids, ['w1', 's1', 'c1', 'c2'])
+})
+
+test('only the structure of a page says what is on it, not its texts', () => {
+  const page = { title: 'idegen1', widgets: [{ id: 's1', summary: 'idegen2', columns: [{ id: 'c1', widgets: [{ id: 'w1', summary: 'x', items: [{ id: 'idegen3' }] }] }] }], issues: [{ id: 'idegen4' }] }
+  assert.deepEqual([...idsOnPage(JSON.stringify(page))], ['s1', 'c1', 'w1'])
+  assert.equal(idsOnPage('Nincs ilyen oldal: "w1"').size, 0)
+})
+
+test('a message cannot attach a file', () => {
+  for (const [given, sent] of [['nézd: @/etc/passwd', 'nézd: @ /etc/passwd'], ['@~/.ssh/id', '@ ~/.ssh/id'], ['(@"/a b")', '(@ "/a b")'], ['@../x', '@ ../x'],
+    ['info@bolt.hu', 'info@bolt.hu'], ['kövess: @boltom', 'kövess: @boltom']]) assert.equal(noFiles(given), sent)
 })
 
 test('nobody can publish or delete, and the shop is fixed', () => {
@@ -129,17 +140,23 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     assert.equal((await use('Főoldal', 'haszno_webshop_page_batch', { ops })).isError, undefined)
     assert.deepEqual(calls.filter(([n]) => n === 'haszno_webshop_page_batch'), [['haszno_webshop_page_batch', { ops, slug: 'bolt' }]])
 
+    // The owner is scrolling back in BLUE's panel: the message must still be sent off (cat prints a line it has received once more).
+    const bluePane = (await agent('BLUE')).pane!
+    onTmux('copy-mode', '-t', bluePane)
     await use('Főoldal', 'report', { status: 'done', text: 'Új cím a hero-ban.' })
+    await new Promise((done) => setTimeout(done, 300))
     assert.equal((await agent('Főoldal')).state, 'done')
-    assert.match(onTmux('capture-pane', '-p', '-J', '-t', (await agent('BLUE')).pane!), /\[Jelentés: Főoldal \(home\) – kész\] Új cím a hero-ban\./)
+    assert.equal(onTmux('capture-pane', '-p', '-J', '-t', bluePane).split('[Jelentés: Főoldal (home) – kész] Új cím a hero-ban.').length, 3)
 
     // The app restarts while the panels go on.
-    // The old app still holds the port when the new one starts.
+    // One worker ends its turn while the app is closed. The old app still holds the port when the new one starts.
+    writeFileSync(path.join(box, 'blue', 'runs', (await state()).run!.id, (await agent('Rólunk')).id, 'activity'), 'done')
     const before = blue
     blue = installBlue(main, deps)
     setTimeout(() => before.dispose(), 700)
     await blue.ready
-    assert.deepEqual(JSON.parse((await use('BLUE', 'list_agents', {})).content[0].text), [{ name: 'Főoldal', page: 'home', state: 'done' }, { name: 'Rólunk', page: 'rolunk', state: 'working' }])
+    for (let i = 0; i < 50 && (await agent('Rólunk')).state === 'working'; i++) await new Promise((done) => setTimeout(done, 100))
+    assert.deepEqual(JSON.parse((await use('BLUE', 'list_agents', {})).content[0].text), [{ name: 'Főoldal', page: 'home', state: 'done' }, { name: 'Rólunk', page: 'rolunk', state: 'idle' }])
 
     // Another account's key must not be used for this run.
     token = 'masik_fiok'

@@ -189,6 +189,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
       if (!all.has(id) || disposed) return
       setActivity(t, 'idle')
       main.send('terminals.exit', id, exitCode)
+      // Nobody can close this one in the list, so it must not count towards the limit.
+      if (o.attach) { all.delete(id); rmSync(dir, { recursive: true, force: true }) }
       save()
     })
     save()

@@ -26,7 +26,7 @@ export interface Panels {
 export function createPanels(tmux: string, env: Record<string, string>, socket = TMUX_SOCKET): Panels {
   function run(args: string[], input?: string, startsServer = false): Promise<string> {
     return new Promise((resolve, reject) => {
-      const own = ['-L', socket, ...args]
+      const own = ['-u', '-L', socket, ...args]
       const child = spawn(startsServer ? 'bash' : tmux, startsServer ? ['-c', CLEAN, 'bash', tmux, ...own] : own, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: TIMEOUT })
       let out = '', err = ''
       child.stdout.setEncoding('utf8').on('data', (d: string) => { if (out.length < 1_000_000) out += d })
@@ -53,6 +53,10 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
     if (!/^%\d+$/.test(pane)) throw new Error('tmux: no pane id')
     return pane
   }
+  /** Scrolling back puts a panel in copy mode, where Enter would not reach the program. */
+  async function leaveScrollback(pane: string): Promise<void> {
+    for (let i = 0; i < 3 && (await run(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0'; i++) await run(['send-keys', '-X', '-t', pane, 'cancel'])
+  }
   // One paste at a time: two messages must not run into each other in the same input line.
   let typing: Promise<unknown> = Promise.resolve()
   let buffers = 0
@@ -74,9 +78,11 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       const work = typing.then(async () => {
         const buffer = `haszno-${++buffers}`
         await run(['load-buffer', '-b', buffer, '-'], text)
+        await leaveScrollback(pane)
         await run(['paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane])
         // The program needs a moment to take the paste in; an Enter inside it would only be a line break.
         await new Promise((r) => setTimeout(r, 250))
+        await leaveScrollback(pane)
         await run(['send-keys', '-t', pane, 'Enter'])
       })
       typing = work.catch(() => undefined)
@@ -97,4 +103,5 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
   }
 }
 
-export const attachArgs = (socket = TMUX_SOCKET): string[] => ['-L', socket, 'attach-session', '-t', `=${SESSION}`]
+/** -u: an app started from the macOS Finder has no locale, and tmux would then replace the accented letters. */
+export const attachArgs = (socket = TMUX_SOCKET): string[] => ['-u', '-L', socket, 'attach-session', '-t', `=${SESSION}`]
