@@ -8,6 +8,7 @@ const LIMIT_MS = 60_000
 
 export function createEyes(log: (message: string, err?: unknown) => void): Eyes {
   async function take(url: string, version: number, part: number): Promise<Shot[]> {
+    // offscreen: a window that is only hidden never gives a picture.
     const win = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
     const wc = win.webContents
     const limit = setTimeout(() => win.destroy(), LIMIT_MS)
@@ -15,6 +16,8 @@ export function createEyes(log: (message: string, err?: unknown) => void): Eyes 
       wc.setAudioMuted(true)
       wc.setWindowOpenHandler(() => ({ action: 'deny' }))
       wc.on('will-navigate', (e) => e.preventDefault())
+      // A window without any page yet does not answer the debugger.
+      await win.loadURL('about:blank')
       wc.debugger.attach('1.3')
       const cdp = (method: string, params: object = {}): Promise<Record<string, unknown>> => wc.debugger.sendCommand(method, params)
       const shots: Shot[] = []

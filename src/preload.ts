@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('hasznoDesktop', Object.freeze({
     remember: (keep: boolean): Promise<void> => ipcRenderer.invoke('saved-login:remember', keep === true),
     signIn: (): Promise<{ status: number; body: unknown }> => ipcRenderer.invoke('saved-login:sign-in')
   }),
+  /** BLUE's page in the workspace window. */
+  openBlue: () => { ipcRenderer.send('haszno:open-blue') },
   signInWithBrowser: (next?: unknown) => {
     ipcRenderer.send('haszno:sign-in-with-browser', typeof next === 'string' && next.length <= 512 ? next : undefined)
   }

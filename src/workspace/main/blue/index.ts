@@ -76,6 +76,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function changed(): void {
     const json = JSON.stringify({ version: 1, ...saved })
     saving = saving.then(async () => {
+      mkdirSync(root, { recursive: true, mode: 0o700 })
       await writeFile(`${file}.tmp`, json, { mode: 0o600 })
       await rename(`${file}.tmp`, file)
     }).catch((err) => main.log('blue: save', err))

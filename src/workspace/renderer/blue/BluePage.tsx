@@ -30,7 +30,7 @@ export function BluePage() {
 }
 
 const Face = ({ className }: { className?: string }): ReactNode =>
-  <span aria-hidden className={cx('grid shrink-0 place-items-center rounded-lg bg-brand/15 text-brand ring-1 ring-brand/30', className ?? 'size-8 [&_svg]:size-4.5')}><BlueMark /></span>
+  <span aria-hidden className={cx('grid shrink-0 place-items-center rounded-lg bg-[#3b82f6]/15 text-[#60a5fa] ring-1 ring-[#3b82f6]/40', className ?? 'size-8 [&_svg]:size-4.5')}><BlueMark /></span>
 
 function CopyLine({ text }: { text: string }) {
   const [done, setDone] = useState(false)
