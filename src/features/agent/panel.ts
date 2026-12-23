@@ -188,7 +188,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     } finally {
       pairing = false
     }
-    if (disposed || mine !== account) return
+    if (disposed) return
+    // The other account could not connect while this was under way.
+    if (mine !== account) return state.open ? refresh() : undefined
     if (!result) return startPairing(true)
     try {
       deps.tokens.set(result)
@@ -420,7 +422,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     else if (bound && deps.getSession() === bound) {
       if (name === 'cancel' && bound.state === 'busy') bound.cancel()
       else if (name === 'permission' && typeof value === 'string' && typeof allow === 'boolean' && permissions.delete(value)) {
-        bound.respondPermission(value, allow)
+        // A card left open when the app was locked or signed out can only be refused.
+        bound.respondPermission(value, allow && deps.tokens.get() !== null)
       }
     }
   }

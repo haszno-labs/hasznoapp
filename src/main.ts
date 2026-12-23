@@ -383,7 +383,10 @@ let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | nu
 /** BLUE, the local Haszno agent: the user's own Claude Code via ACP, with Haszno as its only MCP server. */
 function installAgent(agentCtx: AppContext): (url: string) => boolean {
   const userData = app.getPath('userData')
-  const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage)
+  const signedOut = getSignedOutMarker(userData)
+  const locked = getLockedMarker(userData)
+  // The key may change the shop: nobody gets to use it while the app is locked or signed out.
+  const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage, () => signedOut.isSet() || locked.isSet())
   agentKey = tokens.get
   const cwd = path.join(userData, 'agent-workdir')
   let current: AgentSession | null = null

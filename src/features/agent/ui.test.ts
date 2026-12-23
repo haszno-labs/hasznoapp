@@ -89,6 +89,17 @@ test('token store writes private ciphertext, round-trips and clears', (t) => {
   assert.equal(store.get(), null)
 })
 
+test('token store withholds the key while the app is locked or signed out, and gives it back afterwards', (t) => {
+  let locked = false
+  const store = createTokenStore(tokenFile(t), fakeStorage, () => locked)
+  store.set(token)
+  assert.deepEqual(store.get(), token)
+  locked = true
+  assert.equal(store.get(), null)
+  locked = false
+  assert.deepEqual(store.get(), token)
+})
+
 test('token store refuses unavailable encryption without writing and drops expired tokens', (t) => {
   const file = tokenFile(t)
   const unavailable = createTokenStore(file, { ...fakeStorage, isEncryptionAvailable: () => false })

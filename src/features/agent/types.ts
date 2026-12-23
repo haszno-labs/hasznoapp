@@ -1,7 +1,7 @@
 // Shared contract between the agent core (ACP process, session) and the agent UI (panel, pairing, token store).
 // Both sides import only from here; neither imports the other's implementation directly except through main.ts wiring.
 
-/** Scope of the Haszno token the agent works with. 'read' is the default; 'write' is an explicit opt-in. */
+/** Scope of the Haszno token the agent works with. The shop's owner gets 'write', everyone else 'read'. */
 export type AgentScope = 'read' | 'write'
 
 export type AgentState =

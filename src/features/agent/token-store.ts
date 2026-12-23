@@ -12,7 +12,7 @@ interface SafeStorage {
 
 const keyringError = 'A rendszer kulcstartója nem érhető el. Oldd fel vagy állítsd be, majd próbáld újra a párosítást.'
 
-export function createTokenStore(file: string, safeStorage: SafeStorage): {
+export function createTokenStore(file: string, safeStorage: SafeStorage, withheld: () => boolean = () => false): {
   get(): PairResult | null
   set(value: PairResult): void
   clear(): void
@@ -27,7 +27,7 @@ export function createTokenStore(file: string, safeStorage: SafeStorage): {
   return {
     get() {
       try {
-        if (!canEncrypt()) return null
+        if (withheld() || !canEncrypt()) return null
         const value: unknown = JSON.parse(safeStorage.decryptString(readFileSync(file)))
         if (!isPairResult(value)) return null
         if (value.expiresAt !== null && Date.parse(value.expiresAt) <= Date.now()) return null
