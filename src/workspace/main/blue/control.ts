@@ -1,11 +1,12 @@
 // The door for the owner's other agents: the `blue` command talks to the running app through a unix socket only this user can open.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { connect } from 'node:net'
 import * as path from 'node:path'
 
 export interface ControlStatus {
-  state: 'none' | 'running' | 'finished'
+  /** waiting: BLUE needs the owner. stopped: its panel is gone. */
+  state: 'none' | 'running' | 'waiting' | 'finished' | 'stopped'
   shop: string | null
   summary: string | null
   agents: { name: string; page: string | null; state: string }[]
@@ -26,7 +27,7 @@ const STATE: Record<string, string> = { working: 'dolgozik', waiting: 'a tulajdo
 export function statusText(s: ControlStatus): string {
   if (s.state === 'none') return 'BLUE most nem dolgozik.'
   return [
-    `${s.state === 'finished' ? 'BLUE elkészült' : 'BLUE dolgozik'}${s.shop ? ` (${s.shop})` : ''}.`,
+    `${{ running: 'BLUE dolgozik', waiting: 'BLUE a tulajdonosra vár', finished: 'BLUE elkészült', stopped: 'BLUE leállt' }[s.state]}${s.shop ? ` (${s.shop})` : ''}.`,
     ...s.agents.filter((a) => a.state !== 'stopped').map((a) => `- ${a.name}${a.page ? ` (${a.page})` : ''}: ${STATE[a.state] ?? a.state}`),
     ...(s.state === 'finished' && s.summary ? ['', s.summary] : s.lastToOwner ? ['', `BLUE üzenete: ${s.lastToOwner}`] : [])
   ].join('\n')
@@ -88,14 +89,16 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
 
 const isOurs = (file: string): boolean => { try { return readFileSync(file, 'utf8').includes('# haszno-blue:') } catch { return false } }
 
-/** Puts the `blue` command into the user's own program folder; another program of that name stays untouched. */
-export function installCommand(script: string, home: string): void {
+/** Puts the `blue` command into the user's own program folder; another program of that name stays untouched, and the answer is false. */
+export function installCommand(script: string, home: string): boolean {
   const dir = path.join(home, '.local', 'bin')
   const file = path.join(dir, 'blue')
-  if (existsSync(file) && !isOurs(file)) return
+  // lstat: a dangling link is somebody else's too, and a copy would write through it.
+  if (lstatSync(file, { throwIfNoEntry: false }) && (lstatSync(file).isSymbolicLink() || !isOurs(file))) return false
   mkdirSync(dir, { recursive: true })
   copyFileSync(script, file)
   chmodSync(file, 0o755)
+  return true
 }
 export function removeCommand(home: string): void {
   const file = path.join(home, '.local', 'bin', 'blue')

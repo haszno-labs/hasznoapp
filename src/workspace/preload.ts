@@ -39,7 +39,7 @@ const api: WorkspaceApi = {
   usage: { get: call('usage.get') },
   blue: {
     state: call('blue.state'), onState: listen('blue.state'), shops: call('blue.shops'), start: call('blue.start'), say: call('blue.say'), stop: call('blue.stop'),
-    show: call('blue.show'), terminal: call('blue.terminal'), connect: call('blue.connect'), openEditor: call('blue.openEditor'), machine: call('blue.machine')
+    show: call('blue.show'), terminal: call('blue.terminal'), connect: call('blue.connect'), openEditor: call('blue.openEditor'), machine: call('blue.machine'), answer: call('blue.answer')
   },
   onPage: listen('page')
 }

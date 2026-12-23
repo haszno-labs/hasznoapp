@@ -22,7 +22,7 @@ esac
 
 # say METHOD PATH: sends stdin, prints the answer; fails when the app refused.
 say() {
-  out=$(curl -sS --max-time 60 --unix-socket "$sock" -X "$1" --data-binary @- -w '%{http_code}' "http://blue$2") ||
+  out=$(curl -sS --max-time 150 --unix-socket "$sock" -X "$1" --data-binary @- -w '%{http_code}' "http://blue$2") ||
     { echo 'A Haszno app nem válaszol.' >&2; exit 3; }
   text=${out%???}
   [ "${out#"$text"}" = 200 ] && { printf '%s' "$text"; return 0; }
@@ -53,6 +53,7 @@ while :; do
   case ${1:-} in
     --shop) [ $# -ge 2 ] || { usage >&2; exit 2; }; shop=$2; shift 2 ;;
     --wait) wait=1; shift ;;
+    -?*) echo "Ismeretlen kapcsoló: $1" >&2; usage >&2; exit 2 ;;
     *) break ;;
   esac
 done

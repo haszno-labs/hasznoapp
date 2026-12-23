@@ -4,14 +4,14 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueRun, BlueShop, BlueState, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueRun, BlueShop, BlueState, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
-import { installCommand, openControl, removeCommand } from './control'
+import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import {
-  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
+  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromApp, fromBlue, fromOther, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, parseSaved, reportText, saveLabel, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Eyes } from './look'
@@ -95,7 +95,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, claude] = process.platform === 'win32' ? [null, null] : await Promise.all([deps.find('tmux'), deps.find('claude')])
     return {
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', starting,
-      run: saved.run, past: saved.past, machine: saved.machine, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, asks, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -186,7 +186,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, fcc] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker')])
     return createMachine({ tmux, fcc, env: teamEnv(process.env), ownSocket: socket })
   }
-  let machineMessages = 0
+  let asks: BlueAsk[] = []
   async function machineCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const m = await machine()
     if (name === 'list_machine') return ok(await m.list())
@@ -195,12 +195,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const text = cleanText(args.text, 4000)
     if (!text) return refused('text is required.')
     // Two agents that answer each other would never stop.
-    if (machineMessages >= MACHINE_MESSAGES_MAX) return refused('Too many messages in this run. Ask the owner with tell_owner.')
-    machineMessages++
+    if ((run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX) return refused('Too many messages in this run. Ask the owner with tell_owner.')
     const to = (await m.list()).find((a) => a.id === args.id)
-    await m.send(args.id, `[BLUE üzenete, a tulajdonos kérésére] ${text}`)
-    note(BLUE_ID, 'machine', `${to?.title || args.id} (${to?.where ?? ''}): ${text}`)
-    return ok('Sent.')
+    if (!to) return refused('There is no such agent on this computer now. Look at list_machine again.')
+    const ask = { id: randomUUID(), agent: to.id, to: `${to.title || to.id} (${to.where})`, text }
+    if (saved.machineFree) { await deliver(ask); return ok('Sent.') }
+    if (asks.length >= 5) return refused('The owner has not answered your earlier messages yet.')
+    asks = [...asks, ask]
+    changed()
+    return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.')
+  }
+  /** Written down before it is typed, so nothing is ever sent without a trace. */
+  async function deliver(ask: BlueAsk): Promise<void> {
+    note(BLUE_ID, 'machine', `${ask.to}: ${ask.text}`)
+    try { await (await machine()).send(ask.agent, `[BLUE üzenete] ${ask.text}`) } catch (err) {
+      note(BLUE_ID, 'machine', `Nem ment el: ${ask.to}`)
+      throw err
+    }
   }
 
   async function lookAt(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
@@ -397,6 +408,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
 
   async function end(): Promise<void> {
+    asks = []
     if (ticker) clearInterval(ticker)
     ticker = null
     await panels?.end()
@@ -485,8 +497,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, keys: {}, account: account(a.token), port: null, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop, summary: null, agents: [], messages: [] } }
       await ensureGate()
       note(from, BLUE_ID, goal)
-      machineMessages = 0
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop, saved.machine), task: fromOwner(goal) })
+      asks = []
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop, saved.machine), task: from === 'owner' ? fromOwner(goal) : fromOther(goal) })
       watchPanels()
     } catch (err) {
       await end()
@@ -500,7 +512,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     open()
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
-    await tell(BLUE_ID, fromOwner(text))
+    await tell(BLUE_ID, from === 'owner' ? fromOwner(text) : fromOther(text))
     note(from, BLUE_ID, text)
     if (run()?.state === 'finished') patch({ state: 'running', summary: null })
   }
@@ -515,50 +527,61 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Never fall back to the default webshop when another one was meant.
       if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
       const r = run()
-      if (r && shop !== null && shop !== r.shop) {
+      if (r && !blueRuns()) await end() // its panel was closed: start afresh
+      else if (r && shop !== null && shop !== r.shop) {
         if (r.state === 'running') throw new UserError(`BLUE most egy másik webshopon dolgozik (${r.shop ?? 'alapértelmezett'}).`)
         await end()
       }
       if (run()) await say(text, 'machine')
       else await start(text, shop, 'machine')
     },
-    status: () => {
+    status: (): ControlStatus => {
       const r = run()
-      return { state: r && r.state !== 'stopped' ? r.state : 'none' as const, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: r?.messages.filter((m) => m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null }
+      const lead = r?.agents.find((a) => a.id === BLUE_ID)
+      const last = r?.messages.filter((m) => m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null
+      const busy = lead?.state === 'working' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
+      const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && last) ? 'waiting' : 'running'
+      return { state, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last }
     },
     stop: async (): Promise<void> => { if (run()) await end() }
   }
   let switching: Promise<void> = ready
-  const applySwitch = (): Promise<void> => switching = switching.then(async () => {
-    if (process.platform === 'win32' || disposed) return
-    if (saved.machine && !control) {
-      control = await openControl(root, handlers, main.log)
-      if (disposed) control.close()
-      else installCommand(deps.command, homedir())
-    } else if (!saved.machine) {
-      control?.close()
-      control = null
-      removeCommand(homedir())
-    }
-  }).catch((err) => main.log('blue: control', err))
-  if (saved.machine) void applySwitch()
-  main.handle('blue.machine', async (on): Promise<void> => {
+  const applySwitch = (): Promise<void> => {
+    const job = switching.then(async () => {
+      if (process.platform === 'win32' || disposed) return
+      if (saved.machine && !control) {
+        control = await openControl(root, handlers, main.log)
+        if (disposed) control.close()
+        else if (!installCommand(deps.command, homedir())) throw new UserError('A „blue” parancs nem települt, mert a ~/.local/bin/blue már egy másik program. BLUE enélkül is látja a gépet.')
+      } else if (!saved.machine) {
+        control?.close()
+        control = null
+        removeCommand(homedir())
+      }
+    })
+    switching = job.catch((err) => main.log('blue: control', err))
+    return job
+  }
+  if (saved.machine) void applySwitch().catch(() => undefined)
+  main.handle('blue.machine', async (on, free): Promise<void> => {
     await ready
-    saved = { ...saved, machine: on === true }
+    saved = { ...saved, machine: on === true, machineFree: on === true && free === true }
+    if (!saved.machine) asks = []
     changed()
     await applySwitch()
   })
-  main.handle('blue.show', async (id, zoom): Promise<void> => {
-    const pane = open().agents.find((a) => a.id === id)?.pane
-    if (pane) await panels!.show(pane, zoom === true)
-  })
-  main.handle('blue.stop', async (): Promise<void> => { await ready; if (saved.run) await end() })
-  main.handle('blue.terminal', async (): Promise<TerminalInfo> => {
-    open()
-    const tmux = await deps.find('tmux')
-    if (!tmux) throw new UserError('Ehhez a tmux program kell a gépedre.')
-    if (terminal && deps.isRunning(terminal.id)) return terminal
-    return terminal = await deps.attach({ title: 'BLUE', file: tmux, args: attachArgs(socket), cwd: work })
+  main.handle('blue.answer', async (id, yes): Promise<void> => {
+    const ask = asks.find((a) => a.id === id)
+    if (!ask) return
+    asks = asks.filter((a) => a !== ask)
+    changed()
+    const told = (text: string): Promise<void> => tell(BLUE_ID, fromApp(text)).catch((err) => main.log('blue: answer', err))
+    if (yes !== true) return told(`A tulajdonos nem engedte elküldeni ezt az üzenetet: ${ask.to}. Ne küldd újra.`)
+    try { await deliver(ask) } catch (err) {
+      await told(`Az üzenet nem ment el (${ask.to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`)
+      throw new UserError('Az üzenet nem ment el: az ügynök épp mást csinál, vagy kérdez valamit. Nézd meg a paneljét.')
+    }
+    await told(`Az üzenet elment: ${ask.to}.`)
   })
 
   return {

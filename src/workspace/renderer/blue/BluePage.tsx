@@ -1,6 +1,6 @@
 // BLUE's page: one goal, the team beside it, and the live tmux panels.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, Check, Copy, ExternalLink, Maximize2, Save, Square } from 'lucide-react'
+import { ArrowUp, Check, Copy, ExternalLink, Maximize2, Monitor, Save, Square } from 'lucide-react'
 import type { BlueAgent, BlueMessage, BlueRun, BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Button, IconButton, Modal, cx, errorText } from '../shell/ui'
@@ -91,7 +91,7 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
         {EXAMPLES.map((x) => <button key={x} type="button" onClick={() => setGoal(x)} className="rounded-lg px-3 py-1.5 text-left text-muted-foreground ring-1 ring-border hover:bg-accent/40 hover:text-foreground">{x}</button>)}
       </div>
       <p className="text-xs text-muted-foreground">Minden változás vázlatba kerül. Élesbe csak te teheted ki, a szerkesztőben.</p>
-      {state.supported && <MachineSwitch on={state.machine} onError={onError} />}
+      {state.supported && <MachineSwitch state={state} onError={onError} />}
       {last && <div className="border-t border-border pt-4">
         <h2 className="font-medium">Legutóbb</h2>
         <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{last.goal}</p>
@@ -101,13 +101,30 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
   </div>
 }
 
-function MachineSwitch({ on, onError }: { on: boolean; onError: (err: unknown) => void }) {
-  return <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-card p-4 ring-1 ring-border">
-    <input type="checkbox" role="switch" checked={on} onChange={(e) => void api.blue.machine(e.target.checked).catch(onError)} className="mt-0.5 size-4 shrink-0 accent-brand" />
-    <span><span className="font-medium">Egész gép</span>
-      <span className="mt-1 block text-muted-foreground">BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat, és kérésedre üzen nekik. Ők pedig a <code className="font-mono text-xs">blue</code> paranccsal adhatnak neki feladatot.</span>
-      <span className="mt-1 block text-xs text-muted-foreground">Ezek az ügynökök parancsokat is futtathatnak a gépeden. BLUE minden üzenete látszik a naplóban, engedélykérésre nem válaszol. Bekapcsolás után a következő indítástól érvényes.</span></span>
-  </label>
+function MachineSwitch({ state, onError }: { state: BlueState; onError: (err: unknown) => void }) {
+  const set = (on: boolean, free: boolean): void => void api.blue.machine(on, free).catch(onError)
+  const box = 'mt-0.5 size-4 shrink-0 accent-brand'
+  return <div className="rounded-xl bg-card p-4 ring-1 ring-border">
+    <label className="flex cursor-pointer items-start gap-3">
+      <input type="checkbox" role="switch" checked={state.machine} onChange={(e) => set(e.target.checked, false)} className={box} />
+      <span><span className="font-medium">Egész gép</span>
+        <span className="mt-1 block text-muted-foreground">BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat, és üzenhet nekik. Ők pedig a <code className="font-mono text-xs">blue</code> paranccsal adhatnak neki feladatot. A bekapcsolás a következő indításkor lép életbe, a kikapcsolás azonnal.</span></span>
+    </label>
+    {state.machine && <label className="mt-3 flex cursor-pointer items-start gap-3 border-t border-border pt-3">
+      <input type="checkbox" role="switch" checked={state.machineFree} onChange={(e) => set(true, e.target.checked)} className={box} />
+      <span><span className="font-medium">Kérdezés nélkül üzenhet</span>
+        <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet te hagysz jóvá. Bekapcsolva BLUE magától irányítja a többi ügynököt. Ők parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
+    </label>}
+  </div>
+}
+
+function Asks({ state, onError }: { state: BlueState; onError: (err: unknown) => void }) {
+  return <>{state.asks.map((a) => <article key={a.id} aria-label="Jóváhagyásra vár" className="m-2 rounded-xl bg-[#3b82f6]/10 p-3 ring-1 ring-[#3b82f6]/40">
+    <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">BLUE üzenne neki: <span className="font-medium text-foreground">{a.to}</span></p>
+    <p dir="auto" className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{a.text}</p>
+    <div className="mt-2 flex justify-end gap-2"><Button onClick={() => void api.blue.answer(a.id, false).catch(onError)}>Elvetés</Button>
+      <Button primary onClick={() => void api.blue.answer(a.id, true).catch(onError)}>Küldés</Button></div>
+  </article>)}</>
 }
 
 function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError: (err: unknown) => void }) {
@@ -115,6 +132,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [asking, setAsking] = useState(false)
+  const [settings, setSettings] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const blue = run.agents.find((a) => a.id === 'blue')
   const shown = run.agents.filter((a) => a.state !== 'stopped' || a.id === 'blue')
@@ -151,6 +169,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
         <div className="min-w-0 flex-1"><h1 className="font-semibold">BLUE</h1>
           <p className="truncate text-xs text-muted-foreground">{run.state === 'finished' ? 'Elkészült, nézd át a vázlatot' : run.shop ?? 'A webshopodon dolgozik'}</p></div>
         <IconButton label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconButton>
+        <IconButton label="Egész gép beállítása" onClick={() => setSettings(true)}><Monitor /></IconButton>
         <IconButton label="Csapat leállítása" onClick={() => setAsking(true)}><Square /></IconButton>
       </header>
       <ul className="border-b border-border p-1.5">
@@ -160,6 +179,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
       <div ref={list} role="log" aria-label="Üzenetek" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {run.messages.map((m, i) => <Message key={`${m.at}-${i}`} run={run} m={m} />)}
       </div>
+      <Asks state={state} onError={onError} />
       <form onSubmit={(e) => { e.preventDefault(); send() }} className="m-2 flex items-end gap-1.5 rounded-xl bg-background p-1.5 ring-1 ring-input focus-within:ring-brand/60">
         <textarea aria-label="Üzenet BLUE-nak" rows={2} maxLength={4000} value={text} disabled={!alive} onChange={(e) => setText(e.target.value)} onKeyDown={onEnter(send)}
           placeholder={alive ? 'Írj BLUE-nak' : 'BLUE leállt. Állítsd le a csapatot, és indítsd újra.'} className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1 outline-none placeholder:text-muted-foreground" />
@@ -172,6 +192,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
         <span className="shrink-0">Saját terminálban is megnyithatod:</span><div className="w-[290px]"><CopyLine text={state.attachCommand} /></div>
       </footer>
     </div>
+    {settings && <Modal label="Egész gép beállítása" onClose={() => setSettings(false)} className="w-[min(520px,92vw)]"><div className="p-3"><MachineSwitch state={state} onError={onError} /></div></Modal>}
     {asking && <Modal label="Csapat leállítása" onClose={() => setAsking(false)} className="w-[min(420px,92vw)]"><div className="p-5">
       <h2 className="text-base font-semibold">Leállítod a csapatot?</h2>
       <p className="mt-2 text-muted-foreground">Minden panel bezárul. Az elmentett vázlatok megmaradnak.</p>

@@ -60,6 +60,8 @@ export interface BlueAgent { id: string; name: string; page: string | null; stat
 /** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[] }
+/** A message BLUE wants to send to an agent outside its team; the owner decides. */
+export interface BlueAsk { id: string; agent: string; to: string; text: string }
 export interface BlueShop { slug: string; name: string }
 export interface BlueState {
   /** false on Windows: there is no tmux. */
@@ -72,6 +74,9 @@ export interface BlueState {
   past: BlueRun[]
   /** The owner lets BLUE see and message the other agents on this computer. */
   machine: boolean
+  /** …and message them without asking the owner each time. */
+  machineFree: boolean
+  asks: BlueAsk[]
   /** For the owner's own terminal. */
   attachCommand: string
 }
@@ -206,7 +211,9 @@ export interface WorkspaceApi {
     connect(): Promise<void>
     openEditor(): Promise<void>
     /** Lets BLUE see and message the other agents on this computer, or stops it. */
-    machine(on: boolean): Promise<void>
+    machine(on: boolean, free: boolean): Promise<void>
+    /** The owner's answer to a BlueAsk. */
+    answer(id: string, yes: boolean): Promise<void>
   }
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void

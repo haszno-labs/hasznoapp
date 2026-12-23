@@ -38,6 +38,9 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       assert.deepEqual([done.code, asked], [0, [['Írd át $(touch x) "a" címet', 'bolt']]])
       assert.match(done.out, /BLUE megkapta\.\nBLUE elkészült \(bolt\)\.\n\nKész a főoldal\./)
       assert.deepEqual(await blue('rossz'), { code: 1, out: '', err: 'BLUE-nak írási jogú Haszno-kulcs kell.\n' })
+      assert.equal((await blue('--wiat', 'x')).code, 2)
+      status = { ...status, state: 'waiting', lastToOwner: 'Melyik legyen?' }
+      assert.match((await blue('wait')).out, /a tulajdonosra vár[^]*Melyik legyen\?/)
       assert.match((await blue('stop')).out, /leállt/)
       const fromPage = await new Promise<number | undefined>((resolve) => request({ socketPath: file, path: '/stop', method: 'POST', headers: { origin: 'https://haszno.com' } }, (r) => { r.resume(); resolve(r.statusCode) }).end())
       assert.equal(fromPage, 403)
@@ -49,12 +52,12 @@ test('the command is installed beside, never over, another program', { skip: pro
   const home = mkdtempSync(path.join(tmpdir(), 'hh-'))
   const file = path.join(home, '.local', 'bin', 'blue')
   try {
-    installCommand(script, home)
+    assert.equal(installCommand(script, home), true)
     assert.equal(statSync(file).mode & 0o111, 0o111)
     removeCommand(home)
     assert.equal(existsSync(file), false)
     writeFileSync(file, 'other')
-    installCommand(script, home)
+    assert.equal(installCommand(script, home), false)
     removeCommand(home)
     assert.equal(readFileSync(file, 'utf8'), 'other')
   } finally { rmSync(home, { recursive: true, force: true }) }

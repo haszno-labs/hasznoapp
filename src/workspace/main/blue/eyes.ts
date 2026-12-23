@@ -7,6 +7,11 @@ const READY_MS = 20_000
 const LIMIT_MS = 60_000
 
 export function createEyes(log: (message: string, err?: unknown) => void): Eyes {
+  /** A page that is destroyed mid-way may never answer; the next picture must not wait for it. */
+  const bounded = <T>(p: Promise<T>): Promise<T> => {
+    let timer: NodeJS.Timeout
+    return Promise.race([p, new Promise<never>((_done, fail) => { timer = setTimeout(() => fail(new Error('The picture took too long.')), LIMIT_MS + 2000) })]).finally(() => clearTimeout(timer))
+  }
   async function take(url: string, version: number, part: number): Promise<Shot[]> {
     // offscreen: a window that is only hidden never gives a picture.
     const win = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
@@ -55,7 +60,7 @@ export function createEyes(log: (message: string, err?: unknown) => void): Eyes 
   let last: Promise<unknown> = Promise.resolve()
   return {
     shoot(url, version, part) {
-      const job = last.then(() => take(url, version, part))
+      const job = last.then(() => bounded(take(url, version, part)))
       last = job.catch((err) => log('blue: look', err))
       return job
     }
