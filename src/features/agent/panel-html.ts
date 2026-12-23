@@ -10,6 +10,8 @@ export interface AgentPanelState {
   notice: { text: string; error: boolean } | null
   conversation: number
   open: boolean
+  /** The page's own dark mode is on. */
+  dark: boolean
   /** Google Ads setup state (null = not detected yet). */
   ads: AdsStatusView | null
   /** Last weekly review summary (text only). */
@@ -161,6 +163,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     }
     current = state
     panel.classList.toggle('open', state.open)
+    document.documentElement.classList.toggle('dark', state.dark)
     scope.hidden = state.scope === null
     scope.textContent = state.scope === 'write' ? 'Módosíthat' : 'Csak olvasás'
     notice.hidden = state.notice === null
@@ -242,33 +245,36 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
 }
 
 const style = `
-:root{color:#111827;background:transparent;font:14px/1.45 Inter,system-ui,sans-serif;--accent:#0f766e;--border:#dce7e5;--muted:#4b5563}
+:root{color:#111827;background:transparent;font:14px/1.45 Inter,system-ui,sans-serif;--accent:#0f766e;--border:#dce7e5;--muted:#4b5563;
+--bg:#fff;--soft:#edf5f4;--soft-hover:#dcece9;--soft-ink:#134e4a;--tint:#e6f4f1;--tint-ink:#115e59;--bubble:#f3f5f7;--code:#e8edee;--field:#fff;--focus:#0f766e;--bad:#991b1b}
+/* The web app's dark palette (web/src/index.css). */
+:root.dark{color-scheme:dark;color:#f5f4ee;--accent:#0e815b;--border:#403e3a;--muted:#b0aea3;
+--bg:#1f1e1d;--soft:#33322f;--soft-hover:#403e3a;--soft-ink:#f5f4ee;--tint:#19362d;--tint-ink:#4cc79e;--bubble:#2d2c2a;--code:#33322f;--field:#262624;--focus:#4cc79e;--bad:#f0a091}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;overflow:hidden}
-.panel{height:100vh;display:flex;flex-direction:column;background:#fff;border:1px solid var(--border);border-radius:14px 0 0 14px;overflow:hidden}
+.panel{height:100vh;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border);border-radius:14px 0 0 14px;overflow:hidden}
 .panel.open{animation:slide-in .2s ease-out both}@keyframes slide-in{from{transform:translateX(100%)}to{transform:none}}
 @media(prefers-reduced-motion:reduce){.panel.open{animation:none}}
 header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
 .mark{width:24px;height:24px;flex:none}
-h1{font-size:16px;margin:0 auto 0 0}.chip{padding:3px 8px;border-radius:20px;background:#e6f4f1;color:#115e59;font-size:12px}
+h1{font-size:16px;margin:0 auto 0 0}.chip{padding:3px 8px;border-radius:20px;background:var(--tint);color:var(--tint-ink);font-size:12px}
 button{border:0;border-radius:8px;background:var(--accent);color:#fff;padding:7px 10px;font:inherit;font-weight:600;cursor:pointer}
-button:disabled{opacity:.55;cursor:default}button.secondary{color:#134e4a;background:#edf5f4}.close{font-size:20px;line-height:1}
-button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.55;cursor:default}button.secondary{color:var(--soft-ink);background:var(--soft)}button.secondary:hover:enabled{background:var(--soft-hover)}.close{font-size:20px;line-height:1}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .body{min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;padding:14px;gap:10px}
 #messages{min-height:0;flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
-#messages>*{flex-shrink:0}.bubble{max-width:92%;padding:8px 11px;border-radius:14px}.user{align-self:flex-end;background:#e6f4f1;white-space:pre-wrap}
-.agent{align-self:flex-start;background:#f3f5f7}.card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
+#messages>*{flex-shrink:0}.bubble{max-width:92%;padding:8px 11px;border-radius:14px}.user{align-self:flex-end;background:var(--tint);white-space:pre-wrap}
+.agent{align-self:flex-start;background:var(--bubble)}.card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
 .card .chip{margin-left:8px}.detail{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:4px 0 0}
 .actions{display:flex;flex-wrap:wrap;gap:8px}.card .actions{margin-top:8px}
 #ads,#summary{border:1px solid var(--border);border-radius:10px;padding:10px}#ads .actions,#summary .actions{margin-top:8px}#adsHint{font-size:13px;color:var(--muted)}#summary summary{cursor:pointer;font-weight:600}#summaryText{max-height:30vh;overflow:auto}
 #adsCommandRow{display:flex;align-items:center;gap:6px;margin-top:6px}
 #adsCommand{flex:1;min-width:0;padding:6px;overflow-wrap:anywhere}
 #adsCopy{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0}
-#adsCopy:hover{background:#dcece9}
-p{margin:0}#setup,#notice{overflow-wrap:anywhere}#status{white-space:pre-line}#notice{color:#115e59}#notice.error{color:#991b1b}
+p{margin:0}#setup,#notice{overflow-wrap:anywhere}#status{white-space:pre-line}#notice{color:var(--tint-ink)}#notice.error{color:var(--bad)}
 #setup:has(.actions button:not([hidden])) .actions{margin-top:8px}#command{display:block;margin-top:8px;padding:6px;white-space:pre-wrap}
-code{border-radius:4px;background:#e8edee;padding:1px 3px}
+code{border-radius:4px;background:var(--code);padding:1px 3px}
 footer{border-top:1px solid var(--border);padding:10px 14px;display:grid;gap:8px}
-form{display:flex;gap:8px;align-items:flex-end}textarea{flex:1;min-width:0;resize:vertical;max-height:30vh;border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit;color:inherit}
+form{display:flex;gap:8px;align-items:flex-end}textarea{flex:1;min-width:0;resize:vertical;max-height:30vh;border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit;color:inherit;background:var(--field)}textarea::placeholder{color:var(--muted)}
 small{font-size:12px;color:var(--muted)}
 `
 
@@ -314,7 +320,7 @@ export const AGENT_PANEL_HTML = `<!doctype html>
   <footer>
     <button id="stop" class="secondary" hidden>Leállítás</button>
     <form id="composer"><textarea id="prompt" rows="2" aria-label="Üzenet" placeholder="Írj egy üzenetet…"></textarea><button id="send" disabled>Küldés</button></form>
-    <button id="upgrade" class="secondary" title="Megnyitja a jóváhagyó oldalt: ott válaszd a módosítási jogot." hidden>Módosítási jog kérése</button>
+    <button id="upgrade" class="secondary" title="BLUE módosíthat is a boltodban. Itt minden módosítás előtt megkérdez." hidden>Módosítási jog megadása</button>
     <small>A saját Claude-előfizetésedet használja.</small>
   </footer>
 </main><script>${script}</script></body></html>`

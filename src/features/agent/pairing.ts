@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { PAIR_DEEPLINK_HOST, type PairResult } from './types'
+import { PAIR_DEEPLINK_HOST, type AgentScope, type PairResult } from './types'
 
 const codePattern = /^[A-HJ-KM-NP-Z2-9]{10}$/
 const pairPrefix = `haszno://${PAIR_DEEPLINK_HOST}?code=`
@@ -47,28 +47,32 @@ export function isPairingPage(url: string, pairUrl: string, challenge?: string |
 
 /**
  * Connects the agent with the app's own session, without the approval page: opening the agent in the signed-in app is
- * the request. Always read-only; a key that may change things still needs the page. Null = use the page instead
- * (signed out, demo shop, key limit, offline).
+ * the request. Asks for the given scopes in order; the server refuses a write key (403) to anyone but the shop's owner,
+ * who then gets the next one. Null = use the page instead (signed out, demo shop, key limit, offline).
  */
 export async function pairFromSession(
-  appOrigin: string, device: string, sessionFetch: typeof fetch, fetchImpl: typeof fetch = fetch
+  appOrigin: string, device: string, sessionFetch: typeof fetch, scopes: readonly AgentScope[] = ['write', 'read'],
+  fetchImpl: typeof fetch = fetch
 ): Promise<PairResult | null> {
+  const [scope, ...rest] = scopes
+  if (!scope) return null
   const { verifier, challenge } = createPkce()
   try {
     const started = await sessionFetch(new URL('/api/auth/desktop-pair/start', appOrigin).href, {
       method: 'POST',
       // Same-origin marker for haszno.com's CSRF check on cookie-authenticated writes.
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: appOrigin },
-      body: JSON.stringify({ scope: 'read', challenge }),
+      body: JSON.stringify({ scope, challenge }),
       credentials: 'include',
       redirect: 'error',
       signal: AbortSignal.timeout(10_000)
     })
+    if (started.status === 403) return await pairFromSession(appOrigin, device, sessionFetch, rest, fetchImpl)
     if (started.status !== 201) return null
     const { code } = await started.json() as { code?: unknown }
     if (typeof code !== 'string') return null
     const result = await exchangePairCode(appOrigin, code, verifier, device, fetchImpl)
-    return result.scope === 'read' ? result : null
+    return result.scope === scope ? result : null
   } catch {
     return null
   }

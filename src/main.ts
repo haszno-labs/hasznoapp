@@ -383,7 +383,11 @@ let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | nu
 /** BLUE, the local Haszno agent: the user's own Claude Code via ACP, with Haszno as its only MCP server. */
 function installAgent(agentCtx: AppContext): (url: string) => boolean {
   const userData = app.getPath('userData')
-  const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage)
+  const signedOut = getSignedOutMarker(userData)
+  const locked = getLockedMarker(userData)
+  // The key may change the shop: nobody gets to use it while the app is locked or signed out.
+  const withheld = () => signedOut.isSet() || locked.isSet()
+  const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage, withheld)
   agentKey = tokens.get
   const cwd = path.join(userData, 'agent-workdir')
   let current: AgentSession | null = null
@@ -414,11 +418,13 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     effectiveScope: () => tokens.get()?.scope ?? null,
     sessionStale: () => !!current && currentAds !== adsCommandOf(adsCache?.info),
     pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
-    async autoPair() {
+    async autoPair(scopes) {
+      // No new key that could not be used either.
+      if (withheld()) return null
       // Asked before and after: a key made while the account was changing must not be filed under the wrong one.
       const before = await accounts?.current()
       if (!before) return null
-      const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch)
+      const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch, scopes)
       return (await accounts?.current())?.id === before.id ? result : null
     },
     getSession: () => current,
