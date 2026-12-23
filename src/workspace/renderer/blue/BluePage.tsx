@@ -176,7 +176,7 @@ function AgentRow({ agent, onShow }: { agent: BlueAgent; onShow: (zoom: boolean)
 
 function Message({ run, m }: { run: BlueRun; m: BlueMessage }) {
   if (m.kind === 'save') return <p className="flex items-center gap-2 text-xs text-muted-foreground"><Save aria-hidden className="size-3.5 shrink-0 text-brand" />
-    <span className="min-w-0 truncate">{whoName(run, m.from)} mentette: {pageName(m.text)}</span><time className="ml-auto shrink-0">{clock(m.at)}</time></p>
+    <span className="min-w-0 truncate">{whoName(run, m.from)}: vázlat mentve{m.from === 'blue' && ` (${pageName(m.text)})`}</span><time className="ml-auto shrink-0">{clock(m.at)}</time></p>
   const mine = m.from === 'owner', forMe = m.to === 'owner'
   return <article className={cx('rounded-lg px-3 py-2', mine ? 'bg-brand/15' : forMe ? 'bg-accent/60' : 'ring-1 ring-border')}>
     <p className="flex gap-1.5 text-xs text-muted-foreground"><span className="font-medium text-foreground">{whoName(run, m.from)}</span>{!mine && !forMe && <span className="min-w-0 truncate">→ {whoName(run, m.to)}</span>}<time className="ml-auto shrink-0">{clock(m.at)}</time></p>
