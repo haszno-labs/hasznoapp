@@ -18,7 +18,7 @@ export type AgentEvent =
   | { type: 'status'; state: AgentState; message?: string }
   | { type: 'text'; role: 'agent' | 'user'; text: string } // agent text arrives as streamed chunks; append them
   | { type: 'thought'; text: string } // optional reasoning chunks; the UI may collapse them
-  | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed'; detail?: string }
+  | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed'; input?: string; detail?: string }
   | { type: 'permission'; id: string; title: string; detail?: string } // answer with respondPermission(id, allow)
   | { type: 'turn-end'; stopReason: string }
 

@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { AcpConnection, adapterEnv, spawnAdapter } from './acp'
 import { detectAdapter } from './detect'
-import { createAgentSession } from './session'
+import { createAgentSession, isReadTool } from './session'
 import type { AgentEvent, AgentScope } from './types'
 
 const token = 'haszno_test_BearerOnly_abc123'
@@ -125,6 +125,10 @@ readline.createInterface({ input: createReadStream(null, { fd: 0, autoClose: fal
         }, 20)
       } else if (text === 'write-turn') {
         send(permission('write', { toolCallId: 'write', name: 'mcp__haszno__haszno_webshop_publish' }))
+      } else if (text === 'write-key-read') {
+        send(permission('key-read', { toolCallId: 'key-read', name: 'mcp__haszno__haszno_list_orders' }))
+      } else if (text === 'paid-read') {
+        send(permission('paid', { toolCallId: 'paid', name: 'mcp__haszno__haszno_market_prices' }))
       } else if (text === 'cap') {
         for (let i = 0; i < 40; i++) {
           send(change('tool_call', { toolCallId: 'tool-' + i, title: 'Tool ' + i }))
@@ -156,6 +160,12 @@ readline.createInterface({ input: createReadStream(null, { fd: 0, autoClose: fal
       if (replies.has('over-limit')) {
         assert.deepEqual(replies.get('over-limit'), cancelled)
         if (cancelledTurn) reply(turn, { stopReason: 'cancelled' })
+      } else if (replies.has('key-read')) {
+        assert.deepEqual(replies.get('key-read'), accepted('approve-123'))
+        reply(turn, { stopReason: 'end_turn' })
+      } else if (replies.has('paid')) {
+        assert.deepEqual(replies.get('paid'), accepted('deny-456'))
+        reply(turn, { stopReason: 'end_turn' })
       } else if (replies.has('write')) {
         assert.deepEqual(replies.get('write'), accepted('deny-456'))
         reply(turn, { stopReason: 'end_turn' })
@@ -189,9 +199,6 @@ async function setupSession(t: TestContext, scope: AgentScope = 'read') {
 
 test('ACP session payload, scrubbed environment, split and merged frames, and read permissions', posix, async (t) => {
   const { session, events } = await setupSession(t)
-  session.onEvent((event) => {
-    if (event.type === 'permission') session.respondPermission(event.id, true)
-  })
   await session.prompt('  read-turn  ')
   assert.deepEqual(events.filter((e) => e.type === 'status').map((e) => e.state), ['starting', 'ready', 'busy', 'ready'])
   assert.deepEqual(events.filter((e) => e.type === 'thought'), [{ type: 'thought', text: 'Megnézem.' }])
@@ -208,14 +215,39 @@ test('ACP session payload, scrubbed environment, split and merged frames, and re
   ])
   assert.equal(tools.find((e) => e.status === 'done')?.detail, '1 rendelés')
   assert.equal(tools.find((e) => e.id === 'write-kind' && e.status === 'failed')?.title, 'Termékek')
-  assert.deepEqual(events.filter((e) => e.type === 'permission'), [
-    { type: 'permission', id: '1', title: 'Rendelések', detail: '{"limit":1}' },
-  ])
+  assert.equal(tools.find((e) => e.status === 'done')?.input, '{"limit":1}')
+  assert.deepEqual(events.filter((e) => e.type === 'permission'), [])
   assert.ok(events.some((e) => e.type === 'turn-end' && e.stopReason === 'end_turn'))
   await session.prompt(token)
   assert.equal(session.state, 'ready')
   assert.ok(events.some((e) => e.type === 'text' && e.role === 'user' && e.text === '[REDACTED]'))
   assert.ok(!JSON.stringify(events).includes(token))
+})
+
+test('a write key still runs reads without asking', posix, async (t) => {
+  const { session, events } = await setupSession(t, 'write')
+  await session.prompt('write-key-read')
+  assert.equal(session.state, 'ready')
+  assert.deepEqual(events.filter((e) => e.type === 'permission'), [])
+})
+
+test('a call that costs credits asks even with a read-only key', posix, async (t) => {
+  const { session, events } = await setupSession(t)
+  session.onEvent((event) => {
+    if (event.type === 'permission') session.respondPermission(event.id, false)
+  })
+  await session.prompt('paid-read')
+  assert.equal(session.state, 'ready')
+  assert.deepEqual(events.filter((e) => e.type === 'permission').map((e) => e.title), ['haszno_market_prices'])
+})
+
+test('only names with a reading verb in its place count as reads', () => {
+  for (const name of ['haszno_get_daily_report', 'haszno_list_pending_orders', 'haszno_catalog_search_catalogue', 'haszno_webshop_get_theme',
+    'haszno_docs_read', 'haszno_shop_job_applicants_list', 'haszno_video_project_get', 'haszno_catalog_list_import_list']) assert.equal(isReadTool(name), true, name)
+  for (const name of ['haszno_catalog_discard_import_list', 'haszno_mark_conversation_read', 'haszno_market_prices', 'haszno_api_call', 'haszno_ship_order',
+    'haszno_catalog_toggle_listing', 'haszno_webshop_publish', 'haszno_reply_to_conversation', 'haszno_automation_next_run']) {
+    assert.equal(isReadTool(name), false, name)
+  }
 })
 
 test('write scope forwards a one-time rejection chosen by the user', posix, async (t) => {
