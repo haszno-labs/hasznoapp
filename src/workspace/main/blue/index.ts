@@ -126,6 +126,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { [id]: _gone, ...keys } = saved.keys
     saved = { ...saved, keys }
   }
+  const blueRuns = (): boolean => !!run()?.agents.some((a) => a.id === BLUE_ID && a.state !== 'stopped')
   /** Types a message into a panel; what the agent did before it no longer counts as its answer. */
   async function tell(id: string, text: string): Promise<void> {
     const agent = run()?.agents.find((a) => a.id === id)
@@ -176,6 +177,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (name !== 'report') return null
       const text = cleanText(args.text, 3000)
       if (!isReportStatus(args.status) || !text) return refused('status and text are required.')
+      if (!blueRuns()) return refused('BLUE is no longer running. Do not report again; end your turn.')
       note(agent.id, BLUE_ID, text)
       if (args.status !== 'progress') {
         // First the message: when it cannot be delivered the worker gets the error and reports again.
@@ -321,13 +323,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         }
         if (activity !== 'done') continue
         patchAgent(a.id, { state: 'idle' })
-        if (a.id === BLUE_ID || l.nudged) continue
+        if (a.id === BLUE_ID || l.nudged || !blueRuns()) continue
         try {
           await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'Befejezte a kört jelentés nélkül. Nézd meg a paneljét (read_agent), vagy írj neki.'))
           l.nudged = true
         } catch (err) {
           l.seenAt = 0 // look at it again on the next round
-          throw err
+          main.log('blue: nudge', err)
         }
       }
     } catch (err) { main.log('blue: watch', err) } finally { looking = false }
