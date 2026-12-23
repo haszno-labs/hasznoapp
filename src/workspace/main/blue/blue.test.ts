@@ -130,7 +130,7 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     assert.equal((await use('BLUE', 'start_agent', { name: 'Főoldal', page: 'home', task: 'Írd át a címet.' })).isError, undefined)
     assert.equal((await use('BLUE', 'start_agent', { name: 'Másik', page: 'home', task: 'x' })).isError, true)
     await use('BLUE', 'start_agent', { name: 'Rólunk', page: 'rolunk', task: 'x' })
-    assert.deepEqual(await toolsOf('Főoldal'), ['report', 'haszno_webshop_page_batch'])
+    assert.deepEqual(await toolsOf('Főoldal'), ['look_at_page', 'report', 'haszno_webshop_page_batch'])
     assert.equal(onTmux('list-panes', '-s', '-t', '=blue').trim().split('\n').length, 3)
 
     // A worker: its own page passes; a foreign widget and BLUE's tools do not.
@@ -156,7 +156,7 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     setTimeout(() => before.dispose(), 700)
     await blue.ready
     for (let i = 0; i < 50 && (await agent('Rólunk')).state === 'working'; i++) await new Promise((done) => setTimeout(done, 100))
-    assert.deepEqual(JSON.parse((await use('BLUE', 'list_agents', {})).content[0].text), [{ name: 'Főoldal', page: 'home', state: 'done' }, { name: 'Rólunk', page: 'rolunk', state: 'idle' }])
+    assert.deepEqual(JSON.parse((await use('BLUE', 'list_agents', {})).content[0].text ?? ''), [{ name: 'Főoldal', page: 'home', state: 'done' }, { name: 'Rólunk', page: 'rolunk', state: 'idle' }])
 
     // Another account's key must not be used for this run.
     token = 'masik_fiok'

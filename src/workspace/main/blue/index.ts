@@ -9,11 +9,12 @@ import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { installCommand, openControl, removeCommand } from './control'
-import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolResult } from './gate'
+import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import {
   activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, parseSaved, reportText, saveLabel, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
 } from './logic'
+import { draftUrl, findDraft, PART_HEIGHT, type Eyes } from './look'
 import { createMachine, type Machine } from './machine'
 import { attachArgs, createPanels, type Panels } from './tmux'
 
@@ -29,6 +30,8 @@ export interface BlueDeps {
   isRunning(terminalId: string): boolean
   /** The script behind the `blue` command. */
   command: string
+  /** Takes the pictures; without it the team works from the text alone. */
+  eyes?: Eyes
   haszno?: Haszno
   socket?: string
 }
@@ -199,7 +202,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return ok('Sent.')
   }
 
+  async function lookAt(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
+    const page = agent.page ?? args.page
+    if (!isPage(page)) return refused('page is required: "home" or a page\'s slug.')
+    const part = args.part === undefined ? 1 : args.part
+    if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 20) return refused('part must be a whole number from 1 to 20.')
+    if (!deps.eyes) return refused('Pictures are not available here.')
+    const read = async (name: string, more: Record<string, unknown> = {}): Promise<unknown> => {
+      const r = await haszno.call(token(), name, more)
+      if (r.isError) throw new UserError('Haszno did not give the address of the draft.')
+      return JSON.parse(r.content[0]?.text ?? 'null')
+    }
+    const shop = open().shop
+    const [shops, outline] = await Promise.all([read('haszno_webshop_list'), read('haszno_webshop_inspect', shop ? { slug: shop } : {})])
+    const draft = findDraft(shops, outline, page)
+    if (!draft) return refused('There is no saved draft of this page yet.')
+    const shots = await deps.eyes.shoot(draftUrl(access.origin, draft), draft.version, part)
+    return { content: shots.flatMap((s): ToolContent[] => [
+      { type: 'text', text: `${s.name}, draft v${draft.version}, part ${part} of ${s.parts} (${PART_HEIGHT} px each)${s.jpeg ? '' : ': the page ends before this part'}` },
+      ...(s.jpeg ? [{ type: 'image' as const, data: s.jpeg, mimeType: 'image/jpeg' }] : [])
+    ]) }
+  }
+
   async function teamCall(agent: BlueAgent, name: string, args: Record<string, unknown>): Promise<ToolResult | null> {
+    if (name === 'look_at_page') return lookAt(agent, args)
     const r = open()
     if (agent.id !== BLUE_ID) {
       if (name !== 'report') return null

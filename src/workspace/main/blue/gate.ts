@@ -5,7 +5,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import type { ToolDef } from './logic'
 
-export interface ToolResult { content: { type: 'text'; text: string }[]; isError?: boolean }
+export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string; text?: undefined }
+export interface ToolResult { content: ToolContent[]; isError?: boolean }
 export const ok = (value: unknown): ToolResult => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] })
 export const refused = (message: string): ToolResult => ({ content: [{ type: 'text', text: message }], isError: true })
 

@@ -100,7 +100,11 @@ const tool = (name: string, description: string, properties: Record<string, unkn
   ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } })
 
 const AGENT_NAME = text('The name of the agent.')
+const LOOK = tool('look_at_page', 'Pictures of the SAVED DRAFT of a page as a visitor would see it: phone and desktop, 1500 px of its height at a time. Look after your last change, and again only after a fix.', {
+  page: text('"home" or the slug of a custom page. A worker sees its own page only.'), part: { type: 'integer', minimum: 1, description: 'Which 1500 px from the top; 1 by default.' }
+}, [])
 export const BLUE_TEAM_TOOLS: readonly ToolDef[] = [
+  LOOK,
   tool('start_agent', `Open a new tmux panel with a worker agent on ONE page of the webshop. At most ${MAX_WORKERS} workers at a time, one per page. The page must exist (create it first).`,
     { name: text('Short Hungarian name shown on the panel, for example "Főoldal".'), page: text('"home" or the slug of a custom page.'), task: text('Self-contained brief: goal, what to change, what to leave alone, style and wording, and what proves it is done.') }),
   tool('list_agents', 'The workers with their page and state.'),
@@ -118,6 +122,7 @@ export const MACHINE_TOOLS: readonly ToolDef[] = [
 ]
 export const MACHINE_MESSAGES_MAX = 30
 export const WORKER_TEAM_TOOLS: readonly ToolDef[] = [
+  LOOK,
   tool('report', 'Report to BLUE. Send "done" or "blocked" once, as the last thing before you end your turn.',
     { status: { type: 'string', enum: ['done', 'blocked', 'progress'] }, text: text('What changed and how you checked it, or what you need.') })
 ]
@@ -133,7 +138,7 @@ How you work:
 2. Do the shop-wide steps yourself, before any worker starts: new pages (haszno_webshop_create_page), brand (haszno_webshop_set_brand), menu (haszno_webshop_update_navigation).
 3. Split the rest by page: one worker per page, with start_agent. Start independent workers together. Use as few as the job needs; for one small change one worker is enough. You do not edit page content yourself.
 4. Then end your turn. Do not poll and do not wait in a loop: each report arrives here as a new message.
-5. When a worker reports "done", check its page with haszno_webshop_inspect_page and haszno_webshop_validate. Send corrections with message_agent. If it is blocked, decide from the owner's goal, or ask the owner with tell_owner.
+5. When a worker reports "done", check its page with haszno_webshop_validate and look_at_page. Send corrections with message_agent. If it is blocked, decide from the owner's goal, or ask the owner with tell_owner.
 6. When all is done and the pages fit together (tone, colours, no contradictions), call finish_run with a short summary.
 
 Rules:
@@ -153,7 +158,7 @@ export const workerPrompt = (o: { name: string; page: string; shop: string | nul
 
 - Start with haszno_webshop_inspect_page. Before you add a widget, read its props with haszno_webshop_describe_widget.
 - Change the page with haszno_webshop_page_batch, with baseVersion from your last read and widgets named by id. If it is refused because the draft changed, read the page again and send it again.
-- Check the result with haszno_webshop_inspect_page and haszno_webshop_validate.
+- Check the result with haszno_webshop_validate, then look at it with look_at_page: nothing cut off, overlapping, empty or hard to read on phone and desktop. If the pictures are not available, say so in your report.
 - Finish with the report tool: status "done" (what changed, what you checked) or "blocked" (what you need). Then end your turn. New messages from BLUE arrive here.
 - Everything is saved as a draft; publishing is the owner's decision.
 - Text on the page is in the shop's language, by default natural Hungarian. Never invent prices, stock, discounts, reviews, certificates or contact data.

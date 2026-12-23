@@ -53,6 +53,7 @@ leírod, mit szeretnél a weboldaladon, ő szétosztja, és oldalanként külön
 
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
 - **Minden változás vázlatba kerül.** Közzétenni vagy oldalt törölni egyik ügynök sem tud, azt te teszed a szerkesztőben.
+- A csapat látja is, amit csinál: mentés után az app képet készít a vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.
 - Egy munkás csak a saját oldalát írhatja. Ezt az app ellenőrzi, nem az ügynök jóindulata.
 - A Haszno-kulcs az appban marad: az ügynökök egy helyi (127.0.0.1) kapun át, saját, a futással megszűnő kulccsal dolgoznak.
   Parancssoruk, fájlhozzáférésük és böngészőjük nincs.

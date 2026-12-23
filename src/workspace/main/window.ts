@@ -5,6 +5,7 @@ import { findProgram } from '../../features/agent/detect'
 import type { HasznoAccess, WorkspaceMainContext } from '../types'
 import { installArtifacts } from './artifacts'
 import { installBlue } from './blue'
+import { createEyes } from './blue/eyes'
 import { installChanges } from './changes'
 import { installPreview } from './preview'
 import { installRaces } from './races'
@@ -64,7 +65,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   installUsage(main, terminals.claudeUsage)
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
-  const blue = installBlue(main, { access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, command: path.join(ctx.assetsDir, 'blue-cli.sh') })
+  const blue = installBlue(main, { access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log) })
   const preview = installPreview(main, () => win, ctx.openExternal)
 
   function open(at?: 'blue'): void {
