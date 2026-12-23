@@ -127,8 +127,8 @@ readline.createInterface({ input: createReadStream(null, { fd: 0, autoClose: fal
         send(permission('write', { toolCallId: 'write', name: 'mcp__haszno__haszno_webshop_publish' }))
       } else if (text === 'write-key-read') {
         send(permission('key-read', { toolCallId: 'key-read', name: 'mcp__haszno__haszno_list_orders' }))
-      } else if (text === 'paid-read') {
-        send(permission('paid', { toolCallId: 'paid', name: 'mcp__haszno__haszno_market_prices' }))
+      } else if (text.startsWith('paid-')) {
+        send(permission('paid', { toolCallId: 'paid', name: 'mcp__haszno__' + text.slice(5) }))
       } else if (text === 'cap') {
         for (let i = 0; i < 40; i++) {
           send(change('tool_call', { toolCallId: 'tool-' + i, title: 'Tool ' + i }))
@@ -236,9 +236,10 @@ test('a call that costs credits asks even with a read-only key', posix, async (t
   session.onEvent((event) => {
     if (event.type === 'permission') session.respondPermission(event.id, false)
   })
-  await session.prompt('paid-read')
+  await session.prompt('paid-haszno_market_prices')
+  await session.prompt('paid-haszno_api_call')
   assert.equal(session.state, 'ready')
-  assert.deepEqual(events.filter((e) => e.type === 'permission').map((e) => e.title), ['haszno_market_prices'])
+  assert.deepEqual(events.filter((e) => e.type === 'permission').map((e) => e.title), ['haszno_market_prices', 'haszno_api_call'])
 })
 
 test('only names with a reading verb in its place count as reads', () => {

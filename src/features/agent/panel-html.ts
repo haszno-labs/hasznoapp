@@ -121,7 +121,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       star.textContent = calm.matches ? '✻' : STARS[tick++ % STARS.length]
       const label = stopping ? 'Leállítom' : permissions.size ? 'A jóváhagyásodra várok' : WORDS[(first + Math.floor(seconds / 12)) % WORDS.length]
       if (word.textContent !== label + '…') word.textContent = label + '…'
-      elapsed.textContent = '(' + seconds + ' mp · Esc: leállítás)'
+      elapsed.textContent = '(' + seconds + ' mp' + (stopping ? ')' : ' · Esc: leállítás)')
     }
     const follow = atEnd()
     draw()
@@ -141,12 +141,13 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     frame = 0
     if (!answer) return
     const follow = atEnd()
+    // A screen reader waits for the whole text instead of reading every step.
+    messages.ariaBusy = 'true'
     answer.shown = Math.min(answer.text.length, answer.shown + Math.max(2, Math.ceil((answer.text.length - answer.shown) / 12)))
     answer.node.innerHTML = markdown(answer.text.slice(0, answer.shown))
     if (follow) toEnd()
     if (answer.shown < answer.text.length) frame = requestAnimationFrame(typeOut)
-    // A screen reader waits for the whole text instead of reading every step.
-    messages.ariaBusy = String(frame !== 0)
+    else messages.ariaBusy = 'false'
   }
 
   /** Ends the running text and thought, so what comes next starts a line of its own. */
@@ -166,6 +167,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
 
   function cancel(): void {
     stopping = true
+    endText()
     closePermissions()
     bridge.cancel()
   }
@@ -260,7 +262,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
         toolRows.clear()
         closePermissions()
         const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
-        if (startedAt && event.stopReason !== 'error') add(messages, 'div', 'ended', event.stopReason === 'cancelled' ? '⎿ Leállítottad' : '✻ ' + seconds + (event.stopReason === 'end_turn' ? ' mp alatt végeztem' : ' mp után megálltam'))
+        if (startedAt && event.stopReason !== 'error') add(messages, 'div', 'ended', event.stopReason === 'cancelled' ? '⎿ Leállítva' : '✻ ' + seconds + (event.stopReason === 'end_turn' ? ' mp alatt végeztem' : ' mp után megálltam'))
         break
       }
     }

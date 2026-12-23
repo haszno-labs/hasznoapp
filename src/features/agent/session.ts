@@ -33,8 +33,8 @@ const READ_TOOL = /^haszno_(?:(?:[a-z]+_)?(?:get|list|search|describe|inspect)(?
 const OTHER_READ_TOOLS = new Set([
   'haszno_capabilities', 'haszno_catalog_list_import_list', 'haszno_catalog_preview_recommended_prices', 'haszno_memory_recall', 'haszno_shop_chat_unread',
 ])
-// These only read, but every call costs Data API credits: always ask.
-const PAID_TOOL = /^haszno_market_/
+// Calls that cost Data API credits even when they only read, and the general API call, which can reach the same paid data: always ask.
+const PAID_TOOL = /^haszno_(?:market_|api_call$)/
 const TOOL_STATUS = new Map<string, ToolEvent['status']>([
   ['pending', 'pending'], ['in_progress', 'running'], ['completed', 'done'], ['failed', 'failed'],
 ])
