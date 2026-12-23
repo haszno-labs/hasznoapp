@@ -41,10 +41,12 @@ mac:
     - zip
   category: public.app-category.business
   icon: assets/icon.png
-  # Nincs kódaláíró tanúsítvány (identity: null): a macOS csomagokat aláíratlanul építjük.
-  # Így a Squirrel.Mac automatikus frissítése nem elérhető macOS-en — frissítések kézi letöltéssel
-  # történnek a GitHub Releases-ről (lásd a README macOS fejezetét).
-  identity: null
+  # Nincs Apple-tanúsítvány, ezért ad hoc aláírás készül ("-"). Aláírás nélkül (null) az Apple-chipes gépek a
+  # letöltött appot „sérültnek” mondják, és nem kínálják fel a „Megnyitás mindenképp” gombot.
+  # A Squirrel.Mac automatikus frissítése így sem megy: a frissítés kézi letöltés (lásd a README macOS fejezetét).
+  identity: "-"
+  # Ad hoc aláírással a hardened runtime nem töltené be az Electron keretrendszerét.
+  hardenedRuntime: false
 protocols:
   - name: Haszno
     schemes:

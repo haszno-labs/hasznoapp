@@ -17,7 +17,7 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 > **Windows SmartScreen:** a telepítő még nincs digitálisan aláírva, ezért a Windows figyelmeztethet
 > („A Windows megvédte a számítógépet”). Kattints a **További információ**, majd a **Futtatás mindenképp** gombra.
 >
-> **macOS:** az app nincs aláírva. Első indításkor jobb klikk az appon → **Megnyitás** → **Megnyitás**.
+> **macOS:** az app nincs az Apple-nél hitelesítve, ezért az első indítást a rendszer letiltja. Ezután: **Rendszerbeállítások** → **Adatvédelem és biztonság** → **Megnyitás mindenképp**.
 
 ## Mit tud
 
