@@ -40,6 +40,7 @@ import { createTokenStore } from './features/agent/token-store'
 import { installWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
 import { installSessionKeep } from './features/session-keep'
+import { attachTaskbarBadge, installJumpList, setAppIdentity } from './features/windows'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
 // HASZNO_TIMING=1 prints startup milestones (ms since process start) to stdout.
@@ -216,6 +217,7 @@ function createWindow(deepLink: string | null = null): void {
     }
   })
   win = w
+  attachTaskbarBadge(w)
   if (st.maximized) w.maximize()
   // App-like chrome: no permanent Fájl/Nézet/Súgó bar (Alt still reveals it, shortcuts keep working).
   w.setMenuBarVisibility(false)
@@ -684,6 +686,9 @@ function installFeatures(): void {
   if (startHidden && !hasTray()) win?.show()
 }
 
+// Windows: notifications and the taskbar need the installer's app id.
+setAppIdentity()
+
 // Local-only minidumps (no upload) so Diagnosztika can export startup crashes too.
 startLocalCrashReporter()
 
@@ -714,6 +719,7 @@ if (!app.requestSingleInstanceLock()) {
     const initialDeepLink = takeColdStartLink(APP_ORIGIN)
 
     createWindow(initialDeepLink)
+    installJumpList()
     // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
     installFeatures()
     mark('menu + features set')
