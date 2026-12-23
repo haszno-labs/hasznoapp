@@ -7,6 +7,7 @@ import type { AppContext } from './context'
 import { paintTrayBadge } from './linux-tray-badge'
 import { buildTrayMenu } from './tray-menu'
 import { normalizeBadge, parseTodaySummary, todayStatsLabel, trayTooltip, type TodaySummary } from './tray-helpers'
+import { setTaskbarBadge } from './windows'
 
 export { isLaunchedHidden } from './autostart'
 
@@ -77,6 +78,7 @@ export function setBadgeCount(n: number): void {
   } catch {
     /* unsupported platform */
   }
+  setTaskbarBadge(badge) // Windows: app.setBadgeCount does nothing there
   try {
     tray?.setToolTip(trayTooltip(badge))
   } catch {
