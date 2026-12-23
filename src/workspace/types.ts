@@ -57,7 +57,7 @@ export interface Race { id: string; projectId: string; goal: string; createdAt: 
 export type BlueAgentState = 'working' | 'waiting' | 'done' | 'blocked' | 'idle' | 'stopped'
 /** page: the one page of the webshop a worker edits; null for BLUE itself. pane: its tmux pane. */
 export interface BlueAgent { id: string; name: string; page: string | null; state: BlueAgentState; pane: string | null }
-/** from/to: 'owner', 'blue' or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
+/** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[] }
 export interface BlueShop { slug: string; name: string }
@@ -70,6 +70,8 @@ export interface BlueState {
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]
+  /** The owner lets BLUE see and message the other agents on this computer. */
+  machine: boolean
   /** For the owner's own terminal. */
   attachCommand: string
 }
@@ -203,6 +205,8 @@ export interface WorkspaceApi {
     terminal(): Promise<TerminalInfo>
     connect(): Promise<void>
     openEditor(): Promise<void>
+    /** Lets BLUE see and message the other agents on this computer, or stops it. */
+    machine(on: boolean): Promise<void>
   }
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void

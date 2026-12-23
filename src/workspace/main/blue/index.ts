@@ -9,9 +9,10 @@ import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolResult } from './gate'
 import {
-  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript,
+  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, parseSaved, reportText, saveLabel, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
 } from './logic'
+import { createMachine, type Machine } from './machine'
 import { attachArgs, createPanels, type Panels } from './tmux'
 
 const TICK_MS = 1500
@@ -21,7 +22,7 @@ const TOOLS_MS = 7000
 export interface BlueDeps {
   access: HasznoAccess
   /** Absolute path of a program, or null. Launchers that ask questions first (version-manager shims) are skipped. */
-  find(program: 'tmux' | 'claude'): Promise<string | null>
+  find(program: 'tmux' | 'claude' | 'fcc-worker'): Promise<string | null>
   attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
   isRunning(terminalId: string): boolean
   haszno?: Haszno
@@ -86,7 +87,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, claude] = process.platform === 'win32' ? [null, null] : await Promise.all([deps.find('tmux'), deps.find('claude')])
     return {
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', starting,
-      run: saved.run, past: saved.past, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -171,6 +172,29 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return job
   }
 
+  /** Found again on each call: the owner may install or start something meanwhile. */
+  async function machine(): Promise<Machine> {
+    if (!saved.machine) throw new UserError('The owner has not allowed BLUE to see the whole computer (switch on BLUE\'s page).')
+    const [tmux, fcc] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker')])
+    return createMachine({ tmux, fcc, env: teamEnv(process.env), ownSocket: socket })
+  }
+  let machineMessages = 0
+  async function machineCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    const m = await machine()
+    if (name === 'list_machine') return ok(await m.list())
+    if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
+    if (name === 'read_machine') return ok(await m.read(args.id))
+    const text = cleanText(args.text, 4000)
+    if (!text) return refused('text is required.')
+    // Two agents that answer each other would never stop.
+    if (machineMessages >= MACHINE_MESSAGES_MAX) return refused('Too many messages in this run. Ask the owner with tell_owner.')
+    machineMessages++
+    const to = (await m.list()).find((a) => a.id === args.id)
+    await m.send(args.id, `[BLUE üzenete, a tulajdonos kérésére] ${text}`)
+    note(BLUE_ID, 'machine', `${to?.title || args.id} (${to?.where ?? ''}): ${text}`)
+    return ok('Sent.')
+  }
+
   async function teamCall(agent: BlueAgent, name: string, args: Record<string, unknown>): Promise<ToolResult | null> {
     const r = open()
     if (agent.id !== BLUE_ID) {
@@ -222,6 +246,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         main.notify('BLUE elkészült', summary.slice(0, 200))
         return ok('The owner sees the summary. End your turn.')
       }
+      case 'list_machine': case 'read_machine': case 'message_machine': return machineCall(name, args)
       default: return null
     }
   }
@@ -278,7 +303,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             await new Promise((done) => setTimeout(done, 1000))
           }
         }
-        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && saved.machine ? MACHINE_TOOLS : []), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
       },
       async call(id, name, args) {
         const agent = agentOf(id)
@@ -429,7 +454,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, keys: {}, account: account(a.token), port: null, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop, summary: null, agents: [], messages: [] } }
       await ensureGate()
       note('owner', BLUE_ID, goal)
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop), task: fromOwner(goal) })
+      machineMessages = 0
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop, saved.machine), task: fromOwner(goal) })
       watchPanels()
     } catch (err) {
       await end()
@@ -447,6 +473,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     note('owner', BLUE_ID, text)
     if (run()?.state === 'finished') patch({ state: 'running', summary: null })
   })
+  main.handle('blue.machine', async (on): Promise<void> => { await ready; saved = { ...saved, machine: on === true }; changed() })
   main.handle('blue.show', async (id, zoom): Promise<void> => {
     const pane = open().agents.find((a) => a.id === id)?.pane
     if (pane) await panels!.show(pane, zoom === true)

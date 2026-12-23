@@ -11,6 +11,7 @@ export const pageName = (page: string): string => page === 'home' ? 'főoldal' :
 export function whoName(run: BlueRun, id: string): string {
   if (id === 'owner') return 'Te'
   if (id === 'blue') return 'BLUE'
+  if (id === 'machine') return 'más ügynök a gépen'
   return run.agents.find((a) => a.id === id)?.name ?? 'Ügynök'
 }
 
