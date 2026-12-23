@@ -1,5 +1,6 @@
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.)
 import type { AppUpdater, ProgressInfo, UpdateDownloadedEvent, UpdateInfo } from 'electron-updater'
+import { canInstallDeb, debInstallStep } from './linux-deb-install'
 import { buildLinuxInstallCommand } from './linux-install-command'
 import { readLinuxPackageType } from './linux-package-type'
 import { channelFlags, type UpdateChannel } from './rollout'
@@ -42,6 +43,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   let userInitiated = false
   let inflight: Promise<boolean> | null = null
   let installAfterDownload = false
+  let debFile = ''
   let quitTimer: NodeJS.Timeout | null = null
   /** Update already announced when a background check started; restored if that check fails. */
   let announcedBeforeCheck: Extract<UpdateStatus, { state: 'available' }> | null = null
@@ -116,11 +118,13 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       installAfterDownload = false
       if (packageType === 'deb' || packageType === 'rpm') {
         const r = buildLinuxInstallCommand(packageType, e.downloadedFile)
+        debFile = e.downloadedFile
         setStatus({
           state: 'downloaded',
           version: e.version,
           packageType,
-          installCommand: r.ok ? r.command : undefined
+          installCommand: r.ok ? r.command : undefined,
+          ...(packageType === 'deb' && canInstallDeb(debFile) ? { canInstall: true } : {})
         })
       } else if (autoInstall && packageType === 'AppImage') {
         // Orca's UpdateCard: a download the user started ends in an automatic restart.
@@ -222,6 +226,10 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     },
     quitAndInstall() {
       if (!autoUpdater) return
+      if (status.state === 'downloaded' && status.packageType === 'deb') {
+        void debInstallStep(status, debFile, setStatus).catch((err: unknown) => log('deb install failed', err))
+        return
+      }
       // A retry is allowed only once the first attempt clearly did not quit (the card offers it after 15 s).
       if (quitRequested && Date.now() - quitAt < QUIT_RETRY_AFTER_MS) return
       if (status.state !== 'downloaded' || status.packageType !== 'AppImage') return

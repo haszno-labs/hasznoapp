@@ -24,6 +24,8 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Saját ablak**, menüsor nélkül, Haszno-ikonnal és betöltőképernyővel.
 - **Tálca:** bezáráskor a háttérben fut tovább (kikapcsolható), és indulhat a gép bekapcsolásakor.
 - **Értesítések** új rendelésről és új üzenetről, olvasatlan-számlálóval az ikonon.
+  Linuxon a számláló a tálcaikonon is látszik (GNOME alatt a tálcához AppIndicator-bővítmény kell; Ubuntun alapból megvan).
+- **Indító-műveletek** (Linux): az ikonra jobb gombbal kattintva **Rendelések**, **Üzenetek**, **Termékek és árazás**.
 - **Címkenyomtatás:** a szállítási címke egyenesen a kiválasztott nyomtatóra megy (Linux, CUPS).
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
@@ -68,7 +70,7 @@ Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** bille
 |---|---|
 | Windows `.exe` | Magától: letölti, majd újraindul az új verzióval. |
 | Linux AppImage | Magától: letölti, majd újraindul az új verzióval. |
-| Linux `.deb` | Letölti, és megmutatja a telepítő parancsot (`sudo apt install …`), amit egy kattintással kimásolhatsz. |
+| Linux `.deb` | Letölti; a **Telepítés** gombra a rendszer jelszóablaka jön, utána újraindítható. Ha nem sikerül, a telepítő parancs (`sudo apt install …`) kimásolható. |
 | macOS | Aláírás nélkül nem tud magától frissülni: töltsd le az új `.dmg`-t. |
 
 ## Biztonság és adatok

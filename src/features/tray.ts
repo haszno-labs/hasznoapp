@@ -4,6 +4,7 @@ import type { MenuItemConstructorOptions } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AppContext } from './context'
+import { paintTrayBadge } from './linux-tray-badge'
 import { buildTrayMenu } from './tray-menu'
 import { normalizeBadge, parseTodaySummary, todayStatsLabel, trayTooltip, type TodaySummary } from './tray-helpers'
 
@@ -80,6 +81,13 @@ export function setBadgeCount(n: number): void {
     tray?.setToolTip(trayTooltip(badge))
   } catch {
     /* ignore */
+  }
+  if (process.platform === 'linux' && tray && activeCtx) {
+    try {
+      paintTrayBadge(tray, path.join(activeCtx.assetsDir, 'icon.png'), badge)
+    } catch (err) {
+      activeCtx.log('tray badge', err)
+    }
   }
 }
 

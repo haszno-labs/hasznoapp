@@ -20,6 +20,19 @@ linux:
   desktop:
     entry:
       StartupWMClass: hasznoapp
+      # electron-builder writes the action groups below but not this list; without it the menu stays empty.
+      Actions: "Orders;Messages;Products;"
+    # Right click on the launcher icon. „hasznoapp” from PATH: /usr/bin link of the .deb; AppImage tools rewrite it.
+    desktopActions:
+      Orders:
+        Name: Rendelések
+        Exec: hasznoapp haszno://app/rendelesek
+      Messages:
+        Name: Üzenetek
+        Exec: hasznoapp haszno://app/uzenetek
+      Products:
+        Name: Termékek és árazás
+        Exec: hasznoapp haszno://app/termekek
   artifactName: "Haszno-${version}-${arch}.${ext}"
   synopsis: "Haszno asztali alkalmazás"
   description: "A Haszno asztali alkalmazás a haszno.com/app webalkalmazás futtatásához Linux rendszeren. Automatikus frissítéssel rendelkezik."
