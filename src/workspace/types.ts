@@ -75,6 +75,8 @@ export interface BlueSuggestion { id: string; at: string; shop: string | null; p
 export interface BluePictures { phone: string | null; desktop: string | null }
 /** A message BLUE wants to send to an agent outside its team; the owner decides. */
 export interface BlueAsk { id: string; agent: string; to: string; text: string }
+/** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
+export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
 export interface BlueShop { slug: string; name: string }
 export interface BlueState {
   /** false on Windows: there is no tmux. */
@@ -230,6 +232,9 @@ export interface WorkspaceApi {
     machine(on: boolean, free: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
     answer(id: string, yes: boolean): Promise<void>
+    /** Empty while the whole-computer switch is off. */
+    waiting(): Promise<BlueWaiting[]>
+    showWaiting(id: string): Promise<void>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>

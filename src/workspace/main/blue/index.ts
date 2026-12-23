@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BluePictures, BlueRun, BlueShop, BlueState, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BluePictures, BlueRun, BlueShop, BlueState, BlueWaiting, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
@@ -789,6 +789,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       throw new UserError('Az üzenet nem ment el: az ügynök épp mást csinál, vagy kérdez valamit. Nézd meg a paneljét.')
     }
     await told(`Az üzenet elment: ${ask.to}.`)
+  })
+  main.handle('blue.waiting', async (): Promise<BlueWaiting[]> => {
+    await ready
+    return saved.machine ? (await machine()).waiting() : []
+  })
+  main.handle('blue.showWaiting', async (id): Promise<void> => {
+    try { await (await machine()).show(String(id)) } catch { throw new UserError('Ez az ablak már nincs nyitva.') }
   })
   main.handle('blue.show', async (id, zoom): Promise<void> => {
     const pane = open().agents.find((a) => a.id === id)?.pane

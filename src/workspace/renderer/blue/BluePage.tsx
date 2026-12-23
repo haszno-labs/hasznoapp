@@ -1,7 +1,7 @@
 // BLUE's page: one goal, the team beside it, and the live tmux panels.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowUp, Check, Copy, ExternalLink, Images, Maximize2, Monitor, Save, Search, Square, X } from 'lucide-react'
-import type { BlueAgent, BlueMessage, BluePictures, BlueRun, BlueShop, BlueState } from '../../types'
+import type { BlueAgent, BlueMessage, BluePictures, BlueRun, BlueShop, BlueState, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { Button, IconButton, Modal, cx, errorText } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
@@ -30,7 +30,7 @@ export function BluePage() {
 }
 
 const Face = ({ className }: { className?: string }): ReactNode =>
-  <span aria-hidden className={cx('grid shrink-0 place-items-center rounded-lg bg-[#3b82f6]/15 text-[#60a5fa] ring-1 ring-[#3b82f6]/40', className ?? 'size-8 [&_svg]:size-4.5')}><BlueMark /></span>
+  <span aria-hidden className={cx('grid shrink-0 place-items-center rounded-lg bg-[#3b82f6]/15 text-foreground ring-1 ring-[#3b82f6]/40', className ?? 'size-8 [&_svg]:size-4.5')}><BlueMark /></span>
 
 function CopyLine({ text }: { text: string }) {
   const [done, setDone] = useState(false)
@@ -93,6 +93,7 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
           <Button type="submit" disabled={!!need || working || !goal.trim()} className="ml-auto bg-brand! text-background! hover:bg-brand/90!">{working ? 'Indulás…' : 'Indítás'}</Button>
         </div>
       </form>
+      <Waiting on={state.machine} onError={onError} />
       <Suggestions state={state} disabled={!!need || working} onError={onError} />
       <div className="rounded-xl bg-card p-4 ring-1 ring-border">
         <div className="flex items-center gap-3"><p className="min-w-0 flex-1"><span className="font-medium">Nem tudod, mivel kezdd?</span>
@@ -116,6 +117,32 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
       </div>}
     </div>
   </div>
+}
+
+/** Every open question of the owner's other agents in one place; the answer is given in the agent's own window. */
+function Waiting({ on, compact, onError }: { on: boolean; compact?: boolean; onError: (err: unknown) => void }) {
+  const [list, setList] = useState<BlueWaiting[]>([])
+  useEffect(() => {
+    if (!on) { setList([]); return }
+    let mounted = true
+    // A failed look keeps the last list; the next one comes in ten seconds.
+    const load = (): void => { if (!document.hidden) void api.blue.waiting().then((l) => { if (mounted) setList(l) }, () => undefined) }
+    load()
+    const timer = window.setInterval(load, 10_000)
+    document.addEventListener('visibilitychange', load)
+    return () => { mounted = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', load) }
+  }, [on])
+  if (!list.length) return null
+  return <section aria-label="Rád vár" className={compact ? 'max-h-64 shrink-0 overflow-y-auto border-t border-border p-2' : undefined}>
+    <h2 className="font-semibold">Rád vár ({list.length})</h2>
+    <ul className="mt-2 flex flex-col gap-2">{list.map((w) => <li key={w.id} className={cx('rounded-xl bg-card ring-1 ring-border', compact ? 'p-2.5' : 'p-3.5')}>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]"><p dir="auto" className="font-medium">{w.title}</p>
+          <p className="text-xs text-muted-foreground">{w.kind === 'permission' ? 'Engedélyt kér' : 'Kérdez'} · {w.where}</p></div>
+        <Button title="A terminálodban előtérbe hozza ezt a panelt" onClick={() => void api.blue.showWaiting(w.id).catch(onError)}>Odaugrom</Button>
+      </div>
+      <p dir="auto" className={cx('mt-1.5 whitespace-pre-wrap select-text [overflow-wrap:anywhere]', compact && 'line-clamp-4')}>{w.text}</p>
+    </li>)}</ul></section>
 }
 
 function Suggestions({ state, disabled, onError }: { state: BlueState; disabled: boolean; onError: (err: unknown) => void }) {
@@ -260,6 +287,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
       <div ref={list} role="log" aria-label="Üzenetek" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {run.messages.map((m, i) => <Message key={`${m.at}-${i}`} run={run} m={m} />)}
       </div>
+      <Waiting on={state.machine} onError={onError} compact />
       <Asks state={state} onError={onError} />
       {run.state === 'finished' && <Changes run={run} onError={onError} className="mx-2 mt-2" />}
       <form onSubmit={(e) => { e.preventDefault(); send() }} className="m-2 flex items-end gap-1.5 rounded-xl bg-background p-1.5 ring-1 ring-input focus-within:ring-brand/60">
