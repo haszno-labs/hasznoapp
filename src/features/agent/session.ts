@@ -28,6 +28,13 @@ A haszno-ads MCP-szerver a Google Ads-fiókot kezeli (ads_* eszközök). Az olva
 
 const TOOL_LIMIT = 40
 const WRITE_OPERATION = /\b(?:write|edit|create|add|update|set|save|delete|remove|publish|unpublish|apply|undo|restore|batch|import|upload|insert|patch|rename|move|execute|mutate|cancel|refund|approve|reject|enable|disable|archive|send|reorder|duplicate|replace|post|put|commit|upsert|sync|bulk)\b/i
+// haszno_[area_]verb_…: the verb has to stand in its place, so „discard_import_list” or „mark_conversation_read” does not count.
+const READ_TOOL = /^haszno_(?:(?:[a-z]+_)?(?:get|list|search|describe|inspect)(?:_|$)|docs_read$|(?:shop_job|shop_partner)_[a-z_]+_(?:get|list)$|(?:video_project|marketing_video)_(?:get|list)$)/
+const OTHER_READ_TOOLS = new Set([
+  'haszno_capabilities', 'haszno_catalog_list_import_list', 'haszno_catalog_preview_recommended_prices', 'haszno_memory_recall', 'haszno_shop_chat_unread',
+])
+// Calls that cost Data API credits even when they only read, and the general API call, which can reach the same paid data: always ask.
+const PAID_TOOL = /^haszno_(?:market_|api_call$)/
 const TOOL_STATUS = new Map<string, ToolEvent['status']>([
   ['pending', 'pending'], ['in_progress', 'running'], ['completed', 'done'], ['failed', 'failed'],
 ])
@@ -51,6 +58,11 @@ function toolName(call: Record<string, unknown>): string | undefined {
 
 function looksLikeWrite(...labels: (string | undefined)[]): boolean {
   return labels.some((label) => label && WRITE_OPERATION.test(label.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ')))
+}
+
+/** A Haszno tool that only reads, by its name; anything unclear is not a read. */
+export function isReadTool(tool: string): boolean {
+  return OTHER_READ_TOOLS.has(tool) || (READ_TOOL.test(tool) && !PAID_TOOL.test(tool) && !looksLikeWrite(tool))
 }
 
 function resultPreview(output: unknown): string | undefined {
@@ -298,6 +310,8 @@ class LocalAgentSession implements AgentSession {
       return permissionOutcome(options, false)
     }
     if (ref?.server !== 'haszno') return permissionOutcome(options, false)
+    // Reads run without asking. With a read-only key the server refuses every change, so there only a paid call is left to ask about.
+    if (isReadTool(ref.tool) || (this.opts.scope === 'read' && !PAID_TOOL.test(ref.tool))) return permissionOutcome(options, true)
 
     const permissionId = String(this.nextPermissionId++)
     return new Promise((resolve) => {
@@ -349,7 +363,12 @@ class LocalAgentSession implements AgentSession {
         const id = str(update.toolCallId)
         if (!id) break
         const tool = this.trackTool(id, update)
-        if (tool) this.emit({ type: 'tool', id: this.redactToken(id), title: this.title(tool), status: tool.status, ...(tool.detail !== undefined && { detail: tool.detail }) })
+        if (!tool) break
+        const input = tool.input && Object.keys(tool.input).length ? this.redactToken(JSON.stringify(tool.input)).slice(0, 300) : undefined
+        this.emit({
+          type: 'tool', id: this.redactToken(id), title: this.title(tool), status: tool.status,
+          ...(input && { input }), ...(tool.detail !== undefined && { detail: tool.detail }),
+        })
         break
       }
     }
