@@ -1,10 +1,11 @@
 // BLUE's page: one goal, the team beside it, and the live tmux panels.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, Bot, Check, Copy, ExternalLink, Maximize2, Save, Square } from 'lucide-react'
+import { ArrowUp, Check, Copy, ExternalLink, Maximize2, Save, Square } from 'lucide-react'
 import type { BlueAgent, BlueMessage, BlueRun, BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Button, IconButton, Modal, cx, errorText } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
+import { BlueMark } from './BlueMark'
 import { clock, EXAMPLES, missing, pageName, STATE_DOT, STATE_LABEL, whoName } from './model'
 
 export function BluePage() {
@@ -29,7 +30,7 @@ export function BluePage() {
 }
 
 const Face = ({ className }: { className?: string }): ReactNode =>
-  <span aria-hidden className={cx('grid shrink-0 place-items-center rounded-lg bg-brand/15 text-brand ring-1 ring-brand/30', className ?? 'size-8 [&_svg]:size-4.5')}><Bot /></span>
+  <span aria-hidden className={cx('grid shrink-0 place-items-center rounded-lg bg-brand/15 text-brand ring-1 ring-brand/30', className ?? 'size-8 [&_svg]:size-4.5')}><BlueMark /></span>
 
 function CopyLine({ text }: { text: string }) {
   const [done, setDone] = useState(false)
@@ -90,6 +91,7 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
         {EXAMPLES.map((x) => <button key={x} type="button" onClick={() => setGoal(x)} className="rounded-lg px-3 py-1.5 text-left text-muted-foreground ring-1 ring-border hover:bg-accent/40 hover:text-foreground">{x}</button>)}
       </div>
       <p className="text-xs text-muted-foreground">Minden változás vázlatba kerül. Élesbe csak te teheted ki, a szerkesztőben.</p>
+      {state.supported && <MachineSwitch on={state.machine} onError={onError} />}
       {last && <div className="border-t border-border pt-4">
         <h2 className="font-medium">Legutóbb</h2>
         <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{last.goal}</p>
@@ -97,6 +99,15 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
       </div>}
     </div>
   </div>
+}
+
+function MachineSwitch({ on, onError }: { on: boolean; onError: (err: unknown) => void }) {
+  return <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-card p-4 ring-1 ring-border">
+    <input type="checkbox" role="switch" checked={on} onChange={(e) => void api.blue.machine(e.target.checked).catch(onError)} className="mt-0.5 size-4 shrink-0 accent-brand" />
+    <span><span className="font-medium">Egész gép</span>
+      <span className="mt-1 block text-muted-foreground">BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat, és kérésedre üzen nekik. Ők pedig a <code className="font-mono text-xs">blue</code> paranccsal adhatnak neki feladatot.</span>
+      <span className="mt-1 block text-xs text-muted-foreground">Ezek az ügynökök parancsokat is futtathatnak a gépeden. BLUE minden üzenete látszik a naplóban, engedélykérésre nem válaszol. Bekapcsolás után a következő indítástól érvényes.</span></span>
+  </label>
 }
 
 function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError: (err: unknown) => void }) {

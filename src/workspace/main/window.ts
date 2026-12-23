@@ -64,7 +64,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   installUsage(main, terminals.claudeUsage)
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
-  const blue = installBlue(main, { access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning })
+  const blue = installBlue(main, { access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, command: path.join(ctx.assetsDir, 'blue-cli.sh') })
   const preview = installPreview(main, () => win, ctx.openExternal)
 
   function open(at?: 'blue'): void {

@@ -59,6 +59,17 @@ leírod, mit szeretnél a weboldaladon, ő szétosztja, és oldalanként külön
 - A panelek saját tmux-szerveren futnak, a te munkameneteidhez nem nyúlnak: `tmux -L haszno-blue attach`.
   Az app bezárása után is megmaradnak, a következő indításkor BLUE folytatja. Végleg a **Csapat leállítása** gomb zárja be őket.
 
+### Egész gép (alapból kikapcsolva)
+
+A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
+
+- BLUE látja azokat a tmux-paneleket, amelyekben Claude Code vagy Codex fut, és a futó `fcc-worker` munkásokat, ha van ilyen a gépen.
+  Kérésedre üzen nekik. Csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
+- Bármelyik ügynököd feladatot adhat BLUE-nak a `blue "feladat"` paranccsal (`~/.local/bin/blue`; `blue help`). Ez egy unix socketen át
+  éri el a futó appot, amit csak a te felhasználód nyithat meg. Kikapcsoláskor a parancs és a socket is megszűnik.
+
+A többi ügynök parancsokat futtathat a gépeden, BLUE pedig idegen szövegeket is olvas a weboldaladról. Csak akkor kapcsold be, ha kell.
+
 ## Google Ads az agentben
 
 Ha a gépen van **`haszno` CLI ≥ 0.14.0** (`npm i -g @haszno/cli`) és be van állítva a Google Ads (`haszno ads setup`),

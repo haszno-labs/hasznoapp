@@ -2,11 +2,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { rename, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueRun, BlueShop, BlueState, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
+import { installCommand, openControl, removeCommand } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolResult } from './gate'
 import {
   activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, fromBlue, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
@@ -25,6 +27,8 @@ export interface BlueDeps {
   find(program: 'tmux' | 'claude' | 'fcc-worker'): Promise<string | null>
   attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
   isRunning(terminalId: string): boolean
+  /** The script behind the `blue` command. */
+  command: string
   haszno?: Haszno
   socket?: string
 }
@@ -434,7 +438,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return typeof slug === 'string' && slug.length <= 40 ? [{ slug, name: cleanText(name, 80) || slug }] : []
     })
   })
-  main.handle('blue.start', async (goalArg, shopArg): Promise<void> => {
+  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner'): Promise<void> => {
     await ready
     const goal = cleanText(goalArg, 4000)
     const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg : null
@@ -453,7 +457,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await panels.end() // left behind by a crash
       saved = { ...saved, keys: {}, account: account(a.token), port: null, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop, summary: null, agents: [], messages: [] } }
       await ensureGate()
-      note('owner', BLUE_ID, goal)
+      note(from, BLUE_ID, goal)
       machineMessages = 0
       await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop, saved.machine), task: fromOwner(goal) })
       watchPanels()
@@ -464,16 +468,59 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       starting = false
       changed()
     }
-  })
-  main.handle('blue.say', async (textArg): Promise<void> => {
+  }
+  const say = async (textArg: unknown, from = 'owner'): Promise<void> => {
     open()
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
     await tell(BLUE_ID, fromOwner(text))
-    note('owner', BLUE_ID, text)
+    note(from, BLUE_ID, text)
     if (run()?.state === 'finished') patch({ state: 'running', summary: null })
+  }
+  main.handle('blue.start', (goal, shop) => start(goal, shop))
+  main.handle('blue.say', (text) => say(text))
+
+  // The `blue` command of the owner's other agents; open only while the owner allows it.
+  let control: { close(): void } | null = null
+  const handlers = {
+    async ask(text: string, shop: string | null): Promise<void> {
+      if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
+      // Never fall back to the default webshop when another one was meant.
+      if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
+      const r = run()
+      if (r && shop !== null && shop !== r.shop) {
+        if (r.state === 'running') throw new UserError(`BLUE most egy másik webshopon dolgozik (${r.shop ?? 'alapértelmezett'}).`)
+        await end()
+      }
+      if (run()) await say(text, 'machine')
+      else await start(text, shop, 'machine')
+    },
+    status: () => {
+      const r = run()
+      return { state: r && r.state !== 'stopped' ? r.state : 'none' as const, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: r?.messages.filter((m) => m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null }
+    },
+    stop: async (): Promise<void> => { if (run()) await end() }
+  }
+  let switching: Promise<void> = ready
+  const applySwitch = (): Promise<void> => switching = switching.then(async () => {
+    if (process.platform === 'win32' || disposed) return
+    if (saved.machine && !control) {
+      control = await openControl(root, handlers, main.log)
+      if (disposed) control.close()
+      else installCommand(deps.command, homedir())
+    } else if (!saved.machine) {
+      control?.close()
+      control = null
+      removeCommand(homedir())
+    }
+  }).catch((err) => main.log('blue: control', err))
+  if (saved.machine) void applySwitch()
+  main.handle('blue.machine', async (on): Promise<void> => {
+    await ready
+    saved = { ...saved, machine: on === true }
+    changed()
+    await applySwitch()
   })
-  main.handle('blue.machine', async (on): Promise<void> => { await ready; saved = { ...saved, machine: on === true }; changed() })
   main.handle('blue.show', async (id, zoom): Promise<void> => {
     const pane = open().agents.find((a) => a.id === id)?.pane
     if (pane) await panels!.show(pane, zoom === true)
@@ -493,6 +540,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       disposed = true
       if (ticker) clearInterval(ticker)
       gate?.close()
+      control?.close()
     }
   }
 }
