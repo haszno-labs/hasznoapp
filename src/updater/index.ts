@@ -15,6 +15,8 @@ export interface UpdaterOptions {
   packageType?: LinuxPackageType
   /** 'beta' also offers GitHub prereleases (v0.3.0-beta.1). Default 'stable'. */
   channel?: UpdateChannel
+  /** Set where the app cannot install updates itself: download() calls this instead. */
+  manualDownload?: () => void
   log?: (message: string, err?: unknown) => void
 }
 
@@ -101,7 +103,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       announcedBeforeCheck = null
       // A check that was in flight when the user clicked "Frissítés" must not undo the download state.
       if (status.state === 'downloading' || status.state === 'downloaded' || quitRequested) return
-      setStatus({ state: 'available', version: info.version })
+      setStatus({ state: 'available', version: info.version, ...(opts.manualDownload ? { manual: true } : {}) })
     })
     u.on('update-not-available', () => {
       announcedBeforeCheck = null
@@ -214,6 +216,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     },
     download() {
       if (!autoUpdater || status.state !== 'available' || quitRequested) return
+      // The card stays as it is: it holds the instructions, and the button can be pressed again.
+      if (opts.manualDownload) return opts.manualDownload()
       installAfterDownload = packageType === 'AppImage'
       // The user started this: its failure must be shown, and only once (electron-updater emits 'error' AND rejects).
       userInitiated = true

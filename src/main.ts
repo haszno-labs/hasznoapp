@@ -4,6 +4,7 @@ import { hostname } from 'node:os'
 import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
+import { macDownloadUrl } from './updater/mac-download'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
@@ -345,7 +346,13 @@ function initUpdates(): void {
   const { createUpdater } = require('./updater') as { createUpdater: typeof CreateUpdater }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
-  const u = createUpdater({ channel: settingsStore?.get().updateChannel ?? 'stable' })
+  const u = createUpdater({
+    channel: settingsStore?.get().updateChannel ?? 'stable',
+    // No Developer ID, so Squirrel.Mac cannot install: the card downloads the .dmg in the browser.
+    manualDownload: process.platform === 'darwin'
+      ? () => openExternal(macDownloadUrl(process.arch, app.runningUnderARM64Translation))
+      : undefined
+  })
   updater = u
   updateCard = createUpdateCard(win, {
     install: () => u.quitAndInstall(),
@@ -724,8 +731,10 @@ if (!app.requestSingleInstanceLock()) {
     installFeatures()
     mark('menu + features set')
 
-    app.on('activate', () => {
+    app.on('activate', (_e, hasVisibleWindows) => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      // macOS Dock click: bring back the window that closing only hid.
+      else if (!hasVisibleWindows) focusWindow()
     })
   })
 
