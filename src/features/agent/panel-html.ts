@@ -51,6 +51,10 @@ export function renderAgentMarkdown(text: string): string {
 function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkdown): void {
   const panel = document.querySelector<HTMLElement>('.panel')!
   const messages = document.querySelector<HTMLElement>('#messages')!
+  const working = document.querySelector<HTMLElement>('#working')!
+  const star = document.querySelector<HTMLElement>('#star')!
+  const word = document.querySelector<HTMLElement>('#word')!
+  const elapsed = document.querySelector<HTMLElement>('#elapsed')!
   const scope = document.querySelector<HTMLElement>('#scope')!
   const status = document.querySelector<HTMLElement>('#status')!
   const notice = document.querySelector<HTMLElement>('#notice')!
@@ -74,10 +78,11 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   const input = document.querySelector<HTMLTextAreaElement>('#prompt')!
   const send = document.querySelector<HTMLButtonElement>('#send')!
   const form = document.querySelector<HTMLFormElement>('#composer')!
-  const toolLabels = { pending: 'Várakozik', running: 'Folyamatban', done: 'Kész', failed: 'Sikertelen' }
-  const toolCards = new Map<string, HTMLElement>()
-  const permissions = new Map<string, HTMLButtonElement[]>()
-  let agentBubble: { node: HTMLElement; text: string } | null = null
+  const toolRows = new Map<string, HTMLElement>()
+  const permissions = new Map<string, HTMLElement>()
+  let answer: { node: HTMLElement; text: string; shown: number } | null = null
+  let thought: { node: HTMLElement; text: string } | null = null
+  let frame = 0
   let current: AgentPanelState | undefined
 
   function refreshSend(): void {
@@ -94,71 +99,185 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     return node
   }
 
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  const atEnd = (): boolean => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48
+  const toEnd = (): void => { messages.scrollTop = messages.scrollHeight }
+
+  // The working line under the conversation, as in Claude Code: a star that opens and closes, a word, the seconds.
+  const STARS = ['·', '✢', '✳', '✶', '✻', '✽', '✽', '✻', '✶', '✳', '✢', '·']
+  const WORDS = ['Gondolkodom', 'Utánanézek', 'Számolgatok', 'Mérlegelek', 'Összerakom', 'Böngészem', 'Rendezgetem', 'Fontolgatom']
+  let timer: ReturnType<typeof setInterval> | undefined
+  let startedAt = 0
+  let stopping = false
+
+  function startWorking(): void {
+    if (timer !== undefined) return
+    startedAt = Date.now()
+    stopping = false
+    const first = Math.floor(Math.random() * WORDS.length)
+    let tick = 0
+    const draw = (): void => {
+      const seconds = Math.floor((Date.now() - startedAt) / 1000)
+      star.textContent = calm.matches ? '✻' : STARS[tick++ % STARS.length]
+      const label = stopping ? 'Leállítom' : permissions.size ? 'A jóváhagyásodra várok' : WORDS[(first + Math.floor(seconds / 12)) % WORDS.length]
+      if (word.textContent !== label + '…') word.textContent = label + '…'
+      elapsed.textContent = '(' + seconds + ' mp' + (stopping ? ')' : ' · Esc: leállítás)')
+    }
+    const follow = atEnd()
+    draw()
+    working.hidden = false
+    if (follow) toEnd()
+    timer = setInterval(draw, 120)
+  }
+
+  function stopWorking(): void {
+    clearInterval(timer)
+    timer = undefined
+    working.hidden = true
+  }
+
+  // The adapter sends the text in lumps; it is typed out evenly, faster when more is waiting.
+  function typeOut(): void {
+    frame = 0
+    if (!answer) return
+    const follow = atEnd()
+    // A screen reader waits for the whole text instead of reading every step.
+    messages.ariaBusy = 'true'
+    answer.shown = Math.min(answer.text.length, answer.shown + Math.max(2, Math.ceil((answer.text.length - answer.shown) / 12)))
+    answer.node.innerHTML = markdown(answer.text.slice(0, answer.shown))
+    if (follow) toEnd()
+    if (answer.shown < answer.text.length) frame = requestAnimationFrame(typeOut)
+    else messages.ariaBusy = 'false'
+  }
+
+  /** Ends the running text and thought, so what comes next starts a line of its own. */
+  function endText(): void {
+    cancelAnimationFrame(frame)
+    frame = 0
+    messages.ariaBusy = 'false'
+    if (answer) answer.node.innerHTML = markdown(answer.text)
+    answer = null
+    thought = null
+  }
+
   function closePermissions(): void {
-    for (const buttons of permissions.values()) for (const button of buttons) button.disabled = true
+    for (const card of permissions.values()) card.remove()
     permissions.clear()
   }
 
+  function cancel(): void {
+    stopping = true
+    endText()
+    closePermissions()
+    bridge.cancel()
+  }
+
+  function drawTool(row: HTMLElement, event: Extract<AgentEvent, { type: 'tool' }>): void {
+    const wasOpen = row.querySelector('details')?.open === true
+    row.className = 'line tool ' + event.status
+    row.replaceChildren()
+    const head = add(row, 'div', 'call')
+    add(head, 'strong', '', event.title.replace(/^haszno_/, '').replaceAll('_', ' '))
+    if (event.input) add(head, 'span', 'args', '(' + event.input + ')')
+    head.title = event.title
+    const states = { pending: 'folyamatban', running: 'folyamatban', done: 'kész', failed: 'sikertelen' }
+    add(head, 'span', 'sr', ' – ' + states[event.status])
+    if (event.status !== 'done' && event.status !== 'failed') return
+    const detail = event.detail?.trim()
+    if (!detail) {
+      add(row, 'div', 'result', event.status === 'done' ? 'Kész' : 'Nem sikerült')
+      return
+    }
+    const result = add(row, 'details', 'result')
+    result.open = wasOpen
+    add(result, 'summary', '', detail.replace(/\s+/g, ' ').slice(0, 160))
+    add(result, 'pre', '', detail)
+  }
+
   bridge.onEvent((event) => {
-    const stickToEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 48
+    const follow = atEnd()
     switch (event.type) {
       case 'text': {
         if (event.role === 'user') {
-          agentBubble = null
-          add(messages, 'div', 'bubble user', event.text)
-        } else {
-          agentBubble ??= { node: add(messages, 'div', 'bubble agent'), text: '' }
-          agentBubble.text += event.text
-          agentBubble.node.innerHTML = markdown(agentBubble.text)
+          endText()
+          add(messages, 'div', 'user', event.text)
+          break
         }
+        thought = null
+        answer ??= { node: add(messages, 'div', 'line answer'), text: '', shown: 0 }
+        answer.text += event.text
+        if (calm.matches || document.hidden) {
+          answer.shown = answer.text.length
+          answer.node.innerHTML = markdown(answer.text)
+        } else if (!frame) frame = requestAnimationFrame(typeOut)
+        break
+      }
+      case 'thought': {
+        if (!thought) {
+          endText()
+          const box = add(messages, 'details', 'thought')
+          add(box, 'summary', '', '✻ Gondolatmenet')
+          thought = { node: add(box, 'p', ''), text: '' }
+        }
+        thought.text += event.text
+        thought.node.textContent = thought.text
         break
       }
       case 'tool': {
-        let card = toolCards.get(event.id)
-        if (!card) {
-          agentBubble = null
-          card = add(messages, 'div', 'tool card')
-          toolCards.set(event.id, card)
+        let row = toolRows.get(event.id)
+        if (!row) {
+          endText()
+          row = add(messages, 'div', '')
+          toolRows.set(event.id, row)
         }
-        card.replaceChildren()
-        add(card, 'strong', '', event.title)
-        add(card, 'span', 'chip', toolLabels[event.status])
-        if (event.detail) add(card, 'p', 'detail', event.detail)
+        drawTool(row, event)
         break
       }
       case 'permission': {
-        agentBubble = null
-        const card = add(messages, 'div', 'card')
+        endText()
+        const card = add(messages, 'div', 'card ask')
         add(card, 'strong', '', event.title)
         if (event.detail) add(card, 'p', 'detail', event.detail)
         const actions = add(card, 'div', 'actions')
-        const buttons = [add(actions, 'button', '', 'Engedélyezem'), add(actions, 'button', 'secondary', 'Elutasítom')]
-        permissions.set(event.id, buttons)
-        buttons.forEach((button, index) => {
-          button.onclick = () => {
-            buttons.forEach((choice) => { choice.disabled = true })
+        permissions.set(event.id, card)
+        for (const allow of [true, false]) {
+          add(actions, 'button', allow ? '' : 'secondary', allow ? 'Engedélyezem' : 'Elutasítom').onclick = () => {
+            card.remove()
             permissions.delete(event.id)
-            bridge.permission(event.id, index === 0)
+            input.focus()
+            bridge.permission(event.id, allow)
           }
-        })
+        }
         break
       }
-      case 'turn-end':
-        agentBubble = null
-        toolCards.clear()
+      case 'turn-end': {
+        endText()
+        // A call without a result (a stopped turn) must not blink on.
+        for (const row of toolRows.values()) {
+          if (!row.matches('.pending,.running')) continue
+          row.classList.remove('pending', 'running')
+          row.querySelector('.sr')!.textContent = ''
+          add(row, 'div', 'result', 'Megszakadt')
+        }
+        toolRows.clear()
         closePermissions()
+        const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+        if (startedAt && event.stopReason !== 'error') add(messages, 'div', 'ended', event.stopReason === 'cancelled' ? '⎿ Leállítva' : '✻ ' + seconds + (event.stopReason === 'end_turn' ? ' mp alatt végeztem' : ' mp után megálltam'))
         break
+      }
     }
-    if (stickToEnd || (event.type === 'text' && event.role === 'user')) messages.scrollTop = messages.scrollHeight
+    if (follow || (event.type === 'text' && event.role === 'user')) toEnd()
   })
 
   bridge.onState((state) => {
     const opening = state.open && !current?.open
     if (current && current.conversation !== state.conversation) {
+      endText()
       messages.replaceChildren()
-      toolCards.clear()
+      toolRows.clear()
       closePermissions()
-      agentBubble = null
+      stopWorking()
+      startedAt = 0
       input.value = ''
     }
     current = state
@@ -178,6 +297,8 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     copy.hidden = !state.command
     retry.hidden = !['missing-adapter', 'needs-login', 'error'].includes(phase)
     stop.hidden = phase !== 'busy'
+    if (phase === 'busy') startWorking()
+    else stopWorking()
     if (phase !== 'busy' && phase !== 'starting') closePermissions()
 
     const setupText: Partial<Record<typeof phase, string>> = {
@@ -225,7 +346,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   for (const button of adsButtons) button.onclick = () => bridge.ads(button.dataset.ads ?? '')
   adsCopy.onclick = () => { if (current?.ads?.command) bridge.copy(current.ads.command) }
   execute.onclick = () => bridge.adsExecute()
-  stop.onclick = () => bridge.cancel()
+  stop.onclick = cancel
   copy.onclick = () => { if (current?.command) bridge.copy(current.command) }
   input.oninput = refreshSend
   input.onkeydown = (event) => {
@@ -241,19 +362,23 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     input.value = ''
     refreshSend()
   }
-  document.onkeydown = (event) => { if (event.key === 'Escape') bridge.close() }
+  document.onkeydown = (event) => {
+    if (event.key !== 'Escape') return
+    if (current?.status.state === 'busy' && !stopping) cancel()
+    else bridge.close()
+  }
 }
 
 const style = `
 :root{color:#111827;background:transparent;font:14px/1.45 Inter,system-ui,sans-serif;--accent:#0f766e;--border:#dce7e5;--muted:#4b5563;
---bg:#fff;--soft:#edf5f4;--soft-hover:#dcece9;--soft-ink:#134e4a;--tint:#e6f4f1;--tint-ink:#115e59;--bubble:#f3f5f7;--code:#e8edee;--field:#fff;--focus:#0f766e;--bad:#991b1b}
+--bg:#fff;--soft:#edf5f4;--soft-hover:#dcece9;--soft-ink:#134e4a;--tint:#e6f4f1;--tint-ink:#115e59;--bubble:#f3f5f7;--code:#e8edee;--field:#fff;--focus:#0f766e;--bad:#991b1b;--ok:#15803d;--claude:#c15f3c;--shine:#f0b49b}
 /* The web app's dark palette (web/src/index.css). */
 :root.dark{color-scheme:dark;color:#f5f4ee;--accent:#0e815b;--border:#403e3a;--muted:#b0aea3;
---bg:#1f1e1d;--soft:#33322f;--soft-hover:#403e3a;--soft-ink:#f5f4ee;--tint:#19362d;--tint-ink:#4cc79e;--bubble:#2d2c2a;--code:#33322f;--field:#262624;--focus:#4cc79e;--bad:#f0a091}
+--bg:#1f1e1d;--soft:#33322f;--soft-hover:#403e3a;--soft-ink:#f5f4ee;--tint:#19362d;--tint-ink:#4cc79e;--bubble:#2d2c2a;--code:#33322f;--field:#262624;--focus:#4cc79e;--bad:#f0a091;--ok:#4cc79e;--claude:#d97757;--shine:#f7d0bf}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;overflow:hidden}
 .panel{height:100vh;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border);border-radius:14px 0 0 14px;overflow:hidden}
 .panel.open{animation:slide-in .2s ease-out both}@keyframes slide-in{from{transform:translateX(100%)}to{transform:none}}
-@media(prefers-reduced-motion:reduce){.panel.open{animation:none}}
+@media(prefers-reduced-motion:reduce){*,*::before{animation:none!important}}
 header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
 h1{font-size:16px;margin:0 auto 0 0}.chip{padding:3px 8px;border-radius:20px;background:var(--tint);color:var(--tint-ink);font-size:12px}
 button{border:0;border-radius:8px;background:var(--accent);color:#fff;padding:7px 10px;font:inherit;font-weight:600;cursor:pointer}
@@ -261,9 +386,23 @@ button:disabled{opacity:.55;cursor:default}button.secondary{color:var(--soft-ink
 button:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .body{min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;padding:14px;gap:10px}
 #messages{min-height:0;flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
-#messages>*{flex-shrink:0}.bubble{max-width:92%;padding:8px 11px;border-radius:14px}.user{align-self:flex-end;background:var(--tint);white-space:pre-wrap}
-.agent{align-self:flex-start;background:var(--bubble)}.card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
-.card .chip{margin-left:8px}.detail{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:4px 0 0}
+#messages>*{flex-shrink:0}
+.user{position:relative;padding:7px 10px 7px 26px;border-radius:8px;background:var(--bubble);white-space:pre-wrap}.user::before{content:'❯';position:absolute;left:10px;color:var(--muted)}
+.line{position:relative;padding-left:18px}.line::before{content:'';position:absolute;left:2px;top:.5em;width:8px;height:8px;border-radius:50%;background:currentColor}
+.tool::before{background:var(--muted)}.tool.done::before{background:var(--ok)}.tool.failed::before{background:var(--bad)}
+.tool.pending::before,.tool.running::before{animation:blink 1s step-end infinite}@keyframes blink{50%{opacity:0}}
+.call{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.args{color:var(--muted);font:12px ui-monospace,monospace}
+.result{position:relative;margin-top:2px;padding-left:18px;font-size:13px;color:var(--muted)}.result::before{content:'⎿';position:absolute;left:2px}
+.result summary{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer;list-style:none}.result[open] summary{color:var(--soft-ink)}
+.result pre{max-height:30vh;overflow:auto;margin:6px 0 0;padding:8px;border-radius:8px;background:var(--code);white-space:pre-wrap;font:12px/1.45 ui-monospace,monospace}
+.thought{color:var(--muted);font-style:italic;font-size:13px}.thought summary{cursor:pointer;list-style:none}.thought p{margin:4px 0 0 6px;padding-left:12px;border-left:2px solid var(--border);white-space:pre-wrap}
+.ended{color:var(--muted);font-size:13px}.ask{border-color:var(--claude)!important}
+#working{display:flex;align-items:baseline;gap:7px;font-size:13px}#star{width:1em;text-align:center;font-size:16px;line-height:1;color:var(--claude)}
+#word{font-weight:600;color:transparent;background:linear-gradient(90deg,var(--claude) 40%,var(--shine) 50%,var(--claude) 60%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;animation:shine 2s linear infinite}
+@keyframes shine{from{background-position:100% 0}to{background-position:0 0}}#elapsed{color:var(--muted);font-variant-numeric:tabular-nums}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
+.detail{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:4px 0 0}
 .actions{display:flex;flex-wrap:wrap;gap:8px}.card .actions{margin-top:8px}
 #ads,#summary{border:1px solid var(--border);border-radius:10px;padding:10px}#ads .actions,#summary .actions{margin-top:8px}#adsHint{font-size:13px;color:var(--muted)}#summary summary{cursor:pointer;font-weight:600}#summaryText{max-height:30vh;overflow:auto}
 #adsCommandRow{display:flex;align-items:center;gap:6px;margin-top:6px}
@@ -315,6 +454,7 @@ export const AGENT_PANEL_HTML = `<!doctype html>
       <div class="actions"><button id="execute" hidden>Javaslatok végrehajtása</button></div>
     </details>
     <div id="messages" role="log" aria-label="Beszélgetés"></div>
+    <div id="working" hidden><span id="star" aria-hidden="true"></span><span id="word" role="status"></span><span id="elapsed"></span></div>
   </div>
   <footer>
     <button id="stop" class="secondary" hidden>Leállítás</button>
