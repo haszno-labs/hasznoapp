@@ -314,7 +314,7 @@ test('discovery skips shims and continues after a slow PATH candidate times out'
   await executable(shims, name, 'require("node:fs").writeSync(1, "9.9.9\\n")')
   await executable(slow, name, 'setInterval(() => {}, 1_000)')
   const valid = await executable(good, name, 'if (process.argv[2] === "--version") require("node:fs").writeSync(1, "claude-agent-acp 1.2.3\\n")')
-  setEnv(t, { PATH: dirs.join(delimiter) })
+  setEnv(t, { PATH: dirs.join(delimiter), HOME: root })
   const started = Date.now()
   assert.deepEqual(await detectAdapter(), {
     found: true, path: valid, version: '1.2.3',
@@ -322,4 +322,16 @@ test('discovery skips shims and continues after a slow PATH candidate times out'
     loginHint: 'claude-agent-acp --cli auth login --claudeai',
   })
   assert.ok(Date.now() - started >= 2800)
+})
+
+test("BLUE runs the user's own Claude Code unless the adapter's bundled one is newer", posix, async (t) => {
+  const root = await tempDir(t)
+  await executable(root, 'claude-agent-acp',
+    'require("node:fs").writeSync(1, process.argv[2] === "--cli" ? "2.1.326 (Claude Code)\\n" : "0.108.0\\n")')
+  setEnv(t, { PATH: root, HOME: root })
+  assert.equal((await detectAdapter()).claude, undefined)
+  const claude = await executable(root, 'claude', 'require("node:fs").writeSync(1, "2.1.357 (Claude Code)\\n")')
+  assert.equal((await detectAdapter()).claude, claude)
+  await executable(root, 'claude', 'require("node:fs").writeSync(1, "2.1.300 (Claude Code)\\n")')
+  assert.equal((await detectAdapter()).claude, undefined)
 })

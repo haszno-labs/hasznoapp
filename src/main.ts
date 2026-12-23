@@ -441,7 +441,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       current = null
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
       current = createAgentSession({
-        command, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
+        command, claude: detected?.claude, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
         token: saved.token, scope, adsCommand, log: agentCtx.log
       })
       active = saved
@@ -470,7 +470,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
       // Always READ scope and ads-only: every execute=true is auto-denied, whatever the stored token allows.
       return createAgentSession({
-        command: adapter.path, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
+        command: adapter.path, claude: adapter.claude, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
         token: saved.token, scope: 'read', adsCommand, adsOnly: true, log: agentCtx.log
       })
     }

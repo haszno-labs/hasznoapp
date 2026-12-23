@@ -26,6 +26,8 @@ export interface AdapterInfo {
   found: boolean
   path?: string
   version?: string
+  /** The user's own Claude Code, when it is not older than the adapter's bundled one. */
+  claude?: string
   /** Shown to the user with a copy button when the adapter is missing. Never run automatically. */
   installHint: string
   /** Shown when the adapter needs the user's Claude login. Never run automatically. */
@@ -35,6 +37,8 @@ export interface AdapterInfo {
 export interface AgentSessionOptions {
   /** Absolute path of claude-agent-acp (from detectAdapter). */
   command: string
+  /** Claude Code the adapter runs instead of its bundled one (AdapterInfo.claude). */
+  claude?: string
   /** e.g. https://haszno.com/api/mcp */
   mcpUrl: string
   /** Haszno API token; passed ONLY inside session/new mcpServers headers, never in argv or env. */

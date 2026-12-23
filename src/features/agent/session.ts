@@ -113,9 +113,9 @@ class LocalAgentSession implements AgentSession {
 
     let conn: AcpConnection | undefined
     try {
-      const { command, cwd, token, mcpUrl, scope, adsCommand, adsOnly } = this.opts
+      const { command, claude, cwd, token, mcpUrl, scope, adsCommand, adsOnly } = this.opts
       conn = new AcpConnection(
-        spawnAdapter(command, [], adapterEnv(token), cwd),
+        spawnAdapter(command, [], { ...(claude && { CLAUDE_CODE_EXECUTABLE: claude }), ...adapterEnv(token) }, cwd),
         (method, params) => { if (this.connection === conn) this.onNotification(method, params) },
         (method, params) => this.onRequest(method, params),
         ({ code, signal, error, stderr }) => {
