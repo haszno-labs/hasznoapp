@@ -4,6 +4,7 @@ import type { MenuItemConstructorOptions } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AppContext } from './context'
+import { trayTitle } from './mac-logic'
 import { buildTrayMenu } from './tray-menu'
 import { normalizeBadge, parseTodaySummary, todayStatsLabel, trayTooltip, type TodaySummary } from './tray-helpers'
 
@@ -78,6 +79,7 @@ export function setBadgeCount(n: number): void {
   }
   try {
     tray?.setToolTip(trayTooltip(badge))
+    if (process.platform === 'darwin') tray?.setTitle(trayTitle(badge))
   } catch {
     /* ignore */
   }
@@ -155,11 +157,15 @@ export function installTray(ctx: AppContext): { dispose: () => void } {
   todayStatsText = null
 
   try {
-    const img = nativeImage.createFromPath(path.join(ctx.assetsDir, 'icon.png'))
-    const icon = img.isEmpty() ? img : img.resize({ width: 24, height: 24 })
+    const mac = process.platform === 'darwin'
+    const img = nativeImage.createFromPath(path.join(ctx.assetsDir, mac ? 'trayTemplate.png' : 'icon.png'))
+    const icon = mac || img.isEmpty() ? img : img.resize({ width: 24, height: 24 })
+    if (mac) icon.setTemplateImage(true)
     tray = new Tray(icon)
     tray.setToolTip(trayTooltip(badge))
-    tray.on('click', () => {
+    if (mac) tray.setTitle(trayTitle(badge))
+    // macOS: a click already opens the context menu, so it must not toggle the window too.
+    else tray.on('click', () => {
       const win = ctx.getWindow()
       if (win && win.isVisible() && !win.isMinimized() && win.isFocused()) win.hide()
       else ctx.showWindow()

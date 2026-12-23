@@ -46,7 +46,8 @@ function render(s){
   if(!installing){instOn=false;if(instTimer){clearTimeout(instTimer);instTimer=null;}}
   const close='<button class="close" aria-label="Bezárás" data-a="dismiss">×</button>';
   let h='';
-  if(s.state==='available'){h=close+'<h3>Frissítés érhető el</h3><p>A Haszno v'+esc(s.version)+' kész a telepítésre.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Frissítés</button>';}
+  if(s.state==='available'&&s.manual){h=close+'<h3>Új verzió érhető el</h3><p>Haszno v'+esc(s.version)+'. A letöltés után lépj ki a Hasznóból (⌘Q), nyisd meg a fájlt, húzd a Hasznót az Alkalmazások mappába, és válaszd a Cserét.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Letöltés</button>';}
+  else if(s.state==='available'){h=close+'<h3>Frissítés érhető el</h3><p>A Haszno v'+esc(s.version)+' kész a telepítésre.</p><button class="link" data-a="notes">Újdonságok</button><button class="btn" data-a="download">Frissítés</button>';}
   else if(s.state==='downloading'){const p=Math.max(0,Math.min(100,Math.round(s.percent)));
     h=close+'<h3>Frissítés letöltése</h3><p>Haszno v'+esc(s.version)+'</p><div class="track"><div class="bar" style="width:'+p+'%"></div></div><small>'+p+'%</small>';}
   else if(installing){

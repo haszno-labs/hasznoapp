@@ -1,7 +1,7 @@
 # Haszno asztali alkalmazás
 
 A [haszno.com](https://haszno.com) webalkalmazás saját ablakban, Windowsra, Linuxra és macOS-re.
-Rendelések, üzenetek és címkék egy helyen, a böngészőtől függetlenül. Az új verziókat magától telepíti.
+Rendelések, üzenetek és címkék egy helyen, a böngészőtől függetlenül. Az új verziókat magától telepíti (macOS-en egy kattintással letölti).
 
 ## Letöltés
 
@@ -24,7 +24,7 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Saját ablak**, menüsor nélkül, Haszno-ikonnal és betöltőképernyővel.
 - **Tálca:** bezáráskor a háttérben fut tovább (kikapcsolható), és indulhat a gép bekapcsolásakor.
 - **Értesítések** új rendelésről és új üzenetről, olvasatlan-számlálóval az ikonon.
-- **Címkenyomtatás:** a szállítási címke egyenesen a kiválasztott nyomtatóra megy (Linux, CUPS).
+- **Címkenyomtatás:** a szállítási címke egyenesen a kiválasztott nyomtatóra megy (Linux és macOS, CUPS).
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
@@ -69,7 +69,7 @@ Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** bille
 | Windows `.exe` | Magától: letölti, majd újraindul az új verzióval. |
 | Linux AppImage | Magától: letölti, majd újraindul az új verzióval. |
 | Linux `.deb` | Letölti, és megmutatja a telepítő parancsot (`sudo apt install …`), amit egy kattintással kimásolhatsz. |
-| macOS | Aláírás nélkül nem tud magától frissülni: töltsd le az új `.dmg`-t. |
+| macOS | Aláírás nélkül nem tud magától frissülni: a **Letöltés** gomb a géphez illő `.dmg`-t tölti le a böngészőben. Lépj ki az appból, nyisd meg a fájlt, húzd a Hasznót az Alkalmazások mappába, és válaszd a Cserét. |
 
 ## Biztonság és adatok
 

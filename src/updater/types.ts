@@ -5,7 +5,8 @@ export type UpdateStatus =
   | { state: 'idle' }
   | { state: 'checking'; userInitiated: boolean }
   | { state: 'not-available'; userInitiated: boolean }
-  | { state: 'available'; version: string }
+  /** manual: the app cannot install it (macOS); download() only opens the installer in the browser. */
+  | { state: 'available'; version: string; manual?: boolean }
   | { state: 'downloading'; version: string; percent: number }
   | { state: 'downloaded'; version: string; packageType: LinuxPackageType; installCommand?: string; installing?: boolean }
   | { state: 'error'; message: string; userInitiated: boolean }
