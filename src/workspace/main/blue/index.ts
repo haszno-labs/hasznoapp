@@ -1,6 +1,6 @@
 // BLUE: the owner gives one goal, BLUE opens tmux panels with workers and leads them through the Haszno website editor.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
@@ -87,14 +87,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
 
   let saving: Promise<void> = Promise.resolve()
+  let changes = 0, stored = 0
+  const toJson = (): string => JSON.stringify({ version: 1, ...saved })
   function changed(): void {
-    const json = JSON.stringify({ version: 1, ...saved })
+    changes++
     saving = saving.then(async () => {
+      const upTo = changes
+      if (upTo === stored || disposed) return // written already
       mkdirSync(root, { recursive: true, mode: 0o700 })
-      await writeFile(`${file}.tmp`, json, { mode: 0o600 })
+      await writeFile(`${file}.tmp`, toJson(), { mode: 0o600 })
+      if (disposed) return
       await rename(`${file}.tmp`, file)
+      stored = upTo
     }).catch((err) => main.log('blue: save', err))
     void state().then((s) => { if (!disposed) main.send('blue.state', s) }, (err) => main.log('blue: state', err))
+  }
+  /** The app is closing: what happened in the last moment must be there when it opens again. */
+  function saveNow(): void {
+    if (stored === changes) return
+    try {
+      mkdirSync(root, { recursive: true, mode: 0o700 })
+      writeFileSync(`${file}.last`, toJson(), { mode: 0o600 })
+      renameSync(`${file}.last`, file)
+      stored = changes
+    } catch (err) { main.log('blue: save', err) }
   }
   function patch(p: Partial<BlueRun>): void {
     if (saved.run) saved = { ...saved, run: { ...saved.run, ...p } }
@@ -774,6 +790,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   return {
     ready,
     dispose() {
+      if (!disposed) saveNow()
       disposed = true
       clearInterval(daily)
       if (ticker) clearInterval(ticker)

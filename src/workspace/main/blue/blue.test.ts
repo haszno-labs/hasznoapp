@@ -160,6 +160,9 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     // The app restarts while the panels go on.
     // One worker ends its turn while the app is closed. The old app still holds the port when the new one starts.
     writeFileSync(path.join(box, 'blue', 'runs', (await state()).run!.id, (await agent('Rólunk')).id, 'activity'), 'done')
+    // Both apps are alive for a moment here, so wait for the file as a real restart waits for the old app to close.
+    const stored = (): string => (JSON.parse(readFileSync(path.join(box, 'blue', 'state.json'), 'utf8')) as { run: { agents: BlueAgent[] } }).run.agents.find((a) => a.name === 'Főoldal')!.state
+    for (let i = 0; i < 50 && stored() !== 'done'; i++) await new Promise((done) => setTimeout(done, 100))
     const before = blue
     blue = installBlue(main, deps)
     setTimeout(() => before.dispose(), 700)
