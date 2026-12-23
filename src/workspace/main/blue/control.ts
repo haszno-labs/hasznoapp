@@ -49,7 +49,7 @@ const answers = (file: string): Promise<boolean> => new Promise((resolve) => {
 })
 
 /** Plain text in and out, so the command needs nothing but curl. */
-export async function openControl(dir: string, handlers: ControlHandlers, log: (...args: unknown[]) => void): Promise<{ close(): void }> {
+export async function openControl(dir: string, handlers: ControlHandlers, log: (message: string, err?: unknown) => void): Promise<{ close(): void }> {
   const file = path.join(dir, 'control.sock')
   if (Buffer.byteLength(file) > 100) throw new Error(`The socket path is too long: ${file}`)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
