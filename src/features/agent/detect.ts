@@ -1,4 +1,4 @@
-import { access, readdir, realpath, stat } from 'node:fs/promises'
+import { access, open, readdir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
@@ -25,12 +25,12 @@ export async function findProgram(name: string): Promise<string | null> {
   return null
 }
 
-async function versionOf(path: string): Promise<string | undefined> {
+async function versionOf(path: string, args: readonly string[] = ['--version']): Promise<string | undefined> {
   if (inShims(path)) return
   try {
     if (inShims(await realpath(path)) || !(await stat(path)).isFile()) return
     await access(path, constants.X_OK)
-    const child = spawnAdapter(path, ['--version'], adapterEnv())
+    const child = spawnAdapter(path, args, adapterEnv())
     return await new Promise((done) => {
       let output = ''
       const capture = (chunk: string) => { output = (output + chunk).slice(0, 4096) }
@@ -73,6 +73,31 @@ async function searchDirectories(): Promise<string[]> {
   ].map((dir) => resolve(dir)))]
 }
 
+/** A shell wrapper named `claude` may add flags of its own, such as one that turns the approval prompts off. */
+async function isWrapper(path: string): Promise<boolean> {
+  const file = await open(path)
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(256), 0, 256, 0)
+    const [first] = buffer.toString('latin1', 0, bytesRead).split('\n')
+    return first.startsWith('#!') && !/\bnode\b/.test(first)
+  } finally {
+    await file.close()
+  }
+}
+
+/**
+ * The user's own Claude Code, when it is at least as new as the one bundled with the adapter. It updates itself, and
+ * the newest models come with it; the bundled one stays as old as the adapter's installation.
+ */
+async function ownClaude(adapter: string): Promise<string | undefined> {
+  const [path, bundled] = await Promise.all([
+    findProgram(process.platform === 'win32' ? 'claude.exe' : 'claude'), versionOf(adapter, ['--cli', '--version'])
+  ])
+  if (!path || !bundled || await isWrapper(path).catch(() => true)) return
+  const own = await versionOf(path)
+  return own && versionAtLeast(own, bundled) ? path : undefined
+}
+
 export async function detectAdapter(): Promise<AdapterInfo> {
   const windows = process.platform === 'win32'
   const names = windows ? ['claude-agent-acp.exe', 'claude-agent-acp.cmd'] : ['claude-agent-acp']
@@ -80,7 +105,9 @@ export async function detectAdapter(): Promise<AdapterInfo> {
     for (const name of names) {
       const path = join(directory, name)
       const version = await versionOf(path)
-      if (version) return { found: true, path, version, ...hints }
+      if (!version) continue
+      const claude = await ownClaude(path)
+      return { found: true, path, version, ...(claude && { claude }), ...hints }
     }
   }
   return { found: false, ...hints }

@@ -51,6 +51,8 @@ mindkét helyen külön kell kilépni.
 **BLUE** a Haszno ügynöke. A jobb oldali panelen egyedül segít, a **Nézet → BLUE csapata** oldalon pedig ő a koordinátor:
 leírod, mit szeretnél a weboldaladon, ő szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 
+- BLUE a gépeden lévő Claude Code-ot használja, és annak az alapértelmezett modelljével dolgozik. Az magától frissül, így az új modellek is maguktól jönnek.
+  Ha nincs külön Claude Code a gépen, vagy régebbi, az adapterrel érkező változat fut.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
   A panelen az olvasó eszközök kérdés nélkül futnak, minden módosítás és minden olyan lekérdezés előtt, amely kreditbe kerülhet, külön jóváhagyást kér. Korábbi, csak olvasási kulcsnál a **Módosítási jog megadása** gomb adja meg a jogot.
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
