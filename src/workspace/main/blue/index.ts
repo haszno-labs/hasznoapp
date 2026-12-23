@@ -12,8 +12,8 @@ import { createBrowser, type Browser } from './browser'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import {
-  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dueToday, fromApp, fromBlue, fromOther, fromOwner, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
-  MAX_WORKERS, noFiles, parseSaved, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
+  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
+  MAX_WORKERS, noFiles, parseSaved, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, urlsIn, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, type Machine } from './machine'
@@ -49,6 +49,8 @@ function freeMemory(): number | null {
   try { return Math.round(Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))![1]) / 1024) } catch { return null }
 }
 
+const parsed = (text: string | undefined): unknown => { try { return JSON.parse(text ?? 'null') } catch { return text } }
+
 interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean }
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
@@ -65,6 +67,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let terminal: TerminalInfo | null = null
   let starting = false
   let disposed = false
+  /** Addresses the owner or Haszno itself has named in this run. */
+  const known = new Set<string>()
+  /** BLUE has looked beyond the webshop in this run; it still knows that after the switch is turned off. */
+  let sawMachine = false
   const live = new Map<string, Live>()
 
   const run = (): BlueRun | null => saved.run
@@ -203,8 +209,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!ego) throw new UserError('The agent browser (ego-browser) is not installed on this computer.')
     return createBrowser(ego, teamEnv(process.env), saved.chiefKey)
   }
+  /** The rest of the computer is for a run the owner has started in their own words. */
+  const mayLeaveShop = (): boolean => saved.machine && run()?.shopOnly === false
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    if (!saved.machine) return refused('The owner has not allowed BLUE to see the whole computer.')
     const b = await browser()
     const spaces = await b.spaces()
     if (name === 'list_browser') return ok(spaces)
@@ -229,6 +236,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   async function messageOut(message: Omit<BlueAsk, 'id'>): Promise<ToolResult> {
     if (!message.text) return refused('text is required.')
+    // What the owner reads must be what is sent: no characters that hide or turn words around.
+    message = { ...message, text: message.text.replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '') }
     // Two agents that answer each other would never stop.
     if ((run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX) return refused('Too many messages in this run. Ask the owner with tell_owner.')
     const ask = { id: randomUUID(), ...message }
@@ -260,7 +269,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return findDraft(shops, outline, page)
   }
   /** For "before and after"; the work itself does not depend on it. */
-  const draftNow = (shop: string | null): Promise<Draft | null> => draftFor(shop, 'home').catch((err) => { main.log('blue: draft', err); return null })
+  const draftNow = (shop: string | null): Promise<Draft | null> => Promise.race([draftFor(shop, 'home'), new Promise<never>((_done, fail) => { setTimeout(() => fail(new Error('no answer in time')), 15_000).unref() })]).catch((err) => { main.log('blue: draft', err); return null })
 
   /** The address of a page's saved draft; a worker gets its own page only. */
   async function draftOf(agent: BlueAgent, args: Record<string, unknown>): Promise<{ url: string; version: number } | ToolResult> {
@@ -350,7 +359,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (!summary) return refused('summary is required.')
         for (const a of activeWorkers(r)) await stopWorker(a)
         note(BLUE_ID, 'owner', summary)
-        const now = r.draft && await draftNow(r.shop)
+        // Without a save of the team the difference would be the owner's own work.
+        const now = r.draft && r.messages.some((m) => m.kind === 'save') ? await draftNow(r.shop) : null
         const draft = run()?.draft
         patch({ state: 'finished', summary, ...(draft && now && now.webshopId === draft.webshopId ? { draft: { ...draft, after: now.version } } : {}) })
         main.notify(r.survey ? 'BLUE átnézte a webshopodat' : 'BLUE elkészült', summary.slice(0, 200))
@@ -358,8 +368,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (r.survey) setTimeout(() => { if (run()?.id === r.id && run()?.survey && run()?.state === 'finished') void end() }, 5000).unref()
         return ok('The owner sees the summary. End your turn.')
       }
-      case 'list_browser': case 'message_browser': case 'pause_browser': return browserCall(name, args)
-      case 'list_machine': case 'read_machine': case 'message_machine': return machineCall(name, args)
+      case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
+        if (!mayLeaveShop()) return refused('In this run you see the webshop only.')
+        sawMachine = true
+        return name.endsWith('_browser') ? browserCall(name, args) : machineCall(name, args)
       default: return null
     }
   }
@@ -377,7 +389,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function hasznoCall(agent: BlueAgent, name: string, raw: unknown): Promise<ToolResult> {
     const verdict = guardCall(agent, open().shop, name, raw)
     if (!verdict.ok) return refused(verdict.error)
-    if (!isWrite(name)) return haszno.call(token(), name, verdict.args)
+    // An address can carry what BLUE has read in the owner's other panels, and a picture in the draft would send it off.
+    // So with the whole computer in sight only addresses that the owner or Haszno has already named may be used.
+    const watched = saved.machine || sawMachine
+    const own = new URL(access.origin).origin
+    const strange = watched ? urlsIn(verdict.args).find((u) => !known.has(u) && URL.parse(u, own)?.origin !== own) : undefined
+    if (strange) return refused(`Refused: ${strange.slice(0, 120)} is a new outside address. While you may see the owner's computer, use only addresses that are in the webshop already or that the owner has given.`)
+    const learn = (result: ToolResult): ToolResult => {
+      if (!result.isError) for (const c of result.content) for (const u of urlsIn(parsed(c.text))) known.add(u)
+      return result
+    }
+    if (!isWrite(name)) return learn(await haszno.call(token(), name, verdict.args))
     if (open().survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
     const job = writing.then(async () => {
       if (verdict.ids.length) {
@@ -386,7 +408,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const foreign = verdict.ids.find((id) => !own.has(id))
         if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
       }
-      const result = await haszno.call(token(), name, verdict.args)
+      const result = learn(await haszno.call(token(), name, verdict.args))
       if (!result.isError && verdict.args.dryRun !== true) note(agent.id, 'owner', agent.page ?? saveLabel(name, verdict.args), 'save')
       return result
     })
@@ -417,7 +439,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             await new Promise((done) => setTimeout(done, 1000))
           }
         }
-        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && saved.machine ? MACHINE_TOOLS : []), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && mayLeaveShop() ? MACHINE_TOOLS : []), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
       },
       async call(id, name, args) {
         const agent = agentOf(id)
@@ -566,13 +588,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       writeFileSync(path.join(root, 'tmux.conf'), TMUX_CONF)
       panels = createPanels(tmux, teamEnv(process.env), socket)
       await panels.end() // left behind by a crash
-      saved = { ...saved, keys: {}, account: account(a.token), port: null, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop, summary: null, agents: [], messages: [], survey, draft: null } }
-      await ensureGate()
-      note(from, BLUE_ID, goal)
-      asks = []
+      saved = { ...saved, keys: {}, account: account(a.token), port: null }
       const before = await draftNow(shop)
-      if (before) patch({ draft: { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } })
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(shop, saved.machine, survey), task: from === 'owner' ? fromOwner(goal) : fromOther(goal) })
+      known.clear()
+      sawMachine = false
+      if (from === 'owner') for (const u of urlsIn(goal)) known.add(u)
+      saved = { ...saved, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion',
+        draft: before && !survey ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
+      await ensureGate()
+      note(from === 'suggestion' ? 'owner' : from, BLUE_ID, goal)
+      asks = []
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey), task: (from === 'owner' ? fromOwner : from === 'suggestion' ? fromSuggestion : fromOther)(goal) })
       watchPanels()
     } catch (err) {
       await end()
@@ -586,6 +612,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     open()
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
+    if (open().survey) throw new UserError('BLUE most csak átnézi a webshopot, semmit nem változtat. Ha végzett, indíts új feladatot.')
+    if (from === 'owner') for (const u of urlsIn(text)) known.add(u)
     await tell(BLUE_ID, from === 'owner' ? fromOwner(text) : fromOther(text))
     note(from, BLUE_ID, text)
     if (run()?.state === 'finished') patch({ state: 'running', summary: null })
@@ -600,7 +628,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const r = run()
       if (r && (r.state === 'running' || starting)) throw new UserError('BLUE most dolgozik. Várd meg, míg végez, vagy állítsd le.')
       if (r) await end()
-      await start(`${s.title}${s.page ? ` (oldal: ${s.page})` : ''}\n${s.task}`, s.shop)
+      await start(`${s.title}${s.page ? ` (oldal: ${s.page})` : ''}\n${s.task}`, s.shop, 'suggestion')
     }
     saved = { ...saved, suggestions: saved.suggestions.filter((x) => x.id !== id) }
     changed()
@@ -638,16 +666,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready
     // From tomorrow: switching it on must not start anything at once.
-    saved = { ...saved, daily: on === true, dailyShop: typeof shop === 'string' && /^[\w.-]{1,40}$/.test(shop) ? shop : null, dailyAt: dueToday(new Date(), null) ?? saved.dailyAt }
+    saved = { ...saved, daily: on === true, dailyShop: typeof shop === 'string' && /^[\w.-]{1,40}$/.test(shop) ? shop : null, dailyAt: dayOf(new Date()) }
     changed()
   })
   const daily = setInterval(() => {
-    const day = saved.daily && !saved.run && !starting && access.get()?.scope === 'write' ? dueToday(new Date(), saved.dailyAt) : null
+    // Yesterday's team, finished or stuck in a look-around, does not hold up this morning.
+    const r = saved.run
+    const over = !!r && (r.state !== 'running' || r.survey) && Date.now() - Date.parse(r.createdAt) > 3 * 3_600_000
+    const day = saved.daily && (!r || over) && !starting && access.get()?.scope === 'write' ? dueToday(new Date(), saved.dailyAt) : null
     if (!day) return
     const free = freeMemory()
     if (free !== null && free < WORKER_MB) return // later today
     saved = { ...saved, dailyAt: day }
-    start(SURVEY_TASK, saved.dailyShop, 'owner', true).catch((err) => main.log('blue: daily', err))
+    void (r ? end() : Promise.resolve()).then(() => start(SURVEY_TASK, saved.dailyShop, 'owner', true)).catch((err) => main.log('blue: daily', err))
   }, 10 * 60_000)
   daily.unref()
   main.handle('blue.say', (text) => say(text))
@@ -659,8 +690,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
       // Never fall back to the default webshop when another one was meant.
       if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
+      if (starting) throw new UserError('BLUE épp indul. Próbáld újra egy perc múlva.')
       const r = run()
-      if (r && !blueRuns()) await end() // its panel was closed: start afresh
+      if (r?.survey && r.state === 'running' && blueRuns()) throw new UserError('BLUE épp átnézi a webshopot. Próbáld újra pár perc múlva.')
+      if (r && (r.survey || !blueRuns())) await end() // its panel was closed: start afresh
       else if (r && shop !== null && shop !== r.shop) {
         if (r.state === 'running') throw new UserError(`BLUE most egy másik webshopon dolgozik (${r.shop ?? 'alapértelmezett'}).`)
         await end()
@@ -670,6 +703,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     },
     status: (): ControlStatus => {
       const r = run()
+      if (starting) return { state: 'running', shop: r?.shop ?? null, summary: null, agents: r?.agents ?? [], lastToOwner: null }
       const lead = r?.agents.find((a) => a.id === BLUE_ID)
       const last = r?.messages.filter((m) => m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null
       const busy = lead?.state === 'working' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
@@ -679,6 +713,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     stop: async (): Promise<void> => { if (run()) await end() }
   }
   let switching: Promise<void> = ready
+  let appointing: Promise<void> = Promise.resolve()
   const applySwitch = (): Promise<void> => {
     const job = switching.then(async () => {
       if (process.platform === 'win32' || disposed) return
@@ -702,9 +737,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!saved.machine) asks = []
     changed()
     // An ego-browser from before `team` knows nothing of a chief; then BLUE only lacks the browser part.
-    const chiefKey = await browser().then((b) => b.appoint(saved.machine)).catch((err) => { main.log('blue: browser', err); return null })
-    saved = { ...saved, chiefKey }
-    changed()
+    // One after the other, each with the switch as it is by then: a late grant must not outlive "off".
+    await (appointing = appointing.then(async () => {
+      const chiefKey = await browser().then((b) => b.appoint(saved.machine)).catch((err) => { main.log('blue: browser', err); return null })
+      saved = { ...saved, chiefKey }
+      changed()
+    }))
     await applySwitch()
   })
   main.handle('blue.answer', async (id, yes): Promise<void> => {

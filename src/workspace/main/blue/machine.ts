@@ -110,7 +110,9 @@ export function cannotType(kind: 'claude' | 'codex', screen: string): string | n
 /** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. */
 export const hideSecrets = (t: string): string => t
   .replace(/\b((?:[\w-]*(?:token|secret|password|passwd|jelszó|api[_-]?key))["']?\s*[:=]\s*)\S+/gi, '$1[elrejtve]')
-  .replace(/\b(Bearer\s+)\S+/gi, '$1[elrejtve]')
+  .replace(/-----BEGIN [^-]*PRIVATE KEY-----[^]*?(?:-----END [^-]*-----|$)/g, '[elrejtve]')
+  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[elrejtve]@')
+  .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[elrejtve]')
   .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, '[elrejtve]')
 
 export function createMachine(deps: MachineDeps): Machine {

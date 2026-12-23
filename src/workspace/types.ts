@@ -62,6 +62,8 @@ export interface BlueMessage { at: string; from: string; to: string; kind: 'mess
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
+  /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
+  shopOnly: boolean
   /** The draft before the team began and when it was done; null when Haszno did not tell. */
   draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
 }

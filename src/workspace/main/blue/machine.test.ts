@@ -37,6 +37,7 @@ test('a shell with the same prompt sign is no input box', () => {
 test('keys and passwords are left out', () => {
   assert.equal(hideSecrets('API_KEY=abc123 és token: "xyz" Bearer q.w.e'), 'API_KEY=[elrejtve] és token: [elrejtve] Bearer [elrejtve]')
   assert.equal(hideSecrets('sk-ant-0123456789abcdefghijklmnopqrstuv kész'), '[elrejtve] kész')
+  assert.equal(hideSecrets('postgres://bolt:titok@db/x Basic YWJj'), 'postgres://[elrejtve]@db/x Basic [elrejtve]')
   assert.equal(hideSecrets('src/workspace/main/blue/index.ts:120 rendben'), 'src/workspace/main/blue/index.ts:120 rendben')
 })
 

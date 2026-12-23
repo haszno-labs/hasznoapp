@@ -63,6 +63,7 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
     api.blue.start(goal, shop || null).catch(onError).finally(() => setBusy(false))
   }
   const last = state.past[state.past.length - 1]
+  const work = state.past.filter((r) => !r.survey).at(-1)
   const survey = (): void => {
     if (need || working) return
     setBusy(true)
@@ -99,7 +100,7 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
           <Button disabled={!!need || working} onClick={survey}><Search aria-hidden />Nézd át</Button></div>
         <label className="mt-3 flex cursor-pointer items-center gap-3 border-t border-border pt-3 text-muted-foreground">
           <input type="checkbox" role="switch" checked={state.daily} disabled={!state.supported} onChange={(e) => void api.blue.daily(e.target.checked, shop || null).catch(onError)} className="size-4 shrink-0 accent-brand" />
-          Nézze át magától minden reggel, holnaptól (a Claude-keretedből megy, és csak ha fut az app)</label>
+          BLUE minden reggel magától átnézi (holnaptól, a Claude-keretedből, ha fut az app)</label>
       </div>
       <div className="flex flex-col items-start gap-1.5">
         {EXAMPLES.map((x) => <button key={x} type="button" onClick={() => setGoal(x)} className="rounded-lg px-3 py-1.5 text-left text-muted-foreground ring-1 ring-border hover:bg-accent/40 hover:text-foreground">{x}</button>)}
@@ -110,7 +111,8 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
         <h2 className="font-medium">Legutóbb</h2>
         <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{last.goal}</p>
         {last.summary && <p className="mt-2 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{last.summary}</p>}
-        <Changes run={last} onError={onError} className="mt-3" />
+        {work && work !== last && <p className="mt-3 text-muted-foreground [overflow-wrap:anywhere]">Az utolsó munka: {work.goal}</p>}
+        {work && <Changes run={work} onError={onError} className="mt-3" />}
       </div>}
     </div>
   </div>
@@ -124,7 +126,7 @@ function Suggestions({ state, disabled, onError }: { state: BlueState; disabled:
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]"><p dir="auto" className="font-medium">{s.title}</p>
           <p dir="auto" className="mt-1 text-muted-foreground">{s.why}</p>
-          <details className="mt-1.5 text-xs text-muted-foreground"><summary className="cursor-pointer">{[s.shop, s.page && pageName(s.page)].filter(Boolean).join(' · ') || 'Egész webshop'} · pontos feladat</summary>
+          <details open className="mt-1.5 text-xs text-muted-foreground"><summary className="cursor-pointer">{[s.shop, s.page && pageName(s.page)].filter(Boolean).join(' · ') || 'Egész webshop'} · pontos feladat</summary>
             <p dir="auto" className="mt-1 whitespace-pre-wrap select-text">{s.task}</p></details></div>
         <Button primary disabled={disabled} onClick={() => act(s.id, true)}>Csináld meg</Button>
         <IconButton label="Nem kell" onClick={() => act(s.id, false)}><X /></IconButton>
@@ -173,7 +175,7 @@ function Compare({ run, onClose, onError }: { run: BlueRun; onClose: () => void;
               : <p className="rounded-lg bg-card p-4 text-muted-foreground ring-1 ring-border">{label === 'Előtte' ? 'Ez az oldal korábban nem volt meg.' : 'Erről nincs kép.'}</p>}</figure>)}</div>}
     </div>
     <footer className="flex shrink-0 items-center gap-2 border-t border-border p-3">
-      <p className="min-w-0 flex-1 text-muted-foreground">{sure ? 'Minden visszaáll a csapat indulása előttire, az is, amit közben te mentettél a vázlatba. Biztos?' : 'Ez még vázlat. A vásárlóid addig a régit látják, amíg közzé nem teszed.'}</p>
+      <p className="min-w-0 flex-1 text-muted-foreground">{sure ? 'Minden visszaáll a csapat indulása előttire, az is, amit közben te mentettél a vázlatba. Biztos?' : 'A visszavonás a vázlatot állítja vissza. Amit már közzétettél, azt nem változtatja meg.'}</p>
       {sure ? <><Button onClick={() => setSure(false)}>Mégse</Button><Button danger disabled={busy} onClick={undo}>Igen, visszavonom</Button></>
         : <><Button onClick={() => setSure(true)}>Visszavonom</Button><Button primary onClick={() => { onClose(); void api.blue.openEditor().catch(onError) }}>Jó lett, megnyitom a szerkesztőben</Button></>}
     </footer>
@@ -246,7 +248,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
       <header className="flex items-center gap-3 border-b border-border p-3">
         <Face />
         <div className="min-w-0 flex-1"><h1 className="font-semibold">BLUE</h1>
-          <p className="truncate text-xs text-muted-foreground">{run.state === 'finished' ? 'Elkészült, nézd át a vázlatot' : run.shop ?? 'A webshopodon dolgozik'}</p></div>
+          <p className="truncate text-xs text-muted-foreground">{run.survey ? run.state === 'finished' ? 'Átnézte a webshopod' : 'Átnézi a webshopod, semmin nem változtat' : run.state === 'finished' ? 'Elkészült, nézd át a vázlatot' : run.shop ?? 'A webshopodon dolgozik'}</p></div>
         <IconButton label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconButton>
         <IconButton label="Egész gép beállítása" onClick={() => setSettings(true)}><Monitor /></IconButton>
         <IconButton label="Csapat leállítása" onClick={() => setAsking(true)}><Square /></IconButton>
