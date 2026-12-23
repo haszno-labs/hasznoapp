@@ -44,4 +44,8 @@ test('what the owner typed is no prompt, and a question may stand in the heading
 test('neither a suggestion nor a recap is part of the question', () => {
   assert.equal(wants(screen('● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x', '❯ igen, mehet'))?.text, 'Run anyway? Auto mode blocked it\npnpm x')
   assert.equal(wants(screen('● Kiadjam most?\n※ recap: the goal was a release,\n  next you decide.'))?.text, 'Kiadjam most?')
+  // The agent went on by itself after the recap, for example when a background job ended.
+  assert.equal(wants(screen('● Elindítottam.\n※ recap: the goal was a review,\n  next wait for it.\n● A review tiszta. Kiadjam most?'))?.text, 'A review tiszta. Kiadjam most?')
+  assert.equal(wants(screen('● Elindítottam.\n※ recap: the goal was a review.\n● Rád vár:\n  1. Kiadjam?'))?.text, '1. Kiadjam?')
+  assert.match(wants(`${RULE}\n Bash command\n 2 tasks will be deleted. Do you want to proceed?\n ❯ 1. Yes\n   2. No`)!.text, /2 tasks will be deleted/)
 })

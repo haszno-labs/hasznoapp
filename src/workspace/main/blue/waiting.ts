@@ -17,6 +17,15 @@ const ASKS = /\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/
 const lastWhere = (list: string[], is: (l: string) => boolean): number => list.map(is).lastIndexOf(true)
 const tidy = (lines: string[]): string => lines.map((l) => l.replace(/^[\s│|╭╰●]+|[\s│|]+$/g, '')).filter((l) => l && !RULE.test(l)).join('\n').slice(0, 900).trim()
 
+/** Claude's recap runs over several lines, up to the next marked one; the agent may go on after it by itself. */
+function notRecap(): (l: string) => boolean {
+  let recap = false
+  return (l) => {
+    if (/^\s*[※●•✻✽✶✢∷⎿]/.test(l)) recap = /^\s*※/.test(l)
+    return !recap
+  }
+}
+
 /** `screen`: the end of the panel as plain text, long lines joined. Null while it works, or when it wants nothing. */
 export function wants(screen: string): Wants | null {
   const lines = screen.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim())
@@ -33,17 +42,14 @@ export function wants(screen: string): Wants | null {
     let start = at
     // Up to the top of its box, over the dashed lines around the command; the box of a long command may begin above the screen.
     while (start > 0 && at - start < 24 && !/^\s*╭/.test(lines[start]) && !/^\s*[─━]{8}/.test(lines[start - 1])) start--
-    const text = tidy(lines.slice(start, ruled ? box - 1 : undefined).filter((l) => !CHROME.test(l) && !/esc to|tab to amend|ctrl\+|space toggle|shift\+tab/i.test(l) && !/^\s*[│|]?\s*❯?\s*(?:\d+[.)]\s*)?(?:Yes|No)\b/.test(l)))
+    const text = tidy(lines.slice(start, ruled && at < box ? box - 1 : undefined).filter((l) => !/^\s*[✻✽✶✢]\s/.test(l) && !/esc to|tab to amend|ctrl\+|space toggle|shift\+tab/i.test(l) && !/^\s*[│|]?\s*❯?\s*(?:\d+[.)]\s*)?(?:Yes|No)\b/.test(l)))
     return { kind: 'permission', text: text || 'Engedélyt kér.' }
   }
 
   // The answer ends where the input box begins, and starts after the owner's last message.
   if (box < 1) return null
   const end = RULE.test(lines[box - 1]) ? box - 1 : box
-  const answer = lines.slice(lastWhere(lines.slice(0, end), (l) => /^\s*[❯›]\s*\S/.test(l)) + 1, end).filter((l) => (!CHROME.test(l) || AFTER.test(l)) && !RULE.test(l))
-  // Claude's recap may run over several lines and always comes last.
-  const recap = answer.findIndex((l) => /^\s*※/.test(l))
-  if (recap >= 0) answer.length = recap
+  const answer = lines.slice(lastWhere(lines.slice(0, end), (l) => /^\s*[❯›]\s*\S/.test(l)) + 1, end).filter(notRecap()).filter((l) => (!CHROME.test(l) || AFTER.test(l)) && !RULE.test(l))
   const heading = lastWhere(answer, (l) => HEADING.test(l))
   if (heading >= 0) {
     const same = answer[heading].replace(HEADING, '').replace(/^[^:]*:\s*/, '').replace(/^[\s*():.]+/, '')
