@@ -1,9 +1,10 @@
 // Adapted from Orca (MIT): components/{activity-bar,tab-bar,status-bar} and the workspace layout.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Bot, Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
+import { Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
 import type { Project, Race, TerminalInfo, TerminalKind, Worktree } from '../../types'
 import { api } from '../api'
 import { ArtifactsPage } from '../artifacts/ArtifactsPage'
+import { BlueMark } from '../blue/BlueMark'
 import { BluePage } from '../blue/BluePage'
 import { Changes, DiffPane } from '../changes/Changes'
 import { Preview } from '../preview/Preview'
@@ -300,7 +301,7 @@ export function Shell() {
     </header>
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
-        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8"><Bot /></IconButton>
+        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8"><BlueMark className="text-[#60a5fa]" /></IconButton>
         <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8"><Layers /></IconButton>
         <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8"><Files /></IconButton>
         <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8"><Trophy /></IconButton>

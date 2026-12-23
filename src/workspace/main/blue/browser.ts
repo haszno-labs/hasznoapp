@@ -1,0 +1,110 @@
+// The agent browser (ego-browser, github.com/opencue/agenticbrowser), when the owner has it: BLUE's team checks a draft in a
+// real browser, and BLUE sees, pauses and messages the agents that work there.
+import { execFile } from 'node:child_process'
+import { hideSecrets } from './machine'
+
+export interface Finding { size: 'phone' | 'desktop'; problem: string; where: string }
+export interface BrowserSpace { id: number; name: string; ownership: string; title: string; url: string; pane: { id: string; socket: string } | null }
+export interface Browser {
+  check(url: string, version: number): Promise<Finding[]>
+  spaces(): Promise<BrowserSpace[]>
+  command(what: 'say' | 'pause' | 'resume', id: number, text?: string): Promise<void>
+  /** Makes BLUE the chief there and gives its key, or dismisses it. */
+  appoint(on: boolean): Promise<string | null>
+}
+
+/** Runs in the page. Only what a visitor would notice; the texts go back as data, cut short. */
+function inspect(): { problem: string; where: string }[] {
+  const found: { problem: string; where: string }[] = []
+  const name = (e: Element): string => `${e.tagName.toLowerCase()} „${(e.getAttribute('aria-label') || e.getAttribute('alt') || e.textContent || (e.getAttribute('src') ?? '').split(/[?#]/)[0].split('/').pop() || '').replace(/\s+/g, ' ').trim().slice(0, 60)}”`
+  const add = (problem: string, list: Element[]): void => { for (const e of list.slice(0, 5)) found.push({ problem, where: name(e) }) }
+  const seen = (e: Element): boolean => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.opacity !== '0' }
+  const all = Array.from(document.body.querySelectorAll('*')).filter((e) => !e.closest('[role=status], svg') && seen(e))
+  if (document.documentElement.scrollWidth > innerWidth + 1) {
+    // Only the innermost: every wrapper around it is as wide.
+    const wide = all.filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+    found.push({ problem: 'the page can be dragged sideways', where: `${document.documentElement.scrollWidth}px on ${innerWidth}px` })
+    add('wider than the screen', wide.filter((e) => !wide.some((x) => x !== e && e.contains(x))))
+  }
+  add('picture does not load', all.filter((e) => e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0))
+  add('picture without a description', all.filter((e) => e instanceof HTMLImageElement && !e.hasAttribute('alt')))
+  add('link or button without a name', all.filter((e) => e.matches('a[href], button') && !(e.textContent ?? '').trim() && !e.getAttribute('aria-label') && !e.getAttribute('title') && !e.querySelector('img[alt]:not([alt=""]), svg title')))
+  add('link that leads nowhere', all.filter((e) => e.matches('a') && ['', '#'].includes(e.getAttribute('href') ?? '')))
+  add('text is cut off', all.filter((e) => e.childElementCount === 0 && (e.textContent ?? '').trim() && e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).overflowX !== 'visible' && getComputedStyle(e).textOverflow !== 'ellipsis' && e.clientWidth > 0))
+  if (innerWidth < 500) add('too small to tap', all.filter((e) => e.matches('button, [role=button], input:not([type=hidden]), select') && e.getBoundingClientRect().height < 32))
+  if (document.querySelectorAll('h1').length !== 1) found.push({ problem: 'the page should have one main heading', where: `${document.querySelectorAll('h1').length} h1` })
+  return found
+}
+
+const MARK = 'BLUE_CHECK '
+/** The script for `ego-browser nodejs`; the address and the version are passed as JSON, never as code. */
+export const checkScript = (url: string, version: number): string => `
+const input = ${JSON.stringify({ url, bar: `· v${version} ·` })}
+const task = await createTaskSpace('BLUE ellenőriz')
+try {
+  const page = task.page('p1')
+  const found = []
+  for (const [size, width, height, mobile] of [['phone', 375, 812, true], ['desktop', 1280, 800, false]]) {
+    if (size === 'phone') await page.goto('about:blank')
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+    await page.goto(input.url)
+    const ready = (bar) => [...document.querySelectorAll('[role=status]')].some((e) => e.textContent.includes(bar))
+    let ok = false
+    for (let n = 0; n < 60 && !(ok = await page.evaluate(ready, input.bar)); n++) await new Promise((done) => setTimeout(done, 250))
+    if (!ok) { console.log(${JSON.stringify(MARK)} + JSON.stringify({ error: 'not-open' })); found.length = 0; break }
+    await page.evaluate(async () => {
+      for (let y = 0; y < Math.min(document.documentElement.scrollHeight, 20000); y += innerHeight) { scrollTo(0, y); await new Promise((done) => setTimeout(done, 80)) }
+      scrollTo(0, 0); await new Promise((done) => setTimeout(done, 700))
+    })
+    for (const f of await page.evaluate(${inspect.toString()})) found.push({ size, ...f })
+    if (size === 'desktop') console.log(${JSON.stringify(MARK)} + JSON.stringify({ found }))
+  }
+} finally {
+  await task.finish({ keep: [] })
+}
+`
+
+export function parseCheck(stdout: string): Finding[] {
+  const line = stdout.split('\n').find((l) => l.startsWith(MARK))
+  if (!line) throw new Error('The browser gave no answer.')
+  const { error, found } = JSON.parse(line.slice(MARK.length)) as { error?: string; found?: unknown }
+  if (error) throw new Error('The draft did not open in the agent browser. The owner must sign in there once: ego-browser connect haszno')
+  return (Array.isArray(found) ? found as Record<string, unknown>[] : []).slice(0, 60).map((f) => ({ size: f.size === 'phone' ? 'phone' : 'desktop', problem: String(f.problem).slice(0, 80), where: String(f.where).slice(0, 120) }))
+}
+
+export function parseSpaces(stdout: string): BrowserSpace[] {
+  const { spaces } = JSON.parse(stdout) as { spaces?: unknown }
+  return (Array.isArray(spaces) ? spaces as Record<string, unknown>[] : []).flatMap((s): BrowserSpace[] => {
+    if (typeof s.id !== 'number') return []
+    // The query of an address may carry a sign-in code.
+    const url = URL.parse(String(s.url ?? ''))
+    const pane = s.pane as { id?: unknown; socket?: unknown } | null
+    return [{
+      id: s.id, name: String(s.name ?? '').slice(0, 80), ownership: String(s.ownership ?? ''), title: hideSecrets(String(s.title ?? '')).slice(0, 120), url: url ? url.origin + url.pathname : '',
+      pane: typeof pane?.id === 'string' && typeof pane.socket === 'string' ? { id: pane.id, socket: pane.socket } : null
+    }]
+  })
+}
+
+export function createBrowser(ego: string, env: Record<string, string>, key: string | null): Browser {
+  // Its own session and name: BLUE's tabs are told apart from those of the agent that started this app.
+  const asBlue = { ...env, EGO_LINUX_CURSOR_NAME: 'BLUE', EGO_BROWSER_SESSION_ID: 'haszno-blue', EGO_BROWSER_CHIEF_KEY: key ?? '' }
+  // The appointment is the owner's click in this app, whatever agent the app was once started by.
+  const asOwner = Object.fromEntries(Object.entries(env).filter(([k]) => !/^(EGO_BROWSER|CLAUDE_CODE|CODEX|OMX)_/.test(k)))
+  const run = (args: string[], ms: number, input = '', as: Record<string, string> = asBlue): Promise<string> => new Promise((resolve, reject) => {
+    const child = execFile(ego, args, { env: as, timeout: ms, maxBuffer: 4_000_000, windowsHide: true },
+      (err, out, stderr) => err ? reject(new Error(cut(stderr) || 'The agent browser did not answer.')) : resolve(out))
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(input)
+  })
+  const cut = (t: string): string => { const lines = t.trim().split('\n'); return (lines.find((l) => /error/i.test(l)) ?? lines.at(-1) ?? '').trim().slice(0, 200) }
+  return {
+    check: async (url, version) => parseCheck(await run(['nodejs'], 90_000, checkScript(url, version))),
+    spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),
+    command: async (what, id, text) => { await run(['team', what, String(id), ...(what === 'say' && text ? [text] : [])], 15_000) },
+    appoint: async (on) => {
+      const { key: fresh } = JSON.parse(await run(on ? ['team', 'grant', 'BLUE'] : ['team', 'revoke'], 15_000, '', asOwner)) as { key?: unknown }
+      return typeof fresh === 'string' ? fresh : null
+    }
+  }
+}

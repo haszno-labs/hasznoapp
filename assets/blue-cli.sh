@@ -1,0 +1,63 @@
+#!/bin/sh
+# haszno-blue: passes a job to BLUE, the chief agent in the Haszno desktop app.
+set -u
+usage() { cat <<'EOF'
+blue "feladat"               átadja BLUE-nak (ha már dolgozik, üzenetként kapja meg)
+blue --shop NÉV "feladat"    egy adott webshopon
+blue --wait "feladat"        megvárja a végét, és kiírja az összegzést
+blue status                  ki min dolgozik most
+blue wait                    megvárja, amíg BLUE elkészül (legfeljebb 30 perc)
+blue stop                    leállítja a csapatot
+BLUE csak vázlatot ment, közzétenni nem tud. Hosszú szöveg a bemenetről: blue - < feladat.txt
+EOF
+}
+if [ -n "${HASZNO_BLUE_SOCKET:-}" ]; then sock=$HASZNO_BLUE_SOCKET
+elif [ "$(uname)" = Darwin ]; then sock="$HOME/Library/Application Support/Haszno/blue/control.sock"
+else sock="${XDG_CONFIG_HOME:-$HOME/.config}/Haszno/blue/control.sock"; fi
+
+[ -S "$sock" ] || case ${1:-help} in help | -h | --help) ;; *)
+  echo 'BLUE nem érhető el: nyisd meg a Haszno appot (0.7 vagy újabb), és a BLUE csapata oldalon kapcsold be az „Egész gép” kapcsolót.' >&2
+  exit 3 ;;
+esac
+
+# say METHOD PATH: sends stdin, prints the answer; fails when the app refused.
+say() {
+  out=$(curl -sS --max-time 150 --unix-socket "$sock" -X "$1" --data-binary @- -w '%{http_code}' "http://blue$2") ||
+    { echo 'A Haszno app nem válaszol.' >&2; exit 3; }
+  text=${out%???}
+  [ "${out#"$text"}" = 200 ] && { printf '%s' "$text"; return 0; }
+  printf '%s' "$text" >&2
+  exit 1
+}
+wait_done() {
+  n=0
+  while [ $n -lt 360 ]; do
+    answer=$(say GET /status </dev/null) || exit $?
+    case $answer in 'BLUE dolgozik'*) ;; *) printf '%s\n' "$answer"; return 0 ;; esac
+    n=$((n + 1))
+    sleep 5
+  done
+  printf '%s\n' "$answer"
+  echo 'BLUE még dolgozik. Később: blue wait' >&2
+  exit 4
+}
+
+case ${1:-help} in
+  help | -h | --help) usage; exit 0 ;;
+  status) say GET /status </dev/null; exit ;;
+  wait) wait_done; exit ;;
+  stop) say POST /stop </dev/null; exit ;;
+esac
+shop='' wait=''
+while :; do
+  case ${1:-} in
+    --shop) [ $# -ge 2 ] || { usage >&2; exit 2; }; shop=$2; shift 2 ;;
+    --wait) wait=1; shift ;;
+    -?*) echo "Ismeretlen kapcsoló: $1" >&2; usage >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+case $shop in *[!A-Za-z0-9._-]*) echo 'Hibás webshopnév.' >&2; exit 2 ;; esac
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+if [ "$*" = - ]; then say POST "/ask?shop=$shop"; else printf '%s' "$*" | say POST "/ask?shop=$shop"; fi || exit $?
+[ -z "$wait" ] || { sleep 2; wait_done; }

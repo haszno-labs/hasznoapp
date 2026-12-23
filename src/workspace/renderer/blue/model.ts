@@ -8,9 +8,16 @@ export const STATE_DOT: Record<BlueAgentState, string> = {
 
 export const pageName = (page: string): string => page === 'home' ? 'főoldal' : page
 
+/** The pages a run worked on; brand and menu show on the home page. */
+export function changedPages(run: BlueRun): string[] {
+  const pages = run.messages.filter((m) => m.kind === 'save').map((m) => /^[a-z0-9][a-z0-9-]*$/.test(m.text) ? m.text : 'home')
+  return pages.length ? [...new Set(pages)] : ['home']
+}
+
 export function whoName(run: BlueRun, id: string): string {
   if (id === 'owner') return 'Te'
   if (id === 'blue') return 'BLUE'
+  if (id === 'machine') return 'más ügynök a gépen'
   return run.agents.find((a) => a.id === id)?.name ?? 'Ügynök'
 }
 

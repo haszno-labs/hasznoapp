@@ -5,7 +5,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import type { ToolDef } from './logic'
 
-export interface ToolResult { content: { type: 'text'; text: string }[]; isError?: boolean }
+export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string; text?: undefined }
+export interface ToolResult { content: ToolContent[]; isError?: boolean }
 export const ok = (value: unknown): ToolResult => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] })
 export const refused = (message: string): ToolResult => ({ content: [{ type: 'text', text: message }], isError: true })
 
@@ -112,6 +113,16 @@ export function createHaszno(url: string, fetcher: typeof fetch = fetch) {
     tools: async (token: string): Promise<ToolDef[]> => {
       const { tools } = await rpc(token, 'tools/list', {})
       return Array.isArray(tools) ? tools as ToolDef[] : []
+    },
+    /** Saves an earlier version as the newest draft; refused when the draft is no longer at `expected`. */
+    restore: async (token: string, webshopId: number, version: number, expected: number): Promise<void> => {
+      const res = await fetcher(new URL('/api/webshop/theme/restore', url).href, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-webshop-id': String(webshopId) },
+        body: JSON.stringify({ version, expectedVersion: expected })
+      })
+      if (res.status === 409) throw new Error('A vázlat azóta újra változott, ezért a visszavonás elvinné azt is. A szerkesztő előzményeiben választhatsz verziót.')
+      if (!res.ok) throw new Error(`A visszavonás nem sikerült (${res.status}). A szerkesztő előzményeiben is visszaállíthatod.`)
     },
     call: async (token: string, name: string, args: unknown): Promise<ToolResult> => {
       const r = await rpc(token, 'tools/call', { name, arguments: args })

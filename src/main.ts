@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import { hostname } from 'node:os'
 import * as path from 'node:path'
@@ -596,6 +596,14 @@ function paletteActions(): PaletteAction[] {
 }
 
 /** A sign-in that did not go through the sign-in page's own request (browser handoff): same effects. */
+/** haszno://blue, from the BLUE page of haszno.com in a browser. It only shows the page; it starts nothing. */
+function openBlueLink(url: string): boolean {
+  if (!/^haszno:\/\/blue\/?$/i.test(url)) return false
+  // A link the app was started with comes before the workspace is ready.
+  setImmediate(() => workspace?.open('blue'))
+  return true
+}
+
 function sessionOpened(): void {
   getSignedOutMarker(app.getPath('userData')).clear()
   getLockedMarker(app.getPath('userData')).clear()
@@ -660,7 +668,7 @@ function installFeatures(): void {
         console.warn('[haszno] feature session-sync failed to start', err)
       }
       const agentIntercept = intercept
-      return installDeepLinks(makeContext('deeplinks', base), (url) => (sessionSync?.intercept(url) ?? false) || (agentIntercept?.(url) ?? false))
+      return installDeepLinks(makeContext('deeplinks', base), (url) => openBlueLink(url) || (sessionSync?.intercept(url) ?? false) || (agentIntercept?.(url) ?? false))
     }],
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
     ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn, signedIn: () => accounts?.signedIn(), signedOut: () => accounts?.signedOut() })],
@@ -686,6 +694,11 @@ function installFeatures(): void {
         openEditor: () => workspaceCtx.navigate(new URL('/app/webshop/editor', workspaceCtx.appOrigin).href)
       })
       app.once('will-quit', () => workspace?.dispose())
+      // The menu item of haszno.com. Only the main window's own page may ask, and it only shows BLUE's page.
+      ipcMain.on('haszno:open-blue', (e) => {
+        if (e.sender !== workspaceCtx.getWindow()?.webContents || e.senderFrame !== e.sender.mainFrame || URL.parse(e.senderFrame?.url ?? '')?.origin !== workspaceCtx.appOrigin) return
+        workspace?.open('blue')
+      })
     }],
     ['palette', () => installCommandPalette(makeContext('palette', base), paletteActions)]
   ]
