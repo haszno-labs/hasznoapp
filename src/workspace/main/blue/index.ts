@@ -720,6 +720,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     await told(`Az üzenet elment: ${ask.to}.`)
   })
+  main.handle('blue.show', async (id, zoom): Promise<void> => {
+    const pane = open().agents.find((a) => a.id === id)?.pane
+    if (pane) await panels!.show(pane, zoom === true)
+  })
+  main.handle('blue.stop', async (): Promise<void> => { await ready; if (saved.run) await end() })
+  main.handle('blue.terminal', async (): Promise<TerminalInfo> => {
+    open()
+    const tmux = await deps.find('tmux')
+    if (!tmux) throw new UserError('Ehhez a tmux program kell a gépedre.')
+    if (terminal && deps.isRunning(terminal.id)) return terminal
+    return terminal = await deps.attach({ title: 'BLUE', file: tmux, args: attachArgs(socket), cwd: work })
+  })
 
   return {
     ready,
