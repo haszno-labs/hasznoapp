@@ -8,6 +8,7 @@ import type { BlueAgent, BlueAsk, BlueRun, BlueShop, BlueState, HasznoAccess, Te
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
+import { createBrowser, type Browser } from './browser'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import {
@@ -25,7 +26,7 @@ const TOOLS_MS = 7000
 export interface BlueDeps {
   access: HasznoAccess
   /** Absolute path of a program, or null. Launchers that ask questions first (version-manager shims) are skipped. */
-  find(program: 'tmux' | 'claude' | 'fcc-worker'): Promise<string | null>
+  find(program: 'tmux' | 'claude' | 'fcc-worker' | 'ego-browser'): Promise<string | null>
   attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
   isRunning(terminalId: string): boolean
   /** The script behind the `blue` command. */
@@ -186,19 +187,40 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, fcc] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker')])
     return createMachine({ tmux, fcc, env: teamEnv(process.env), ownSocket: socket })
   }
+  async function browser(): Promise<Browser> {
+    const ego = await deps.find('ego-browser')
+    if (!ego) throw new UserError('The agent browser (ego-browser) is not installed on this computer.')
+    return createBrowser(ego, teamEnv(process.env))
+  }
+  async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    if (!saved.machine) return refused('The owner has not allowed BLUE to see the whole computer.')
+    const b = await browser()
+    const spaces = await b.spaces()
+    if (name === 'list_browser') return ok(spaces)
+    const space = spaces.find((x) => x.id === args.id)
+    if (!space) return refused('There is no such browser space now. Look at list_browser again.')
+    const where = `böngésző: ${cleanText(space.name, 80)}`
+    if (name === 'message_browser') return messageOut({ agent: `ego:${space.id}`, to: where, text: cleanText(args.text, 2000) })
+    if (typeof args.pause !== 'boolean') return refused('pause must be true or false.')
+    await b.command(args.pause ? 'pause' : 'resume', space.id)
+    note(BLUE_ID, 'machine', args.pause ? `Megállítva (${where})` : `Folytathatja (${where})`)
+    return ok(args.pause ? 'Paused; the page is still open.' : 'Resumed.')
+  }
   let asks: BlueAsk[] = []
   async function machineCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const m = await machine()
     if (name === 'list_machine') return ok(await m.list())
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
     if (name === 'read_machine') return ok(await m.read(args.id))
-    const text = cleanText(args.text, 4000)
-    if (!text) return refused('text is required.')
-    // Two agents that answer each other would never stop.
-    if ((run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX) return refused('Too many messages in this run. Ask the owner with tell_owner.')
     const to = (await m.list()).find((a) => a.id === args.id)
     if (!to) return refused('There is no such agent on this computer now. Look at list_machine again.')
-    const ask = { id: randomUUID(), agent: to.id, to: `${to.title || to.id} (${to.where})`, text }
+    return messageOut({ agent: to.id, to: `${to.title || to.id} (${to.where})`, text: cleanText(args.text, 4000) })
+  }
+  async function messageOut(message: Omit<BlueAsk, 'id'>): Promise<ToolResult> {
+    if (!message.text) return refused('text is required.')
+    // Two agents that answer each other would never stop.
+    if ((run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX) return refused('Too many messages in this run. Ask the owner with tell_owner.')
+    const ask = { id: randomUUID(), ...message }
     if (saved.machineFree) { await deliver(ask); return ok('Sent.') }
     if (asks.length >= 5) return refused('The owner has not answered your earlier messages yet.')
     asks = [...asks, ask]
@@ -208,18 +230,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Written down before it is typed, so nothing is ever sent without a trace. */
   async function deliver(ask: BlueAsk): Promise<void> {
     note(BLUE_ID, 'machine', `${ask.to}: ${ask.text}`)
-    try { await (await machine()).send(ask.agent, `[BLUE üzenete] ${ask.text}`) } catch (err) {
+    try {
+      if (ask.agent.startsWith('ego:')) await (await browser()).command('say', Number(ask.agent.slice(4)), ask.text)
+      else await (await machine()).send(ask.agent, `[BLUE üzenete] ${ask.text}`)
+    } catch (err) {
       note(BLUE_ID, 'machine', `Nem ment el: ${ask.to}`)
       throw err
     }
   }
 
-  async function lookAt(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
+  /** The address of a page's saved draft; a worker gets its own page only. */
+  async function draftOf(agent: BlueAgent, args: Record<string, unknown>): Promise<{ url: string; version: number } | ToolResult> {
     const page = agent.page ?? args.page
     if (!isPage(page)) return refused('page is required: "home" or a page\'s slug.')
-    const part = args.part === undefined ? 1 : args.part
-    if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 20) return refused('part must be a whole number from 1 to 20.')
-    if (!deps.eyes) return refused('Pictures are not available here.')
     const read = async (name: string, more: Record<string, unknown> = {}): Promise<unknown> => {
       const r = await haszno.call(token(), name, more)
       if (r.isError) throw new UserError('Haszno did not give the address of the draft.')
@@ -228,8 +251,25 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const shop = open().shop
     const [shops, outline] = await Promise.all([read('haszno_webshop_list'), read('haszno_webshop_inspect', shop ? { slug: shop } : {})])
     const draft = findDraft(shops, outline, page)
-    if (!draft) return refused('There is no saved draft of this page yet.')
-    const shots = await deps.eyes.shoot(draftUrl(access.origin, draft), draft.version, part)
+    return draft ? { url: draftUrl(access.origin, draft), version: draft.version } : refused('There is no saved draft of this page yet.')
+  }
+  /** One at a time: a browser page takes a few hundred megabytes. */
+  let checking: Promise<unknown> = Promise.resolve()
+  async function checkIn(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
+    const draft = await draftOf(agent, args)
+    if ('content' in draft) return draft
+    const job = checking.then(async () => (await browser()).check(draft.url, draft.version))
+    checking = job.catch(() => undefined)
+    const found = await job
+    return ok(found.length ? { version: draft.version, findings: found } : `Draft v${draft.version}: nothing found on phone or desktop.`)
+  }
+  async function lookAt(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
+    const part = args.part === undefined ? 1 : args.part
+    if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 20) return refused('part must be a whole number from 1 to 20.')
+    if (!deps.eyes) return refused('Pictures are not available here.')
+    const draft = await draftOf(agent, args)
+    if ('content' in draft) return draft
+    const shots = await deps.eyes.shoot(draft.url, draft.version, part)
     return { content: shots.flatMap((s): ToolContent[] => [
       { type: 'text', text: `${s.name}, draft v${draft.version}, part ${part} of ${s.parts} (${PART_HEIGHT} px each)${s.jpeg ? '' : ': the page ends before this part'}` },
       ...(s.jpeg ? [{ type: 'image' as const, data: s.jpeg, mimeType: 'image/jpeg' }] : [])
@@ -238,6 +278,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   async function teamCall(agent: BlueAgent, name: string, args: Record<string, unknown>): Promise<ToolResult | null> {
     if (name === 'look_at_page') return lookAt(agent, args)
+    if (name === 'check_in_browser') return checkIn(agent, args)
     const r = open()
     if (agent.id !== BLUE_ID) {
       if (name !== 'report') return null
@@ -288,6 +329,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         main.notify('BLUE elkészült', summary.slice(0, 200))
         return ok('The owner sees the summary. End your turn.')
       }
+      case 'list_browser': case 'message_browser': case 'pause_browser': return browserCall(name, args)
       case 'list_machine': case 'read_machine': case 'message_machine': return machineCall(name, args)
       default: return null
     }
@@ -568,6 +610,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, machine: on === true, machineFree: on === true && free === true }
     if (!saved.machine) asks = []
     changed()
+    // An ego-browser from before `team` knows nothing of a chief; then BLUE only lacks the browser part.
+    await browser().then((b) => b.appoint(saved.machine)).catch((err) => main.log('blue: browser', err))
     await applySwitch()
   })
   main.handle('blue.answer', async (id, yes): Promise<void> => {

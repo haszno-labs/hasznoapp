@@ -130,7 +130,7 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     assert.equal((await use('BLUE', 'start_agent', { name: 'Főoldal', page: 'home', task: 'Írd át a címet.' })).isError, undefined)
     assert.equal((await use('BLUE', 'start_agent', { name: 'Másik', page: 'home', task: 'x' })).isError, true)
     await use('BLUE', 'start_agent', { name: 'Rólunk', page: 'rolunk', task: 'x' })
-    assert.deepEqual(await toolsOf('Főoldal'), ['look_at_page', 'report', 'haszno_webshop_page_batch'])
+    assert.deepEqual(await toolsOf('Főoldal'), ['look_at_page', 'check_in_browser', 'report', 'haszno_webshop_page_batch'])
     assert.equal(onTmux('list-panes', '-s', '-t', '=blue').trim().split('\n').length, 3)
 
     // A worker: its own page passes; a foreign widget and BLUE's tools do not.

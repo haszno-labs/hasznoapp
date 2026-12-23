@@ -54,6 +54,7 @@ leírod, mit szeretnél a weboldaladon, ő szétosztja, és oldalanként külön
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
 - **Minden változás vázlatba kerül.** Közzétenni vagy oldalt törölni egyik ügynök sem tud, azt te teszed a szerkesztőben.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.
+  Ha van ego-browser a gépen, valódi böngészőben is ellenőrzik: oldalra csúszás, levágott szöveg, hibás kép, halott link, túl kicsi gomb.
 - Egy munkás csak a saját oldalát írhatja. Ezt az app ellenőrzi, nem az ügynök jóindulata.
 - A Haszno-kulcs az appban marad: az ügynökök egy helyi (127.0.0.1) kapun át, saját, a futással megszűnő kulccsal dolgoznak.
   Parancssoruk, fájlhozzáférésük és böngészőjük nincs.
@@ -67,6 +68,8 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - BLUE látja azokat a tmux-paneleket, amelyekben Claude Code vagy Codex fut, és a futó `fcc-worker` munkásokat, ha van ilyen a gépen.
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
+- Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
+  üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.
 - Bármelyik ügynököd feladatot adhat BLUE-nak a `blue "feladat"` paranccsal (`~/.local/bin/blue`; `blue help`). Ez egy unix socketen át
   éri el a futó appot, amit csak a te felhasználód nyithat meg. Kikapcsoláskor a parancs és a socket is megszűnik.
 
