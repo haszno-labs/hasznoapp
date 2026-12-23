@@ -115,6 +115,15 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
     if (blue?.pane) api.blue.terminal().then((t) => { if (mounted) setTerminalId(t.id) }, onError)
     return () => { mounted = false }
   }, [run.id, blue?.pane]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The view ends when the owner detaches from tmux in it (Ctrl-b d); the team goes on, so show it again.
+  useEffect(() => {
+    if (!terminalId || !alive) return
+    let timer: number | undefined
+    const off = api.terminals.onExit((id) => {
+      if (id === terminalId) timer = window.setTimeout(() => void api.blue.terminal().then((t) => setTerminalId(t.id), onError), 1000)
+    })
+    return () => { off(); window.clearTimeout(timer) }
+  }, [terminalId, alive]) // eslint-disable-line react-hooks/exhaustive-deps
   const count = run.messages.length
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count])
 

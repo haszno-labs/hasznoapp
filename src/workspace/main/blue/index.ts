@@ -16,6 +16,7 @@ import { attachArgs, createPanels, type Panels } from './tmux'
 
 const TICK_MS = 1500
 const MESSAGES_MAX = 300
+const TOOLS_MS = 7000
 
 export interface BlueDeps {
   access: HasznoAccess
@@ -177,9 +178,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!isReportStatus(args.status) || !text) return refused('status and text are required.')
       note(agent.id, BLUE_ID, text)
       if (args.status !== 'progress') {
+        // First the message: when it cannot be delivered the worker gets the error and reports again.
+        await tell(BLUE_ID, reportText(agent.name, agent.page, args.status, text))
         liveOf(agent.id).reported = true
         patchAgent(agent.id, { state: args.status })
-        await tell(BLUE_ID, reportText(agent.name, agent.page, args.status, text))
       }
       return ok(args.status === 'progress' ? 'Noted.' : 'BLUE has it. End your turn now.')
     }
@@ -260,13 +262,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     gate ??= await openGate(saved.port, () => saved.keys, {
       log: main.log,
       async tools(id) {
-        // The list is asked for once per agent, so a short outage is waited out; the team's own tools are there in any case.
+        // The list is asked for once per agent, so a short outage is waited out. But not for long: the agent is waiting too,
+        // and the team's own tools are there in any case.
+        const until = Date.now() + TOOLS_MS
+        const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('no answer in time')), TOOLS_MS).unref() })
+        late.catch(() => undefined)
         let theirs: ToolDef[] = []
-        for (let left = 3; left > 0; left--) {
-          try { theirs = await (upstream ??= haszno.tools(token())); break } catch (err) {
+        for (;;) {
+          try { theirs = await Promise.race([upstream ??= haszno.tools(token()), late]); break } catch (err) {
             upstream = null
             main.log('blue: haszno tools', err)
-            if (left > 1) await new Promise((done) => setTimeout(done, 1000))
+            if (Date.now() + 1000 >= until) break
+            await new Promise((done) => setTimeout(done, 1000))
           }
         }
         return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
@@ -315,8 +322,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (activity !== 'done') continue
         patchAgent(a.id, { state: 'idle' })
         if (a.id === BLUE_ID || l.nudged) continue
-        l.nudged = true
-        await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'Befejezte a kört jelentés nélkül. Nézd meg a panelját (read_agent), vagy írj neki.'))
+        try {
+          await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'Befejezte a kört jelentés nélkül. Nézd meg a paneljét (read_agent), vagy írj neki.'))
+          l.nudged = true
+        } catch (err) {
+          l.seenAt = 0 // look at it again on the next round
+          throw err
+        }
       }
     } catch (err) { main.log('blue: watch', err) } finally { looking = false }
   }
@@ -353,7 +365,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (tmux) {
       panels = createPanels(tmux, teamEnv(process.env), socket)
       const blue = r.agents.find((a) => a.id === BLUE_ID)
-      if (blue?.pane && (await panels.list()).get(blue.pane) === false) {
+      const { list } = panels
+      // A slow answer right after login is no reason to lose the team.
+      const panes = await list().catch(() => list()).catch(() => list())
+      if (blue?.pane && panes.get(blue.pane) === false) {
         try {
           // After an update the previous app may still hold the port for a moment; the panels know only this one.
           for (let left = 20; ; left--) {
