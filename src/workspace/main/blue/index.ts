@@ -363,9 +363,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!a) return []
     const r = await haszno.call(a.token, 'haszno_webshop_list', {})
     if (r.isError) throw new UserError('A webshopok listája most nem érhető el.')
-    const data = JSON.parse(r.content[0]?.text ?? '{}') as { webshops?: unknown } | unknown[]
-    const list = Array.isArray(data) ? data : Array.isArray(data.webshops) ? data.webshops as unknown[] : []
-    return list.flatMap((s): BlueShop[] => {
+    const { items } = JSON.parse(r.content[0]?.text ?? '{}') as { items?: unknown }
+    return (Array.isArray(items) ? items as unknown[] : []).flatMap((s): BlueShop[] => {
       const { slug, name } = (s ?? {}) as Record<string, unknown>
       return typeof slug === 'string' && slug.length <= 40 ? [{ slug, name: cleanText(name, 80) || slug }] : []
     })
