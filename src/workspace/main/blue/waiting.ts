@@ -10,8 +10,9 @@ const NOTHING = /^[\s\-•*]*(?:(?:most|jelenleg)\s+)?(?:semmi|nincs|nem kell|no
 const CHROME = /^\s*(?:[✻✽✶✢·]\s|⎿|※|⏵⏵|\d+ (?:shells?|tasks?) )/
 /** After the answer: what the panel says about tools and background work. */
 const AFTER = /^\s*(?:[✻✽✶✢·※∷]\s|(?:[●•]\s*)?(?:Background command|Agent "|MCP task|Running scheduled task|\w+\(.*))/
-const MENU = /^\s*[│|]?\s*[❯›]\s*(?:\d+[.)]\s|(?:Yes|No|Exit|Change|Copy)\b)/
-const ASKS = /do you want to|run anyway\?|\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/i
+const CHOICE = /^\s*[│|]?\s*(?:[❯›]\s*)?\d+[.)]\s/
+const CHOSEN = /^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/
+const ASKS = /\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/i
 
 const lastWhere = (list: string[], is: (l: string) => boolean): number => list.map(is).lastIndexOf(true)
 const tidy = (lines: string[]): string => lines.map((l) => l.replace(/^[\s│|╭╰●]+|[\s│|]+$/g, '')).filter((l) => l && !RULE.test(l)).join('\n').slice(0, 900).trim()
@@ -23,7 +24,11 @@ export function wants(screen: string): Wants | null {
 
   // A prompt stands at the very end; the same words further up are an old answer.
   const from = Math.max(0, lines.length - 14)
-  const at = lines.findIndex((l, i) => i >= from && (MENU.test(l) || ASKS.test(l)))
+  const box = lastWhere(lines, (l) => /^\s*[❯›]/.test(l))
+  // With Claude's input box on the screen only auto mode's own question stands open; a choice above it is what the owner once typed.
+  const ruled = box > 0 && RULE.test(lines[box - 1]) && lines.slice(box + 1).some((l) => RULE.test(l)) && !CHOSEN.test(lines[box])
+  const prompt = (l: string, i: number): boolean => ruled ? /run anyway\?/i.test(l) : ASKS.test(l) || (CHOSEN.test(l) && (CHOICE.test(lines[i + 1] ?? '') || CHOICE.test(lines[i - 1])))
+  const at = lines.findIndex((l, i) => i >= from && prompt(l, i))
   if (at >= 0) {
     let start = at
     // Up to the top of its box, over the dashed lines around the command; the box of a long command may begin above the screen.
@@ -33,7 +38,6 @@ export function wants(screen: string): Wants | null {
   }
 
   // The answer ends where the input box begins, and starts after the owner's last message.
-  const box = lastWhere(lines, (l) => /^\s*[❯›]/.test(l))
   if (box < 1) return null
   const end = RULE.test(lines[box - 1]) ? box - 1 : box
   const answer = lines.slice(lastWhere(lines.slice(0, end), (l) => /^\s*[❯›]\s*\S/.test(l)) + 1, end).filter((l) => (!CHROME.test(l) || AFTER.test(l)) && !RULE.test(l))
@@ -43,7 +47,7 @@ export function wants(screen: string): Wants | null {
     const rest = answer.slice(heading + 1)
     const stop = rest.findIndex((l) => AFTER.test(l))
     const body = [...(answer[heading].includes(':') && same ? [same] : []), ...(stop < 0 ? rest : rest.slice(0, stop))]
-    return !body.length || NOTHING.test(body[0]) ? null : { kind: 'question', text: tidy(body) }
+    if (body.length) return NOTHING.test(body[0]) ? null : { kind: 'question', text: tidy(body) }
   }
   // No heading: a question in the last lines.
   const said = answer.filter((l) => !AFTER.test(l))

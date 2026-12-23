@@ -795,7 +795,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return saved.machine ? (await machine()).waiting() : []
   })
   main.handle('blue.showWaiting', async (id): Promise<void> => {
-    try { await (await machine()).show(String(id)) } catch { throw new UserError('Ez az ablak már nincs nyitva.') }
+    try { await (await machine()).show(String(id)) } catch { throw new UserError('Nem sikerült odaugrani: az ablak már bezárult, vagy a tmux-munkamenete nincs megnyitva egyetlen terminálban sem.') }
   })
   main.handle('blue.show', async (id, zoom): Promise<void> => {
     const pane = open().agents.find((a) => a.id === id)?.pane

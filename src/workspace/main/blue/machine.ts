@@ -181,6 +181,9 @@ export function createMachine(deps: MachineDeps): Machine {
     async show(id) {
       if ((await find(id)).kind === 'worker') return
       const { server, pane } = split(id)
+      const client = (await tmux(server, ['list-clients', '-F', '#{client_activity} #{client_name}'])).split('\n').filter(Boolean).sort().at(-1)?.replace(/^\d+ /, '')
+      if (!client) throw new Error('No terminal shows this tmux server.')
+      await tmux(server, ['switch-client', '-c', client, '-t', pane])
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
     },

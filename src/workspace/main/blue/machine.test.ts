@@ -66,7 +66,8 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     const list = await m.list()
     assert.deepEqual(list.map((a) => a.kind), ['claude', 'worker'])
     assert.deepEqual(await m.waiting(), [])
-    await m.show(list[0].id)
+    // Nobody is attached here, so there is no terminal to bring it to.
+    await assert.rejects(m.show(list[0].id), /No terminal/)
     await assert.rejects(m.show('tmux:default:%99'))
     await m.send(list[0].id, 'Szia;\n$(touch x)')
     await new Promise((done) => setTimeout(done, 400))
