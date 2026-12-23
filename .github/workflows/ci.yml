@@ -28,6 +28,10 @@ jobs:
       # A release csomagja: érvényes aláírás és induló app, különben a letöltött app „sérült” az Apple-chipes gépeken.
       - name: macOS csomag aláírása és indulása
         if: runner.os == 'macOS'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false # as in release.yml
+          # electron-builder skips signing in pull requests to protect certificates; the ad hoc signature uses none.
+          CSC_FOR_PULL_REQUEST: true
         run: |
           pnpm exec electron-builder --mac dir --arm64 --publish never
           APP=release/mac-arm64/Haszno.app
