@@ -5,7 +5,7 @@ import type { UpdateStatus } from './types'
 
 const dir = '/home/u/.cache/hasznoapp-updater/pending'
 const file = `${dir}/Haszno-0.7.0-amd64.deb`
-const ok: DebDeps = { pendingDir: dir, exists: () => true, isRegularFile: () => true }
+const ok: DebDeps = { pendingDir: dir, exists: () => true, isRegularFile: () => true, hash: async () => 'good' }
 
 test('debPendingDir follows XDG_CACHE_HOME', () => {
   assert.equal(debPendingDir({}, '/home/u'), dir)
@@ -32,13 +32,15 @@ test('installDeb runs pkexec apt-get and maps the exit code', async () => {
       return code
     }
   })
-  assert.equal(await installDeb(file, withCode(0)), 'installed')
+  assert.equal(await installDeb(file, 'good', withCode(0)), 'installed')
   assert.deepEqual(calls[0], ['/usr/bin/pkexec', ['/usr/bin/apt-get', 'install', '-y', '--', file]])
-  assert.equal(await installDeb(file, withCode(126)), 'cancelled')
-  assert.equal(await installDeb(file, withCode(127)), 'failed')
-  assert.equal(await installDeb(file, withCode(100)), 'failed')
+  assert.equal(await installDeb(file, 'good', withCode(126)), 'cancelled')
+  assert.equal(await installDeb(file, 'good', withCode(127)), 'failed')
+  assert.equal(await installDeb(file, 'good', withCode(100)), 'failed')
   calls.length = 0
-  assert.equal(await installDeb('/tmp/x.deb', withCode(0)), 'failed')
+  assert.equal(await installDeb('/tmp/x.deb', 'good', withCode(0)), 'failed')
+  assert.equal(await installDeb(file, 'other', withCode(0)), 'failed') // changed since the download
+  assert.equal(await installDeb(file, undefined, withCode(0)), 'failed')
   assert.equal(calls.length, 0)
 })
 
@@ -51,7 +53,7 @@ test('debInstallStep: install, then restart; a failure keeps the command', async
 
   let restarts = 0
   const done = seen[1] as Extract<UpdateStatus, { state: 'downloaded' }>
-  await debInstallStep(done, file, push, { restart: () => void restarts++ })
+  await debInstallStep(done, file, push, { install: async () => 'failed', restart: () => void restarts++ })
   assert.equal(restarts, 1)
 
   seen.length = 0
@@ -61,6 +63,6 @@ test('debInstallStep: install, then restart; a failure keeps the command', async
   assert.equal(failed.installCommand, 'cmd')
 
   seen.length = 0
-  await debInstallStep({ ...start, installing: true }, file, push)
+  await debInstallStep({ ...start, installing: true }, file, push, { install: async () => 'installed' })
   assert.equal(seen.length, 0)
 })

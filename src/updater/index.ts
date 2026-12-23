@@ -1,6 +1,6 @@
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.)
 import type { AppUpdater, ProgressInfo, UpdateDownloadedEvent, UpdateInfo } from 'electron-updater'
-import { canInstallDeb, debInstallStep } from './linux-deb-install'
+import { canInstallDeb, debInstallStep, installDeb } from './linux-deb-install'
 import { buildLinuxInstallCommand } from './linux-install-command'
 import { readLinuxPackageType } from './linux-package-type'
 import { channelFlags, type UpdateChannel } from './rollout'
@@ -15,8 +15,8 @@ export interface UpdaterOptions {
   packageType?: LinuxPackageType
   /** 'beta' also offers GitHub prereleases (v0.3.0-beta.1). Default 'stable'. */
   channel?: UpdateChannel
-  /** Set where the app cannot install updates itself: download() calls this instead. */
-  manualDownload?: () => void
+  /** Set where the app cannot install updates itself: download() calls this with the new version instead. */
+  manualDownload?: (version: string) => void
   log?: (message: string, err?: unknown) => void
 }
 
@@ -46,6 +46,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   let inflight: Promise<boolean> | null = null
   let installAfterDownload = false
   let debFile = ''
+  let debSha512: string | undefined
   let quitTimer: NodeJS.Timeout | null = null
   /** Update already announced when a background check started; restored if that check fails. */
   let announcedBeforeCheck: Extract<UpdateStatus, { state: 'available' }> | null = null
@@ -121,12 +122,15 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       if (packageType === 'deb' || packageType === 'rpm') {
         const r = buildLinuxInstallCommand(packageType, e.downloadedFile)
         debFile = e.downloadedFile
+        // The entry may be a full URL: compare the file name only.
+        const name = debFile.slice(debFile.lastIndexOf('/') + 1)
+        debSha512 = e.files?.find((f) => f.url.slice(f.url.lastIndexOf('/') + 1) === name)?.sha512
         setStatus({
           state: 'downloaded',
           version: e.version,
           packageType,
           installCommand: r.ok ? r.command : undefined,
-          ...(packageType === 'deb' && canInstallDeb(debFile) ? { canInstall: true } : {})
+          ...(packageType === 'deb' && debSha512 && canInstallDeb(debFile) ? { canInstall: true } : {})
         })
       } else if (autoInstall && packageType === 'AppImage') {
         // Orca's UpdateCard: a download the user started ends in an automatic restart.
@@ -217,7 +221,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     download() {
       if (!autoUpdater || status.state !== 'available' || quitRequested) return
       // The card stays as it is: it holds the instructions, and the button can be pressed again.
-      if (opts.manualDownload) return opts.manualDownload()
+      if (opts.manualDownload) return opts.manualDownload(status.version)
       installAfterDownload = packageType === 'AppImage'
       // The user started this: its failure must be shown, and only once (electron-updater emits 'error' AND rejects).
       userInitiated = true
@@ -231,7 +235,13 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     quitAndInstall() {
       if (!autoUpdater) return
       if (status.state === 'downloaded' && status.packageType === 'deb') {
-        void debInstallStep(status, debFile, setStatus).catch((err: unknown) => log('deb install failed', err))
+        void debInstallStep(status, debFile, setStatus, {
+          install: async (file) => {
+            const result = await installDeb(file, debSha512)
+            if (result !== 'installed') log(`deb install: ${result}`)
+            return result
+          }
+        }).catch((err: unknown) => log('deb install failed', err))
         return
       }
       // A retry is allowed only once the first attempt clearly did not quit (the card offers it after 15 s).

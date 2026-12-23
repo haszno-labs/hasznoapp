@@ -346,9 +346,10 @@ test('updater: a download failure is reported even while a background check is i
 
 test('macDownloadUrl: the Apple build also for an Intel app under Rosetta', () => {
   const base = 'https://haszno.com/api/desktop/download/'
-  assert.equal(macDownloadUrl('arm64', false), `${base}mac-arm`)
-  assert.equal(macDownloadUrl('x64', true), `${base}mac-arm`)
-  assert.equal(macDownloadUrl('x64', false), `${base}mac-intel`)
+  assert.equal(macDownloadUrl('arm64', false, '1.1.0'), `${base}mac-arm`)
+  assert.equal(macDownloadUrl('x64', true, '1.1.0'), `${base}mac-arm`)
+  assert.equal(macDownloadUrl('x64', false, '1.1.0'), `${base}mac-intel`)
+  assert.equal(macDownloadUrl('arm64', false, '1.2.0-beta.1'), 'https://github.com/haszno-labs/hasznoapp/releases/tag/v1.2.0-beta.1')
 })
 
 test('updater: with manualDownload the button opens the installer and nothing is downloaded', async () => {

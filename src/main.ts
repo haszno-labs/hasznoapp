@@ -350,7 +350,7 @@ function initUpdates(): void {
     channel: settingsStore?.get().updateChannel ?? 'stable',
     // No Developer ID, so Squirrel.Mac cannot install: the card downloads the .dmg in the browser.
     manualDownload: process.platform === 'darwin'
-      ? () => openExternal(macDownloadUrl(process.arch, app.runningUnderARM64Translation))
+      ? (version) => openExternal(macDownloadUrl(process.arch, app.runningUnderARM64Translation, version))
       : undefined
   })
   updater = u

@@ -1,5 +1,6 @@
 // One-click .deb install through pkexec (the system asks for the password). The copyable command stays the fallback.
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import * as nodeFs from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
@@ -21,6 +22,8 @@ export interface DebDeps {
   exists?: (file: string) => boolean
   /** lstat: a symlink is not a regular file. */
   isRegularFile?: (file: string) => boolean
+  /** base64 sha512 of the file, as in latest-linux.yml; null when it cannot be read. */
+  hash?: (file: string) => Promise<string | null>
   /** Resolves with the exit code; anything that is not a number counts as a failure. */
   run?: (file: string, args: string[]) => Promise<number>
 }
@@ -31,6 +34,13 @@ function lstatIsFile(file: string): boolean {
   } catch {
     return false
   }
+}
+
+function sha512Of(file: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const h = createHash('sha512')
+    nodeFs.createReadStream(file).on('error', () => resolve(null)).on('data', (d) => void h.update(d)).on('end', () => resolve(h.digest('base64')))
+  })
 }
 
 function runExecFile(file: string, args: string[]): Promise<number> {
@@ -61,9 +71,10 @@ export function canInstallDeb(file: string, deps: DebDeps = {}): boolean {
 
 export type DebInstallResult = 'installed' | 'cancelled' | 'failed'
 
-export async function installDeb(file: string, deps: DebDeps = {}): Promise<DebInstallResult> {
-  // Checked again at the moment of installing, not only when the download finished.
-  if (!canInstallDeb(file, deps)) return 'failed'
+/** sha512: the release's own hash. The card can stay open for days, so the file is checked again right before root gets it. */
+export async function installDeb(file: string, sha512: string | undefined, deps: DebDeps = {}): Promise<DebInstallResult> {
+  if (!sha512 || !canInstallDeb(file, deps)) return 'failed'
+  if ((await (deps.hash ?? sha512Of)(file)) !== sha512) return 'failed'
   const code = await (deps.run ?? runExecFile)(PKEXEC, [APT_GET, 'install', '-y', '--', file])
   if (code === 0) return 'installed'
   return code === 126 ? 'cancelled' : 'failed'
@@ -77,7 +88,7 @@ const MESSAGES: Record<Exclude<DebInstallResult, 'installed'>, string> = {
 type Downloaded = Extract<UpdateStatus, { state: 'downloaded' }>
 
 export interface DebStepDeps {
-  install?: (file: string) => Promise<DebInstallResult>
+  install: (file: string) => Promise<DebInstallResult>
   restart?: () => void
 }
 
@@ -93,13 +104,13 @@ export async function debInstallStep(
   status: Downloaded,
   file: string,
   setStatus: (next: UpdateStatus) => void,
-  deps: DebStepDeps = {}
+  deps: DebStepDeps
 ): Promise<void> {
   if (status.installing) return
   if (status.installed) return (deps.restart ?? relaunchApp)()
   if (!status.canInstall) return
   setStatus({ ...status, installing: true, installError: undefined })
-  const result = await (deps.install ?? installDeb)(file)
+  const result = await deps.install(file)
   setStatus(
     result === 'installed'
       ? { ...status, installed: true, installError: undefined }
