@@ -81,7 +81,7 @@ export function canType(screen: string): string | null {
   const lines = screen.split('\n').filter((l) => plain(l).trim()).slice(-16)
   const text = lines.map(plain)
   if (text.some((l) => /^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/.test(l)) || /do you want to|\(y\/n\)|\[y\/n\]|esc to cancel|enter to (confirm|select|submit)/i.test(text.join('\n'))) return 'It is asking its owner a question; only the owner may answer that.'
-  const at = text.findLastIndex((l) => /^\s*[│|]?\s*[❯›]/.test(l))
+  const at = text.map((l) => /^\s*[│|]?\s*[❯›]/.test(l)).lastIndexOf(true)
   if (at < 0) return 'Its input line is not visible right now.'
   // Suggestions in an empty line are dim or, for the first letter, under the inverted cursor.
   // eslint-disable-next-line no-control-regex
