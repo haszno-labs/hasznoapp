@@ -90,7 +90,8 @@ jobs:
         with:
           node-version: 22
           cache: 'pnpm'
-      - run: pnpm install --frozen-lockfile
+      # Native modules are built here: the shared cache may hold one built against another system's glibc.
+      - run: pnpm install --frozen-lockfile --config.side-effects-cache=false
       - run: pnpm build
       - run: pnpm test
       # A meglévő piszkozat-kiadásba tölt fel (electron-builder a piszkozatot újrahasznosítja).
