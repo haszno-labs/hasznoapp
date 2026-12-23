@@ -37,12 +37,12 @@ export const hasznoToolAllowed = (agentId: string, tool: string): boolean => (ag
 export const isWrite = (tool: string): boolean => WRITES.has(tool)
 
 const NAMED: Readonly<Record<string, string>> = { colon: ':', sol: '/', bsol: '\\', quot: '"', apos: "'", amp: '&', tab: '', newline: '' }
-/** Signs of an address, a picture service of ours that fetches from elsewhere, or code that could build either. */
-const REACHES_OUT = /https?:|[\\/]{2}|[\\/]?api[\\/]|(?:data|blob|javascript):|<script|\bon\w+\s*=|\\[0-9a-f]/i
+/** Signs of an address, a query (our picture service fetches the address in it, at /api/img and at /img), or code that could build either. */
+const REACHES_OUT = /https?:|[\\/]{2}|api[\\/]|[\\/](?:img|feed)\b|\?[^\s?]*=|(?:data|blob|javascript):|<script|\bon\w+\s*=|\\[0-9a-f]/i
 /**
  * The first text in a tool's arguments that could make a page load something from another site. It is judged as a whole:
  * picking the address out of a text would be a second opinion, and a browser could read it differently.
- * Allowed are exactly an address of our own site, or exactly one the owner has written.
+ * Allowed are exactly a plain address of our own site, without a query, or exactly one the owner has written.
  */
 export function outsideAddress(value: unknown, origin: string, ownerSaid: ReadonlySet<string>): string | null {
   if (typeof value === 'string') {
@@ -57,7 +57,7 @@ export function outsideAddress(value: unknown, origin: string, ownerSaid: Readon
     }
     if (!REACHES_OUT.test(text)) return null
     const url = /^[\x21-\x7e]+$/.test(value) ? URL.parse(value) : null
-    return url?.origin === origin && !/api[\\/]/i.test(text) ? null : value
+    return url?.origin === origin && !text.includes('?') && !/[\\/](?:api|img|feed)(?![\w-])/i.test(text) ? null : value
   }
   for (const v of Array.isArray(value) ? value as unknown[] : isObject(value) ? Object.entries(value).flat() : []) {
     const found = outsideAddress(v, origin, ownerSaid)
@@ -277,7 +277,8 @@ export const parsePanes = (stdout: string): Map<string, boolean> => new Map(stdo
 
 export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and message others without asking first. */ machineFree: boolean; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
   /** Of the chief in the agent browser. */ chiefKey: string | null
-  suggestions: BlueSuggestion[]; daily: boolean; dailyShop: string | null; /** The day BLUE last looked by itself. */ dailyAt: string | null }
+  suggestions: BlueSuggestion[]; daily: boolean; dailyShop: string | null; /** The day BLUE last looked by itself. */ dailyAt: string | null
+  /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[] }
 
 const STATES = new Set(['working', 'waiting', 'done', 'blocked', 'idle', 'stopped'])
 const isVersion = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
@@ -304,7 +305,7 @@ function parseRun(v: unknown): BlueRun | null {
   return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft) }
 }
 export function parseSaved(json: string): Saved {
-  const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null }
+  const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [] }
   try {
     const v: unknown = JSON.parse(json)
     if (!isObject(v) || v.version !== 1) return none
@@ -313,6 +314,7 @@ export function parseSaved(json: string): Saved {
     const port = typeof v.port === 'number' && Number.isInteger(v.port) && v.port > 1023 && v.port < 65536 ? v.port : null
     return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
       chiefKey: isText(v.chiefKey, 100) ? v.chiefKey : null, suggestions: (Array.isArray(v.suggestions) ? v.suggestions : []).flatMap(parseSuggestion).slice(-SUGGESTIONS_MAX),
-      daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null }
+      daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null,
+      marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)) }
   } catch { return none }
 }

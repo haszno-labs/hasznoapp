@@ -1,7 +1,7 @@
 // BLUE: the owner gives one goal, BLUE opens tmux panels with workers and leads them through the Haszno website editor.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { rename, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BluePictures, BlueRun, BlueShop, BlueState, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
@@ -12,7 +12,7 @@ import { createBrowser, type Browser } from './browser'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import {
-  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
+  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isObject, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, outsideAddress, ownerAddresses, parseSaved, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
@@ -50,6 +50,9 @@ function freeMemory(): number | null {
 }
 
 interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean }
+
+/** Marks a draft whose shop is not known by name. */
+const ANY_SHOP = '*'
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET } = deps
@@ -95,7 +98,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       mkdirSync(root, { recursive: true, mode: 0o700 })
       await writeFile(`${file}.tmp`, toJson(), { mode: 0o600 })
       if (disposed) return
-      await rename(`${file}.tmp`, file)
+      renameSync(`${file}.tmp`, file) // at once: a rename still under way at the end would put an older state back
       stored = upTo
     }).catch((err) => main.log('blue: save', err))
     void state().then((s) => { if (!disposed) main.send('blue.state', s) }, (err) => main.log('blue: state', err))
@@ -285,6 +288,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** For "before and after"; the work itself does not depend on it. */
   const draftNow = (shop: string | null): Promise<Draft | null> => Promise.race([draftFor(shop, 'home'), new Promise<never>((_done, fail) => { setTimeout(() => fail(new Error('no answer in time')), 15_000).unref() })]).catch((err) => { main.log('blue: draft', err); return null })
 
+  /** The address rule outlives the run that needed it: it holds for a shop until the owner has published the draft. */
+  const stillMarked = async (shop: string | null): Promise<boolean> => {
+    if (!saved.marked.some((x) => shop === null || x === shop || x === ANY_SHOP)) return false
+    if (shop === null || saved.marked.includes(ANY_SHOP)) return true
+    const outline = await readHaszno('haszno_webshop_inspect', { slug: shop }).catch(() => null)
+    if (!isObject(outline) || outline.slug !== shop || outline.draftVersion !== null) return true
+    saved = { ...saved, marked: saved.marked.filter((x) => x !== shop) }
+    return false
+  }
+
   /** The address of a page's saved draft; a worker gets its own page only. */
   async function draftOf(agent: BlueAgent, args: Record<string, unknown>): Promise<{ url: string; version: number } | ToolResult> {
     const page = agent.page ?? args.page
@@ -406,7 +419,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!verdict.ok) return refused(verdict.error)
     // An address can carry what BLUE has read in the owner's other panels, and a picture in the draft would send it off.
     const strange = open().sawMachine ? outsideAddress(verdict.args, new URL(access.origin).origin, ownerSaid) : null
-    if (strange) return refused(`Refused: "${strange.slice(0, 120)}" holds an outside address or code. In a run that has looked at the owner's other agents, only addresses of Haszno, or ones the owner has written, may be used; send such an address alone, not inside a text. If it is needed, ask the owner to start a new run for it.`)
+    if (strange) return refused(`Refused: "${strange.slice(0, 120)}" holds an outside address or code. In a run that has looked at the owner's other agents, only addresses of Haszno, or ones the owner has written, may be used; send such an address alone, not inside a text. If it is needed, ask the owner to write the address in a message.`)
     if (!isWrite(name)) return haszno.call(token(), name, verdict.args)
     if (open().survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
     const job = writing.then(async () => {
@@ -416,6 +429,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const foreign = verdict.ids.find((id) => !own.has(id))
         if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
       }
+      // What BLUE read may now stand in the draft as plain text, for a later run to find.
+      const shop = open().shop ?? ANY_SHOP
+      if (open().sawMachine && !saved.marked.includes(shop)) { saved = { ...saved, marked: [...saved.marked, shop] }; changed() }
       const result = await haszno.call(token(), name, verdict.args)
       if (!result.isError && verdict.args.dryRun !== true) note(agent.id, 'owner', agent.page ?? saveLabel(name, verdict.args), 'save')
       return result
@@ -599,10 +615,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await panels.end() // left behind by a crash
       saved = { ...saved, keys: {}, account: account(a.token), port: null }
       const before = await draftNow(shop)
+      const limited = sawMachine || await stillMarked(shop ?? before?.slug ?? null)
       if (cancelled) throw new UserError('Leállítottad, mielőtt elindult.')
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion', sawMachine,
+      saved = { ...saved, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion', sawMachine: limited,
         draft: before && !survey ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       await ensureGate()
       note(from === 'suggestion' ? 'owner' : from, BLUE_ID, goal)

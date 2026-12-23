@@ -99,6 +99,7 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
   const calls: [string, unknown][] = []
   let token = 'haszno_kulcs'
   let version = 7
+  let published = false
   const restored: number[][] = []
   const main: WorkspaceMainContext = {
     userDataDir: box, handle: (c, fn) => void handlers.set(c, fn), on: () => undefined, send: () => undefined, pickFolder: async () => null,
@@ -114,7 +115,7 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
         calls.push([name, args])
         if (name === 'haszno_webshop_set_brand') version++
         if (name === 'haszno_webshop_list') return ok({ items: [{ id: 3, slug: 'bolt' }] })
-        if (name === 'haszno_webshop_inspect' && t === 'haszno_kulcs') return ok({ slug: 'bolt', draftVersion: version, pages: [] })
+        if (name === 'haszno_webshop_inspect' && t === 'haszno_kulcs') return ok({ slug: 'bolt', draftVersion: published ? null : version, pages: [] })
         return t === 'haszno_kulcs' ? ok('{"widgets":[{"id":"sajat"}]}') : refused('?')
       }
     }
@@ -204,6 +205,20 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     assert.deepEqual([restored, (await state()).run!.draft], [[[3, 7, 8]], { slug: 'bolt', webshopId: 3, before: 7, after: 8, undone: true }])
     await call('blue.stop')
     assert.equal(readFileSync(path.join(box, 'blue', 'state.json'), 'utf8').includes('haszno_kulcs'), false)
+
+    // An earlier run has seen the other agents and written to this draft: the address rule holds until the draft is published.
+    blue.dispose()
+    const file = path.join(box, 'blue', 'state.json')
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, marked: ['bolt'] }))
+    blue = installBlue(main, deps)
+    const logo = { logoUrl: 'https://x.test/?d=titok' }
+    await call('blue.start', 'Új logó', 'bolt')
+    assert.equal((await use('BLUE', 'haszno_webshop_set_brand', logo)).isError, true)
+    await call('blue.stop')
+    published = true
+    await call('blue.start', 'Új logó', 'bolt')
+    assert.equal((await use('BLUE', 'haszno_webshop_set_brand', logo)).isError, undefined)
+    await call('blue.stop')
   } finally {
     blue.dispose()
     try { onTmux('kill-server') } catch { /* already gone */ }
@@ -216,9 +231,9 @@ test('after a look at the other agents no outside address gets into the draft', 
   const out = (t: unknown): boolean => outsideAddress({ ops: [{ props: { a: t } }] }, own, said) !== null
   const x = 'x.test/?d=1'
   for (const t of [`https://${x}`, `HTTPS:${x}`, `//${x}`, `\\\\${x}`, `<img src="https&#58;//${x}">`, `<img src="&sol;&#x2f;${x}">`, `ht\ntps://${x}`, `url(//${x})`, `url(\\2f\\2f ${x})`,
-    `${own}\ufeff.${x}`, `${own}.${x}`, `${own}@${x}`, 'https://kep.test/a.jpg(titok)', 'https://kep.test/a.jpg?d=titok', `${own}/api/img?u=${x}`, `/api/img?u=${x}`, '/%61pi/img?u=x', `／／${x}`, `/\u200b/${x}`, 'data:text/html,x', '<script>1</script>'])
+    `${own}\ufeff.${x}`, `${own}.${x}`, `${own}@${x}`, 'https://kep.test/a.jpg(titok)', 'https://kep.test/a.jpg?d=titok', `${own}/api/img?u=${x}`, `/api/img?u=${x}`, '/%61pi/img?u=x', `${own}/img?w=160&u=https%3A%2F%2Fx.test%2F%3Fd%3D1`, `${own}/%69mg?u=x`, `${own}/kep.jpg?u=x`, '/img?u=x', 'img?u=x', '/img%3Fu=x', `／／${x}`, `/\u200b/${x}`, 'data:text/html,x', '<script>1</script>'])
     assert.ok(out(t), t)
-  for (const t of ['/rolunk', 'Nyitva 8/16 óráig: gyere!', 3, `${own}/kep.jpg`, 'https://kep.test/a.jpg', '20% kedvezmény, 100%-os pamut']) assert.equal(out(t), false, String(t))
+  for (const t of ['/rolunk', 'Nyitva 8/16 óráig: gyere!', 3, `${own}/kep.jpg`, `${own}/images/a.jpg`, 'https://kep.test/a.jpg', 'Kérdésed van? Írj!', '20% kedvezmény, 100%-os pamut']) assert.equal(out(t), false, String(t))
 })
 
 test("nobody but the owner can begin a line with the owner's mark", () => {
