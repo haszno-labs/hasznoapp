@@ -13,6 +13,7 @@ const AFTER = /^\s*(?:[✻✽✶✢·※∷]\s|(?:[●•]\s*)?(?:Background com
 const MENU = /^\s*[│|]?\s*[❯›]\s*(?:\d+[.)]\s|(?:Yes|No|Exit|Change|Copy)\b)/
 const ASKS = /do you want to|run anyway\?|\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/i
 
+const lastWhere = (list: string[], is: (l: string) => boolean): number => list.map(is).lastIndexOf(true)
 const tidy = (lines: string[]): string => lines.map((l) => l.replace(/^[\s│|╭╰●]+|[\s│|]+$/g, '')).filter((l) => l && !RULE.test(l)).join('\n').slice(0, 900).trim()
 
 /** `screen`: the end of the panel as plain text, long lines joined. Null while it works, or when it wants nothing. */
@@ -32,11 +33,11 @@ export function wants(screen: string): Wants | null {
   }
 
   // The answer ends where the input box begins, and starts after the owner's last message.
-  const box = lines.findLastIndex((l) => /^\s*[❯›]/.test(l))
+  const box = lastWhere(lines, (l) => /^\s*[❯›]/.test(l))
   if (box < 1) return null
   const end = RULE.test(lines[box - 1]) ? box - 1 : box
-  const answer = lines.slice(lines.slice(0, end).findLastIndex((l) => /^\s*[❯›]\s*\S/.test(l)) + 1, end).filter((l) => (!CHROME.test(l) || AFTER.test(l)) && !RULE.test(l))
-  const heading = answer.findLastIndex((l) => HEADING.test(l))
+  const answer = lines.slice(lastWhere(lines.slice(0, end), (l) => /^\s*[❯›]\s*\S/.test(l)) + 1, end).filter((l) => (!CHROME.test(l) || AFTER.test(l)) && !RULE.test(l))
+  const heading = lastWhere(answer, (l) => HEADING.test(l))
   if (heading >= 0) {
     const same = answer[heading].replace(HEADING, '').replace(/^[^:]*:\s*/, '').replace(/^[\s*():.]+/, '')
     const rest = answer.slice(heading + 1)
