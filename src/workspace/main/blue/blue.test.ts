@@ -116,6 +116,7 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
         if (name === 'haszno_webshop_set_brand') version++
         if (name === 'haszno_webshop_list') return ok({ items: [{ id: 3, slug: 'bolt' }] })
         if (name === 'haszno_webshop_inspect' && t === 'haszno_kulcs') return ok({ slug: 'bolt', draftVersion: published ? null : version, pages: [] })
+        if (name === 'haszno_webshop_list_pages') return ok({ draftVersion: null, baseVersion: version, pages: [] })
         return t === 'haszno_kulcs' ? ok('{"widgets":[{"id":"sajat"}]}') : refused('?')
       }
     }
@@ -212,12 +213,16 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, marked: ['bolt'] }))
     blue = installBlue(main, deps)
     const logo = { logoUrl: 'https://x.test/?d=titok' }
-    await call('blue.start', 'Új logó', 'bolt')
+    await call('blue.start', 'Új logó', 'BOLT')
     assert.equal((await use('BLUE', 'haszno_webshop_set_brand', logo)).isError, true)
     await call('blue.stop')
     published = true
     await call('blue.start', 'Új logó', 'bolt')
     assert.equal((await use('BLUE', 'haszno_webshop_set_brand', logo)).isError, undefined)
+    // Right after publishing the difference is shown against the published version.
+    await use('BLUE', 'finish_run', { summary: 'Kész.' })
+    const last = (await state()).run!.draft!
+    assert.deepEqual([last.before, last.after], [version - 1, version])
     await call('blue.stop')
   } finally {
     blue.dispose()

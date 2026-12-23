@@ -51,9 +51,6 @@ function freeMemory(): number | null {
 
 interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean }
 
-/** Marks a draft whose shop is not known by name. */
-const ANY_SHOP = '*'
-
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href)
@@ -227,7 +224,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return createBrowser(ego, teamEnv(process.env), saved.chiefKey)
   }
   /** The rest of the computer is for a run the owner has started in their own words. */
-  const mayLeaveShop = (): boolean => saved.machine && run()?.shopOnly === false
+  const mayLeaveShop = (): boolean => run()?.shop != null && saved.machine && run()?.shopOnly === false
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const b = await browser()
     const spaces = await b.spaces()
@@ -283,6 +280,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   const draftFor = async (shop: string | null, page: string): Promise<Draft | null> => {
     const [shops, outline] = await Promise.all([readHaszno('haszno_webshop_list'), readHaszno('haszno_webshop_inspect', shop ? { slug: shop } : {})])
+    // Right after publishing there is no draft; the work then begins from the newest saved version.
+    if (isObject(outline) && outline.draftVersion === null && typeof outline.slug === 'string') {
+      const pages = await readHaszno('haszno_webshop_list_pages', { slug: outline.slug })
+      if (isObject(pages) && pages.baseVersion !== 0) return findDraft(shops, { ...outline, draftVersion: pages.baseVersion }, page)
+    }
     return findDraft(shops, outline, page)
   }
   /** For "before and after"; the work itself does not depend on it. */
@@ -290,8 +292,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   /** The address rule outlives the run that needed it: it holds for a shop until the owner has published the draft. */
   const stillMarked = async (shop: string | null): Promise<boolean> => {
-    if (!saved.marked.some((x) => shop === null || x === shop || x === ANY_SHOP)) return false
-    if (shop === null || saved.marked.includes(ANY_SHOP)) return true
+    if (shop === null) return saved.marked.length > 0
+    if (!saved.marked.includes(shop)) return false
     const outline = await readHaszno('haszno_webshop_inspect', { slug: shop }).catch(() => null)
     if (!isObject(outline) || outline.slug !== shop || outline.draftVersion !== null) return true
     saved = { ...saved, marked: saved.marked.filter((x) => x !== shop) }
@@ -430,8 +432,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
       }
       // What BLUE read may now stand in the draft as plain text, for a later run to find.
-      const shop = open().shop ?? ANY_SHOP
-      if (open().sawMachine && !saved.marked.includes(shop)) { saved = { ...saved, marked: [...saved.marked, shop] }; changed() }
+      const { shop, sawMachine } = open()
+      if (sawMachine && shop && !saved.marked.includes(shop)) { saved = { ...saved, marked: [...saved.marked, shop] }; changed() }
       const result = await haszno.call(token(), name, verdict.args)
       if (!result.isError && verdict.args.dryRun !== true) note(agent.id, 'owner', agent.page ?? saveLabel(name, verdict.args), 'save')
       return result
@@ -598,7 +600,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false): Promise<void> => {
     await ready
     const goal = cleanText(goalArg, 4000)
-    const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg : null
+    const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg.toLowerCase() : null // as Haszno compares them
     if (!goal) throw new UserError('Írd le BLUE-nak, mit szeretnél.')
     if (starting || saved.run) throw new UserError('BLUE már dolgozik. Előbb állítsd le a mostani futást.')
     const a = access.get()
