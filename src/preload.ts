@@ -4,6 +4,17 @@ import { contextBridge, ipcRenderer } from 'electron'
 const prefix = '--haszno-version='
 const version = process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.length) ?? ''
 
+// BLUE's panel follows the page's own „Sötét mód” switch, which lives in the page's localStorage.
+function reportAppearance(): void {
+  try {
+    ipcRenderer.send('haszno:appearance', localStorage.getItem('haszno.app.appearance') === 'dark')
+  } catch { /* offline page: no storage, the panel keeps what it had */ }
+}
+window.addEventListener('DOMContentLoaded', reportAppearance)
+window.addEventListener('haszno:appearance-change', reportAppearance)
+window.addEventListener('storage', reportAppearance)
+ipcRenderer.on('haszno:ask-appearance', reportAppearance)
+
 // The page learns the app version and platform. savedLogin answers only on haszno.com/belepes (checked in main) and
 // never returns the saved password: only its e-mail, and the API's answer when main signs in with it.
 // signInWithBrowser asks main to open the system browser for „Belépés a böngészővel” (features/session-sync.ts);

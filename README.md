@@ -51,6 +51,8 @@ mindkét helyen külön kell kilépni.
 **BLUE** a Haszno ügynöke. A jobb oldali panelen egyedül segít, a **Nézet → BLUE csapata** oldalon pedig ő a koordinátor:
 leírod, mit szeretnél a weboldaladon, ő szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 
+- Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
+  A panelen minden módosítás előtt külön jóváhagyást kér. Korábbi, csak olvasási kulcsnál a **Módosítási jog megadása** gomb adja meg a jogot.
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
 - **Minden változás vázlatba kerül.** Közzétenni vagy oldalt törölni egyik ügynök sem tud, azt te teszed a szerkesztőben.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.

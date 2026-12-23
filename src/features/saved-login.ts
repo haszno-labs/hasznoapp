@@ -122,7 +122,16 @@ export function installSavedLogin(ctx: AppContext, userData: string, deps: { isS
     // The password step's 200 can also mean „enter the 2FA code”: the markers go only when the session really exists.
     if (d.method === 'POST' && d.statusCode >= 200 && d.statusCode < 300) {
       const status = d.statusCode
-      void deps.isSignedIn().then((after) => {
+      // null = no answer (network): asked again, or the app would keep counting as signed out.
+      const confirmed = async (): Promise<boolean | null> => {
+        for (const wait of [2000, 10_000]) {
+          const after = await deps.isSignedIn()
+          if (after !== null) return after
+          await new Promise((resolve) => setTimeout(resolve, wait))
+        }
+        return deps.isSignedIn()
+      }
+      void confirmed().then((after) => {
         if (!signInCompleted(status, after)) return
         marker.clear()
         locked.clear()
