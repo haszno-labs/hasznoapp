@@ -33,7 +33,7 @@ export function wants(screen: string): Wants | null {
     let start = at
     // Up to the top of its box, over the dashed lines around the command; the box of a long command may begin above the screen.
     while (start > 0 && at - start < 24 && !/^\s*╭/.test(lines[start]) && !/^\s*[─━]{8}/.test(lines[start - 1])) start--
-    const text = tidy(lines.slice(start).filter((l) => !/esc to|tab to amend|ctrl\+|space toggle|shift\+tab/i.test(l) && !/^\s*[│|]?\s*❯?\s*(?:\d+[.)]\s*)?(?:Yes|No)\b/.test(l)))
+    const text = tidy(lines.slice(start, ruled ? box - 1 : undefined).filter((l) => !CHROME.test(l) && !/esc to|tab to amend|ctrl\+|space toggle|shift\+tab/i.test(l) && !/^\s*[│|]?\s*❯?\s*(?:\d+[.)]\s*)?(?:Yes|No)\b/.test(l)))
     return { kind: 'permission', text: text || 'Engedélyt kér.' }
   }
 
@@ -41,6 +41,9 @@ export function wants(screen: string): Wants | null {
   if (box < 1) return null
   const end = RULE.test(lines[box - 1]) ? box - 1 : box
   const answer = lines.slice(lastWhere(lines.slice(0, end), (l) => /^\s*[❯›]\s*\S/.test(l)) + 1, end).filter((l) => (!CHROME.test(l) || AFTER.test(l)) && !RULE.test(l))
+  // Claude's recap may run over several lines and always comes last.
+  const recap = answer.findIndex((l) => /^\s*※/.test(l))
+  if (recap >= 0) answer.length = recap
   const heading = lastWhere(answer, (l) => HEADING.test(l))
   if (heading >= 0) {
     const same = answer[heading].replace(HEADING, '').replace(/^[^:]*:\s*/, '').replace(/^[\s*():.]+/, '')

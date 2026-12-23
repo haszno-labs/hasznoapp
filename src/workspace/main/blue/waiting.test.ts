@@ -40,3 +40,8 @@ test('what the owner typed is no prompt, and a question may stand in the heading
   assert.equal(wants(screen('● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x\n╰ ctrl+x o once'))?.kind, 'permission')
   assert.equal(wants(`${RULE}\n Trust this folder?\n ❯ No, exit\n   Yes, I trust this folder\n enter to confirm · esc to cancel`)?.kind, 'permission')
 })
+
+test('neither a suggestion nor a recap is part of the question', () => {
+  assert.equal(wants(screen('● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x', '❯ igen, mehet'))?.text, 'Run anyway? Auto mode blocked it\npnpm x')
+  assert.equal(wants(screen('● Kiadjam most?\n※ recap: the goal was a release,\n  next you decide.'))?.text, 'Kiadjam most?')
+})
