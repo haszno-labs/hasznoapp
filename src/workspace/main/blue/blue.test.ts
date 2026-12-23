@@ -98,6 +98,8 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
   const handlers = new Map<string, (...a: unknown[]) => unknown>()
   const calls: [string, unknown][] = []
   let token = 'haszno_kulcs'
+  let version = 7
+  const restored: number[][] = []
   const main: WorkspaceMainContext = {
     userDataDir: box, handle: (c, fn) => void handlers.set(c, fn), on: () => undefined, send: () => undefined, pickFolder: async () => null,
     openPath: async () => undefined, trash: async () => undefined, notify: () => undefined, log: () => undefined
@@ -107,7 +109,14 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     find: async (p) => p === 'tmux' ? tmux : claude, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
     haszno: {
       tools: async () => ['haszno_webshop_page_batch', 'haszno_webshop_publish', 'haszno_webshop_inspect'].map((name) => ({ name, description: '', inputSchema: {} })),
-      call: async (t, name, args) => { calls.push([name, args]); return t === 'haszno_kulcs' ? ok('{"widgets":[{"id":"sajat"}]}') : refused('?') }
+      restore: async (_t, ...a) => { restored.push(a) },
+      call: async (t, name, args) => {
+        calls.push([name, args])
+        if (name === 'haszno_webshop_set_brand') version++
+        if (name === 'haszno_webshop_list') return ok({ items: [{ id: 3, slug: 'bolt' }] })
+        if (name === 'haszno_webshop_inspect' && t === 'haszno_kulcs') return ok({ slug: 'bolt', draftVersion: version, pages: [] })
+        return t === 'haszno_kulcs' ? ok('{"widgets":[{"id":"sajat"}]}') : refused('?')
+      }
     }
   }
   const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T
@@ -169,6 +178,25 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     await call('blue.stop')
     const end = await state()
     assert.deepEqual([end.run, end.past.length], [null, 1])
+
+    // A look around: BLUE may suggest, and nothing else.
+    await call('blue.survey', 'bolt')
+    assert.equal((await use('BLUE', 'start_agent', { name: 'X', page: 'home', task: 'x' })).isError, true)
+    assert.equal((await use('BLUE', 'haszno_webshop_set_brand', {})).isError, true)
+    const idea = { page: 'home', title: 'Rövidebb cím', why: 'Telefonon három sor.', task: 'Rövidítsd le.' }
+    assert.equal((await use('BLUE', 'suggest', idea)).isError, undefined)
+    assert.equal((await use('BLUE', 'suggest', idea)).isError, true)
+    await assert.rejects(call('blue.suggestion', (await state()).suggestions[0].id, true), /dolgozik/)
+    await use('BLUE', 'finish_run', { summary: 'Rendben van.' })
+    await call('blue.suggestion', (await state()).suggestions[0].id, true)
+    const taken = await state()
+    assert.deepEqual([taken.suggestions, taken.run!.survey, taken.run!.goal], [[], false, 'Rövidebb cím (oldal: home)\nRövidítsd le.'])
+    assert.deepEqual([taken.run!.draft?.before, taken.past.length], [7, 2])
+    await use('BLUE', 'haszno_webshop_set_brand', {})
+    await use('BLUE', 'finish_run', { summary: 'Kész.' })
+    await call('blue.undo', taken.run!.id)
+    assert.deepEqual([restored, (await state()).run!.draft], [[[3, 7, 8]], { slug: 'bolt', webshopId: 3, before: 7, after: 8, undone: true }])
+    await call('blue.stop')
     assert.equal(readFileSync(path.join(box, 'blue', 'state.json'), 'utf8').includes('haszno_kulcs'), false)
   } finally {
     blue.dispose()

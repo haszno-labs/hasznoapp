@@ -1,12 +1,12 @@
 // BLUE's page: one goal, the team beside it, and the live tmux panels.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, Check, Copy, ExternalLink, Maximize2, Monitor, Save, Square } from 'lucide-react'
-import type { BlueAgent, BlueMessage, BlueRun, BlueShop, BlueState } from '../../types'
+import { ArrowUp, Check, Copy, ExternalLink, Images, Maximize2, Monitor, Save, Search, Square, X } from 'lucide-react'
+import type { BlueAgent, BlueMessage, BluePictures, BlueRun, BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Button, IconButton, Modal, cx, errorText } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import { BlueMark } from './BlueMark'
-import { clock, EXAMPLES, missing, pageName, STATE_DOT, STATE_LABEL, whoName } from './model'
+import { changedPages, clock, EXAMPLES, missing, pageName, STATE_DOT, STATE_LABEL, whoName } from './model'
 
 export function BluePage() {
   const [state, setState] = useState<BlueState | null>(null)
@@ -63,6 +63,11 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
     api.blue.start(goal, shop || null).catch(onError).finally(() => setBusy(false))
   }
   const last = state.past[state.past.length - 1]
+  const survey = (): void => {
+    if (need || working) return
+    setBusy(true)
+    api.blue.survey(shop || null).catch(onError).finally(() => setBusy(false))
+  }
 
   return <div className="min-h-0 flex-1 overflow-y-auto">
     <div className="mx-auto flex max-w-[680px] flex-col gap-5 px-6 pt-[10vh] pb-10">
@@ -87,6 +92,15 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
           <Button type="submit" disabled={!!need || working || !goal.trim()} className="ml-auto bg-brand! text-background! hover:bg-brand/90!">{working ? 'Indulás…' : 'Indítás'}</Button>
         </div>
       </form>
+      <Suggestions state={state} disabled={!!need || working} onError={onError} />
+      <div className="rounded-xl bg-card p-4 ring-1 ring-border">
+        <div className="flex items-center gap-3"><p className="min-w-0 flex-1"><span className="font-medium">Nem tudod, mivel kezdd?</span>
+          <span className="mt-0.5 block text-muted-foreground">BLUE átnézi a webshopod, és megmondja, mit érdemes javítani. Közben semmin nem változtat.</span></p>
+          <Button disabled={!!need || working} onClick={survey}><Search aria-hidden />Nézd át</Button></div>
+        <label className="mt-3 flex cursor-pointer items-center gap-3 border-t border-border pt-3 text-muted-foreground">
+          <input type="checkbox" role="switch" checked={state.daily} disabled={!state.supported} onChange={(e) => void api.blue.daily(e.target.checked, shop || null).catch(onError)} className="size-4 shrink-0 accent-brand" />
+          Nézze át magától minden reggel, holnaptól (a Claude-keretedből megy, és csak ha fut az app)</label>
+      </div>
       <div className="flex flex-col items-start gap-1.5">
         {EXAMPLES.map((x) => <button key={x} type="button" onClick={() => setGoal(x)} className="rounded-lg px-3 py-1.5 text-left text-muted-foreground ring-1 ring-border hover:bg-accent/40 hover:text-foreground">{x}</button>)}
       </div>
@@ -96,9 +110,74 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
         <h2 className="font-medium">Legutóbb</h2>
         <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{last.goal}</p>
         {last.summary && <p className="mt-2 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{last.summary}</p>}
+        <Changes run={last} onError={onError} className="mt-3" />
       </div>}
     </div>
   </div>
+}
+
+function Suggestions({ state, disabled, onError }: { state: BlueState; disabled: boolean; onError: (err: unknown) => void }) {
+  if (!state.suggestions.length) return null
+  const act = (id: string, take: boolean): void => void api.blue.suggestion(id, take).catch(onError)
+  return <section aria-label="BLUE javaslatai"><h2 className="font-semibold">BLUE javaslatai</h2>
+    <ul className="mt-2 flex flex-col gap-2">{state.suggestions.map((s) => <li key={s.id} className="rounded-xl bg-card p-3.5 ring-1 ring-border">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]"><p dir="auto" className="font-medium">{s.title}</p>
+          <p dir="auto" className="mt-1 text-muted-foreground">{s.why}</p>
+          <details className="mt-1.5 text-xs text-muted-foreground"><summary className="cursor-pointer">{[s.shop, s.page && pageName(s.page)].filter(Boolean).join(' · ') || 'Egész webshop'} · pontos feladat</summary>
+            <p dir="auto" className="mt-1 whitespace-pre-wrap select-text">{s.task}</p></details></div>
+        <Button primary disabled={disabled} onClick={() => act(s.id, true)}>Csináld meg</Button>
+        <IconButton label="Nem kell" onClick={() => act(s.id, false)}><X /></IconButton>
+      </div></li>)}</ul></section>
+}
+
+/** What a finished run changed: pictures of each page before and after, and the way back. */
+function Changes({ run, onError, className }: { run: BlueRun; onError: (err: unknown) => void; className?: string }) {
+  const [open, setOpen] = useState(false)
+  const { draft } = run
+  if (!draft?.after || draft.after === draft.before) return null
+  if (draft.undone) return <p className={cx('text-muted-foreground', className)}>Visszavontad, a vázlat a korábbi állapotában van.</p>
+  return <div className={className}><Button onClick={() => setOpen(true)}><Images aria-hidden />Mi változott?</Button>
+    {open && <Modal label="Mi változott?" onClose={() => setOpen(false)} className="flex h-[88vh] w-[min(1240px,95vw)] flex-col"><Compare run={run} onClose={() => setOpen(false)} onError={onError} /></Modal>}</div>
+}
+
+function Compare({ run, onClose, onError }: { run: BlueRun; onClose: () => void; onError: (err: unknown) => void }) {
+  const pages = changedPages(run)
+  const [page, setPage] = useState(pages[0])
+  const [size, setSize] = useState<keyof BluePictures>('desktop')
+  const [shots, setShots] = useState<Record<string, { before: BluePictures; after: BluePictures } | string>>({})
+  const [sure, setSure] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const now = shots[page]
+  useEffect(() => {
+    if (now) return
+    let mounted = true
+    const keep = (v: { before: BluePictures; after: BluePictures } | string): void => { if (mounted) setShots((s) => ({ ...s, [page]: v })) }
+    api.blue.pictures(run.id, page).then(keep, (err: unknown) => keep(errorText(err)))
+    return () => { mounted = false }
+  }, [page]) // eslint-disable-line react-hooks/exhaustive-deps
+  const undo = (): void => { setBusy(true); api.blue.undo(run.id).then(onClose, onError).finally(() => setBusy(false)) }
+  const tab = (on: boolean): string => cx('rounded-md px-2.5 py-1', on ? 'bg-secondary font-medium' : 'text-muted-foreground hover:text-foreground')
+  return <>
+    <header className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border p-3">
+      <h2 className="mr-3 font-semibold">Mi változott?</h2>
+      {pages.map((p) => <button key={p} type="button" aria-pressed={p === page} onClick={() => setPage(p)} className={tab(p === page)}>{pageName(p)}</button>)}
+      <span className="ml-auto flex gap-1">{([['desktop', 'Asztali'], ['phone', 'Telefon']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={k === size} onClick={() => setSize(k)} className={tab(k === size)}>{label}</button>)}</span>
+    </header>
+    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      {now === undefined ? <p role="status" className="text-muted-foreground">Készülnek a képek…</p>
+        : typeof now === 'string' ? <p className="text-muted-foreground">Most nem sikerült képet készíteni. Lépj be az appban a webshop fiókjával, vagy nézd meg a szerkesztőben.</p>
+          : <div className="grid grid-cols-2 gap-4">{([['Előtte', now.before], ['Utána', now.after]] as const).map(([label, p]) => <figure key={label} className="min-w-0">
+            <figcaption className="mb-2 font-medium">{label}</figcaption>
+            {p[size] ? <img src={`data:image/jpeg;base64,${p[size]}`} alt={`${pageName(page)}, ${label.toLowerCase()}`} className={cx('rounded-lg ring-1 ring-border', size === 'phone' && 'mx-auto max-w-[375px]', 'w-full')} />
+              : <p className="rounded-lg bg-card p-4 text-muted-foreground ring-1 ring-border">{label === 'Előtte' ? 'Ez az oldal korábban nem volt meg.' : 'Erről nincs kép.'}</p>}</figure>)}</div>}
+    </div>
+    <footer className="flex shrink-0 items-center gap-2 border-t border-border p-3">
+      <p className="min-w-0 flex-1 text-muted-foreground">{sure ? 'Minden visszaáll a csapat indulása előttire, az is, amit közben te mentettél a vázlatba. Biztos?' : 'Ez még vázlat. A vásárlóid addig a régit látják, amíg közzé nem teszed.'}</p>
+      {sure ? <><Button onClick={() => setSure(false)}>Mégse</Button><Button danger disabled={busy} onClick={undo}>Igen, visszavonom</Button></>
+        : <><Button onClick={() => setSure(true)}>Visszavonom</Button><Button primary onClick={() => { onClose(); void api.blue.openEditor().catch(onError) }}>Jó lett, megnyitom a szerkesztőben</Button></>}
+    </footer>
+  </>
 }
 
 function MachineSwitch({ state, onError }: { state: BlueState; onError: (err: unknown) => void }) {
@@ -180,6 +259,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
         {run.messages.map((m, i) => <Message key={`${m.at}-${i}`} run={run} m={m} />)}
       </div>
       <Asks state={state} onError={onError} />
+      {run.state === 'finished' && <Changes run={run} onError={onError} className="mx-2 mt-2" />}
       <form onSubmit={(e) => { e.preventDefault(); send() }} className="m-2 flex items-end gap-1.5 rounded-xl bg-background p-1.5 ring-1 ring-input focus-within:ring-brand/60">
         <textarea aria-label="Üzenet BLUE-nak" rows={2} maxLength={4000} value={text} disabled={!alive} onChange={(e) => setText(e.target.value)} onKeyDown={onEnter(send)}
           placeholder={alive ? 'Írj BLUE-nak' : 'BLUE leállt. Állítsd le a csapatot, és indítsd újra.'} className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1 outline-none placeholder:text-muted-foreground" />

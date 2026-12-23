@@ -59,7 +59,16 @@ export type BlueAgentState = 'working' | 'waiting' | 'done' | 'blocked' | 'idle'
 export interface BlueAgent { id: string; name: string; page: string | null; state: BlueAgentState; pane: string | null }
 /** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string }
-export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[] }
+export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
+  /** Only looks and suggests; the app refuses every change. */
+  survey: boolean
+  /** The draft before the team began and when it was done; null when Haszno did not tell. */
+  draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
+}
+/** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
+export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string }
+/** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
+export interface BluePictures { phone: string | null; desktop: string | null }
 /** A message BLUE wants to send to an agent outside its team; the owner decides. */
 export interface BlueAsk { id: string; agent: string; to: string; text: string }
 export interface BlueShop { slug: string; name: string }
@@ -77,6 +86,9 @@ export interface BlueState {
   /** …and message them without asking the owner each time. */
   machineFree: boolean
   asks: BlueAsk[]
+  suggestions: BlueSuggestion[]
+  /** BLUE looks the shop over once a day by itself. */
+  daily: boolean
   /** For the owner's own terminal. */
   attachCommand: string
 }
@@ -214,6 +226,15 @@ export interface WorkspaceApi {
     machine(on: boolean, free: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
     answer(id: string, yes: boolean): Promise<void>
+    /** BLUE looks the shop over and suggests; nothing is changed. */
+    survey(shop: string | null): Promise<void>
+    daily(on: boolean, shop: string | null): Promise<void>
+    /** Starts a suggestion, or drops it. */
+    suggestion(id: string, take: boolean): Promise<void>
+    /** The top of a page before and after a run. */
+    pictures(runId: string, page: string): Promise<{ before: BluePictures; after: BluePictures }>
+    /** Puts the draft back to where it was before the run. */
+    undo(runId: string): Promise<void>
   }
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void

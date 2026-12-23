@@ -114,6 +114,16 @@ export function createHaszno(url: string, fetcher: typeof fetch = fetch) {
       const { tools } = await rpc(token, 'tools/list', {})
       return Array.isArray(tools) ? tools as ToolDef[] : []
     },
+    /** Saves an earlier version as the newest draft; refused when the draft is no longer at `expected`. */
+    restore: async (token: string, webshopId: number, version: number, expected: number): Promise<void> => {
+      const res = await fetcher(new URL('/api/webshop/theme/restore', url).href, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-webshop-id': String(webshopId) },
+        body: JSON.stringify({ version, expectedVersion: expected })
+      })
+      if (res.status === 409) throw new Error('A vázlat azóta újra változott, ezért a visszavonás elvinné azt is. A szerkesztő előzményeiben választhatsz verziót.')
+      if (!res.ok) throw new Error(`A visszavonás nem sikerült (${res.status}). A szerkesztő előzményeiben is visszaállíthatod.`)
+    },
     call: async (token: string, name: string, args: unknown): Promise<ToolResult> => {
       const r = await rpc(token, 'tools/call', { name, arguments: args })
       return Array.isArray(r.content) ? r as unknown as ToolResult : refused('A Haszno üres választ adott.')

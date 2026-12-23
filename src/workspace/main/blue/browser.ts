@@ -9,7 +9,8 @@ export interface Browser {
   check(url: string, version: number): Promise<Finding[]>
   spaces(): Promise<BrowserSpace[]>
   command(what: 'say' | 'pause' | 'resume', id: number, text?: string): Promise<void>
-  appoint(on: boolean): Promise<void>
+  /** Makes BLUE the chief there and gives its key, or dismisses it. */
+  appoint(on: boolean): Promise<string | null>
 }
 
 /** Runs in the page. Only what a visitor would notice; the texts go back as data, cut short. */
@@ -85,10 +86,13 @@ export function parseSpaces(stdout: string): BrowserSpace[] {
   })
 }
 
-export function createBrowser(ego: string, env: Record<string, string>): Browser {
-  const run = (args: string[], ms: number, input = ''): Promise<string> => new Promise((resolve, reject) => {
-    // Its own session and name: BLUE's tabs are told apart from those of the agent that started this app.
-    const child = execFile(ego, args, { env: { ...env, EGO_LINUX_CURSOR_NAME: 'BLUE', EGO_BROWSER_SESSION_ID: 'haszno-blue' }, timeout: ms, maxBuffer: 4_000_000, windowsHide: true },
+export function createBrowser(ego: string, env: Record<string, string>, key: string | null): Browser {
+  // Its own session and name: BLUE's tabs are told apart from those of the agent that started this app.
+  const asBlue = { ...env, EGO_LINUX_CURSOR_NAME: 'BLUE', EGO_BROWSER_SESSION_ID: 'haszno-blue', EGO_BROWSER_CHIEF_KEY: key ?? '' }
+  // The appointment is the owner's click in this app, whatever agent the app was once started by.
+  const asOwner = Object.fromEntries(Object.entries(env).filter(([k]) => !/^(EGO_BROWSER|CLAUDE_CODE|CODEX|OMX)_/.test(k)))
+  const run = (args: string[], ms: number, input = '', as: Record<string, string> = asBlue): Promise<string> => new Promise((resolve, reject) => {
+    const child = execFile(ego, args, { env: as, timeout: ms, maxBuffer: 4_000_000, windowsHide: true },
       (err, out, stderr) => err ? reject(new Error(cut(stderr) || 'The agent browser did not answer.')) : resolve(out))
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(input)
@@ -98,6 +102,9 @@ export function createBrowser(ego: string, env: Record<string, string>): Browser
     check: async (url, version) => parseCheck(await run(['nodejs'], 90_000, checkScript(url, version))),
     spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),
     command: async (what, id, text) => { await run(['team', what, String(id), ...(what === 'say' && text ? [text] : [])], 15_000) },
-    appoint: async (on) => { await run(on ? ['team', 'grant', 'BLUE'] : ['team', 'revoke'], 15_000) }
+    appoint: async (on) => {
+      const { key: fresh } = JSON.parse(await run(on ? ['team', 'grant', 'BLUE'] : ['team', 'revoke'], 15_000, '', asOwner)) as { key?: unknown }
+      return typeof fresh === 'string' ? fresh : null
+    }
   }
 }
