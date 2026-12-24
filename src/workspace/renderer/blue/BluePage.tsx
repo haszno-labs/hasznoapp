@@ -39,7 +39,9 @@ export function BluePage() {
   const connected = !!state && state.access !== 'none'
   const runId = state?.run?.id
   useEffect(() => {
-    if (!connected || shops.length) return
+    // Another account has other webshops.
+    if (!connected) { setShops([]); setShop(''); return }
+    if (shops.length) return
     api.blue.shops().then((list) => { setShops(list); setShop((s) => s || list[0]?.slug || '') }, fail)
   }, [connected, fresh, runId]) // eslint-disable-line react-hooks/exhaustive-deps
   // A new team takes the screen from the earlier conversation that was open.

@@ -46,7 +46,7 @@ export function Steps({ run, steps, label, live }: { run: BlueRun; steps: BlueMe
 export function Past({ run, state, onBack, onSettings, onError, inTeam }: { run: BlueRun; state: BlueState; onBack: () => void; onSettings: () => void; onError: OnError; /** The team's page has its own top bar. */ inTeam?: boolean }) {
   return <>
     {!inTeam && <TopBar left={<Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn>}><Flags state={state} onSettings={onSettings} /></TopBar>}
-    <div tabIndex={0} role="region" aria-label="Korábbi beszélgetés" className="min-h-0 flex-1 overflow-y-auto"><PastBody run={run} canUndo={state.run?.state !== 'running'} onError={onError} /></div>
+    <div tabIndex={0} role="region" aria-label="Korábbi beszélgetés" className="min-h-0 flex-1 overflow-y-auto"><PastBody run={run} canUndo={!state.starting && state.run?.state !== 'running'} onError={onError} /></div>
   </>
 }
 

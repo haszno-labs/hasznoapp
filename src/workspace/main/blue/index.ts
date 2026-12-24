@@ -829,7 +829,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   })
   main.handle('blue.undo', async (id): Promise<void> => {
     const { draft } = runOf(id)
-    if (run()?.state === 'running') throw new UserError('BLUE épp dolgozik a vázlaton. Várd meg, míg végez.')
+    if (starting || run()?.state === 'running') throw new UserError('BLUE épp dolgozik a vázlaton. Várd meg, míg végez.')
     const a = access.get()
     if (a?.scope !== 'write') throw new UserError('Ehhez írási jogú Haszno-kulcs kell.')
     if (!haszno.restore || draft.undone || draft.after === draft.before) return
