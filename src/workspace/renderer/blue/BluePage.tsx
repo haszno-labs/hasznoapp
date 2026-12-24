@@ -23,7 +23,9 @@ export function BluePage() {
   const [tab, setTabState] = useState<Tab>(savedTab)
   const [pastId, setPastId] = useState<string | null>(null)
   const [settings, setSettings] = useState(false)
-  const [asking, setAsking] = useState<'stop' | 'new' | null>(null)
+  const [asking, setAsking] = useState<{ to: 'stop' | 'new'; run: string | null } | null>(null)
+  /** A start was asked for; the state that says so comes a moment later. */
+  const [busy, setBusy] = useState(false)
   const fail = (err: unknown): void => setError(errorText(err))
 
   useEffect(() => {
@@ -35,12 +37,12 @@ export function BluePage() {
     return () => { window.removeEventListener('focus', load); off() }
   }, [])
   const connected = !!state && state.access !== 'none'
-  useEffect(() => {
-    if (!connected) return
-    api.blue.shops().then((list) => { setShops(list); setShop((s) => s || list[0]?.slug || '') }, fail)
-  }, [connected])
-  // A new team takes the screen from the earlier conversation that was open.
   const runId = state?.run?.id
+  useEffect(() => {
+    if (!connected || shops.length) return
+    api.blue.shops().then((list) => { setShops(list); setShop((s) => s || list[0]?.slug || '') }, fail)
+  }, [connected, fresh, runId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A new team takes the screen from the earlier conversation that was open.
   useEffect(() => {
     if (!runId) return
     setPastId(null)
@@ -60,10 +62,13 @@ export function BluePage() {
 
   const past = state?.past.find((r) => r.id === pastId) ?? null
   const run = state && !state.starting ? state.run : null
+  const ask = (to: 'stop' | 'new'): void => setAsking({ to, run: runId ?? null })
+  // The question is about the team it was asked for, never about one that came since.
+  const question = asking && (asking.run === null || asking.run === runId) ? asking.to : null
 
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
-      onNew={() => state.run ? setAsking('new') : openStart()}
+      onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
       onCurrent={() => { setPastId(null); setTab('chat') }} onPast={setPastId}
       onShow={(id, zoom) => { setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}
@@ -71,16 +76,16 @@ export function BluePage() {
       {error && <div role="alert" className="flex items-center gap-3 border-b border-border bg-destructive/15 px-4 py-2 text-destructive">
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span><Btn onClick={() => setError('')}>Rendben</Btn></div>}
       {!state ? !error && <p role="status" className="p-6 text-muted-foreground">BLUE betöltése…</p>
-        : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={() => setPastId(null)} onStop={() => setAsking('stop')} onSettings={() => setSettings(true)} onError={fail} />
+        : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={() => setPastId(null)} onStop={() => ask('stop')} onSettings={() => setSettings(true)} onError={fail} />
           : past ? <Past run={past} state={state} onBack={() => setPastId(null)} onSettings={() => setSettings(true)} onError={fail} />
-            : <Start key={fresh} state={state} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} onSettings={() => setSettings(true)} onError={fail} />}
+            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} onSettings={() => setSettings(true)} onError={fail} />}
     </div>
     {settings && state && <Settings state={state} shop={state.run?.shop ?? (shop || null)} onClose={() => setSettings(false)} onError={fail} />}
-    {asking && <Modal label={asking === 'new' ? 'Új beszélgetés' : 'Csapat leállítása'} onClose={() => setAsking(null)} className="w-[min(420px,92vw)]"><div className="p-5">
-      <h2 className="text-base font-semibold">{asking === 'new' ? 'Új beszélgetést kezdesz?' : 'Leállítod a csapatot?'}</h2>
-      <p className="mt-2 text-muted-foreground">{asking === 'new' && 'Előbb a mostani csapat leáll. '}Minden panel bezárul. Az elmentett vázlatok megmaradnak.</p>
+    {question && <Modal label={question === 'new' ? 'Új beszélgetés' : 'Csapat leállítása'} onClose={() => setAsking(null)} className="w-[min(420px,92vw)]"><div className="p-5">
+      <h2 className="text-base font-semibold">{question === 'new' ? 'Új beszélgetést kezdesz?' : 'Leállítod a csapatot?'}</h2>
+      <p className="mt-2 text-muted-foreground">{question === 'new' && 'Előbb a mostani csapat leáll. '}Minden panel bezárul. Az elmentett vázlatok megmaradnak.</p>
       <div className="mt-5 flex flex-wrap justify-end gap-2"><Btn autoFocus onClick={() => setAsking(null)}>Mégse</Btn>
-        <Btn danger onClick={() => stop(asking)}>{asking === 'new' ? 'Leállítás és új' : 'Leállítás'}</Btn></div>
+        <Btn danger onClick={() => stop(question)}>{question === 'new' ? 'Leállítás és új' : 'Leállítás'}</Btn></div>
     </div></Modal>}
   </section>
 }

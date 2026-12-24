@@ -10,14 +10,14 @@ import { Btn, type OnError } from './parts'
 export const UNDONE = 'Visszavontad, a vázlat a korábbi állapotában van.'
 
 /** An earlier run's "Mi változott?" button and its dialog. */
-export function Changes({ run, onError }: { run: BlueRun; onError: OnError }) {
+export function Changes({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; onError: OnError }) {
   const [open, setOpen] = useState(false)
   if (!hasChanges(run)) return null
   if (run.draft!.undone) return <p className="px-3 text-muted-foreground">{UNDONE}</p>
   return <>
     <Btn quiet onClick={() => setOpen(true)}><Images aria-hidden />Mi változott?</Btn>
     {open && <Modal label="Mi változott?" onClose={() => setOpen(false)} className="mt-[6vh]! w-[min(1240px,95vw)]">
-      <div className="flex h-[84vh] flex-col"><Compare run={run} canUndo onClose={() => setOpen(false)} onError={onError} /></div></Modal>}
+      <div className="flex h-[84vh] flex-col"><Compare run={run} canUndo={canUndo} onClose={() => setOpen(false)} onError={onError} /></div></Modal>}
   </>
 }
 

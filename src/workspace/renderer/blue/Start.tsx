@@ -1,5 +1,5 @@
 // The first screen: BLUE's mark, one question and the composer; example requests and suggestions below.
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { ChartColumn, Globe, Search, ShoppingBag, Square, Tag, Users, type LucideIcon } from 'lucide-react'
 import type { BlueShop, BlueState } from '../../types'
 import { api } from '../api'
@@ -12,10 +12,9 @@ import { Btn, Composer, CopyLine, Flags, TopBar, type OnError } from './parts'
 
 const AREA_ICON: Record<Area, LucideIcon> = { Weboldal: Globe, Rendelések: ShoppingBag, Árak: Tag, Vásárlók: Users, Statisztika: ChartColumn }
 
-interface Props { state: BlueState; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; onSettings: () => void; onError: OnError }
+interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; onSettings: () => void; onError: OnError }
 
-export function Start({ state, goal, setGoal, shops, shop, setShop, onStop, onSettings, onError }: Props) {
-  const [busy, setBusy] = useState(false)
+export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, onSettings, onError }: Props) {
   const box = useRef<HTMLTextAreaElement>(null)
   const need = missing(state)
   const working = busy || state.starting

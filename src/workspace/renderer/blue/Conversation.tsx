@@ -46,17 +46,17 @@ export function Steps({ run, steps, label, live }: { run: BlueRun; steps: BlueMe
 export function Past({ run, state, onBack, onSettings, onError, inTeam }: { run: BlueRun; state: BlueState; onBack: () => void; onSettings: () => void; onError: OnError; /** The team's page has its own top bar. */ inTeam?: boolean }) {
   return <>
     {!inTeam && <TopBar left={<Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn>}><Flags state={state} onSettings={onSettings} /></TopBar>}
-    <div tabIndex={0} role="region" aria-label="Korábbi beszélgetés" className="min-h-0 flex-1 overflow-y-auto"><PastBody run={run} onError={onError} /></div>
+    <div tabIndex={0} role="region" aria-label="Korábbi beszélgetés" className="min-h-0 flex-1 overflow-y-auto"><PastBody run={run} canUndo={state.run?.state !== 'running'} onError={onError} /></div>
   </>
 }
 
-function PastBody({ run, onError }: { run: BlueRun; onError: OnError }) {
+function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; onError: OnError }) {
   return <div className={cx(COLUMN, 'flex flex-col gap-4 py-8')}>
     <Bubble meta={`${day(run.createdAt)} ${clock(run.createdAt)}`}>{run.goal}</Bubble>
     <div>
       <p className="flex min-h-8 items-center text-muted-foreground">{run.state === 'finished' ? 'Kész' : 'Leállítva'}{hasChanges(run) && ` · módosult: ${changedPages(run).map(pageName).join(', ')}`}</p>
       {run.summary ? <Answer>{run.summary}</Answer> : <p className="text-muted-foreground">Ehhez a beszélgetéshez nincs összefoglaló.</p>}
-      <div className="mt-2 -ml-3 flex flex-wrap items-center gap-1">{run.summary && <CopyAnswer text={run.summary} />}<Changes run={run} onError={onError} /></div>
+      <div className="mt-2 -ml-3 flex flex-wrap items-center gap-1">{run.summary && <CopyAnswer text={run.summary} />}<Changes run={run} canUndo={canUndo} onError={onError} /></div>
     </div>
     <p className="border-t border-border pt-3 text-xs text-muted-foreground">Ez egy korábbi beszélgetés, csak olvasható.</p>
   </div>

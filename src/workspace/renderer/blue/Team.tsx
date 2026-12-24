@@ -67,7 +67,8 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onS
         className={cx('relative min-h-12 min-w-11 px-1 text-sm', tab === id ? "font-medium after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground after:content-['']" : 'text-muted-foreground hover:text-foreground')}>{label}</button>)}</nav>}>
       <Flags state={state} onSettings={onSettings} />
       <IconBtn label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconBtn>
-      <IconBtn label="Csapat leállítása" onClick={onStop}><Square /></IconBtn>
+      {/* An earlier conversation on the screen is not what this would stop. */}
+      {!past && <IconBtn label="Csapat leállítása" onClick={onStop}><Square /></IconBtn>}
     </TopBar>
 
     {past ? <Past run={past} state={state} onBack={onBack} onSettings={onSettings} onError={onError} inTeam />
