@@ -85,7 +85,8 @@ function Slider({ before, after, name, phone }: { before: string; after: string;
   const label = 'pointer-events-none absolute top-2 rounded-md bg-background/85 px-2 py-1 text-xs font-medium'
   return <div className={cx('relative mx-auto grid overflow-clip rounded-lg ring-1 ring-border', phone && 'max-w-[375px]')}>
     <img src={`data:image/jpeg;base64,${after}`} alt={`${name}, utána`} className={picture} />
-    <img src={`data:image/jpeg;base64,${before}`} alt={`${name}, előtte`} className={picture} style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }} />
+    {/* As tall as the taller picture, so nothing of the new page shows through under a shorter old one. */}
+    <div className="col-start-1 row-start-1 bg-background" style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }}><img src={`data:image/jpeg;base64,${before}`} alt={`${name}, előtte`} className="block w-full" /></div>
     <span aria-hidden className={cx(label, 'left-2')}>Előtte</span><span aria-hidden className={cx(label, 'right-2')}>Utána</span>
     <input type="range" min={0} max={100} step={2} value={at} onChange={(e) => setAt(Number(e.target.value))} aria-label={`Előtte és utána: ${name}`} aria-valuetext={`Előtte ${at}%, utána ${100 - at}%`}
       className="peer absolute inset-0 size-full cursor-ew-resize touch-pan-y appearance-none opacity-0 [&::-webkit-slider-thumb]:h-11 [&::-webkit-slider-thumb]:w-px [&::-webkit-slider-thumb]:appearance-none" />

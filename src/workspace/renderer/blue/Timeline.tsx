@@ -31,7 +31,7 @@ export function Timeline({ state, query, setQuery, onCurrent, onPast, onSettings
         {empty ? <p className="mt-3 text-muted-foreground">Még nincs mit mutatni. Az első beszélgetésed után itt látod napról napra, mi történt.</p> : <>
           <label className="mt-4 flex min-h-11 items-center gap-2 rounded-full bg-card px-4 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity">
             <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Keresés az idővonalon" placeholder="Keresés a múltban" className="min-h-11 min-w-0 flex-1 bg-transparent text-[15px] text-ellipsis outline-none! placeholder:text-muted-foreground" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Keresés az idővonalon" placeholder="Keresés a múltban" className="min-h-11 min-w-0 flex-1 bg-transparent text-read text-ellipsis outline-none! placeholder:text-muted-foreground" />
           </label>
           <p role="status" className={found ? 'sr-only' : 'mt-4 text-muted-foreground [overflow-wrap:anywhere]'}>{!query.trim() ? '' : found ? `${found} találat` : `Nincs találat erre: ${query.trim()}`}</p>
           {days.map((d) => <section key={d.key} aria-labelledby={`day-${d.key}`} className="mt-6">
@@ -83,7 +83,7 @@ function TalkItem({ talk, searching, onOpen }: { talk: Talk; searching: boolean;
     <span aria-hidden className={cx('absolute top-[18px] -left-[4.5px] size-2 rounded-full', running ? 'bg-identity motion-safe:animate-pulse' : run.state === 'finished' ? 'bg-ok' : 'bg-muted-foreground')} />
     <button type="button" onClick={onOpen} className="group -mx-2 flex min-h-11 w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-2 text-left hover:bg-secondary">
       <span className="min-w-0 flex-1">
-        <span dir="auto" className="line-clamp-2 text-[15px] leading-6 font-medium [overflow-wrap:anywhere]">{run.survey ? 'Webshop átnézése' : run.goal}</span>
+        <span dir="auto" className="line-clamp-2 text-read leading-6 font-medium [overflow-wrap:anywhere]">{run.survey ? 'Webshop átnézése' : run.goal}</span>
         <span className="block text-xs text-muted-foreground">{clock(talk.at)} · {running ? 'Most dolgozik' : run.state === 'stopped' ? 'Leállítva' : 'Kész'}</span>
       </span>
       <ArrowRight aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" /><span className="sr-only">Beszélgetés megnyitása</span>

@@ -196,10 +196,11 @@ function Warnings({ collisions, rows, onOpen }: { collisions: BlueCollision[]; r
   const [all, setAll] = useState(false)
   if (!collisions.length) return null
   const each = collisions.map((c) => <Warning key={`${c.a} ${c.b}`} collision={c} rows={rows} onOpen={onOpen} />)
-  if (collisions.length === 1) return <div className="mb-2">{each}</div>
+  const many = collisions.length > 1
+  // The list keeps its place, so a warning that is open stays open when a second one arrives.
   return <div className="mb-2">
-    <FoldLine open={all} onClick={() => setAll(!all)}><span className="min-w-0 flex-1">{collisions.length} ütközés: többen dolgoznak ugyanazon</span></FoldLine>
-    {all && <div className="mt-2 flex flex-col gap-2 motion-safe:animate-rise">{each}</div>}
+    {many && <FoldLine open={all} onClick={() => setAll(!all)}><span className="min-w-0 flex-1">{collisions.length} ütközés: többen dolgoznak ugyanazon</span></FoldLine>}
+    <div hidden={many && !all} className={many ? cx('mt-2 flex-col gap-2 motion-safe:animate-rise', all && 'flex') : undefined}>{each}</div>
   </div>
 }
 

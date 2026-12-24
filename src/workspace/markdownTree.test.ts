@@ -40,12 +40,25 @@ test('a fence that never closes keeps its text', () => {
   assert.deepEqual(parse('```\n<b>\n**x**'), [{ t: 'code', lang: '', v: '<b>\n**x**' }])
 })
 
-test('hostile text ends quickly and loses nothing', () => {
+test('a bare address keeps its own last mark, but not the one that closes emphasis', () => {
+  const [end] = inline('https://youtu.be/abc_')
+  assert.deepEqual(end, { t: 'link', href: 'https://youtu.be/abc_', url: 'https://youtu.be/abc_', c: [] })
+  assert.deepEqual(inline('_https://haszno.com/a_'), [{ t: 'em', c: [{ t: 'link', href: 'https://haszno.com/a', url: 'https://haszno.com/a', c: [] }] }])
+})
+
+test('hostile text ends quickly and loses no word', () => {
   const hostile = ['*a '.repeat(20000), '**a _b '.repeat(5000) + 'c* '.repeat(5000), '['.repeat(20000), '[a](' .repeat(10000), '` '.repeat(20000),
-    '> '.repeat(20000) + 'x', '- '.repeat(5000) + 'x', '*a '.repeat(5000) + 'b* '.repeat(5000), '|'.repeat(20000) + '\n' + '|-'.repeat(20000), '"\\'.repeat(20000), ' '.repeat(100000) + 'x']
+    '> '.repeat(20000) + 'x', '- '.repeat(5000) + 'x', '*a '.repeat(5000) + 'b* '.repeat(5000), '|'.repeat(20000) + '\n' + '|-'.repeat(20000), '"\\'.repeat(20000), ' '.repeat(100000) + 'x', '.http:///'.repeat(20000)]
   const before = Date.now()
-  for (const text of hostile) { parse(text); tokens(text, 'ts') }
-  assert.ok(Date.now() - before < 3000)
+  const letters = (text: string): string => (text.match(/[a-z]/g) ?? []).join('')
+  for (const text of hostile) {
+    assert.equal(tokens(text, 'ts').map((t) => t.v).join(''), text)
+    // Marks may become formatting; every letter must still be somewhere on the screen.
+    const shown: string[] = []
+    JSON.stringify(parse(text), (key, value: unknown) => { if ((key === 'v' || key === 'url') && typeof value === 'string') shown.push(value); return value })
+    assert.equal(letters(shown.join('')), letters(text), text.slice(0, 20))
+  }
+  assert.ok(Date.now() - before < 15_000)
 })
 
 test('colouring puts the code back together', () => {

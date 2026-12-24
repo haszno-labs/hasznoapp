@@ -14,9 +14,9 @@ const COVERS = 'Az igened arra is szól, hogy BLUE ezeknek az ügynököknek ké
 
 /** What happens after a yes, in one sentence. */
 function outcome(ask: BlueAsk): string {
-  if (ask.kind === 'message') return `Ha igent mondasz, BLUE elküldi ezt az üzenetet neki: ${ask.to}.`
+  if (ask.kind === 'message') return `Ha igent mondasz, BLUE elküldi ezt az üzenetet neki: „${ask.to}”.`
   if (ask.kind === 'haszno') return 'Ha igent mondasz, BLUE egyszer elvégzi ezt a módosítást a Haszno-fiókodban, pontosan az itt leírtak szerint.'
-  if (ask.action === 'plan') return `Ha igent mondasz, elindul a ${ask.steps?.length ?? 0} lépéses terv: ami nem vár másra, rögtön, a többi a maga sorában.`
+  if (ask.action === 'plan') return `Ha igent mondasz, elindul a ${ask.steps?.length ?? 0} lépéses terv${ask.steps?.some((s) => s.after?.length) ? ': ami nem vár másra, rögtön, a többi a maga sorában' : ''}.`
   if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
   return 'Ha igent mondasz, BLUE válaszol a másik ügynök kérdésére az itt leírtak szerint.'
@@ -85,7 +85,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     </header>
     <div ref={body} onScroll={look} tabIndex={0} role="group" aria-label="A kérés részletei" className="min-h-0 overflow-y-auto px-4 py-2 [overflow-wrap:anywhere] sm:py-3">
       <h2 dir="auto" className="text-base font-semibold">{view.title}</h2>
-      <p dir="auto" className="mt-1 text-[15px] leading-6">{outcome(ask)}</p>
+      <p dir="auto" className="mt-1 text-read leading-6">{outcome(ask)}</p>
       <p dir="auto" className="mt-1 text-muted-foreground">{view.why}</p>
       {view.details.length > 0 && <dl className="mt-3 divide-y divide-border rounded-lg bg-background px-3 select-text">
         {view.details.map((d, i) => <div key={i} className="flex flex-wrap gap-x-3 gap-y-0.5 py-1.5">

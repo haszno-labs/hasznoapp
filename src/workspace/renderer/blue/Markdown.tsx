@@ -32,7 +32,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const parts = useMemo(() => tokens(code, lang), [code, lang])
   return <div className="overflow-hidden rounded-lg bg-card ring-1 ring-border">
     <div className="flex items-center justify-between gap-2 border-b border-border pl-3">
-      <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{lang || 'kód'}</span>
+      <span title={lang || undefined} className="min-w-0 truncate font-mono text-xs text-muted-foreground">{lang || 'kód'}</span>
       <span role="status" className="sr-only">{done ? 'Kód kimásolva' : ''}</span>
       <IconBtn label={done ? 'Kimásolva' : 'Kód másolása'} onClick={() => void navigator.clipboard.writeText(code).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }, () => undefined)}>{done ? <Check /> : <Copy />}</IconBtn>
     </div>

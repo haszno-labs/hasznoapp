@@ -114,6 +114,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     })
     win = w
     w.setMenuBarVisibility(false)
+    // The page picks the theme (look.ts); the strip of the window buttons follows it.
+    if (process.platform !== 'darwin') w.webContents.on('did-change-theme-color', (_e, color) => {
+      const light = color?.toLowerCase() === '#e9e9e9'
+      w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#171717', symbolColor: light ? '#171717' : '#fafafa' })
+    })
     // Beside copying only the microphone, sound alone, for this window's own page: it asks after the owner's click.
     const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => !w.isDestroyed() && wc === w.webContents && isMainFrame
     w.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
