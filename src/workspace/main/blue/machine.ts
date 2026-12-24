@@ -16,6 +16,8 @@ export interface MachineAgent {
   kind: 'claude' | 'codex' | 'worker'
   title: string
   where: string
+  /** The panel's folder, absolute; absent for workers and when unknown. */
+  folder?: string
   /** panels: idle | working | question | permission | unknown; workers keep fcc-worker's words */
   state: string
   /** This panel was opened by BLUE. */
@@ -66,7 +68,7 @@ const STOPPED = 'Stopped before the task was given.'
 const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
 
 const SEP = '\x1f'
-const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(SEP)
+const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(SEP)
 
 /** Which agent has the terminal of a panel right now. One in the background or suspended leaves the shell in front, and a shell would run our text. */
 export function agentsByProcess(ps: string): (pid: number) => 'claude' | 'codex' | null {
@@ -225,9 +227,9 @@ export function createMachine(deps: MachineDeps): Machine {
       // A socket without a server is left behind after a restart.
       const out = await tmux(server, ['list-panes', '-a', '-F', PANE_FORMAT]).catch(() => '')
       return out.split('\n').flatMap((line): MachineAgent[] => {
-        const [pane, pid, dead, where, folder, own, title = ''] = line.split(SEP)
+        const [pane, pid, dead, where, short, folder, own, title = ''] = line.split(SEP)
         const kind = /^%\d+$/.test(pane) && dead === '0' ? kindOf(Number(pid)) : null
-        return kind ? [{ id: `tmux:${server}:${pane}`, kind, title: cleanText(title, 120), where: cleanText(`${where} ${folder}`, 120), state: titleState(title), pid: Number(pid), ...(own === '1' ? { own: true as const } : {}) }] : []
+        return kind ? [{ id: `tmux:${server}:${pane}`, kind, title: cleanText(title, 120), where: cleanText(`${where} ${short}`, 120), ...(path.isAbsolute(folder) ? { folder } : {}), state: titleState(title), pid: Number(pid), ...(own === '1' ? { own: true as const } : {}) }] : []
       })
     }))
     return lists.flat()

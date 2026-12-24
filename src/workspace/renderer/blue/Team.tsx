@@ -1,21 +1,22 @@
 // A running team: tabs over one column (the conversation, what changed, the tmux panels), the asks and the composer under it.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ExternalLink, Square } from 'lucide-react'
+import { ArrowLeft, ChevronRight, ExternalLink, Square } from 'lucide-react'
 import type { BlueRun, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
 import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
+import { STEP } from './fleet'
 import { clock, hasChanges, turns, whoName } from './model'
 import { Btn, Composer, CopyLine, Flags, IconBtn, TopBar, type OnError } from './parts'
 import { Compare, ResultActions, UNDONE } from './Result'
 
 export type Tab = 'chat' | 'changes' | 'panels'
 
-interface Props { state: BlueState; run: BlueRun; past: BlueRun | null; tab: Tab; onTab: (tab: Tab) => void; onBack: () => void; onStop: () => void; onSettings: () => void; onError: OnError }
+interface Props { state: BlueState; run: BlueRun; past: BlueRun | null; tab: Tab; onTab: (tab: Tab) => void; onBack: () => void; onStop: () => void; /** Opens an agent of the plan on the "Gépem" screen. */ onAgent: (id: string) => void; onSettings: () => void; onError: OnError }
 
-export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onSettings, onError }: Props) {
+export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onAgent, onSettings, onError }: Props) {
   const [terminalId, setTerminalId] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -103,6 +104,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onS
                 </div>
               })}
               {!talk.length && <Steps run={run} steps={[]} label={now} live={alive && !finished} />}
+              {run.plan && <Plan plan={run.plan} onAgent={onAgent} />}
             </div>
           </div>}
 
@@ -114,4 +116,18 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onS
         placeholder={alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
     </div>
   </>
+}
+
+function Plan({ plan, onAgent }: { plan: NonNullable<BlueRun['plan']>; onAgent: (id: string) => void }) {
+  const line = 'flex min-h-11 w-full items-center gap-3 rounded-lg px-2 py-1 text-left'
+  return <section aria-label="A terv" className="rounded-xl bg-card p-2 ring-1 ring-border [overflow-wrap:anywhere]">
+    <h2 dir="auto" className="px-2 py-1 font-semibold">Terv: {plan.title}</h2>
+    <ol>{plan.steps.map((s, i) => {
+      const body = <><span aria-hidden className={cx('size-2 shrink-0 rounded-full', STEP[s.state].dot)} /><span dir="auto" className="min-w-0 flex-1">{i + 1}. {s.name}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{STEP[s.state].word}</span></>
+      return <li key={i}>{s.agent
+        ? <button type="button" title="Megnyitás a Gépem képernyőn" onClick={() => onAgent(s.agent!)} className={cx(line, 'hover:bg-secondary')}>{body}<ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" /></button>
+        : <div className={line}>{body}<span aria-hidden className="size-4 shrink-0" /></div>}</li>
+    })}</ol>
+  </section>
 }

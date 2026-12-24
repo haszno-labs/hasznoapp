@@ -81,7 +81,7 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
   const fcc = program('fcc-worker', `if [ "$1" = status ]; then echo "w-1  running  [kimi] Feladat"; else printf '%s|' "$@" >> "${box}/fcc.log"; fi`)
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' })
   try {
-    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '20', claude)
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '20', '-c', box, claude)
     on('split-window', '-d', '-t', 'a', 'cat')
     // An agent in the background of a shell: the shell has the terminal.
     on('split-window', '-d', '-t', 'a', `sh -c '${claude} & exec cat'`)
@@ -89,6 +89,8 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     const m = createMachine({ tmux, fcc, env: { PATH: process.env.PATH ?? '' }, ownSocket: 'haszno-blue', socketDir: sockets })
     const list = await m.list()
     assert.deepEqual(list.map((a) => a.kind), ['claude', 'worker'])
+    // The whole path for the panel, none for a worker.
+    assert.deepEqual(list.map((a) => a.folder), [realpathSync(box), undefined])
     assert.deepEqual(await m.waiting(), [])
     // Nobody is attached here, so there is no terminal to bring it to.
     await assert.rejects(m.show(list[0].id), /No terminal/)
