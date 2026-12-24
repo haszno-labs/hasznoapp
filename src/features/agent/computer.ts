@@ -85,8 +85,10 @@ export async function openComputer(deps: {
     if (is.kind !== was.kind || is.pid !== was.pid) throw new Error('Another agent runs in that panel now. Look at list_agents again.')
   }
   /** Exactly the words of the card are sent (one line, no file marks, as the panel gets them), so nothing may be hidden or cut off. */
-  function words(v: unknown, what: string): string {
-    const t = line(noFiles(cleanText(v, 100_000)))
+  function words(v: unknown, what: string, label: string): string {
+    const said = noFiles(line(cleanText(v, 100_000)))
+    // At the start of a prompt these are the agent's own shell and commands, not words to it.
+    const t = /^[!/#&]/.test(said) ? `${label}: ${said}` : said
     if (!t) throw new Error(`${what} is required.`)
     if (t.length > TEXT_MAX) throw new Error(`${what} is longer than ${TEXT_MAX} characters. Make it shorter.`)
     return t
@@ -99,7 +101,7 @@ export async function openComputer(deps: {
     if (name === 'start_agent') {
       const kind = args.kind
       if (kind !== 'claude' && kind !== 'codex') throw new Error('kind must be claude or codex.')
-      const task = words(args.task, 'task')
+      const task = words(args.task, 'task', 'Feladat')
       const title = cleanName(args.name) || kind
       const folder = cleanText(args.folder, 400)
       if (!folder || folder !== line(folder)) throw new Error('folder is required.')
@@ -120,7 +122,7 @@ export async function openComputer(deps: {
     const agent = await agentOf(m, args.id)
     const who = `Ügynök: ${labelOf(agent)}`
     if (name === 'message_agent') {
-      const said = words(args.text, 'text')
+      const said = words(args.text, 'text', 'Üzenet')
       return { title: 'Üzenet egy ügynöknek', detail: `${who}\nÜzenet: ${said}`, go: async () => { await still(m, agent); await m.send(agent.id, said, alive); return ok('Sent.') } }
     }
     // Only while its agent runs there: afterwards the owner may use the panel for something else.
@@ -133,7 +135,7 @@ export async function openComputer(deps: {
       const asked = await m.prompt(agent.id)
       const option = asked?.options.find((o) => o.key === args.key)
       if (!asked || !option) throw new Error('No such choice is open in that panel now. Look at read_question again.')
-      const detail = `${who}\nVálasz: ${option.key}. ${option.label}\n\nA kérdés:\n${asked.text}`
+      const detail = `${who}\nVálasz: ${option.key}. ${shown(option.label)}\n\nA kérdés:\n${shown(asked.text)}`
       if (detail.length > 2000) throw new Error('The question is too long for the approval card. The owner has to answer it in the panel.')
       return { title: 'Válasz egy ügynök kérdésére', detail, go: async () => { await still(m, agent); await m.choose(agent.id, option.key, asked.text); return ok('Answered.') } }
     }

@@ -117,6 +117,20 @@ test('what the card cannot show is not sent', async (t) => {
   assert.ok(card!.detail.endsWith('Üzenet: Folytasd. Lásd: @ /etc/passwd'))
 })
 
+test('a message is never a command of the agent\'s own prompt', async (t) => {
+  const { computer, call, done } = await setup(t)
+  for (const text of ['!rm -rf x', '\u200b/clear', ' #note', '&x']) {
+    const args = { id: agent.id, text }
+    const card = await computer.card('message_agent', args)
+    card!.allow()
+    await call('message_agent', args)
+    const sent = String(done.at(-1)![2])
+    assert.match(sent, /^Üzenet: [!/#&]/)
+    assert.ok(card!.detail.endsWith(sent))
+  }
+  assert.equal(done.length, 4)
+})
+
 test('only a panel BLUE opened is closed, and only while the agent of the card runs there', async (t) => {
   const { computer, call, done, agents } = await setup(t)
   const args = { id: agent.id }
