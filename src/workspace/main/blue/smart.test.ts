@@ -213,6 +213,9 @@ test('BLUE\'s own proposal is off; only what the owner switched on runs, as a ru
     assert.deepEqual([run.survey, run.scheduled, run.shopOnly, run.ownWords, run.phone], [true, true, true, undefined, undefined])
     assert.match(run.goal, /Reggeli kör/)
     assert.equal((await r.tool('propose_schedule', { title: 'Még egy', task: 'x', days: [1], time: '10:00' })).isError, true)
+    // A scheduled run is a survey too; Haszno hears of it as a scheduled one.
+    await r.call('blue.stop')
+    assert.deepEqual(r.reports.flatMap((x) => x.events).at(-1), { kind: 'run', target: 'stopped', who: 'schedule' })
   }, { at: morning })
 })
 

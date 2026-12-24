@@ -166,7 +166,9 @@ test('a refused call, a failed call and the end of a run are reported, by name o
   await r.call('blue.stop')
   await r.call('blue.survey', 'bolt')
   await r.call('blue.stop')
-  assert.deepEqual(r.reports.slice(1).flatMap((x) => x.events), [{ kind: 'run', target: 'finished', who: 'owner' }, { kind: 'run', target: 'stopped', who: 'survey' }])
+  // The empty-list check above narrows the type of r.reports for the compiler.
+  const later = r.reports as { events: readonly unknown[] }[]
+  assert.deepEqual(later.slice(1).flatMap((x) => x.events), [{ kind: 'run', target: 'finished', who: 'owner' }, { kind: 'run', target: 'stopped', who: 'survey' }])
 }))
 
 test('nothing of one account\'s run goes out with another account\'s key', { skip }, (t) => rig(t, false, async (r) => {

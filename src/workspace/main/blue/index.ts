@@ -1574,9 +1574,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const r = saved.run
     if (r) {
       rmSync(path.join(root, 'runs', r.id), { recursive: true, force: true })
+      // A scheduled run is a survey too, so it is asked first. 'phone' means the run had a message from the phone, also when it
+      // began at the computer.
       // Counted when the run is closed, not when BLUE finishes it, which may be hours earlier. A finished run that the owner
       // wrote into again and then stopped counts as stopped only. That is known and good enough for the diagnostics.
-      reporter.note(r.account ?? saved.account, { kind: 'run', target: r.state === 'finished' ? 'finished' : 'stopped', who: r.survey ? 'survey' : r.scheduled ? 'schedule' : r.phone ? 'phone' : 'owner' })
+      reporter.note(r.account ?? saved.account, { kind: 'run', target: r.state === 'finished' ? 'finished' : 'stopped', who: r.scheduled ? 'schedule' : r.survey ? 'survey' : r.phone ? 'phone' : 'owner' })
       void reporter.flush()
       const done: BlueRun = { ...r, plan: null, state: r.state === 'finished' ? 'finished' : 'stopped', agents: r.agents.map((a) => ({ ...a, state: 'stopped' as const, pane: null })) }
       // A run from before runs were tagged belongs to the key it was running with.
