@@ -319,3 +319,13 @@ test('after signing out nothing of the last answer can be downloaded', async () 
   await assert.rejects(a.add('teszt/bolt'), /nincs a Hasznóhoz kötve/)
   assert.deepEqual(a.cloned, [])
 })
+
+test('a folder whose git config names programs is offered, not opened by itself', async () => {
+  const a = app(['teszt/bolt'])
+  const dir = gitRepo(path.join(a.home, 'munka', 'bolt'), https('teszt/bolt'))
+  sh(dir, 'config', 'filter.x.clean', 'valami')
+  assert.deepEqual((await a.look()).repos, [{ fullName: 'teszt/bolt', here: true }])
+  assert.deepEqual(await a.paths(), [])
+  await a.add('teszt/bolt')
+  assert.deepEqual([await a.paths(), a.cloned], [[dir], []])
+})

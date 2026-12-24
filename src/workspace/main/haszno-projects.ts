@@ -38,6 +38,12 @@ const originIn = async (dir: string): Promise<string | null> => {
   try { return originOf(await readFile(path.join(dir, '.git', 'config'), 'utf8')) } catch { return null }
 }
 
+/** A git config that names programs of its own to run. Such a folder is offered, but not opened by itself. */
+export const runsPrograms = (config: string): boolean => /^\s*\[(?:filter|include|includeIf|diff|merge)\b/im.test(config)
+const opensAlone = async (dir: string): Promise<boolean> => {
+  try { return !runsPrograms(await readFile(path.join(dir, '.git', 'config'), 'utf8')) } catch { return false }
+}
+
 /** Where the wanted repositories are below `home`: the folder nearest to it wins. Nothing in Downloads is trusted by itself. */
 export async function findRepos(home: string, wanted: ReadonlySet<string>, mac = process.platform === 'darwin'): Promise<Map<string, string>> {
   const found = new Map<string, string>()
@@ -75,7 +81,7 @@ export interface HasznoProjectsDeps {
 
 async function cloneWithGit(url: string, dir: string): Promise<void> {
   // By its full path: an app started from the Dock or a menu has a short PATH.
-  const gh = await findProgram('gh').catch(() => null)
+  const gh = await findProgram(process.platform === 'win32' ? 'gh.exe' : 'gh').catch(() => null)
   await git(path.dirname(dir), [
     // The user's own sign-in: whatever git has, and that of the gh program if there is one. ssh must not wait for an answer.
     ...(gh ? ['-c', `credential.https://github.com.helper=!'${gh.replaceAll('\\', '/').replaceAll("'", "'\\''")}' auth git-credential`] : []), '-c', 'core.sshCommand=ssh -o BatchMode=yes',
@@ -135,6 +141,8 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
     linked = names
 
     let listed = await onList()
+    // Before the search: one that is taken off meanwhile was on the list too.
+    await remember(names.map((n) => n.toLowerCase()).filter((n) => listed.has(n)))
     const missing = names.filter((n) => !listed.has(n.toLowerCase()))
     if (missing.length) {
       const wanted = missing.map((n) => n.toLowerCase())
@@ -143,7 +151,9 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
         searched = { names: wanted.join(), at: Date.now() }
       }
       const before = await known()
-      await deps.projects.addFolders([...places].filter(([name]) => wanted.includes(name) && !before.includes(name)).map(([, dir]) => dir))
+      const fresh = [...places].filter(([name]) => wanted.includes(name) && !before.includes(name)).map(([, dir]) => dir)
+      const alone = await Promise.all(fresh.map(opensAlone))
+      await deps.projects.addFolders(fresh.filter((_, i) => alone[i]))
       // Also what a download added while the search was running.
       listed = await onList()
     }
@@ -164,6 +174,7 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
     try {
       await fetchInto(fullName, part)
       await rename(part, dir)
+      places.set(fullName.toLowerCase(), dir)
     } finally {
       await rm(part, { recursive: true, force: true }).catch((err: unknown) => main.log('workspace clone cleanup', err))
     }
