@@ -1,6 +1,8 @@
 // Shared contract between the agent core (ACP process, session) and the agent UI (panel, pairing, token store).
 // Both sides import only from here; neither imports the other's implementation directly except through main.ts wiring.
 
+import type { Computer } from './computer'
+
 /** Scope of the Haszno token the agent works with. The shop's owner gets 'write', everyone else 'read'. */
 export type AgentScope = 'read' | 'write'
 
@@ -48,6 +50,8 @@ export interface AgentSessionOptions {
   adsCommand?: string
   /** Only the haszno-ads server (no Haszno HTTP server): used by the unattended weekly review. */
   adsOnly?: boolean
+  /** Opens the way to the agents on this computer (computer.ts); without it the chat has only Haszno. */
+  computer?: () => Promise<Computer>
   /** Private working directory for the agent process (e.g. userData/agent-workdir). */
   cwd: string
   log: (msg: string, err?: unknown) => void
