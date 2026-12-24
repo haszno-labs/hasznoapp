@@ -224,6 +224,13 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       if (state.open) await refresh()
       return busy
     }
+    // The opening panel got a write key by itself meanwhile (raiseKey).
+    if (!result && deps.tokens.get()?.scope === 'write') {
+      state.notice = { text: WRITE_NOTICE, error: false }
+      if (state.open) await refresh()
+      else syncToken()
+      return 'granted'
+    }
     // Haszno said no: the approval page would say the same, so say it here.
     if (!result && why) {
       state.notice = { text: why, error: true }
