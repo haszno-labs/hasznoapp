@@ -1,9 +1,11 @@
 // Small pieces shared by BLUE's screens.
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react'
-import { ArrowUp, Check, Copy, Monitor, Smartphone, Sunrise } from 'lucide-react'
+import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
+import { ArrowUp, Check, Copy, Hourglass, Monitor, Smartphone, Sunrise } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { Button, IconButton, cx } from '../shell/ui'
+import { appendHeard, mayTakeFocus } from './notes'
 import { PHONE_LINK } from './model'
+import { MicButton } from './Voice'
 
 export type OnError = (err: unknown) => void
 
@@ -37,18 +39,36 @@ export function Flags({ state, onSettings }: { state: BlueState; onSettings: () 
   </>
 }
 
-/** The rounded box at the foot of the column: the text, what belongs to it, and the round send button. */
+/** The rounded box at the foot of the column: the text, what belongs to it, the microphone and the round send button. */
 export function Composer({ label, send, value, onChange, onSend, disabled, blocked, rows, placeholder, autoFocus, inputRef, children }: {
-  label: string; send: string; value: string; onChange: (v: string) => void; onSend: () => void; disabled: boolean; blocked: boolean; rows: number; placeholder: string; autoFocus?: boolean; inputRef?: Ref<HTMLTextAreaElement>; children?: ReactNode
+  label: string; send: string; value: string; onChange: (v: string) => void; onSend: () => void; disabled: boolean; blocked: boolean; rows: number; placeholder: string; autoFocus?: boolean; inputRef?: RefObject<HTMLTextAreaElement | null>; children?: ReactNode
 }) {
-  // One row: a single line with the button beside it. More rows: what belongs to the text sits under it.
+  const own = useRef<HTMLTextAreaElement>(null)
+  const box = inputRef ?? own
+  // The words arrive a while after the press: they go after what stands there by then.
+  const latest = useRef(value)
+  latest.current = value
+  const [problem, setProblem] = useState('')
+  const dictated = (text: string): void => {
+    onChange(appendHeard(latest.current, text))
+    // Writing it down takes a while: the keyboard stays where the owner has taken it since.
+    requestAnimationFrame(() => {
+      const el = box.current
+      if (el && mayTakeFocus<Node>(document.activeElement, document.body, el.form)) el.focus()
+    })
+  }
+  // One row: a single line with the buttons beside it. More rows: what belongs to the text sits under it.
   const line = rows === 1
   const extra = <div className={cx('flex min-w-0 items-center', line ? 'max-w-[35%] min-h-11 max-sm:hidden' : 'flex-1')}>{children}</div>
-  const button = <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-background [&_svg]:size-5"><ArrowUp aria-hidden /></button>
-  return <form onSubmit={(e) => { e.preventDefault(); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2')}>
-    <textarea ref={inputRef} autoFocus={autoFocus} aria-label={label} rows={rows} maxLength={4000} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} onKeyDown={onEnter(onSend)}
+  const buttons = <>
+    <div className="flex max-w-[45%] min-w-0 shrink-0 justify-end"><MicButton onText={dictated} disabled={disabled} onError={setProblem} /></div>
+    <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-background [&_svg]:size-5"><ArrowUp aria-hidden /></button>
+  </>
+  return <form onSubmit={(e) => { e.preventDefault(); setProblem(''); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2', line && problem && 'flex-wrap')}>
+    <textarea ref={box} autoFocus={autoFocus} aria-label={label} rows={rows} maxLength={4000} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} onKeyDown={onEnter(onSend)}
       placeholder={placeholder} className={cx('block resize-none bg-transparent px-3 text-read leading-6 outline-none! placeholder:text-muted-foreground', line ? 'field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 py-2.5' : 'w-full pt-2 pb-1')} />
-    {line ? <>{extra}{button}</> : <div className="flex items-center gap-2">{extra}{button}</div>}
+    {line ? <>{extra}{buttons}</> : <div className="flex items-center gap-2">{extra}{buttons}</div>}
+    <p role="status" className={problem ? 'order-last basis-full px-3 pt-1 pb-1 text-xs text-busy select-text [overflow-wrap:anywhere]' : 'sr-only'}>{problem}</p>
   </form>
 }
 
@@ -71,6 +91,20 @@ export function DrawnCheck({ className, label }: { className?: string; label?: s
     role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true} className={cx('shrink-0', className ?? 'size-4')}>
     <path d="M5 12.5 9.5 17 19 7.5" pathLength={1} className="motion-safe:animate-draw" />
   </svg>
+}
+
+/** What holds back new agents right now, in one quiet line. */
+export function Limit({ text }: { text: string | null }) {
+  return <p role="status" className={text ? 'flex items-center justify-center gap-2 text-center text-xs text-busy [overflow-wrap:anywhere]' : 'sr-only'}>{text && <><Hourglass aria-hidden className="size-3.5 shrink-0" /><span dir="auto" className="min-w-0">{text}</span></>}</p>
+}
+
+/** One part of a page. The heading takes the focus when a row it held is gone. */
+export function Part({ id, title, note, headingRef, children }: { id: string; title: string; note: string; headingRef?: Ref<HTMLHeadingElement>; children: ReactNode }) {
+  return <section aria-labelledby={id}>
+    <h2 id={id} ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none!">{title}</h2>
+    <p className="mt-1 text-muted-foreground">{note}</p>
+    {children}
+  </section>
 }
 
 /** A native checkbox drawn as a switch. */

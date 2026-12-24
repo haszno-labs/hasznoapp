@@ -1,4 +1,4 @@
-import { BrowserWindow, Notification, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, Notification, dialog, ipcMain, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
@@ -6,8 +6,10 @@ import type { HasznoAccess, WorkspaceMainContext } from '../types'
 import { installArtifacts } from './artifacts'
 import { installBlue } from './blue'
 import { createEyes } from './blue/eyes'
+import { createExtras } from './blue/extras'
 import { installChanges } from './changes'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
+import { allowCheck, allowRequest } from './permissions'
 import { installPreview } from './preview'
 import { installRaces } from './races'
 import { installRepos } from './repos'
@@ -18,7 +20,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; dispose(): void } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
 
@@ -64,10 +66,30 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
-  installUsage(main, terminals.claudeUsage)
+  const usage = installUsage(main, terminals.claudeUsage)
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
-  const blue = installBlue(main, { access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log) })
+  const extras = createExtras(main, path.join(userDataDir, 'blue'), {
+    find: findProgram,
+    createWindow: (o) => new BrowserWindow(o),
+    ipc: ipcMain,
+    screen: {
+      workAreas: () => {
+        const first = screen.getPrimaryDisplay()
+        return [first, ...screen.getAllDisplays().filter((d) => d.id !== first.id)].map((d) => d.workArea)
+      },
+      onChange: (listener) => {
+        screen.on('display-removed', listener)
+        screen.on('display-metrics-changed', listener)
+        return () => {
+          screen.removeListener('display-removed', listener)
+          screen.removeListener('display-metrics-changed', listener)
+        }
+      }
+    },
+    open: () => open('blue')
+  })
+  const blue = installBlue(main, { usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log) })
   const preview = installPreview(main, () => win, ctx.openExternal)
 
   function open(at?: 'blue'): void {
@@ -98,7 +120,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       const light = color?.toLowerCase() === '#e9e9e9'
       w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#171717', symbolColor: light ? '#171717' : '#fafafa' })
     })
-    w.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'))
+    const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => !w.isDestroyed() && wc === w.webContents && isMainFrame
+    w.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
+      cb(allowRequest(permission, own(wc, details.isMainFrame), 'mediaTypes' in details ? details.mediaTypes : undefined))
+    })
+    w.webContents.session.setPermissionCheckHandler((wc, permission, _origin, details) => allowCheck(permission, own(wc, details.isMainFrame), details.mediaType))
     w.webContents.setWindowOpenHandler(({ url }) => {
       ctx.openExternal(url)
       return { action: 'deny' }
@@ -113,6 +139,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       if (win === w) win = null
     })
     void w.loadFile(page, at ? { hash: at } : undefined)
+    extras.reopen()
   }
-  return { open, dispose: () => { blue.dispose(); terminals.dispose() } }
+  return { open, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
 }

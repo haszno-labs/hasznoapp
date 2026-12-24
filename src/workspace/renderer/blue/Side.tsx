@@ -1,6 +1,6 @@
 // BLUE's sidebar: a new conversation, the team, what waits, earlier runs and the settings. Narrow windows get icons that open it.
 import { useState, type ReactNode } from 'react'
-import { CalendarClock, History, Inbox, Monitor, Plus, Settings as Gear, Users, X } from 'lucide-react'
+import { BookOpen, CalendarClock, History, Inbox, Monitor, Plus, Settings as Gear, Users, X } from 'lucide-react'
 import type { BlueState, BlueWaiting } from '../../types'
 import { Modal, cx } from '../shell/ui'
 import { AgentRow } from './Agents'
@@ -17,6 +17,7 @@ interface Props {
   waiting: BlueWaiting[]
   onMachine: () => void
   onTimeline: () => void
+  onKnowledge: () => void
   onCurrent: () => void
   onPast: (id: string) => void
   onShow: (agentId: string, zoom: boolean) => void
@@ -31,6 +32,7 @@ export function Side(props: Props) {
   const { state, waiting } = props
   // From the drawer, every choice also puts it away.
   const away = <A extends unknown[]>(fn: (...a: A) => void) => (...a: A): void => { setOpen(false); fn(...a) }
+  const proposed = state.memories.filter((m) => m.state === 'proposed').length
   const team = state.run?.agents.filter((a) => a.state !== 'stopped').length ?? 0
   const rail = (label: string, icon: ReactNode, onClick: () => void, count = 0, active = false): ReactNode =>
     <span className="relative"><IconBtn label={count ? `${label} (${count})` : label} onClick={onClick} active={active} aria-current={active ? 'page' : undefined}>{icon}</IconBtn>
@@ -45,6 +47,7 @@ export function Side(props: Props) {
       {rail('Új beszélgetés', <Plus />, props.onNew)}
       {rail('Gépem', <Monitor />, props.onMachine, waiting.length, props.screen === 'machine')}
       {rail('Idővonal', <CalendarClock />, props.onTimeline, 0, props.screen === 'timeline')}
+      {rail('Tudástár', <BookOpen />, props.onKnowledge, proposed, props.screen === 'knowledge')}
       {state.run && rail('Csapat', <Users />, () => setOpen(true), team)}
       {waiting.length > 0 && rail('Rád vár', <Inbox />, () => setOpen(true), waiting.length)}
       {state.past.length > 0 && rail('Korábbiak', <History />, () => setOpen(true))}
@@ -52,15 +55,16 @@ export function Side(props: Props) {
     </nav>
     {open && <Modal label="BLUE menü" onClose={() => setOpen(false)} className="m-0! h-dvh max-h-dvh! w-[min(290px,86vw)] rounded-none!">
       <div className="flex h-full flex-col">
-        <Full {...props} onNew={away(props.onNew)} onMachine={away(props.onMachine)} onTimeline={away(props.onTimeline)} onCurrent={away(props.onCurrent)} onPast={away(props.onPast)} onShow={away(props.onShow)} onSettings={away(props.onSettings)}
+        <Full {...props} onNew={away(props.onNew)} onMachine={away(props.onMachine)} onTimeline={away(props.onTimeline)} onKnowledge={away(props.onKnowledge)} onCurrent={away(props.onCurrent)} onPast={away(props.onPast)} onShow={away(props.onShow)} onSettings={away(props.onSettings)}
           close={<IconBtn label="Menü bezárása" onClick={() => setOpen(false)}><X /></IconBtn>} />
       </div>
     </Modal>}
   </>
 }
 
-function Full({ state, pastId, onNew, screen, onMachine, onTimeline, onCurrent, onPast, onShow, onSettings, onError, waiting, close }: Props & { close?: ReactNode }) {
+function Full({ state, pastId, onNew, screen, onMachine, onTimeline, onKnowledge, onCurrent, onPast, onShow, onSettings, onError, waiting, close }: Props & { close?: ReactNode }) {
   const run = state.run
+  const proposed = state.memories.filter((m) => m.state === 'proposed').length
   const talk = screen === 'talk'
   const shown = run?.agents.filter((a) => a.state !== 'stopped' || a.id === 'blue') ?? []
   const closed = (run?.agents.length ?? 0) - shown.length
@@ -76,6 +80,8 @@ function Full({ state, pastId, onNew, screen, onMachine, onTimeline, onCurrent, 
       <button type="button" onClick={onMachine} aria-current={screen === 'machine' ? 'page' : undefined} className={cx(row, screen === 'machine' && 'bg-secondary')}><Monitor aria-hidden /><span className="min-w-0 flex-1">Gépem</span>
         {waiting.length > 0 && <span className="min-w-5 rounded-full bg-claude px-1.5 text-center text-2xs leading-5 font-semibold text-background">{waiting.length}<span className="sr-only"> ügynök vár rád</span></span>}</button>
       <button type="button" onClick={onTimeline} aria-current={screen === 'timeline' ? 'page' : undefined} className={cx(row, screen === 'timeline' && 'bg-secondary')}><CalendarClock aria-hidden />Idővonal</button>
+      <button type="button" onClick={onKnowledge} aria-current={screen === 'knowledge' ? 'page' : undefined} className={cx(row, screen === 'knowledge' && 'bg-secondary')}><BookOpen aria-hidden /><span className="min-w-0 flex-1">Tudástár</span>
+        {proposed > 0 && <span className="min-w-5 rounded-full bg-identity px-1.5 text-center text-2xs leading-5 font-semibold text-foreground">{proposed}<span className="sr-only"> jegyzet vár rád</span></span>}</button>
       {waiting.length > 0 && <section aria-label="Rád vár" className="mt-3 rounded-lg ring-1 ring-claude/50"><h2 className="px-3 pt-2 text-xs font-semibold text-claude">Rád vár ({waiting.length})</h2><Waiting list={waiting} onError={onError} /></section>}
       {run && <button type="button" onClick={onCurrent} aria-current={talk && !pastId ? 'page' : undefined} title={run.goal}
         className={cx(row, 'mt-3', talk && !pastId && 'bg-secondary')}><span aria-hidden className={cx('mx-1 size-2 shrink-0 rounded-full', run.state === 'running' ? 'bg-identity' : 'bg-ok')} /><span className="sr-only">{run.state === 'running' ? 'Folyamatban: ' : 'Kész: '}</span><span dir="auto" className="min-w-0 truncate">{run.goal}</span></button>}

@@ -1,10 +1,12 @@
 // "Idővonal": the days backwards, on each what happened in which conversation and who did it.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, ListChecks, MessageSquare, Save, Search, type LucideIcon } from 'lucide-react'
-import type { BlueState } from '../../types'
+import type { BlueHistoryHit, BlueState } from '../../types'
+import { api } from '../api'
 import { cx } from '../shell/ui'
 import { COLUMN } from './Conversation'
-import { clock } from './model'
+import { otherHits } from './notes'
+import { clock, day } from './model'
 import { Btn, Flags, TopBar } from './parts'
 import { timeline, type Happening, type Talk } from './timelineDays'
 
@@ -15,8 +17,12 @@ interface Props { state: BlueState; query: string; setQuery: (q: string) => void
 
 export function Timeline({ state, query, setQuery, onCurrent, onPast, onSettings }: Props) {
   const days = useMemo(() => timeline(state.run, state.past, query), [state.run, state.past, query])
-  const found = days.reduce((n, d) => n + d.talks.length, 0)
-  const empty = !state.run && !state.past.length
+  const history = useHistory(query)
+  const more = otherHits(history, new Set(days.flatMap((d) => d.talks.map((t) => t.run.id))))
+  const found = days.reduce((n, d) => n + d.talks.length, 0) + more.length
+  /** A hit opens only while the app still holds that conversation. */
+  const opens = (id: string): (() => void) | null => state.run?.id === id ? onCurrent : state.past.some((r) => r.id === id) ? () => onPast(id) : null
+  const empty = !state.run && !state.past.length && !query.trim()
   return <>
     <TopBar><Flags state={state} onSettings={onSettings} /></TopBar>
     <div tabIndex={0} role="region" aria-label="Idővonal" className="min-h-0 flex-1 overflow-y-auto">
@@ -32,11 +38,39 @@ export function Timeline({ state, query, setQuery, onCurrent, onPast, onSettings
             <h2 id={`day-${d.key}`} className="sticky top-0 z-10 bg-background py-2 text-sm font-semibold first-letter:uppercase">{d.label}</h2>
             <ul className="ml-1.5 border-l border-input">{d.talks.map((t) => <TalkItem key={t.run.id} talk={t} searching={!!query.trim()} onOpen={() => t.current ? onCurrent() : onPast(t.run.id)} />)}</ul>
           </section>)}
-          <p className="mt-8 text-xs text-muted-foreground">A mostani és a legutóbbi 20 beszélgetés látszik.</p>
+          {more.length > 0 && <section aria-labelledby="history-hits" className="mt-6">
+            <h2 id="history-hits" className="py-2 text-sm font-semibold">Korábbi beszélgetések</h2>
+            <ul className="divide-y divide-border">{more.map((h) => <HistoryHit key={h.id} hit={h} onOpen={opens(h.id)} />)}</ul>
+          </section>}
+          <p className="mt-8 text-xs text-muted-foreground">A mostani és a legutóbbi 20 beszélgetés látszik; a keresés a régebbiekben is néz.</p>
         </>}
       </div>
     </div>
   </>
+}
+
+/** What the app's own history finds for the words. A failed look leaves what the timeline found itself. */
+function useHistory(query: string): BlueHistoryHit[] {
+  const words = query.trim()
+  const [got, setGot] = useState<{ words: string; hits: BlueHistoryHit[] }>({ words: '', hits: [] })
+  useEffect(() => {
+    if (!words) return
+    let current = true
+    const timer = window.setTimeout(() => void api.blue.history(words).then((hits) => { if (current) setGot({ words, hits }) }, () => undefined), 350)
+    return () => { current = false; window.clearTimeout(timer) }
+  }, [words])
+  return words && got.words === words ? got.hits : []
+}
+
+function HistoryHit({ hit, onOpen }: { hit: BlueHistoryHit; onOpen: (() => void) | null }) {
+  const head = <span className="min-w-0 flex-1"><span dir="auto" className="line-clamp-2 text-[15px] leading-6 font-medium">{hit.goal}</span>
+    <span className="block text-xs text-muted-foreground">{day(hit.at)}</span></span>
+  return <li className="py-2 [overflow-wrap:anywhere]">
+    {onOpen ? <button type="button" onClick={onOpen} className="group -mx-2 flex min-h-11 w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-1 text-left hover:bg-secondary">
+      {head}<ArrowRight aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" /><span className="sr-only">Beszélgetés megnyitása</span>
+    </button> : <div className="flex min-h-11 items-start py-1">{head}</div>}
+    {hit.extracts.map((text, i) => <p key={i} dir="auto" className="mt-1 line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground select-text">{text}</p>)}
+  </li>
 }
 
 function TalkItem({ talk, searching, onOpen }: { talk: Talk; searching: boolean; onOpen: () => void }) {

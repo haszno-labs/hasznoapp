@@ -1,0 +1,76 @@
+// "Időzített feladatok": tasks at a time. The whole task is shown before the switch that lets it run.
+import { useRef, useState } from 'react'
+import { Check, Plus } from 'lucide-react'
+import type { BlueSchedule, BlueScheduleInput, BlueShop } from '../../types'
+import { api } from '../api'
+import { cx } from '../shell/ui'
+import { WEEK, daysText, scheduleShop, toggleDay } from './notes'
+import { clock, day } from './model'
+import { Btn, Part, Switch, type OnError } from './parts'
+
+export function Schedules({ list, shops, onError }: { list: BlueSchedule[]; shops: BlueShop[]; onError: OnError }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [adding, setAdding] = useState(false)
+  return <Part id="schedules" headingRef={heading} title="Időzített feladatok" note="Az időzített futás csak körülnéz és javasol: nem ülsz a gépnél, ezért semmin nem változtat. Akkor fut, ha az app be van kapcsolva.">
+    {list.length > 0 ? <ul className="mt-2 divide-y divide-border">{list.map((s) => <Schedule key={s.id} schedule={s} shops={shops} onGone={() => heading.current?.focus()} onError={onError} />)}</ul>
+      : !adding && <p className="mt-3 text-muted-foreground">Még nincs időzített feladat.</p>}
+    {adding ? <Form label="Új időzített feladat" send="Hozzáadás" shops={shops} save={(input) => api.blue.scheduleAdd(input)} onClose={() => { setAdding(false); heading.current?.focus() }} onError={onError} />
+      : <Btn onClick={() => setAdding(true)} className="mt-3"><Plus aria-hidden />Új feladat</Btn>}
+  </Part>
+}
+
+function Schedule({ schedule: s, shops, onGone, onError }: { schedule: BlueSchedule; shops: BlueShop[]; onGone: () => void; onError: OnError }) {
+  const [editing, setEditing] = useState(false)
+  const [sure, setSure] = useState(false)
+  const row = useRef<HTMLLIElement>(null)
+  const close = (): void => { setEditing(false); setSure(false); row.current?.focus() }
+  const shop = scheduleShop(s.shop, shops)
+
+  return <li ref={row} tabIndex={-1} className={cx('py-3 outline-none!', s.by === 'blue' && !s.on && 'border-l-2 border-identity pl-3')}>
+    {editing ? <Form label={`Szerkesztés: ${s.title}`} send="Mentés" shops={shops} from={s} save={(input) => api.blue.scheduleEdit(s.id, input)} onClose={close} onError={onError} /> : <>
+      {s.by === 'blue' && <p className="text-xs font-semibold text-identity-fg">BLUE javaslata{!s.on && ' · bekapcsolásig nem fut'}</p>}
+      <h3 dir="auto" className="font-medium">{s.title}</h3>
+      <p className="text-xs text-muted-foreground">{daysText(s.days)}, {s.time}{shop && <> · <span dir="auto">{shop}</span></>}{s.lastAt && ` · legutóbb: ${day(s.lastAt)} ${clock(s.lastAt)}`}</p>
+      <p dir="auto" className="mt-1 whitespace-pre-wrap text-muted-foreground select-text">{s.task}</p>
+      <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+        <label className="mr-auto flex min-h-11 cursor-pointer items-center gap-3">
+          <Switch className="mt-0!" checked={s.on} aria-label={`Bekapcsolva: ${s.title}`} onChange={(e) => void api.blue.scheduleTurn(s.id, e.target.checked).catch(onError)} />
+          <span aria-hidden>{s.on ? 'Bekapcsolva' : 'Kikapcsolva'}</span>
+        </label>
+        {sure ? <><span className="text-muted-foreground">Biztosan törlöd?</span><Btn autoFocus onClick={close}>Mégse</Btn><Btn danger onClick={() => void api.blue.scheduleRemove(s.id).then(onGone, onError)}>Igen, törlöm</Btn></>
+          : <span className="flex gap-1"><Btn quiet onClick={() => setEditing(true)}>Szerkesztés</Btn><Btn quiet onClick={() => setSure(true)}>Törlés</Btn></span>}
+      </div>
+    </>}
+  </li>
+}
+
+function Form({ label, send, shops, from, save, onClose, onError }: { label: string; send: string; shops: BlueShop[]; from?: BlueSchedule; save: (input: BlueScheduleInput) => Promise<void>; onClose: () => void; onError: OnError }) {
+  const [input, setInput] = useState<BlueScheduleInput>(() => from ? { title: from.title, task: from.task, shop: from.shop, days: from.days, time: from.time } : { title: '', task: '', shop: null, days: [1, 2, 3, 4, 5], time: '08:00' })
+  const [busy, setBusy] = useState(false)
+  const set = (change: Partial<BlueScheduleInput>): void => setInput((old) => ({ ...old, ...change }))
+  const ready = !!input.title.trim() && !!input.task.trim() && input.days.length > 0 && !!input.time
+  const field = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg bg-card px-3 text-read ring-1 ring-input'
+  // A shop that is not on the list any more stays choosable, so saving does not move the task elsewhere.
+  const gone = input.shop && !shops.some((x) => x.slug === input.shop) ? input.shop : null
+
+  return <form aria-label={label} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }} className="mt-3 flex flex-col gap-3 motion-safe:animate-rise"
+    onSubmit={(e) => { e.preventDefault(); if (!ready || busy) return; setBusy(true); save(input).then(onClose, onError).finally(() => setBusy(false)) }}>
+    <label>Cím<input autoFocus maxLength={80} value={input.title} onChange={(e) => set({ title: e.target.value })} className={field} /></label>
+    <label>Feladat<textarea maxLength={2000} rows={4} value={input.task} onChange={(e) => set({ task: e.target.value })} className={cx(field, 'resize-y py-2 leading-6')} /></label>
+    {(shops.length > 1 || gone) && <label>Webshop<select value={input.shop ?? ''} onChange={(e) => set({ shop: e.target.value || null })} className={field}>
+      <option value="">Alapértelmezett webshop</option>
+      {gone && <option value={gone}>{gone}</option>}
+      {shops.map((s) => <option key={s.slug} value={s.slug}>{s.name}</option>)}
+    </select></label>}
+    <fieldset className="m-0 min-w-0 border-0 p-0">
+      <legend className="mb-1 p-0">Napok</legend>
+      <div className="grid grid-cols-4 gap-1 sm:grid-cols-7">{WEEK.map((w) => {
+        const on = input.days.includes(w.day)
+        return <button key={w.day} type="button" aria-label={w.name} aria-pressed={on} onClick={() => set({ days: toggleDay(input.days, w.day) })}
+          className={cx('flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-md ring-1', on ? 'bg-accent font-semibold ring-foreground/40' : 'text-muted-foreground ring-input hover:bg-secondary')}>{on && <Check aria-hidden className="size-3.5 shrink-0" />}{w.short}</button>
+      })}</div>
+    </fieldset>
+    <label className="w-40">Időpont<input type="time" required value={input.time} onChange={(e) => set({ time: e.target.value })} className={field} /></label>
+    <div className="flex flex-wrap justify-end gap-2"><Btn onClick={onClose}>Mégse</Btn><Btn primary type="submit" disabled={!ready || busy}>{send}</Btn></div>
+  </form>
+}

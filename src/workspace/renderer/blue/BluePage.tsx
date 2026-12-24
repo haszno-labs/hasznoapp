@@ -5,6 +5,7 @@ import { api } from '../api'
 import { Modal, cx, errorText } from '../shell/ui'
 import { COLUMN, Past } from './Conversation'
 import { useWaiting } from './Inbox'
+import { Knowledge } from './Knowledge'
 import { Machine } from './Machine'
 import { Btn, Skeleton } from './parts'
 import { Settings } from './Settings'
@@ -12,9 +13,10 @@ import { Side } from './Side'
 import { Start } from './Start'
 import { Team, type Tab } from './Team'
 import { Timeline } from './Timeline'
+import { MicShown } from './Voice'
 
 const PANELS_KEY = 'blue.panels'
-export type Screen = 'talk' | 'machine' | 'timeline'
+export type Screen = 'talk' | 'machine' | 'timeline' | 'knowledge'
 const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
 export function BluePage() {
@@ -94,7 +96,7 @@ export function BluePage() {
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      screen={screen} onMachine={() => setScreen('machine')} onTimeline={() => setScreen('timeline')} waiting={waiting}
+      screen={screen} onMachine={() => setScreen('machine')} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
       onCurrent={openCurrent} onPast={openPast}
       onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}
@@ -102,14 +104,15 @@ export function BluePage() {
       {error && <div role="alert" className="flex items-center gap-3 border-b border-border bg-destructive/15 px-4 py-2 text-destructive">
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span><Btn onClick={() => setError('')}>Rendben</Btn></div>}
       {screen === 'timeline' && state && <Timeline state={state} query={query} setQuery={setQuery} onCurrent={openCurrent} onPast={openPast} onSettings={() => setSettings(true)} />}
+      {screen === 'knowledge' && state && <Knowledge state={state} shops={shops} onSettings={() => setSettings(true)} onError={fail} />}
       {screen === 'machine' && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
       {/* Only hidden under the other screens: what was typed or read there stays. */}
-      <div className={screen === 'talk' ? 'contents' : 'hidden'}>
+      <MicShown.Provider value={screen === 'talk'}><div className={screen === 'talk' ? 'contents' : 'hidden'}>
       {!state ? !error && <div role="status" className={cx(COLUMN, 'pt-[12vh]')}><span className="sr-only">BLUE betöltése…</span><div className="flex flex-col items-center gap-4"><Skeleton className="size-20 rounded-full" /><Skeleton className="h-7 w-64 max-w-full" /><Skeleton className="h-36 w-full rounded-[30px]" /></div></div>
         : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={back} onStop={() => ask('stop')} onAgent={openAgent} onSettings={() => setSettings(true)} onError={fail} />
           : past ? <Past run={past} state={state} onBack={back} onSettings={() => setSettings(true)} onError={fail} />
-            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onSettings={() => setSettings(true)} onError={fail} />}
-      </div>
+            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onAgent={openAgent} onKnowledge={() => setScreen('knowledge')} onCurrent={openCurrent} onSettings={() => setSettings(true)} onError={fail} />}
+      </div></MicShown.Provider>
     </div>
     {settings && state && <Settings state={state} shop={state.run?.shop ?? (shop || null)} onClose={() => setSettings(false)} onError={fail} />}
     {question && <Modal label={question === 'new' ? 'Új beszélgetés' : 'Csapat leállítása'} onClose={() => setAsking(null)} className="w-[min(420px,92vw)]"><div className="p-5">

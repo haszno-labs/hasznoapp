@@ -139,7 +139,8 @@ function StepNode({ i, step, waits, wide, small, onAgent, light, draw, onSeen }:
       <check.Icon aria-hidden className="mt-px size-3.5 shrink-0" />
       <span className="min-w-0"><span className="sr-only">{check.word}: </span><span dir="auto">{step.check.text || check.word}</span></span>
     </span>}
-    {waits.length > 0 && <span className={cx('text-xs text-muted-foreground', wide && 'sr-only')}>Erre vár: {waits.map((w) => `${w + 1}.`).join(', ')} lépés</span>}
+    {/* A waiting step says for which, also where lines show it. */}
+    {waits.length > 0 && <span className={cx('text-xs text-muted-foreground', state !== 'waiting' && (wide || !!state) && 'sr-only')}>{state && state !== 'waiting' ? 'Előtte' : 'Erre vár'}: {waits.map((w) => `${w + 1}.`).join(', ')} lépés</span>}
   </>
   const shared = {
     className: cx('flex min-h-11 w-full min-w-0 flex-col items-start gap-1 rounded-lg bg-background px-2.5 py-2 text-left ring-1',

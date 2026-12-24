@@ -69,13 +69,16 @@ async function codexUsage(home: string): Promise<ProviderUsage> {
   return none('unavailable')
 }
 
-export function installUsage(main: WorkspaceMainContext, claudeUsage: () => ProviderUsage | null): void {
+/** Returns the same list the screen gets, for BLUE's limits. */
+export function installUsage(main: WorkspaceMainContext, claudeUsage: () => ProviderUsage | null): (refresh?: unknown) => Promise<ProviderUsage[]> {
   let cache: { at: number; codex: ProviderUsage } | null = null
-  main.handle('usage.get', async (refresh) => {
+  const get = async (refresh?: unknown): Promise<ProviderUsage[]> => {
     if (!cache || refresh === true || Date.now() - cache.at >= 60_000) cache = { at: Date.now(), codex: await codexUsage(process.env.CODEX_HOME || path.join(homedir(), '.codex')) }
     const claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')
     // Claude Code hands its numbers to the status line of the terminals opened here; the login token is never read.
     const claude: ProviderUsage = claudeUsage() ?? { provider: 'claude', state: existsSync(claudeHome) ? 'unavailable' : 'not-installed', plan: null, windows: [], measuredAt: null }
     return [claude, cache.codex]
-  })
+  }
+  main.handle('usage.get', get)
+  return get
 }

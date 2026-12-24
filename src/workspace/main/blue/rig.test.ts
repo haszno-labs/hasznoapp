@@ -1,0 +1,145 @@
+// The rig of the tests that drive BLUE through its own tools: the app with stand-ins for tmux, the computer's agents, Haszno
+// and the phone's link. It holds no test of its own.
+import assert from 'node:assert/strict'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import type { TestContext } from 'node:test'
+import type { BlueMachineAsk, BlueState, WorkspaceMainContext } from '../../types'
+import { ok, parseRpc, type ToolResult } from './gate'
+import { installBlue } from './index'
+import { PanelBusy, type Machine, type MachineAgent } from './machine'
+
+/** Kept from before any mock, so real programs and sockets get their time. */
+const realTimeout = globalThis.setTimeout
+export const settle = (): Promise<void> => new Promise((done) => { realTimeout(done, 40) })
+/** step: how far a mocked clock moves on each look. */
+export async function until(t: TestContext, done: () => boolean | Promise<boolean>, step = 0): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (await done()) return
+    if (step) t.mock.timers.tick(step)
+    await settle()
+  }
+  assert.fail('did not happen')
+}
+export const mockClock = (t: TestContext): void => t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+export const tick = async (t: TestContext, ms: number): Promise<void> => { t.mock.timers.tick(ms); await settle() }
+
+export const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `Agent ${n}`, where: `a:0.${n} bolt`, state: 'working', ...more })
+export const CHOICE = { text: 'Do you want to run this command?\nrm -rf build', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }
+
+export async function rig(t: TestContext, free: boolean, run: (r: Rig) => Promise<void>, o: Options = {}): Promise<void> {
+  const r = await setUp(free, o)
+  try { await run(r) } finally {
+    // The real clock again, so that closing can finish.
+    t.mock.timers.reset()
+    await r.close()
+  }
+}
+
+/** state: more for the saved file the app starts with. at: what the app's clock shows at the start. */
+export interface Options { state?: Record<string, unknown>; at?: Date }
+export type Rig = Awaited<ReturnType<typeof setUp>>
+export const skip = process.platform === 'win32' ? 'no tmux on Windows' : false
+
+async function setUp(free: boolean, o: Options) {
+  const box = mkdtempSync(path.join(tmpdir(), 'hmc-'))
+  const home = process.env.HOME
+  process.env.HOME = box // the machine switch installs the `blue` command into the home folder
+  const told = path.join(box, 'told')
+  const tmux = path.join(box, 'tmux')
+  writeFileSync(tmux, `#!/bin/sh
+case "$*" in
+  *new-session*) echo '%0' ;;
+  *split-window*) echo '%1' ;;
+  *list-panes*) printf '%%0 0\\n%%1 0\\n' ;;
+  *display-message*) echo 0 ;;
+  *load-buffer*) cat >> '${told}'; echo >> '${told}' ;;
+esac
+`)
+  chmodSync(tmux, 0o755)
+  const command = path.join(box, 'command')
+  writeFileSync(command, '#!/bin/sh\n# haszno-blue: stand-in\n')
+  mkdirSync(path.join(box, 'blue'))
+  writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: free, ...o.state }))
+
+  const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** Added to the app's clock. */ skew: number } =
+    { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', screen: 'első sor\nKész: három fájl', free: null, skew: o.at ? o.at.getTime() - Date.now() : 0 }
+  const notices: string[] = []
+  const calls: unknown[][] = []
+  const machine: Machine = {
+    list: async () => knobs.agents.map((a) => ({ ...a })),
+    read: async () => knobs.screen,
+    waiting: async () => [],
+    show: async () => undefined,
+    send: async (id, text) => { calls.push(['send', id, text]); if (knobs.busy-- > 0) throw new PanelBusy('Its owner is typing there.') },
+    open: async (o, alive) => {
+      calls.push(['open', o])
+      await knobs.hold
+      if (o.name === knobs.broken) throw new Error('There is no such folder.')
+      if (!alive?.()) { calls.push(['stopped']); throw new Error('Stopped.') }
+      const made = agent(5 + knobs.agents.filter((a) => a.own).length, { kind: o.kind, title: o.name, own: true })
+      knobs.agents.push(made)
+      return made
+    },
+    interrupt: async (id) => { calls.push(['interrupt', id]) },
+    prompt: async () => knobs.choice,
+    choose: async (id, key, text) => { calls.push(['choose', id, key, text]) },
+    close: async (id) => { calls.push(['close', id]) }
+  }
+
+  const handlers = new Map<string, (...a: unknown[]) => unknown>()
+  const main: WorkspaceMainContext = {
+    userDataDir: box, handle: (c, fn) => void handlers.set(c, fn), on: () => undefined, send: () => undefined, pickFolder: async () => null,
+    openPath: async () => undefined, trash: async () => undefined, notify: (title) => void notices.push(title), log: () => undefined
+  }
+  let commanded = false
+  const blue = installBlue(main, {
+    socket: `haszno-test-${process.pid}`, machine: () => machine, freeMemory: () => knobs.free, now: () => Date.now() + knobs.skew,
+    access: { origin: 'https://haszno.test', get: () => ({ token: 'haszno_kulcs', scope: 'write' }), connect: async () => null, openEditor: () => undefined },
+    find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? '/bin/true' : null, command, isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
+    haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
+    fetch: (async (_url: string, init: RequestInit) => {
+      if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      const { acks } = JSON.parse(init.body as string) as { acks: unknown[] }
+      if (acks.length) commanded = true
+      return new Response(JSON.stringify({ commands: commanded ? [] : [{ id: '00000000-0000-4000-8000-00000000000a', kind: 'say', text: 'Hogy állsz?', shop: null }], pollSeconds: 2 }), { status: 200 })
+    }) as typeof fetch
+  })
+  const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T
+  const state = (): Promise<BlueState> => call('blue.state')
+  await call('blue.start', 'Munka', 'bolt')
+  /** The key of the run there is now: a new run has a new one. */
+  const server = (who: string): { url: string; headers: Record<string, string> } => {
+    const runs = path.join(box, 'blue', 'runs')
+    return (JSON.parse(readFileSync(path.join(runs, readdirSync(runs)[0]!, who, 'mcp.json'), 'utf8')) as { mcpServers: { blue: { url: string; headers: Record<string, string> } } }).mcpServers.blue
+  }
+  // Not fetch: its own timers must not meet the mocked ones.
+  const tool = (name: string, args: Record<string, unknown> = {}, who = 'blue'): Promise<ToolResult> => new Promise((resolve, reject) => {
+    const { url, headers } = server(who)
+    const req = request(url, { method: 'POST', headers }, (res) => {
+      let body = ''
+      res.setEncoding('utf8').on('data', (d: string) => { body += d }).on('end', () => resolve(parseRpc(body).result as ToolResult))
+    })
+    req.on('error', reject)
+    req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }))
+  })
+  return {
+    box, knobs, calls, notices, tool, call, state,
+    /** Everything typed into BLUE's panel. */
+    told: (): string => { try { return readFileSync(told, 'utf8') } catch { return '' } },
+    did: (what: string): unknown[][] => calls.filter((c) => c[0] === what),
+    asks: async (): Promise<BlueMachineAsk[]> => (await state()).asks as BlueMachineAsk[],
+    async close(): Promise<void> {
+      await call('blue.stop').catch(() => undefined)
+      blue.dispose()
+      process.env.HOME = home
+      // A save may still be on its way into the folder: each try waits for the disk and lists the files anew.
+      for (let left = 10; ; left--) {
+        try { return await rm(box, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }) } catch (err) { if (!left) throw err }
+      }
+    }
+  }
+}

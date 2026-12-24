@@ -35,3 +35,13 @@ await build({
   entryPoints: ['src/workspace/preload.ts'], outfile: 'dist/workspace/preload.js',
   bundle: true, platform: 'node', format: 'cjs', external: ['electron']
 })
+// BLUE's small window: its own page and its own, much narrower preload.
+await build({
+  entryPoints: { app: 'src/workspace/renderer/mini/main.tsx' }, outdir: join(out, 'mini'), bundle: true, format: 'iife', platform: 'browser', target: 'chrome140',
+  jsx: 'automatic', minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'linked'
+})
+copyFileSync('src/workspace/renderer/mini/index.html', join(out, 'mini', 'index.html'))
+await build({
+  entryPoints: ['src/workspace/mini-preload.ts'], outfile: 'dist/workspace/mini-preload.js',
+  bundle: true, platform: 'node', format: 'cjs', external: ['electron']
+})

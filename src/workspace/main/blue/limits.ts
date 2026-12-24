@@ -1,0 +1,147 @@
+// How much may start now, and who should get a piece of work. It only reads figures the app has already (memory, the
+// running agents, the plan usage of usage.ts); it asks no server and reads no login. An unknown figure never blocks.
+import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { freemem } from 'node:os'
+import type { ProviderUsage, UsageProvider } from '../../types'
+
+export type Program = 'claude' | 'codex' | 'worker'
+/** hard: needs judgement. mechanical: simple, repetitive, easy to check. */
+export type TaskKind = 'hard' | 'mechanical'
+export interface MayStart { ok: boolean; /** For the owner. */ reason: string; /** For BLUE. */ told: string }
+export interface Advice { program: Program; /** For the owner. */ reason: string; /** For BLUE. */ told: string }
+
+export const AGENT_BYTES = 700 * 1024 ** 2
+export const RESERVE_BYTES = 2 * 1024 ** 3
+export const RUNNING_MAX = 12
+/** With less of the plan left an agent would stop almost at once. */
+export const MIN_LEFT_PCT = 3
+
+const NAMES: Record<UsageProvider, string> = { claude: 'Claude', codex: 'Codex' }
+
+// ── Memory ──────────────────────────────────────────────────────────────────
+
+export function parseMeminfo(text: string): number | null {
+  const m = /^MemAvailable:\s+(\d+)\s*kB/m.exec(text)
+  return m ? Number(m[1]) * 1024 : null
+}
+/** macOS counts only the unused pages as free; what it can give back at once belongs to them. */
+export function parseVmStat(text: string): number | null {
+  const size = Number(/page size of (\d+) bytes/.exec(text)?.[1])
+  const pages = ['free', 'inactive', 'speculative'].map((k) => Number(new RegExp(`^Pages ${k}:\\s+(\\d+)\\.`, 'm').exec(text)?.[1]))
+  return size > 0 && pages.every(Number.isFinite) ? size * pages.reduce((a, b) => a + b, 0) : null
+}
+export async function systemFreeMemory(platform: NodeJS.Platform = process.platform): Promise<number | null> {
+  if (platform === 'linux') {
+    try { return parseMeminfo(readFileSync('/proc/meminfo', 'utf8')) } catch { return null }
+  }
+  if (platform === 'darwin') {
+    return new Promise((done) => {
+      execFile('/usr/bin/vm_stat', [], { timeout: 3000, env: { LC_ALL: 'C' }, maxBuffer: 64 * 1024 }, (err, out) => done(err ? null : parseVmStat(out)))
+    })
+  }
+  return freemem() // Windows: the available memory
+}
+
+// ── Plans ───────────────────────────────────────────────────────────────────
+
+interface Left { pct: number; label: string; resetsAt: string | null }
+
+/** The fullest window decides; one that has reset since it was measured counts as unused. null: not known. */
+export function planLeft(usage: ProviderUsage | undefined, now: Date): Left | null {
+  let worst: Left | null = null
+  for (const w of usage?.windows ?? []) {
+    if (!Number.isFinite(w.usedPct)) continue
+    const over = w.resetsAt !== null && Date.parse(w.resetsAt) <= now.getTime()
+    const pct = over ? 100 : Math.min(100, Math.max(0, 100 - w.usedPct))
+    if (!worst || pct < worst.pct) worst = { pct, label: w.label, resetsAt: over ? null : w.resetsAt }
+  }
+  return worst
+}
+
+const two = (n: number): string => String(n).padStart(2, '0')
+function resetText(iso: string | null): string {
+  const d = new Date(iso ?? '')
+  return Number.isNaN(d.getTime()) ? '' : ` (megújul: ${d.getMonth() + 1}. ${d.getDate()}. ${two(d.getHours())}:${two(d.getMinutes())})`
+}
+const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1)
+
+// ── The answers ─────────────────────────────────────────────────────────────
+
+export interface LimitsDeps {
+  /** The same list the screen gets from 'usage.get'. */
+  usage(): ProviderUsage[] | Promise<ProviderUsage[]>
+  /** Agents BLUE itself started that are at work or open now; the owner's own do not count. */
+  running(): number | Promise<number>
+  /** Whether the fcc-worker program is installed. */
+  hasWorker(): boolean | Promise<boolean>
+  /** Bytes; null when the computer does not say. */
+  freeMemory?: () => number | null | Promise<number | null>
+  now?: () => Date
+}
+export interface Limits {
+  /** pending: agents already allowed that may not have taken their memory yet (the earlier steps of a plan). */
+  mayStart(program: Program, pending?: number): Promise<MayStart>
+  advice(kind: TaskKind): Promise<Advice>
+}
+
+export function createLimits(deps: LimitsDeps): Limits {
+  const now = deps.now ?? (() => new Date())
+  const free = deps.freeMemory ?? (() => systemFreeMemory())
+  /** A figure that cannot be had is unknown, never a no. */
+  const figure = async <T>(get: () => T | Promise<T>): Promise<T | null> => { try { return await get() } catch { return null } }
+
+  async function mayStart(program: Program, pending = 0): Promise<MayStart> {
+    const no = (reason: string, told: string): MayStart => ({ ok: false, reason, told })
+    const running = await figure(deps.running)
+    // Not plus pending: an opened agent is in the figure already.
+    if (running !== null && running >= RUNNING_MAX) {
+      return no(`BLUE már ${running} ügynököt futtat, egyszerre legfeljebb ${RUNNING_MAX} futhat.`, `${running} agents you started are running already; at most ${RUNNING_MAX} at once. Wait until one has finished.`)
+    }
+    const bytes = await figure(free)
+    const need = RESERVE_BYTES + (pending + 1) * AGENT_BYTES
+    if (bytes !== null && bytes < need) {
+      return no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`)
+    }
+    if (program !== 'worker') {
+      const left = planLeft((await figure(deps.usage))?.find((u) => u.provider === program), now())
+      if (left && left.pct < MIN_LEFT_PCT) {
+        return no(`A ${NAMES[program]}-előfizetés kerete elfogyott (${left.label})${resetText(left.resetsAt)}.`,
+          `The ${NAMES[program]} plan is used up (${left.label} window${left.resetsAt ? `, resets at ${left.resetsAt}` : ''}). Use another program or wait.`)
+      }
+    }
+    return { ok: true, reason: 'Indulhat.', told: 'It may start.' }
+  }
+
+  async function advice(kind: TaskKind): Promise<Advice> {
+    const worker = await figure(deps.hasWorker) === true
+    if (kind === 'mechanical' && worker) {
+      return { program: 'worker', reason: 'Egyszerű, gépies munka: az ingyenes fcc-worker elvégzi.', told: 'Simple mechanical work: give it to the free fcc-worker, and check what it did.' }
+    }
+    const usage = await figure(deps.usage) ?? []
+    const at = now()
+    const there = (['claude', 'codex'] as const).flatMap((p) => {
+      const u = usage.find((x) => x.provider === p)
+      return u?.state === 'not-installed' || u?.state === 'signed-out' ? [] : [{ p, left: planLeft(u, at) }]
+    })
+    if (!there.length) {
+      return worker
+        ? { program: 'worker', reason: 'Sem a Claude, sem a Codex nem használható; marad az fcc-worker.', told: 'Neither Claude nor Codex can be used; only the fcc-worker is left. Check its work closely.' }
+        : { program: 'claude', reason: 'Nem látszik, melyik program használható; a Claude az alapértelmezés.', told: 'It is not known which program can be used; try claude.' }
+    }
+    // An unknown one counts as half full: a nearly empty known plan loses to it, a fresh one does not.
+    const best = there.reduce((a, b) => (b.left?.pct ?? 50) > (a.left?.pct ?? 50) ? b : a)
+    const name = NAMES[best.p]
+    if (best.left && best.left.pct < MIN_LEFT_PCT) {
+      return { program: best.p, reason: `Az előfizetések kerete elfogyott; elsőként a ${name} jöhet szóba${resetText(best.left.resetsAt)}.`, told: `The plans are used up; ${best.p} cannot start now. Wait for the reset and tell the owner.` }
+    }
+    const figures = there.map((t) => ({ name: NAMES[t.p], pct: t.left ? Math.floor(t.left.pct) : null }))
+    return {
+      program: best.p,
+      reason: `${name}: ${figures.map((f) => f.pct === null ? `a ${f.name} kerete nem ismert` : `a ${f.name} keretéből ${f.pct}% maradt`).join(', ')}.`,
+      told: `Use ${best.p}. Plan left: ${figures.map((f) => `${f.name} ${f.pct === null ? 'unknown' : `${f.pct}%`}`).join(', ')}.`
+    }
+  }
+
+  return { mayStart, advice }
+}

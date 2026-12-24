@@ -67,6 +67,8 @@ function openedAtLoginOnMac(): boolean {
 // Hungarian UI: haszno.com picks its language from navigator.language / Accept-Language. Without this the app
 // inherits the OS locale and haszno.com offers „Looks like you speak English — switch to English?”.
 app.commandLine.appendSwitch('lang', process.env.HASZNO_LANG || 'hu')
+// Without it Chromium offers no voice on Linux, and BLUE's answers cannot be read aloud.
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-dispatcher')
 const ASSETS_DIR = path.join(app.getAppPath(), 'assets')
 
 interface WindowState extends Rectangle {
@@ -294,6 +296,8 @@ function createWindow(deepLink: string | null = null): void {
   if (startHidden) mark('started hidden (tray)')
   else w.show()
   mark('window shown')
+  // It went with the last other window.
+  workspace?.reopenMini()
 }
 
 function focusWindow(): void {
@@ -764,6 +768,12 @@ if (!app.requestSingleInstanceLock()) {
     // The haszno:// link the app was started with: the first page opens it (or keeps it as the sign-in's next=).
     const initialDeepLink = takeColdStartLink(APP_ORIGIN)
 
+    // BLUE's small window alone must not keep the app running: it goes with the last other window.
+    app.on('browser-window-created', (_e, created) => created.once('closed', () => {
+      const mini = workspace?.mini()
+      if (mini && BrowserWindow.getAllWindows().every((w) => w === mini || w.isDestroyed())) workspace?.closeMini()
+    }))
+
     createWindow(initialDeepLink)
     installJumpList()
     // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
@@ -771,9 +781,12 @@ if (!app.requestSingleInstanceLock()) {
     mark('menu + features set')
 
     app.on('activate', (_e, hasVisibleWindows) => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      // BLUE's small window does not count: it is no window to come back to.
+      const mini = workspace?.mini() ?? null
+      const others = BrowserWindow.getAllWindows().filter((w) => w !== mini)
+      if (others.length === 0) createWindow()
       // macOS Dock click: bring back the window that closing only hid.
-      else if (!hasVisibleWindows) focusWindow()
+      else if (!hasVisibleWindows || mini && !others.some((w) => w.isVisible())) focusWindow()
     })
   })
 
