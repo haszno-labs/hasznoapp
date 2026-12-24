@@ -243,7 +243,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const where = `böngésző: ${cleanText(space.name, 80)}`
     if (name === 'message_browser') return messageOut({ agent: `ego:${space.id}`, to: where, text: cleanText(args.text, 2000) })
     if (typeof args.pause !== 'boolean') return refused('pause must be true or false.')
-    if (run()?.phone) return refused('Refused: the owner has written from the phone in this run, so nothing outside the webshop may be changed without the owner at the computer. A browser space cannot be paused or resumed in it; tell the owner with tell_owner.')
     await b.command(args.pause ? 'pause' : 'resume', space.id)
     note(BLUE_ID, 'machine', args.pause ? `Megállítva (${where})` : `Folytathatja (${where})`)
     return ok(args.pause ? 'Paused; the page is still open.' : 'Resumed.')
@@ -253,8 +252,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine()
     if (name === 'list_machine') return ok(await m.list())
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
-    // What BLUE reads it can repeat to the owner, and that now goes through haszno.com.
-    if (name === 'read_machine' && run()?.phone) return refused('Refused: the owner has written from the phone in this run, so the screens of other agents stay on the computer. Tell the owner with tell_owner that this needs a run started at the computer.')
     if (name === 'read_machine') return ok(await m.read(args.id))
     const to = (await m.list()).find((a) => a.id === args.id)
     if (!to) return refused('There is no such agent on this computer now. Look at list_machine again.')
@@ -412,6 +409,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
         if (!mayLeaveShop()) return refused('In this run you see the webshop only.')
+        // What BLUE reads there it could repeat to the owner, and that goes through haszno.com; a message out waits for the owner anyway.
+        if (r.phone && !name.startsWith('message_')) return refused('Refused: the owner has written from the phone in this run, so the rest of the computer can no longer be seen or changed in it. Tell the owner with tell_owner that this needs a run started at the computer.')
         if (!r.sawMachine) patch({ sawMachine: true })
         return name.endsWith('_browser') ? browserCall(name, args) : machineCall(name, args)
       default: return null
@@ -828,9 +827,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     async command(c: PhoneCommand, alive) {
       await ready
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
-      if (c.kind === 'stop') return stop()
       const key = access.get()?.token
-      if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le, és küldd el újra.')
+      if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
+      if (c.kind === 'stop') return stop()
       await pass(c.text, c.shop, 'phone', alive)
     },
     explain: (err) => err instanceof UserError ? err.message : 'Nem sikerült átadni BLUE-nak. Nézd meg a gépnél.',
@@ -840,6 +839,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         return saved.phoneDevice!
       },
       find: (id) => saved.phoneHandled.find((h) => h.id === id),
+      answered: () => saved.phoneHandled.filter((h) => h.ok !== null),
       remember
     },
     changed: show,

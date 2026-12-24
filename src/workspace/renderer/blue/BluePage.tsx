@@ -233,7 +233,7 @@ function PhoneSwitch({ state, onError }: { state: BlueState; onError: (err: unkn
     <label className="flex cursor-pointer items-start gap-3">
       <input type="checkbox" role="switch" checked={on} onChange={(e) => void api.blue.phone(e.target.checked).catch(onError)} className="mt-0.5 size-4 shrink-0 accent-brand" />
       <span><span className="font-medium">Telefonról is elérhető</span>
-        <span className="mt-1 block text-muted-foreground">Az üzeneteid és BLUE válaszai a haszno.com-on át mennek, így csak vázlat készülhet, és a gépnek meg az appnak bekapcsolva kell maradnia.</span></span>
+        <span className="mt-1 block text-muted-foreground">Az üzeneteid és BLUE válaszai a haszno.com-on át mennek, így csak vázlat készülhet, és a gépnek meg az appnak bekapcsolva kell maradnia. Ha a gépnél indított munkában BLUE az egész gépet látja, a válaszaiban onnan is lehet adat.</span></span>
     </label>
     {(on || note) && <p role="status" className="mt-3 border-t border-border pt-3 text-muted-foreground">{note ?? PHONE_LINK[link]}</p>}
     {on && <div className="mt-2"><CopyLine text={address.replace(/^https:\/\//, '')} /></div>}

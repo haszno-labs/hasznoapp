@@ -94,7 +94,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   a webshopok listája és az, hány jóváhagyás vár a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
   lista és a javaslatok nem. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
 - **Telefonról legfeljebb vázlat készül.** A telefonról indított futás csak a webshopot látja. Ha a gépet is látó futásba írsz a telefonról, onnantól abban
-  a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, BLUE böngészőt nem állíthat meg vagy indíthat újra, és a többi ügynök képernyőjét sem olvashatja.
+  a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, és BLUE a gép többi részét már nem láthatja, és böngészőt sem állíthat meg vagy indíthat újra.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.
 - Egyszerre egy gép lehet összekötve. Kikapcsoláskor az app törli a kapcsolatot a haszno.com-ról, és a még el nem indult üzeneteket eldobja.

@@ -45,6 +45,7 @@ function rig(disk: PhoneHandled[] = []) {
     memory: {
       device: () => DEVICE,
       find: (id) => disk.find((h) => h.id === id),
+      answered: () => disk.filter((h) => h.ok !== null),
       remember: (h) => { const at = disk.findIndex((x) => x.id === h.id); if (at < 0) disk.push({ ...h }); else disk[at] = { ...h }; return true }
     },
     changed: () => undefined,
@@ -87,6 +88,37 @@ test('a command is written down before it runs, runs once over a restart, and on
   await second.pass(3000)
   assert.equal(second.ran.length, 0)
   assert.deepEqual(second.sent[1].body.acks, [{ id: A, ok: true }])
+})
+
+test('a command fetched before the computer slept does not start hours later', async () => {
+  const t = rig()
+  let finish!: () => void
+  t.command = () => new Promise<void>((done) => { finish = done })
+  t.respond = () => answer([say(A), say(B)])
+  await t.on()
+  t.respond = () => answer()
+  await t.pass(3 * 3_600_000)
+  finish()
+  await t.pass(3000)
+  assert.deepEqual(t.ran.map((r) => r.id), [A])
+  assert.match(t.disk.find((h) => h.id === B)!.error!, /lejárt/)
+})
+
+test('an answer that was not given before the app closed goes with the first sync', async () => {
+  const t = rig([{ id: A, ok: true }, { id: B, ok: null }])
+  await t.on()
+  assert.deepEqual(t.sent[0].body.acks, [{ id: A, ok: true }])
+})
+
+test('after a failed sync the state is sent again, though it did not change', async () => {
+  const t = rig()
+  await t.on()
+  t.respond = () => new Response('', { status: 500 })
+  await t.pass(3000)
+  assert.equal(t.sent[1].body.state, undefined)
+  t.respond = () => answer()
+  await t.pass(60_000)
+  assert.equal(t.sent[2].body.state?.goal, 'cél')
 })
 
 test('a command the app stopped in the middle of is answered as failed, not run again', async () => {
