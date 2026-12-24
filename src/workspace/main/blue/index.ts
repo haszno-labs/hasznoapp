@@ -273,6 +273,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const frozen = new Map<string, { run: string; account: string; args: string; same: string }>()
   /** Changes the owner allowed that have not come back yet. */
   const running = new Set<string>()
+  /** When a message was written, and to which agent. */
+  const letters = new WeakMap<BlueMessageAsk, { at: number; to?: MachineAgent }>()
   /** What a machine ask will do, gone with the ask. */
   const acts = new Map<string, Act>()
   /** Goes up when everything under way on the computer is dropped: what began before stays silent. */
@@ -289,12 +291,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** An ask lives an hour, one of Haszno only as long as its run and its key. */
   function expire(): void {
-    if (!asks.some((a) => a.kind !== 'message')) return
+    if (!asks.length) return
     const key = access.get()?.token
-    const dead = dropAsks((a) => a.kind === 'machine' ? now() - (acts.get(a.id)?.at ?? 0) >= ASK_MS : a.kind === 'haszno' && (now() - Date.parse(a.at) >= ASK_MS || !key || frozen.get(a.id)?.account !== account(key) || frozen.get(a.id)?.run !== run()?.id || !blueRuns()))
+    const dead = dropAsks((a) => a.kind !== 'haszno' ? now() - ((a.kind === 'machine' ? acts.get(a.id) : letters.get(a))?.at ?? 0) >= ASK_MS : (now() - Date.parse(a.at) >= ASK_MS || !key || frozen.get(a.id)?.account !== account(key) || frozen.get(a.id)?.run !== run()?.id || !blueRuns()))
     if (!dead.length) return
     changed()
-    if (blueRuns()) void toldByApp(`Lejárt, nem futott le: ${dead.map((a) => (a as BlueHasznoAsk | BlueMachineAsk).title).join(', ')}.`)
+    if (blueRuns()) void toldByApp(`Lejárt, nem futott le: ${dead.map((a) => a.kind === 'message' ? `üzenet neki: ${a.to}` : a.title).join(', ')}.`)
   }
   const toldByApp = (text: string): Promise<void> => tell(BLUE_ID, fromApp(oneLine(text))).catch((err) => main.log('blue: answer', err))
   function newAsk(ask: BlueAsk): void {
@@ -314,7 +316,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!to) return refused('There is no such agent on this computer now. Look at list_machine again.')
     const label = oneLine(visible(`${to.title || to.id} (${to.where})`))
     switch (name) {
-      case 'message_machine': return messageOut({ agent: to.id, to: `${to.title || to.id} (${to.where})`, text: cleanText(args.text, 4000) })
+      case 'message_machine': return messageOut({ agent: to.id, to: `${to.title || to.id} (${to.where})`, text: cleanText(args.text, 4000) }, to)
       case 'follow_machine':
         follow(to.id, label)
         return ok('You will be told once when it stops working. End your turn; do not poll.')
@@ -406,7 +408,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const job = perform(act).then(
       async (said) => { if (era === act.era) await toldByApp(`Jóváhagyva, lefutott: ${ask.title}. ${said}`) },
       async (err: unknown) => {
-        if (era === act.era) await toldByApp(run()?.phone ? `Nem sikerült: ${ask.title}.` : `Nem sikerült (${ask.title}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`)
+        if (era === act.era) await toldByApp(run()?.phone ? `Nem sikerült: ${ask.title}.` : `Nem sikerült (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}`)
         throw new UserError(`Nem sikerült: ${ask.title}. Nézd meg a paneljét.`)
       })
     if (ask.action !== 'start') return job
@@ -463,12 +465,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!followed.size) stopFollower()
     }
   }
-  async function messageOut(message: Omit<BlueMessageAsk, 'id' | 'kind'>): Promise<ToolResult> {
+  async function messageOut(message: Omit<BlueMessageAsk, 'id' | 'kind'>, to?: MachineAgent): Promise<ToolResult> {
     if (!message.text) return refused('text is required.')
     // What the owner reads must be what is sent: no characters that hide or turn words around.
     message = { ...message, text: visible(message.text) }
     if (tooMany()) return refused(TOO_MANY)
     const ask: BlueMessageAsk = { id: randomUUID(), kind: 'message', ...message }
+    letters.set(ask, { at: now(), to })
     // Shop data holds strangers' words, and the other agents can run commands: then the owner reads each message first.
     if (saved.machineFree && !run()?.phone && !run()?.sawShopData) {
       return ok(await deliver(ask) ? 'Sent.' : 'Queued: its owner is typing or scrolling there. It is tried again for 10 minutes and you are told if it cannot be delivered; do not send it again.')
@@ -477,7 +480,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     newAsk(ask)
     return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.')
   }
-  const typedTo = async (ask: BlueMessageAsk): Promise<void> => (await machine()).send(ask.agent, `[BLUE üzenete] ${ask.text}`)
+  async function typedTo(ask: BlueMessageAsk, began: number): Promise<void> {
+    const m = await machine()
+    const to = letters.get(ask)?.to
+    if (to) await sameAgent(m, to)
+    await m.send(ask.agent, `[BLUE üzenete] ${ask.text}`, () => era === began)
+  }
   /** Written down before it is typed, so nothing is ever sent without a trace. False: the panel is busy, it goes later. */
   async function deliver(ask: BlueMessageAsk): Promise<boolean> {
     note(BLUE_ID, 'machine', `${ask.to}: ${ask.text}`)
@@ -485,7 +493,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const ego = ask.agent.startsWith('ego:')
     try {
       if (ego) await (await browser()).command('say', Number(ask.agent.slice(4)), ask.text)
-      else await typedTo(ask)
+      else await typedTo(ask, began)
     } catch (err) {
       if (err instanceof PanelBusy) {
         if (era === began) sendLater(ask, RETRIES, began)
@@ -500,7 +508,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function sendLater(ask: BlueMessageAsk, left: number, began: number): void {
     const timer = setTimeout(() => {
       retries.delete(timer)
-      void typedTo(ask).then(
+      void typedTo(ask, began).then(
         () => { if (era === began) follow(ask.agent, ask.to, 2) },
         async (err: unknown) => {
           if (era !== began) return

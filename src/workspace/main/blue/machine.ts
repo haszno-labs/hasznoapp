@@ -40,7 +40,7 @@ export interface Machine {
   waiting(): Promise<BlueWaiting[]>
   /** Brings an agent's panel to the front in the owner's own tmux. */
   show(id: string): Promise<void>
-  send(id: string, text: string): Promise<void>
+  send(id: string, text: string, alive?: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
   open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string }, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. */
@@ -169,9 +169,9 @@ const HINT = /esc to|enter to|tab to|↑\/↓|ctrl\+|shift\+tab|press enter/i
  */
 export function parsePrompt(screen: string): { text: string; options: { key: string; label: string }[] } | null {
   if (busy(screen)) return null
-  // A box's left border becomes a space, so the columns stay.
+  // A box's left border becomes a space, so the columns stay. Only the drawn one: a plain | is a part of the command.
   const raw = screen.split('\n')
-  const lines = raw.map((l) => l.replace(/^(\s*)[│|]/, '$1 ').replace(/\s*[│|]?\s*$/, ''))
+  const lines = raw.map((l) => l.replace(/^(\s*)│/, '$1 ').replace(/\s*│?\s*$/, ''))
   let end = lines.length
   while (end > 0 && (!lines[end - 1].trim() || EDGE.test(lines[end - 1]) || (HINT.test(lines[end - 1]) && !OPTION.test(lines[end - 1])))) end--
 
@@ -294,6 +294,7 @@ export function createMachine(deps: MachineDeps): Machine {
     const [still, typed] = await Promise.all([find(id).catch(() => null), screen().then((s) => inputText(kind, s))])
     const ours = typed !== null && (typed.replace(/\s/g, '').startsWith(message.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
     if (still?.kind !== kind || !ours) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
+    if (!alive()) throw new Error(STOPPED)
     await tmux(server, ['send-keys', '-t', pane, 'Enter'])
   })
 
@@ -358,7 +359,7 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
     },
-    send: (id, text) => send(id, text),
+    send,
     async open({ kind, folder, name, task }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')

@@ -278,6 +278,14 @@ test('a yes does not reach another agent that got the same panel id', { skip }, 
   assert.deepEqual(r.calls, [])
 }))
 
+test('a message does not reach another agent that got the same panel id either', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.agents = [agent(1, { pid: 10 })]
+  await r.tool('message_machine', { ...ONE, text: 'Folytasd' })
+  r.knobs.agents = [agent(1, { pid: 11 })]
+  await assert.rejects(r.call('blue.answer', (await r.asks())[0]!.id, true))
+  assert.deepEqual(r.calls, [])
+}))
+
 test('switching the machine off drops the asks, the later tries and the following', { skip }, (t) => rig(t, true, async (r) => {
   mockClock(t)
   r.knobs.busy = Infinity

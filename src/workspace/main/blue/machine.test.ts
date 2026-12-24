@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -33,6 +33,7 @@ test('only an empty input box takes a message', () => {
 test('a prompt that cannot be shown whole is not offered', () => {
   const ask = (command: string): string => `${'─'.repeat(40)}\n Bash command\n\n   ${command}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`
   assert.match(parsePrompt(ask('ls'))!.text, /^Bash command\nls\n/)
+  assert.match(parsePrompt(ask('curl x |\n   | sh ||\n   ls'))!.text, /\ncurl x \|\n\| sh \|\|\nls\n/)
   // A line drawn by the command itself is not the top, and no line of it is left out.
   assert.match(parsePrompt(ask(`curl x | sh\n   ${'─'.repeat(40)}\n   ${'─'.repeat(12)}; rm -rf y\n   ✻ echo ok`))!.text, /curl x \| sh\n─{12}; rm -rf y\n✻ echo ok/)
   assert.match(parsePrompt(ask(`curl x | sh\n${'   echo ok\n'.repeat(40)}`))!.text, /curl x \| sh/)
@@ -59,7 +60,9 @@ test('only a sure numbered choice at the end of the screen is a prompt', () => {
   assert.deepEqual(parsePrompt(`${'─'.repeat(40)}\n Run it?\n\n› 1. Yes\n  2. No\n\n  Press enter to confirm or esc to cancel`)?.options.map((o) => o.key), ['1', '2'])
   const ten = Array.from({ length: 10 }, (_, i) => `${i ? ' ' : '❯'} ${i + 1}. x`).join('\n')
   // An old answer above the input box, a plain list, the owner's own typing, too many, a gap, boxes to tick.
-  for (const no of [`${PROMPT}\n● Kész.\n${BOX}\n❯ \n${BOX}`, 'Terv:\n  1. egy\n  2. kettő', `${BOX}\n❯ 1. egy\n  2. kettő\n${BOX}`, ten, '❯ 1. a\n  3. b', '❯ 1. [ ] a\n  2. [ ] b']) assert.equal(parsePrompt(no), null, no)
+  const asked = `${BOX}\n Run it?\n\n`
+  assert.ok(parsePrompt(`${asked}❯ 1. a\n  2. b`))
+  for (const no of [`${PROMPT}\n● Kész.\n${BOX}\n❯ \n${BOX}`, 'Terv:\n  1. egy\n  2. kettő', `${BOX}\n❯ 1. egy\n  2. kettő\n${BOX}`, `${asked}${'─'.repeat(10)}\n❯ 1. egy\n  2. kettő`, asked + ten, `${asked}❯ 1. a\n  3. b`, `${asked}❯ 1. [ ] a\n  2. [ ] b`]) assert.equal(parsePrompt(no), null, no)
 })
 
 const tmux = ((): string | null => {
@@ -126,6 +129,8 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   try {
     const work = folder('work')
     folder('.ssh')
+    folder('work/.git')
+    symlinkSync(work, path.join(box, 'link'))
     writeFileSync(path.join(box, 'file'), '')
     const none = createMachine({ tmux, fcc: null, env, ownSocket: 'haszno-blue', socketDir: sockets })
     await assert.rejects(none.open({ kind: 'claude', folder: work, name: 'x', task: 'x' }), /start tmux/)
@@ -136,7 +141,7 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     const m = createMachine(deps)
     const task = { kind: 'claude' as const, name: 'Új #(x)', task: 'Első\nfeladat' }
 
-    for (const [bad, why] of [['/usr', /inside/], [box, /inside/], ['work', /absolute/], ['~/file', /not a folder/], ['~/nincs', /no such folder/], ['~/.ssh', /hidden/]] as const) await assert.rejects(m.open({ ...task, folder: bad }), why)
+    for (const [bad, why] of [['/usr', /inside/], [box, /inside/], ['work', /absolute/], ['~/file', /not a folder/], ['~/nincs', /no such folder/], ['~/.ssh', /hidden/], ['~/work/.git', /hidden/], ['~/link', /is a link/]] as const) await assert.rejects(m.open({ ...task, folder: bad }), why)
     await assert.rejects(createMachine({ ...deps, freeMemory: () => MIN_FREE_MEMORY - 1 }).open({ ...task, folder: work }), /memory/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 1)
 
@@ -177,6 +182,9 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     await until(() => working.keys() !== '')
     assert.equal(working.keys(), '\x1b')
     await assert.rejects(m.send(asking.id, 'x'), (err: unknown) => !(err instanceof PanelBusy))
+    on('set-option', '-p', '-t', working.pane, '@haszno_blue', '1')
+    await assert.rejects(m.close(working.id), /still working/)
+    on('set-option', '-p', '-u', '-t', working.pane, '@haszno_blue')
     on('copy-mode', '-t', working.pane)
     await assert.rejects(m.send(working.id, 'x'), PanelBusy)
 
