@@ -113,7 +113,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   let saving: Promise<void> = Promise.resolve()
   let changes = 0, stored = 0
-  const toJson = (): string => JSON.stringify({ version: 1, ...saved })
+  const toJson = (): string => JSON.stringify({ version: 1, freeAll: true, ...saved })
   function changed(): void {
     changes++
     saving = saving.then(async () => {

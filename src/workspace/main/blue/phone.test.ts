@@ -320,7 +320,7 @@ test('from the phone only drafts; after a phone message the computer is asked ab
   const sentToWorker = path.join(box, 'sent')
   const fcc = script('fcc-worker', `if [ "$1" = status ]; then echo 'w1 running  teszt'; else echo "$@" >> '${sentToWorker}'; fi`)
   mkdirSync(path.join(box, 'blue'))
-  writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, machine: true, machineFree: true }))
+  writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: true }))
 
   const socket = `haszno-phone-${process.pid}`
   const handlers = new Map<string, (...a: unknown[]) => unknown>()

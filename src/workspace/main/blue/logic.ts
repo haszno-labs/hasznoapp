@@ -363,7 +363,8 @@ export function parseSaved(json: string): Saved {
     const past = (Array.isArray(v.past) ? v.past : []).flatMap((r: unknown) => { const p = parseRun(r); return p ? [p] : [] })
     const keys = Object.fromEntries(Object.entries(isObject(v.keys) ? v.keys : {}).filter((e): e is [string, string] => typeof e[1] === 'string' && /^[0-9a-f]{64}$/.test(e[1])))
     const port = typeof v.port === 'number' && Number.isInteger(v.port) && v.port > 1023 && v.port < 65536 ? v.port : null
-    return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
+    // Until 0.7.1 the yes was only for messages. Without freeAll it is such an old one, and starting or stopping agents needs a new yes.
+    return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true && v.freeAll === true, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
       chiefKey: isText(v.chiefKey, 100) ? v.chiefKey : null, suggestions: (Array.isArray(v.suggestions) ? v.suggestions : []).flatMap(parseSuggestion).slice(-SUGGESTIONS_MAX),
       daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null,
       marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)),
