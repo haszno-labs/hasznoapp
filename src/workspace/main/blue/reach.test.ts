@@ -75,7 +75,7 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
   const acks: { id: string; ok: boolean; error?: string }[] = []
   const got: { seen?: PhoneState } = {}
   const blue = installBlue(main, {
-    socket, now: () => clock, access: { origin: 'https://haszno.test', get: () => ({ token, scope: 'write' }), connect: () => undefined, openEditor: () => undefined },
+    socket, now: () => clock, access: { origin: 'https://haszno.test', get: () => ({ token, scope: 'write' }), connect: async () => null, openEditor: () => undefined },
     find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? claude : null, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
     haszno: {
       tools: async () => [tool('haszno_list_orders', true, { inputSchema: object }), tool('haszno_ship_order', false), tool('haszno_webshop_set_brand', false), tool('haszno_webshop_publish', false, { inputSchema: { type: 'object', properties: { slug: {} } } })],

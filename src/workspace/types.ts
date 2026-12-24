@@ -117,8 +117,8 @@ export interface BlueState {
 export interface HasznoAccess {
   origin: string
   get(): { token: string; scope: 'read' | 'write' } | null
-  /** Opens the panel where the key is made or upgraded. */
-  connect(): void
+  /** Makes or upgrades the key; where that needs the owner, it opens the main window. Resolves to why it was refused, or null. */
+  connect(): Promise<string | null>
   openEditor(): void
 }
 

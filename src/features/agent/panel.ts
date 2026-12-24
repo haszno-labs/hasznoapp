@@ -16,7 +16,7 @@ interface AgentPanelDeps {
   tokens: ReturnType<typeof createTokenStore>
   pairUrl: string
   /** A key from the app's own signed-in session: write for the shop's owner, else read; null = the approval page is needed. */
-  autoPair(scopes?: readonly AgentScope[]): Promise<PairResult | null>
+  autoPair(scopes?: readonly AgentScope[], refused?: (text: string) => void): Promise<PairResult | null>
   /** Google Ads availability (local haszno CLI); `fresh` forces a re-detect. */
   adsInfo(fresh: boolean): Promise<AdsInfo>
   adsSummary(): WeeklySummary | null
@@ -32,12 +32,16 @@ const WIDTH = 420
 const MIN_PAGE_WIDTH = 680
 const WRITE_NOTICE = 'BLUE csatlakozott a fiókodhoz, és módosíthat is. Itt minden módosítás előtt megkérdez.'
 
+export type GrantResult = 'granted' | 'panel' | 'approval' | { refused: string }
+
 export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   open(prefill?: string): void
   showSummary(): void
   toggle(): void
   handlePairLink(url: string): Promise<void>
   handlePairNavigation(url: string): boolean
+  /** A write key in one step, for BLUE's own window. 'panel': no key yet, the panel is open; 'approval': the approval page is open. */
+  grantWrite(): Promise<GrantResult>
   /** Another account (or none) is signed in now. */
   accountChanged(): void
   dispose(): void
@@ -177,28 +181,61 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   /** „Módosítási jog megadása”: swaps a read-only key for a write one, with the approval page only as the fallback. */
-  async function upgradeKey(): Promise<void> {
-    if (pairing) return
+  async function upgradeKey(): Promise<GrantResult> {
+    const busy: GrantResult = { refused: 'A csatlakoztatás már folyamatban van. Várj pár másodpercet, és próbáld újra.' }
+    if (pairing) return busy
     pairing = true
+    state.notice = { text: 'Módosítási jog kérése…', error: false }
+    publish()
     const mine = account
     let result: PairResult | null = null
+    let why = null as string | null
     try {
-      result = await deps.autoPair(['write'])
+      result = await deps.autoPair(['write'], (text) => { why = text })
       await refreshTask
     } finally {
       pairing = false
     }
-    if (disposed) return
+    if (disposed) return busy
     // The other account could not connect while this was under way.
-    if (mine !== account) return state.open ? refresh() : undefined
-    if (!result) return startPairing(true)
+    if (mine !== account) {
+      state.notice = null
+      if (state.open) await refresh()
+      return busy
+    }
+    // Haszno said no: the approval page would say the same, so say it here.
+    if (!result && why) {
+      state.notice = { text: why, error: true }
+      publish()
+      return { refused: why }
+    }
+    if (!result) {
+      state.notice = null
+      startPairing(true)
+      return 'approval'
+    }
+    let saved: GrantResult = 'granted'
     try {
       deps.tokens.set(result)
       state.notice = { text: WRITE_NOTICE, error: false }
     } catch (error) {
-      state.notice = { text: error instanceof Error ? error.message : 'Nem sikerült menteni a Haszno-kulcsot.', error: true }
+      const text = error instanceof Error ? error.message : 'Nem sikerült menteni a Haszno-kulcsot.'
+      state.notice = { text, error: true }
+      saved = { refused: text }
     }
-    await refresh()
+    if (state.open) await refresh()
+    else syncToken()
+    return saved
+  }
+
+  async function grantWrite(): Promise<GrantResult> {
+    if (disposed) return { refused: 'A főablak be van zárva.' }
+    syncToken()
+    const scope = deps.tokens.get()?.scope
+    if (scope === 'write') return 'granted'
+    if (scope === 'read') return upgradeKey()
+    open()
+    return 'panel'
   }
 
   async function loadAgent(): Promise<void> {
@@ -493,5 +530,5 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     else syncToken()
   }
 
-  return { open, accountChanged, showSummary, toggle, handlePairLink, handlePairNavigation, dispose }
+  return { open, accountChanged, showSummary, toggle, handlePairLink, handlePairNavigation, grantWrite, dispose }
 }
