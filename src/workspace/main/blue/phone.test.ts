@@ -333,7 +333,7 @@ test('from the phone only drafts; after a phone message the computer is asked ab
   const blue = installBlue(main, {
     socket, access: { origin: 'https://haszno.test', get: () => ({ token: 'haszno_kulcs', scope: 'write' }), connect: () => undefined, openEditor: () => undefined },
     find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? claude : p === 'fcc-worker' ? fcc : null, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
-    haszno: { tools: async () => [], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
+    haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
     fetch: (async (_url: string, init: RequestInit) => {
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
       synced.push(init.body as string)
@@ -373,6 +373,14 @@ test('from the phone only drafts; after a phone message the computer is asked ab
     await call('blue.start', 'Munka', 'bolt')
     assert.equal((await toWorker()).isError, undefined)
     assert.deepEqual([sentLines(), (await state()).asks.length], [1, 0])
+    // Once customers' words are read, "without asking" no longer holds in that run.
+    await call('blue.stop')
+    await call('blue.start', 'Rendelések', 'bolt')
+    assert.equal((await rpc('tools/call', { name: 'use_haszno', arguments: { name: 'haszno_list_orders', args: {}, why: 'x' } }) as ToolResult).isError, undefined)
+    assert.equal((await toWorker()).isError, undefined)
+    assert.deepEqual([sentLines(), (await state()).asks.length], [1, 1])
+    await call('blue.stop')
+    await call('blue.start', 'Munka', 'bolt')
     waiting = [{ id: B, kind: 'say', text: 'Hogy állsz?', shop: null }]
     await until(async () => waiting.length === 0)
     assert.equal((await state()).run!.phone, true)
