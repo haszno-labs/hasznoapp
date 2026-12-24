@@ -193,6 +193,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     try {
       result = await deps.autoPair(['write'], (text) => { why = text })
       await refreshTask
+    } catch {
+      // Falls through to the approval page, as when the session gave no key.
+      result = null
     } finally {
       pairing = false
     }
