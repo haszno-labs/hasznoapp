@@ -1,7 +1,8 @@
 // BLUE leading the computer's agents: what waits for the owner's yes, what is tried again and followed, what is dropped.
 // The agents and tmux are stand-ins: nothing here touches a real panel.
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -124,7 +125,10 @@ esac
       await call('blue.stop').catch(() => undefined)
       blue.dispose()
       process.env.HOME = home
-      rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+      // A save may still be on its way into the folder: each try waits for the disk and lists the files anew.
+      for (let left = 10; ; left--) {
+        try { return await rm(box, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }) } catch (err) { if (!left) throw err }
+      }
     }
   }
 }
