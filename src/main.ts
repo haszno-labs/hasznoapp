@@ -30,7 +30,8 @@ import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './fe
 import { installAutoLock } from './features/auto-lock'
 import { installDiagnostics } from './features/diagnostics'
 import type { SettingsStore } from './features/context'
-import { detectAdapter, detectAds } from './features/agent/detect'
+import { openComputer } from './features/agent/computer'
+import { detectAdapter, detectAds, findProgram } from './features/agent/detect'
 import { installAdsWeekly } from './features/agent/ads-install'
 import { createWeeklyStore } from './features/agent/ads-weekly-store'
 import type { AdsInfo } from './features/agent/ads-logic'
@@ -38,6 +39,9 @@ import { installAgentPanel } from './features/agent/panel'
 import { pairFromSession, parsePairLink } from './features/agent/pairing'
 import { createAgentSession } from './features/agent/session'
 import { createTokenStore } from './features/agent/token-store'
+import { teamEnv } from './workspace/main/blue'
+import { TMUX_SOCKET } from './workspace/main/blue/logic'
+import { createMachine, type Machine } from './workspace/main/blue/machine'
 import { installWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
 import { installSessionKeep } from './features/session-keep'
@@ -409,6 +413,14 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   const adsCommandOf = (info: AdsInfo | undefined): string | undefined => (info?.state === 'ready' ? info.path : undefined)
   // The session scope is always the paired token's scope: a read-only pairing never gets write tools, and
   // „Javaslatok végrehajtása” only starts a fresh conversation (execute=true still asks every time).
+  // The computer's tmux agents for the side chat. The same one while the programs are: it writes into panels one after another.
+  let machine: { programs: string; made: Machine } | null = null
+  const computerAgents = async (): Promise<Machine> => {
+    const [tmux, fcc] = await Promise.all([findProgram('tmux'), findProgram('fcc-worker')])
+    const programs = `${tmux}\n${fcc}`
+    if (machine?.programs !== programs) machine = { programs, made: createMachine({ tmux, fcc, env: teamEnv(process.env), ownSocket: TMUX_SOCKET }) }
+    return machine.made
+  }
   let currentAds: string | undefined
   let currentScope: AgentScope | undefined
   const panel = installAgentPanel(agentCtx, {
@@ -446,7 +458,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
       current = createAgentSession({
         command, claude: detected?.claude, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
-        token: saved.token, scope, adsCommand, log: agentCtx.log
+        token: saved.token, scope, adsCommand, log: agentCtx.log,
+        ...(process.platform !== 'win32' && { computer: () => openComputer({ machine: computerAgents, log: agentCtx.log }) })
       })
       active = saved
       currentScope = scope
