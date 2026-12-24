@@ -1,0 +1,159 @@
+// The owner's webshop repositories, as linked in Haszno (Kód-repók): the ones that are already on this computer are added
+// to the projects by themselves, the others can be downloaded with one click.
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import * as path from 'node:path'
+import type { HasznoRepo, HasznoRepos, Project, WorkspaceMainContext } from '../types'
+import { UserError, git } from './repos'
+
+const FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}\/(?!\.{1,2}$)[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/
+const REPOS_MAX = 50
+const DEPTH = 4
+const FOLDERS_MAX = 20_000
+const SKIP = new Set(['node_modules', 'dist', 'build', 'target', 'vendor', 'AppData', 'Library'])
+/** macOS asks the user for permission when an app looks into these, so the search leaves them alone there. */
+const MAC_ASKS = new Set(['Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures'])
+
+/** The linked repositories in an answer of GET /api/shop/code-repos/my, or null when it has another shape. */
+export function parseRepos(body: unknown): string[] | null {
+  const repos = (body as { repos?: unknown } | null)?.repos
+  if (!Array.isArray(repos)) return null
+  const names = repos.map((r: unknown) => (r as { fullName?: unknown } | null)?.fullName)
+    .filter((n): n is string => typeof n === 'string' && FULL_NAME.test(n))
+  return [...new Set(names)].slice(0, REPOS_MAX)
+}
+
+/** "owner/name" in lower case of the `origin` in a git config, when it is on GitHub. */
+export function originOf(config: string): string | null {
+  const section = /^\[remote "origin"\]([^[]*)/m.exec(config)?.[1]
+  const url = section && /^\s*url\s*=\s*(\S+)\s*$/m.exec(section)?.[1]
+  const name = url && /^(?:https:\/\/(?:[^/@]+@)?|ssh:\/\/git@|git@)github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(url)?.[1]
+  return name ? name.toLowerCase() : null
+}
+const originIn = async (dir: string): Promise<string | null> => {
+  // `.git` is a file in a linked worktree: that is not the project itself.
+  try { return originOf(await readFile(path.join(dir, '.git', 'config'), 'utf8')) } catch { return null }
+}
+
+/** Where the wanted repositories are below `home`: the folder nearest to it wins. */
+export async function findRepos(home: string, wanted: ReadonlySet<string>, mac = process.platform === 'darwin'): Promise<Map<string, string>> {
+  const found = new Map<string, string>()
+  let level = [home]
+  let seen = 0
+  for (let depth = 0; depth <= DEPTH && level.length && found.size < wanted.size; depth++) {
+    const next: string[] = []
+    for (const dir of level) {
+      if (++seen > FOLDERS_MAX || found.size === wanted.size) return found
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+      if (entries.some((e) => e.name === '.git' && e.isDirectory())) {
+        const name = await originIn(dir)
+        if (name && wanted.has(name) && !found.has(name)) found.set(name, dir)
+      }
+      for (const e of entries) {
+        if (!e.isDirectory() || e.name.startsWith('.') || SKIP.has(e.name) || (mac && depth === 0 && MAC_ASKS.has(e.name))) continue
+        next.push(path.join(dir, e.name))
+      }
+    }
+    level = next
+  }
+  return found
+}
+
+export interface HasznoProjectsDeps {
+  /** The home folder: searched for the repositories, and new ones go to `Haszno` in it. */
+  home: string
+  /** GET on haszno.com with the main window's sign-in. */
+  get(path: string): Promise<Response>
+  /** Opens the page where a repository is linked. */
+  openLinking(): void
+  projects: { list(): Promise<Project[]>; addFolders(dirs: string[]): Promise<void> }
+  clone?(url: string, dir: string): Promise<void>
+}
+
+async function cloneWithGit(url: string, dir: string): Promise<void> {
+  await git(path.dirname(dir), [
+    // The user's own sign-in: whatever git has, and that of the gh program if there is one. ssh must not wait for an answer.
+    '-c', 'credential.https://github.com.helper=!gh auth git-credential', '-c', 'core.sshCommand=ssh -o BatchMode=yes',
+    'clone', '--quiet', '--', url, dir
+  ], { timeout: 15 * 60_000 })
+}
+
+export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoProjectsDeps): void {
+  const file = path.join(main.userDataDir, 'workspace-haszno.json')
+  const clone = deps.clone ?? cloneWithGit
+  /** From the last answer: only these can be downloaded, so the page cannot name a repository of its own. */
+  let linked: string[] = []
+  let places = new Map<string, string>()
+  let running: Promise<HasznoRepos> | null = null
+  const downloads = new Map<string, Promise<void>>()
+
+  /** Repositories that were added by themselves once. A project the owner took off the list does not come back alone. */
+  async function added(): Promise<string[]> {
+    try {
+      const saved: unknown = JSON.parse(await readFile(file, 'utf8'))
+      return Array.isArray(saved) ? saved.filter((n): n is string => typeof n === 'string') : []
+    } catch { return [] }
+  }
+
+  async function onList(): Promise<Set<string>> {
+    return new Set((await Promise.all((await deps.projects.list()).map((p) => originIn(p.path)))).filter((n) => n !== null))
+  }
+
+  async function look(): Promise<HasznoRepos> {
+    let res: Response
+    try { res = await deps.get('/api/shop/code-repos/my') } catch { return { state: 'failed', repos: [] } }
+    if (res.status === 401) return { state: 'signed-out', repos: [] }
+    if (res.status === 403) return { state: 'not-owner', repos: [] }
+    const names = res.ok ? parseRepos(await res.json().catch(() => null)) : null
+    if (!names) return { state: 'failed', repos: [] }
+    linked = names
+
+    let listed = await onList()
+    const missing = names.filter((n) => !listed.has(n.toLowerCase()))
+    if (missing.length) {
+      places = await findRepos(deps.home, new Set(missing.map((n) => n.toLowerCase())))
+      const before = await added()
+      const fresh = [...places].filter(([name]) => !before.includes(name))
+      if (fresh.length) {
+        await deps.projects.addFolders(fresh.map(([, dir]) => dir))
+        await writeFile(`${file}.tmp`, JSON.stringify([...before, ...fresh.map(([name]) => name)]))
+        await rename(`${file}.tmp`, file)
+        listed = await onList()
+      }
+    }
+    return {
+      state: 'ok', linked: names.length,
+      repos: names.filter((n) => !listed.has(n.toLowerCase())).map((fullName): HasznoRepo => ({ fullName, here: places.has(fullName.toLowerCase()) }))
+    }
+  }
+
+  async function download(fullName: string): Promise<void> {
+    const base = path.join(deps.home, 'Haszno')
+    await mkdir(base, { recursive: true })
+    const dir = [fullName.split('/')[1]!, fullName.replace('/', '-')].map((n) => path.join(base, n)).find((d) => !existsSync(d))
+    if (!dir) throw new UserError('Ilyen nevű mappa már van a Haszno mappában. Add hozzá kézzel a mappát.')
+    try {
+      await clone(`https://github.com/${fullName}.git`, dir)
+    } catch (first) {
+      if (first instanceof UserError) throw first
+      main.log('workspace clone over https', first)
+      try { await clone(`git@github.com:${fullName}.git`, dir) } catch (second) {
+        main.log('workspace clone over ssh', second)
+        throw new UserError(`A(z) ${fullName} letöltése nem sikerült. Ellenőrizd, hogy ezen a gépen be vagy-e jelentkezve a GitHubra (gh auth login), és hozzáférsz-e a tárolóhoz.`)
+      }
+    }
+    await deps.projects.addFolders([dir])
+  }
+
+  main.handle('projects.haszno', () => (running ??= look().finally(() => { running = null })))
+  main.handle('projects.addHaszno', async (name) => {
+    const fullName = linked.find((n) => n === name)
+    if (!fullName) throw new UserError('Ez a tároló nincs a Hasznóhoz kötve. Frissítsd a listát.')
+    const here = places.get(fullName.toLowerCase())
+    if (here && await originIn(here) === fullName.toLowerCase()) return deps.projects.addFolders([here])
+    const job = downloads.get(fullName) ?? download(fullName).finally(() => downloads.delete(fullName))
+    downloads.set(fullName, job)
+    await job
+  })
+  main.handle('projects.linkHaszno', () => deps.openLinking())
+}

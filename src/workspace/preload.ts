@@ -14,7 +14,7 @@ const listen = (channel: string) => (listener: (...args: never[]) => void): (() 
 }
 
 const api: WorkspaceApi = {
-  projects: { list: call('projects.list'), add: call('projects.add'), remove: call('projects.remove') },
+  projects: { list: call('projects.list'), add: call('projects.add'), remove: call('projects.remove'), haszno: call('projects.haszno'), addHaszno: call('projects.addHaszno'), linkHaszno: call('projects.linkHaszno') },
   worktrees: {
     list: call('worktrees.list'), changes: call('worktrees.changes'),
     create: call('worktrees.create'), remove: call('worktrees.remove')

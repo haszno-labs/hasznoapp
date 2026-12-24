@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import { open, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { DirEntry, FileContent, Project, WorkspaceMainContext, Worktree, WorktreeLookup } from '../types'
+import type { HasznoProjectsDeps } from './haszno-projects'
 import { searchFileContents } from './file-content-search'
 
 const READ_MAX = 512 * 1024
@@ -60,7 +61,7 @@ const inside = (root: string, target: string): boolean => {
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`))
 }
 
-export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTerminal(worktreeId: string): boolean }): WorktreeLookup {
+export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTerminal(worktreeId: string): boolean }): WorktreeLookup & { projects: HasznoProjectsDeps['projects'] } {
   const file = path.join(main.userDataDir, 'workspace-projects.json')
   let projects: Project[] | null = null
   const worktrees = new Map<string, Worktree>()
@@ -148,6 +149,12 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
     return created
   }
 
+  async function addFolders(dirs: string[]): Promise<void> {
+    const list = await load()
+    const fresh = [...new Set(dirs)].filter((dir) => !list.some((p) => p.path === dir))
+    if (fresh.length) await save([...list, ...fresh.map((dir): Project => ({ id: idOf(dir), name: path.basename(dir), path: dir }))])
+  }
+
   main.handle('projects.list', load)
   main.handle('projects.add', async () => {
     const picked = await main.pickFolder()
@@ -227,5 +234,5 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
 
   main.handle('files.searchContents', (id, query) => searchFileContents(worktree(id).path, str(query)))
 
-  return { worktreePath: (id) => worktree(id).path, listWorktrees, resolveInside, worktree, createWorktree, baseRef: async (id) => defaultBase(await project(id)) }
+  return { projects: { list: load, addFolders }, worktreePath: (id) => worktree(id).path, listWorktrees, resolveInside, worktree, createWorktree, baseRef: async (id) => defaultBase(await project(id)) }
 }

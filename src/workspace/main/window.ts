@@ -7,6 +7,7 @@ import { installArtifacts } from './artifacts'
 import { installBlue } from './blue'
 import { createEyes } from './blue/eyes'
 import { installChanges } from './changes'
+import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
 import { installPreview } from './preview'
 import { installRaces } from './races'
 import { installRepos } from './repos'
@@ -17,7 +18,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess): { open(at?: 'blue'): void; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; dispose(): void } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
 
@@ -61,6 +62,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   }
   const terminals = installTerminals(main, () => repos)
   const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
+  installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
   installUsage(main, terminals.claudeUsage)
   installChanges(main, repos)
