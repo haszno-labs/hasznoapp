@@ -11,7 +11,7 @@ const pairUrl = appOrigin + '/app/asztali-app'
 const pairLink = 'haszno://pair?code=AHJKMNPZ29'
 const token: PairResult = { token: 'fixture-only', scope: 'read', expiresAt: null, shopName: 'Test' }
 
-function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[]) => Promise<PairResult | null>, session: AgentSession | null = null) {
+function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[]) => Promise<PairResult | null>, session: AgentSession | null = null, stored: PairResult | null = null) {
   const page = Object.assign(new EventEmitter(), {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}, send() {}
@@ -48,7 +48,7 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
     webContents: page, isDestroyed: () => false, getContentBounds: () => ({ width: 1100, height: 900 }),
     contentView: { children: [], addChildView() {}, removeChildView() {} }
   })
-  let saved: PairResult | null = null
+  let saved: PairResult | null = stored
   let withheld = false
   const nav = new EventEmitter()
   const visits: string[] = []
@@ -213,7 +213,7 @@ test('same-document setup opens approval, consumes only its callback and returns
   assert.equal(f.panel.handlePairNavigation(pairLink), true)
   assert.equal(f.panel.handlePairNavigation(pairLink), true)
   assert.deepEqual(await redirect, [pairUrl])
-  assert.deepEqual(f.getSaved(), token)
+  assert.deepEqual(f.getSaved(), { ...token, chosen: true })
   assert.equal(exchange.mock.callCount(), 1)
   f.page.emit('did-finish-load')
   assert.equal(f.visits.at(-1), pairUrl)
@@ -309,6 +309,42 @@ test('a read-only key is swapped for a write one with one click; the approval pa
   await settle()
   assert.equal(f.getSaved()?.scope, 'write')
   assert.deepEqual(f.visits, [])
+})
+
+test('an old read-only key becomes a write one when the panel opens, asked for once', async (t) => {
+  const asked: unknown[] = []
+  let owner = true
+  const autoPair = async (scopes?: readonly string[]): Promise<PairResult | null> => {
+    asked.push(scopes)
+    return owner ? { ...token, token: 'fixture-write', scope: 'write' } : null
+  }
+  const f = fixture(appOrigin + '/app', false, autoPair, null, token)
+  t.after(() => f.panel.dispose())
+  f.panel.open()
+  await settle()
+  assert.equal(f.getSaved()?.token, 'fixture-write')
+  assert.deepEqual(asked, [['write']])
+
+  // Not the owner: the key stays, no approval page opens, and the next opening does not ask again.
+  owner = false
+  const g = fixture(appOrigin + '/app', false, autoPair, null, token)
+  t.after(() => g.panel.dispose())
+  g.panel.open()
+  await settle()
+  g.panel.toggle()
+  g.panel.open()
+  await settle()
+  assert.deepEqual([g.getSaved(), g.visits, asked.length], [token, [], 2])
+})
+
+test('a read-only key that was picked on the approval page stays read-only', async (t) => {
+  let asked = 0
+  const chosen: PairResult = { ...token, chosen: true }
+  const f = fixture(appOrigin + '/app', false, async () => { asked++; return { ...token, scope: 'write' } }, null, chosen)
+  t.after(() => f.panel.dispose())
+  f.panel.open()
+  await settle()
+  assert.deepEqual([f.getSaved(), asked], [chosen, 0])
 })
 
 test('without a write key from the session the approval page opens and the read-only key stays', async (t) => {

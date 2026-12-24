@@ -69,6 +69,8 @@ export interface PairResult {
   scope: AgentScope
   expiresAt: string | null
   shopName: string | null
+  /** The scope was picked on the approval page: a read-only key like this is never raised by itself. */
+  chosen?: true
 }
 
 /** Deep link the haszno.com pairing page opens: haszno://pair?code=<one-time code> */

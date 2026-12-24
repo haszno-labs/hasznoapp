@@ -70,6 +70,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   let account = 0
   /** The approval page was opened to replace a read-only key. */
   let upgrading = false
+  /** A write key was already asked for this account since the start. */
+  let askedWrite = false
   let prompting: AgentSession | null = null
   let dockedViewport = false
   let ready = false
@@ -160,6 +162,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     const mine = account
     info = await deps.adapter().catch(() => null)
     if (!info?.found || disposed) return false
+    askedWrite = true
     const result = await deps.autoPair()
     // Signed out or switched account meanwhile: this key is not the current account's.
     if (!result || disposed || mine !== account || deps.tokens.get()) return syncToken()
@@ -174,6 +177,21 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       error: false
     }
     return syncToken()
+  }
+
+  /** A read-only key from before write keys were the default is swapped by itself; without an answer it stays as it is. */
+  async function raiseKey(): Promise<void> {
+    const old = deps.tokens.get()
+    if (askedWrite || pairing || activeChallenge() || old?.scope !== 'read' || old.chosen) return
+    askedWrite = true
+    if (!bound) setStatus('starting')
+    const mine = account
+    const result = await deps.autoPair(['write']).catch(() => null)
+    if (!result || disposed || mine !== account || deps.tokens.get()?.token !== old.token) return
+    try {
+      deps.tokens.set(result)
+      state.notice = { text: WRITE_NOTICE, error: false }
+    } catch { /* the old key still works */ }
   }
 
   /** „Módosítási jog megadása”: swaps a read-only key for a write one, with the approval page only as the fallback. */
@@ -203,6 +221,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
 
   async function loadAgent(): Promise<void> {
     await loadAds()
+    if (disposed) return
+    await raiseKey()
     if (disposed) return
     if (!syncToken() && !(await connect())) return setStatus('not-paired')
     if (disposed) return
@@ -371,7 +391,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       pendingPkce = null
       await refreshTask
       if (disposed || mine !== account) return
-      deps.tokens.set(result)
+      deps.tokens.set({ ...result, chosen: true })
       upgrading = false
       if (isPairingPage(page.getURL(), deps.pairUrl, pending.challenge)) ctx.navigate(deps.pairUrl)
       state.notice = { text: 'A Haszno-fiók párosítása sikerült.', error: false }
@@ -488,6 +508,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     account++
     pendingPkce = null
     upgrading = false
+    askedWrite = false
     state.notice = null
     if (state.open) void (refreshTask ?? Promise.resolve()).then(() => refresh())
     else syncToken()
