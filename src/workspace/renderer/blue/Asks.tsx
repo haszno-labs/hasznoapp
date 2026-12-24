@@ -17,7 +17,7 @@ export function Asks({ asks, onError }: { asks: BlueAsk[]; onError: OnError }) {
     answered.current = false
   }, [ask?.id])
   return <div ref={box} tabIndex={-1} className="flex min-h-0 flex-col outline-none!">
-    <p role="status" className="sr-only">{ask ? `Jóváhagyásra vár: ${ask.kind === 'haszno' ? ask.title : `üzenet neki: ${ask.to}`}` : ''}</p>
+    <p role="status" className="sr-only">{ask ? `Jóváhagyásra vár: ${ask.kind === 'message' ? `üzenet neki: ${ask.to}` : ask.title}` : ''}</p>
     {ask && <AskCard key={ask.id} ask={ask} more={asks.length - 1} onAnswer={() => { answered.current = true }} onError={onError} />}
   </div>
 }
@@ -49,8 +49,8 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     onAnswer()
     api.blue.answer(ask.id, yes).catch((err: unknown) => { setSent(false); onError(err) })
   }
-  const view = ask.kind === 'haszno' ? { title: ask.title, why: ask.why, details: ask.details, high: ask.risk === 'high', at: clock(ask.at) }
-    : { title: `Üzenet küldése: ${ask.to}`, why: 'BLUE üzenne egy másik ügynöknek a gépeden.', details: [{ label: 'Üzenet', value: ask.text }], high: false, at: '' }
+  const view = ask.kind === 'message' ? { title: `Üzenet küldése: ${ask.to}`, why: 'BLUE üzenne egy másik ügynöknek a gépeden.', details: [{ label: 'Üzenet', value: ask.text }], high: false, at: '' }
+    : { title: ask.title, why: ask.why, details: ask.details, high: ask.risk === 'high', at: ask.kind === 'haszno' ? clock(ask.at) : '' }
 
   return <article aria-label="Jóváhagyásra vár" className={cx('flex min-h-0 max-h-[52vh] max-sm:max-h-[38dvh] flex-col overflow-hidden rounded-xl bg-card ring-2 motion-safe:animate-rise', view.high ? 'ring-destructive' : 'ring-identity')}>
     <header className={cx('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs', view.high ? 'bg-destructive/15' : 'bg-identity/15')}>
@@ -70,7 +70,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
       </dl>}
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
-      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? 'Görgesd végig a kérést, utána mondhatsz igent.' : view.high ? 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.' : 'Pontosan ez fut le, és csak egyszer.'}</p>
+      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? 'Ezzel a másik ügynök parancsot futtathat a gépeden.' : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
       <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-24 max-sm:flex-1">Nem</Btn>
       <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>Igen</Btn>
     </footer>
