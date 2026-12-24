@@ -1,5 +1,25 @@
 // Texts and small rules of BLUE's page; no React here.
-import type { BlueAgentState, BlueRun, BlueState, PhoneLink } from '../../types'
+import type { BlueAgentState, BlueMessage, BlueRun, BlueState, PhoneLink } from '../../types'
+
+export const hasChanges = (run: BlueRun): boolean => !!run.draft?.after && run.draft.after !== run.draft.before
+
+/** One request and what followed it. steps: the team's own talk and saves; answers: what was said to the owner. */
+export interface Turn { ask: BlueMessage | null; steps: BlueMessage[]; answers: BlueMessage[] }
+export function turns(messages: BlueMessage[]): Turn[] {
+  const out: Turn[] = []
+  for (const m of messages) {
+    const asks = m.kind === 'message' && m.to === 'blue' && (m.from === 'owner' || m.from === 'machine')
+    if (asks || !out.length) out.push({ ask: asks ? m : null, steps: [], answers: [] })
+    if (!asks) out[out.length - 1][m.kind === 'message' && m.to === 'owner' ? 'answers' : 'steps'].push(m)
+  }
+  return out
+}
+
+/** "dec. 24." in local time. */
+export function day(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('hu', { month: 'short', day: 'numeric' })
+}
 
 export const STATE_LABEL: Record<BlueAgentState, string> = { working: 'Dolgozik', waiting: 'Rád vár', done: 'Kész', blocked: 'Elakadt', idle: 'Várakozik', stopped: 'Leállt' }
 export const STATE_DOT: Record<BlueAgentState, string> = {
@@ -21,6 +41,7 @@ export function changedPages(run: BlueRun): string[] {
 
 export function whoName(run: BlueRun, id: string): string {
   if (id === 'owner') return 'Te'
+  if (id === 'app') return 'Haszno app'
   if (id === 'blue') return 'BLUE'
   if (id === 'machine') return 'más ügynök a gépen'
   return run.agents.find((a) => a.id === id)?.name ?? 'Ügynök'
@@ -37,10 +58,14 @@ export function missing(s: BlueState): Need | null {
   return null
 }
 
-export const EXAMPLES: readonly string[] = [
-  'Frissítsd a főoldalt és a Rólunk oldalt karácsonyi hangulatúra. Az árakhoz ne nyúlj.',
-  'Nézd át az összes oldalt: javítsd a szövegeket, és szólj, ha valami hiányzik.',
-  'Készíts Gyakori kérdések és Szállítás oldalt, és tedd be őket a menübe.'
+export type Area = 'Weboldal' | 'Rendelések' | 'Árak' | 'Vásárlók' | 'Statisztika'
+/** One real request for each thing BLUE can reach. */
+export const EXAMPLES: readonly { area: Area; text: string }[] = [
+  { area: 'Weboldal', text: 'Frissítsd a főoldalt és a Rólunk oldalt karácsonyi hangulatúra. Az árakhoz ne nyúlj.' },
+  { area: 'Rendelések', text: 'Mely rendelések várnak még feladásra? Írd össze, melyik a legsürgősebb.' },
+  { area: 'Árak', text: 'Melyik terméken keresek a legkevesebbet? Javasolj új árat, de csak a jóváhagyásom után írd át.' },
+  { area: 'Vásárlók', text: 'Nézd meg a megválaszolatlan vásárlói üzeneteket, és írj mindegyikre választervet.' },
+  { area: 'Statisztika', text: 'Hogyan alakult a forgalmam az elmúlt 30 napban, és mi esett vissza?' }
 ]
 
 /** "13:45" in local time. */

@@ -66,6 +66,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   shopOnly: boolean
   /** BLUE has looked at the owner's other agents; from then on the team may use no new outside address. */
   sawMachine: boolean
+  /** BLUE has read shop data beside the webshop's design (customers, orders, messages); the same address rule applies. */
+  sawShopData?: boolean
   /** The draft before the team began and when it was done; null when Haszno did not tell. */
   draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
   /** A message from the owner's phone has entered it: from then on nothing outside the webshop happens without the owner at the computer. */
@@ -78,7 +80,10 @@ export interface BlueSuggestion { id: string; at: string; shop: string | null; p
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
 export interface BluePictures { phone: string | null; desktop: string | null }
 /** A message BLUE wants to send to an agent outside its team; the owner decides. */
-export interface BlueAsk { id: string; agent: string; to: string; text: string }
+export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to: string; text: string }
+/** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
+export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
+export type BlueAsk = BlueMessageAsk | BlueHasznoAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
 export interface BlueShop { slug: string; name: string }
@@ -90,6 +95,8 @@ export interface BlueState {
   tmux: boolean
   claude: boolean
   access: 'none' | 'read' | 'write'
+  /** Which key is active, as a hash: another one means other webshops. Null without a key. */
+  account: string | null
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]

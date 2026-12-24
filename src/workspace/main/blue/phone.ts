@@ -1,6 +1,6 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
-import type { BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
@@ -31,25 +31,34 @@ export interface PhoneState {
   summary: string | null
   agents: { name: string; page: string | null; state: string }[]
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string }[]
+  /** What waits for a yes that can only be given at the computer. */
   approvals: number
+  /** Changes in Haszno that wait for the owner's yes. */
+  asks: Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>[]
   shops: BlueShop[]
 }
-export interface PhoneCommand { id: string; kind: 'say' | 'stop'; text: string; shop: string | null }
+/** answer: text is 'yes' or 'no', ask is what is answered. */
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer'; text: string; shop: string | null; ask?: string }
 
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
 const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, max)), max)
 
+/** Only what the phone can show whole, word for word, may be answered there; the rest waits at the computer. */
+export const fitsPhone = (a: BlueHasznoAsk, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
+  d.label.length <= 60 && d.value.length <= 500 && !(sawMachine && hideSecrets(`${d.label}: ${d.value}`) !== `${d.label}: ${d.value}`))
+
 /** run: null when there is none, or when it belongs to another key. */
-export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']; approvals: number }): Omit<PhoneState, 'shops'> {
+export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']; approvals: number; asks?: readonly BlueHasznoAsk[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
+  const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
   const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : out(r?.agents.find((a) => a.id === id)?.name, 80) || 'Ügynök'
   const messages = (r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
     // The words of another agent of the computer never leave it, and neither do BLUE's words to one, or to its workers.
     if (m.from === 'machine' || m.to === 'machine') return []
     // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
     if (!r?.ownWords && m.from === 'owner' && m.text === r?.goal) return []
-    const from = m.kind === 'save' ? nameOf(m.from) : m.from === 'owner' && m.to === BLUE_ID ? 'owner' : m.from === BLUE_ID && m.to === 'owner' ? 'BLUE' : null
+    const from = m.kind === 'save' ? nameOf(m.from) : m.from === 'owner' && m.to === BLUE_ID ? 'owner' : m.from === BLUE_ID && m.to === 'owner' ? 'BLUE' : m.from === 'app' && m.to === 'owner' ? 'Haszno app' : null
     const text = out(m.text, 2000)
     return from && text ? [{ at: m.at, from, kind: m.kind, text }] : []
   })
@@ -61,7 +70,8 @@ export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: out(a.name, 80), page: a.page === null ? null : out(a.page, 80), state: a.state })),
     messages: messages.slice(-MESSAGES_MAX),
-    approvals: o.approvals
+    approvals: o.approvals + (o.asks?.length ?? 0) - here.length,
+    asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
 }
 
@@ -71,11 +81,15 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   const tooBig = (): boolean => Buffer.byteLength(JSON.stringify(state)) > STATE_MAX
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
+  // Last, the newest asks: they can still be answered at the computer.
+  state.asks = [...state.asks]
+  while (state.asks.length && tooBig()) { state.asks.pop(); state.approvals++ }
   return state
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer')) return null
+  if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
   const text = cleanText(v.text, 4000)
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null

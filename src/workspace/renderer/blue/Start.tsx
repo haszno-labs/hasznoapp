@@ -1,0 +1,74 @@
+// The first screen: BLUE's mark, one question and the composer; example requests and suggestions below.
+import { useRef } from 'react'
+import { ChartColumn, Globe, Search, ShoppingBag, Square, Tag, Users, type LucideIcon } from 'lucide-react'
+import type { BlueShop, BlueState } from '../../types'
+import { api } from '../api'
+import { cx } from '../shell/ui'
+import { BlueMark } from './BlueMark'
+import { COLUMN } from './Conversation'
+import { Suggestions } from './Inbox'
+import { EXAMPLES, missing, PHONE_LINK, type Area } from './model'
+import { Btn, Composer, CopyLine, Flags, TopBar, type OnError } from './parts'
+
+const AREA_ICON: Record<Area, LucideIcon> = { Weboldal: Globe, Rendelések: ShoppingBag, Árak: Tag, Vásárlók: Users, Statisztika: ChartColumn }
+
+interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; onSettings: () => void; onError: OnError }
+
+export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, onSettings, onError }: Props) {
+  const box = useRef<HTMLTextAreaElement>(null)
+  const need = missing(state)
+  const working = busy || state.starting
+  const start = (): void => {
+    if (need || working || !goal.trim()) return
+    setBusy(true)
+    api.blue.start(goal, shop || null).then(() => setGoal(''), onError).finally(() => setBusy(false))
+  }
+  const survey = (): void => {
+    if (need || working) return
+    setBusy(true)
+    api.blue.survey(shop || null).catch(onError).finally(() => setBusy(false))
+  }
+  const example = 'flex min-h-11 w-full items-start gap-3 rounded-lg px-3 py-3 text-left text-sm text-muted-foreground hover:bg-secondary hover:text-foreground [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0'
+
+  return <>
+    <TopBar>
+      <Flags state={state} onSettings={onSettings} />
+      {working && <Btn onClick={onStop}><Square aria-hidden />Leállítás</Btn>}
+    </TopBar>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={cx(COLUMN, 'flex flex-col gap-6 pb-10')}>
+        <header className="flex flex-col items-center gap-4 pt-[9vh] text-center">
+          <BlueMark className="size-12" />
+          <h1 className="text-2xl font-semibold tracking-tight text-balance">Mit csináljon a csapat?</h1>
+        </header>
+        {state.phone.on && state.phone.link !== 'connected' && <p role="status" className="text-center text-xs text-busy">Telefon: {state.phone.note ?? PHONE_LINK[state.phone.link]}</p>}
+        {need && <div className="rounded-2xl p-4 ring-1 ring-busy/50">
+          <h2 className="font-semibold">{need.title}</h2>
+          <p className="mt-1 text-muted-foreground">{need.text}</p>
+          {need.copy && <div className="mt-3"><CopyLine text={need.copy} /></div>}
+          {need.connect && <Btn primary className="mt-3" onClick={() => void api.blue.connect().catch(onError)}>{need.connect}</Btn>}
+        </div>}
+        <div>
+          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={setGoal} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={3}
+            placeholder="Írd le, mit szeretnél a boltodban.">
+            {shops.length > 1 ? <select aria-label="Webshop" value={shop} onChange={(e) => setShop(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
+              {shops.map((s) => <option key={s.slug} value={s.slug} className="bg-popover">{s.name}</option>)}</select>
+              : <span className="min-w-0 truncate px-2 text-muted-foreground">{shops[0]?.name}</span>}
+          </Composer>
+          {working && <p role="status" className="mt-2 flex items-center justify-center gap-2 text-muted-foreground"><span aria-hidden className="size-2 rounded-full bg-identity motion-safe:animate-pulse" />BLUE indul, ez eltarthat pár másodpercig.</p>}
+        </div>
+        <section aria-label="Példák"><h2 className="sr-only">Ilyeneket kérhetsz</h2>
+          <ul>{EXAMPLES.map(({ area, text }) => {
+            const Icon = AREA_ICON[area]
+            return <li key={area}><button type="button" disabled={working} onClick={() => { setGoal(text); box.current?.focus() }} className={example}>
+              <Icon aria-hidden /><span className="min-w-0"><span className="sr-only">{area}: </span>{text}</span></button></li>
+          })}
+            <li className="border-t border-border"><button type="button" disabled={!!need || working} onClick={survey} className={example}>
+              <Search aria-hidden /><span className="min-w-0"><span className="text-foreground">Nézd át a webshopom.</span> BLUE megmondja, mit érdemes javítani, közben semmin nem változtat.</span></button></li>
+          </ul></section>
+        <Suggestions state={state} disabled={!!need || working} onError={onError} />
+        <p className="text-center text-xs text-muted-foreground">BLUE az egész boltodat látja. A weboldal változásai vázlatba kerülnek; ami élesben változtatna, arra előbb rákérdez.</p>
+      </div>
+    </div>
+  </>
+}

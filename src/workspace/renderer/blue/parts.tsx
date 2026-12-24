@@ -1,0 +1,73 @@
+// Small pieces shared by BLUE's screens.
+import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { ArrowUp, Check, Copy, Monitor, Smartphone, Sunrise } from 'lucide-react'
+import type { BlueState } from '../../types'
+import { Button, IconButton, cx } from '../shell/ui'
+import { PHONE_LINK } from './model'
+
+export type OnError = (err: unknown) => void
+
+/** A Button with a full 44px target. quiet: no box until it is pointed at. */
+export function Btn({ className, quiet, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; danger?: boolean; quiet?: boolean }) {
+  return <Button {...rest} className={cx('min-h-11 px-4', rest.primary && 'bg-brand! text-background! hover:bg-brand/90!', quiet && 'bg-transparent! px-3! text-muted-foreground hover:bg-secondary! hover:text-foreground', className)} />
+}
+
+export function IconBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }) {
+  return <IconButton {...rest} className={cx('size-11!', className)} />
+}
+
+/** The slim line over the column: what is shown on the left, under the column's left edge when there is room. */
+export function TopBar({ left, children }: { left?: ReactNode; children?: ReactNode }) {
+  return <header className={cx('flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 pr-2 pl-[max(0.75rem,calc(50%-360px))]', left ? 'border-b border-border' : '')}>
+    <div className="flex min-w-0 items-center">{left}</div>
+    <div className="ml-auto flex items-center justify-end gap-1">{children}</div>
+  </header>
+}
+
+/** What is switched on and reaches beyond this window; a broken phone link and unasked messages stand out. */
+export function Flags({ state, onSettings }: { state: BlueState; onSettings: () => void }) {
+  const phoneDown = state.phone.on && state.phone.link !== 'connected'
+  const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs hover:bg-secondary [&_svg]:size-4'
+  return <>
+    {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={onSettings} className={cx(chip, 'text-muted-foreground')}><Sunrise aria-hidden /><span className="max-[1439px]:hidden">Reggeli átnézés</span></button>}
+    {state.machine && <button type="button" aria-label={state.machineFree ? 'Egész gép, kérdezés nélkül: beállítás' : 'Egész gép beállítása'} title={state.machineFree ? 'Egész gép, kérdezés nélkül üzenhet' : 'Egész gép'} onClick={onSettings}
+      className={cx(chip, state.machineFree ? 'text-busy' : 'text-muted-foreground')}><Monitor aria-hidden /><span className="max-[1439px]:hidden">{state.machineFree ? 'Egész gép, kérdezés nélkül' : 'Egész gép'}</span></button>}
+    {state.phone.on && <button type="button" aria-label={phoneDown ? 'Telefon: nincs kapcsolat, beállítás' : 'Telefonos elérés beállítása'} title={state.phone.note ?? PHONE_LINK[state.phone.link]} onClick={onSettings}
+      className={cx(chip, phoneDown ? 'text-busy' : 'text-muted-foreground')}><Smartphone aria-hidden />{phoneDown ? <span className="max-sm:hidden">Telefon: nincs kapcsolat</span> : <span className="max-[1439px]:hidden">Telefon</span>}</button>}
+  </>
+}
+
+/** The rounded box at the foot of the column: the text, what belongs to it, and the round send button. */
+export function Composer({ label, send, value, onChange, onSend, disabled, blocked, rows, placeholder, autoFocus, inputRef, children }: {
+  label: string; send: string; value: string; onChange: (v: string) => void; onSend: () => void; disabled: boolean; blocked: boolean; rows: number; placeholder: string; autoFocus?: boolean; inputRef?: Ref<HTMLTextAreaElement>; children?: ReactNode
+}) {
+  // One row: a single line with the button beside it. More rows: what belongs to the text sits under it.
+  const line = rows === 1
+  const extra = <div className={cx('flex min-w-0 items-center', line ? 'max-w-[35%] min-h-11 max-sm:hidden' : 'flex-1')}>{children}</div>
+  const button = <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-background [&_svg]:size-5"><ArrowUp aria-hidden /></button>
+  return <form onSubmit={(e) => { e.preventDefault(); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2')}>
+    <textarea ref={inputRef} autoFocus={autoFocus} aria-label={label} rows={rows} maxLength={4000} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} onKeyDown={onEnter(onSend)}
+      placeholder={placeholder} className={cx('block resize-none bg-transparent px-3 text-[15px] leading-6 outline-none! placeholder:text-muted-foreground', line ? 'field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 py-2.5' : 'w-full pt-2 pb-1')} />
+    {line ? <>{extra}{button}</> : <div className="flex items-center gap-2">{extra}{button}</div>}
+  </form>
+}
+
+export function CopyLine({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  return <div className="flex min-w-0 items-center gap-2 rounded-md bg-background pl-3 font-mono text-xs ring-1 ring-border">
+    <span className="min-w-0 flex-1 truncate select-text" title={text}>{text}</span>
+    <IconBtn label={done ? 'Kimásolva' : 'Másolás'} onClick={() => void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }, () => undefined)}>{done ? <Check /> : <Copy />}</IconBtn>
+  </div>
+}
+
+/** A native checkbox drawn as a switch. */
+export function Switch({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+  return <input type="checkbox" role="switch" {...rest} className={cx(
+    'relative mt-0.5 h-6 w-10 shrink-0 cursor-pointer appearance-none rounded-full bg-accent checked:bg-brand disabled:cursor-default disabled:opacity-50',
+    "before:absolute before:top-0.5 before:left-0.5 before:size-5 before:rounded-full before:bg-foreground before:content-[''] checked:before:translate-x-4 checked:before:bg-background motion-safe:before:transition-transform", className)} />
+}
+
+/** Enter sends, Shift+Enter breaks the line. */
+export const onEnter = (send: () => void) => (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
+}

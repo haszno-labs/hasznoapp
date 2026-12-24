@@ -1,0 +1,109 @@
+// BLUE's way to the rest of Haszno: which tool only reads, which is never run, and what the owner is shown before a
+// change. Pure parts; the rules are applied in the app, never by the prompt.
+import type { BlueHasznoAsk } from '../../types'
+import { cleanText, isObject, visible, type ToolDef } from './logic'
+
+/** An ask dies after this. */
+export const ASK_MS = 60 * 60_000
+export const ASKS_MAX = 5
+export const FOUND_MAX = 12
+const ROWS_MAX = 100
+const DETAILS_MAX = 20_000
+
+/** Only the server's own word makes a tool a read. Anything else, and anything without it, is a write. */
+export const isRead = (tool: ToolDef): boolean => tool.annotations?.readOnlyHint === true
+
+/** Keys, tokens, accounts and the team: never, also not with the owner's yes. */
+const REFUSED = new Set([
+  'haszno_account_configure', 'haszno_auth_revoke_token', 'haszno_catalog_connect_supplier',
+  'haszno_peers_invite_create', 'haszno_peers_invite_accept', 'haszno_peers_invite_list'
+])
+const CLOSED_PATH = /^(?:(?:api[-_])?(?:tokens?|keys?)|auth|oauth|team|members?|invites?|accounts?|sessions?|credentials?|secrets?|device|device-code|pair|pairing)$|api[-_]?key|token|secret|password|credential/i
+
+/** Why this call is never made, or null. */
+export function refusedCall(name: string, args: Record<string, unknown>): string | null {
+  if (REFUSED.has(name)) return 'Keys, tokens, accounts and the team are closed to BLUE. The owner does this in Haszno.'
+  if (name !== 'haszno_api_call') return null
+  if (typeof args.method !== 'string' || args.method.toUpperCase() !== 'GET') return 'haszno_api_call may only GET here. Use the tool made for the change (find_haszno).'
+  // No encoded or unusual signs: the path that is judged is the path that is asked for.
+  if (typeof args.path !== 'string' || !/^\/api\/[\w./-]*$/.test(args.path) || args.path.split('/').some((s) => CLOSED_PATH.test(s))) return 'This address is closed to BLUE.'
+  return null
+}
+
+const TITLES: Readonly<Record<string, string>> = {
+  haszno_webshop_publish: 'Webshop közzététele', haszno_webshop_unpublish_page: 'Oldal levétele', haszno_webshop_apply_theme_patch: 'Webshop megjelenésének módosítása',
+  haszno_webshop_update_content: 'Webshop szövegeinek módosítása', haszno_webshop_add_section: 'Új szakasz a webshopon', haszno_webshop_remove_section: 'Szakasz törlése a webshopról',
+  haszno_webshop_reorder_sections: 'Szakaszok átrendezése', haszno_webshop_duplicate_page: 'Oldal másolása', haszno_webshop_undo: 'Webshop-vázlat visszaállítása', haszno_webshop_blog_save: 'Webshop-blogbejegyzés mentése',
+  haszno_blog_publish: 'Blogbejegyzés közzététele', haszno_blog_unpublish: 'Blogbejegyzés levétele', haszno_blog_save: 'Blogbejegyzés mentése', haszno_blog_submit: 'Blogbejegyzés beküldése',
+  haszno_catalog_create_product: 'Új termék felvétele', haszno_catalog_update_product: 'Termék módosítása', haszno_catalog_bulk_edit_products: 'Termékek tömeges módosítása',
+  haszno_catalog_apply_recommended_prices: 'Ajánlott árak beállítása', haszno_catalog_reprice_shop: 'Árak újraszámolása', haszno_catalog_set_shop_pricing: 'Árazási szabály módosítása',
+  haszno_catalog_push_to_shop: 'Termékek feltöltése a boltba', haszno_catalog_toggle_listing: 'Termék listázásának átkapcsolása', haszno_catalog_approve_proposals: 'Javaslatok elfogadása',
+  haszno_products_update: 'Termék módosítása', haszno_products_apply_prices: 'Árak beállítása', haszno_products_set_listing: 'Termék listázásának módosítása',
+  haszno_ship_order: 'Rendelés feladása', haszno_approve_order: 'Rendelés jóváhagyása', haszno_reject_order: 'Rendelés elutasítása', haszno_cancel_order: 'Rendelés törlése',
+  haszno_forward_order: 'Rendelés továbbítása', haszno_create_order_invoice: 'Számla készítése', haszno_create_order_shipping_label: 'Szállítási címke készítése',
+  haszno_mark_order_cod_refused: 'Utánvét elutasítottnak jelölése', haszno_reply_to_conversation: 'Válasz egy vásárlónak', haszno_mark_conversation_read: 'Beszélgetés olvasottnak jelölése',
+  haszno_update_conversation_status: 'Beszélgetés állapotának módosítása', haszno_resolve_dispatch_delay_alert: 'Késési figyelmeztetés lezárása',
+  haszno_create_coupon: 'Új kupon', haszno_update_coupon: 'Kupon módosítása', haszno_delete_coupon: 'Kupon törlése', haszno_set_shipping_rules: 'Szállítási szabályok módosítása',
+  haszno_update_shop_settings: 'Bolt beállításainak módosítása', haszno_set_approval_threshold: 'Jóváhagyási határ módosítása', haszno_update_notification_prefs: 'Értesítések módosítása',
+  haszno_update_loyalty_settings: 'Hűségprogram módosítása', haszno_account_update_settings: 'Árrés-beállítások módosítása',
+  haszno_booking_publish: 'Időpontfoglaló közzététele', haszno_booking_apply_setup: 'Időpontfoglaló beállítása', haszno_booking_upsert_service: 'Szolgáltatás mentése',
+  haszno_booking_delete_service: 'Szolgáltatás törlése', haszno_booking_upsert_resource: 'Naptár vagy munkatárs mentése', haszno_booking_delete_resource: 'Naptár vagy munkatárs törlése',
+  haszno_booking_set_hours: 'Nyitvatartás módosítása', haszno_booking_add_closure: 'Zárva tartás felvétele', haszno_booking_set_theme: 'Időpontfoglaló megjelenése',
+  haszno_shop_create_ad: 'Új hirdetés', haszno_shop_update_ad: 'Hirdetés módosítása', haszno_shop_set_ad_status: 'Hirdetés állapotának módosítása', haszno_shop_renew_ad: 'Hirdetés megújítása',
+  haszno_shop_reply_inquiry: 'Válasz egy érdeklődőnek', haszno_shop_send_inquiry: 'Érdeklődés küldése', haszno_shop_send_message: 'Üzenet küldése', haszno_shop_send_chat_message: 'Csevegőüzenet küldése',
+  haszno_shop_make_chat_offer: 'Ajánlat küldése', haszno_shop_respond_chat_offer: 'Válasz egy ajánlatra', haszno_shop_delete_inquiry: 'Érdeklődés törlése',
+  haszno_modules_enable: 'Modul bekapcsolása', haszno_modules_disable: 'Modul kikapcsolása', haszno_modules_activate: 'Modul előfizetése', haszno_modules_cancel: 'Modul lemondása',
+  haszno_memory_remember: 'Megjegyzés elmentése', haszno_memory_forget: 'Megjegyzés törlése', haszno_data_put: 'Adat mentése', haszno_data_delete: 'Adat törlése', haszno_data_delete_collection: 'Adatgyűjtemény törlése',
+  haszno_api_call: 'Lekérdezés a Haszno API-ból'
+}
+const titleOf = (tool: ToolDef): string => TITLES[tool.name]
+  ?? (cleanText(tool.annotations?.title ?? tool.title, 120) || cleanText(cleanText(tool.description, 500).split(/(?<=[.!?])\s|\n/)[0], 120) || tool.name)
+
+/** Money, orders, publishing and what goes out to customers. */
+const HIGH_WORD = /(?:^|_)(?:publish|unpublish|order|orders|invoice|price|prices|pricing|reprice|reply|send|offer|chat|coupon|push|forward|refund|cancel|delete|remove|billing|ship|shipping|message|modules|loyalty)(?:_|$)/
+const HIGH = new Set([
+  'haszno_catalog_update_product', 'haszno_products_update', 'haszno_products_set_listing', 'haszno_catalog_toggle_listing', 'haszno_catalog_bulk_edit_products',
+  'haszno_catalog_run_rule', 'haszno_rules_run', 'haszno_rules_run_all', 'haszno_rules_trigger', 'haszno_proposals_approve', 'haszno_catalog_approve_proposals',
+  'haszno_shop_create_ad', 'haszno_shop_set_ad_status', 'haszno_shop_accept_counter', 'haszno_shop_counter_offer', 'haszno_shop_reply_inquiry',
+  'haszno_set_approval_threshold', 'haszno_account_update_settings'
+])
+export const riskOf = (tool: ToolDef): BlueHasznoAsk['risk'] =>
+  tool.annotations?.destructiveHint === true || HIGH.has(tool.name) || (tool.name !== 'haszno_api_call' && HIGH_WORD.test(tool.name)) ? 'high' : 'normal'
+
+/** The arguments without signs that hide or turn words around: what the owner reads is what runs. */
+export function cleanArgs(v: unknown): unknown {
+  if (typeof v === 'string') return visible(v)
+  if (Array.isArray(v)) return v.map(cleanArgs)
+  return isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [visible(k), cleanArgs(x)])) : v
+}
+
+/** The arguments as rows, whole; null when they are too much for a person to read before saying yes. */
+export function askDetails(args: Record<string, unknown>): BlueHasznoAsk['details'] | null {
+  const rows: BlueHasznoAsk['details'] = []
+  const walk = (v: unknown, label: string): void => {
+    if (Array.isArray(v) && v.length) return v.forEach((x, i) => walk(x, `${label}[${i + 1}]`))
+    if (isObject(v) && Object.keys(v).length) return Object.entries(v).forEach(([k, x]) => walk(x, label ? `${label}.${k}` : k))
+    rows.push({ label, value: typeof v === 'string' && v ? v : JSON.stringify(v) })
+  }
+  for (const [k, v] of Object.entries(args)) walk(v, k)
+  return rows.length > ROWS_MAX || JSON.stringify(rows).length > DETAILS_MAX ? null : rows
+}
+
+/** The same arguments in one spelling, whatever the order of their names. */
+export const canonical = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) =>
+  isObject(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x)
+
+export const askOf = (tool: ToolDef, details: BlueHasznoAsk['details'], why: string, id: string, at: string): BlueHasznoAsk =>
+  ({ id, kind: 'haszno', tool: tool.name, title: titleOf(tool), why, details, risk: riskOf(tool), at })
+
+const plain = (t: string): string => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+/** The tools whose name, Hungarian name or description holds the words of the query; the best first. */
+export function findTools(tools: readonly ToolDef[], query: string, hidden: (name: string) => boolean): { name: string; description: string; inputSchema: Record<string, unknown>; needsApproval: boolean }[] {
+  const words = [...new Set(plain(query).split(/[^a-z0-9]+/).filter((w) => w.length > 1 && w !== 'haszno'))]
+  return tools.filter((t) => !hidden(t.name) && !REFUSED.has(t.name)).map((t) => {
+    const name = plain(t.name), title = plain(TITLES[t.name] ?? ''), about = plain(t.description ?? '')
+    return { t, score: words.reduce((sum, w) => sum + (name.includes(w) ? 4 : 0) + (title.includes(w) ? 3 : 0) + (about.includes(w) ? 1 : 0), 0) }
+  }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, FOUND_MAX)
+    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) }))
+}
