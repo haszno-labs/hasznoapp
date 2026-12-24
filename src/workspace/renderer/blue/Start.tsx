@@ -1,20 +1,20 @@
-// The first screen: BLUE's mark, one question and the composer; example requests and suggestions below.
+// The first screen: BLUE's live mark, one question and a large composer; under it what is known today, or example requests.
 import { useRef, useState } from 'react'
-import { ChartColumn, Globe, Search, ShoppingBag, Square, Tag, Users, type LucideIcon } from 'lucide-react'
-import type { BlueShop, BlueState } from '../../types'
+import { ChartColumn, ChevronRight, Globe, Search, ShoppingBag, Square, Tag, Users, type LucideIcon } from 'lucide-react'
+import type { BlueShop, BlueState, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
-import { BlueMark } from './BlueMark'
+import { BlueMark, moodOf } from './BlueMark'
 import { COLUMN } from './Conversation'
-import { Suggestions } from './Inbox'
-import { EXAMPLES, missing, PHONE_LINK, type Area } from './model'
+import { Today } from './Inbox'
+import { EXAMPLES, missing, today, type Area } from './model'
 import { Btn, Composer, CopyLine, Flags, TopBar, type OnError } from './parts'
 
 const AREA_ICON: Record<Area, LucideIcon> = { Weboldal: Globe, Rendelések: ShoppingBag, Árak: Tag, Vásárlók: Users, Statisztika: ChartColumn }
 
-interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; onSettings: () => void; onError: OnError }
+interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; waiting: BlueWaiting[]; onMachine: () => void; onPast: (id: string) => void; onSettings: () => void; onError: OnError }
 
-export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, onSettings, onError }: Props) {
+export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, waiting, onMachine, onPast, onSettings, onError }: Props) {
   const box = useRef<HTMLTextAreaElement>(null)
   const need = missing(state)
   /** The key is being asked for: a second click would only be told to wait. */
@@ -31,6 +31,15 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
     api.blue.survey(shop || null).catch(onError).finally(() => setBusy(false))
   }
   const example = 'flex min-h-11 w-full items-start gap-3 rounded-lg px-3 py-3 text-left text-sm text-muted-foreground hover:bg-secondary hover:text-foreground [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0'
+  const known = today(state, waiting.length).items.length > 0
+  const examples = <ul>{EXAMPLES.map(({ area, text }) => {
+    const Icon = AREA_ICON[area]
+    return <li key={area}><button type="button" disabled={working} onClick={() => { setGoal(text); box.current?.focus() }} className={example}>
+      <Icon aria-hidden /><span className="min-w-0"><span className="sr-only">{area}: </span>{text}</span></button></li>
+  })}
+    <li className="border-t border-border"><button type="button" disabled={!!need || working} onClick={survey} className={example}>
+      <Search aria-hidden /><span className="min-w-0"><span className="text-foreground">Nézd át a webshopom.</span> BLUE megmondja, mit érdemes javítani, közben semmin nem változtat.</span></button></li>
+  </ul>
 
   return <>
     <TopBar>
@@ -39,11 +48,10 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
     </TopBar>
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className={cx(COLUMN, 'flex flex-col gap-6 pb-10')}>
-        <header className="flex flex-col items-center gap-4 pt-[9vh] text-center">
-          <BlueMark className="size-12" />
+        <header className="flex flex-col items-center gap-5 pt-[8vh] text-center">
+          <BlueMark mood={moodOf(state)} className="size-20" />
           <h1 className="text-2xl font-semibold tracking-tight text-balance">Mit csináljon a csapat?</h1>
         </header>
-        {state.phone.on && state.phone.link !== 'connected' && <p role="status" className="text-center text-xs text-busy">Telefon: {state.phone.note ?? PHONE_LINK[state.phone.link]}</p>}
         {need && <div className="rounded-2xl p-4 ring-1 ring-busy/50">
           <h2 className="font-semibold">{need.title}</h2>
           <p className="mt-1 text-muted-foreground">{need.text}</p>
@@ -51,7 +59,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           {need.connect && <Btn primary className="mt-3" disabled={connecting} onClick={() => { setConnecting(true); void api.blue.connect().catch(onError).finally(() => setConnecting(false)) }}>{connecting ? 'Kérés folyamatban…' : need.connect}</Btn>}
         </div>}
         <div>
-          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={setGoal} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={3}
+          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={setGoal} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4}
             placeholder="Írd le, mit szeretnél a boltodban.">
             {shops.length > 1 ? <select aria-label="Webshop" value={shop} onChange={(e) => setShop(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
               {shops.map((s) => <option key={s.slug} value={s.slug} className="bg-popover">{s.name}</option>)}</select>
@@ -59,16 +67,11 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           </Composer>
           {working && <p role="status" className="mt-2 flex items-center justify-center gap-2 text-muted-foreground"><span aria-hidden className="size-2 rounded-full bg-identity motion-safe:animate-pulse" />BLUE indul, ez eltarthat pár másodpercig.</p>}
         </div>
-        <section aria-label="Példák"><h2 className="sr-only">Ilyeneket kérhetsz</h2>
-          <ul>{EXAMPLES.map(({ area, text }) => {
-            const Icon = AREA_ICON[area]
-            return <li key={area}><button type="button" disabled={working} onClick={() => { setGoal(text); box.current?.focus() }} className={example}>
-              <Icon aria-hidden /><span className="min-w-0"><span className="sr-only">{area}: </span>{text}</span></button></li>
-          })}
-            <li className="border-t border-border"><button type="button" disabled={!!need || working} onClick={survey} className={example}>
-              <Search aria-hidden /><span className="min-w-0"><span className="text-foreground">Nézd át a webshopom.</span> BLUE megmondja, mit érdemes javítani, közben semmin nem változtat.</span></button></li>
-          </ul></section>
-        <Suggestions state={state} disabled={!!need || working} onError={onError} />
+        {known ? <>
+          <Today state={state} waiting={waiting} disabled={!!need || working} onMachine={onMachine} onPast={onPast} onSettings={onSettings} onError={onError} />
+          <details className="group"><summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            Mit kérhetsz még?<ChevronRight aria-hidden className="size-4 group-open:rotate-90 motion-safe:transition-transform" /></summary>{examples}</details>
+        </> : <section aria-label="Példák"><h2 className="sr-only">Ilyeneket kérhetsz</h2>{examples}</section>}
         <p className="text-center text-xs text-muted-foreground">BLUE az egész boltodat látja. A weboldal változásai vázlatba kerülnek; ami élesben változtatna, arra előbb rákérdez.</p>
       </div>
     </div>

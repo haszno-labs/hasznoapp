@@ -2,16 +2,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BlueShop, BlueState } from '../../types'
 import { api } from '../api'
-import { Modal, errorText } from '../shell/ui'
-import { Past } from './Conversation'
+import { Modal, cx, errorText } from '../shell/ui'
+import { COLUMN, Past } from './Conversation'
+import { useWaiting } from './Inbox'
 import { Machine } from './Machine'
-import { Btn } from './parts'
+import { Btn, Skeleton } from './parts'
 import { Settings } from './Settings'
 import { Side } from './Side'
 import { Start } from './Start'
 import { Team, type Tab } from './Team'
+import { Timeline } from './Timeline'
 
 const PANELS_KEY = 'blue.panels'
+export type Screen = 'talk' | 'machine' | 'timeline'
 const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
 export function BluePage() {
@@ -24,14 +27,18 @@ export function BluePage() {
   const [tab, setTabState] = useState<Tab>(savedTab)
   const [pastId, setPastId] = useState<string | null>(null)
   const [settings, setSettings] = useState(false)
-  /** The "Gépem" screen, and the agent that is open on it. */
-  const [machine, setMachine] = useState(false)
+  const [screen, setScreen] = useState<Screen>('talk')
+  const [query, setQuery] = useState('')
+  /** The earlier conversation was opened from "Idővonal": "Vissza" leads there. */
+  const fromTimeline = useRef(false)
+  /** The agent that is open on "Gépem". */
   const [agent, setAgent] = useState<string | null>(null)
   const drafts = useRef<Record<string, string>>({})
   const [asking, setAsking] = useState<{ to: 'stop' | 'new'; run: string | null } | null>(null)
   /** A start was asked for; the state that says so comes a moment later. */
   const [busy, setBusy] = useState(false)
   const fail = (err: unknown): void => setError(errorText(err))
+  const waiting = useWaiting(state?.machine ?? false)
 
   useEffect(() => {
     const load = (): void => void api.blue.state().then(setState, fail)
@@ -59,6 +66,7 @@ export function BluePage() {
   useEffect(() => {
     if (!runId) return
     setPastId(null)
+    fromTimeline.current = false
     setTabState((t) => t === 'changes' ? 'chat' : t)
   }, [runId])
 
@@ -67,8 +75,11 @@ export function BluePage() {
     // Remembering is a convenience: without storage the page just opens on the conversation.
     try { localStorage.setItem(PANELS_KEY, next === 'panels' ? '1' : '0') } catch { /* private mode or a full disk */ }
   }
-  const openStart = (): void => { setMachine(false); setPastId(null); setGoal(''); setFresh((n) => n + 1) }
-  const openAgent = (id: string): void => { setAgent(id); setMachine(true) }
+  const openStart = (): void => { setScreen('talk'); setPastId(null); setGoal(''); setFresh((n) => n + 1) }
+  const openAgent = (id: string): void => { setAgent(id); setScreen('machine') }
+  const openCurrent = (): void => { setScreen('talk'); setPastId(null); setTab('chat') }
+  const openPast = (id: string): void => { fromTimeline.current = screen === 'timeline'; setScreen('talk'); setPastId(id) }
+  const back = (): void => { setPastId(null); if (fromTimeline.current) setScreen('timeline') }
   const stop = (then: 'stop' | 'new'): void => {
     setAsking(null)
     void api.blue.stop().then(then === 'new' ? () => { openStart(); setTab('chat') } : undefined, fail)
@@ -83,20 +94,21 @@ export function BluePage() {
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      machine={machine} onMachine={() => setMachine(true)}
-      onCurrent={() => { setMachine(false); setPastId(null); setTab('chat') }} onPast={(id) => { setMachine(false); setPastId(id) }}
-      onShow={(id, zoom) => { setMachine(false); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
+      screen={screen} onMachine={() => setScreen('machine')} onTimeline={() => setScreen('timeline')} waiting={waiting}
+      onCurrent={openCurrent} onPast={openPast}
+      onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {error && <div role="alert" className="flex items-center gap-3 border-b border-border bg-destructive/15 px-4 py-2 text-destructive">
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span><Btn onClick={() => setError('')}>Rendben</Btn></div>}
-      {machine && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setMachine(false)} onSettings={() => setSettings(true)} onError={fail} />}
-      {/* Only hidden under "Gépem": what was typed or read there stays. */}
-      <div className={machine ? 'hidden' : 'contents'}>
-      {!state ? !error && <p role="status" className="p-6 text-muted-foreground">BLUE betöltése…</p>
-        : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={() => setPastId(null)} onStop={() => ask('stop')} onAgent={openAgent} onSettings={() => setSettings(true)} onError={fail} />
-          : past ? <Past run={past} state={state} onBack={() => setPastId(null)} onSettings={() => setSettings(true)} onError={fail} />
-            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} onSettings={() => setSettings(true)} onError={fail} />}
+      {screen === 'timeline' && state && <Timeline state={state} query={query} setQuery={setQuery} onCurrent={openCurrent} onPast={openPast} onSettings={() => setSettings(true)} />}
+      {screen === 'machine' && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
+      {/* Only hidden under the other screens: what was typed or read there stays. */}
+      <div className={screen === 'talk' ? 'contents' : 'hidden'}>
+      {!state ? !error && <div role="status" className={cx(COLUMN, 'pt-[12vh]')}><span className="sr-only">BLUE betöltése…</span><div className="flex flex-col items-center gap-4"><Skeleton className="size-20 rounded-full" /><Skeleton className="h-7 w-64 max-w-full" /><Skeleton className="h-36 w-full rounded-[30px]" /></div></div>
+        : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={back} onStop={() => ask('stop')} onAgent={openAgent} onSettings={() => setSettings(true)} onError={fail} />
+          : past ? <Past run={past} state={state} onBack={back} onSettings={() => setSettings(true)} onError={fail} />
+            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onSettings={() => setSettings(true)} onError={fail} />}
       </div>
     </div>
     {settings && state && <Settings state={state} shop={state.run?.shop ?? (shop || null)} onClose={() => setSettings(false)} onError={fail} />}

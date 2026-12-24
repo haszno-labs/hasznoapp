@@ -1,5 +1,5 @@
 // Texts and small rules of BLUE's page; no React here.
-import type { BlueAgentState, BlueMessage, BlueRun, BlueState, PhoneLink } from '../../types'
+import type { BlueAgentState, BlueMessage, BlueRun, BlueState, BlueSuggestion, PhoneLink } from '../../types'
 
 export const hasChanges = (run: BlueRun): boolean => !!run.draft?.after && run.draft.after !== run.draft.before
 
@@ -56,6 +56,19 @@ export function missing(s: BlueState): Need | null {
   if (s.access === 'none') return { title: 'Kösd össze a Haszno-fiókoddal', text: 'BLUE így éri el a webshopod. A kulcs ezen a gépen, titkosítva marad, az ügynökök nem látják.', connect: 'Összekötés' }
   if (s.access === 'read') return { title: 'Írási jog kell hozzá', text: 'A mostani kulcs csak olvas. BLUE írási joggal vázlatot tud menteni, közzétenni azzal sem tud.', connect: 'Írási jog megadása' }
   return null
+}
+
+export type TodayItem = { kind: 'waiting' } | { kind: 'phone' } | { kind: 'suggestion'; suggestion: BlueSuggestion } | { kind: 'last'; run: BlueRun }
+const TODAY_MAX = 4
+/** "Ma" on the first screen: only what is known, what needs the owner first. more: the suggestions that did not fit. */
+export function today(s: BlueState, waiting: number): { items: TodayItem[]; more: BlueSuggestion[] } {
+  const first: TodayItem[] = []
+  if (waiting > 0) first.push({ kind: 'waiting' })
+  if (s.phone.on && s.phone.link !== 'connected') first.push({ kind: 'phone' })
+  const run = s.past[s.past.length - 1]
+  const last: TodayItem[] = run ? [{ kind: 'last', run }] : []
+  const room = TODAY_MAX - first.length - last.length
+  return { items: [...first, ...s.suggestions.slice(0, room).map((suggestion): TodayItem => ({ kind: 'suggestion', suggestion })), ...last], more: s.suggestions.slice(room) }
 }
 
 export type Area = 'Weboldal' | 'Rendelések' | 'Árak' | 'Vásárlók' | 'Statisztika'

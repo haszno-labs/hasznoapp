@@ -31,6 +31,24 @@ export const metaOf = (row: BlueMachineRow): string => [
   row.own && 'BLUE nyitotta'
 ].filter(Boolean).join(' · ')
 
+/** A project's sign: two letters and a hue, the same every time for the same repository name. */
+export function signOf(name: string): { letters: string; hue: number } {
+  const words = name.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const letters = words.length > 1 ? [words[0], words[1]].map((w) => Array.from(w)[0]) : Array.from(words[0] ?? '?').slice(0, 2)
+  let hash = 2166136261
+  for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 16777619)
+  return { letters: letters.join('').toUpperCase(), hue: (hash >>> 0) % 360 }
+}
+
+/** Changes exactly when an agent changes its group or place in it, or comes or goes. */
+export const orderOf = (rows: readonly BlueMachineRow[]): string => JSON.stringify(GROUPS.map(([group]) => rows.filter((r) => groupOf(r.state) === group).map((r) => r.id)))
+
+/** Who waits for the owner now, and who began to since the look before. At the first look (null) nobody is news. */
+export function waitingNews(before: ReadonlySet<string> | null, rows: readonly BlueMachineRow[]): { waiting: Set<string>; news: string[] } {
+  const waiting = new Set(rows.filter((r) => groupOf(r.state) === 'waiting').map((r) => r.id))
+  return { waiting, news: before ? [...waiting].filter((id) => !before.has(id)) : [] }
+}
+
 export function search(rows: readonly BlueMachineRow[], query: string): BlueMachineRow[] {
   const words = fold(query).split(/\s+/).filter(Boolean)
   if (!words.length) return [...rows]
