@@ -117,6 +117,8 @@ try {
     await wait(500)
   })
   await capture(page)
+  // Tried on the real browser: a page still open at finish() is kept there for the owner, one more tab for every picture.
+  await page.close().catch(() => {})
 } finally {
   await task.finish({ keep: [] })
 }
