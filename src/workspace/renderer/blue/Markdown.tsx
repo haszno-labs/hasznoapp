@@ -16,12 +16,14 @@ function spans(nodes: Inline[], inLink?: boolean): ReactNode[] {
   return nodes.map((n, i) => {
     if (n.t === 'text') return n.v
     if (n.t === 'code') return <code key={i} className="rounded-sm bg-secondary px-1 py-0.5 font-mono text-[0.875em]">{n.v}</code>
+    if (n.t === 'link') {
+      if (inLink) return <span key={i}>{spans(n.c)} ({n.url})</span>
+      const label = textOf(n.c)
+      return !label || label === n.url ? <span key={i}>{anchor(n.href, n.url)}</span> : <span key={i}>{spans(n.c, true)} ({anchor(n.href, n.url)})</span>
+    }
     if (n.t === 'strong') return <strong key={i} className="font-semibold">{spans(n.c, inLink)}</strong>
     if (n.t === 'em') return <em key={i}>{spans(n.c, inLink)}</em>
-    if (n.t === 'del') return <del key={i}>{spans(n.c, inLink)}</del>
-    if (inLink) return <span key={i}>{spans(n.c)} ({n.url})</span>
-    const label = textOf(n.c)
-    return !label || label === n.url ? <span key={i}>{anchor(n.href, n.url)}</span> : <span key={i}>{spans(n.c, true)} ({anchor(n.href, n.url)})</span>
+    return <del key={i}>{spans(n.c, inLink)}</del>
   })
 }
 
