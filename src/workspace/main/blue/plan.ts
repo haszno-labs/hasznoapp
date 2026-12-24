@@ -1,7 +1,7 @@
 // Which step of an approved plan may start now. The yes covers exactly the shown steps, also those that start later, but
 // only while it is fresh: after a phone message or shop data came in, or after twelve hours, the rest needs a new one. A step
-// that waits for others starts only when the app's own check of each of them passed. Nothing of this is kept over a restart,
-// so a restart never starts a step.
+// that waits for others starts only when the app's own check of each of them passed. While a card is before the owner nothing
+// new starts. Nothing of this is kept over a restart, so a restart never starts a step.
 import type { BluePlanStep, BlueRun } from '../../types'
 
 export const YES_MS = 12 * 3_600_000
@@ -9,6 +9,9 @@ export const YES_MS = 12 * 3_600_000
 export const ROOM_RETRY_MS = 30_000
 
 type Plan = NonNullable<BlueRun['plan']>
+
+/** The step cannot start on what is there now; the owner decides. The message is for the owner. */
+export class Unsettled extends Error {}
 
 export interface PlanDeps {
   plan(): Plan | null
@@ -21,8 +24,9 @@ export interface PlanDeps {
   /** BLUE still leads this run. */
   leads(): boolean
   room(program: BluePlanStep['program'], pending: number): Promise<{ ok: boolean }>
-  /** Opens the step's agent and follows it; the task must not be given once alive() is false. Returns the agent's id. */
-  open(step: BluePlanStep, alive: () => boolean): Promise<string>
+  /** Opens the step's agent and follows it; the task must not be given once alive() is false. Returns the agent's id.
+   *  before: the steps it waited for. anyway: the owner's new yes came after it was Unsettled. */
+  open(step: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string>
   /** A step could not be started. */
   failed(name: string, err: unknown): Promise<void>
   note(text: string): void
@@ -50,6 +54,8 @@ interface Flow {
   /** When the yes was given, and what had come in by then. */ at: number; strange: number
   /** Unchecked steps the owner's new yes let through. */ passed: Set<number>
   asked: boolean; started: string[]; timer: NodeJS.Timeout | null
+  /** The owner said no, or the card ran out: not even a step that is being opened gets its task. */ dead: boolean
+  /** Steps that were Unsettled, and those the owner's new yes lets start all the same. */ unsettled: Set<number>; anyway: Set<number>
 }
 
 export function createPlan(deps: PlanDeps): PlanRunner {
@@ -57,7 +63,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
   /** One at a time: two looks must not start the same step. */
   let job: Promise<void> = Promise.resolve()
 
-  const current = (f: Flow): boolean => flow === f && f.era === deps.era()
+  const current = (f: Flow): boolean => flow === f && !f.dead && f.era === deps.era()
   const stale = (f: Flow): string | null => deps.now() - f.at > YES_MS ? 'A jóváhagyásod 12 óránál régebbi.'
     : deps.strange() !== f.strange ? 'A jóváhagyásod óta telefonos üzenet vagy bolti adat érkezett.' : null
   function setStep(i: number, to: Partial<Plan['steps'][number]>): void {
@@ -104,6 +110,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       await stopBehind(f)
       const plan = deps.plan()
       if (!plan || !current(f)) return
+      if (f.asked) break
       const done = (n: number): boolean => plan.steps[n]?.state === 'done'
       const through = (n: number): boolean => done(n) && (plan.steps[n].check?.ok === true || (plan.steps[n].check?.ok !== false && f.passed.has(n)))
       const waits = (i: number): number[] => f.steps[i]?.after ?? []
@@ -124,7 +131,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
         break
       }
       try {
-        const id = await deps.open(step, () => current(f) && !stale(f))
+        const id = await deps.open(step, () => current(f) && !stale(f), { before: waits(i).map((n) => f.steps[n]), anyway: f.anyway.has(i) })
         if (!current(f)) return
         setStep(i, { agent: id, state: 'working' })
         f.started.push(`${step.name}, id ${id}`)
@@ -133,6 +140,11 @@ export function createPlan(deps: PlanDeps): PlanRunner {
         if (!current(f)) return
         // Stopped because the yes no longer holds: it waits for a new one.
         if (stale(f)) continue
+        if (err instanceof Unsettled) {
+          f.unsettled.add(i)
+          await hold(f, err.message)
+          break
+        }
         setStep(i, { state: 'failed' })
         await deps.failed(step.name, err)
       }
@@ -151,6 +163,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
   function abandon(): void {
     const f = flow
     if (!f) return
+    f.dead = true
     stopTimer(f)
     const plan = deps.plan()
     if (plan?.steps.some((s) => s.state === 'waiting')) deps.setPlan({ ...plan, steps: plan.steps.map((s) => s.state === 'waiting' ? { ...s, state: 'failed' as const } : s) })
@@ -165,7 +178,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
   return {
     async start(title, steps) {
       drop()
-      const f: Flow = flow = { title, steps, era: deps.era(), at: deps.now(), strange: deps.strange(), passed: new Set(), asked: false, started: [], timer: null }
+      const f: Flow = flow = { title, steps, era: deps.era(), at: deps.now(), strange: deps.strange(), passed: new Set(), asked: false, started: [], timer: null, dead: false, unsettled: new Set(), anyway: new Set() }
       await advance()
       return f.started
     },
@@ -174,6 +187,8 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       const f = flow
       if (!f) return Promise.resolve()
       Object.assign(f, { at: deps.now(), strange: deps.strange(), asked: false })
+      for (const i of f.unsettled) f.anyway.add(i)
+      f.unsettled.clear()
       deps.plan()?.steps.forEach((s, i) => { if (s.state === 'done' && s.check?.ok !== false) f.passed.add(i) })
       return advance()
     },

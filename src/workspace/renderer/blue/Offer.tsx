@@ -36,6 +36,7 @@ function Card({ offer, onAnswer, onError }: { offer: BlueRuleOffer; onAnswer: ()
   return <section aria-label="Többé ne kérdezzen?" className="max-h-[38dvh] overflow-y-auto rounded-xl bg-card px-4 py-3 ring-1 ring-input motion-safe:animate-rise [overflow-wrap:anywhere]">
     <p>Háromszor igent mondtál erre: <strong className="font-semibold">{ruleText(offer)}</strong>, itt: <span dir="auto" className="font-mono text-xs">{offer.folder}</span>.</p>
     <p className="mt-1">Ezt többé ne kérdezze 30 napig?</p>
+    <p className="mt-1 text-xs text-muted-foreground">Csak addig szól, amíg BLUE az adott munkában kizárólag a te szavaidat olvasta. Ha közben más szöveget is látott, például egy másik ügynök képernyőjét, továbbra is kérdez.</p>
     {offer.action === 'message' && <p className="mt-1 text-busy">{MESSAGE_FREE}</p>}
     <div className="mt-2 flex flex-wrap justify-end gap-2">
       <Btn disabled={sent || !armed} onClick={() => answer(false)} className="max-sm:w-full">Továbbra is kérdezzen</Btn>

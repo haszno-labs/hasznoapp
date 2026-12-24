@@ -45,6 +45,14 @@ test('nothing changed is a problem, and what was dirty before the step is not it
   assert.doesNotMatch(worked.line, /new\.txt/)
 }))
 
+test('with more uncommitted files than can be written down, nothing is taken as the step\'s work', sandbox(async ({ repo, env, write }) => {
+  const checker = createCheck({ git: 'git', env, gh: null })
+  for (let i = 0; i <= 1000; i++) write(`left-${i}.txt`)
+  const mark = await checker.mark(repo)
+  assert.equal(mark, null)
+  assert.equal((await checker.check(mark)).check.ok, null)
+}))
+
 test('commits, conflict markers and an unfinished merge are found', sandbox(async ({ repo, env, git, write }) => {
   const checker = createCheck({ git: 'git', env, gh: null })
   const mark = await checker.mark(repo)

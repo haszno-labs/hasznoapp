@@ -35,7 +35,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   const schedules = createSchedule({ dir: deps.dir, now: date })
   /** Offers of a rule wait for the owner's click; after a restart the next yes offers again. */
   const offers = new Map<string, { account: string; ask: RuleAsk }>()
-  let morning: { day: string; digest: BlueDigest | null } | null = null
+  let morning: { day: string; account: string; digest: BlueDigest | null } | null = null
   let looking = false
 
   /** A run saved before runs were tagged is the owner's to see (the window lists it anyway), never BLUE's. */
@@ -90,7 +90,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
         rules: account ? rules.list(account).map(({ id, action, program, folder, used, until }) => ({ id, action, program, folder, used, until })) : [],
         offers: [...offers].flatMap(([id, o]) => o.account === account ? [{ id, action: o.ask.action as BlueRule['action'], program: o.ask.program as BlueRule['program'], folder: o.ask.folder }] : []),
         schedules: account ? schedules.list(account).map(({ id, title, task, shop, days, time, on, by, lastAt }) => ({ id, title, task, shop, days, time, on, by, lastAt })) : [],
-        digest: morning && morning.day === today && deps.seen().day !== today ? morning.digest : null
+        digest: morning && morning.day === today && morning.account === account && deps.seen().day !== today ? morning.digest : null
       }
     },
     /** The owner said yes to an ask a rule could cover. */
@@ -107,12 +107,12 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
       const account = deps.account()
       const now = date()
       const today = dayOf(now)
-      if (looking || !account || now.getHours() < MORNING_HOUR || morning?.day === today || deps.seen().day === today) return
+      if (looking || !account || now.getHours() < MORNING_HOUR || (morning?.day === today && morning.account === account) || deps.seen().day === today) return
       looking = true
       try {
         const { since } = deps.seen()
         const found = digest({ ...await deps.facts(), now, since: since ? new Date(since) : null, runs: mine(account), schedules: schedules.list(account) })
-        morning = { day: today, digest: Object.keys(found).length ? found : null }
+        morning = { day: today, account, digest: Object.keys(found).length ? found : null }
         if (morning.digest) deps.changed()
       } finally { looking = false }
     }

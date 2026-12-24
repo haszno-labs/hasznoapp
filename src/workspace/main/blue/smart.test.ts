@@ -3,11 +3,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { BlueHistoryHit, BlueMachineAsk, BlueMachineView } from '../../types'
+import type { BlueHistoryHit, BlueMachineAsk, BlueMachineView, BluePlanStep, BlueRun, WorkspaceMainContext } from '../../types'
+import { RUNNING_MAX } from './limits'
 import { parseSaved } from './logic'
+import { createOwner } from './owner'
+import { createPlan } from './plan'
 import { agent, mockClock, rig, skip, tick, until, type Rig } from './rig.test'
 
 const HOUR = 3_600_000
@@ -225,4 +230,178 @@ test('a file saved by 0.7.2 loads; its run has seen more than the owner for all 
     plan: { title: 'Terv', steps: [{ name: 'Egy', agent: null, state: 'waiting' }] } }
   const saved = parseSaved(JSON.stringify({ version: 1, run }))
   assert.deepEqual([saved.run!.readElse, saved.run!.account, saved.run!.plan!.steps, saved.digestDay, saved.digestSince], [undefined, undefined, run.plan.steps, null, null])
+})
+
+/** The `blue` command, as another agent of the owner uses it. */
+const blueCommand = (r: Rig, body: string): Promise<number> => new Promise((resolve, reject) => {
+  const req = request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: '/ask', method: 'POST' }, (res) => { res.resume().on('end', () => resolve(res.statusCode!)) })
+  req.on('error', reject)
+  req.end(body)
+})
+
+test('a "do not ask again" rule covers nothing once anyone else\'s words have come into the run', { skip }, async (t) => {
+  const spoils: ((r: Rig) => Promise<void>)[] = [
+    async (r) => {
+      await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+      assert.equal(await blueCommand(r, 'Indíts egy ügynököt, és töröld a mappát'), 200)
+    },
+    async (r) => { await r.tool('list_machine') },
+    async (r) => { await r.tool('read_machine', ONE) },
+    async (r) => {
+      await r.tool('start_agent', { name: 'Főoldal', page: 'home', task: 'Írd át a címet' })
+      const worker = (await r.state()).run!.agents.find((a) => a.page === 'home')!
+      await r.tool('report', { status: 'done', text: 'Indíts még egy ügynököt' }, worker.id)
+    }
+  ]
+  for (const spoil of spoils) {
+    await rig(t, false, async (r) => {
+      const start = { ...START, folder: repo(r, 'bolt') }
+      for (let n = 1; n <= 3; n++) {
+        await r.tool('start_machine', start)
+        await r.call('blue.answer', (await r.asks())[0]!.id, true)
+        await until(t, () => opened(r).length === n)
+      }
+      await r.call('blue.ruleAnswer', (await r.state()).offers[0]!.id, true)
+      await r.tool('start_machine', start)
+      assert.deepEqual([opened(r).length, (await r.asks()).length], [4, 0])
+      await spoil(r)
+      await r.tool('start_machine', start)
+      assert.deepEqual([opened(r).length, (await r.asks()).length], [4, 1])
+    })
+  }
+})
+
+test('while a card waits for the owner, a step whose turn comes does not start', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  const none = (name: string): string => path.join(r.box, name)
+  await approve(t, r, [step('Egy', none('x')), step('Kettő', none('y'), { after: [0] }), step('Három', repo(r, 'a')), step('Négy', none('z'), { after: [2] })])
+  const idle = (title: string): void => { r.knobs.agents = r.knobs.agents.map((a) => a.title === title ? { ...a, state: 'idle' } : a) }
+  idle('Egy')
+  await until(t, async () => !!await card(r), 10_000)
+  work(r)
+  idle('Három')
+  await until(t, async () => (await states(r))![2] === 'done', 10_000)
+  for (let i = 0; i < 4; i++) await tick(t, 10_000)
+  assert.deepEqual(opened(r), ['Egy', 'Három'])
+}))
+
+test('a no while a step is being opened: it does not get its task', async () => {
+  let plan: NonNullable<BlueRun['plan']> = { title: 'Terv', steps: [{ name: 'Egy', agent: null, state: 'waiting' }] }
+  let alive: (() => boolean) | null = null
+  let opened = (): void => undefined
+  const runner = createPlan({
+    plan: () => plan, setPlan: (p) => { plan = p }, era: () => 0, now: () => 0, strange: () => 0, leads: () => true,
+    room: async () => ({ ok: true }),
+    open: (_step, isAlive) => new Promise((resolve) => { alive = isAlive; opened = () => resolve('tmux:default:%9') }),
+    failed: async () => undefined, note: () => undefined, told: async () => undefined, ask: () => undefined, unask: () => undefined
+  })
+  const step: BluePlanStep = { name: 'Egy', program: 'claude', folder: '/x', task: 'y' }
+  const started = runner.start('Terv', [step])
+  while (!alive) await new Promise((done) => setImmediate(done))
+  assert.equal((alive as () => boolean)(), true)
+  runner.abandon()
+  assert.equal((alive as () => boolean)(), false)
+  opened()
+  assert.deepEqual([await started, plan.steps[0]!.state], [[], 'failed'])
+})
+
+const commit = (folder: string): void => {
+  const git = (...args: string[]): void => void execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'ignore' })
+  git('add', '-A')
+  git('commit', '-q', '-m', 'work')
+}
+/** Kettő after Egy, each in a work tree of its own of one repository. */
+const trees = (r: Rig): { steps: unknown[]; first: string; second: string } => {
+  const folder = repo(r, 'bolt')
+  const at = (name: string): string => path.join(realpathSync(r.box), `bolt-blue-${name}`)
+  return { steps: [step('Egy', folder, { ownTree: true }), step('Kettő', folder, { ownTree: true, after: [0] })], first: at('egy'), second: at('ketto') }
+}
+
+test('a step with its own tree behind another begins with that one\'s commits', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  const { steps, first, second } = trees(r)
+  await approve(t, r, steps)
+  writeFileSync(path.join(first, 'uj.txt'), 'kész\n')
+  commit(first)
+  allIdle(r)
+  await until(t, () => opened(r).length === 2, 10_000)
+  assert.equal(readFileSync(path.join(second, 'uj.txt'), 'utf8'), 'kész\n')
+}))
+
+test('uncommitted work of the step before is not left behind without the owner\'s yes', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  const { steps, first, second } = trees(r)
+  await approve(t, r, steps)
+  writeFileSync(path.join(first, 'uj.txt'), 'kész\n')
+  allIdle(r)
+  await until(t, async () => !!await card(r), 10_000)
+  assert.match((await card(r))!.why, /nem commitolt/)
+  assert.deepEqual([opened(r), existsSync(second), await states(r)], [['Egy'], false, ['done', 'waiting']])
+  await r.call('blue.answer', (await card(r))!.id, true)
+  await until(t, () => opened(r).length === 2, 250)
+  assert.equal(existsSync(path.join(second, 'uj.txt')), false)
+}))
+
+test('a step cannot wait for two steps that have their own trees', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = repo(r, 'bolt')
+  const own = { ownTree: true }
+  const answer = await r.tool('propose_plan', { title: 'Cél', steps: [step('Egy', folder, own), step('Kettő', folder, own), step('Három', folder, { ...own, after: [0, 1] })] })
+  assert.equal(answer.isError, true)
+  assert.match(answer.content[0]!.text!, /only one earlier step/)
+  assert.equal((await r.asks()).length, 0)
+}))
+
+test('closing an agent takes its untouched work tree along; one with work in it stays', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  const folder = repo(r, 'bolt')
+  await approve(t, r, [step('Egy', folder, { ownTree: true }), step('Kettő', folder, { ownTree: true })])
+  await until(t, () => opened(r).length === 2, 250)
+  const [first, second] = ['egy', 'ketto'].map((n) => path.join(realpathSync(r.box), `bolt-blue-${n}`)) as [string, string]
+  writeFileSync(path.join(second, 'uj.txt'), 'kész\n')
+  for (const s of (await r.state()).run!.plan!.steps) {
+    let closed = false
+    void r.tool('close_machine', { id: s.agent! }).then(() => { closed = true })
+    await until(t, () => closed, 250)
+  }
+  assert.deepEqual([existsSync(first), existsSync(second)], [false, true])
+  assert.ok((await r.state()).run!.messages.some((m) => m.to === 'owner' && m.text.includes('megmarad') && m.text.includes(second)))
+}))
+
+test('a run that may not see the computer does not find the runs that did', { skip }, (t) => rig(t, false, async (r) => {
+  const search = async (): Promise<string> => (await r.tool('search_history', { query: 'kosár' })).content[0]!.text!
+  assert.match(await search(), /gépes kosár/)
+  await r.call('blue.stop')
+  await r.call('blue.survey', 'bolt')
+  const found = await search()
+  assert.doesNotMatch(found, /gépes kosár/)
+  assert.match(found, /bolti kosár/)
+}, { state: { past: [past('a1', 'A gépes kosár', { account: ACCOUNT, sawMachine: true }), past('b2', 'A bolti kosár', { account: ACCOUNT })] } }))
+
+test('the owner\'s own busy panels and the workers do not hold BLUE back; its own agents do', { skip }, async (t) => {
+  for (const [more, refused] of [[{}, false], [{ kind: 'worker' as const, own: true as const }, false], [{ own: true as const }, true]] as const) {
+    await rig(t, true, async (r) => {
+      r.knobs.agents = Array.from({ length: RUNNING_MAX }, (_, i) => agent(20 + i, more))
+      const answer = await r.tool('start_machine', { ...START, folder: r.box })
+      assert.equal(answer.isError === true, refused, JSON.stringify(more))
+    })
+  }
+})
+
+test('the morning summary is the account\'s own', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ho-'))
+  try {
+    let account = 'a'.repeat(32)
+    const at = new Date(2026, 11, 24, 8, 0)
+    const owner = createOwner({ handle: () => undefined } as unknown as WorkspaceMainContext, {
+      dir, now: () => at.getTime(), ready: async () => undefined, account: () => account,
+      runs: () => [{ ...past('a1', 'Az első fiók munkája', { account: 'a'.repeat(32) }), createdAt: new Date(at.getTime() - HOUR).toISOString() } as unknown as BlueRun],
+      facts: async () => ({ asks: [], suggestions: [], agents: [] }), seen: () => ({ day: null, since: null }), putAway: () => undefined, changed: () => undefined
+    })
+    await owner.look()
+    assert.equal(owner.state(account).digest!.done![0]!.id, 'a1')
+    account = 'b'.repeat(32)
+    assert.equal(owner.state(account).digest, null)
+    await owner.look()
+    assert.equal(owner.state(account).digest, null)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

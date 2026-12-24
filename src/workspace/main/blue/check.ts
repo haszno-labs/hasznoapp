@@ -99,13 +99,15 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
       try {
         const top = await realpath((await git.run(await realpath(folder), ['rev-parse', '--show-toplevel'])).trim())
         const open = await status(top)
+        // A file that is not written down here would later pass as the step's own work.
+        if (open.length > LOOKED) return null
         const dirty: Record<string, string> = {}
-        for (const { file } of open.slice(0, LOOKED)) dirty[file] = await fingerprint(path.join(top, file))
+        for (const { file } of open) dirty[file] = await fingerprint(path.join(top, file))
         return { top, head: await headOf(top), dirty }
       } catch { return null }
     },
     async check(mark) {
-      if (!mark) return unchecked('A lépés elején a mappa nem volt olvasható git-munkafa.', 'no readable git work tree was recorded at the start')
+      if (!mark) return unchecked('A lépés elején a mappa nem volt olvasható git-munkafa, vagy túl sok benne a nem commitolt fájl.', 'no readable git work tree was recorded at the start')
       try {
         const { top } = mark
         const open = await status(top)

@@ -53,7 +53,8 @@ async function setUp(free: boolean, o: Options) {
   writeFileSync(tmux, `#!/bin/sh
 case "$*" in
   *new-session*) echo '%0' ;;
-  *list-panes*) echo '%0 0' ;;
+  *split-window*) echo '%1' ;;
+  *list-panes*) printf '%%0 0\\n%%1 0\\n' ;;
   *display-message*) echo 0 ;;
   *load-buffer*) cat >> '${told}'; echo >> '${told}' ;;
 esac
@@ -111,13 +112,13 @@ esac
   const state = (): Promise<BlueState> => call('blue.state')
   await call('blue.start', 'Munka', 'bolt')
   /** The key of the run there is now: a new run has a new one. */
-  const server = (): { url: string; headers: Record<string, string> } => {
+  const server = (who: string): { url: string; headers: Record<string, string> } => {
     const runs = path.join(box, 'blue', 'runs')
-    return (JSON.parse(readFileSync(path.join(runs, readdirSync(runs)[0]!, 'blue', 'mcp.json'), 'utf8')) as { mcpServers: { blue: { url: string; headers: Record<string, string> } } }).mcpServers.blue
+    return (JSON.parse(readFileSync(path.join(runs, readdirSync(runs)[0]!, who, 'mcp.json'), 'utf8')) as { mcpServers: { blue: { url: string; headers: Record<string, string> } } }).mcpServers.blue
   }
   // Not fetch: its own timers must not meet the mocked ones.
-  const tool = (name: string, args: Record<string, unknown> = {}): Promise<ToolResult> => new Promise((resolve, reject) => {
-    const { url, headers } = server()
+  const tool = (name: string, args: Record<string, unknown> = {}, who = 'blue'): Promise<ToolResult> => new Promise((resolve, reject) => {
+    const { url, headers } = server(who)
     const req = request(url, { method: 'POST', headers }, (res) => {
       let body = ''
       res.setEncoding('utf8').on('data', (d: string) => { body += d }).on('end', () => resolve(parseRpc(body).result as ToolResult))

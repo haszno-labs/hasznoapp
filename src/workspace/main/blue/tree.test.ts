@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { createTrees, shortName } from './tree'
+import { createTrees, DirtyTree, shortName } from './tree'
 
 interface Box { box: string; repo: string; file: string; env: NodeJS.ProcessEnv; git: (cwd: string, ...args: string[]) => string; trees: ReturnType<typeof createTrees> }
 
@@ -94,4 +94,27 @@ test('only trees the app wrote down are removed; a broken list reads as empty', 
   assert.deepEqual(await trees.list(), [])
   assert.equal((await trees.remove(made.path)).removed, false)
   assert.ok(existsSync(made.path))
+}))
+
+test('a tree built on another begins with its commits, and not past its uncommitted changes', sandbox(async ({ git, repo, trees }) => {
+  const first = await trees.create(repo, 'egy')
+  writeFileSync(path.join(first.path, 'b.txt'), 'x\n')
+  await assert.rejects(trees.create(repo, 'kettő', first), DirtyTree)
+  const anyway = await trees.create(repo, 'kettő', { ...first, anyway: true })
+  assert.ok(!existsSync(path.join(anyway.path, 'b.txt')))
+  git(first.path, 'add', 'b.txt')
+  git(first.path, 'commit', '-q', '-m', 'work')
+  const second = await trees.create(repo, 'három', first)
+  assert.ok(existsSync(path.join(second.path, 'b.txt')))
+}))
+
+test('only an untouched tree goes by itself', sandbox(async ({ git, repo, trees }) => {
+  const idle = await trees.create(repo, 'idle')
+  assert.equal((await trees.removeUntouched(idle.path)).removed, true)
+  const worked = await trees.create(repo, 'worked')
+  git(worked.path, 'commit', '-q', '--allow-empty', '-m', 'work')
+  // Merged elsewhere, so nothing would be lost; still not the app's to take away unasked.
+  git(repo, 'update-ref', 'refs/remotes/origin/x', worked.branch)
+  assert.match((await trees.removeUntouched(worked.path)).line, /work was done/)
+  assert.ok(existsSync(worked.path))
 }))

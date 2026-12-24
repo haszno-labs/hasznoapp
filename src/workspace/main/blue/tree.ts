@@ -8,8 +8,10 @@ import { unfinishedOperation } from './check'
 import { createSafeGit } from './collide'
 
 export interface OwnTree { path: string; branch: string }
+/** The tree to build on has changes that are in no commit. */
+export class DirtyTree extends Error {}
 export interface Removed { removed: boolean; /** For the owner. */ text: string; /** For BLUE. */ line: string }
-interface Made extends OwnTree { /** The repository's shared git folder and the folder git is asked from. */ common: string; root: string }
+interface Made extends OwnTree { /** The repository's shared git folder and the folder git is asked from. */ common: string; root: string; /** The commit it began at. */ base?: string }
 
 const MAX_RECORDS = 200
 const MAX_BYTES = 500_000
@@ -20,8 +22,11 @@ export const shortName = (name: string): string =>
   name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24).replace(/^-+|-+$/g, '') || 'step'
 
 export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The app's own list of the trees it made. */ file: string }): {
-  create(folder: string, name: string): Promise<OwnTree>
+  /** on: an earlier tree of the same repository whose commits this one begins with (anyway: although it has uncommitted changes). */
+  create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }): Promise<OwnTree>
   remove(tree: string): Promise<Removed>
+  /** As remove, and only when nothing was done in the tree since it was made. */
+  removeUntouched(tree: string): Promise<Removed>
   list(): Promise<OwnTree[]>
 } {
   const git = createSafeGit(deps)
@@ -60,12 +65,21 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
     throw new Error('Too many work trees of this name already.')
   }
 
-  async function create(folder: string, name: string): Promise<OwnTree> {
+  /** The commit a tree built on `on` begins with; '' when it is of another repository or nothing of it is left. */
+  async function tipOf(on: OwnTree & { anyway?: boolean }, top: string, common: string): Promise<string> {
+    if (!existsSync(on.path)) return (await git.run(top, ['rev-parse', '--verify', '--quiet', `refs/heads/${on.branch}`], { ok: [1] })).trim()
+    if (await commonOf(on.path) !== common) return ''
+    const status = await git.run(on.path, [...await git.off(on.path), 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'])
+    if (status && !on.anyway) throw new DirtyTree('The tree to build on has uncommitted changes.')
+    return (await git.run(on.path, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
+  }
+
+  async function create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }): Promise<OwnTree> {
     const cwd = await realpath(folder)
     const top = await realpath((await git.run(cwd, ['rev-parse', '--show-toplevel'])).trim())
     const common = await commonOf(cwd)
     const root = path.basename(common) === '.git' ? path.dirname(common) : top
-    const head = (await git.run(top, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
+    const head = (on ? await tipOf(on, top, common) : '') || (await git.run(top, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
     if (!head) throw new Error('This repository has no commit yet, so no work tree can be made of it.')
     const off = await git.off(top)
     const short = shortName(name)
@@ -79,7 +93,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
       dir = await claim(path.join(path.dirname(root), `${path.basename(root)}-blue-${short}`))
       await git.run(top, [...off, 'worktree', 'add', '--quiet', '--no-checkout', '-b', branch, '--', dir, head], { hooks, timeout: 60_000 })
       added = true
-      const made = { path: await realpath(dir), branch, common, root }
+      const made = { path: await realpath(dir), branch, common, root, base: head }
       // Asked again inside the new tree: config can be included for one branch or one folder only.
       const inside = await git.off(made.path)
       await git.run(made.path, [...inside, 'reset', '--hard', '--quiet'], { hooks, timeout: 300_000 })
@@ -138,9 +152,20 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
     return { removed: true, text: `A munkafa törölve; a(z) ${made.branch} ág megmaradt.`, line: `Work tree removed; branch ${made.branch} is kept.` }
   }
 
+  async function removeUntouched(tree: string): Promise<Removed> {
+    const dir = await realpath(tree).catch(() => path.resolve(tree))
+    const made = (await load()).find((m) => m.path === dir)
+    if (made && existsSync(dir)) {
+      const head = await git.run(dir, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] }).then((s) => s.trim(), () => '')
+      if (!made.base || head !== made.base) return stays('dolgoztak benne.', 'work was done in it')
+    }
+    return remove(tree)
+  }
+
   return {
-    create: (folder, name) => inTurn(() => create(folder, name)),
+    create: (folder, name, on) => inTurn(() => create(folder, name, on)),
     remove: (tree) => inTurn(() => remove(tree)),
+    removeUntouched: (tree) => inTurn(() => removeUntouched(tree)),
     list: async () => (await load()).map(({ path, branch }) => ({ path, branch }))
   }
 }

@@ -10,9 +10,44 @@ const LINE_MAX = 160
 /** The input box, its frame, spinners and the hints under them say nothing about the work. */
 const CHROME = /esc to interrupt|shift\+tab|\? for shortcuts|context left|⏵⏵|^\s*[╭╰│─━╌❯›>]|^\s*[\u2800-\u28ff✢✳✶✻✽·∗*]\s/i
 
+const OPTION = /^\s*(?:[❯›]\s*)?\d+\.\s/
+const MARKED = /^\s*[❯›]\s*\d+\.\s/
+/** A line that explains the option above it. */
+const MORE = /^\s{4,}\S/
+const BULLET = /^\s*[⏺●•⎿]\s*/
+const LIST = /^\s*(?:[-*]|\d+[.)])\s/
+const says = (l: string): boolean => /\p{L}/u.test(l) && !CHROME.test(l)
+
+const lastWhere = (list: string[], fits: (l: string) => boolean): number => {
+  for (let i = list.length - 1; i >= 0; i--) if (fits(list[i])) return i
+  return -1
+}
+
+/** The line above the numbered menu that is open on the screen, or -1. */
+function question(lines: string[]): number {
+  const bare = lines.map((l) => l.replace(/^\s*│ ?|\s*│\s*$/g, ''))
+  // A menu has one marked option among at least two; a numbered list in a text has no mark.
+  let i = lastWhere(bare, (l) => MARKED.test(l))
+  if (i < 0) return -1
+  let count = 1
+  for (let n = i + 1; n < bare.length && (OPTION.test(bare[n]) || MORE.test(bare[n])); n++) if (OPTION.test(bare[n])) count++
+  while (i > 0 && (OPTION.test(bare[i - 1]) || MORE.test(bare[i - 1]))) if (OPTION.test(bare[--i])) count++
+  return count < 2 ? -1 : lastWhere(bare.slice(0, i), (l) => /\p{L}/u.test(l))
+}
+
 export function lastLine(screen: string): string {
-  const line = hideSecrets(visible(screen)).split('\n').reverse().find((l) => /\p{L}/u.test(l) && !CHROME.test(l))
-  return line ? oneLine(line.replace(/^\s*[⏺●•⎿]\s*/, '')).trim().slice(0, LINE_MAX) : ''
+  const lines = hideSecrets(visible(screen)).split('\n')
+  let at = question(lines)
+  let text = at < 0 ? '' : lines[at].replace(/^\s*│|│\s*$/g, '')
+  if (at < 0) {
+    at = lastWhere(lines, says)
+    if (at < 0) return ''
+    text = lines[at]
+    // A wrapped message: its lines are indented under the one with the sign.
+    while (at > 0 && /^\s{2}/.test(lines[at]) && !BULLET.test(lines[at]) && !LIST.test(lines[at]) && says(lines[at - 1])) text = `${lines[--at]} ${text.trim()}`
+  }
+  const sentence = text.replace(BULLET, '').trim().split(/(?<=[.!?])\s+(?=\p{Lu})/u).at(-1) ?? ''
+  return oneLine(sentence).trim().slice(0, LINE_MAX)
 }
 
 export function createWatch(deps: { read(id: string): Promise<string>; now(): number }) {

@@ -60,7 +60,7 @@ function Memory({ memory, onGone, onError }: { memory: BlueMemory; onGone: () =>
 
 function Rules({ list, onError }: { list: BlueRule[]; onError: OnError }) {
   const heading = useRef<HTMLHeadingElement>(null)
-  return <Part id="rules" headingRef={heading} title="Kérdés nélkül" note="Amit BLUE jóváhagyás nélkül megtehet. Csak a te igeneddel kerülhet ide, és magától lejár.">
+  return <Part id="rules" headingRef={heading} title="Kérdés nélkül" note="Amit BLUE jóváhagyás nélkül megtehet. Csak a te igeneddel kerülhet ide, és magától lejár. Ha BLUE a munka közben mások szövegét is olvasta, így is kérdez.">
     {list.length ? <ul className="mt-2 divide-y divide-border">{list.map((r) => <li key={r.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
       <div className="min-w-[200px] flex-1">
         <p className="font-medium">{ruleText(r)}</p>

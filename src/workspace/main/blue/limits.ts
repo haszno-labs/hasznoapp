@@ -71,7 +71,7 @@ const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1)
 export interface LimitsDeps {
   /** The same list the screen gets from 'usage.get'. */
   usage(): ProviderUsage[] | Promise<ProviderUsage[]>
-  /** Agents at work or open now, of all kinds. */
+  /** Agents BLUE itself started that are at work or open now; the owner's own do not count. */
   running(): number | Promise<number>
   /** Whether the fcc-worker program is installed. */
   hasWorker(): boolean | Promise<boolean>
@@ -94,8 +94,9 @@ export function createLimits(deps: LimitsDeps): Limits {
   async function mayStart(program: Program, pending = 0): Promise<MayStart> {
     const no = (reason: string, told: string): MayStart => ({ ok: false, reason, told })
     const running = await figure(deps.running)
-    if (running !== null && running + pending >= RUNNING_MAX) {
-      return no(`Már ${running + pending} ügynök dolgozik a gépen, egyszerre legfeljebb ${RUNNING_MAX} futhat.`, `${running + pending} agents are running already; at most ${RUNNING_MAX} at once. Wait until one has finished.`)
+    // Not plus pending: an opened agent is in the figure already.
+    if (running !== null && running >= RUNNING_MAX) {
+      return no(`BLUE már ${running} ügynököt futtat, egyszerre legfeljebb ${RUNNING_MAX} futhat.`, `${running} agents you started are running already; at most ${RUNNING_MAX} at once. Wait until one has finished.`)
     }
     const bytes = await figure(free)
     const need = RESERVE_BYTES + (pending + 1) * AGENT_BYTES
