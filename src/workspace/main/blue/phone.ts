@@ -263,7 +263,8 @@ export function createPhone(deps: PhoneDeps): Phone {
         if (!on || dead || epoch !== mine || deps.key() !== token) return
         // Asked for only now: the owner may have switched something off since the state was made.
         const picture = deps.picture(token, id)
-        if (!picture) continue
+        // Counted, or a picture whose file is gone would bring a new sync every second and never its line on the phone.
+        if (!picture) { missed.set(id, PICTURE_TRIES); continue }
         let status = 0
         try {
           const res = await deps.fetch(url('/api/blue/device/picture'), {
