@@ -37,10 +37,14 @@ export function missing(s: BlueState): Need | null {
   return null
 }
 
-export const EXAMPLES: readonly string[] = [
-  'Frissítsd a főoldalt és a Rólunk oldalt karácsonyi hangulatúra. Az árakhoz ne nyúlj.',
-  'Nézd át az összes oldalt: javítsd a szövegeket, és szólj, ha valami hiányzik.',
-  'Készíts Gyakori kérdések és Szállítás oldalt, és tedd be őket a menübe.'
+export type Area = 'Weboldal' | 'Rendelések' | 'Árak' | 'Vásárlók' | 'Statisztika'
+/** One real request for each thing BLUE can reach. */
+export const EXAMPLES: readonly { area: Area; text: string }[] = [
+  { area: 'Weboldal', text: 'Frissítsd a főoldalt és a Rólunk oldalt karácsonyi hangulatúra. Az árakhoz ne nyúlj.' },
+  { area: 'Rendelések', text: 'Mely rendelések várnak még feladásra? Írd össze, melyik a legsürgősebb.' },
+  { area: 'Árak', text: 'Melyik terméken keresek a legkevesebbet? Javasolj új árat, de csak a jóváhagyásom után írd át.' },
+  { area: 'Vásárlók', text: 'Nézd meg a megválaszolatlan vásárlói üzeneteket, és írj mindegyikre választervet.' },
+  { area: 'Statisztika', text: 'Hogyan alakult a forgalmam az elmúlt 30 napban, és mi esett vissza?' }
 ]
 
 /** "13:45" in local time. */
