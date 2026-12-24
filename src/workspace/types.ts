@@ -91,7 +91,9 @@ export interface BluePictures { phone: string | null; desktop: string | null }
 export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to: string; text: string }
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
-export type BlueAsk = BlueMessageAsk | BlueHasznoAsk
+/** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
+export interface BlueMachineAsk { id: string; kind: 'machine'; action: 'start' | 'interrupt' | 'choose'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high' }
+export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
 export interface BlueShop { slug: string; name: string }
@@ -108,9 +110,9 @@ export interface BlueState {
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]
-  /** The owner lets BLUE see and message the other agents on this computer. */
+  /** The owner lets BLUE see and lead the other agents on this computer. */
   machine: boolean
-  /** …and message them without asking the owner each time. */
+  /** …and start, stop and message them without asking the owner each time (never answering their prompts). */
   machineFree: boolean
   asks: BlueAsk[]
   suggestions: BlueSuggestion[]
@@ -257,7 +259,7 @@ export interface WorkspaceApi {
     terminal(): Promise<TerminalInfo>
     connect(): Promise<void>
     openEditor(): Promise<void>
-    /** Lets BLUE see and message the other agents on this computer, or stops it. */
+    /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
     /** Lets the owner's phone talk to BLUE through haszno.com, or ends that. */
     phone(on: boolean): Promise<void>

@@ -1,10 +1,13 @@
 // The owner's whole computer, for BLUE: every tmux panel in which Claude Code or Codex runs, and the fcc-worker swarms.
-// It looks, and it passes messages on. It starts, stops and approves nothing.
+// It looks, passes messages on, opens new panels and stops them. It answers a question only with the one key it was told,
+// and closes only what BLUE itself opened. No flag here skips a permission.
 import { execFile } from 'node:child_process'
-import { readdirSync } from 'node:fs'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { freemem, homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
-import { cleanText, noFiles } from './logic'
+import { command } from '../terminals'
+import { cleanName, cleanText, noFiles, visible } from './logic'
 import { wants } from './waiting'
 
 export interface MachineAgent {
@@ -13,7 +16,12 @@ export interface MachineAgent {
   kind: 'claude' | 'codex' | 'worker'
   title: string
   where: string
+  /** panels: idle | working | question | permission | unknown; workers keep fcc-worker's words */
   state: string
+  /** This panel was opened by BLUE. */
+  own?: true
+  /** The panel's first process: another one means that tmux gave the id to another panel. */
+  pid?: number
 }
 export interface MachineDeps {
   tmux: string | null
@@ -22,6 +30,8 @@ export interface MachineDeps {
   /** BLUE's own tmux server: its team has its own tools. */
   ownSocket: string
   socketDir?: string
+  /** Bytes of memory that can still be had; os.freemem() unless a test says otherwise. */
+  freeMemory?: () => number
 }
 export interface Machine {
   list(): Promise<MachineAgent[]>
@@ -30,11 +40,33 @@ export interface Machine {
   waiting(): Promise<BlueWaiting[]>
   /** Brings an agent's panel to the front in the owner's own tmux. */
   show(id: string): Promise<void>
-  send(id: string, text: string): Promise<void>
+  send(id: string, text: string, alive?: () => boolean): Promise<void>
+  /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string }, alive?: () => boolean): Promise<MachineAgent>
+  /** Stops what a working agent is doing (one Escape); the panel stays open. */
+  interrupt(id: string): Promise<void>
+  /** The open choice of a panel that stands before a prompt: its text and options, or null. */
+  prompt(id: string): Promise<{ text: string; options: { key: string; label: string }[] } | null>
+  /** Presses the key of one option, only while exactly the same prompt is still on the screen. */
+  choose(id: string, key: string, text: string): Promise<void>
+  /** Closes a panel BLUE itself opened; any other one is refused. */
+  close(id: string): Promise<void>
 }
+/** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
+export class PanelBusy extends Error {}
+
+/** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
+ *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */
+export const MIN_FREE_MEMORY = 2 * 1024 ** 3
+export const MAX_OWN_PANELS = 8
+const OPEN_WAIT = 60_000
+/** Printed after the new panel's program has left; a shell stays, so that what it said can still be read. */
+const ENDED = '[haszno: program ended]'
+const STOPPED = 'Stopped before the task was given.'
+const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
 
 const SEP = '\x1f'
-const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_title}'].join(SEP)
+const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(SEP)
 
 /** Which agent has the terminal of a panel right now. One in the background or suspended leaves the shell in front, and a shell would run our text. */
 export function agentsByProcess(ps: string): (pid: number) => 'claude' | 'codex' | null {
@@ -107,7 +139,7 @@ export function inputText(kind: 'claude' | 'codex', screen: string): string | nu
  */
 export function cannotType(kind: 'claude' | 'codex', screen: string): string | null {
   const text = plain(screen)
-  if (/^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/m.test(text) || /do you want to|\(y\/n\)|\[y\/n\]|enter to (confirm|select|submit)/i.test(text)) return 'It is asking its owner a question; only the owner may answer that.'
+  if (/^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/m.test(text) || /do you want to|\(y\/n\)|\[y\/n\]|enter to (confirm|select|submit)/i.test(text)) return QUESTION
   const typed = inputText(kind, screen)
   if (typed === null) return 'Its input line is not visible right now.'
   return typed ? 'Its owner has begun to type there.' : null
@@ -120,6 +152,59 @@ export const hideSecrets = (t: string): string => t
   .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[elrejtve]@')
   .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[elrejtve]')
   .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, '[elrejtve]')
+
+const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
+
+const OPTION = /^(\s*)([❯›]\s*)?(\d+)[.)]\s+(\S.*)$/
+const EDGE = /^\s*[╭╰]?[─━╌]{8,}[╮╯]?\s*$/
+/** The top of a dialog: a rule or a box that begins in the first column. What the dialog shows is always indented. */
+const TOP = /^(?:[─━]{20,}|╭[─━]{18,}╮?)\s*$/
+const HINT = /esc to|enter to|tab to|↑\/↓|ctrl\+|shift\+tab|press enter/i
+
+/**
+ * The numbered choice that stands at the very end of a screen (plain text), or null when it is not certainly one.
+ * `text` holds the options too, so that comparing it compares the whole prompt. Whoever says yes must see all of it: a
+ * prompt whose top is not on the screen, that is too long or that holds something like a password is null, and its owner
+ * answers it in the panel.
+ */
+export function parsePrompt(screen: string): { text: string; options: { key: string; label: string }[] } | null {
+  if (busy(screen)) return null
+  // A box's left border becomes a space, so the columns stay. Only the drawn one: a plain | is a part of the command.
+  const raw = screen.split('\n')
+  const lines = raw.map((l) => l.replace(/^(\s*)│/, '$1 ').replace(/\s*│?\s*$/, ''))
+  let end = lines.length
+  while (end > 0 && (!lines[end - 1].trim() || EDGE.test(lines[end - 1]) || (HINT.test(lines[end - 1]) && !OPTION.test(lines[end - 1])))) end--
+
+  const found: { key: string; label: string; marked: boolean }[] = []
+  /** Lines under an option that belong to it: they are indented further than its number. */
+  let below: string[] = []
+  let first = -1
+  for (let i = end - 1; i >= 0 && below.length <= 4; i--) {
+    const line = lines[i]
+    if (!line.trim() || EDGE.test(line)) continue
+    const m = OPTION.exec(line)
+    if (!m) { below.unshift(line); continue }
+    const column = m[1].length + (m[2]?.length ?? 0)
+    if (below.some((l) => l.length - l.trimStart().length <= column)) return null
+    found.unshift({ key: m[3], label: [m[4], ...below.map((l) => l.trim())].join(' '), marked: !!m[2] })
+    below = []
+    if (m[3] === '1') { first = i; break }
+  }
+  if (first < 0 || found.length < 2 || found.length > 9 || found.filter((o) => o.marked).length !== 1) return null
+  // A missing number, or boxes to tick: one key would not be the answer.
+  if (found.some((o, i) => o.key !== String(i + 1) || /^\[.?\]/.test(o.label))) return null
+  // A rule right above the marked first line is Claude's input box: the owner's own words, not a question.
+  if (found[0].marked && EDGE.test(lines[first - 1] ?? '')) return null
+
+  let start = first
+  while (start > 0 && !TOP.test(raw[start - 1])) start--
+  if (start === 0) return null
+  const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
+  const options = found.map(({ key, label }) => ({ key, label }))
+  const text = [...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n')
+  const whole = (t: string, max: number): boolean => t.length < max && t === cleanText(t, max) && t === visible(t) && t === hideSecrets(t)
+  return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
+}
 
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {
@@ -140,9 +225,9 @@ export function createMachine(deps: MachineDeps): Machine {
       // A socket without a server is left behind after a restart.
       const out = await tmux(server, ['list-panes', '-a', '-F', PANE_FORMAT]).catch(() => '')
       return out.split('\n').flatMap((line): MachineAgent[] => {
-        const [pane, pid, dead, where, folder, title = ''] = line.split(SEP)
+        const [pane, pid, dead, where, folder, own, title = ''] = line.split(SEP)
         const kind = /^%\d+$/.test(pane) && dead === '0' ? kindOf(Number(pid)) : null
-        return kind ? [{ id: `tmux:${server}:${pane}`, kind, title: cleanText(title, 120), where: cleanText(`${where} ${folder}`, 120), state: titleState(title) }] : []
+        return kind ? [{ id: `tmux:${server}:${pane}`, kind, title: cleanText(title, 120), where: cleanText(`${where} ${folder}`, 120), state: titleState(title), pid: Number(pid), ...(own === '1' ? { own: true as const } : {}) }] : []
       })
     }))
     return lists.flat()
@@ -159,20 +244,107 @@ export function createMachine(deps: MachineDeps): Machine {
     return found
   }
   const split = (id: string): { server: string; pane: string } => { const [, server, pane] = id.split(':'); return { server, pane } }
+  const capture = (server: string, pane: string): Promise<string> => tmux(server, ['capture-pane', '-p', '-J', '-S', '-60', '-t', pane])
+  /** The screen says more than the title: a question, a permission, or work under way. */
+  async function withState(a: MachineAgent): Promise<MachineAgent> {
+    const { server, pane } = split(a.id)
+    const screen = await capture(server, pane).catch(() => null)
+    return { ...a, state: screen === null ? 'unknown' : wants(screen)?.kind ?? (busy(screen) ? 'working' : a.state) }
+  }
+  /** For what only a panel can do. */
+  async function findPanel(id: string): Promise<MachineAgent & { kind: 'claude' | 'codex' }> {
+    const agent = await find(id)
+    if (agent.kind === 'worker') throw new Error('That is an fcc-worker, not a panel; this cannot be done to it.')
+    return { ...agent, kind: agent.kind }
+  }
+  const scrolling = async (server: string, pane: string): Promise<boolean> => (await tmux(server, ['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0'
+  async function promptOf(id: string): ReturnType<Machine['prompt']> {
+    const { server, pane } = split(id)
+    return parsePrompt(await tmux(server, ['capture-pane', '-p', '-J', '-t', pane]))
+  }
 
+  /** Everything that writes goes one after another, so two never run into each other. */
   let sending: Promise<unknown> = Promise.resolve()
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const job = sending.then(work)
+    sending = job.catch(() => undefined)
+    return job
+  }
+
+  const send = (id: string, text: string, alive: () => boolean = () => true): Promise<void> => inTurn(async () => {
+    if (!alive()) throw new Error(STOPPED)
+    const agent = await find(id)
+    // One line: whatever else goes wrong, there is no second line to be run. No control characters: an Escape is a key.
+    const message = noFiles(visible(text).replace(/\s*\n\s*/g, ' '))
+    if (agent.kind === 'worker') {
+      if (agent.state !== 'running') throw new Error('This worker is not running.')
+      await run(deps.fcc!, ['msg', id.slice(4), message])
+      return
+    }
+    const { kind } = agent
+    const { server, pane } = split(id)
+    const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane])
+    if (await scrolling(server, pane)) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
+    const problem = cannotType(kind, await screen())
+    if (problem) throw problem === QUESTION ? new Error(problem) : new PanelBusy(problem)
+    await tmux(server, ['load-buffer', '-b', 'haszno-blue', '-'], message)
+    await tmux(server, ['paste-buffer', '-d', '-p', '-r', '-b', 'haszno-blue', '-t', pane])
+    await new Promise((done) => setTimeout(done, 400))
+    // Enter only while the same agent still has the terminal and our text stands in its input line.
+    const [still, typed] = await Promise.all([find(id).catch(() => null), screen().then((s) => inputText(kind, s))])
+    const ours = typed !== null && (typed.replace(/\s/g, '').startsWith(message.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
+    if (still?.kind !== kind || !ours) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
+    if (!alive()) throw new Error(STOPPED)
+    await tmux(server, ['send-keys', '-t', pane, 'Enter'])
+  })
+
+  /** Where a new agent may work: a real folder inside the owner's home, and none of the hidden ones there (keys, settings). */
+  function workFolder(folder: string): string {
+    const home = realpathSync(deps.env.HOME || homedir())
+    const asked = folder.startsWith('~/') ? path.join(home, folder.slice(2)) : folder
+    if (!path.isAbsolute(asked)) throw new Error('Give the folder as an absolute path or starting with ~/.')
+    let real: string
+    try { real = realpathSync(asked) } catch { throw new Error('There is no such folder.') }
+    if (!statSync(real).isDirectory()) throw new Error('That is not a folder.')
+    const inside = path.relative(home, real)
+    if (!inside || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) throw new Error('An agent may only be opened in a folder inside the owner\'s home.')
+    if (inside.split(path.sep).some((part) => part.startsWith('.'))) throw new Error('An agent may not be opened in a hidden folder, such as .ssh or .config.')
+    // The owner said yes to the folder as it was written.
+    if (real !== path.normalize(asked).replace(/(.)\/+$/, '$1')) throw new Error(`That folder is a link. Give the real one: ${real}`)
+    // tmux would read a closing semicolon as the end of its command.
+    if (real.endsWith(';')) throw new Error('The name of this folder cannot be given to tmux.')
+    return real
+  }
+
+  /** The server and session the owner looks at: the latest active terminal, or else the latest active session. */
+  async function ownersSession(): Promise<{ server: string; session: string }> {
+    const newest = async (what: 'client' | 'session'): Promise<{ server: string; session: string; at: number } | undefined> => (await Promise.all(servers().map(async (server) => {
+      const out = await tmux(server, [`list-${what}s`, '-F', `#{${what}_activity} #{session_id}`]).catch(() => '')
+      return out.split('\n').flatMap((line) => {
+        const m = /^(\d+) (\$\d+)$/.exec(line)
+        return m ? [{ server, session: m[2], at: Number(m[1]) }] : []
+      })
+    }))).flat().sort((a, b) => b.at - a.at)[0]
+    const found = deps.tmux ? await newest('client') ?? await newest('session') : undefined
+    if (!found) throw new Error('No tmux is running on this computer. The owner has to start tmux first.')
+    return found
+  }
+
+  const ownPanels = async (server: string): Promise<string[]> =>
+    (await tmux(server, ['list-panes', '-a', '-F', '#{pane_id} #{@haszno_blue}']).catch(() => '')).split('\n').flatMap((l) => /^(%\d+) 1$/.exec(l)?.[1] ?? [])
+
   return {
-    list: async () => (await Promise.all([panels().catch(() => []), workers().catch(() => [])])).flat(),
+    list: async () => (await Promise.all([panels().then((all) => Promise.all(all.map(withState))).catch(() => []), workers().catch(() => [])])).flat(),
     async read(id) {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
       const { server, pane } = split(id)
-      return hideSecrets((await tmux(server, ['capture-pane', '-p', '-J', '-S', '-60', '-t', pane])).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-60).join('\n'))
+      return hideSecrets((await capture(server, pane)).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-60).join('\n'))
     },
     async waiting() {
       const found = await Promise.all((await panels()).map(async (a): Promise<BlueWaiting[]> => {
         const { server, pane } = split(a.id)
-        const w = wants(await tmux(server, ['capture-pane', '-p', '-J', '-S', '-60', '-t', pane]).catch(() => ''))
+        const w = wants(await capture(server, pane).catch(() => ''))
         return w ? [{ id: a.id, title: a.title.replace(/^[^\p{L}\p{N}[]+/u, '') || 'Névtelen ablak', where: a.where, kind: w.kind, text: hideSecrets(cleanText(w.text, 900)) }] : []
       }))
       // A permission holds up work that is under way, so it comes first.
@@ -187,34 +359,81 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
     },
-    send(id, text) {
-      const job = sending.then(async () => {
-        const agent = await find(id)
-        // One line: whatever else goes wrong, there is no second line to be run.
-        const message = noFiles(text.replace(/\s*\n\s*/g, ' '))
-        if (agent.kind === 'worker') {
-          if (agent.state !== 'running') throw new Error('This worker is not running.')
-          await run(deps.fcc!, ['msg', id.slice(4), message])
-          return
-        }
-        const { kind } = agent
-        const { server, pane } = split(id)
-        const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane])
-        if ((await tmux(server, ['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0') throw new Error('Its owner is scrolling in that panel right now. Try later.')
-        const problem = cannotType(kind, await screen())
-        if (problem) throw new Error(problem)
-        await tmux(server, ['load-buffer', '-b', 'haszno-blue', '-'], message)
-        await tmux(server, ['paste-buffer', '-d', '-p', '-r', '-b', 'haszno-blue', '-t', pane])
-        await new Promise((done) => setTimeout(done, 400))
-        // Enter only while the same agent still has the terminal and our text stands in its input line.
-        const [still, typed] = await Promise.all([find(id).catch(() => null), screen().then((s) => inputText(kind, s))])
-        const ours = typed !== null && (typed.replace(/\s/g, '').startsWith(message.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
-        if (still?.kind !== kind || !ours) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
-        await tmux(server, ['send-keys', '-t', pane, 'Enter'])
+    send,
+    async open({ kind, folder, name, task }, alive = () => true) {
+      if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
+      if (!task.trim()) throw new Error('The task is empty.')
+      const cwd = workFolder(folder)
+      // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
+      const { server, pane } = await inTurn(async () => {
+        if (!alive()) throw new Error(STOPPED)
+        const { server, session } = await ownersSession()
+        if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw new Error('Less than 2 GB of memory is available on this computer; no new agent now.')
+        if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`)
+        const shell = command(kind, [kind, ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
+        // tmux expands # in the folder, so it is doubled. -d: the owner's view stays where it is.
+        const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), shell.file, ...shell.args])
+        const pane = out.trim()
+        if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
+        await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
+        return { server, pane }
       })
-      sending = job.catch(() => undefined)
-      return job
-    }
+      const id = `tmux:${server}:${pane}`
+      const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => null)
+      const failed = async (why: string): Promise<Error> => {
+        const shown = plain(await screen() ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-15).join('\n')
+        return new Error(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideSecrets(cleanText(shown, 4000)).slice(-700)}`)
+      }
+      // A first sign of ! / # would be a command to the program, not words of a task.
+      const message = /^\s*[!/#&]/.test(task) ? `Task: ${task}` : task
+      const until = Date.now() + OPEN_WAIT
+      for (;;) {
+        if (!alive()) throw new Error(STOPPED)
+        const now = await screen()
+        if (now === null) throw new Error('The new panel closed at once.')
+        if (plain(now).includes(ENDED)) throw await failed('The program ended.')
+        const problem = cannotType(kind, now)
+        if (problem === QUESTION) throw await failed('The new agent asks a question first, which only the owner may answer.')
+        if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
+          try {
+            await send(id, message, alive)
+            break
+          } catch (err) {
+            if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
+          }
+        }
+        if (Date.now() >= until) throw await failed('No input box appeared within a minute.')
+        await new Promise((done) => setTimeout(done, 300))
+      }
+      return withState(await find(id))
+    },
+    interrupt: (id) => inTurn(async () => {
+      const agent = await findPanel(id)
+      const { server, pane } = split(id)
+      if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
+      if ((await withState(agent)).state !== 'working') throw new Error('It is not working right now; there is nothing to stop.')
+      await tmux(server, ['send-keys', '-t', pane, 'Escape'])
+    }),
+    async prompt(id) {
+      return (await find(id)).kind === 'worker' ? null : promptOf(id)
+    },
+    choose: (id, key, text) => inTurn(async () => {
+      await findPanel(id)
+      const { server, pane } = split(id)
+      if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
+      const now = await promptOf(id)
+      if (!now || now.text !== text) throw new Error('That question is not on the screen any more. Look again.')
+      if (!now.options.some((o) => o.key === key)) throw new Error('There is no such option in this question.')
+      // The one digit, never Enter.
+      await tmux(server, ['send-keys', '-t', pane, '-l', key])
+    }),
+    close: (id) => inTurn(async () => {
+      // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
+      const { server, pane } = split(id)
+      if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')
+      const agent = (await panels()).find((a) => a.id === id)
+      if (agent && (await withState(agent)).state === 'working') throw new Error('It is still working. Stop it with interrupt_machine first.')
+      await tmux(server, ['kill-pane', '-t', pane])
+    })
   }
 }
-

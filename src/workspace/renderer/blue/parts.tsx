@@ -30,7 +30,7 @@ export function Flags({ state, onSettings }: { state: BlueState; onSettings: () 
   const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs hover:bg-secondary [&_svg]:size-4'
   return <>
     {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={onSettings} className={cx(chip, 'text-muted-foreground')}><Sunrise aria-hidden /><span className="max-[1439px]:hidden">Reggeli átnézés</span></button>}
-    {state.machine && <button type="button" aria-label={state.machineFree ? 'Egész gép, kérdezés nélkül: beállítás' : 'Egész gép beállítása'} title={state.machineFree ? 'Egész gép, kérdezés nélkül üzenhet' : 'Egész gép'} onClick={onSettings}
+    {state.machine && <button type="button" aria-label={state.machineFree ? 'Egész gép, kérdezés nélkül: beállítás' : 'Egész gép beállítása'} title={state.machineFree ? 'Egész gép, kérdezés nélkül irányíthat' : 'Egész gép'} onClick={onSettings}
       className={cx(chip, state.machineFree ? 'text-busy' : 'text-muted-foreground')}><Monitor aria-hidden /><span className="max-[1439px]:hidden">{state.machineFree ? 'Egész gép, kérdezés nélkül' : 'Egész gép'}</span></button>}
     {state.phone.on && <button type="button" aria-label={phoneDown ? 'Telefon: nincs kapcsolat, beállítás' : 'Telefonos elérés beállítása'} title={state.phone.note ?? PHONE_LINK[state.phone.link]} onClick={onSettings}
       className={cx(chip, phoneDown ? 'text-busy' : 'text-muted-foreground')}><Smartphone aria-hidden />{phoneDown ? <span className="max-sm:hidden">Telefon: nincs kapcsolat</span> : <span className="max-[1439px]:hidden">Telefon</span>}</button>}

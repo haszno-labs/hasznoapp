@@ -31,12 +31,12 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
   return <div className="py-4">
     <label className="flex cursor-pointer items-start gap-4">
       <span className="min-w-0 flex-1"><span className="font-medium">Egész gép</span>
-        <span className="mt-1 block text-muted-foreground">BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat, és üzenhet nekik. Ők pedig a <code className="font-mono text-xs">blue</code> paranccsal adhatnak neki feladatot. A bekapcsolás a következő indításkor lép életbe, a kikapcsolás azonnal.</span></span>
+        <span className="mt-1 block text-muted-foreground">BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat. Üzenhet nekik, új ügynököt indíthat, megállíthatja őket, és bezárhatja, amit ő nyitott. Ők pedig a <code className="font-mono text-xs">blue</code> paranccsal adhatnak neki feladatot. A bekapcsolás a következő indításkor lép életbe, a kikapcsolás azonnal.</span></span>
       <Switch checked={state.machine} onChange={(e) => set(e.target.checked, false)} />
     </label>
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
-      <span className="min-w-0 flex-1"><span className="font-medium">Kérdezés nélkül üzenhet</span>
-        <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet te hagysz jóvá. Bekapcsolva BLUE magától irányítja a többi ügynököt. Ők parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
+      <span className="min-w-0 flex-1"><span className="font-medium">Kérdezés nélkül irányíthat</span>
+        <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet, indítást és megállítást te hagysz jóvá. Bekapcsolva BLUE magától indít, megállít és üzen. Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat. Az ügynökök parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
       <Switch checked={state.machineFree} onChange={(e) => set(true, e.target.checked)} />
     </label>}
   </div>
