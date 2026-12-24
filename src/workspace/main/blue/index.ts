@@ -543,7 +543,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Another run must not hear of it (it may hold strangers' words), but the owner always does.
     const told = async (short: string, more = ''): Promise<void> => {
       if (run()?.id !== what.run) return main.notify(short, ask.title)
-      note(BLUE_ID, 'owner', `${short}: ${ask.title}`)
+      note('app', 'owner', `${short}: ${ask.title}`)
       await toldByApp(`${short}: ${ask.title}.${more}`)
     }
     if (!yes) return told('A tulajdonos nem engedte', ' Ne kérd újra.')
@@ -885,7 +885,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const r = run()
       if (starting) return { state: 'running', shop: r?.shop ?? null, summary: null, agents: r?.agents ?? [], lastToOwner: null }
       const lead = r?.agents.find((a) => a.id === BLUE_ID)
-      const last = r?.messages.filter((m) => m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null
+      const last = r?.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null
       const busy = lead?.state === 'working' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
       const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && last) ? 'waiting' : 'running'
       // What BLUE read about customers and orders is for the owner, not for whichever agent asks.

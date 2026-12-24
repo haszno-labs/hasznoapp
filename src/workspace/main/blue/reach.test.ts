@@ -136,7 +136,7 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     assert.deepEqual([ask.kind, ask.title, ask.risk, ask.why, ask.details], ['haszno', 'Rendelés feladása', 'high', 'Feladom.', [{ label: 'orderId', value: '5' }]])
     const [first, second] = await Promise.allSettled([call('blue.answer', ask.id, true), call('blue.answer', ask.id, true)])
     assert.deepEqual([first.status, second.status], ['fulfilled', 'rejected'])
-    assert.ok((await state()).run!.messages.some((m) => m.to === 'owner' && m.text === 'Jóváhagyva, lefutott: Rendelés feladása'))
+    assert.ok((await state()).run!.messages.some((m) => m.from === 'app' && m.to === 'owner' && m.text === 'Jóváhagyva, lefutott: Rendelés feladása'))
     assert.deepEqual(calls, [['haszno_ship_order', { orderId: 5 }]])
 
     // The webshop of the run is filled in before the arguments are frozen; no runs nothing.
