@@ -106,7 +106,7 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     openPath: async () => undefined, trash: async () => undefined, notify: () => undefined, log: () => undefined
   }
   const deps: Parameters<typeof installBlue>[1] = {
-    socket, access: { origin: 'https://haszno.test', get: () => ({ token, scope: 'write' }), connect: () => undefined, openEditor: () => undefined },
+    socket, access: { origin: 'https://haszno.test', get: () => ({ token, scope: 'write' }), connect: async () => null, openEditor: () => undefined },
     find: async (p) => p === 'tmux' ? tmux : claude, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
     haszno: {
       tools: async () => ['haszno_webshop_page_batch', 'haszno_webshop_publish', 'haszno_webshop_inspect'].map((name) => ({ name, description: '', inputSchema: {} })),

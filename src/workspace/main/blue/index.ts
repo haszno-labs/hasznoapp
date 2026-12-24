@@ -930,7 +930,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // ── The window ──────────────────────────────────────────────────────────
 
   main.handle('blue.state', async () => { await ready; return state() })
-  main.handle('blue.connect', () => access.connect())
+  main.handle('blue.connect', async () => {
+    const refused = await access.connect()
+    // The page hears of the new key at once, not only when its window gets the focus back.
+    show()
+    if (refused) throw new UserError(refused)
+  })
   main.handle('blue.openEditor', () => access.openEditor())
   const shopsOf = async (key: string): Promise<BlueShop[]> => {
     const r = await haszno.call(key, 'haszno_webshop_list', {})
