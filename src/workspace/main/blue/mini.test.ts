@@ -35,11 +35,11 @@ function fakeWindow(options: BrowserWindowConstructorOptions) {
   const sent: unknown[] = []
   const w = {
     options, events, sent, destroyed: false, shown: 0, position: [options.x ?? 0, options.y ?? 0],
-    permission: null as Listener | null, openHandler: null as Listener | null,
+    permission: null as Listener | null, permissionCheck: null as Listener | null, openHandler: null as Listener | null,
     webContents: {
       mainFrame: {},
       send: (_channel: string, view: unknown) => { sent.push(view) },
-      session: { setPermissionRequestHandler: (fn: Listener) => { w.permission = fn }, setPermissionCheckHandler: () => undefined },
+      session: { setPermissionRequestHandler: (fn: Listener) => { w.permission = fn }, setPermissionCheckHandler: (fn: Listener) => { w.permissionCheck = fn } },
       setWindowOpenHandler: (fn: Listener) => { w.openHandler = fn },
       on: (name: string, fn: Listener) => { events[name] = fn }
     },
@@ -101,6 +101,7 @@ test('the window is locked down and only its own page may ask or open', box((b) 
   let granted: unknown = null
   w.permission!(null, 'media', (v: unknown) => { granted = v })
   assert.equal(granted, false)
+  for (const permission of ['media', 'clipboard-read', 'notifications']) assert.equal(w.permissionCheck!(null, permission), false)
   for (const name of ['will-navigate', 'will-frame-navigate']) {
     let stopped = false
     w.events[name]({ preventDefault: () => { stopped = true } })
@@ -154,6 +155,21 @@ test('switching it off is kept, close() is not', box((b) => {
   assert.equal(b.make().isOn(), true)
   mini.set(false)
   assert.equal(b.make().isOn(), false)
+}))
+
+test('restore() brings back a closed window the owner still wants, and only that', box((b) => {
+  const mini = b.make()
+  mini.restore()
+  assert.equal(b.windows.length, 0)
+  mini.set(true)
+  mini.close()
+  mini.restore()
+  mini.restore()
+  assert.equal(b.windows.length, 2)
+  assert.equal(mini.window() !== null, true)
+  mini.set(false)
+  mini.restore()
+  assert.equal(b.windows.length, 2)
 }))
 
 test('the page loads nothing from outside and its bridge has three calls', () => {

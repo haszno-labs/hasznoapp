@@ -9,6 +9,7 @@ import { createEyes } from './blue/eyes'
 import { createExtras } from './blue/extras'
 import { installChanges } from './changes'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
+import { allowCheck, allowRequest } from './permissions'
 import { installPreview } from './preview'
 import { installRaces } from './races'
 import { installRepos } from './repos'
@@ -19,7 +20,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; closeMini(): void; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; dispose(): void } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
 
@@ -119,13 +120,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       const light = color?.toLowerCase() === '#e9e9e9'
       w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#171717', symbolColor: light ? '#171717' : '#fafafa' })
     })
-    // Beside copying only the microphone, sound alone, for this window's own page: it asks after the owner's click.
     const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => !w.isDestroyed() && wc === w.webContents && isMainFrame
     w.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
-      const media = 'mediaTypes' in details ? details.mediaTypes : undefined
-      cb(permission === 'clipboard-sanitized-write' || permission === 'media' && own(wc, details.isMainFrame) && media?.length === 1 && media[0] === 'audio')
+      cb(allowRequest(permission, own(wc, details.isMainFrame), 'mediaTypes' in details ? details.mediaTypes : undefined))
     })
-    w.webContents.session.setPermissionCheckHandler((wc, permission, _origin, details) => permission !== 'media' || own(wc, details.isMainFrame) && details.mediaType !== 'video')
+    w.webContents.session.setPermissionCheckHandler((wc, permission, _origin, details) => allowCheck(permission, own(wc, details.isMainFrame), details.mediaType))
     w.webContents.setWindowOpenHandler(({ url }) => {
       ctx.openExternal(url)
       return { action: 'deny' }
@@ -140,6 +139,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       if (win === w) win = null
     })
     void w.loadFile(page, at ? { hash: at } : undefined)
+    extras.reopen()
   }
-  return { open, mini: extras.window, closeMini: extras.close, dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
+  return { open, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
 }

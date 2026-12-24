@@ -2,7 +2,7 @@
 // that is already there. No outside service and no download. What was heard is only text for the composer: nothing here
 // starts, sends or approves anything.
 import { execFile, type ChildProcess } from 'node:child_process'
-import { readdirSync, rmSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { constants as osConstants, cpus, homedir, setPriority, tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -106,6 +106,21 @@ const isFile = (file: string): boolean => {
 const names = (dir: string): string[] => {
   try { return readdirSync(dir).sort() } catch { return [] }
 }
+const LEFT_AFTER = 3_600_000
+/** A crash or a forced quit can leave a recording behind. Only our own folders, old enough that nothing still writes there. */
+function removeLeftovers(tmp: string, log: VoiceDeps['log']): void {
+  const uid = process.getuid?.()
+  for (const name of names(tmp)) {
+    if (!name.startsWith('haszno-voice-')) continue
+    const dir = path.join(tmp, name)
+    try {
+      // lstat: a link is not followed.
+      const s = lstatSync(dir)
+      if (s.isDirectory() && (uid === undefined || s.uid === uid) && Date.now() - s.mtimeMs > LEFT_AFTER) rmSync(dir, { recursive: true, force: true })
+    } catch (err) { log?.('blue: voice', err) }
+  }
+}
+
 /** Good enough for Hungarian and still quick on a processor comes first. */
 const SIZES = ['small', 'base', 'large-v3-turbo', 'medium', 'tiny', 'large-v3', 'large-v2', 'large-v1', 'large']
 // Only models that know Hungarian: not the ".en" ones, not the voice detector, not Homebrew's test stubs.
@@ -141,6 +156,7 @@ export function createVoice(deps: VoiceDeps): Voice {
   let busy = false
   let disposed = false
   let job: { dir: string; kill?(): void } | null = null
+  removeLeftovers(deps.tmp ?? tmpdir(), deps.log)
 
   async function recogniser(): Promise<Ready | { message: string }> {
     const missing: string[] = []

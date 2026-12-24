@@ -4,7 +4,7 @@ import { Check, Plus } from 'lucide-react'
 import type { BlueSchedule, BlueScheduleInput, BlueShop } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
-import { WEEK, daysText, toggleDay } from './notes'
+import { WEEK, daysText, scheduleShop, toggleDay } from './notes'
 import { clock, day } from './model'
 import { Btn, Part, Switch, type OnError } from './parts'
 
@@ -24,7 +24,7 @@ function Schedule({ schedule: s, shops, onGone, onError }: { schedule: BlueSched
   const [sure, setSure] = useState(false)
   const row = useRef<HTMLLIElement>(null)
   const close = (): void => { setEditing(false); setSure(false); row.current?.focus() }
-  const shop = shops.length > 1 ? shops.find((x) => x.slug === s.shop)?.name ?? s.shop : null
+  const shop = scheduleShop(s.shop, shops)
 
   return <li ref={row} tabIndex={-1} className={cx('py-3 outline-none!', s.by === 'blue' && !s.on && 'border-l-2 border-identity pl-3')}>
     {editing ? <Form label={`Szerkesztés: ${s.title}`} send="Mentés" shops={shops} from={s} save={(input) => api.blue.scheduleEdit(s.id, input)} onClose={close} onError={onError} /> : <>

@@ -1,5 +1,5 @@
 // What BLUE keeps, asks to keep and tells in the morning: texts and small rules; no React here.
-import type { BlueDigest, BlueDigestItem, BlueHistoryHit, BlueMemory, BlueRule, BlueState, BlueSuggestion, BlueWaiting } from '../../types'
+import type { BlueDigest, BlueDigestItem, BlueHistoryHit, BlueMemory, BlueRule, BlueShop, BlueState, BlueSuggestion, BlueWaiting } from '../../types'
 import { today, type TodayItem } from './model'
 
 export interface DigestPart { key: keyof BlueDigest; title: string; items: BlueDigestItem[] }
@@ -30,9 +30,10 @@ export function ruleText({ action, program }: Pick<BlueRule, 'action' | 'program
 export const MESSAGE_FREE = 'BLUE ezeknek bármilyen üzenetet küldhet kérdés nélkül.'
 
 export const MEMORY_KIND: Record<BlueMemory['kind'], string> = { preference: 'Így szereted', project: 'Projekt', decision: 'Döntés' }
-/** What waits for a yes first, then the newest. */
+/** What waits for a yes first, oldest of it first: a new one must not slide under a "Megjegyezheti" that is being clicked.
+ *  Then the newest. */
 export const sortMemories = (list: readonly BlueMemory[]): BlueMemory[] =>
-  [...list].sort((a, b) => Number(b.state === 'proposed') - Number(a.state === 'proposed') || b.at.localeCompare(a.at))
+  [...list].sort((a, b) => Number(b.state === 'proposed') - Number(a.state === 'proposed') || (a.state === 'proposed' ? a.at.localeCompare(b.at) : b.at.localeCompare(a.at)))
 
 /** Monday first; the numbers are Date.getDay's. */
 export const WEEK: readonly { day: number; short: string; name: string }[] = [
@@ -47,6 +48,16 @@ export function daysText(days: readonly number[]): string {
 }
 export const toggleDay = (days: readonly number[], day: number): number[] =>
   days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b)
+
+/** The shop a timed task names, unless it is the only one there is to name. */
+export function scheduleShop(shop: string | null, shops: readonly BlueShop[]): string | null {
+  if (!shop || shops.length === 1 && shops[0].slug === shop) return null
+  return shops.find((x) => x.slug === shop)?.name ?? shop
+}
+
+/** Whether the keyboard may go to the box of a form: it is nowhere, or already in that form. */
+export const mayTakeFocus = <T>(active: T | null, body: T, form: { contains(node: T): boolean } | null): boolean =>
+  active === null || active === body || !!form?.contains(active)
 
 /** Dictated words go after what is already written. */
 export function appendHeard(old: string, heard: string, max = 4000): string {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -65,6 +65,32 @@ test('openai whisper gets the model as a file, so it cannot download, and its te
   assert.equal(calls[0].args[calls[0].args.indexOf('--model') + 1], path.join(home, '.cache', 'whisper', 'small.pt'))
   assert.deepEqual(readdirSync(tmp), [])
 }))
+
+test('old recordings left by a crash are removed at the start, and nothing else', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hv-'))
+  const old = new Date(Date.now() - 2 * 3_600_000)
+  const make = (name: string, at?: Date): string => {
+    const dir = path.join(root, name)
+    mkdirSync(dir)
+    writeFileSync(path.join(dir, 'speech.wav'), 'x')
+    if (at) utimesSync(dir, at, at)
+    return dir
+  }
+  try {
+    const left = make('haszno-voice-abc', old)
+    const young = make('haszno-voice-new')
+    const other = make('other-voice', old)
+    const file = path.join(root, 'haszno-voice-file')
+    writeFileSync(file, 'x')
+    utimesSync(file, old, old)
+    const link = path.join(root, 'haszno-voice-link')
+    if (process.platform !== 'win32') symlinkSync(other, link)
+    createVoice({ find: async () => null, tmp: root })
+    assert.equal(existsSync(left), false)
+    for (const kept of [young, path.join(other, 'speech.wav'), file]) assert.equal(existsSync(kept), true)
+    if (process.platform !== 'win32') assert.equal(lstatSync(link).isSymbolicLink(), true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
 
 test('what is missing is said in Hungarian and nothing is run', async () => {
   const cases: [Parameters<typeof box>[0], RegExp][] = [

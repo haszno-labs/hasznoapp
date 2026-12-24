@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueMemory, BlueState } from './types'
-import { appendHeard, daysText, firstScreen, otherHits, ruleText, sortMemories, toggleDay } from './renderer/blue/notes'
+import { appendHeard, daysText, firstScreen, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
 const base: BlueState = {
@@ -41,4 +41,25 @@ test('rules, days, notes, dictation and history', () => {
   assert.equal(appendHeard('abc', '  '), 'abc')
   assert.equal(appendHeard('abcd', 'ef', 5), 'abcd ')
   assert.deepEqual(otherHits([{ id: 'r1', at: '', goal: '', extracts: [] }, { id: 'x', at: '', goal: '', extracts: [] }], new Set(['r1'])).map((h) => h.id), ['x'])
+})
+
+test('a new proposal goes under the ones already waiting, not under the pointer', () => {
+  const note = (id: string, day: number, state: BlueMemory['state']): BlueMemory => ({ id, at: `2026-12-${day}T00:00:00Z`, kind: 'project', text: id, project: null, state })
+  assert.deepEqual(sortMemories([note('later', 22, 'proposed'), note('old', 10, 'kept'), note('first', 11, 'proposed'), note('new', 20, 'kept')]).map((m) => m.id), ['first', 'later', 'new', 'old'])
+})
+test('a timed task says its shop unless it is the only listed one', () => {
+  const a = { slug: 'a', name: 'A bolt' }, b = { slug: 'b', name: 'B bolt' }
+  assert.equal(scheduleShop(null, [a, b]), null)
+  assert.equal(scheduleShop('a', [a]), null)
+  assert.equal(scheduleShop('b', [a]), 'b')
+  assert.equal(scheduleShop('b', []), 'b')
+  assert.equal(scheduleShop('b', [a, b]), 'B bolt')
+})
+test('dictated text takes the focus only from nowhere or from its own form', () => {
+  const form = { contains: (n: string) => n === 'mic' }
+  assert.equal(mayTakeFocus('body', 'body', form), true)
+  assert.equal(mayTakeFocus(null, 'body', form), true)
+  assert.equal(mayTakeFocus('mic', 'body', form), true)
+  assert.equal(mayTakeFocus('other field', 'body', form), false)
+  assert.equal(mayTakeFocus('other field', 'body', null), false)
 })

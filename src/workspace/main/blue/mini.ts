@@ -30,6 +30,8 @@ export interface Mini {
   set(on: boolean): void
   /** others: how many agents outside the team wait for the owner. */
   update(state: BlueState, others: number): void
+  /** Shows it again after close(), if the owner wants it. */
+  restore(): void
   /** Takes the window away without forgetting that the owner wants it. */
   close(): void
   window(): BrowserWindow | null
@@ -161,6 +163,7 @@ export function createMini(deps: MiniDeps): Mini {
       view = next
       live()?.webContents.send('blue-mini:changed', next)
     },
+    restore() { if (kept.on) show() },
     close,
     window: live,
     dispose() {

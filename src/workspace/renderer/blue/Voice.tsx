@@ -1,68 +1,48 @@
 // Speaking to BLUE and hearing its answer. What was said is only put into the composer: the owner reads it and sends it.
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Mic, Square, Volume2 } from 'lucide-react'
 import { api } from '../api'
 import { errorText } from '../shell/ui'
+import { createDictation, type DictationStep } from './dictation'
 import { IconBtn } from './parts'
-import { startRecording, type Recording } from './record'
+import { startRecording } from './record'
 
-/** onError: where the page shows what went wrong; without it the button says it itself. */
-export function MicButton({ onText, disabled, onError }: { onText: (text: string) => void; disabled?: boolean; onError?: (err: unknown) => void }) {
-  const [step, setStep] = useState<'idle' | 'starting' | 'recording' | 'reading'>('idle')
-  const [note, setNote] = useState('')
-  const recording = useRef<Recording | null>(null)
-  const alive = useRef(true)
+/** False while the screen of the button is only hidden: nothing may record where the stop button is out of sight. */
+export const MicShown = createContext(true)
+
+/** onError: the composer shows what went wrong on a line of its own; '' clears it. */
+export function MicButton({ onText, disabled, onError }: { onText: (text: string) => void; disabled?: boolean; onError: (message: string) => void }) {
+  const [step, setStep] = useState<DictationStep>('idle')
+  const shown = useContext(MicShown)
   // The composer may have changed while the text was being written down.
-  const put = useRef(onText)
-  put.current = onText
+  const latest = useRef({ onText, onError })
+  latest.current = { onText, onError }
+  const [mic] = useState(() => createDictation({
+    missing: () => api.blue.voiceStatus(),
+    record: startRecording,
+    transcribe: (wav) => api.blue.transcribe(wav),
+    step: setStep,
+    text: (text) => latest.current.onText(text),
+    problem: (err) => latest.current.onError(err === null ? '' : errorText(err))
+  }))
   useEffect(() => {
-    alive.current = true
+    mic.open()
+    const hidden = (): void => { if (document.hidden) mic.cancel() }
+    document.addEventListener('visibilitychange', hidden)
     return () => {
-      alive.current = false
-      recording.current?.cancel()
-      recording.current = null
+      document.removeEventListener('visibilitychange', hidden)
+      mic.close()
     }
-  }, [])
-
-  const fail = (err: unknown): void => {
-    if (!alive.current) return
-    setStep('idle')
-    setNote(onError ? '' : errorText(err))
-    onError?.(err)
-  }
-  async function finish(): Promise<void> {
-    const r = recording.current
-    if (!r) return
-    recording.current = null
-    setStep('reading')
-    setNote('Leírom, amit mondtál…')
-    try {
-      const text = await api.blue.transcribe(await r.stop())
-      if (!alive.current) return
-      put.current(text)
-      setStep('idle')
-      setNote('')
-    } catch (err) { fail(err) }
-  }
-  async function begin(): Promise<void> {
-    setStep('starting')
-    setNote('')
-    try {
-      // Without a recogniser the microphone is not even asked for.
-      const missing = await api.blue.voiceStatus()
-      if (!alive.current) return
-      if (missing) return fail(new Error(missing))
-      const r = await startRecording(() => void finish())
-      if (!alive.current) return r.cancel()
-      recording.current = r
-      setStep('recording')
-    } catch (err) { fail(err) }
-  }
+  }, [mic])
+  useEffect(() => { if (!shown) mic.cancel() }, [mic, shown])
 
   const on = step === 'recording'
+  // Not "disabled": the button would lose the keyboard, and Space could not stop the recording.
+  const busy = step === 'starting' || step === 'reading'
+  const note = step === 'reading' ? 'Leírom, amit mondtál…' : ''
   return <div className="flex min-w-0 items-center gap-1">
-    <IconBtn label={on ? 'Felvétel leállítása' : 'Diktálás'} active={on} disabled={!on && (disabled || step !== 'idle')} className={on ? 'text-busy!' : undefined}
-      onClick={() => void (on ? finish() : begin())}>{on ? <Square aria-hidden /> : <Mic aria-hidden />}</IconBtn>
+    <IconBtn label={on ? 'Felvétel leállítása' : 'Diktálás'} active={on} disabled={step === 'idle' && disabled} aria-disabled={busy || undefined} className={on ? 'text-busy!' : 'aria-disabled:opacity-50'}
+      onClick={() => mic.press()}>{on ? <Square aria-hidden /> : <Mic aria-hidden />}</IconBtn>
     <span role="status" title={note} className="min-w-0 text-xs text-muted-foreground line-clamp-2">{note}</span>
   </div>
 }

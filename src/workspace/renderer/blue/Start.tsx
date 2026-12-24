@@ -71,8 +71,9 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
               : <span className="min-w-0 truncate px-2 text-muted-foreground">{shops[0]?.name}</span>}
           </Composer>
           {working && <p role="status" className="mt-2 flex items-center justify-center gap-2 text-muted-foreground"><span aria-hidden className="size-2 rounded-full bg-identity motion-safe:animate-pulse" />BLUE indul, ez eltarthat pár másodpercig.</p>}
+          {/* Always there: the focus and the announcement need it after the last answer too. */}
+          <div className={!state.asks.length && state.offers.length ? 'mt-6' : undefined}><Offers offers={state.asks.length ? [] : state.offers} onError={onError} /></div>
         </div>
-        {!state.asks.length && state.offers.length > 0 && <Offers offers={state.offers} onError={onError} />}
         {known ? <>
           {parts.length > 0 && <Digest state={state} parts={parts} onCurrent={onCurrent} onPast={onPast} onAgent={onAgent} onKnowledge={onKnowledge} onError={onError} />}
           {(items.length > 0 || more.length > 0) && <Today items={items} more={more} state={state} waiting={waiting} disabled={!!need || working} onMachine={onMachine} onPast={onPast} onSettings={onSettings} onError={onError} />}

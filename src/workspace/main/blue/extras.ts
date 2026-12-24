@@ -10,6 +10,8 @@ export interface Extras {
   changed(state: BlueState, waiting: number): void
   /** The small window while it is there. */
   window: Mini['window']
+  /** Brings the small window back if the owner wants it. */
+  reopen(): void
   /** Takes the small window away without forgetting that the owner wants it. */
   close(): void
   dispose(): void
@@ -43,6 +45,7 @@ export function createExtras(main: WorkspaceMainContext, dir: string, deps: Extr
       mini.update(state, waiting)
     },
     window: mini.window,
+    reopen: mini.restore,
     close: mini.close,
     dispose() {
       voice.dispose()

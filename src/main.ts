@@ -296,6 +296,8 @@ function createWindow(deepLink: string | null = null): void {
   if (startHidden) mark('started hidden (tray)')
   else w.show()
   mark('window shown')
+  // It went with the last other window.
+  workspace?.reopenMini()
 }
 
 function focusWindow(): void {
