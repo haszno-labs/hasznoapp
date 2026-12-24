@@ -10,8 +10,9 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueHistoryHit, BlueMachineAsk, BlueMachineView, BluePlanStep, BlueRun, WorkspaceMainContext } from '../../types'
 import { RUNNING_MAX } from './limits'
-import { parseSaved } from './logic'
+import { MAX_WORKERS, parseSaved } from './logic'
 import { createOwner } from './owner'
+import { phoneView } from './phone'
 import { createPlan } from './plan'
 import { agent, mockClock, rig, skip, tick, until, type Rig } from './rig.test'
 
@@ -106,6 +107,18 @@ test('without room nothing new starts: start_machine says why, a plan step waits
   assert.deepEqual([opened(r), await states(r)], [[], ['waiting', 'waiting']])
   r.knobs.free = null
   await until(t, () => opened(r).length === 2, 30_000)
+}))
+
+test('eight workers at most, none without room, and the phone\'s state takes them all', { skip }, (t) => rig(t, false, async (r) => {
+  const start = async (n: number): Promise<string> => (await r.tool('start_agent', { name: `Oldal ${n}`, page: `oldal-${n}`, task: 'x' })).content[0]!.text!
+  assert.match(await start(1), /^Started/)
+  r.knobs.free = 0
+  assert.match(await start(2), /Not enough memory/)
+  r.knobs.free = null
+  for (let n = 2; n <= 8; n++) assert.match(await start(n), /^Started/)
+  assert.match(await start(9), /^Already 8 workers/)
+  const { agents } = phoneView({ run: (await r.state()).run, status: 'running', approvals: 0 })
+  assert.deepEqual([MAX_WORKERS, agents.length], [8, 9])
 }))
 
 test('a work tree of its own is made only after the yes', { skip }, (t) => rig(t, false, async (r) => {

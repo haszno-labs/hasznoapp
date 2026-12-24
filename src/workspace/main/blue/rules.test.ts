@@ -56,7 +56,7 @@ test('a no starts the count again and ends a rule', box(({ rules, ask }) => {
 }))
 
 test('some things are always asked', box(({ rules, ask, folder }) => {
-  const never: Partial<RuleAsk>[] = [{ action: 'choose' }, { action: 'plan' }, { action: 'haszno' }, { risk: 'high' }, { phone: true }, { sawShopData: true },
+  const never: Partial<RuleAsk>[] = [{ action: 'choose' }, { action: 'plan' }, { action: 'haszno' }, { action: 'haszno_api_call' }, { risk: 'high' }, { phone: true }, { sawShopData: true },
     { program: 'worker' }, { action: 'message' }, { action: 'interrupt', own: false }, { folder: 'tree' }, { folder: path.join(folder, 'none') }]
   for (const more of never) for (let i = 0; i < 4; i++) assert.equal(rules.yes(ME, ask(more)), null, JSON.stringify(more))
   make(rules, ask({ action: 'message', own: true }))
