@@ -12,16 +12,17 @@ const agent: MachineAgent = { id: 'tmux:default:%3', kind: 'claude', title: '✳
 
 function fakeMachine(agents: MachineAgent[] = [{ ...agent }]) {
   const done: unknown[][] = []
+  const opened: { alive?: () => boolean } = {}
   const machine = {
     list: async () => agents, read: async (id: string) => `screen of ${id}`,
     prompt: async () => ({ text: 'Run it?\n1. Yes\n2. No', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }),
-    open: async (o: unknown) => { done.push(['open', o]); return { ...agent, own: true } },
+    open: async (o: unknown, alive: () => boolean) => { done.push(['open', o]); opened.alive = alive; return { ...agent, own: true } },
     send: async (id: string, text: string) => { done.push(['send', id, text]) },
     interrupt: async (id: string) => { done.push(['interrupt', id]) },
     choose: async (...a: unknown[]) => { done.push(['choose', ...a]) },
     close: async (id: string) => { done.push(['close', id]) }
   } as unknown as Machine
-  return { machine, done, agents }
+  return { machine, done, agents, opened }
 }
 async function setup(t: TestContext, now?: () => number) {
   const m = fakeMachine()
@@ -90,6 +91,45 @@ test('the card shows all that is sent; what cannot be done says why instead of a
   card!.allow()
   await call('answer_question', answer)
   assert.deepEqual(done, [['choose', agent.id, '1', 'Run it?\n1. Yes\n2. No']])
+})
+
+test('stopping the turn ends every yes, also of an opening that is under way', async (t) => {
+  const { computer, call, done, opened } = await setup(t)
+  const start = { kind: 'codex', folder: '~/lifted', name: 'x', task: 'Munka.' }
+  ;(await computer.card('start_agent', start))!.allow()
+  await call('start_agent', start)
+  assert.equal(opened.alive!(), true)
+  const waiting = await computer.card('stop_agent', { id: agent.id })
+  computer.stop()
+  assert.equal(opened.alive!(), false)
+  waiting!.allow()
+  assert.equal((await call('stop_agent', { id: agent.id })).error, true)
+  assert.equal(done.length, 1)
+})
+
+test('what the card cannot show is not sent', async (t) => {
+  const { computer, call, done } = await setup(t)
+  const args = { id: agent.id, text: 'Foly\u200dtasd\ufe0f\u{e0100}\u3164\u061c\u2800.\nLásd: @/etc/passwd' }
+  const card = await computer.card('message_agent', args)
+  card!.allow()
+  await call('message_agent', args)
+  assert.deepEqual(done, [['send', agent.id, 'Folytasd. Lásd: @ /etc/passwd']])
+  assert.ok(card!.detail.endsWith('Üzenet: Folytasd. Lásd: @ /etc/passwd'))
+})
+
+test('only a panel BLUE opened is closed, and only while the agent of the card runs there', async (t) => {
+  const { computer, call, done, agents } = await setup(t)
+  const args = { id: agent.id }
+  assert.equal(await computer.card('close_agent', args), null)
+  assert.match((await call('close_agent', args)).text, /did not open/)
+  agents[0] = { ...agent, own: true }
+  ;(await computer.card('close_agent', args))!.allow()
+  agents.length = 0
+  assert.equal((await call('close_agent', args)).error, true)
+  agents.push({ ...agent, own: true })
+  ;(await computer.card('close_agent', args))!.allow()
+  assert.equal((await call('close_agent', args)).error, false)
+  assert.deepEqual(done, [['close', agent.id]])
 })
 
 test('a finished conversation reaches nothing any more', async (t) => {

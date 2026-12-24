@@ -199,6 +199,7 @@ class LocalAgentSession implements AgentSession {
     if (this.state !== 'busy' || this.cancelling || !this.sessionId) return
     this.cancelling = true
     this.clearPermissions()
+    this.computer?.stop()
     this.connection?.notify('session/cancel', { sessionId: this.sessionId })
   }
 

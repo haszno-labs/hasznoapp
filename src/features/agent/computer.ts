@@ -3,7 +3,7 @@
 // the approved card is done.
 import { randomBytes } from 'node:crypto'
 import { ok, openGate, refused, type ToolResult } from '../../workspace/main/blue/gate'
-import { cleanName, cleanText, isObject, visible, type ToolDef } from '../../workspace/main/blue/logic'
+import { cleanName, cleanText, isObject, noFiles, visible, type ToolDef } from '../../workspace/main/blue/logic'
 import type { Machine, MachineAgent } from '../../workspace/main/blue/machine'
 
 export const COMPUTER_SERVER = 'computer'
@@ -14,6 +14,8 @@ export interface Computer {
   key: string
   /** The card the owner has to approve before this call, or null when the call may go on (it then says itself what is wrong). */
   card(tool: string, input: unknown): Promise<ComputerCard | null>
+  /** The owner stopped the turn: no yes from before holds any more, and what is under way sends nothing. */
+  stop(): void
   close(): void
 }
 
@@ -52,7 +54,9 @@ interface Ticket { until: number; go(): Promise<ToolResult> }
 
 const sameCall = (name: string, input: unknown): string =>
   JSON.stringify([name, isObject(input) ? Object.entries(input).sort(([a], [b]) => (a < b ? -1 : 1)) : []])
-const line = (v: string): string => visible(v).replace(/\s+/g, ' ').trim()
+/** Without anything a card would not show: such characters could carry words the owner never saw. */
+const shown = (v: string): string => visible(v).replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/gu, '')
+const line = (v: string): string => shown(v).replace(/\s+/g, ' ').trim()
 const labelOf = (a: MachineAgent): string => `${line(a.title) || a.id} (${line(a.where)})`
 const message = (err: unknown): string => (err instanceof Error ? err.message : 'Unknown error.')
 
@@ -66,7 +70,9 @@ export async function openComputer(deps: {
   const tickets = new Map<string, Ticket>()
   let mayLook = false
   let closed = false
-  const alive = (): boolean => !closed
+  let turn = 0
+  /** For one approved change: false once the owner stopped the turn or the conversation ended. */
+  const during = (mine = turn) => (): boolean => !closed && mine === turn
 
   async function agentOf(m: Machine, id: unknown): Promise<MachineAgent> {
     const found = typeof id === 'string' ? (await m.list()).find((a) => a.id === id) : undefined
@@ -78,9 +84,9 @@ export async function openComputer(deps: {
     const is = await agentOf(m, was.id)
     if (is.kind !== was.kind || is.pid !== was.pid) throw new Error('Another agent runs in that panel now. Look at list_agents again.')
   }
-  /** Exactly the words of the card are sent, so nothing in them may be hidden or cut off. */
+  /** Exactly the words of the card are sent (one line, no file marks, as the panel gets them), so nothing may be hidden or cut off. */
   function words(v: unknown, what: string): string {
-    const t = visible(cleanText(v, TEXT_MAX + 1)).trim()
+    const t = line(noFiles(cleanText(v, 100_000)))
     if (!t) throw new Error(`${what} is required.`)
     if (t.length > TEXT_MAX) throw new Error(`${what} is longer than ${TEXT_MAX} characters. Make it shorter.`)
     return t
@@ -89,6 +95,7 @@ export async function openComputer(deps: {
   async function plan(name: string, input: unknown): Promise<{ title: string; detail: string; go: Ticket['go'] }> {
     const args = isObject(input) ? input : {}
     const m = await deps.machine()
+    const alive = during()
     if (name === 'start_agent') {
       const kind = args.kind
       if (kind !== 'claude' && kind !== 'codex') throw new Error('kind must be claude or codex.')
@@ -100,24 +107,26 @@ export async function openComputer(deps: {
         title: `Új ügynök indítása tmuxban: ${title}`,
         detail: `Program: ${kind === 'claude' ? 'Claude Code' : 'Codex'}\nMappa: ${folder}\nFeladat: ${task}`,
         go: async () => {
-          const opening = m.open({ kind, folder, name: title, task }, alive).then((a) => ok({ started: a }), (err: unknown) => refused(message(err)))
+          const opening = m.open({ kind, folder, name: title, task }, alive).then((a) => ok({ started: a }), (err: unknown) => {
+            deps.log('Az ügynök indítása nem sikerült.', err)
+            return refused(message(err))
+          })
           let timer: NodeJS.Timeout | undefined
           const slow = new Promise<ToolResult>((done) => { timer = setTimeout(() => done(ok('It is still starting. Look at list_agents a little later.')), OPEN_ANSWER_MS) })
           return Promise.race([opening, slow]).finally(() => clearTimeout(timer))
         }
       }
     }
-    // A panel whose program has ended is not on the list, but is still BLUE's to close; the machine refuses any other.
-    if (name === 'close_agent' && typeof args.id === 'string') {
-      const id = args.id
-      const agent = (await m.list()).find((a) => a.id === id)
-      return { title: 'Ügynök bezárása', detail: `Ügynök: ${agent ? labelOf(agent) : line(id)}`, go: async () => { await m.close(id); return ok('Closed.') } }
-    }
     const agent = await agentOf(m, args.id)
     const who = `Ügynök: ${labelOf(agent)}`
     if (name === 'message_agent') {
       const said = words(args.text, 'text')
       return { title: 'Üzenet egy ügynöknek', detail: `${who}\nÜzenet: ${said}`, go: async () => { await still(m, agent); await m.send(agent.id, said, alive); return ok('Sent.') } }
+    }
+    // Only while its agent runs there: afterwards the owner may use the panel for something else.
+    if (name === 'close_agent') {
+      if (!agent.own) throw new Error('BLUE did not open that panel, so it does not close it.')
+      return { title: 'Ügynök bezárása', detail: who, go: async () => { await still(m, agent); await m.close(agent.id); return ok('Closed.') } }
     }
     if (name === 'stop_agent') return { title: 'Ügynök megállítása', detail: `${who}\nA panel nyitva marad.`, go: async () => { await still(m, agent); await m.interrupt(agent.id); return ok('Stopped; the panel is open.') } }
     if (name === 'answer_question') {
@@ -161,7 +170,9 @@ export async function openComputer(deps: {
         }
       }
       const call = sameCall(name, input)
-      const give = (go: Ticket['go']): void => { tickets.set(call, { until: now() + TICKET_MS, go }) }
+      tickets.delete(call)
+      const mine = during()
+      const give = (go: Ticket['go']): void => { if (mine()) tickets.set(call, { until: now() + TICKET_MS, go }) }
       try {
         const { title, detail, go } = await plan(name, input)
         return { title, detail, allow: () => give(go) }
@@ -170,6 +181,10 @@ export async function openComputer(deps: {
         give(async () => refused(message(err)))
         return null
       }
+    },
+    stop() {
+      turn++
+      tickets.clear()
     },
     close() {
       closed = true
