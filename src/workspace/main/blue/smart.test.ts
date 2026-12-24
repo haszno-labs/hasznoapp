@@ -332,6 +332,29 @@ test('a yes lets through only the unchecked steps its card names', async () => {
   assert.deepEqual(opened, ['A', 'C', 'B', 'D'])
 })
 
+test('a yes says nothing about work an unchecked step was given after its card came up', async () => {
+  let plan: NonNullable<BlueRun['plan']> = { title: 'Terv', steps: ['A', 'B'].map((name) => ({ name, agent: null, state: 'waiting' as const })) }
+  const opened: string[] = []
+  let cards = 0
+  const runner = createPlan({
+    plan: () => plan, setPlan: (p) => { plan = p }, era: () => 0, now: () => 0, strange: () => 0, leads: () => true,
+    room: async () => ({ ok: true }),
+    open: async (s) => { opened.push(s.name); return `id-${s.name}` },
+    failed: async () => undefined, note: () => undefined, told: async () => undefined, ask: () => { cards++ }, unask: () => undefined
+  })
+  const first = (to: Partial<(typeof plan)['steps'][number]>): void => { plan = { ...plan, steps: plan.steps.map((s, i) => i === 0 ? { ...s, ...to } : s) } }
+  const ended = { state: 'done' as const, check: { ok: null, files: 0, text: 'x' } }
+  await runner.start('Terv', [{ name: 'A', program: 'claude', folder: '/x', task: 'y' }, { name: 'B', program: 'claude', folder: '/x', task: 'y', after: [0] }])
+  first(ended)
+  await runner.advance()
+  runner.again('id-A')
+  first({ state: 'working', check: undefined })
+  await runner.renew()
+  first(ended)
+  await runner.advance()
+  assert.deepEqual([opened, cards], [['A'], 2])
+})
+
 const commit = (folder: string): void => {
   const git = (...args: string[]): void => void execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'ignore' })
   git('add', '-A')

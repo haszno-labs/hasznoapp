@@ -588,7 +588,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const began = era
     const m = await machine()
     let folder = treeOf.get(s)?.path ?? s.folder
-    if (s.ownTree && !treeOf.has(s)) {
+    const fresh = !!s.ownTree && !treeOf.has(s)
+    if (fresh) {
       if (!alive()) throw new UserError(GONE)
       const dep = on.before.find((b) => treeOf.has(b))
       const tree = await trees.create(atHome(s.folder), s.name, dep && { ...treeOf.get(dep)!, anyway: on.anyway }).catch((err: unknown) => {
@@ -598,12 +599,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       })
       treeOf.set(s, tree)
       folder = tree.path
-      note('app', 'owner', `Saját munkafa készült (${s.name}): ${folder}`)
+      if (era === began) note('app', 'owner', `Saját munkafa készült (${s.name}): ${folder}`)
     }
     const mark = await (await checker()).mark(atHome(folder))
     if (!alive()) {
-      // No agent was opened in it yet. A later try makes a new one.
-      if (treeOf.delete(s)) await trees.removeUntouched(folder).catch((err: unknown) => main.log('blue: tree', err))
+      // Made just now, so no agent was opened in it yet. A later try makes a new one.
+      if (fresh) {
+        treeOf.delete(s)
+        const gone = await trees.removeUntouched(folder).catch((err: unknown) => main.log('blue: tree', err))
+        if (gone && era === began) note('app', 'owner', `${gone.text} (${folder})`)
+      }
       throw new UserError(GONE)
     }
     const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task }, alive)
@@ -835,6 +840,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     halted.delete(ask.agent)
     if (run()?.plan?.steps.some((s) => s.agent === ask.agent && s.state === 'done')) {
       planOpen = true
+      planned.again(ask.agent)
       setSteps((s) => s.agent === ask.agent && s.state === 'done' ? { ...s, state: 'working', check: undefined } : s)
     }
     follow(ask.agent, ask.to, 2, true)

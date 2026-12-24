@@ -44,6 +44,8 @@ export interface PlanRunner {
   advance(): Promise<void>
   /** The owner's new yes: also for what could not be checked so far. */
   renew(): Promise<void>
+  /** The agent was given new work: no yes covers how that ends. */
+  again(agent: string): void
   /** What has not started never will. */
   abandon(): void
   drop(): void
@@ -196,6 +198,11 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       for (const i of f.named) f.passed.add(i)
       f.named.clear()
       return advance()
+    },
+    again(agent) {
+      const i = deps.plan()?.steps.findIndex((s) => s.agent === agent) ?? -1
+      flow?.passed.delete(i)
+      flow?.named.delete(i)
     },
     abandon,
     drop
