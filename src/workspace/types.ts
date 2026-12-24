@@ -133,7 +133,31 @@ export interface BlueState {
   phone: { on: boolean; link: PhoneLink; note: string | null; address: string }
   /** For the owner's own terminal. */
   attachCommand: string
+  /** What BLUE keeps between conversations; 'proposed' waits for the owner's yes. */
+  memories: BlueMemory[]
+  /** Narrow things BLUE may do without asking, each accepted by the owner's own click. */
+  rules: BlueRule[]
+  /** The owner said yes three times to the same narrow thing: may it stop asking? */
+  offers: BlueRuleOffer[]
+  schedules: BlueSchedule[]
+  /** The morning summary; null when there is nothing new or the owner has put it away. */
+  digest: BlueDigest | null
+  /** What holds back new agents right now, for the owner; null when nothing does. */
+  limit: string | null
+  /** The small window on top of the screen. */
+  mini: boolean
 }
+export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
+export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; used: number; until: string }
+export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string }
+/** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
+export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null }
+export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string }
+export type BlueDigestKind = 'orders' | 'run' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
+export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
+export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
+/** One earlier conversation that fits a search. */
+export interface BlueHistoryHit { id: string; at: string; goal: string; extracts: string[] }
 /** The app's Haszno key and the main window; implemented in main.ts. */
 export interface HasznoAccess {
   origin: string
@@ -297,6 +321,26 @@ export interface WorkspaceApi {
     pictures(runId: string, page: string): Promise<{ before: BluePictures; after: BluePictures }>
     /** Puts the draft back to where it was before the run. */
     undo(runId: string): Promise<void>
+    /** The owner's own actions; none of them is a tool of BLUE or reachable from the phone. */
+    memoryAccept(id: string): Promise<void>
+    memoryEdit(id: string, text: string): Promise<void>
+    memoryRemove(id: string): Promise<void>
+    ruleAnswer(offerId: string, yes: boolean): Promise<void>
+    ruleRemove(id: string): Promise<void>
+    scheduleAdd(input: BlueScheduleInput): Promise<void>
+    scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
+    scheduleTurn(id: string, on: boolean): Promise<void>
+    scheduleRemove(id: string): Promise<void>
+    digestSeen(): Promise<void>
+    /** Finds earlier conversations: "mit csináltunk múlt héten a kosárral". */
+    history(query: string): Promise<BlueHistoryHit[]>
+    mini(on: boolean): Promise<void>
+    /** null: ready; otherwise what is missing, for the owner. */
+    voiceStatus(): Promise<string | null>
+    /** WAV, 16 kHz mono, at most 60 s. The text is only for the composer. */
+    transcribe(wav: Uint8Array): Promise<string>
+    /** A short text to read aloud. */
+    speakable(text: string): Promise<string>
   }
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void

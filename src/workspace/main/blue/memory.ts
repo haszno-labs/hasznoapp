@@ -43,7 +43,7 @@ export const isAccount = (v: unknown): v is string => typeof v === 'string' && /
 
 /** Without accents and case. */
 export const fold = (t: string): string => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-const STOP = new Set(('a az es is meg hogy nem egy ez azt ezt mit mi ki be el fel le de vagy mert ha mar meg még csak volt lett van lesz kell ' +
+const STOP = new Set(('a az es is meg mas masik valami egeszen hogy nem egy ez azt ezt mit mi ki be el fel le de vagy mert ha mar meg még csak volt lett van lesz kell ' +
   'volna nekem neked nekunk velem rola azzal ezzel csinaltunk csinaltal csinaltam csinalt tortent the and or to of in on for with what did we').split(' ').map(fold))
 export const words = (t: string): string[] => [...new Set((t.normalize('NFC').match(/[\p{L}\p{N}]+/gu) ?? []).map(fold).filter((w) => w.length > 1 && !STOP.has(w)))]
 /** Hungarian hangs its endings on the word ("kosár", "kosárral"), so a long enough common beginning counts. */
