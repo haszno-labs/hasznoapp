@@ -4,6 +4,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { ToolDef } from './logic'
+import { ReportBusy } from './report'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string; text?: undefined }
 export interface ToolResult { content: ToolContent[]; isError?: boolean }
@@ -132,6 +133,7 @@ export function createHaszno(url: string, fetcher: typeof fetch = fetch) {
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ events })
       })
+      if (res.status === 429) throw new ReportBusy('report 429')
       if (!res.ok && res.status !== 404) throw new Error(`report ${res.status}`)
     },
     call: async (token: string, name: string, args: unknown): Promise<ToolResult> => {

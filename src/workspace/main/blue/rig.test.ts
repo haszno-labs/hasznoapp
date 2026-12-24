@@ -84,10 +84,12 @@ esac
   mkdirSync(path.join(box, 'blue'))
   writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: free, ...o.state }))
 
-  const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number } =
-    { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', screen: 'első sor\nKész: három fájl', free: null, skew: o.at ? o.at.getTime() - Date.now() : 0, token: 'haszno_kulcs', inbox: [], ego: false, pictureStatus: 204 }
+  const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
+    { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', screen: 'első sor\nKész: három fájl', free: null, skew: o.at ? o.at.getTime() - Date.now() : 0, token: 'haszno_kulcs', inbox: [], ego: false, pictureStatus: 204, shop: async () => undefined }
   /** What the phone's side got: the last state sent, and the answers to its commands. */
   const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[] } = { acks: [], pictures: [] }
+  /** What went to Haszno's diagnostics, and with which key. */
+  const reports: { token: string; events: readonly unknown[] }[] = []
   const notices: string[] = []
   const calls: unknown[][] = []
   const machine: Machine = {
@@ -121,7 +123,10 @@ esac
     socket: `haszno-test-${process.pid}`, machine: () => machine, freeMemory: () => knobs.free, now: () => Date.now() + knobs.skew,
     access: { origin: 'https://haszno.test', get: () => ({ token: knobs.token, scope: 'write' }), connect: async () => null, openEditor: () => undefined },
     find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? '/bin/true' : p === 'ego-browser' && knobs.ego ? ego : null, command, isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
-    haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
+    haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], call: async (_t, name) => {
+      await knobs.shop()
+      return ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 })
+    }, report: async (token, events) => { reports.push({ token, events }) } },
     eyes: { shoot: async (_url, _version, part): Promise<Shot[]> => [{ name: 'phone', jpeg: part > 1 ? null : jpeg(375, 1500).toString('base64'), parts: 1 }, { name: 'desktop', jpeg: part > 1 ? null : jpeg(1280, 1500).toString('base64'), parts: 1 }] },
     fetch: (async (url: string, init: RequestInit) => {
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
@@ -156,7 +161,7 @@ esac
     req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }))
   })
   return {
-    box, knobs, calls, notices, tool, call, state, phone,
+    box, knobs, calls, notices, reports, tool, call, state, phone,
     /** Everything typed into BLUE's panel. */
     told: (): string => { try { return readFileSync(told, 'utf8') } catch { return '' } },
     did: (what: string): unknown[][] => calls.filter((c) => c[0] === what),

@@ -124,11 +124,12 @@ interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: bool
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href)
-  // The team's diagnostics: with the key of the moment, or not at all.
-  const reporter = createReporter(async (events) => {
-    const key = access.get()?.token
-    if (key && haszno.report) await haszno.report(key, events)
-  }, main.log)
+  // The team's diagnostics: only with the key of the account whose work it was, or not at all.
+  const reporter = createReporter({
+    active: () => { const a = access.get(); return a && { token: a.token, account: account(a.token) } },
+    send: async (token, events) => { await haszno.report?.(token, events) },
+    log: main.log
+  })
   const root = path.join(main.userDataDir, 'blue')
   const work = path.join(root, 'work')
   const file = path.join(root, 'state.json')
@@ -1487,15 +1488,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       },
       async call(id, name, args) {
         const agent = agentOf(id)
+        // Whose work this is, before the call: by its end another run, of another account, may be there.
+        const whose = run()?.account ?? saved.account
+        const who = id === BLUE_ID ? 'blue' : 'worker'
         // Before the answer exists: from here on BLUE has seen what others wrote.
         if (id === BLUE_ID && !OWN_RESULTS.has(name)) heardOthers()
         try {
           const own = await teamCall(agent, name, typeof args === 'object' && args !== null ? args as Record<string, unknown> : {})
           const result = own ?? await hasznoCall(agent, name, args)
-          if (result.isError) reporter.note({ kind: 'refused', target: name, who: id === BLUE_ID ? 'blue' : 'worker' })
+          if (result.isError) reporter.note(whose, { kind: 'refused', target: name, who })
           return result
         } catch (err) {
-          reporter.note({ kind: 'failed', target: name, who: id === BLUE_ID ? 'blue' : 'worker' })
+          reporter.note(whose, { kind: 'failed', target: name, who })
           // An error can hold what stands on another agent's screen.
           if (id === BLUE_ID) heardOthers()
           throw err
@@ -1570,7 +1574,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const r = saved.run
     if (r) {
       rmSync(path.join(root, 'runs', r.id), { recursive: true, force: true })
-      reporter.note({ kind: 'run', target: r.state === 'finished' ? 'finished' : 'stopped', who: r.survey ? 'survey' : r.scheduled ? 'schedule' : r.phone ? 'phone' : 'owner' })
+      // Counted when the run is closed, not when BLUE finishes it, which may be hours earlier. A finished run that the owner
+      // wrote into again and then stopped counts as stopped only. That is known and good enough for the diagnostics.
+      reporter.note(r.account ?? saved.account, { kind: 'run', target: r.state === 'finished' ? 'finished' : 'stopped', who: r.survey ? 'survey' : r.scheduled ? 'schedule' : r.phone ? 'phone' : 'owner' })
       void reporter.flush()
       const done: BlueRun = { ...r, plan: null, state: r.state === 'finished' ? 'finished' : 'stopped', agents: r.agents.map((a) => ({ ...a, state: 'stopped' as const, pane: null })) }
       // A run from before runs were tagged belongs to the key it was running with.

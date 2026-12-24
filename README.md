@@ -105,6 +105,8 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **Ami a haszno.com-on át megy:** a te üzeneteid, BLUE neked írt válaszai és összefoglalója, a mentett vázlatok listája, az ügynökök neve és állapota,
   a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
   lista és a javaslatok nem. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
+  Ettől a kapcsolótól függetlenül az app a Haszno-kulcsoddal elküldi BLUE azon eszközeinek a nevét, amelyek visszautasítást kaptak vagy hibára futottak (és hogy BLUE vagy egy munkása hívta-e), valamint azt,
+  hogyan ért véget egy futás és honnan indult, üzenetek szövege és az eszközöknek adott adatok nélkül, hogy a Haszno csapata lássa, hol akad el BLUE.
 - **Telefonról a gép többi része zárva marad, amíg a gépnél be nem kapcsolod.** A telefonról indított futás a Hasznót látja, a gépet nem; módosítás ott is csak a jóváhagyásoddal történik, amit a telefonon is megadhatsz. Ha a gépet is látó futásba írsz a telefonról, onnantól abban
   a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, és BLUE a gép többi részét már nem láthatja, és böngészőt sem állíthat meg vagy indíthat újra.
 - **Telefonról is irányíthatja a gépet** (külön kapcsoló az **Egész gép** alatt, alapból ki; csak az appban állítható, és ahhoz a Haszno-kulcshoz
