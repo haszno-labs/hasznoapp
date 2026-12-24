@@ -4,7 +4,7 @@ import { ChartColumn, Globe, Search, Settings as Gear, ShoppingBag, Tag, Users, 
 import type { BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Suggestions, Waiting } from './Inbox'
-import { EXAMPLES, missing, type Area } from './model'
+import { EXAMPLES, missing, PHONE_LINK, type Area } from './model'
 import { Btn, CopyLine, Face, onEnter, type OnError } from './parts'
 import { Changes } from './Result'
 import { Settings } from './Settings'
@@ -43,6 +43,7 @@ export function Start({ state, onError }: { state: BlueState; onError: OnError }
     <div className="mx-auto flex max-w-[760px] flex-col gap-6 px-4 pt-3 pb-10 sm:px-6">
       <div className="flex flex-wrap items-center justify-end gap-x-3">
         {on && <span className="text-xs text-muted-foreground">Bekapcsolva: {on}</span>}
+        {state.phone.on && state.phone.link !== 'connected' && <span role="status" className="text-xs text-busy">Telefon: {state.phone.note ?? PHONE_LINK[state.phone.link]}</span>}
         <Btn onClick={() => setSettings(true)} className="bg-transparent! hover:bg-secondary!"><Gear aria-hidden />Beállítások</Btn>
       </div>
       <header className="flex items-center gap-4 pt-[3vh]">

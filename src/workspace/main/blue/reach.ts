@@ -7,9 +7,8 @@ import { cleanText, isObject, visible, type ToolDef } from './logic'
 export const ASK_MS = 60 * 60_000
 export const ASKS_MAX = 5
 export const FOUND_MAX = 12
-const ROWS_MAX = 20
-const LABEL_MAX = 60
-const VALUE_MAX = 500
+const ROWS_MAX = 100
+const DETAILS_MAX = 20_000
 
 /** Only the server's own word makes a tool a read. Anything else, and anything without it, is a write. */
 export const isRead = (tool: ToolDef): boolean => tool.annotations?.readOnlyHint === true
@@ -65,7 +64,8 @@ const HIGH_WORD = /(?:^|_)(?:publish|unpublish|order|orders|invoice|price|prices
 const HIGH = new Set([
   'haszno_catalog_update_product', 'haszno_products_update', 'haszno_products_set_listing', 'haszno_catalog_toggle_listing', 'haszno_catalog_bulk_edit_products',
   'haszno_catalog_run_rule', 'haszno_rules_run', 'haszno_rules_run_all', 'haszno_rules_trigger', 'haszno_proposals_approve', 'haszno_catalog_approve_proposals',
-  'haszno_shop_create_ad', 'haszno_shop_set_ad_status', 'haszno_shop_accept_counter', 'haszno_shop_counter_offer', 'haszno_shop_reply_inquiry'
+  'haszno_shop_create_ad', 'haszno_shop_set_ad_status', 'haszno_shop_accept_counter', 'haszno_shop_counter_offer', 'haszno_shop_reply_inquiry',
+  'haszno_set_approval_threshold', 'haszno_account_update_settings'
 ])
 export const riskOf = (tool: ToolDef): BlueHasznoAsk['risk'] =>
   tool.annotations?.destructiveHint === true || HIGH.has(tool.name) || (tool.name !== 'haszno_api_call' && HIGH_WORD.test(tool.name)) ? 'high' : 'normal'
@@ -77,27 +77,24 @@ export function cleanArgs(v: unknown): unknown {
   return isObject(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [visible(k), cleanArgs(x)])) : v
 }
 
-/** The arguments as rows. Nothing is left out silently: when something is cut, the last row says so. */
-export function askDetails(args: Record<string, unknown>): BlueHasznoAsk['details'] {
+/** The arguments as rows, whole; null when they are too much for a person to read before saying yes. */
+export function askDetails(args: Record<string, unknown>): BlueHasznoAsk['details'] | null {
   const rows: BlueHasznoAsk['details'] = []
-  let cut = false
   const walk = (v: unknown, label: string): void => {
     if (Array.isArray(v) && v.length) return v.forEach((x, i) => walk(x, `${label}[${i + 1}]`))
     if (isObject(v) && Object.keys(v).length) return Object.entries(v).forEach(([k, x]) => walk(x, label ? `${label}.${k}` : k))
-    const value = typeof v === 'string' && v ? v : JSON.stringify(v)
-    if (label.length > LABEL_MAX || value.length > VALUE_MAX) cut = true
-    // The end of a long name says more than its start.
-    rows.push({ label: label.length > LABEL_MAX ? `…${label.slice(1 - LABEL_MAX)}` : label, value: value.length > VALUE_MAX ? `${value.slice(0, VALUE_MAX - 1)}…` : value })
+    rows.push({ label, value: typeof v === 'string' && v ? v : JSON.stringify(v) })
   }
   for (const [k, v] of Object.entries(args)) walk(v, k)
-  if (!cut && rows.length <= ROWS_MAX) return rows
-  const shown = rows.slice(0, ROWS_MAX - 1)
-  const left = rows.length - shown.length
-  return [...shown, { label: 'Figyelem', value: left ? `Nem minden fér ki: még ${left} adat lefut, ami itt nem látszik, és a hosszú értékek le vannak vágva.` : 'A hosszú értékek le vannak vágva, a teljes szöveg fut le.' }]
+  return rows.length > ROWS_MAX || JSON.stringify(rows).length > DETAILS_MAX ? null : rows
 }
 
-export const askOf = (tool: ToolDef, args: Record<string, unknown>, why: string, id: string, at: string): BlueHasznoAsk =>
-  ({ id, kind: 'haszno', tool: tool.name, title: titleOf(tool), why, details: askDetails(args), risk: riskOf(tool), at })
+/** The same arguments in one spelling, whatever the order of their names. */
+export const canonical = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) =>
+  isObject(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x)
+
+export const askOf = (tool: ToolDef, details: BlueHasznoAsk['details'], why: string, id: string, at: string): BlueHasznoAsk =>
+  ({ id, kind: 'haszno', tool: tool.name, title: titleOf(tool), why, details, risk: riskOf(tool), at })
 
 const plain = (t: string): string => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 

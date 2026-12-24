@@ -9,7 +9,7 @@ import { createHaszno, ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import type { ToolDef } from './logic'
 import type { PhoneCommand, PhoneState } from './phone'
-import { askDetails, askOf, cleanArgs, findTools, isRead, refusedCall, riskOf } from './reach'
+import { askDetails, askOf, canonical, cleanArgs, findTools, isRead, refusedCall, riskOf } from './reach'
 
 const tool = (name: string, readOnlyHint?: boolean, more: Partial<ToolDef> = {}): ToolDef =>
   ({ name, description: `${name}. More.`, inputSchema: { type: 'object', properties: {} }, ...(readOnlyHint === undefined ? {} : { annotations: { readOnlyHint } }), ...more })
@@ -29,14 +29,13 @@ test('keys, accounts, the team and every write through the generic call are refu
   assert.equal(refusedCall('haszno_some_new_tool', {}), null)
 })
 
-test('the owner sees every argument, or is told that something is cut', () => {
+test('the owner sees every argument whole, or is not asked at all', () => {
   assert.deepEqual(askDetails({ confirm: true, ops: [{ id: 1, price: 990 }], tags: [] }),
     [{ label: 'confirm', value: 'true' }, { label: 'ops[1].id', value: '1' }, { label: 'ops[1].price', value: '990' }, { label: 'tags', value: '[]' }])
-  const many = askDetails(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, i])))
-  assert.deepEqual([many.length, many[19].label], [20, 'Figyelem'])
-  assert.match(many[19].value, /még 11 adat/)
-  const long = askDetails({ text: 'a'.repeat(600) })
-  assert.deepEqual([long.length, long[0].value.length, long[1].label], [2, 500, 'Figyelem'])
+  assert.equal(askDetails({ text: 'a'.repeat(4000) })![0].value.length, 4000)
+  assert.equal(askDetails(Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`k${i}`, i]))), null)
+  assert.equal(askDetails({ text: 'a'.repeat(20_001) }), null)
+  assert.equal(canonical({ b: 1, a: { d: [2], c: 3 } }), canonical({ a: { c: 3, d: [2] }, b: 1 }))
   assert.deepEqual(cleanArgs({ 'a\u202e': ['x\u200by'] }), { a: ['xy'] })
 })
 
@@ -44,8 +43,8 @@ test('money, orders, publishing and messages to customers are marked high; findi
   for (const name of ['haszno_ship_order', 'haszno_webshop_publish', 'haszno_reply_to_conversation', 'haszno_create_coupon']) assert.equal(riskOf(tool(name)), 'high', name)
   assert.equal(riskOf(tool('haszno_webshop_reorder_sections')), 'normal')
   assert.equal(riskOf(tool('haszno_memory_forget', false, { annotations: { destructiveHint: true } })), 'high')
-  assert.equal(askOf(tool('haszno_ship_order'), {}, 'x', 'i', 'a').title, 'Rendelés feladása')
-  assert.equal(askOf(tool('haszno_new_thing'), {}, 'x', 'i', 'a').title, 'haszno_new_thing.')
+  assert.equal(askOf(tool('haszno_ship_order'), [], 'x', 'i', 'a').title, 'Rendelés feladása')
+  assert.equal(askOf(tool('haszno_new_thing'), [], 'x', 'i', 'a').title, 'haszno_new_thing.')
   const all = [tool('haszno_list_orders', true), tool('haszno_ship_order'), tool('haszno_auth_revoke_token'), tool('haszno_webshop_inspect', true)]
   assert.deepEqual(findTools(all, 'order token inspect', (n) => n === 'haszno_webshop_inspect').map((t) => [t.name, t.needsApproval]), [['haszno_list_orders', false], ['haszno_ship_order', true]])
 })
@@ -135,7 +134,9 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     assert.deepEqual([calls.length, notes.includes('BLUE jóváhagyást kér')], [0, true])
     const [ask] = await asks()
     assert.deepEqual([ask.kind, ask.title, ask.risk, ask.why, ask.details], ['haszno', 'Rendelés feladása', 'high', 'Feladom.', [{ label: 'orderId', value: '5' }]])
-    await Promise.all([call('blue.answer', ask.id, true), call('blue.answer', ask.id, true)])
+    const [first, second] = await Promise.allSettled([call('blue.answer', ask.id, true), call('blue.answer', ask.id, true)])
+    assert.deepEqual([first.status, second.status], ['fulfilled', 'rejected'])
+    assert.ok((await state()).run!.messages.some((m) => m.to === 'owner' && m.text === 'Jóváhagyva, lefutott: Rendelés feladása'))
     assert.deepEqual(calls, [['haszno_ship_order', { orderId: 5 }]])
 
     // The webshop of the run is filled in before the arguments are frozen; no runs nothing.
@@ -148,12 +149,12 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     await use('haszno_ship_order', { orderId: 6 })
     const old = (await asks())[0].id
     clock += 60 * 60_000
-    await call('blue.answer', old, true)
+    await assert.rejects(call('blue.answer', old, true), /már nem érvényes/)
     assert.deepEqual([(await asks()).length, calls.length], [0, 1])
     await use('haszno_ship_order', { orderId: 7 })
     const other = (await asks())[0].id
     token = 'masik_fiok'
-    await call('blue.answer', other, true)
+    await assert.rejects(call('blue.answer', other, true), /már nem érvényes/)
     token = 'haszno_kulcs'
     assert.equal(calls.length, 1)
 
@@ -171,6 +172,19 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     await until(() => acks.some((a) => a.id === B))
     assert.deepEqual([acks.find((a) => a.id === B), calls.length], [{ id: B, ok: false, error: 'Ez a kérés már nem érvényes.' }, 2])
     await call('blue.phone', false)
+
+    // What the phone cannot show whole is only counted there, and cannot be answered from it.
+    await use('haszno_ship_order', { note: 'a'.repeat(501) })
+    const long = (await asks())[0].id
+    await call('blue.phone', true)
+    await until(() => got.seen?.approvals === 1)
+    assert.deepEqual(got.seen!.asks, [])
+    const C = '00000000-0000-4000-8000-00000000000c'
+    waiting = [{ id: C, kind: 'answer', text: 'yes', shop: null, ask: long }]
+    await until(() => acks.some((a) => a.id === C))
+    assert.deepEqual([acks.find((a) => a.id === C)!.ok, calls.length], [false, 2])
+    await call('blue.phone', false)
+    await call('blue.answer', long, false)
 
     // The ask dies with its run, and a look-around never asks.
     await use('haszno_ship_order', { orderId: 9 })

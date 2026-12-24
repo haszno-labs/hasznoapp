@@ -1,5 +1,5 @@
 // What waits for the owner's yes, pinned above the composer: one card at a time, so the buttons always belong to what is read.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type { BlueAsk } from '../../types'
 import { api } from '../api'
@@ -9,21 +9,43 @@ import { Btn, type OnError } from './parts'
 
 export function Asks({ asks, onError }: { asks: BlueAsk[]; onError: OnError }) {
   const ask = asks[0]
-  return <div aria-live="polite" className="flex min-h-0 flex-col">
-    {ask && <AskCard key={ask.id} ask={ask} more={asks.length - 1} onError={onError} />}
+  const box = useRef<HTMLDivElement>(null)
+  const answered = useRef(false)
+  // The card with the pressed button is gone: the keyboard stays here instead of falling back to the start of the page.
+  useEffect(() => {
+    if (answered.current) box.current?.focus()
+    answered.current = false
+  }, [ask?.id])
+  return <div ref={box} tabIndex={-1} className="flex min-h-0 flex-col outline-none!">
+    <p role="status" className="sr-only">{ask ? `Jóváhagyásra vár: ${ask.kind === 'haszno' ? ask.title : `üzenet neki: ${ask.to}`}` : ''}</p>
+    {ask && <AskCard key={ask.id} ask={ask} more={asks.length - 1} onAnswer={() => { answered.current = true }} onError={onError} />}
   </div>
 }
 
-function AskCard({ ask, more, onError }: { ask: BlueAsk; more: number; onError: OnError }) {
+function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number; onAnswer: () => void; onError: OnError }) {
   // The next card appears where the last one was: a double click must not answer it unread.
   const [armed, setArmed] = useState(false)
   const [sent, setSent] = useState(false)
+  // Yes only to what was on the screen to its end.
+  const [read, setRead] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const timer = window.setTimeout(() => setArmed(true), 600)
     return () => window.clearTimeout(timer)
   }, [])
+  const look = (): void => {
+    const b = body.current
+    if (b && b.clientHeight > 0 && b.scrollHeight - b.scrollTop - b.clientHeight < 8) setRead(true)
+  }
+  useEffect(() => {
+    if (!body.current) return
+    const size = new ResizeObserver(look)
+    size.observe(body.current)
+    return () => size.disconnect()
+  }, [])
   const answer = (yes: boolean): void => {
     setSent(true)
+    onAnswer()
     api.blue.answer(ask.id, yes).catch((err: unknown) => { setSent(false); onError(err) })
   }
   const view = ask.kind === 'haszno' ? { title: ask.title, why: ask.why, details: ask.details, high: ask.risk === 'high', at: clock(ask.at) }
@@ -36,7 +58,7 @@ function AskCard({ ask, more, onError }: { ask: BlueAsk; more: number; onError: 
       {view.at && <time className="text-muted-foreground max-sm:hidden">{view.at}</time>}
       {more > 0 && <span className="ml-auto text-muted-foreground">Utána még {more} kérés vár</span>}
     </header>
-    <div tabIndex={0} role="group" aria-label="A kérés részletei" className="min-h-0 overflow-y-auto px-4 py-2 [overflow-wrap:anywhere] sm:py-3">
+    <div ref={body} onScroll={look} tabIndex={0} role="group" aria-label="A kérés részletei" className="min-h-0 overflow-y-auto px-4 py-2 [overflow-wrap:anywhere] sm:py-3">
       <h2 dir="auto" className="text-base font-semibold">{view.title}</h2>
       <p dir="auto" className="mt-1 text-muted-foreground">{view.why}</p>
       {view.details.length > 0 && <dl className="mt-3 divide-y divide-border rounded-lg bg-background px-3 select-text">
@@ -47,9 +69,9 @@ function AskCard({ ask, more, onError }: { ask: BlueAsk; more: number; onError: 
       </dl>}
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
-      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', !view.high && 'max-sm:sr-only')}>{view.high ? 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld. Olvasd végig.' : 'Pontosan ez fut le, és csak egyszer.'}</p>
-      <Btn disabled={sent} onClick={() => answer(false)} className="min-w-24 max-sm:flex-1">Nem</Btn>
-      <Btn primary={!view.high} disabled={sent || !armed} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>Igen</Btn>
+      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? 'Görgesd végig a kérést, utána mondhatsz igent.' : view.high ? 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.' : 'Pontosan ez fut le, és csak egyszer.'}</p>
+      <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-24 max-sm:flex-1">Nem</Btn>
+      <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>Igen</Btn>
     </footer>
   </article>
 }

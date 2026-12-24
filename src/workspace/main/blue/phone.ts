@@ -31,8 +31,9 @@ export interface PhoneState {
   summary: string | null
   agents: { name: string; page: string | null; state: string }[]
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string }[]
+  /** What waits for a yes that can only be given at the computer. */
   approvals: number
-  /** Changes in Haszno that wait for the owner's yes; the messages to other agents are only counted. */
+  /** Changes in Haszno that wait for the owner's yes. */
   asks: Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>[]
   shops: BlueShop[]
 }
@@ -43,9 +44,14 @@ const cut = (text: string, max: number): string => text.slice(0, max).replace(/[
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
 const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, max)), max)
 
+/** Only what the phone can show whole, word for word, may be answered there; the rest waits at the computer. */
+export const fitsPhone = (a: BlueHasznoAsk, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
+  d.label.length <= 60 && d.value.length <= 500 && !(sawMachine && hideSecrets(`${d.label}: ${d.value}`) !== `${d.label}: ${d.value}`))
+
 /** run: null when there is none, or when it belongs to another key. */
 export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']; approvals: number; asks?: readonly BlueHasznoAsk[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
+  const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
   const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : out(r?.agents.find((a) => a.id === id)?.name, 80) || 'Ügynök'
   const messages = (r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
     // The words of another agent of the computer never leave it, and neither do BLUE's words to one, or to its workers.
@@ -64,9 +70,8 @@ export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: out(a.name, 80), page: a.page === null ? null : out(a.page, 80), state: a.state })),
     messages: messages.slice(-MESSAGES_MAX),
-    approvals: o.approvals,
-    asks: (o.asks ?? []).slice(0, 5).map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk,
-      details: a.details.slice(0, 20).map((d) => ({ label: out(d.label, 60), value: out(d.value, 500) })) }))
+    approvals: o.approvals + (o.asks?.length ?? 0) - here.length,
+    asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
 }
 
@@ -78,7 +83,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
   state.asks = [...state.asks]
-  while (state.asks.length && tooBig()) state.asks.pop()
+  while (state.asks.length && tooBig()) { state.asks.pop(); state.approvals++ }
   return state
 }
 
