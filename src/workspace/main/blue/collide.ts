@@ -18,16 +18,47 @@ const LATELY = 30 * 60_000
 /** Lock files and generated output change everywhere and say nothing about who does what. */
 const NOISE = /(^|\/)(pnpm-lock\.yaml$|package-lock\.json$|yarn\.lock$|dist\/|build\/)/
 
+// ── The one protected git, for every module that looks into a folder nobody vouched for ──
+
+export interface SafeGit {
+  /** `ok` lists exit codes that only mean "nothing there". `hooks`: a folder with no hooks in it. */
+  run(cwd: string, args: string[], o?: { ok?: number[]; hooks?: string; timeout?: number }): Promise<string>
+  /** Arguments that switch off the filters of the folder's own config. Throws when that cannot be done. */
+  off(cwd: string): Promise<string[]>
+}
+
+export function createSafeGit(deps: { git: string; env: NodeJS.ProcessEnv }): SafeGit {
+  const env: NodeJS.ProcessEnv = { ...deps.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_LFS_SKIP_SMUDGE: '1' }
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name]
+  const run: SafeGit['run'] = (cwd, args, o = {}) => new Promise((resolve, reject) => {
+    execFile(deps.git, ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${o.hooks ?? '/dev/null'}`, '-c', 'submodule.recurse=false', ...args],
+      { cwd, env, timeout: o.timeout ?? 10_000, killSignal: 'SIGKILL', maxBuffer: 8_000_000, windowsHide: true },
+      (err, out, stderr) => !err ? resolve(out) : typeof err.code === 'number' && o.ok?.includes(err.code) ? resolve('') : reject(Object.assign(err, { stderr })))
+  })
+  return {
+    run,
+    async off(cwd) {
+      const found = (await run(cwd, ['config', '-z', '--show-scope', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$|^lfs\\.extension\\.|^hook\\.'], { ok: [1] })).split('\0')
+      const off: string[] = []
+      for (let i = 0; i + 1 < found.length; i += 2) {
+        if (found[i] !== 'local' && found[i] !== 'worktree') continue
+        const key = found[i + 1]
+        // Hooks written into the config do not listen to core.hooksPath. -c ends a name at the first "=".
+        if (key.includes('=') || key.startsWith('lfs.') || key.startsWith('hook.')) throw new Error('unsafe git config in this folder')
+        off.push('-c', `${key}=${key.endsWith('.required') ? 'false' : ''}`)
+      }
+      return off
+    }
+  }
+}
+
 /** `top` is the work tree, or the plain folder when it is not in git (`common` null). */
 interface Spot { top: string; common: string | null }
 /** `fresh`: something not committed yet was written here lately. */
 interface Tree { branch: string | null; files: string[]; fresh: boolean }
 
 export function createCollide(deps: { git: string; env: NodeJS.ProcessEnv }): (agents: readonly MachineAgent[]) => Promise<Places> {
-  const env: NodeJS.ProcessEnv = { ...deps.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }
-  // These would point git away from the folder it is asked about.
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[name]
-
+  const safe = createSafeGit(deps)
   let running = 0
   const queue: (() => void)[] = []
   /** `ok` lists exit codes that only mean "nothing there". */
@@ -35,11 +66,7 @@ export function createCollide(deps: { git: string; env: NodeJS.ProcessEnv }): (a
     if (running < AT_ONCE) running++
     else await new Promise<void>((go) => queue.push(go))
     try {
-      return await new Promise((resolve, reject) => {
-        execFile(deps.git, ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args],
-          { cwd, env, timeout: TIMEOUT, killSignal: 'SIGKILL', maxBuffer: 2_000_000, windowsHide: true },
-          (err, out, stderr) => !err ? resolve(out) : typeof err.code === 'number' && ok.includes(err.code) ? resolve('') : reject(Object.assign(err, { stderr })))
-      })
+      return await safe.run(cwd, args, { ok, timeout: TIMEOUT })
     } finally {
       // The place goes straight to the next one in the line.
       const next = queue.shift()
@@ -76,15 +103,7 @@ export function createCollide(deps: { git: string; env: NodeJS.ProcessEnv }): (a
 
   const treeOf = kept(async (top): Promise<Tree> => {
     // A filter of the repository's own config would be run by status; the owner's global ones stay.
-    const filters = (await git(top, ['config', '-z', '--show-scope', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$|^lfs\\.extension\\.'], [1])).split('\0')
-    const off: string[] = []
-    for (let i = 0; i + 1 < filters.length; i += 2) {
-      if (filters[i] !== 'local' && filters[i] !== 'worktree') continue
-      const key = filters[i + 1]
-      // -c ends the name at the first "=", so such a filter cannot be switched off. git-lfs runs its extensions.
-      if (key.includes('=') || key.startsWith('lfs.')) throw new Error('unsafe filter name')
-      off.push('-c', `${key}=${key.endsWith('.required') ? 'false' : ''}`)
-    }
+    const off = await safe.off(top)
     const status = await git(top, [...off, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'])
     const files = new Set(status.split('\0').filter(Boolean).map((l) => l.slice(3)))
     const open = [...files].filter((f) => !NOISE.test(f)).slice(0, 200)

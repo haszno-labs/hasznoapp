@@ -23,6 +23,11 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
             <span className="mt-1 block text-muted-foreground">BLUE minden reggel magától átnézi (holnaptól, a Claude-keretedből, ha fut az app)</span></span>
           <Switch checked={state.daily} disabled={!state.supported} onChange={(e) => void api.blue.daily(e.target.checked, shop).catch(onError)} />
         </label>
+        <label className="flex cursor-pointer items-start gap-4 py-4">
+          <span className="min-w-0 flex-1"><span className="font-medium">Kis ablak a képernyő tetején</span>
+            <span className="mt-1 block text-muted-foreground">Látod, dolgozik-e BLUE, és hány dolog vár rád. Jóváhagyni itt nem lehet.</span></span>
+          <Switch checked={state.mini} disabled={!state.supported} onChange={(e) => void api.blue.mini(e.target.checked).catch(onError)} />
+        </label>
         <Appearance />
       </div>
     </div>

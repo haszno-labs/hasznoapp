@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { BlueMemory, BlueState } from './types'
+import { appendHeard, daysText, firstScreen, otherHits, ruleText, sortMemories, toggleDay } from './renderer/blue/notes'
+
+const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
+const base: BlueState = {
+  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, asks: [],
+  suggestions: [{ id: 's1', at: '2026-12-24T06:00:00Z', shop: null, page: null, title: 'Képek', why: 'Nagyok.', task: 'Kicsinyítsd.', sawMachine: false }],
+  daily: false, phone: { on: false, link: 'off', note: null, address: '' }, attachCommand: '', memories: [], rules: [], offers: [], schedules: [], digest: null, limit: null, mini: false
+}
+const agent = { id: 'w1', title: 'bolt', where: '~/bolt', kind: 'question' as const, text: 'Mehet?' }
+
+test('without a summary "Ma" is whole', () => {
+  const { parts, items } = firstScreen(base, [agent])
+  assert.deepEqual(parts, [])
+  assert.deepEqual(items.map((i) => i.kind), ['waiting', 'suggestion', 'last'])
+})
+test('nothing is said twice', () => {
+  const digest = {
+    done: [{ id: 'r1', kind: 'run' as const, text: 'Elkészült' }],
+    waiting: [{ id: 'w1', kind: 'agent' as const, text: 'Kérdez' }],
+    next: [{ id: 's1', kind: 'suggestion' as const, text: 'Javaslat' }]
+  }
+  const { parts, items } = firstScreen({ ...base, digest }, [agent])
+  assert.deepEqual(parts.map((p) => p.key), ['done', 'waiting'])
+  assert.deepEqual(items.map((i) => i.kind), ['suggestion'])
+  // An agent the summary does not know of is still announced.
+  assert.equal(firstScreen({ ...base, digest }, [agent, { ...agent, id: 'w2' }]).items[0]?.kind, 'waiting')
+})
+test('rules, days, notes, dictation and history', () => {
+  assert.equal(ruleText({ action: 'message', program: 'codex' }), 'Üzenet egy BLUE által indított Codex ügynöknek')
+  assert.equal(daysText([1, 2, 3, 4, 5]), 'hétköznap')
+  assert.equal(daysText([0, 1]), 'hétfő, vasárnap')
+  assert.equal(daysText([0, 1, 2, 3, 4, 5, 6]), 'minden nap')
+  assert.deepEqual(toggleDay(toggleDay([1], 0), 1), [0])
+  const note = (id: string, day: number, state: BlueMemory['state']): BlueMemory => ({ id, at: `2026-12-${day}T00:00:00Z`, kind: 'project', text: id, project: null, state })
+  assert.deepEqual(sortMemories([note('old', 10, 'kept'), note('new', 20, 'kept'), note('ask', 11, 'proposed')]).map((m) => m.id), ['ask', 'new', 'old'])
+  assert.equal(appendHeard('Nézd meg ', ' a kosarat. '), 'Nézd meg a kosarat.')
+  assert.equal(appendHeard('', 'kosár'), 'kosár')
+  assert.equal(appendHeard('abc', '  '), 'abc')
+  assert.equal(appendHeard('abcd', 'ef', 5), 'abcd ')
+  assert.deepEqual(otherHits([{ id: 'r1', at: '', goal: '', extracts: [] }, { id: 'x', at: '', goal: '', extracts: [] }], new Set(['r1'])).map((h) => h.id), ['x'])
+})

@@ -7,6 +7,7 @@ import { Markdown } from './Markdown'
 import { changedPages, clock, day, hasChanges, pageName, whoName } from './model'
 import { Btn, Flags, IconBtn, TopBar, type OnError } from './parts'
 import { Changes } from './Result'
+import { SpeakButton } from './Voice'
 
 /** The reading column: one width for the messages, the ask and the composer. */
 export const COLUMN = 'mx-auto w-full max-w-[752px] px-4'
@@ -46,9 +47,13 @@ export function Answer({ children }: { children: string }): ReactNode {
   return <div ref={ref} className="min-w-0"><Markdown text={children} appear={arrived} /></div>
 }
 
+/** Under an answer: copy it, or hear it. */
 export function CopyAnswer({ text }: { text: string }) {
   const [done, setDone] = useState(false)
-  return <IconBtn label={done ? 'Kimásolva' : 'Válasz másolása'} onClick={() => void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }, () => undefined)}>{done ? <Check /> : <Copy />}</IconBtn>
+  return <>
+    <IconBtn label={done ? 'Kimásolva' : 'Válasz másolása'} onClick={() => void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }, () => undefined)}>{done ? <Check /> : <Copy />}</IconBtn>
+    <SpeakButton key={text} text={text} />
+  </>
 }
 
 /** "Kész ›": one quiet line that opens what the team did and said. */

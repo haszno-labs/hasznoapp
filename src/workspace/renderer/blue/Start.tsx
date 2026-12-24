@@ -6,15 +6,18 @@ import { api } from '../api'
 import { cx } from '../shell/ui'
 import { BlueMark, moodOf } from './BlueMark'
 import { COLUMN } from './Conversation'
+import { Digest } from './Digest'
 import { Today } from './Inbox'
-import { EXAMPLES, missing, today, type Area } from './model'
-import { Btn, Composer, CopyLine, Flags, TopBar, type OnError } from './parts'
+import { firstScreen } from './notes'
+import { EXAMPLES, missing, type Area } from './model'
+import { Offers } from './Offer'
+import { Btn, Composer, CopyLine, Flags, Limit, TopBar, type OnError } from './parts'
 
 const AREA_ICON: Record<Area, LucideIcon> = { Weboldal: Globe, Rendelések: ShoppingBag, Árak: Tag, Vásárlók: Users, Statisztika: ChartColumn }
 
-interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; waiting: BlueWaiting[]; onMachine: () => void; onPast: (id: string) => void; onSettings: () => void; onError: OnError }
+interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; waiting: BlueWaiting[]; onMachine: () => void; onPast: (id: string) => void; onAgent: (id: string) => void; onKnowledge: () => void; onCurrent: () => void; onSettings: () => void; onError: OnError }
 
-export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, waiting, onMachine, onPast, onSettings, onError }: Props) {
+export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, waiting, onMachine, onPast, onAgent, onKnowledge, onCurrent, onSettings, onError }: Props) {
   const box = useRef<HTMLTextAreaElement>(null)
   const need = missing(state)
   /** The key is being asked for: a second click would only be told to wait. */
@@ -31,7 +34,8 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
     api.blue.survey(shop || null).catch(onError).finally(() => setBusy(false))
   }
   const example = 'flex min-h-11 w-full items-start gap-3 rounded-lg px-3 py-3 text-left text-sm text-muted-foreground hover:bg-secondary hover:text-foreground [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0'
-  const known = today(state, waiting.length).items.length > 0
+  const { parts, items, more } = firstScreen(state, waiting)
+  const known = parts.length > 0 || items.length > 0 || more.length > 0
   const examples = <ul>{EXAMPLES.map(({ area, text }) => {
     const Icon = AREA_ICON[area]
     return <li key={area}><button type="button" disabled={working} onClick={() => { setGoal(text); box.current?.focus() }} className={example}>
@@ -59,6 +63,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           {need.connect && <Btn primary className="mt-3" disabled={connecting} onClick={() => { setConnecting(true); void api.blue.connect().catch(onError).finally(() => setConnecting(false)) }}>{connecting ? 'Kérés folyamatban…' : need.connect}</Btn>}
         </div>}
         <div>
+          <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
           <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={setGoal} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4}
             placeholder="Írd le, mit szeretnél a boltodban.">
             {shops.length > 1 ? <select aria-label="Webshop" value={shop} onChange={(e) => setShop(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
@@ -67,8 +72,10 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           </Composer>
           {working && <p role="status" className="mt-2 flex items-center justify-center gap-2 text-muted-foreground"><span aria-hidden className="size-2 rounded-full bg-identity motion-safe:animate-pulse" />BLUE indul, ez eltarthat pár másodpercig.</p>}
         </div>
+        {!state.asks.length && state.offers.length > 0 && <Offers offers={state.offers} onError={onError} />}
         {known ? <>
-          <Today state={state} waiting={waiting} disabled={!!need || working} onMachine={onMachine} onPast={onPast} onSettings={onSettings} onError={onError} />
+          {parts.length > 0 && <Digest state={state} parts={parts} onCurrent={onCurrent} onPast={onPast} onAgent={onAgent} onKnowledge={onKnowledge} onError={onError} />}
+          {(items.length > 0 || more.length > 0) && <Today items={items} more={more} state={state} waiting={waiting} disabled={!!need || working} onMachine={onMachine} onPast={onPast} onSettings={onSettings} onError={onError} />}
           <details className="group"><summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
             Mit kérhetsz még?<ChevronRight aria-hidden className="size-4 group-open:rotate-90 motion-safe:transition-transform" /></summary>{examples}</details>
         </> : <section aria-label="Példák"><h2 className="sr-only">Ilyeneket kérhetsz</h2>{examples}</section>}

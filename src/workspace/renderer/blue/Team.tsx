@@ -9,7 +9,8 @@ import { Asks } from './Asks'
 import { BlueMark, moodOf, type Mood } from './BlueMark'
 import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
 import { clock, hasChanges, turns, whoName } from './model'
-import { Btn, Composer, CopyLine, Flags, IconBtn, TopBar, type OnError } from './parts'
+import { Offers } from './Offer'
+import { Btn, Composer, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 
@@ -113,7 +114,10 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
     {/* Under every tab, and never remounted by one: an ask stays in sight, and what was read of it stays read. */}
     <div className={cx(COLUMN, 'flex min-h-0 flex-col gap-2 pt-1 pb-4')}>
       <Asks asks={state.asks} onError={onError} />
+      {/* Never on top of an ask. */}
+      {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
       {!alive && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
+      {!past && <Limit text={state.limit} />}
       {!past && <Composer label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive} blocked={sending || !alive || !text.trim()} rows={1}
         placeholder={alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
     </div>

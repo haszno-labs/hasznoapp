@@ -1,0 +1,120 @@
+// What BLUE keeps for one Haszno account and what only the owner may do with it: notes, "do not ask again" rules, times,
+// the search of earlier work and the morning summary. The calls here come from the owner's window alone: none of them is a
+// tool of BLUE, and neither the phone nor the `blue` command reaches them.
+import type { BlueDigest, BlueHistoryHit, BlueRule, BlueRuleOffer, BlueRun, BlueSchedule, WorkspaceMainContext } from '../../types'
+import { UserError } from '../repos'
+import { digest, type DigestFacts } from './digest'
+import { searchRuns } from './history'
+import { cleanText, dayOf, isObject } from './logic'
+import { createMemory, type MemoryResult } from './memory'
+import { createRules, type RuleAsk } from './rules'
+import { createSchedule, type ScheduleResult } from './schedule'
+
+/** The summary of a new day is made from this hour on. */
+export const MORNING_HOUR = 5
+
+export interface OwnerDeps {
+  dir: string
+  now(): number
+  ready(): Promise<unknown>
+  /** The account of the active key; null without one. */
+  account(): string | null
+  /** The running and the past runs. */
+  runs(): BlueRun[]
+  facts(): Promise<Omit<DigestFacts, 'now' | 'since' | 'runs' | 'schedules'>>
+  /** The day the summary was put away, and when. */
+  seen(): { day: string | null; since: string | null }
+  putAway(day: string, at: string): void
+  changed(): void
+}
+
+export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
+  const date = (): Date => new Date(deps.now())
+  const memory = createMemory({ dir: deps.dir, now: date })
+  const rules = createRules({ dir: deps.dir, now: date })
+  const schedules = createSchedule({ dir: deps.dir, now: date })
+  /** Offers of a rule wait for the owner's click; after a restart the next yes offers again. */
+  const offers = new Map<string, { account: string; ask: RuleAsk }>()
+  let morning: { day: string; digest: BlueDigest | null } | null = null
+  let looking = false
+
+  /** A run saved before runs were tagged is the owner's to see (the window lists it anyway), never BLUE's. */
+  const mine = (account: string): BlueRun[] => deps.runs().filter((r) => r.account === account || !r.account)
+
+  function handle(channel: string, fn: (account: string, ...args: unknown[]) => unknown): void {
+    main.handle(channel, async (...args) => {
+      await deps.ready()
+      const account = deps.account()
+      if (!account) throw new UserError('Nincs aktív Haszno-fiók.')
+      return fn(account, ...args)
+    })
+  }
+  function done(result: MemoryResult | ScheduleResult): void {
+    if (!result.ok) throw new UserError(result.error)
+    deps.changed()
+  }
+  const input = (v: unknown): Record<string, unknown> => isObject(v) ? v : {}
+
+  handle('blue.memoryAccept', (account, id) => done(memory.accept(account, String(id))))
+  handle('blue.memoryEdit', (account, id, text) => done(memory.edit(account, String(id), { text })))
+  handle('blue.memoryRemove', (account, id) => { memory.remove(account, String(id)); deps.changed() })
+  handle('blue.ruleAnswer', (account, id, yes) => {
+    const offer = offers.get(String(id))
+    if (!offer || offer.account !== account) return
+    offers.delete(String(id))
+    if (yes === true) rules.accept(account, String(id))
+    else rules.no(account, offer.ask)
+    deps.changed()
+  })
+  handle('blue.ruleRemove', (account, id) => { rules.remove(account, String(id)); deps.changed() })
+  handle('blue.scheduleAdd', (account, v) => done(schedules.add(account, input(v))))
+  handle('blue.scheduleEdit', (account, id, v) => done(schedules.edit(account, String(id), input(v))))
+  handle('blue.scheduleTurn', (account, id, on) => done(schedules.turn(account, String(id), on === true)))
+  handle('blue.scheduleRemove', (account, id) => { schedules.remove(account, String(id)); deps.changed() })
+  handle('blue.history', (account, query): BlueHistoryHit[] =>
+    searchRuns(mine(account), cleanText(query, 200), { now: date }).map(({ id, at, goal, extracts }) => ({ id, at, goal, extracts })))
+  main.handle('blue.digestSeen', async () => {
+    await deps.ready()
+    deps.putAway(dayOf(date()), date().toISOString())
+    deps.changed()
+  })
+
+  return {
+    memory,
+    rules,
+    schedules,
+    state(account: string | null): { memories: ReturnType<typeof memory.list>; rules: BlueRule[]; offers: BlueRuleOffer[]; schedules: BlueSchedule[]; digest: BlueDigest | null } {
+      const today = dayOf(date())
+      return {
+        memories: account ? memory.list(account) : [],
+        rules: account ? rules.list(account).map(({ id, action, program, folder, used, until }) => ({ id, action, program, folder, used, until })) : [],
+        offers: [...offers].flatMap(([id, o]) => o.account === account ? [{ id, action: o.ask.action as BlueRule['action'], program: o.ask.program as BlueRule['program'], folder: o.ask.folder }] : []),
+        schedules: account ? schedules.list(account).map(({ id, title, task, shop, days, time, on, by, lastAt }) => ({ id, title, task, shop, days, time, on, by, lastAt })) : [],
+        digest: morning && morning.day === today && deps.seen().day !== today ? morning.digest : null
+      }
+    },
+    /** The owner said yes to an ask a rule could cover. */
+    yes(account: string, ask: RuleAsk): void {
+      const id = rules.yes(account, ask)
+      if (id) offers.set(id, { account, ask })
+    },
+    no(account: string, ask: RuleAsk): void {
+      rules.no(account, ask)
+      for (const [id, o] of offers) if (o.account === account && o.ask.action === ask.action && o.ask.program === ask.program && o.ask.folder === ask.folder) offers.delete(id)
+    },
+    /** The owner looks: once a day, from the morning on, the summary is made. */
+    async look(): Promise<void> {
+      const account = deps.account()
+      const now = date()
+      const today = dayOf(now)
+      if (looking || !account || now.getHours() < MORNING_HOUR || morning?.day === today || deps.seen().day === today) return
+      looking = true
+      try {
+        const { since } = deps.seen()
+        const found = digest({ ...await deps.facts(), now, since: since ? new Date(since) : null, runs: mine(account), schedules: schedules.list(account) })
+        morning = { day: today, digest: Object.keys(found).length ? found : null }
+        if (morning.digest) deps.changed()
+      } finally { looking = false }
+    }
+  }
+}

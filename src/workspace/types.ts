@@ -82,6 +82,12 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   phone?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
+  /** Which key the run belongs to, as a hash; a run saved before this has none. */
+  account?: string
+  /** false until a tool has shown BLUE anything that others wrote; missing counts as true. */
+  readElse?: boolean
+  /** Started by a schedule the owner switched on: it only looks. */
+  scheduled?: boolean
   /** The goal split over agents of the computer, as approved; steps start one after another. */
   plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }

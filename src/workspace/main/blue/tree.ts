@@ -4,7 +4,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
-import { createSafeGit, unfinishedOperation } from './check'
+import { unfinishedOperation } from './check'
+import { createSafeGit } from './collide'
 
 export interface OwnTree { path: string; branch: string }
 export interface Removed { removed: boolean; /** For the owner. */ text: string; /** For BLUE. */ line: string }

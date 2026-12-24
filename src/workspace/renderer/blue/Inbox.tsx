@@ -4,7 +4,7 @@ import { ArrowRight, History, Lightbulb, MessageCircleQuestion, Smartphone, X, t
 import type { BlueState, BlueSuggestion, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
-import { changedPages, day, hasChanges, pageName, PHONE_LINK, today } from './model'
+import { changedPages, day, hasChanges, pageName, PHONE_LINK, type TodayItem } from './model'
 import { Btn, IconBtn, type OnError } from './parts'
 
 /** The open questions of the owner's other agents; empty while the whole-computer switch is off. */
@@ -39,12 +39,11 @@ const Item = ({ icon: Icon, tone, children }: { icon: LucideIcon; tone?: string;
 
 const Text = ({ children }: { children: ReactNode }): ReactNode => <div className="min-w-[200px] flex-1">{children}</div>
 
-interface Props { state: BlueState; waiting: BlueWaiting[]; disabled: boolean; onMachine: () => void; onPast: (id: string) => void; onSettings: () => void; onError: OnError }
+interface Props { items: TodayItem[]; more: BlueSuggestion[]; state: BlueState; waiting: BlueWaiting[]; disabled: boolean; onMachine: () => void; onPast: (id: string) => void; onSettings: () => void; onError: OnError }
 
-/** At most four things that are really known; the further suggestions open under them. */
-export function Today({ state, waiting, disabled, onMachine, onPast, onSettings, onError }: Props) {
+/** At most four things that are really known and the summary above has not said; the further suggestions open under them. */
+export function Today({ items, more, state, waiting, disabled, onMachine, onPast, onSettings, onError }: Props) {
   const [all, setAll] = useState(false)
-  const { items, more } = today(state, waiting.length)
   const act = (id: string, take: boolean): void => void api.blue.suggestion(id, take).catch(onError)
   const suggestion = (s: BlueSuggestion): ReactNode => <Item key={s.id} icon={Lightbulb} tone="text-identity-fg">
     <Text><p dir="auto" className="font-medium">{s.title}</p>
