@@ -93,6 +93,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     })
     win = w
     w.setMenuBarVisibility(false)
+    // The page picks the theme (look.ts); the strip of the window buttons follows it.
+    if (process.platform !== 'darwin') w.webContents.on('did-change-theme-color', (_e, color) => {
+      const light = color?.toLowerCase() === '#e9e9e9'
+      w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#171717', symbolColor: light ? '#171717' : '#fafafa' })
+    })
     w.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'))
     w.webContents.setWindowOpenHandler(({ url }) => {
       ctx.openExternal(url)

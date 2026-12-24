@@ -95,7 +95,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 return <div key={i} className="flex flex-col gap-4">
                   {turn.ask && <Bubble meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
                   <article aria-label="BLUE válasza" className="flex flex-col gap-2">
-                    {last ? <Status run={run} steps={turn.steps} label={now} mood={mood} /> : <Steps run={run} steps={turn.steps} label="Kész" />}
+                    <Status run={run} steps={turn.steps} label={last ? now : 'Kész'} mood={last ? mood : null} />
                     {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}<Answer>{m.text}</Answer></div>)}
                     {summary && <Answer>{summary}</Answer>}
                     {(answer || (last && finished && changed)) && <div className="-ml-3 flex flex-wrap items-center gap-1">
@@ -106,7 +106,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 </div>
               })}
               {!talk.length && <Status run={run} steps={[]} label={now} mood={mood} />}
-              {run.plan && <Plan plan={run.plan} onAgent={onAgent} />}
+              {run.plan && <Plan key={[run.plan.title, ...run.plan.steps.map((s) => s.name)].join('\n')} plan={run.plan} onAgent={onAgent} />}
             </div>
           </div>}
 
@@ -121,9 +121,10 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
 }
 
 /** Where BLUE stands now, with its mark beside it; the mark's light is the sign of live work. */
-function Status({ run, steps, label, mood }: { run: BlueRun; steps: BlueMessage[]; label: string; mood: Mood }) {
+/** An earlier turn has no mark, but is the same component: steps the owner opened stay open when a new turn arrives. */
+function Status({ run, steps, label, mood }: { run: BlueRun; steps: BlueMessage[]; label: string; mood: Mood | null }) {
   return <div className="flex items-start gap-2">
-    <BlueMark mood={mood} className={cx('size-6 shrink-0', steps.length ? 'mt-2.5' : 'mt-1')} />
+    {mood && <BlueMark mood={mood} className={cx('size-6 shrink-0', steps.length ? 'mt-2.5' : 'mt-1')} />}
     <div className="min-w-0 flex-1"><Steps run={run} steps={steps} label={label} /></div>
   </div>
 }

@@ -185,9 +185,9 @@ function link(raw: string, label: Inline[] | null): Inline {
   return { t: 'link', href, url, c: label ?? [] }
 }
 
-/** A bare address at this place; the sentence's own punctuation is not part of it. */
-function bareUrl(s: string, at: number): string | null {
-  const re = /https?:\/\/[^\s<>"`|]+/iy
+/** A bare address at this place; the sentence's own punctuation is not part of it, nor a mark that closes an open emphasis. */
+function bareUrl(s: string, at: number, closing: string): string | null {
+  const re = /https?:\/\/[^\s<>"`|/][^\s<>"`|]*/iy
   re.lastIndex = at
   const found = re.exec(s)?.[0]
   if (!found) return null
@@ -197,7 +197,7 @@ function bareUrl(s: string, at: number): string | null {
   for (; end; end--) {
     const ch = found[end - 1]
     if (ch === ')' && close > open) close--
-    else if (!'.,;:!?\'*_~]}'.includes(ch)) break
+    else if (!`.,;:!?'*]}${closing}`.includes(ch)) break
   }
   const url = found.slice(0, end)
   return /^https?:\/\/[^/]/i.test(url) ? url : null
@@ -295,7 +295,7 @@ export function inline(s: string): Inline[] {
     }
 
     if ((ch === 'h' || ch === 'H') && !stacks['['].length && !/[\p{L}\p{N}]/u.test(s[i - 1] ?? '')) {
-      const url = bareUrl(s, i)
+      const url = bareUrl(s, i, (stacks._.length || stacks.__.length ? '_' : '') + (stacks['~~'].length ? '~' : ''))
       if (url) { flush(); push(link(url, null)); i += url.length; continue }
     }
 
