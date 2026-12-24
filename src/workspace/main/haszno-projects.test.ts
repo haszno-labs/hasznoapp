@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { after, test } from 'node:test'
 import type { HasznoRepos, Project, WorkspaceMainContext } from '../types'
-import { findRepos, installHasznoProjects, originOf, parseRepos } from './haszno-projects'
+import { findRepos, installHasznoProjects, originOf, parseRepos, runsPrograms } from './haszno-projects'
 import { UserError, installRepos } from './repos'
 
 // realpathSync.native also expands Windows 8.3 short names; the JS realpathSync does not.
@@ -328,4 +328,9 @@ test('a folder whose git config names programs is offered, not opened by itself'
   assert.deepEqual(await a.paths(), [])
   await a.add('teszt/bolt')
   assert.deepEqual([await a.paths(), a.cloned], [[dir], []])
+})
+
+test('no way of writing it hides a program in a git config', () => {
+  for (const yes of ['[filter "x"]', '[core][filter "x"]', '\t[Include]', '[extensions]\n worktreeConfig = true']) assert.equal(runsPrograms(yes), true, yes)
+  assert.equal(runsPrograms('[core]\n bare = false\n[remote "origin"]\n url = https://github.com/a/b.git\n[branch "main"]\n merge = refs/heads/main'), false)
 })

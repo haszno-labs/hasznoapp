@@ -39,9 +39,12 @@ const originIn = async (dir: string): Promise<string | null> => {
 }
 
 /** A git config that names programs of its own to run. Such a folder is offered, but not opened by itself. */
-export const runsPrograms = (config: string): boolean => /^\s*\[(?:filter|include|includeIf|diff|merge)\b/im.test(config)
+export const runsPrograms = (config: string): boolean => /\[\s*(?:filter|include|includeIf|diff|merge|extensions)\b/i.test(config)
 const opensAlone = async (dir: string): Promise<boolean> => {
-  try { return !runsPrograms(await readFile(path.join(dir, '.git', 'config'), 'utf8')) } catch { return false }
+  const git = path.join(dir, '.git')
+  // Settings kept elsewhere, and submodules with settings of their own.
+  if (existsSync(path.join(git, 'commondir')) || existsSync(path.join(git, 'modules'))) return false
+  try { return !runsPrograms(await readFile(path.join(git, 'config'), 'utf8')) } catch { return false }
 }
 
 /** Where the wanted repositories are below `home`: the folder nearest to it wins. Nothing in Downloads is trusted by itself. */
@@ -200,8 +203,11 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
     const fullName = linked.find((n) => n === name)
     if (!fullName) throw new UserError('Ez a tároló nincs a Hasznóhoz kötve. Frissítsd a listát.')
     if ((await onList()).has(fullName.toLowerCase())) return
-    const here = places.get(fullName.toLowerCase())
-    if (here && await originIn(here) === fullName.toLowerCase()) return deps.projects.addFolders([here])
+    const wanted = fullName.toLowerCase()
+    let here = places.get(wanted)
+    // Looked for once more before a download: the last search may be older than the folder.
+    if (!here || await originIn(here) !== wanted) here = (await findRepos(deps.home, new Set([wanted]))).get(wanted)
+    if (here) return deps.projects.addFolders([here])
     const job = downloads.get(fullName) ?? download(fullName).finally(() => downloads.delete(fullName))
     downloads.set(fullName, job)
     await job
