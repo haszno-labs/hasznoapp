@@ -9,7 +9,7 @@ import { createHaszno, ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import type { ToolDef } from './logic'
 import type { PhoneCommand, PhoneState } from './phone'
-import { apiArgs, askDetails, askOf, canonical, cleanArgs, findTools, isApiChange, isRead, outcomeOf, refusedCall, riskOf, savesDraft } from './reach'
+import { apiArgs, askDetails, askOf, canonical, cleanArgs, findTools, isApiChange, isRead, isWebshopChange, mayWaitForReview, outcomeOf, pinApi, refusedCall, riskOf, savesDraft, webshopIdOf } from './reach'
 
 const tool = (name: string, readOnlyHint?: boolean, more: Partial<ToolDef> = {}): ToolDef =>
   ({ name, description: `${name}. More.`, inputSchema: { type: 'object', properties: {} }, ...(readOnlyHint === undefined ? {} : { annotations: { readOnlyHint } }), ...more })
@@ -34,6 +34,7 @@ test('keys, accounts and the team are refused, also through the generic call', (
 test('the closed addresses are closed for every method, and so is every other spelling of them', () => {
   const closed = ['/api/tokens', '/api/auth/me', '/api/auth/me/email', '/api/oauth/grants', '/api/team', '/api/team/members/3', '/api/shops/3/members', '/api/account', '/api/store-logins', '/api/agent-keys/2', '/api/users/1',
     '/api/billing/summary', '/api/payments/start', '/api/webshop/subscription/cancel', '/api/push/subscription', '/api/credits/redeem', '/api/shop/bazaar/checkout', '/api/admin/shops', '/api/shop/admin/reports', '/api/Admin/shops',
+    '/api/fulfilment/settings/invoice-provider', '/api/domains/purchase', '/api/restock/purchase-orders/3', '/api/orders/3/pay', '/api/orders/3/order-payment', '/api/shop/bazaar/cart-checkout',
     '/api/blue', '/api/blue/device/sync', '/api/BLUE/x', '/api/mcp', '/api/agent/api-calls', '/api/agent/api-calls/4', '/api/agent/actions/4/approve',
     '/api/orders/../blue/x', '/api/./blue', '/api//blue', '/api/orders/', '/api/orders?x=1', '/api/orders#x', '/api/%62lue', '/api/orders\\x', '/api', '/apix/orders', 'api/orders', '/api/orders\n']
   for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
@@ -41,10 +42,11 @@ test('the closed addresses are closed for every method, and so is every other sp
     for (const path of ['/api/products/5', '/api/orders/3/approve', '/api/coupons', '/api/shop-connections/2/pricing', '/api/seo/keywords', '/api/accounting/months']) assert.equal(refusedCall('haszno_api_call', { method, path }), null, `${method} ${path}`)
   }
   // A key does not go in through the body either, and nothing is connected.
-  for (const body of [{ apiKey: 'x' }, { shop: [{ consumer_secret: 'x' }] }, { password: 'x' }, { accessToken: 'x' }]) assert.ok(refusedCall('haszno_api_call', { method: 'POST', path: '/api/products', body }), JSON.stringify(body))
+  for (const body of [{ apiKey: 'x' }, { shop: [{ consumer_secret: 'x' }] }, { password: 'x' }, { accessToken: 'x' },
+    { provider: 'szamlazz', agentKey: 'x' }, { agent_key: 'x' }, { 'AGENT-KEY': 'x' }, { key: 'x' }, { a: [{ signingKey: 'x' }] }, { claimToken: 'x' }, { client_secret: 'x' }, { 'smtp-password': 'x' }]) assert.ok(refusedCall('haszno_api_call', { method: 'POST', path: '/api/products', body }), JSON.stringify(body))
   assert.ok(refusedCall('haszno_api_call', { method: 'POST', path: '/api/products', query: { token: 'x' } }))
   assert.ok(refusedCall('haszno_api_call', { method: 'POST', path: '/api/network/suppliers/3/connect' }))
-  assert.equal(refusedCall('haszno_api_call', { method: 'POST', path: '/api/products', body: { name: 'Kulcstartó', price: 990 } }), null)
+  assert.equal(refusedCall('haszno_api_call', { method: 'POST', path: '/api/products', body: { name: 'Kulcstartó', price: 990, keywords: ['x'], keyboard: 'x' } }), null)
 })
 
 test('a change through the generic call is high risk and shown whole, method and address first', () => {
@@ -60,28 +62,68 @@ test('a change through the generic call is high risk and shown whole, method and
 })
 
 test('only the listed draft saves run without a yes', () => {
-  for (const name of ['haszno_webshop_apply_theme_patch', 'haszno_webshop_update_content', 'haszno_webshop_add_section', 'haszno_webshop_reorder_sections', 'haszno_webshop_duplicate_page', 'haszno_webshop_undo', 'haszno_webshop_blog_save', 'haszno_blog_save']) {
-    assert.equal(savesDraft(draft(name), {}), true, name)
+  for (const name of ['haszno_webshop_apply_theme_patch', 'haszno_webshop_add_section', 'haszno_webshop_reorder_sections', 'haszno_webshop_duplicate_page', 'haszno_webshop_undo', 'haszno_webshop_blog_save', 'haszno_blog_save']) {
+    assert.equal(savesDraft(draft(name), { baseVersion: 7 }), true, name)
     // The server's word can only take it away.
-    assert.equal(savesDraft(tool(name), {}), false, name)
-    assert.equal(savesDraft(tool(name, false, { annotations: { destructiveHint: true } }), {}), false, name)
+    assert.equal(savesDraft(tool(name), { baseVersion: 7 }), false, name)
+    assert.equal(savesDraft(tool(name, false, { annotations: { destructiveHint: true } }), { baseVersion: 7 }), false, name)
   }
   for (const name of ['haszno_webshop_publish', 'haszno_webshop_unpublish_page', 'haszno_webshop_remove_section', 'haszno_blog_publish', 'haszno_blog_unpublish', 'haszno_blog_submit', 'haszno_automation_publish_article', 'haszno_catalog_update_product', 'haszno_products_apply_prices',
     'haszno_ship_order', 'haszno_create_coupon', 'haszno_delete_coupon', 'haszno_set_shipping_rules', 'haszno_update_shop_settings', 'haszno_reply_to_conversation', 'haszno_booking_set_hours', 'haszno_data_delete', 'haszno_api_call', 'haszno_webshop_some_new_tool']) assert.equal(savesDraft(draft(name), {}), false, name)
   // The live article: haszno_blog_save changes it only with confirm.
   assert.equal(savesDraft(draft('haszno_blog_save'), { id: 3, title: 'x' }), true)
   assert.equal(savesDraft(draft('haszno_blog_save'), { id: 3, title: 'x', confirm: true }), false)
+  for (const name of ['haszno_blog_save', 'haszno_webshop_blog_save']) assert.equal(savesDraft(draft(name), { id: 3, cover: null }), false, name)
+  // An undo must say which save it means.
+  for (const args of [{}, { baseVersion: null }, { baseVersion: '7' }, { baseVersion: 1.5 }]) assert.equal(savesDraft(draft('haszno_webshop_undo'), args), false, JSON.stringify(args))
+  // The new content takes the place of all of the old: there is no shape of it that keeps the rest.
+  for (const args of [{ doc: {} }, { doc: { tagline: 'x' } }, { doc: { productOverrides: [{ productId: 5, titleOverride: 'x' }] } }, { doc: {}, themePatch: [] }]) assert.equal(savesDraft(draft('haszno_webshop_update_content'), args), false, JSON.stringify(args))
+  assert.deepEqual(findTools([draft('haszno_webshop_undo'), draft('haszno_webshop_update_content')], 'undo content', () => false).map((t) => [t.name, t.needsApproval]).sort(), [['haszno_webshop_undo', false], ['haszno_webshop_update_content', true]])
   assert.deepEqual(findTools([draft('haszno_webshop_add_section'), draft('haszno_webshop_remove_section')], 'section', () => false).map((t) => [t.name, t.needsApproval]), [['haszno_webshop_add_section', false], ['haszno_webshop_remove_section', true]])
 })
 
 test('a draft patch that takes something out is asked', () => {
   const free = (...ops: unknown[]): boolean => savesDraft(draft('haszno_webshop_apply_theme_patch'), { ops })
   const edit = { op: 'replace', path: '/sections/0/heading', value: 'Szia' }
-  assert.equal(free(edit, { op: 'add', path: '/sections/-', value: {} }, { op: 'replace', path: '/brand/primaryColor', value: '#112233' }, { op: 'add', path: '/pages/1', value: {} }), true)
+  assert.equal(free(edit, { op: 'add', path: '/sections/-', value: {} }, { op: 'replace', path: '/brand/primaryColor', value: '#112233' }, { op: 'add', path: '/pages/1', value: {} },
+    { op: 'add', path: '/sections/0/items/2', value: { q: 'x' } }, { op: 'add', path: '/sections/0/subheading', value: 'x' }, { op: 'replace', path: '/announcementBar/enabled', value: false }, { op: 'replace', path: '/sections/1/limit', value: 8 }), true)
   for (const op of [{ op: 'remove', path: '/sections/0' }, { op: 'replace', path: '/sections', value: [] }, { op: 'add', path: '/sections', value: [] }, { op: 'replace', path: '/pages', value: [] }, { op: 'replace', path: '/pages/2', value: {} },
-    { op: 'replace', path: '/pages/2/sections', value: [] }, { op: 'some_new_op', path: '/brand' }, { op: 'replace' }, null, 'x']) assert.equal(free(edit, op), false, JSON.stringify(op))
+    { op: 'replace', path: '/pages/2/sections', value: [] }, { op: 'some_new_op', path: '/brand' }, { op: 'replace' }, null, 'x',
+    // A list cut short, a whole element, an inner list or object, and an "add" that overwrites one.
+    { op: 'replace', path: '/sections/length', value: 0 }, { op: 'replace', path: '/pages/0/sections/length', value: 0 }, { op: 'add', path: '/sections/length', value: 0 }, { op: 'replace', path: '/sections/0', value: { type: 'hero' } },
+    { op: 'replace', path: '/sections/0/columns/0', value: { widgets: [] } }, { op: 'replace', path: '/sections/3/items', value: [] }, { op: 'replace', path: '/sections/3/items', value: [{ q: 'x' }] }, { op: 'replace', path: '/sections/3/tags/0', value: 'x' },
+    { op: 'replace', path: '/brand', value: {} }, { op: 'add', path: '/brand', value: {} }, { op: 'add', path: '/sections/3/items', value: [] },
+    // An emptied or missing value, a widget turned into another, all the CSS, a page's address, and a path that is not plain.
+    { op: 'replace', path: '/sections/0/heading', value: '' }, { op: 'replace', path: '/sections/0/heading', value: null }, { op: 'replace', path: '/sections/0/heading' }, { op: 'add', path: '/sections/-' },
+    { op: 'replace', path: '/sections/0/type', value: 'footer' }, { op: 'replace', path: '/customCss', value: 'a{}' }, { op: 'replace', path: '/pages/0/slug', value: 'x' }, { op: 'replace', path: '/sections/0/a~1b', value: 'x' }, { op: 'replace', path: '/sections/0/heading/', value: 'x' }]) assert.equal(free(edit, op), false, JSON.stringify(op))
   assert.equal(savesDraft(draft('haszno_webshop_apply_theme_patch'), { ops: 'x' }), false)
   assert.equal(savesDraft(draft('haszno_webshop_update_content'), { doc: {}, themePatch: [{ op: 'remove', path: '/pages/0' }] }), false)
+})
+
+test('a change of a webshop by address is tied to the webshop of the run, or not made', () => {
+  const shops = { items: [{ id: 1, slug: 'masik' }, { id: 3, slug: 'bolt' }, { id: 0, slug: 'demo' }, null] }
+  assert.deepEqual([webshopIdOf(shops, 'bolt'), webshopIdOf(shops, 'demo'), webshopIdOf(shops, 'nincs'), webshopIdOf(shops, null), webshopIdOf(null, 'bolt')], [3, null, null, null, null])
+  assert.deepEqual(pinApi({ method: 'PATCH', path: '/api/webshop', body: { name: 'x' } }, 3), { method: 'PATCH', path: '/api/webshop', body: { name: 'x' }, query: { webshop: '3' } })
+  // Whichever one BLUE names.
+  assert.deepEqual(pinApi({ method: 'PUT', path: '/api/webshop/theme', query: { webshop: '1', a: 'b' } }, 3)!.query, { webshop: '3', a: 'b' })
+  for (const [method, path] of [['PUT', '/api/webshop/slug'], ['POST', '/api/webshop/theme/changes/4/revert'], ['DELETE', '/api/webshop/domains/4'], ['POST', '/api/bundles'], ['PATCH', '/api/bundles/4']]) {
+    assert.ok(isWebshopChange('haszno_api_call', { method, path }), path)
+    assert.ok(pinApi({ method, path }, 3), path)
+  }
+  // No webshop to tie to, a query that is no list of names, and addresses that do not go by ?webshop=.
+  assert.equal(pinApi({ method: 'PATCH', path: '/api/webshop' }, null), null)
+  assert.equal(pinApi({ method: 'PATCH', path: '/api/webshop', query: 'webshop=1' }, 3), null)
+  for (const [method, path] of [['POST', '/api/webshop'], ['POST', '/api/webshop-blog/posts'], ['DELETE', '/api/webshop-blog/posts/4'], ['POST', '/api/webshop/editor-requests'], ['PUT', '/api/webshop/connections/github'], ['POST', '/api/webshop/some-new-route'], ['PATCH', '/api/webshops/1'], ['PATCH', '/api/Webshop']]) {
+    assert.ok(isWebshopChange('haszno_api_call', { method, path }), path)
+    assert.equal(pinApi({ method, path }, 3), null, `${method} ${path}`)
+  }
+  assert.equal(isWebshopChange('haszno_api_call', { method: 'GET', path: '/api/webshop' }), false)
+  assert.equal(isWebshopChange('haszno_api_call', { method: 'PATCH', path: '/api/products/5' }), false)
+})
+
+test('an article that waits for review, or may, is not saved without a question', () => {
+  for (const state of ['draft', 'rejected', 'published']) assert.equal(mayWaitForReview({ state, submittedAt: null }), false, state)
+  for (const article of [{ state: 'submitted', submittedAt: '2026-12-24' }, { state: 'draft', submittedAt: '2026-12-24' }, { state: 'some_new_state' }, {}]) assert.equal(mayWaitForReview(article), true, JSON.stringify(article))
 })
 
 test('a try-out or a call put in line is not told as done', () => {
@@ -138,10 +180,15 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? claude : null, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
     haszno: {
       tools: async () => [tool('haszno_list_orders', true, { inputSchema: object }), tool('haszno_ship_order', false), tool('haszno_webshop_set_brand', false), tool('haszno_webshop_publish', false, { inputSchema: { type: 'object', properties: { slug: {} } } }),
-        { ...draft('haszno_webshop_apply_theme_patch'), inputSchema: { type: 'object', properties: { slug: {} } } }, draft('haszno_blog_save'), tool('haszno_api_call', true)],
+        { ...draft('haszno_webshop_apply_theme_patch'), inputSchema: { type: 'object', properties: { slug: {} } } }, draft('haszno_blog_save'), tool('haszno_api_call', true),
+        draft('haszno_webshop_blog_save'), draft('haszno_webshop_update_content')],
       call: async (_t, name, args) => {
-        if (name === 'haszno_webshop_list') return ok({ items: [{ id: 3, slug: 'bolt' }] })
+        if (name === 'haszno_webshop_list') return ok({ items: [{ id: 1, slug: 'masik' }, { id: 3, slug: 'bolt' }] })
         if (name === 'haszno_webshop_inspect') return ok({ slug: 'bolt', draftVersion: 7 })
+        // Articles: 7 is a draft, 8 waits for review, 9 is public; of the webshop's own, 5 is this shop's and 6 another's.
+        const id = (args as { id?: number }).id
+        if (name === 'haszno_blog_get') return id === 7 || id === 8 || id === 9 ? ok({ id, state: { 7: 'draft', 8: 'submitted', 9: 'published' }[id], submittedAt: id === 8 ? '2026-12-24' : null, updatedAt: `v${id}` }) : { ...ok('Nincs ilyen cikk.'), isError: true }
+        if (name === 'haszno_webshop_blog_get') return ok({ id, webshopId: id === 5 ? 3 : 1, status: 'draft' })
         calls.push([name, args])
         if (name === 'haszno_blog_save' && (args as { id?: number }).id === 9) return ok({ dryRun: true })
         if (name === 'haszno_api_call' && (args as { path: string }).path === '/api/products/77') return ok({ pending: true, actionId: 4 })
@@ -290,6 +337,35 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     assert.match((await texts()).at(-1)!, /^app message: Jóváhagyva, de a Haszno Jóváhagyás oldalán is vár rád/)
     assert.equal((await use('haszno_api_call', { method: 'POST', path: '/api/blue/device/sync' })).isError, true)
     assert.equal((await asks()).length, 0)
+
+    // By address too it is the webshop of the run, not the oldest one or the one BLUE names, and the owner reads which.
+    calls.length = 0
+    await use('haszno_api_call', { method: 'patch', path: '/api/webshop', query: { webshop: '1' }, body: { name: 'Bolt' } })
+    const [renamed] = await asks()
+    assert.deepEqual(renamed.details, [{ label: 'webshop', value: 'bolt' }, { label: 'method', value: 'PATCH' }, { label: 'path', value: '/api/webshop' }, { label: 'query.webshop', value: '3' }, { label: 'body.name', value: 'Bolt' }])
+    await call('blue.answer', renamed.id, true)
+    assert.deepEqual(calls, [['haszno_api_call', { method: 'PATCH', path: '/api/webshop', query: { webshop: '3' }, body: { name: 'Bolt' } }]])
+    const untied = await use('haszno_api_call', { method: 'DELETE', path: '/api/webshop-blog/posts/6' })
+    assert.deepEqual([untied.isError, /typed tool/.test(untied.content[0].text ?? ''), (await asks()).length], [true, true, 0])
+
+    // An article of the webshop goes into this webshop, and one of another webshop is left alone.
+    calls.length = 0
+    await use('haszno_webshop_blog_save', { webshopId: 1, title: 'Hír' })
+    await use('haszno_webshop_blog_save', { id: 5, title: 'Hír 2', expectedUpdatedAt: 'v5' })
+    assert.equal((await use('haszno_webshop_blog_save', { id: 6, title: 'Hír 3', expectedUpdatedAt: 'v6' })).isError, true)
+    assert.deepEqual(calls, [['haszno_webshop_blog_save', { webshopId: 3, title: 'Hír' }], ['haszno_webshop_blog_save', { id: 5, title: 'Hír 2', expectedUpdatedAt: 'v5' }]])
+
+    // A draft article is saved in the version that was looked at; one that waits for review, and all texts of the shop, are asked.
+    calls.length = 0
+    await use('haszno_blog_save', { id: 7, title: 'Vázlat' })
+    assert.deepEqual(calls, [['haszno_blog_save', { id: 7, title: 'Vázlat', expectedUpdatedAt: 'v7' }]])
+    assert.equal((await use('haszno_blog_save', { id: 4, title: 'Nincs' })).isError, true)
+    await use('haszno_blog_save', { id: 8, title: 'Beküldött' })
+    assert.equal((await asks())[0]?.details[0].label, 'állapot')
+    await no()
+    await use('haszno_webshop_update_content', { doc: { tagline: 'x' } })
+    await no()
+    assert.equal(calls.length, 1)
 
     // The ask dies with its run, and a look-around never asks.
     await use('haszno_ship_order', { orderId: 9 })

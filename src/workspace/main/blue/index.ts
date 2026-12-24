@@ -26,7 +26,7 @@ import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
-import { apiArgs, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, isApiChange, isBlog, isRead, outcomeOf, refusedCall, savesDraft, titleOf } from './reach'
+import { apiArgs, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, type Panels } from './tmux'
@@ -1316,7 +1316,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (isTeamTool(name)) return refused('This is a draft tool of the team. Call it directly; a tool that changes one page is a worker\'s (start_agent).')
     const tool = (await catalogue()).find((t) => t.name === name)
     if (!tool) return refused('There is no such tool. Look with find_haszno.')
-    const args = apiArgs(name, cleanArgs(input.args ?? {}) as Record<string, unknown>)
+    let args = apiArgs(name, cleanArgs(input.args ?? {}) as Record<string, unknown>)
     const no = refusedCall(name, args)
     if (no) return refused(no)
     const r = open()
@@ -1328,7 +1328,37 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Whatever the server calls the generic tool, a change through it is a change.
     if (isRead(tool) && !isApiChange(name, args)) return callShop(name, args)
     if (r.survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
-    if (savesDraft(tool, args) && !carriesOut(name, args)) return saveDraft(r.id, tool, args)
+    // What the owner must know besides the arguments.
+    const facts: BlueHasznoAsk['details'] = []
+    // A tool that takes the webshop by number, or a change by address: the webshop of the run too, and the owner reads its name.
+    const byAddress = isWebshopChange(name, args)
+    if (byAddress || name === 'haszno_webshop_blog_save' || (name.startsWith('haszno_webshop_') && isObject(tool.inputSchema.properties) && 'webshopId' in tool.inputSchema.properties)) {
+      const id = webshopIdOf(await readHaszno('haszno_webshop_list').catch(() => null), r.shop)
+      if (byAddress) {
+        const pinned = pinApi(args, id)
+        if (!pinned) return refused('Refused: this address cannot be tied to the webshop of this run. Use the typed tool (find_haszno, haszno_webshop_…); if there is none, the owner does this in Haszno.')
+        args = pinned
+      } else if (id === null) return refused('Refused: the webshop of this run was not found, so this could land in another one.')
+      else if (name === 'haszno_webshop_blog_save' && args.id !== undefined) {
+        const article = await readHaszno('haszno_webshop_blog_get', { id: args.id }).catch(() => null)
+        if (!isObject(article) || article.webshopId !== id) return refused('Refused: this article was not found in the webshop of this run.')
+        delete args.webshopId
+      } else args.webshopId = id
+      facts.push({ label: 'webshop', value: r.shop ?? '' })
+    }
+    let free = savesDraft(tool, args)
+    if (name === 'haszno_blog_save' && args.id !== undefined) {
+      const article = await readHaszno('haszno_blog_get', { id: args.id }).catch(() => null)
+      if (!isObject(article)) return refused('This article could not be read, so nothing was saved. Check its id with haszno_blog_list.')
+      if (mayWaitForReview(article)) {
+        free = false
+        facts.push({ label: 'állapot', value: 'Ha a cikk ellenőrzésre vár, a mentés kiveszi a sorból, és újra be kell küldeni.' })
+      // Handed in between this look and the save, it has another version, and Haszno refuses the save.
+      } else if (free && !args.expectedUpdatedAt && typeof article.updatedAt === 'string') args.expectedUpdatedAt = article.updatedAt
+    }
+    // Looking those up took a moment.
+    if (run()?.id !== r.id) return refused('This run is over.')
+    if (free && !carriesOut(name, args)) return saveDraft(r.id, tool, args)
     const why = visible(cleanText(input.why, 600))
     if (!why) return refused('why is required: one Hungarian sentence for the owner.')
     expire()
@@ -1337,7 +1367,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (asks.filter((a) => a.kind === 'haszno').length >= ASKS_MAX) return refused('The owner has not answered your earlier requests yet.')
     const details = askDetails(args)
     if (!details) return refused('Too much for the owner to read before saying yes. Split it into smaller requests.')
-    const ask = askOf(tool, details, why, randomUUID(), new Date(now()).toISOString(), args)
+    const ask = askOf(tool, [...facts, ...details], why, randomUUID(), new Date(now()).toISOString(), args)
     frozen.set(ask.id, { run: r.id, account: saved.account!, args: JSON.stringify(args), same })
     newAsk(ask)
     return ok('The owner sees it and decides. You will be told the outcome; end your turn and do not send it again.')

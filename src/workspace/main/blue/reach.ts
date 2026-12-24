@@ -21,16 +21,40 @@ const REFUSED = new Set([
 const CLOSED_PATH = /^(?:(?:api[-_])?(?:tokens?|keys?)|auth|oauth|team|members?|invites?|accounts?|sessions?|credentials?|secrets?|device|device-code|pair|pairing)$|api[-_]?key|token|secret|password|credential/i
 
 /** For the generic call only, for every method: also whole words inside a segment, and what costs money or gives access. */
-const CLOSED_API = /(?:^|[-_.])(?:o?auth\d?|logins?|keys?|passkeys?|teams?|members?|memberships?|invit(?:es?|ations?)|accounts?|users?|sessions?|admins?|billing|payments?|payouts?|checkouts?|subscri(?:be|bers?|ptions?)|credits?|wallets?)(?:[-_.]|$)/i
+const CLOSED_API = /(?:^|[-_.])(?:o?auth\d?|logins?|keys?|passkeys?|teams?|members?|memberships?|invit(?:es?|ations?)|accounts?|users?|sessions?|admins?|billing|pay|payments?|payouts?|purchas(?:es?|ing)|invoice[-_]?providers?|checkouts?|subscri(?:be|bers?|ptions?)|credits?|wallets?)(?:[-_.]|$)/i
 /** BLUE's own link to the phone, and the ways a call could be sent on inside another one, past this list. */
 const CLOSED_ROOT = /^\/api\/(?:blue|mcp|agent\/(?:api-calls|actions))(?:\/|$)/i
-/** A field that hands over a key: connecting a service is the owner's own step. */
-const KEY_FIELD = /token|secret|passw|credential|jelsz|(?:api|access|private|consumer|license)[-_]?key/i
+/** A field that hands over a key: connecting a service is the owner's own step. Any name that ends in "key" counts (agentKey). */
+const KEY_FIELD = /token|secret|passw|credential|jelsz|(?:api|access|private|consumer|license)[-_]?key|keys?[-_]*$/i
 const holdsKey = (v: unknown): boolean => Array.isArray(v) ? v.some(holdsKey) : isObject(v) && Object.entries(v).some(([k, x]) => KEY_FIELD.test(k) || holdsKey(x))
 const API_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 
 /** Anything but a GET through the generic call: always the owner's yes, for this one call, at high risk. */
 export const isApiChange = (name: string, args: Record<string, unknown>): boolean => name === 'haszno_api_call' && args.method !== 'GET'
+/** Addresses that work on one webshop of the account. Without its number Haszno takes the oldest one, whatever this run is about. */
+const WEBSHOP_ADDRESS = /^\/api\/(?:webshop|bundles)/i
+/** Of those, the changes known to obey ?webshop=. The rest go by an id of their own, or belong to the whole account. */
+const OBEYS_WEBSHOP = new RegExp(`^(?:${[
+  'PATCH /api/webshop', 'PUT /api/webshop/(?:slug|theme)', 'POST /api/webshop/(?:provision|products/sync)', 'POST /api/webshop/theme/(?:undo|restore|github-pr|changes/\\d+/(?:revert|reapply))',
+  'POST /api/webshop/domains(?:/\\d+/verify)?', 'DELETE /api/webshop/domains/\\d+', 'POST /api/bundles', '(?:PATCH|DELETE) /api/bundles/\\d+'
+].join('|')})$`)
+export const isWebshopChange = (name: string, args: Record<string, unknown>): boolean => isApiChange(name, args) && typeof args.path === 'string' && WEBSHOP_ADDRESS.test(args.path)
+/** The same call tied to this webshop, whichever one it named; null when it cannot be tied. */
+export function pinApi(args: Record<string, unknown>, webshopId: number | null): Record<string, unknown> | null {
+  const query = args.query ?? {}
+  if (webshopId === null || !isObject(query) || !OBEYS_WEBSHOP.test(`${String(args.method)} ${String(args.path)}`)) return null
+  return { ...args, query: { ...query, webshop: String(webshopId) } }
+}
+/** The number of a webshop in the answer of haszno_webshop_list. Never 0: Haszno reads that as "none named". */
+export function webshopIdOf(shops: unknown, slug: string | null): number | null {
+  const list: unknown[] = isObject(shops) && Array.isArray(shops.items) ? shops.items : []
+  const shop = slug === null ? undefined : list.find((s) => isObject(s) && s.slug === slug)
+  return isObject(shop) && typeof shop.id === 'number' && Number.isInteger(shop.id) && shop.id > 0 ? shop.id : null
+}
+/** A haszno.com article that waits for the Haszno team, or may: saving it takes it out of their queue. */
+export const mayWaitForReview = (article: Record<string, unknown>): boolean =>
+  !['draft', 'rejected', 'published'].includes(String(article.state)) || (article.submittedAt !== null && article.submittedAt !== undefined)
+
 /** The generic call in one spelling, with what the owner must read first at the top. */
 export function apiArgs(name: string, args: Record<string, unknown>): Record<string, unknown> {
   if (name !== 'haszno_api_call' || typeof args.method !== 'string') return args
@@ -115,23 +139,36 @@ export const riskOf = (tool: ToolDef): BlueHasznoAsk['risk'] =>
  * Saves of a DRAFT that run without the owner's yes; everything not named here is asked. Each only makes a new draft version
  * (or, for an article, an unpublished one), and the server marks none of them destructive. The other draft saves (page batch,
  * new page, page SEO, picture, brand, menu) are the team's own tools: guardCall judges them, and they ask nothing either.
- * Not here, though they too touch only the draft: removing a section or a page.
+ * Not here, though they too touch only the draft: removing a section or a page, and haszno_webshop_update_content: its doc takes
+ * the place of the shop's name, tagline and every product text at once, and what it leaves out is gone.
  */
 const DRAFT_SAVES = new Set([
-  'haszno_webshop_apply_theme_patch', 'haszno_webshop_update_content', 'haszno_webshop_add_section', 'haszno_webshop_reorder_sections',
+  'haszno_webshop_apply_theme_patch', 'haszno_webshop_add_section', 'haszno_webshop_reorder_sections',
   'haszno_webshop_duplicate_page', 'haszno_webshop_undo', 'haszno_webshop_blog_save', 'haszno_blog_save'
 ])
-/** Taking out, or putting something in the place of a whole list or a whole page. Anything unclear counts as that. */
-const takesOut = (op: unknown): boolean => !isObject(op) || typeof op.path !== 'string' || (op.op === 'replace'
-  ? /\/(?:pages(?:\/[^/]*)?|sections|columns|widgets)\/?$/.test(op.path)
-  : op.op !== 'add' || /\/(?:pages|sections|columns|widgets)\/?$/.test(op.path))
+/** A place in a list, by number or at its end. */
+const LIST_PLACE = /^(?:-|\d+)$/
+/** Single values that hold more than themselves: a shorter list, a widget of another kind (its other fields go), an address, all the CSS. */
+const HEAVY_FIELD = new Set(['length', 'type', 'kind', 'id', 'slug', 'customCss'])
+/** Only what is sure to take nothing out: a new item in a list, or one text, number or switch. "add" on a field that is there
+ *  already overwrites it at the server, so it is judged as a replace. Anything else is asked. */
+function keepsRest(op: unknown): boolean {
+  if (!isObject(op) || (op.op !== 'add' && op.op !== 'replace') || typeof op.path !== 'string' || !/^(?:\/[\w-]+)+$/.test(op.path)) return false
+  const leaf = op.path.slice(op.path.lastIndexOf('/') + 1), { value } = op
+  if (LIST_PLACE.test(leaf)) return op.op === 'add' && value !== undefined && value !== null
+  return !HEAVY_FIELD.has(leaf) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.trim() !== ''))
+}
 export function savesDraft(tool: ToolDef, args: Record<string, unknown>): boolean {
   // The server's word is needed here too: without it a tool counts as destructive.
   if (!DRAFT_SAVES.has(tool.name) || tool.annotations?.destructiveHint !== false) return false
   // haszno_blog_save changes a published article only with confirm; without it the server saves drafts alone.
   if ('confirm' in args) return false
-  const ops = [args.ops ?? [], args.themePatch ?? []]
-  return ops.every(Array.isArray) && !ops.flat().some(takesOut)
+  // null takes something out of an article: its cover, its translations.
+  if (isBlog(tool.name) && Object.values(args).includes(null)) return false
+  // Without the version it means, an undo could take back what the owner or a worker has just saved.
+  if (tool.name === 'haszno_webshop_undo' && !Number.isInteger(args.baseVersion)) return false
+  const ops = args.ops ?? []
+  return Array.isArray(ops) && ops.every(keepsRest)
 }
 /** An article is no part of the webshop's design draft, which "before and after" and the undo are about. */
 export const isBlog = (name: string): boolean => /^haszno_(?:webshop_)?blog_/.test(name)
@@ -182,5 +219,6 @@ export function findTools(tools: readonly ToolDef[], query: string, hidden: (nam
     const name = plain(t.name), title = plain(TITLES[t.name] ?? ''), about = plain(t.description ?? '')
     return { t, score: words.reduce((sum, w) => sum + (name.includes(w) ? 4 : 0) + (title.includes(w) ? 3 : 0) + (about.includes(w) ? 1 : 0), 0) }
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, FOUND_MAX)
-    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) && !savesDraft(t, {}) }))
+    // Whether it can run without a yes at all; the arguments decide in the end.
+    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) && !savesDraft(t, { baseVersion: 0 }) }))
 }

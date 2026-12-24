@@ -59,9 +59,11 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 8 munkás fut, és új csak akkor indul, ha van hozzá elég szabad memória.
 - **BLUE az egész Hasznót eléri:** termékek, árak, rendelések, ügyfelek, visszaküldések, üzenetek, időpontfoglalás, hirdetések, állások, blog, statisztika, piaci adatok.
   Olvasni kérdés nélkül olvas, és **vázlatot is kérdés nélkül ment** (a weboldalét és a blogét); minden mentést látsz a futás üzenetei között.
+  A vázlatnál is kérdez, ha a mentés elvenne vagy lecserélne valamit (szakaszt, listát, a bolt összes szövegét), ha nem tudni, melyik mentést vonná vissza, vagy ha egy ellenőrzésre beküldött cikket írna át.
   **Minden más módosítás előtt jóváhagyást kér**, a törlés és a közzététel előtt is: látod, mit és miért tenne, és pontosan az fut le, egyszer. A kérés egy óra múlva, a futás végén és kulcscserénél érvényét veszti.
   Amire nincs külön eszköz, azt a Haszno API-n át is módosíthatja, de csak hívásonkénti jóváhagyással: a módszert, a címet és a teljes tartalmat látod, és ez mindig magas kockázatú kérés.
-  Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá, az API-n át a fizetéshez, az előfizetéshez és az admin címekhez sem. A munkások csak a saját oldalukat érik el.
+  Webshopot csak a futás saját webshopjában módosíthat így, és a kérésen látod, melyik az. Amit az app nem tud ehhez kötni, azt elutasítja.
+  Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá, az API-n át a fizetéshez, a vásárláshoz, az előfizetéshez, a számlázó bekötéséhez és az admin címekhez sem. A munkások csak a saját oldalukat érik el.
 - **A weboldal változásai vázlatba kerülnek.** Közzétenni BLUE csak a jóváhagyásoddal tud, a munkások egyáltalán nem.
 - Ha BLUE bolti adatot (rendelést, üzenetet, ügyfelet) olvasott, onnantól abban a futásban a vázlatba nem kerülhet új külső cím.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.
