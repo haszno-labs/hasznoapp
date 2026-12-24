@@ -250,3 +250,8 @@ test('the morning look-around comes once a day', () => {
   const at = (h: number): Date => new Date(2026, 11, 24, h)
   assert.deepEqual([dueToday(at(7), null), dueToday(at(8), null), dueToday(at(9), dayOf(at(1)))], [null, '2026-12-24', null])
 })
+
+test('a yes given when BLUE could only send messages does not let it start and stop agents', () => {
+  const old = { version: 1, machine: true, machineFree: true }
+  assert.deepEqual([old, { ...old, freeAll: true }].map((v) => { const s = parseSaved(JSON.stringify(v)); return [s.machine, s.machineFree] }), [[true, false], [true, true]])
+})

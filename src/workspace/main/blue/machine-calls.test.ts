@@ -57,7 +57,7 @@ esac
   const command = path.join(box, 'command')
   writeFileSync(command, '#!/bin/sh\n# haszno-blue: stand-in\n')
   mkdirSync(path.join(box, 'blue'))
-  writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, machine: true, machineFree: free }))
+  writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: free }))
 
   const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string } =
     { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '' }
