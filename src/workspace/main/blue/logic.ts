@@ -1,6 +1,7 @@
 // BLUE, the coordinator: pure parts. The model (a coordinator that starts workers, is woken by their reports and never
 // polls) is adapted from Orca (MIT): skill-guides/orchestration.md and src/main/runtime/orchestration.
 import type { BlueAgent, BlueCheck, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
+import { PICTURE_ID } from './pictures'
 
 export const MAX_WORKERS = 6
 export const BLUE_ID = 'blue'
@@ -152,6 +153,9 @@ export const BLUE_TEAM_TOOLS: readonly ToolDef[] = [
   tool('read_agent', 'The last lines of a worker\'s panel. For a worker that stopped without a report; do not poll.', { name: AGENT_NAME }),
   tool('stop_agent', 'Close a worker\'s panel. Its saved draft changes stay.', { name: AGENT_NAME }),
   tool('tell_owner', 'Show the owner a short message, in the owner\'s language: progress, or a question.', { text: text('The message.') }),
+  tool('show_picture', 'Put ONE picture with a short caption into the chat for the owner. Give exactly one of: page (a part of a page\'s SAVED DRAFT), space (what a space of the agent browser shows now; nothing in it is touched) or address (opened in a browser space of your own: a plain address of Haszno, or one the owner has written). space and address only where you have list_browser. For something worth seeing, not for every step. The owner sees it, you do not.',
+    { caption: { type: 'string', maxLength: 200, description: 'One short sentence in the owner\'s language: what is on it.' }, page: text('"home" or the slug of a custom page.'), space: { type: 'integer', description: 'The id from list_browser. Not while the owner has it in hand or it is paused.' }, address: text('Complete, exactly as the owner wrote it.'),
+      size: { type: 'string', enum: ['desktop', 'phone'], description: 'For page and address; desktop by default.' }, part: { type: 'integer', minimum: 1, maximum: 20, description: 'For page: which 1500 px from the top; 1 by default.' } }, ['caption']),
   tool('suggest', 'Put one improvement you noticed on the owner\'s list. It starts only when the owner says so. For something real you saw on the page or in a check, with the biggest effect for a visitor first; never a matter of taste, never something already on the list.',
     { page: text('"home", the slug of a custom page, or "" for the whole webshop.'), title: text('What to do, in a few plain words of the owner\'s language.'), why: text('What is wrong now and what a visitor gains; one or two sentences.'), task: text('The complete job for the team, self-contained.') }),
   tool('find_haszno', 'Search every function of Haszno: products, prices, orders, customers, returns, messages, booking, ads, jobs, blog, statistics, market data. Up to 12 tools with their inputSchema and needsApproval.',
@@ -230,7 +234,7 @@ Website work with page content is for workers:
 6. When the pages fit together (tone, colours, no contradictions), call finish_run.
 Something worth improving outside the goal goes on the owner's list with suggest (at most three in a run), not done unasked.
 
-Also: remember keeps a short note for later talks; search_history finds earlier runs; propose_schedule proposes a task for set times; agent_advice says which program to use.
+Also: show_picture puts a picture into the chat, when seeing it helps the owner; remember keeps a short note for later talks; search_history finds earlier runs; propose_schedule proposes a task for set times; agent_advice says which program to use.
 
 Rules:
 - Website edits are a draft until the owner publishes. Publish with use_haszno only when the owner asked for it. Never claim something is live, sent or changed unless it ran.
@@ -324,7 +328,7 @@ export const parsePanes = (stdout: string): Map<string, boolean> => new Map(stdo
 
 // ── What is remembered between two starts ───────────────────────────────────
 
-export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
+export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** …and after a phone message too: the key (as a hash) it was switched on for. */ machinePhone: string | null; /** …and what BLUE then writes may go to the phone: the same key. */ machinePhoneWords: string | null; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
   /** Of the chief in the agent browser. */ chiefKey: string | null
   suggestions: BlueSuggestion[]; daily: boolean; dailyShop: string | null; /** The day BLUE last looked by itself. */ dailyAt: string | null
   /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[]
@@ -373,12 +377,13 @@ function parseRun(v: unknown): BlueRun | null {
       ? [{ id: a.id, name: a.name, page: a.page, state: a.state as BlueAgent['state'], pane: a.pane }] : [])
   if (agents.length !== v.agents.length) return null
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
-    isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text }] : [])
+    isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text, ...(m.local === true ? { local: true } : {}),
+      ...(isText(m.picture, 36) && PICTURE_ID.test(m.picture) ? { picture: m.picture, ...(m.screen === true ? { screen: true } : {}) } : {}) }] : [])
   const plan = parsePlan(v.plan)
-  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(plan ? { plan } : {}) }
+  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}) }
 }
 export function parseSaved(json: string): Saved {
-  const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
+  const none: Saved = { port: null, machine: false, machineFree: false, machinePhone: null, machinePhoneWords: null, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
   try {
     const v: unknown = JSON.parse(json)
     if (!isObject(v) || v.version !== 1) return none
@@ -386,7 +391,9 @@ export function parseSaved(json: string): Saved {
     const keys = Object.fromEntries(Object.entries(isObject(v.keys) ? v.keys : {}).filter((e): e is [string, string] => typeof e[1] === 'string' && /^[0-9a-f]{64}$/.test(e[1])))
     const port = typeof v.port === 'number' && Number.isInteger(v.port) && v.port > 1023 && v.port < 65536 ? v.port : null
     // Until 0.7.1 the yes was only for messages. Without freeAll it is such an old one, and starting or stopping agents needs a new yes.
-    return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true && v.freeAll === true, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
+    return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true && v.freeAll === true, machinePhone: v.machine === true && isText(v.machinePhone, 64) ? v.machinePhone : null,
+      // Never without the switch above it, and never for another key than that one.
+      machinePhoneWords: v.machine === true && isText(v.machinePhone, 64) && v.machinePhoneWords === v.machinePhone ? v.machinePhone : null, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
       chiefKey: isText(v.chiefKey, 100) ? v.chiefKey : null, suggestions: (Array.isArray(v.suggestions) ? v.suggestions : []).flatMap(parseSuggestion).slice(-SUGGESTIONS_MAX),
       daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null,
       marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)),

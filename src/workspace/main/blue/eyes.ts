@@ -1,5 +1,5 @@
 // Eyes for BLUE's team: a hidden window opens the saved draft with the owner's own login, takes the pictures and closes.
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, nativeImage } from 'electron'
 import { PART_HEIGHT, type Eyes, type Shot } from './look'
 
 const SIZES = [{ name: 'phone', width: 375, height: 812, mobile: true }, { name: 'desktop', width: 1280, height: 800, mobile: false }] as const
@@ -63,6 +63,13 @@ export function createEyes(log: (message: string, err?: unknown) => void): Eyes 
       const job = last.then(() => bounded(take(url, version, part)))
       last = job.catch((err) => log('blue: look', err))
       return job
+    },
+    smaller(jpeg, longest, quality) {
+      const image = nativeImage.createFromBuffer(jpeg)
+      if (image.isEmpty()) return null
+      const { width, height } = image.getSize()
+      const to = Math.max(width, height) <= longest ? image : image.resize(width >= height ? { width: longest } : { height: longest })
+      return to.toJPEG(quality)
     }
   }
 }

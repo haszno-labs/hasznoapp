@@ -1,4 +1,5 @@
 // Where the saved draft of a page can be seen. The pictures are taken in eyes.ts.
+import type { Smaller } from './pictures'
 
 /** Claude shrinks bigger pictures, and then small text can no longer be read. */
 export const PART_HEIGHT = 1500
@@ -24,4 +25,8 @@ export function findDraft(shops: unknown, outline: unknown, page: string): Draft
   return { slug: o.slug, webshopId: shop.id, version: o.draftVersion, path: entry.path }
 }
 
-export interface Eyes { shoot(url: string, version: number, part: number): Promise<Shot[]> }
+export interface Eyes {
+  shoot(url: string, version: number, part: number): Promise<Shot[]>
+  /** The same JPEG again, with at most this longest side and this quality. */
+  smaller?: Smaller
+}

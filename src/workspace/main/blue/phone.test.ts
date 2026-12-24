@@ -8,7 +8,7 @@ import type { BlueRun, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import { parseSaved, type PhoneHandled } from './logic'
-import { createPhone, fitState, parseCommand, phoneView, type PhoneCommand, type PhoneState } from './phone'
+import { createPhone, fitState, parseCommand, KEPT_HERE, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState } from './phone'
 
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const DEVICE = '00000000-0000-4000-8000-0000000000dd'
@@ -25,8 +25,8 @@ function rig(disk: PhoneHandled[] = []) {
   const sent: Sent[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void> } =
-    { key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
+  const knobs: { key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; picture: { data: string; caption: string } | null } =
+    { messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
     key: () => knobs.key,
@@ -38,7 +38,8 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: [], approvals: 0, asks: [] }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [] }),
+    picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
     explain: (err) => (err as Error).message,
@@ -290,6 +291,99 @@ test('nothing of the other agents, of orders to workers or of suggestions is in 
   assert.equal(json.includes('TITOK'), false, json)
   assert.equal(json.includes('%1'), false)
   assert.deepEqual([view.goal, view.approvals, view.messages.map((x) => [x.from, x.kind])], [null, 2, [['owner', 'message'], ['BLUE', 'message'], ['Főoldal', 'save']]])
+})
+
+test('after BLUE has worked on the computer for the phone, its own words and its agents\' names stay there', () => {
+  const at = '2026-12-24T10:00:00.000Z'
+  const run: BlueRun = { id: 'a1', goal: 'Cél', createdAt: at, state: 'finished', shop: 'bolt', summary: 'TITOK-osszefoglalo', survey: false, shopOnly: true, sawMachine: true, draft: null, phone: true, ownWords: true, keptHere: true,
+    agents: [{ id: 'blue', name: 'BLUE', page: null, state: 'working', pane: '%1' }, { id: 'w-1', name: 'TITOK-nev', page: 'titok-oldal', state: 'done', pane: '%2' }],
+    messages: [{ at, from: 'blue', to: 'owner', kind: 'message', text: 'TITOK-valasz', local: true }, { at, from: 'w-1', to: 'owner', kind: 'save', text: 'titok-oldal', local: true }] }
+  const view = phoneView({ run, status: 'finished', approvals: 0 })
+  assert.equal(/titok/i.test(JSON.stringify(view)), false, JSON.stringify(view))
+  assert.deepEqual([view.goal, view.summary, view.messages.map((m) => m.from), view.agents.map((a) => a.name)], ['Cél', KEPT_HERE, ['BLUE', 'Ügynök'], ['BLUE', 'Ügynök']])
+  // It outlives a restart of the app, and the switch is never on without the whole computer.
+  const saved = parseSaved(JSON.stringify({ version: 1, run, machinePhone: 'abc' }))
+  assert.deepEqual([saved.run!.keptHere, saved.run!.messages.map((m) => m.local), saved.machinePhone], [true, [true, true], null])
+  assert.equal(parseSaved(JSON.stringify({ version: 1, machine: true, machinePhone: 'abc' })).machinePhone, 'abc')
+  // With the second switch on it all goes, as before there was anything to keep.
+  const open = phoneView({ run, words: true, status: 'finished', approvals: 0 })
+  assert.deepEqual([open.summary, open.messages.map((m) => [m.from, m.text]), open.agents.map((a) => [a.name, a.page])],
+    ['TITOK-osszefoglalo', [['BLUE', 'TITOK-valasz'], ['TITOK-nev', 'titok-oldal']], [['BLUE', null], ['TITOK-nev', 'titok-oldal']]])
+  const words = (v: object): string | null => parseSaved(JSON.stringify({ version: 1, ...v })).machinePhoneWords
+  assert.deepEqual([words({ machine: true, machinePhone: 'abc', machinePhoneWords: 'abc' }), words({ machine: true, machinePhone: 'abc', machinePhoneWords: 'masik' }), words({ machine: true, machinePhoneWords: 'abc' }), words({ machinePhone: 'abc', machinePhoneWords: 'abc' })],
+    ['abc', null, null, null])
+})
+
+test('a picture of a draft goes to the phone, one of the browser only with the second switch', () => {
+  const at = '2026-12-24T10:00:00.000Z'
+  const picture = (n: number): string => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
+  const m = (n: number, more: object): BlueRun['messages'][number] => ({ at, from: 'blue', to: 'owner', kind: 'message', text: `Kép ${n}`, picture: picture(n), ...more })
+  const run: BlueRun = { id: 'a1', goal: 'Cél', createdAt: at, state: 'running', shop: 'bolt', summary: null, survey: false, shopOnly: false, sawMachine: true, draft: null, agents: [],
+    messages: [m(1, {}), m(2, { screen: true }), m(3, { local: true }), m(4, { screen: true, local: true })] }
+  const seen = (words: boolean): unknown[] => phoneView({ run, words, status: 'running', approvals: 0 }).messages.map((x) => [x.text, x.picture])
+  assert.deepEqual(seen(false), [['Kép 1', picture(1)], [`Kép 2\n${PICTURE_HERE}`, undefined], [KEPT_HERE, picture(3)], [`${KEPT_HERE}\n${PICTURE_HERE}`, undefined]])
+  assert.deepEqual(seen(true), [1, 2, 3, 4].map((n) => [`Kép ${n}`, picture(n)]))
+  // Never more than six in one state, the newest.
+  const many = phoneView({ run: { ...run, messages: Array.from({ length: 8 }, (_, i) => m(i, {})) }, status: 'running', approvals: 0 })
+  assert.deepEqual(many.messages.map((x) => x.picture), [undefined, undefined, 2, 3, 4, 5, 6, 7].map((n) => n && picture(n)))
+  // A restart keeps them; what is no id is dropped.
+  const saved = parseSaved(JSON.stringify({ version: 1, run: { ...run, messages: [m(1, { screen: true }), m(2, { picture: '../../x' })] } })).run!
+  assert.deepEqual(saved.messages.map((x) => [x.picture, x.screen]), [[picture(1), true], [undefined, undefined]])
+})
+
+const shown = { at: 'x', from: 'BLUE', kind: 'message' as const, text: 'Kép', picture: B }
+const isPicture = (s: Sent): boolean => s.url === 'https://haszno.test/api/blue/device/picture'
+
+test('a picture goes up beside the sync, and the state names it only once the server has it', async () => {
+  const t = rig()
+  t.messages = [shown]
+  t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : answer()
+  await t.on()
+  assert.deepEqual(t.sent[0].body.state!.messages, [{ at: 'x', from: 'BLUE', kind: 'message', text: 'Kép' }])
+  assert.deepEqual([t.sent[1].method, t.sent[1].key, isPicture(t.sent[1]), t.sent[1].body as unknown], ['POST', 'k1', true, { device: DEVICE, id: B, mime: 'image/jpeg', data: 'AAAA', caption: 'Felirat' }])
+  await t.pass(1000)
+  assert.deepEqual(t.sent[2].body.state!.messages, [shown])
+  await t.pass(60_000)
+  assert.equal(t.sent.filter(isPicture).length, 1)
+})
+
+test('an older server without pictures (404) gets none for a while, and the phone gets a line; the rest goes on', async () => {
+  const t = rig()
+  t.messages = [shown]
+  t.respond = (s) => isPicture(s) ? new Response('', { status: 404 }) : answer([say(A)])
+  await t.on()
+  await t.pass(600_000)
+  assert.equal(t.sent.filter(isPicture).length, 1)
+  const last = t.sent.filter((s) => s.body.state).at(-1)!
+  assert.deepEqual(last.body.state!.messages, [{ at: 'x', from: 'BLUE', kind: 'message', text: `Kép\n${PICTURE_HERE}` }])
+  assert.deepEqual([t.phone.status().link, t.ran.length], ['connected', 1])
+  await t.pass(3_600_000)
+  assert.equal(t.sent.filter(isPicture).length, 2)
+})
+
+test('a picture that does not get there is tried three times; one the owner has closed meanwhile is not sent', async () => {
+  const t = rig()
+  t.messages = [shown]
+  t.respond = (s) => isPicture(s) ? new Response('', { status: 500 }) : answer()
+  await t.on()
+  await t.pass(5_000)
+  // The next try waits: three in three seconds would all fall into one minute of „too many”.
+  assert.equal(t.sent.filter(isPicture).length, 1)
+  await t.pass(600_000)
+  assert.equal(t.sent.filter(isPicture).length, 3)
+  assert.match(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.messages[0].text, /a gépnél nézheted meg/)
+  const big = rig()
+  big.messages = [shown]
+  big.respond = (s) => isPicture(s) ? new Response('', { status: 413 }) : answer()
+  await big.on()
+  await big.pass(600_000)
+  assert.equal(big.sent.filter(isPicture).length, 1)
+  const u = rig()
+  u.messages = [shown]
+  u.picture = null
+  await u.on()
+  await u.pass(10_000)
+  assert.equal(u.sent.some(isPicture), false)
 })
 
 test('the state stays within 64 KB by leaving out the oldest messages', () => {

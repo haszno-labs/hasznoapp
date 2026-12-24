@@ -30,6 +30,26 @@ export function refusedCall(name: string, args: Record<string, unknown>): string
   return null
 }
 
+/** The same on Haszno's own pages, in both languages of their addresses. */
+const CLOSED_PAGE = /kulcs|jelszo|csapat|tagok|munkatars|meghiv|fiok|profil|beallit|biztonsag|szamlaz|elofizet|asztali-app|parosit|setting|billing|subscription|payment|security|profile/
+/** A page BLUE may put no picture of into the chat: where Haszno shows keys, accounts, the team or billing, and anything that is no web page. */
+export function closedPage(address: string, origin: string): boolean {
+  const url = URL.parse(address)
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) return true
+  const own = new URL(origin).hostname
+  if (url.hostname !== own && !url.hostname.endsWith(`.${own}`)) return false
+  // The team's console has hosts of its own: visitors' names, e-mail addresses and customers' chats.
+  if (/^(?:admin|support)\./.test(url.hostname)) return true
+  let path: string
+  try { path = plain(decodeURIComponent(`${url.pathname}/${url.hash.slice(1)}`)) } catch { return true }
+  const parts = path.split(/[/?#&=]+/).filter(Boolean)
+  if (parts.some((s) => CLOSED_PATH.test(s) || CLOSED_PAGE.test(s))) return true
+  // The whole signed-in app and the team's console are closed. A word list missed the pages that show a new key, the webhook
+  // token and the plan, and a list of open pages missed the ones that print a key after one click (the webshop editor, the
+  // restaurant's tables and kitchen link). Public pages, webshops and drafts are what a picture is for.
+  return parts.slice(0, 2).some((s) => s === 'app' || s === 'admin')
+}
+
 const TITLES: Readonly<Record<string, string>> = {
   haszno_webshop_publish: 'Webshop közzététele', haszno_webshop_unpublish_page: 'Oldal levétele', haszno_webshop_apply_theme_patch: 'Webshop megjelenésének módosítása',
   haszno_webshop_update_content: 'Webshop szövegeinek módosítása', haszno_webshop_add_section: 'Új szakasz a webshopon', haszno_webshop_remove_section: 'Szakasz törlése a webshopról',

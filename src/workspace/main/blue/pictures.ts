@@ -1,0 +1,77 @@
+// The pictures BLUE puts into the chat: how big one may be, and the files they are kept in, beside the saved runs.
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import * as path from 'node:path'
+
+/** In one run; the oldest gives way. The phone's state may carry as many. */
+export const PICTURES_MAX = 6
+export const LONGEST_MAX = 1600
+export const BYTES_MAX = 400_000
+export const CAPTION_MAX = 200
+
+/** Width and height from the header of a JPEG, or null when it is none. */
+export function jpegSize(b: Buffer): { width: number; height: number } | null {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null
+  for (let at = 2; at + 9 <= b.length;) {
+    if (b[at] !== 0xff) return null
+    const marker = b[at + 1]
+    if (marker === 0xff) { at++; continue } // a fill byte
+    // Start of frame, whatever the coding; C4, C8 and CC are something else.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { height: b.readUInt16BE(at + 5), width: b.readUInt16BE(at + 7) }
+    const length = b.readUInt16BE(at + 2)
+    if (length < 2) return null
+    at += 2 + length
+  }
+  return null
+}
+
+const fits = (b: Buffer): boolean => {
+  const size = jpegSize(b)
+  return !!size && size.width > 0 && size.height > 0 && Math.max(size.width, size.height) <= LONGEST_MAX && b.length <= BYTES_MAX
+}
+/** Gives the picture again with at most this longest side and this quality. */
+export type Smaller = (jpeg: Buffer, longest: number, quality: number) => Buffer | null
+/** The picture within the limits, smaller if it must be; null when it is no JPEG or stays too big. */
+export function fitPicture(jpeg: Buffer, smaller?: Smaller): Buffer | null {
+  if (!jpegSize(jpeg)) return null
+  if (fits(jpeg)) return jpeg
+  for (const [longest, quality] of [[LONGEST_MAX, 70], [LONGEST_MAX, 50], [1280, 50], [1024, 45], [800, 40]]) {
+    const next = smaller?.(jpeg, longest, quality)
+    if (next && fits(next)) return next
+  }
+  return null
+}
+
+const RUN = /^[0-9a-f-]{1,60}$/
+export const PICTURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** dir/<run>/<picture>.jpg, readable by this user only. Tidying up never fails a run. */
+export function createPictures(dir: string, log: (message: string, err?: unknown) => void) {
+  const file = (run: string, id: string): string => {
+    if (!RUN.test(run) || !PICTURE_ID.test(id)) throw new Error('Not the name of a picture.')
+    return path.join(dir, run, `${id}.jpg`)
+  }
+  function removeOthers(folder: string, kept: ReadonlySet<string>): void {
+    let names: string[]
+    try { names = readdirSync(folder) } catch { return } // none yet
+    for (const name of names) {
+      if (kept.has(name)) continue
+      try { rmSync(path.join(folder, name), { recursive: true, force: true }) } catch (err) { log('blue: pictures', err) }
+    }
+  }
+  return {
+    save(run: string, id: string, jpeg: Buffer): void {
+      const to = file(run, id)
+      mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })
+      writeFileSync(to, jpeg, { mode: 0o600 })
+    },
+    read(run: string, id: string): Buffer | null {
+      try { return readFileSync(file(run, id)) } catch { return null }
+    },
+    /** Only these of the run's pictures stay. */
+    only(run: string, ids: readonly string[]): void {
+      if (RUN.test(run)) removeOthers(path.join(dir, run), new Set(ids.map((id) => `${id}.jpg`)))
+    },
+    /** Only the pictures of these runs stay. */
+    keepRuns: (runs: readonly string[]): void => removeOthers(dir, new Set(runs))
+  }
+}

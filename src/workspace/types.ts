@@ -66,7 +66,8 @@ export type BlueAgentState = 'working' | 'waiting' | 'done' | 'blocked' | 'idle'
 /** page: the one page of the webshop a worker edits; null for BLUE itself. pane: its tmux pane. */
 export interface BlueAgent { id: string; name: string; page: string | null; state: BlueAgentState; pane: string | null }
 /** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
-export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string }
+export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string; /** Written after BLUE had worked on the computer for the phone: the words stay here, unless the owner's second switch lets them go. */ local?: boolean
+  /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft. */ screen?: boolean }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
@@ -80,6 +81,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
   /** A message from the owner's phone has entered it: from then on nothing outside the webshop happens without the owner at the computer. */
   phone?: boolean
+  /** BLUE has worked on the computer after a phone message: what it writes from then on is not sent to the phone, unless `machinePhoneWords` is on. */
+  keptHere?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
   /** Which key the run belongs to, as a hash; a run saved before this has none. */
@@ -109,7 +112,7 @@ export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
 /** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
-export interface BlueMachineAsk { id: string; kind: 'machine'; action: 'start' | 'interrupt' | 'choose' | 'plan'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
+export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
@@ -131,6 +134,10 @@ export interface BlueState {
   machine: boolean
   /** …and start, stop and message them without asking the owner each time (never answering their prompts). */
   machineFree: boolean
+  /** The owner's switch: …also after a message from their phone. On only for the key it was switched on with. */
+  machinePhone: boolean
+  /** …and the phone may show what BLUE writes after it has worked on the computer, and pictures of the agent browser. On only while machinePhone is, and for the same key. */
+  machinePhoneWords: boolean
   asks: BlueAsk[]
   suggestions: BlueSuggestion[]
   /** BLUE looks the shop over once a day by itself. */
@@ -302,6 +309,10 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    /** „Telefonról is irányíthatja a gépet”: for the active key, and only from this window. */
+    machinePhone(on: boolean): Promise<void>
+    /** „A telefonon BLUE válaszai is olvashatók”: only while the one above is on, and only from this window. */
+    machinePhoneWords(on: boolean): Promise<void>
     /** Lets the owner's phone talk to BLUE through haszno.com, or ends that. */
     phone(on: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
@@ -325,6 +336,8 @@ export interface WorkspaceApi {
     suggestion(id: string, take: boolean): Promise<void>
     /** The top of a page before and after a run. */
     pictures(runId: string, page: string): Promise<{ before: BluePictures; after: BluePictures }>
+    /** A picture BLUE put into the chat: JPEG as base64. */
+    picture(runId: string, id: string): Promise<string>
     /** Puts the draft back to where it was before the run. */
     undo(runId: string): Promise<void>
     /** The owner's own actions; none of them is a tool of BLUE or reachable from the phone. */
