@@ -36,14 +36,20 @@ export function BluePage() {
     const off = api.blue.onState(setState)
     return () => { window.removeEventListener('focus', load); off() }
   }, [])
-  const connected = !!state && state.access !== 'none'
+  const account = state?.account ?? null
   const runId = state?.run?.id
+  // Another account has other webshops: the old list goes at once, and an answer that was still on its way is dropped.
+  useEffect(() => { setShops([]); setShop('') }, [account])
   useEffect(() => {
-    // Another account has other webshops.
-    if (!connected) { setShops([]); setShop(''); return }
-    if (shops.length) return
-    api.blue.shops().then((list) => { setShops(list); setShop((s) => s || list[0]?.slug || '') }, fail)
-  }, [connected, fresh, runId]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!account) return
+    let current = true
+    api.blue.shops().then((list) => {
+      if (!current) return
+      setShops(list)
+      setShop((s) => list.some((x) => x.slug === s) ? s : list[0]?.slug ?? '')
+    }, (err) => { if (current) fail(err) })
+    return () => { current = false }
+  }, [account, fresh, runId])
   // A new team takes the screen from the earlier conversation that was open.
   useEffect(() => {
     if (!runId) return

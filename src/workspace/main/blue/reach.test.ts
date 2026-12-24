@@ -153,7 +153,11 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     assert.deepEqual([(await asks()).length, calls.length], [0, 1])
     await use('haszno_ship_order', { orderId: 7 })
     const other = (await asks())[0].id
+    // The page tells the accounts apart by this: a switch between two connected ones changes nothing else it sees.
+    const mine = (await state()).account
     token = 'masik_fiok'
+    const others = (await state()).account
+    assert.ok(mine && others && mine !== others && !others.includes(token))
     await assert.rejects(call('blue.answer', other, true), /már nem érvényes/)
     token = 'haszno_kulcs'
     assert.equal(calls.length, 1)

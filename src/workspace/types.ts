@@ -95,6 +95,8 @@ export interface BlueState {
   tmux: boolean
   claude: boolean
   access: 'none' | 'read' | 'write'
+  /** Which key is active, as a hash: another one means other webshops. Null without a key. */
+  account: string | null
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]

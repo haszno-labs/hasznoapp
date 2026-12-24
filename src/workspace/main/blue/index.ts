@@ -135,7 +135,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function state(): Promise<BlueState> {
     const [tmux, claude] = process.platform === 'win32' ? [null, null] : await Promise.all([deps.find('tmux'), deps.find('claude')])
     return {
-      supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', starting,
+      supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', account: access.get() ? account(access.get()!.token) : null, starting,
       run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
