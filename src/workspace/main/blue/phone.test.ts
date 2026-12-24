@@ -366,9 +366,18 @@ test('a picture that does not get there is tried three times; one the owner has 
   t.messages = [shown]
   t.respond = (s) => isPicture(s) ? new Response('', { status: 500 }) : answer()
   await t.on()
-  await t.pass(60_000)
+  await t.pass(5_000)
+  // The next try waits: three in three seconds would all fall into one minute of „too many”.
+  assert.equal(t.sent.filter(isPicture).length, 1)
+  await t.pass(600_000)
   assert.equal(t.sent.filter(isPicture).length, 3)
   assert.match(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.messages[0].text, /a gépnél nézheted meg/)
+  const big = rig()
+  big.messages = [shown]
+  big.respond = (s) => isPicture(s) ? new Response('', { status: 413 }) : answer()
+  await big.on()
+  await big.pass(600_000)
+  assert.equal(big.sent.filter(isPicture).length, 1)
   const u = rig()
   u.messages = [shown]
   u.picture = null

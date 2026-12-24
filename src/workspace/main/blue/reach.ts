@@ -40,8 +40,16 @@ export function closedPage(address: string, origin: string): boolean {
   if (url.hostname !== own && !url.hostname.endsWith(`.${own}`)) return false
   let path: string
   try { path = plain(decodeURIComponent(`${url.pathname}/${url.hash.slice(1)}`)) } catch { return true }
-  return path.split(/[/?#&=]+/).some((s) => CLOSED_PATH.test(s) || CLOSED_PAGE.test(s))
+  const parts = path.split(/[/?#&=]+/).filter(Boolean)
+  if (parts.some((s) => CLOSED_PATH.test(s) || CLOSED_PAGE.test(s))) return true
+  // The signed-in app and the team's console start closed: a word list missed the pages that show a new key, the webhook
+  // token and the plan (/app/api, /app/fejlesztoknek, /app/bekotesek, /app/dijak). Only the pages named here are open.
+  if (parts.slice(0, 2).includes('admin')) return true
+  const app = parts.slice(0, 2).indexOf('app')
+  return app >= 0 && parts[app + 1] !== undefined && !OPEN_APP.has(parts[app + 1]!)
 }
+/** Pages of the signed-in app that show the shop's own goods and work, and no key, token, plan or person's account. */
+const OPEN_APP = new Set(['rendelesek', 'termekek', 'katalogus', 'webshop', 'jelentes', 'jovahagyas', 'etterem', 'fitness', 'foglalas', 'blog', 'blue'])
 
 const TITLES: Readonly<Record<string, string>> = {
   haszno_webshop_publish: 'Webshop közzététele', haszno_webshop_unpublish_page: 'Oldal levétele', haszno_webshop_apply_theme_patch: 'Webshop megjelenésének módosítása',

@@ -10,6 +10,8 @@ const TIMEOUT_MS = 15_000
 /** A picture is half a megabyte, and the way up can be slow. */
 const PICTURE_MS = 60_000
 const PICTURE_TRIES = 3
+/** Between two tries of a picture that did not get up. */
+const PICTURE_WAIT_MS = 30_000
 /** A server that knew no pictures is asked again after this. */
 const NO_PICTURES_MS = 60 * 60_000
 const STATE_MAX = 64 * 1024
@@ -182,7 +184,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
-  let uploading = false, noPicturesUntil = -Infinity
+  let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
   let net: Promise<void> = Promise.resolve(), work: Promise<void> = Promise.resolve()
@@ -220,6 +222,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
+    picturesAfter = -Infinity
   }
   function poke(): void {
     if (!on || dead || link !== 'connected' || pollMs > ACTIVE_MS) return
@@ -252,7 +255,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** Beside the sync, so that a slow way up holds up no message and no stop. */
   function sendPictures(ids: string[], token: string): void {
     const waiting = ids.filter((id) => !uploaded.has(id) && (missed.get(id) ?? 0) < PICTURE_TRIES)
-    if (uploading || !waiting.length || deps.now() < noPicturesUntil) return
+    if (uploading || !waiting.length || deps.now() < noPicturesUntil || deps.now() < picturesAfter) return
     uploading = true
     const mine = epoch, { signal } = dropUploads
     void (async () => {
@@ -273,7 +276,10 @@ export function createPhone(deps: PhoneDeps): Phone {
         if (epoch !== mine) return
         if (status === 404) { noPicturesUntil = deps.now() + NO_PICTURES_MS; break } // an older server
         if (status === 204) uploaded.add(id)
-        else missed.set(id, (missed.get(id) ?? 0) + 1)
+        // Too large will be too large again. Anything else (not linked yet, too many, a server fault, no network) may pass:
+        // the next try waits, or the three tries are gone in three seconds of a one-minute limit.
+        else if (status === 413) missed.set(id, PICTURE_TRIES)
+        else { missed.set(id, (missed.get(id) ?? 0) + 1); picturesAfter = deps.now() + PICTURE_WAIT_MS; break }
       }
       poke()
     })().catch((err) => deps.log('blue: phone picture', err)).finally(() => { uploading = false })
