@@ -58,8 +58,8 @@ esac
   mkdirSync(path.join(box, 'blue'))
   writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, machine: true, machineFree: free }))
 
-  const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean } =
-    { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false }
+  const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string } =
+    { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '' }
   const calls: unknown[][] = []
   const machine: Machine = {
     list: async () => knobs.agents.map((a) => ({ ...a })),
@@ -70,8 +70,9 @@ esac
     open: async (o, alive) => {
       calls.push(['open', o])
       await knobs.hold
+      if (o.name === knobs.broken) throw new Error('There is no such folder.')
       if (!alive?.()) { calls.push(['stopped']); throw new Error('Stopped.') }
-      const made = agent(5, { kind: o.kind, title: o.name, own: true })
+      const made = agent(5 + knobs.agents.filter((a) => a.own).length, { kind: o.kind, title: o.name, own: true })
       knobs.agents.push(made)
       return made
     },
@@ -114,7 +115,7 @@ esac
     req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }))
   })
   return {
-    knobs, calls, tool, call, state,
+    box, knobs, calls, tool, call, state,
     /** Everything typed into BLUE's panel. */
     told: (): string => { try { return readFileSync(told, 'utf8') } catch { return '' } },
     did: (what: string): unknown[][] => calls.filter((c) => c[0] === what),
@@ -301,4 +302,127 @@ test('switching the machine off drops the asks, the later tries and the followin
   for (let i = 0; i < 6; i++) await tick(t, 15_000)
   assert.deepEqual([r.did('send').length, r.did('choose').length, r.told()], [1, 0, ''])
   await assert.rejects(r.call('blue.answer', ask.id, true), /nem érvényes/)
+}))
+
+// ── One goal, several agents, one yes ─────────────────────────────────────
+
+const STEPS = [
+  { name: 'Egy', program: 'claude', folder: '/tmp/bolt-a', task: 'Első feladat' },
+  { name: 'Kettő', program: 'codex', folder: '/tmp/bolt-b', task: 'Második\u202e feladat' },
+  { name: 'Három', program: 'claude', folder: '/tmp/bolt-c', task: 'Harmadik feladat' }
+]
+const SHOWN = STEPS.map((s) => ({ ...s, task: s.task.replace('\u202e', '') }))
+const PLAN = { title: 'Nagy cél', steps: STEPS }
+const FIRST = { id: 'tmux:default:%5' }
+type Rig = Awaited<ReturnType<typeof setUp>>
+const states = async (r: Rig): Promise<string[] | undefined> => (await r.state()).run!.plan?.steps.map((s) => s.state)
+/** step: with a mocked clock, how far it moves on each look. */
+async function approve(t: TestContext, r: Rig, step = 0): Promise<void> {
+  assert.equal((await r.tool('propose_plan', PLAN)).isError, undefined)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.told().includes('Jóváhagyva'), step)
+}
+
+test('one yes starts every step exactly as shown, asked even in free mode', { skip }, (t) => rig(t, true, async (r) => {
+  await r.tool('propose_plan', PLAN)
+  const [ask] = await r.asks()
+  assert.deepEqual([ask.action, r.calls.length], ['plan', 0])
+  assert.deepEqual(ask.steps, SHOWN)
+  assert.match(ask.why, /Az igened arra is szól/)
+  assert.equal((await r.tool('propose_plan', PLAN)).isError, true)
+  await r.call('blue.answer', ask.id, true)
+  await until(t, async () => (await states(r))?.every((s) => s === 'working') === true)
+  assert.deepEqual(r.did('open').map((c) => c[1]), SHOWN.map(({ program, ...s }) => ({ kind: program, folder: s.folder, name: s.name, task: s.task })))
+}))
+
+test('no starts nothing', { skip }, (t) => rig(t, false, async (r) => {
+  await r.tool('propose_plan', PLAN)
+  await r.call('blue.answer', (await r.asks())[0]!.id, false)
+  assert.deepEqual([r.calls.length, (await r.state()).run!.plan ?? null], [0, null])
+}))
+
+test('stop in the middle starts no further step', { skip }, (t) => rig(t, false, async (r) => {
+  let release!: () => void
+  r.knobs.hold = new Promise((done) => { release = done })
+  await r.tool('propose_plan', PLAN)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.did('open').length === 1)
+  await r.call('blue.stop')
+  release()
+  await until(t, () => r.did('stopped').length === 1)
+  await settle()
+  assert.equal(r.did('open').length, 1)
+}))
+
+test('a step that cannot start is marked and told, the others go on; all done closes the plan once', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  r.knobs.broken = 'Kettő'
+  await approve(t, r, 250)
+  assert.equal((await r.tool('finish_run', { summary: 'Kész.' })).isError, true)
+  assert.deepEqual(await states(r), ['working', 'failed', 'working'])
+  assert.match(r.told(), /nem indult el: Kettő\. There is no such folder/)
+  r.knobs.agents = r.knobs.agents.map((a) => ({ ...a, state: 'idle' }))
+  await until(t, () => r.told().includes('minden ügynöke megállt'), 10_000)
+  for (let i = 0; i < 4; i++) await tick(t, 10_000)
+  assert.deepEqual(await states(r), ['done', 'failed', 'done'])
+  assert.equal(r.told().split('minden ügynöke megállt').length, 2)
+  assert.equal(r.told().split('Megállt, akit követsz').length, 3)
+  // The yes to the plan lets BLUE message them, so no words of a screen come in unasked.
+  assert.equal(r.told().includes('első sor'), false)
+}))
+
+test('messages to the agents of a plan need no new yes until shop data is read; prompts still do', { skip }, (t) => rig(t, false, async (r) => {
+  await approve(t, r)
+  assert.equal((await r.tool('message_machine', { ...FIRST, text: 'Folytasd' })).content[0]!.text, 'Sent.')
+  await r.tool('message_machine', { ...ONE, text: 'Folytasd' }) // not of the plan
+  await r.tool('choose_machine', { ...FIRST, key: '1', why: 'Kell.' })
+  assert.deepEqual([(await r.asks()).length, r.did('send').length, r.did('choose').length], [2, 1, 0])
+  await r.tool('use_haszno', { name: 'haszno_list_orders', args: {}, why: 'x' })
+  await r.tool('message_machine', { ...FIRST, text: 'Még egy' })
+  assert.deepEqual([(await r.asks()).length, r.did('send').length], [3, 1])
+}))
+
+test('after a message from the phone the agents of a plan are asked for again', { skip }, (t) => rig(t, false, async (r) => {
+  await approve(t, r)
+  await r.call('blue.phone', true)
+  await until(t, async () => (await r.state()).run!.phone === true)
+  await r.tool('message_machine', { ...FIRST, text: 'Folytasd' })
+  assert.deepEqual([(await r.asks()).length, r.did('send').length], [1, 0])
+  await r.call('blue.phone', false)
+}))
+
+test('two steps in one folder are refused', { skip }, (t) => rig(t, false, async (r) => {
+  const result = await r.tool('propose_plan', { title: 'Cél', steps: [STEPS[0], { ...STEPS[1], folder: '/tmp/bolt-a/' }] })
+  assert.match(result.content[0]!.text!, /worktree/)
+  assert.equal((await r.asks()).length, 0)
+}))
+
+test('a working agent in the same folder is warned about and listed as a collision', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = path.join(r.box, 'bolt')
+  mkdirSync(folder)
+  r.knobs.agents = [agent(1, { folder }), agent(2, { folder })]
+  assert.match((await r.tool('list_machine')).content[0]!.text!, /collisions[^]*folder/)
+  assert.match((await r.tool('start_machine', { ...START, folder })).content[1]!.text!, /^Warning/)
+  assert.match((await r.asks())[0]!.why, /már dolgozik valaki: Agent 1, Agent 2/)
+}))
+
+test('the owner sees and tells the agents without BLUE asking; a busy panel is tried again', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  await r.call('blue.stop')
+  const view = await r.call<{ rows: { id: string }[] }>('blue.machineView')
+  assert.deepEqual(view.rows.map((x) => x.id), ['tmux:default:%1', 'tmux:default:%2'])
+  r.knobs.busy = 1
+  assert.equal(await r.call('blue.machineSay', ONE.id, 'Szia\u202e!'), 'queued')
+  await tick(t, 15_000)
+  assert.deepEqual(r.did('send'), [['send', ONE.id, 'Szia!'], ['send', ONE.id, 'Szia!']])
+  assert.equal((await r.asks()).length, 0)
+  await assert.rejects(r.call('blue.machineRead', '-t x'))
+}))
+
+test('with the switch off the view and the owner\'s calls are refused', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machine', false, false)
+  for (const [channel, ...args] of [['blue.machineView'], ['blue.machineRead', ONE.id], ['blue.machineSay', ONE.id, 'x'], ['blue.machineInterrupt', ONE.id], ['blue.machineShow', ONE.id]] as const) {
+    await assert.rejects(r.call(channel, ...args), /kapcsold be/, channel)
+  }
+  assert.equal(r.calls.length, 0)
 }))

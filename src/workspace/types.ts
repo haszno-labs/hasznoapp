@@ -82,7 +82,16 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   phone?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
+  /** The goal split over agents of the computer, as approved; steps start one after another. */
+  plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed' }[] } | null
 }
+/** One step of a plan: an agent of its own, in its own folder. */
+export interface BluePlanStep { name: string; program: 'claude' | 'codex'; folder: string; task: string }
+/** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
+export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker'; title: string; where: string; state: string; own: boolean; followed: boolean; repo: string | null; branch: string | null; changed: number }
+/** Two agents on the same files; a and b are row ids. */
+export interface BlueCollision { a: string; b: string; kind: 'folder' | 'files'; repo: string; files: string[] }
+export interface BlueMachineView { at: string; rows: BlueMachineRow[]; collisions: BlueCollision[] }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
 export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
@@ -92,7 +101,7 @@ export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
 /** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
-export interface BlueMachineAsk { id: string; kind: 'machine'; action: 'start' | 'interrupt' | 'choose'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high' }
+export interface BlueMachineAsk { id: string; kind: 'machine'; action: 'start' | 'interrupt' | 'choose' | 'plan'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
@@ -268,6 +277,15 @@ export interface WorkspaceApi {
     /** Empty while the whole-computer switch is off. */
     waiting(): Promise<BlueWaiting[]>
     showWaiting(id: string): Promise<void>
+    /** A look at all agents now. This and the next four reject while the whole-computer switch is off. */
+    machineView(): Promise<BlueMachineView>
+    /** The last lines of one, secrets hidden. */
+    machineRead(id: string): Promise<string>
+    /** The owner's own words, sent as they are. queued: the panel is busy, it is tried again. */
+    machineSay(id: string, text: string): Promise<'sent' | 'queued'>
+    machineInterrupt(id: string): Promise<void>
+    /** Brings the panel to the owner's terminal. */
+    machineShow(id: string): Promise<void>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>

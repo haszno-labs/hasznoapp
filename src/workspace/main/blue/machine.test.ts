@@ -7,9 +7,9 @@ import { test } from 'node:test'
 import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, parsePrompt, parseWorkers, titleState } from './machine'
 
 test('an agent counts only while it has the terminal', () => {
-  const kindOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
+  const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
     ' 40 1 Ss+ zsh', ' 41 40 SN codex exec munka', ' 50 1 Ss+ bash', ' 51 50 Tl claude', ' 60 1 Ss bash', ' 61 60 S+ tail -f codex.log'].join('\n'))
-  assert.deepEqual([10, 20, 30, 40, 50, 60, 99].map(kindOf), ['claude', null, 'codex', null, null, null, null])
+  assert.deepEqual([10, 20, 30, 40, 50, 60, 99].map(agentOf), [{ kind: 'claude', pid: 12 }, null, { kind: 'codex', pid: 31 }, null, null, null, null])
 })
 
 test('the title says who waits', () => assert.deepEqual(['✳ Kész', '⠐ Dolgozik', 'bash'].map(titleState), ['idle', 'working', 'unknown']))
@@ -81,7 +81,7 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
   const fcc = program('fcc-worker', `if [ "$1" = status ]; then echo "w-1  running  [kimi] Feladat"; else printf '%s|' "$@" >> "${box}/fcc.log"; fi`)
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' })
   try {
-    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '20', claude)
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '20', '-c', box, claude)
     on('split-window', '-d', '-t', 'a', 'cat')
     // An agent in the background of a shell: the shell has the terminal.
     on('split-window', '-d', '-t', 'a', `sh -c '${claude} & exec cat'`)
@@ -89,6 +89,8 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     const m = createMachine({ tmux, fcc, env: { PATH: process.env.PATH ?? '' }, ownSocket: 'haszno-blue', socketDir: sockets })
     const list = await m.list()
     assert.deepEqual(list.map((a) => a.kind), ['claude', 'worker'])
+    // The whole path for the panel, none for a worker.
+    assert.deepEqual(list.map((a) => a.folder), [realpathSync(box), undefined])
     assert.deepEqual(await m.waiting(), [])
     // Nobody is attached here, so there is no terminal to bring it to.
     await assert.rejects(m.show(list[0].id), /No terminal/)

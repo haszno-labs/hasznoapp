@@ -7,6 +7,9 @@ import { cx } from '../shell/ui'
 import { clock } from './model'
 import { Btn, type OnError } from './parts'
 
+/** The main process puts this into a plan's reason only while it is true; it is shown right above the buttons. */
+const COVERS = 'Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.'
+
 export function Asks({ asks, onError }: { asks: BlueAsk[]; onError: OnError }) {
   const ask = asks[0]
   const box = useRef<HTMLDivElement>(null)
@@ -49,10 +52,12 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     onAnswer()
     api.blue.answer(ask.id, yes).catch((err: unknown) => { setSent(false); onError(err) })
   }
+  const steps = ask.kind === 'machine' && ask.action === 'plan' ? ask.steps ?? [] : null
+  const covers = !!steps && ask.kind === 'machine' && ask.why.includes(COVERS)
   const view = ask.kind === 'message' ? { title: `Üzenet küldése: ${ask.to}`, why: 'BLUE üzenne egy másik ügynöknek a gépeden.', details: [{ label: 'Üzenet', value: ask.text }], high: false, at: '' }
-    : { title: ask.title, why: ask.why, details: ask.details, high: ask.risk === 'high', at: ask.kind === 'haszno' ? clock(ask.at) : '' }
+    : { title: ask.title, why: covers ? ask.why.replace(COVERS, '').trim() : ask.why, details: ask.details, high: ask.risk === 'high', at: ask.kind === 'haszno' ? clock(ask.at) : '' }
 
-  return <article aria-label="Jóváhagyásra vár" className={cx('flex min-h-0 max-h-[52vh] max-sm:max-h-[38dvh] flex-col overflow-hidden rounded-xl bg-card ring-2 motion-safe:animate-rise', view.high ? 'ring-destructive' : 'ring-identity')}>
+  return <article aria-label="Jóváhagyásra vár" className={cx('flex min-h-0 max-h-[52vh] flex-col overflow-hidden rounded-xl bg-card ring-2 motion-safe:animate-rise', steps ? 'max-sm:max-h-[56dvh]' : 'max-sm:max-h-[38dvh]', view.high ? 'ring-destructive' : 'ring-identity')}>
     <header className={cx('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs', view.high ? 'bg-destructive/15' : 'bg-identity/15')}>
       {view.high ? <span className="flex items-center gap-1.5 font-semibold text-destructive"><TriangleAlert aria-hidden className="size-4" />Magas kockázat</span>
         : <span className="font-semibold text-identity-fg">Jóváhagyásra vár</span>}
@@ -68,11 +73,17 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
           <dd dir="auto" className="m-0 min-w-[180px] flex-1 whitespace-pre-wrap">{d.value}</dd>
         </div>)}
       </dl>}
+      {steps && <ol className="mt-3 flex flex-col gap-2 select-text">{steps.map((s, i) => <li key={i} className="rounded-lg bg-background px-3 py-2">
+        <h3 dir="auto" className="font-semibold">{i + 1}. {s.name}</h3>
+        <p className="text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.folder}</p>
+        <p dir="auto" className="mt-1 whitespace-pre-wrap">{s.task}</p>
+      </li>)}</ol>}
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
-      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? 'Ezzel a másik ügynök parancsot futtathat a gépeden.' : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
+      {covers && <p className="w-full text-xs">{COVERS}</p>}
+      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? 'Ezzel a másik ügynök parancsot futtathat a gépeden.' : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
       <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-24 max-sm:flex-1">Nem</Btn>
-      <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>Igen</Btn>
+      <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps ? 'Mehet mind' : 'Igen'}</Btn>
     </footer>
   </article>
 }

@@ -170,6 +170,9 @@ export const MACHINE_TOOLS: readonly ToolDef[] = [
   tool('interrupt_machine', 'Stop what a working agent is doing (one Escape); its panel stays open. The owner may have to approve it first.', { id: text('The id from list_machine.') }),
   tool('prompt_machine', 'The choice that is open in a panel: its text and options, or null. Changes nothing.', { id: text('The id from list_machine.') }),
   tool('choose_machine', 'Answer the open choice of a panel. It may let that agent run a command, so the owner always decides first.', { id: text('The id from list_machine.'), key: text('The key of one option from prompt_machine.'), why: text('One Hungarian sentence for the owner: why this answer.') }),
+  tool('propose_plan', 'Split one larger goal over 2 to 6 new agents. The owner sees every step with its complete task and approves them all at once; then they start one after another and are followed: you are told when each stops and when all have. One plan at a time.',
+    { title: text('The goal in a few words of the owner\'s language.'), steps: { type: 'array', minItems: 2, maxItems: 6, items: { type: 'object', additionalProperties: false, required: ['name', 'program', 'folder', 'task'], properties: {
+      name: text('Short name of the panel.'), program: { type: 'string', enum: ['claude', 'codex'] }, folder: text('Full path of its own git work tree; no two steps in the same one.'), task: text('Self-contained task, in the owner\'s language.') } } } }),
   tool('close_machine', 'Close a panel that you opened yourself (own: true in list_machine).', { id: text('The id from list_machine.') }),
   tool('follow_machine', 'Be told once, with its last lines, when this agent stops working. Then you need not poll.', { id: text('The id from list_machine.') }),
   tool('list_browser', "What every agent is doing in the owner's agent browser: page, state, and the terminal panel it belongs to."),
@@ -226,6 +229,7 @@ const MACHINE_RULES = `
 The owner lets you see the whole computer and lead its agents (list_machine and the other _machine tools):
 - Look first. Reuse an idle agent in the right folder before you start a new one. Few at once: memory is short.
 - One clear, self-contained task per agent, and never two agents on the same files.
+- Split a larger goal with propose_plan, one git work tree per agent. When list_machine shows a collision, tell the owner and propose who goes on.
 - A started or messaged agent is followed: end your turn, do not poll. Close a panel you opened once its work is done.
 - You coordinate them: notice who is stuck, who waits and who does the same work twice. The owner may have to approve a step first; then you are told the outcome.
 - When one asks something or waits for permission, read it with prompt_machine. Never answer by guessing: choose_machine only when the answer clearly serves the owner's goal, otherwise ask the owner.
@@ -330,6 +334,14 @@ function parseHandled(v: unknown): PhoneHandled[] {
 /** Once a day from eight in the morning. */
 export const dayOf = (d: Date): string => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
 export const dueToday = (now: Date, last: string | null): string | null => now.getHours() >= 8 && dayOf(now) !== last ? dayOf(now) : null
+const STEP_STATES = new Set(['waiting', 'working', 'done', 'failed'])
+type Plan = NonNullable<BlueRun['plan']>
+function parsePlan(v: unknown): Plan | null {
+  if (!isObject(v) || !isText(v.title, 80) || !Array.isArray(v.steps)) return null
+  const steps = v.steps.flatMap((s: unknown): Plan['steps'] =>
+    isObject(s) && isText(s.name, 30) && (s.agent === null || isText(s.agent, 200)) && typeof s.state === 'string' && STEP_STATES.has(s.state) ? [{ name: s.name, agent: s.agent, state: s.state as Plan['steps'][number]['state'] }] : [])
+  return steps.length === v.steps.length && steps.length <= 6 ? { title: v.title, steps } : null
+}
 function parseRun(v: unknown): BlueRun | null {
   if (!isObject(v) || !isText(v.id, 60) || !/^[0-9a-f-]+$/.test(v.id) || !isText(v.goal, 4000) || !isText(v.createdAt, 40) || Number.isNaN(Date.parse(v.createdAt))) return null
   if (v.state !== 'running' && v.state !== 'finished' && v.state !== 'stopped') return null
@@ -340,7 +352,8 @@ function parseRun(v: unknown): BlueRun | null {
   if (agents.length !== v.agents.length) return null
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
     isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text }] : [])
-  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}) }
+  const plan = parsePlan(v.plan)
+  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(plan ? { plan } : {}) }
 }
 export function parseSaved(json: string): Saved {
   const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [] }
