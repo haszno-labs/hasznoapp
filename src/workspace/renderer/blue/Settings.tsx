@@ -71,6 +71,16 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
         <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet, indítást és megállítást te hagysz jóvá. Bekapcsolva BLUE magától indít, megállít és üzen. Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat. Az ügynökök parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
       <Switch checked={state.machineFree} onChange={(e) => set(true, e.target.checked)} />
     </label>}
+    {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
+      <span className="min-w-0 flex-1"><span className="font-medium">Telefonról is irányíthatja a gépet</span>
+        <span className="mt-1 block text-muted-foreground">Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is; egy másik ügynök kérdésére csak a gépnél válaszolhatsz. A telefon a kért műveletet mutatja (a BLUE által írt szöveget és mappát), a többi ügynök képernyőjét nem. Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.</span></span>
+      <Switch checked={state.machinePhone} disabled={!state.account} onChange={(e) => void api.blue.machinePhone(e.target.checked).catch(onError)} />
+    </label>}
+    {state.machine && <label className="mt-4 ml-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
+      <span className="min-w-0 flex-1"><span className="font-medium">A telefonon BLUE válaszai is olvashatók</span>
+        <span className="mt-1 block text-muted-foreground">Csak az előző kapcsolóval együtt működik. Bekapcsolva a telefonon is látod BLUE üzeneteit, összefoglalóját és az ügynökei nevét, miután a gépen dolgozott, és a böngészőről küldött képeit is. Így olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE a gépeden olvasott, például egy másik ügynök képernyőjéről. Kikapcsolva mindez a gépnél marad. A mostani Haszno-kulcshoz tartozik.</span></span>
+      <Switch checked={state.machinePhoneWords} disabled={!state.account || !state.machinePhone} onChange={(e) => void api.blue.machinePhoneWords(e.target.checked).catch(onError)} />
+    </label>}
   </div>
 }
 
@@ -79,7 +89,7 @@ function PhoneSwitch({ state, onError }: { state: BlueState; onError: OnError })
   return <div className="py-4">
     <label className="flex cursor-pointer items-start gap-4">
       <span className="min-w-0 flex-1"><span className="font-medium">Telefonról is elérhető</span>
-        <span className="mt-1 block text-muted-foreground">Az üzeneteid és BLUE válaszai a haszno.com-on át mennek, ezért a gépnek meg az appnak bekapcsolva kell maradnia. A telefonról indított munka nem látja a gépedet, és a weboldal vázlatán kívül csak a jóváhagyásoddal módosít. Ha a gépnél indított munkában BLUE az egész gépet látja, a válaszaiban onnan is lehet adat.</span></span>
+        <span className="mt-1 block text-muted-foreground">Az üzeneteid és BLUE válaszai a haszno.com-on át mennek, ezért a gépnek meg az appnak bekapcsolva kell maradnia. A telefonról indított munka csak az „Egész gép” alatti külön kapcsolóval látja a gépedet, és a weboldal vázlatán kívül csak a jóváhagyásoddal módosít. Ha a gépnél indított munkában BLUE az egész gépet látja, a válaszaiban onnan is lehet adat.</span></span>
       <Switch checked={on} onChange={(e) => void api.blue.phone(e.target.checked).catch(onError)} />
     </label>
     {(on || note) && <p role="status" className="mt-3 text-muted-foreground">{note ?? PHONE_LINK[link]}</p>}

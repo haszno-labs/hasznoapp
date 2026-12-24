@@ -7,6 +7,7 @@ import { Markdown } from './Markdown'
 import { changedPages, clock, day, hasChanges, pageName, whoName } from './model'
 import { Btn, Flags, IconBtn, TopBar, type OnError } from './parts'
 import { Changes } from './Result'
+import { Shot } from './Shot'
 import { SpeakButton } from './Voice'
 
 /** The reading column: one width for the messages, the ask and the composer. */
@@ -89,6 +90,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
     <div>
       <p className="flex min-h-8 items-center text-muted-foreground">{run.state === 'finished' ? 'Kész' : 'Leállítva'}{hasChanges(run) && ` · módosult: ${changedPages(run).map(pageName).join(', ')}`}</p>
       {run.summary ? <Answer>{run.summary}</Answer> : <p className="text-muted-foreground">Ehhez a beszélgetéshez nincs összefoglaló.</p>}
+      {run.messages.some((m) => m.picture) && <div className="mt-4 flex flex-col gap-4">{run.messages.map((m) => m.picture && <Shot key={m.picture} runId={run.id} id={m.picture} caption={m.text} />)}</div>}
       <div className="mt-2 -ml-3 flex flex-wrap items-center gap-1">{run.summary && <CopyAnswer text={run.summary} />}<Changes run={run} canUndo={canUndo} onError={onError} /></div>
     </div>
     <p className="border-t border-border pt-3 text-xs text-muted-foreground">Ez egy korábbi beszélgetés, csak olvasható.</p>

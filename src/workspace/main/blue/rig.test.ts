@@ -10,7 +10,9 @@ import type { TestContext } from 'node:test'
 import type { BlueMachineAsk, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
+import type { Shot } from './look'
 import { PanelBusy, type Machine, type MachineAgent } from './machine'
+import type { PhoneState } from './phone'
 
 /** Kept from before any mock, so real programs and sockets get their time. */
 const realTimeout = globalThis.setTimeout
@@ -28,6 +30,13 @@ export const mockClock = (t: TestContext): void => t.mock.timers.enable({ apis: 
 export const tick = async (t: TestContext, ms: number): Promise<void> => { t.mock.timers.tick(ms); await settle() }
 
 export const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `Agent ${n}`, where: `a:0.${n} bolt`, state: 'working', ...more })
+/** The header of a JPEG of this size, and as many bytes as asked. */
+export const jpeg = (width: number, height: number, bytes = 200): Buffer => {
+  const b = Buffer.alloc(bytes)
+  b.set([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3])
+  b.set([0xff, 0xd9], bytes - 2)
+  return b
+}
 export const CHOICE = { text: 'Do you want to run this command?\nrm -rf build', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }
 
 export async function rig(t: TestContext, free: boolean, run: (r: Rig) => Promise<void>, o: Options = {}): Promise<void> {
@@ -60,13 +69,25 @@ case "$*" in
 esac
 `)
   chmodSync(tmux, 0o755)
+  // The agent browser: what it answers is in files, what it was told to run is kept.
+  const ego = path.join(box, 'ego')
+  writeFileSync(ego, `#!/bin/sh
+case "$*" in
+  'team list') cat '${box}/spaces.json' ;;
+  nodejs) cat >> '${box}/scripts'; cat '${box}/shot' ;;
+  *) echo '{}' ;;
+esac
+`)
+  chmodSync(ego, 0o755)
   const command = path.join(box, 'command')
   writeFileSync(command, '#!/bin/sh\n# haszno-blue: stand-in\n')
   mkdirSync(path.join(box, 'blue'))
   writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: free, ...o.state }))
 
-  const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** Added to the app's clock. */ skew: number } =
-    { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', screen: 'első sor\nKész: három fájl', free: null, skew: o.at ? o.at.getTime() - Date.now() : 0 }
+  const knobs: { agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number } =
+    { agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', screen: 'első sor\nKész: három fájl', free: null, skew: o.at ? o.at.getTime() - Date.now() : 0, token: 'haszno_kulcs', inbox: [], ego: false, pictureStatus: 204 }
+  /** What the phone's side got: the last state sent, and the answers to its commands. */
+  const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[] } = { acks: [], pictures: [] }
   const notices: string[] = []
   const calls: unknown[][] = []
   const machine: Machine = {
@@ -98,14 +119,22 @@ esac
   let commanded = false
   const blue = installBlue(main, {
     socket: `haszno-test-${process.pid}`, machine: () => machine, freeMemory: () => knobs.free, now: () => Date.now() + knobs.skew,
-    access: { origin: 'https://haszno.test', get: () => ({ token: 'haszno_kulcs', scope: 'write' }), connect: async () => null, openEditor: () => undefined },
-    find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? '/bin/true' : null, command, isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
+    access: { origin: 'https://haszno.test', get: () => ({ token: knobs.token, scope: 'write' }), connect: async () => null, openEditor: () => undefined },
+    find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? '/bin/true' : p === 'ego-browser' && knobs.ego ? ego : null, command, isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
     haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
-    fetch: (async (_url: string, init: RequestInit) => {
+    eyes: { shoot: async (_url, _version, part): Promise<Shot[]> => [{ name: 'phone', jpeg: part > 1 ? null : jpeg(375, 1500).toString('base64'), parts: 1 }, { name: 'desktop', jpeg: part > 1 ? null : jpeg(1280, 1500).toString('base64'), parts: 1 }] },
+    fetch: (async (url: string, init: RequestInit) => {
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
-      const { acks } = JSON.parse(init.body as string) as { acks: unknown[] }
+      if (url.endsWith('/api/blue/device/picture')) {
+        phone.pictures.push(JSON.parse(init.body as string) as (typeof phone.pictures)[number])
+        return new Response(null, { status: knobs.pictureStatus })
+      }
+      const { acks, state: sent } = JSON.parse(init.body as string) as { acks: typeof phone.acks; state?: PhoneState }
+      phone.state = sent ?? phone.state
+      phone.acks.push(...acks)
       if (acks.length) commanded = true
-      return new Response(JSON.stringify({ commands: commanded ? [] : [{ id: '00000000-0000-4000-8000-00000000000a', kind: 'say', text: 'Hogy állsz?', shop: null }], pollSeconds: 2 }), { status: 200 })
+      knobs.inbox = knobs.inbox.filter((c) => !acks.some((a) => a.id === c.id))
+      return new Response(JSON.stringify({ commands: [...(commanded ? [] : [{ id: '00000000-0000-4000-8000-00000000000a', kind: 'say', text: 'Hogy állsz?', shop: null }]), ...knobs.inbox], pollSeconds: 2 }), { status: 200 })
     }) as typeof fetch
   })
   const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T
@@ -127,7 +156,7 @@ esac
     req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }))
   })
   return {
-    box, knobs, calls, notices, tool, call, state,
+    box, knobs, calls, notices, tool, call, state, phone,
     /** Everything typed into BLUE's panel. */
     told: (): string => { try { return readFileSync(told, 'utf8') } catch { return '' } },
     did: (what: string): unknown[][] => calls.filter((c) => c[0] === what),
