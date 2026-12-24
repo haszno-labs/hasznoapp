@@ -123,7 +123,7 @@ esac
       await call('blue.stop').catch(() => undefined)
       blue.dispose()
       process.env.HOME = home
-      rmSync(box, { recursive: true, force: true })
+      rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     }
   }
 }

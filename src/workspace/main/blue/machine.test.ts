@@ -101,7 +101,7 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     for (const id of ['tmux:default:%1', 'fcc:all', 'tmux:../x:%0', 'fcc:--help']) await assert.rejects(m.send(id, 'x'), /no such agent/)
   } finally {
     try { on('kill-server') } catch { /* already gone */ }
-    rmSync(box, { recursive: true, force: true })
+    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 
@@ -206,6 +206,6 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     await assert.rejects(m.open({ ...task, folder: work }), /open already/)
   } finally {
     try { on('kill-server') } catch { /* already gone */ }
-    rmSync(box, { recursive: true, force: true })
+    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
