@@ -38,7 +38,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: [], approvals: 0 }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: [], approvals: 0, asks: [] }),
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
     explain: (err) => (err as Error).message,
@@ -270,10 +270,12 @@ test('without a write key nothing is asked', async () => {
 })
 
 test('a malformed command is no command', () => {
-  for (const c of [null, 'x', {}, { id: 'x', kind: 'say', text: 'a', shop: null }, { id: A, kind: 'publish', text: 'a', shop: null }, { id: A, kind: 'say', text: '  ', shop: null }, { id: A, kind: 'say', text: 'a', shop: '../x y' }, { id: A, kind: 'say', text: 'a' }]) {
+  for (const c of [null, 'x', {}, { id: 'x', kind: 'say', text: 'a', shop: null }, { id: A, kind: 'publish', text: 'a', shop: null }, { id: A, kind: 'say', text: '  ', shop: null }, { id: A, kind: 'say', text: 'a', shop: '../x y' }, { id: A, kind: 'say', text: 'a' },
+    { id: A, kind: 'answer', text: 'yes', shop: null, ask: null }, { id: A, kind: 'answer', text: 'talán', shop: null, ask: B }]) {
     assert.equal(parseCommand(c), null, JSON.stringify(c))
   }
   assert.deepEqual(parseCommand({ id: A, kind: 'say', text: ' Szia ', shop: 'BOLT' }), { id: A, kind: 'say', text: 'Szia', shop: 'bolt' })
+  assert.deepEqual(parseCommand({ id: A, kind: 'answer', text: 'no', shop: null, ask: B }), { id: A, kind: 'answer', text: 'no', shop: null, ask: B })
 })
 
 test('nothing of the other agents, of orders to workers or of suggestions is in what the phone gets', () => {
@@ -292,7 +294,7 @@ test('nothing of the other agents, of orders to workers or of suggestions is in 
 
 test('the state stays within 64 KB by leaving out the oldest messages', () => {
   const messages = Array.from({ length: 40 }, (_, i) => ({ at: 'x', from: 'BLUE', kind: 'message' as const, text: `${i} ${'ű'.repeat(1990)}` }))
-  const state = fitState({ status: 'running', shop: null, goal: null, summary: null, agents: [], messages, approvals: 0 }, [{ slug: 'bolt', name: 'Bolt' }])
+  const state = fitState({ status: 'running', shop: null, goal: null, summary: null, agents: [], messages, approvals: 0, asks: [] }, [{ slug: 'bolt', name: 'Bolt' }])
   assert.ok(Buffer.byteLength(JSON.stringify(state)) <= 64 * 1024)
   assert.ok(state.messages.at(-1)!.text.startsWith('39 '))
   assert.equal(state.shops.length, 1)

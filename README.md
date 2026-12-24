@@ -49,14 +49,19 @@ mindkét helyen külön kell kilépni.
 ## BLUE és a csapata
 
 **BLUE** a Haszno ügynöke. A jobb oldali panelen egyedül segít, a **Nézet → BLUE csapata** oldalon pedig ő a koordinátor:
-leírod, mit szeretnél a weboldaladon, ő szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
+kérdezel vagy feladatot adsz. A boltodról valós adatokból válaszol, a jóváhagyásoddal intézkedik is, a weboldalas munkát pedig
+szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 
 - BLUE a gépeden lévő Claude Code-ot használja, és annak az alapértelmezett modelljével dolgozik. Az magától frissül, így az új modellek is maguktól jönnek.
   Ha nincs külön Claude Code a gépen, vagy régebbi, az adapterrel érkező változat fut.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
   A panelen az olvasó eszközök kérdés nélkül futnak, minden módosítás és minden olyan lekérdezés előtt, amely kreditbe kerülhet, külön jóváhagyást kér. Korábbi, csak olvasási kulcsnál a **Módosítási jog megadása** gomb adja meg a jogot.
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
-- **Minden változás vázlatba kerül.** Közzétenni vagy oldalt törölni egyik ügynök sem tud, azt te teszed a szerkesztőben.
+- **BLUE az egész Hasznót eléri:** termékek, árak, rendelések, ügyfelek, visszaküldések, üzenetek, időpontfoglalás, hirdetések, állások, blog, statisztika, piaci adatok.
+  Olvasni kérdés nélkül olvas. **Minden módosítás előtt jóváhagyást kér**: látod, mit és miért tenne, és pontosan az fut le, egyszer. A kérés egy óra múlva, a futás végén és kulcscserénél érvényét veszti.
+  Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá. A munkások csak a saját oldalukat érik el.
+- **A weboldal változásai vázlatba kerülnek.** Közzétenni BLUE csak a jóváhagyásoddal tud, a munkások egyáltalán nem.
+- Ha BLUE bolti adatot (rendelést, üzenetet, ügyfelet) olvasott, onnantól abban a futásban a vázlatba nem kerülhet új külső cím.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.
   Ha van ego-browser a gépen, valódi böngészőben is ellenőrzik: oldalra csúszás, levágott szöveg, hibás kép, halott link, túl kicsi gomb.
 - Egy munkás csak a saját oldalát írhatja. Ezt az app ellenőrzi, nem az ügynök jóindulata.
@@ -91,9 +96,9 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
   Ezért a gépnek és az appnak bekapcsolva kell maradnia, és módosítási jogú Haszno-kulcs kell (a bolt tulajdonosáé).
 - **Ami a haszno.com-on át megy:** a te üzeneteid, BLUE neked írt válaszai és összefoglalója, a mentett vázlatok listája, az ügynökök neve és állapota,
-  a webshopok listája és az, hány jóváhagyás vár a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
+  a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
   lista és a javaslatok nem. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
-- **Telefonról legfeljebb vázlat készül.** A telefonról indított futás csak a webshopot látja. Ha a gépet is látó futásba írsz a telefonról, onnantól abban
+- **Telefonról a gép többi része zárva marad.** A telefonról indított futás a Hasznót látja, a gépet nem; módosítás ott is csak a jóváhagyásoddal történik, amit a telefonon is megadhatsz. Ha a gépet is látó futásba írsz a telefonról, onnantól abban
   a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, és BLUE a gép többi részét már nem láthatja, és böngészőt sem állíthat meg vagy indíthat újra.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.

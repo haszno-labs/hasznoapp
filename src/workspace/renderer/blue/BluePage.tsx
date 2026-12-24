@@ -241,7 +241,7 @@ function PhoneSwitch({ state, onError }: { state: BlueState; onError: (err: unkn
 }
 
 function Asks({ state, onError }: { state: BlueState; onError: (err: unknown) => void }) {
-  return <>{state.asks.map((a) => <article key={a.id} aria-label="Jóváhagyásra vár" className="m-2 rounded-xl bg-[#3b82f6]/10 p-3 ring-1 ring-[#3b82f6]/40">
+  return <>{state.asks.filter((a) => a.kind === 'message').map((a) => <article key={a.id} aria-label="Jóváhagyásra vár" className="m-2 rounded-xl bg-[#3b82f6]/10 p-3 ring-1 ring-[#3b82f6]/40">
     <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">BLUE üzenne neki: <span className="font-medium text-foreground">{a.to}</span></p>
     <p dir="auto" className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{a.text}</p>
     <div className="mt-2 flex justify-end gap-2"><Button onClick={() => void api.blue.answer(a.id, false).catch(onError)}>Elvetés</Button>
