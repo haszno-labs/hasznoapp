@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>BLUE</title>
+<style>
+  html, body, #root { margin: 0; height: 100%; overflow: hidden; }
+  body { background: #171717; color: #f0f0f0; font: 13px/1.35 system-ui, sans-serif; user-select: none; }
+  .mini { display: flex; height: 100%; box-sizing: border-box; border: 1px solid #333; }
+  .grip { width: 14px; flex: none; cursor: move; -webkit-app-region: drag; background: #2563eb; }
+  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-app-region: no-drag; }
+  .body:hover { background: #262626; }
+  .body:focus-visible { outline: 2px solid #93c5fd; outline-offset: -2px; }
+  .top { display: flex; align-items: center; gap: 8px; }
+  .name { font-weight: 700; color: #93c5fd; }
+  .state { flex: 1; }
+  .working .state { color: #eab308; }
+  .done .state { color: #10b981; }
+  .count { border-radius: 9px; padding: 0 7px; background: #eab308; color: #171717; font-weight: 700; }
+  .task { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #acacac; }
+</style>
+</head>
+<body><div id="root"></div><script src="app.js"></script></body>
+</html>

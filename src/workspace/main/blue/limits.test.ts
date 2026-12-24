@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { ProviderUsage, UsageProvider } from '../../types'
+import { AGENT_BYTES, createLimits, parseMeminfo, parseVmStat, planLeft, RESERVE_BYTES, RUNNING_MAX, type LimitsDeps } from './limits'
+
+const NOW = new Date('2026-06-10T10:00:00Z')
+const use = (provider: UsageProvider, usedPct: number | null, resetsAt: string | null = null, state: ProviderUsage['state'] = 'ok'): ProviderUsage =>
+  ({ provider, state, plan: null, measuredAt: null, windows: usedPct === null ? [] : [{ label: '5 óra', usedPct, resetsAt }] })
+const limits = (o: Partial<LimitsDeps> = {}): ReturnType<typeof createLimits> =>
+  createLimits({ usage: () => [], running: () => 0, hasWorker: () => false, freeMemory: () => 64 * 1024 ** 3, now: () => NOW, ...o })
+
+test('memory is read from meminfo and vm_stat', () => {
+  assert.equal(parseMeminfo('MemTotal: 100 kB\nMemAvailable:    2048 kB\n'), 2048 * 1024)
+  assert.equal(parseMeminfo('MemTotal: 100 kB\n'), null)
+  assert.equal(parseVmStat('Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:  10.\nPages active:  99.\nPages inactive:  20.\nPages speculative:  5.\n'), 35 * 16384)
+  assert.equal(parseVmStat('nothing'), null)
+})
+
+test('an agent needs its share on top of the reserve, pending ones too', async () => {
+  const just = RESERVE_BYTES + AGENT_BYTES
+  assert.equal((await limits({ freeMemory: () => just }).mayStart('claude')).ok, true)
+  assert.equal((await limits({ freeMemory: () => just - 1 }).mayStart('claude')).ok, false)
+  assert.equal((await limits({ freeMemory: () => just }).mayStart('worker', 1)).ok, false)
+})
+
+test('too many running agents', async () => {
+  assert.equal((await limits({ running: () => RUNNING_MAX - 1 }).mayStart('codex')).ok, true)
+  assert.equal((await limits({ running: () => RUNNING_MAX }).mayStart('codex')).ok, false)
+})
+
+test('a used up plan blocks its own program only, until it resets', async () => {
+  const l = limits({ usage: () => [use('claude', 100, '2026-06-10T12:00:00Z'), use('codex', 10)] })
+  assert.equal((await l.mayStart('claude')).ok, false)
+  assert.equal((await l.mayStart('codex')).ok, true)
+  assert.equal((await l.mayStart('worker')).ok, true)
+  assert.equal((await limits({ usage: () => [use('claude', 100, '2026-06-10T09:00:00Z')] }).mayStart('claude')).ok, true)
+  assert.equal(planLeft(use('claude', null), NOW), null)
+})
+
+test('unknown figures never block', async () => {
+  const broken = (): never => { throw new Error('no') }
+  assert.equal((await limits({ usage: broken, running: broken, freeMemory: () => null }).mayStart('claude')).ok, true)
+  assert.equal((await limits({ freeMemory: broken, usage: () => [use('claude', null, null, 'unavailable')] }).mayStart('claude')).ok, true)
+})
+
+test('advice', async () => {
+  const usage = (): ProviderUsage[] => [use('claude', 80), use('codex', 20)]
+  assert.equal((await limits({ usage, hasWorker: () => true }).advice('mechanical')).program, 'worker')
+  assert.equal((await limits({ usage }).advice('mechanical')).program, 'codex')
+  assert.equal((await limits({ usage, hasWorker: () => true }).advice('hard')).program, 'codex')
+  assert.equal((await limits().advice('hard')).program, 'claude')
+  assert.equal((await limits({ usage: () => [use('claude', 10), use('codex', null)] }).advice('hard')).program, 'claude')
+  assert.equal((await limits({ usage: () => [use('claude', 90), use('codex', null)] }).advice('hard')).program, 'codex')
+  assert.equal((await limits({ usage: () => [use('claude', 90), use('codex', null, null, 'not-installed')] }).advice('hard')).program, 'claude')
+  assert.match((await limits({ usage: () => [use('claude', 100), use('codex', 100)] }).advice('hard')).told, /used up/)
+})
