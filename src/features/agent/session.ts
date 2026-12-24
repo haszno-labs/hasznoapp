@@ -3,6 +3,7 @@ import {
   ADS_SERVER, ADS_WRITE_TOOLS, buildMcpServers, decideAdsPermission, deniedExecuteMessage, describeAdsApproval,
   isExecute, parseToolName, parseToolOutput, sameTarget, stripToolPrefix, type DryRun,
 } from './ads-logic'
+import { COMPUTER_PROMPT, COMPUTER_SERVER, type Computer } from './computer'
 import type { AgentEvent, AgentSession, AgentSessionOptions, AgentState } from './types'
 
 const SYSTEM_PROMPT = `Te vagy BLUE, a Haszno ügynöke, a bolt tulajdonosának saját Claude Code-jában. A Haszno eszközeivel segítesz a webáruház kezelésében.
@@ -41,7 +42,7 @@ const TOOL_STATUS = new Map<string, ToolEvent['status']>([
 
 type ToolEvent = Extract<AgentEvent, { type: 'tool' }>
 type Tool = { name?: string; input?: Record<string, unknown>; title?: string; kind?: string; status: ToolEvent['status']; detail?: string }
-type Permission = { options: unknown[]; resolve: (result: unknown) => void }
+type Permission = { options: unknown[]; resolve: (result: unknown) => void; allowed?: () => void }
 const cancelled = { outcome: { outcome: 'cancelled' } }
 const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const str = (value: unknown) => typeof value === 'string' ? value : undefined
@@ -78,6 +79,7 @@ function resultPreview(output: unknown): string | undefined {
 class LocalAgentSession implements AgentSession {
   private currentState: AgentState = 'idle'
   private connection?: AcpConnection
+  private computer?: Computer
   private sessionId?: string
   private starting?: Promise<void>
   private disposed = false
@@ -111,6 +113,13 @@ class LocalAgentSession implements AgentSession {
     if (!this.opts.token) return this.setState('not-paired')
     if (!this.opts.command) return this.setState('missing-adapter')
 
+    if (this.opts.computer) {
+      // Without it the chat still works with the shop.
+      const computer = await this.opts.computer().catch((err: unknown) => { this.opts.log('A gép ügynökei nem érhetők el.', err); return undefined })
+      if (this.disposed) return computer?.close()
+      this.computer = computer
+    }
+
     let conn: AcpConnection | undefined
     try {
       const { command, claude, cwd, token, mcpUrl, scope, adsCommand, adsOnly } = this.opts
@@ -140,9 +149,9 @@ class LocalAgentSession implements AgentSession {
       })
       const session = await conn.request<{ sessionId: string; modes?: { currentModeId?: string } }>('session/new', {
         cwd,
-        mcpServers: buildMcpServers({ mcpUrl, token, adsCommand, adsOnly }),
+        mcpServers: buildMcpServers({ mcpUrl, token, adsCommand, adsOnly, computer: this.computer }),
         _meta: {
-          systemPrompt: SYSTEM_PROMPT + (adsCommand ? ADS_PROMPT : '') + (scope === 'read' ? '\n\nCsak olvasási jogod van; ne próbálj módosítani.' : ''),
+          systemPrompt: SYSTEM_PROMPT + (adsCommand ? ADS_PROMPT : '') + (this.computer ? COMPUTER_PROMPT : '') + (scope === 'read' ? '\n\nCsak olvasási jogod van; ne próbálj módosítani.' : ''),
           claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true } },
         },
       })
@@ -197,6 +206,7 @@ class LocalAgentSession implements AgentSession {
     const pending = this.permissions.get(id)
     if (!pending) return
     this.permissions.delete(id)
+    if (allow) pending.allowed?.()
     pending.resolve(permissionOutcome(pending.options, allow))
   }
 
@@ -213,6 +223,8 @@ class LocalAgentSession implements AgentSession {
     this.connection = undefined
     this.sessionId = undefined
     this.tools.clear()
+    this.computer?.close()
+    this.computer = undefined
     conn?.close()
   }
 
@@ -305,6 +317,7 @@ class LocalAgentSession implements AgentSession {
     const title = this.title(tool)
     const ref = parseToolName(tool.name)
     if (ref?.server === ADS_SERVER) return this.onAdsPermission(ref.tool, tool, options, title)
+    if (ref?.server === COMPUTER_SERVER) return this.onComputerPermission(ref.tool, call.rawInput ?? tool.input, options)
     if (this.opts.scope === 'read' && looksLikeWrite(name, tool.kind, tool.title)) {
       this.emit({ type: 'text', role: 'agent', text: `Csak olvasási jogom van, ezért elutasítottam a módosítást (${title}).` })
       return permissionOutcome(options, false)
@@ -318,6 +331,20 @@ class LocalAgentSession implements AgentSession {
       this.permissions.set(permissionId, { options, resolve })
       const detail = resultPreview(call.rawInput)
       this.emit({ type: 'permission', id: permissionId, title, ...(detail && { detail: this.redactToken(detail).slice(0, 2000) }) })
+    })
+  }
+
+  /** The computer's agents (see computer.ts): what runs is fixed when its card is made, and only a yes lets it go. */
+  private async onComputerPermission(toolName: string, input: unknown, options: unknown[]): Promise<unknown> {
+    const computer = this.computer
+    if (!computer) return permissionOutcome(options, false)
+    const card = await computer.card(toolName, input)
+    if (this.computer !== computer || this.state !== 'busy' || this.cancelling) return cancelled
+    if (!card) return permissionOutcome(options, true)
+    const permissionId = String(this.nextPermissionId++)
+    return new Promise((resolve) => {
+      this.permissions.set(permissionId, { options, resolve, allowed: card.allow })
+      this.emit({ type: 'permission', id: permissionId, title: this.redactToken(card.title), detail: this.redactToken(card.detail) })
     })
   }
 

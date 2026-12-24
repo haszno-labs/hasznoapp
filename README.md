@@ -57,6 +57,7 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
   A panelen az olvasó eszközök kérdés nélkül futnak, minden módosítás és minden olyan lekérdezés előtt, amely kreditbe kerülhet, külön jóváhagyást kér. Korábbi, csak olvasási kulcsnál a **Módosítási jog megadása** gomb adja meg a jogot.
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
+- **A jobb oldali panelről a gép ügynökeit is irányítja** (Linux és macOS): látja a tmuxban futó Claude Code- és Codex-paneleket, újat nyit, üzen nekik, válaszol a kérdésükre, megállítja őket. A megnézésre beszélgetésenként egyszer kér engedélyt, minden beavatkozásra külön, a teljes szöveggel. Parancssora magának BLUE-nak itt sincs.
 - **BLUE az egész Hasznót eléri:** termékek, árak, rendelések, ügyfelek, visszaküldések, üzenetek, időpontfoglalás, hirdetések, állások, blog, statisztika, piaci adatok.
   Olvasni kérdés nélkül olvas. **Minden módosítás előtt jóváhagyást kér**: látod, mit és miért tenne, és pontosan az fut le, egyszer. A kérés egy óra múlva, a futás végén és kulcscserénél érvényét veszti.
   Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá. A munkások csak a saját oldalukat érik el.
