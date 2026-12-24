@@ -1,42 +1,33 @@
-// A running team: the conversation in the middle, the team beside it, the tmux panels one click away.
+// A running team: tabs over one column (the conversation, what changed, the tmux panels), the asks and the composer under it.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, ExternalLink, Monitor, Settings as Gear, Smartphone, Square, SquareTerminal, X } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Square } from 'lucide-react'
 import type { BlueRun, BlueState } from '../../types'
 import { api } from '../api'
-import { Modal, cx } from '../shell/ui'
+import { cx } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
-import { AgentCard } from './Agents'
 import { Asks } from './Asks'
-import { Message } from './Conversation'
-import { Waiting } from './Inbox'
-import { PHONE_LINK } from './model'
-import { Btn, CopyLine, Face, IconBtn, onEnter, type OnError } from './parts'
-import { ResultCard } from './Result'
-import { Settings } from './Settings'
+import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
+import { clock, hasChanges, turns, whoName } from './model'
+import { Btn, Composer, CopyLine, Flags, IconBtn, TopBar, type OnError } from './parts'
+import { Compare, ResultActions, UNDONE } from './Result'
 
-const PANELS_KEY = 'blue.panels'
-const savedPanels = (): boolean => { try { return localStorage.getItem(PANELS_KEY) === '1' } catch { return false } }
+export type Tab = 'chat' | 'changes' | 'panels'
 
-export function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError: OnError }) {
-  const [panels, setPanels] = useState(savedPanels)
+interface Props { state: BlueState; run: BlueRun; past: BlueRun | null; tab: Tab; onTab: (tab: Tab) => void; onBack: () => void; onStop: () => void; onSettings: () => void; onError: OnError }
+
+export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onSettings, onError }: Props) {
   const [terminalId, setTerminalId] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
-  const [asking, setAsking] = useState(false)
-  const [settings, setSettings] = useState(false)
+  const [undo, setUndo] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const blue = run.agents.find((a) => a.id === 'blue')
-  const shown = run.agents.filter((a) => a.state !== 'stopped' || a.id === 'blue')
-  const closed = run.agents.length - shown.length
   const alive = !!blue && blue.state !== 'stopped'
   const finished = run.state === 'finished'
-
-  const openPanels = (open: boolean): void => {
-    setPanels(open)
-    // Remembering is a convenience: without storage the panels just start closed.
-    try { localStorage.setItem(PANELS_KEY, open ? '1' : '0') } catch { /* private mode or a full disk */ }
-  }
-  const show = (id: string, zoom: boolean): void => { openPanels(true); void api.blue.show(id, zoom).catch(onError) }
+  const changed = hasChanges(run)
+  const tab: Tab = wanted === 'changes' && !changed ? 'chat' : wanted
+  const panels = !past && tab === 'panels'
+  const openTab = (next: Tab): void => { setUndo(false); onTab(next) }
 
   useEffect(() => {
     let mounted = true
@@ -53,7 +44,7 @@ export function Team({ state, run, onError }: { state: BlueState; run: BlueRun; 
     return () => { off(); window.clearTimeout(timer) }
   }, [panels, terminalId, alive]) // eslint-disable-line react-hooks/exhaustive-deps
   const count = run.messages.length
-  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, panels, state.asks[0]?.id])
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id])
 
   const send = (): void => {
     if (!text.trim() || sending || !alive) return
@@ -61,84 +52,65 @@ export function Team({ state, run, onError }: { state: BlueState; run: BlueRun; 
     api.blue.say(text).then(() => setText(''), onError).finally(() => setSending(false))
   }
 
-  const status = !alive ? 'BLUE leállt'
-    : state.asks.length ? 'A válaszodra vár'
-      : run.survey ? finished ? 'Átnézte a webshopod' : 'Átnézi a webshopod, semmin nem változtat'
-        : finished ? 'Elkészült, nézd át' : run.shop ?? 'A boltodban dolgozik'
-  // The result card shows the summary; the same words as a message would only repeat it.
+  // The result shows the summary; the same words as a message would only repeat it.
   const messages = finished && run.summary ? run.messages.filter((m) => !(m.from === 'blue' && m.to === 'owner' && m.text === run.summary)) : run.messages
   const goalShown = messages.some((m) => m.from === 'owner' && m.text === run.goal)
-  const phoneDown = state.phone.on && state.phone.link !== 'connected'
-  const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs ring-1 hover:bg-accent/60 [&_svg]:size-4'
+  const talk = turns(messages)
+  const now = !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
+    : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
+      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' ? 'Dolgozik…' : 'Várakozik'
+  const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 
-  return <div className="flex min-h-0 flex-1 flex-col">
-    <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-card py-1.5 pr-2 pl-3">
-      <Face className="size-9 max-sm:hidden! [&_svg]:size-5" />
-      <div className="min-w-[110px] flex-1"><h1 className="font-semibold">BLUE</h1>
-        <p role="status" className={cx('truncate text-xs', state.asks.length ? 'text-identity-fg' : !alive ? 'text-destructive' : 'text-muted-foreground')}>{status}</p></div>
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-        {state.machine && <button type="button" aria-label="Egész gép beállítása" title={state.machineFree ? 'Egész gép, kérdezés nélkül üzenhet' : 'Egész gép'} onClick={() => setSettings(true)}
-          className={cx(chip, state.machineFree ? 'text-busy ring-busy/50' : 'text-muted-foreground ring-border max-sm:hidden')}><Monitor aria-hidden /><span className="max-[1099px]:hidden">{state.machineFree ? 'Egész gép, kérdezés nélkül' : 'Egész gép'}</span></button>}
-        {state.phone.on && <button type="button" aria-label="Telefonos elérés beállítása" title={state.phone.note ?? PHONE_LINK[state.phone.link]} onClick={() => setSettings(true)}
-          className={cx(chip, phoneDown ? 'text-busy ring-busy/50' : 'text-muted-foreground ring-border max-sm:hidden')}><Smartphone aria-hidden /><span className="max-[1099px]:hidden">{phoneDown ? 'Telefon: nincs kapcsolat' : 'Telefon'}</span></button>}
-        <button type="button" aria-label="Terminálpanelek" title="Terminálpanelek" aria-pressed={panels} onClick={() => openPanels(!panels)}
-          className={cx(chip, panels ? 'bg-accent text-foreground ring-transparent' : 'text-muted-foreground ring-border')}><SquareTerminal aria-hidden /><span className="max-sm:hidden">Panelek</span></button>
-        <IconBtn label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconBtn>
-        <IconBtn label="Beállítások" onClick={() => setSettings(true)}><Gear /></IconBtn>
-        <IconBtn label="Csapat leállítása" onClick={() => setAsking(true)}><Square /></IconBtn>
+  return <>
+    <TopBar left={past ? <Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza a mostanihoz</Btn>
+      : <nav aria-label="BLUE nézetei" className="flex gap-1 sm:gap-4">{tabs.map(([id, label]) => <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => openTab(id)}
+        className={cx('relative min-h-12 min-w-11 px-1 text-sm', tab === id ? "font-medium after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground after:content-['']" : 'text-muted-foreground hover:text-foreground')}>{label}</button>)}</nav>}>
+      <Flags state={state} onSettings={onSettings} />
+      <IconBtn label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconBtn>
+      <IconBtn label="Csapat leállítása" onClick={onStop}><Square /></IconBtn>
+    </TopBar>
+
+    {past ? <Past run={past} state={state} onBack={onBack} onSettings={onSettings} onError={onError} inTeam />
+      : tab === 'changes' ? <div className="mx-auto flex min-h-0 w-full max-w-[1100px] flex-1 flex-col">
+        {run.draft!.undone ? <p className={cx(COLUMN, 'py-8 text-muted-foreground')}>{UNDONE}</p>
+          : <Compare key={`${run.id}-${run.draft!.after}-${undo}`} run={run} askUndo={undo} canUndo={run.state !== 'running'} onError={onError} />}
       </div>
-    </header>
-
-    <div className={cx('flex min-h-0 flex-1 flex-col', panels && 'min-[900px]:flex-row')}>
-      <div className={cx('flex min-h-0 min-w-0 flex-1 flex-col', !panels && 'min-[1024px]:flex-row')}>
-        <aside aria-label="BLUE csapata" className={cx('flex max-h-[30%] shrink-0 flex-wrap content-start gap-2 overflow-y-auto border-b border-border p-2',
-          panels && 'max-sm:hidden', !panels && 'min-[1024px]:max-h-none min-[1024px]:w-64 min-[1024px]:border-r min-[1024px]:border-b-0 min-[1024px]:p-3')}>
-          <ul className={cx('flex w-full flex-wrap gap-2', !panels && 'min-[1024px]:flex-col')}>
-            {shown.map((a) => <AgentCard key={a.id} agent={a} onShow={(zoom) => show(a.id, zoom)} />)}
-          </ul>
-          {closed > 0 && <p className="w-full px-1 text-xs text-muted-foreground">{closed} ügynök már végzett</p>}
-          <Waiting on={state.machine} onError={onError} compact />
-        </aside>
-
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div ref={list} role="log" aria-label="Üzenetek" tabIndex={0} className="min-h-36 flex-1 overflow-y-auto">
-            <div className="mx-auto flex max-w-[780px] flex-col gap-3 px-4 py-4">
-              {!goalShown && <p className="border-b border-border pb-3 text-muted-foreground [overflow-wrap:anywhere]"><span className="font-medium text-foreground">A feladat: </span>{run.goal}</p>}
-              {messages.map((m, i) => <Message key={`${m.at}-${i}`} run={run} m={m} />)}
-              {!finished && blue?.state === 'working' && <p className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden className="size-2 rounded-full bg-identity motion-safe:animate-pulse" />BLUE dolgozik…</p>}
-              {finished && <ResultCard run={run} onError={onError} />}
+        : tab === 'panels' ? <section aria-label="Terminálpanelek" className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 bg-terminal">{terminalId && <TerminalView key={terminalId} terminalId={terminalId} active={false} title="BLUE csapatának paneljei" />}</div>
+          <footer className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-3 py-1.5 text-xs text-muted-foreground">
+            <span>Saját terminálban is megnyithatod:</span><div className="min-w-[200px] flex-1"><CopyLine text={state.attachCommand} /></div>
+          </footer>
+        </section>
+          : <div ref={list} role="log" aria-label="Üzenetek" tabIndex={0} className="min-h-24 flex-1 overflow-y-auto">
+            <div className={cx(COLUMN, 'flex flex-col gap-6 py-8')}>
+              {!goalShown && <Bubble meta="A feladat">{run.goal}</Bubble>}
+              {talk.map((turn, i) => {
+                const last = i === talk.length - 1
+                const summary = last && finished ? run.summary : null
+                const answer = summary ?? turn.answers.at(-1)?.text
+                return <div key={i} className="flex flex-col gap-4">
+                  {turn.ask && <Bubble meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
+                  <article aria-label="BLUE válasza" className="flex flex-col gap-2">
+                    <Steps run={run} steps={turn.steps} label={last ? now : 'Kész'} live={last && alive && !finished && blue?.state === 'working'} />
+                    {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}<Answer>{m.text}</Answer></div>)}
+                    {summary && <Answer>{summary}</Answer>}
+                    {(answer || (last && finished && changed)) && <div className="-ml-3 flex flex-wrap items-center gap-1">
+                      {answer && <CopyAnswer text={answer} />}
+                      {last && finished && <ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} />}
+                    </div>}
+                  </article>
+                </div>
+              })}
+              {!talk.length && <Steps run={run} steps={[]} label={now} live={alive && !finished} />}
             </div>
-          </div>
-          <div className="mx-auto flex min-h-0 w-full max-w-[780px] flex-col gap-2 px-4 pt-1 pb-3">
-            <Asks asks={state.asks} onError={onError} />
-            {!alive && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
-            <form onSubmit={(e) => { e.preventDefault(); send() }} className="flex shrink-0 items-end gap-2 rounded-2xl bg-card p-1.5 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity">
-              <textarea aria-label="Üzenet BLUE-nak" rows={2} maxLength={4000} value={text} disabled={!alive} onChange={(e) => setText(e.target.value)} onKeyDown={onEnter(send)}
-                placeholder={alive ? 'Írj BLUE-nak' : 'BLUE leállt.'} className="min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm max-sm:h-11 outline-none! placeholder:text-muted-foreground" />
-              <button type="submit" aria-label="Küldés" disabled={sending || !alive || !text.trim()} className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand text-background [&_svg]:size-5"><ArrowUp /></button>
-            </form>
-          </div>
-        </div>
-      </div>
+          </div>}
 
-      {panels && <section aria-label="Terminálpanelek" className="flex h-[40%] max-sm:h-[30%] min-h-0 min-w-0 shrink-0 flex-col border-t border-border min-[900px]:h-auto min-[900px]:w-[55%] min-[900px]:border-t-0 min-[900px]:border-l">
-        <div className="flex shrink-0 items-center gap-2 bg-card pl-3 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">A csapat paneljei</span>
-          <IconBtn label="Panelek elrejtése" onClick={() => openPanels(false)}><X /></IconBtn>
-        </div>
-        <div className="min-h-0 flex-1 bg-terminal">{terminalId && <TerminalView key={terminalId} terminalId={terminalId} active={false} title="BLUE csapatának paneljei" />}</div>
-        <footer className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-1.5 text-xs text-muted-foreground">
-          <span>Saját terminálban is megnyithatod:</span><div className="min-w-[220px] flex-1"><CopyLine text={state.attachCommand} /></div>
-        </footer>
-      </section>}
+    {/* Under every tab, and never remounted by one: an ask stays in sight, and what was read of it stays read. */}
+    <div className={cx(COLUMN, 'flex min-h-0 flex-col gap-2 pt-1 pb-4')}>
+      <Asks asks={state.asks} onError={onError} />
+      {!alive && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
+      {!past && <Composer label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive} blocked={sending || !alive || !text.trim()} rows={1}
+        placeholder={alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
     </div>
-
-    {settings && <Settings state={state} shop={run.shop} onClose={() => setSettings(false)} onError={onError} />}
-    {asking && <Modal label="Csapat leállítása" onClose={() => setAsking(false)} className="w-[min(420px,92vw)]"><div className="p-5">
-      <h2 className="text-base font-semibold">Leállítod a csapatot?</h2>
-      <p className="mt-2 text-muted-foreground">Minden panel bezárul. Az elmentett vázlatok megmaradnak.</p>
-      <div className="mt-5 flex justify-end gap-2"><Btn autoFocus onClick={() => setAsking(false)}>Mégse</Btn>
-        <Btn danger onClick={() => { setAsking(false); void api.blue.stop().catch(onError) }}>Leállítás</Btn></div>
-    </div></Modal>}
-  </div>
+  </>
 }

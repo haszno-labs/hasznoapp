@@ -1,15 +1,29 @@
-// BLUE's page: the start screen, or the running team.
+// BLUE's page: the sidebar and one reading column — the start screen, the running team or an earlier conversation.
 import { useEffect, useState } from 'react'
-import type { BlueState } from '../../types'
+import type { BlueShop, BlueState } from '../../types'
 import { api } from '../api'
-import { errorText } from '../shell/ui'
+import { Modal, errorText } from '../shell/ui'
+import { Past } from './Conversation'
 import { Btn } from './parts'
+import { Settings } from './Settings'
+import { Side } from './Side'
 import { Start } from './Start'
-import { Team } from './Team'
+import { Team, type Tab } from './Team'
+
+const PANELS_KEY = 'blue.panels'
+const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
 export function BluePage() {
   const [state, setState] = useState<BlueState | null>(null)
   const [error, setError] = useState('')
+  const [shops, setShops] = useState<BlueShop[]>([])
+  const [shop, setShop] = useState('')
+  const [goal, setGoal] = useState('')
+  const [fresh, setFresh] = useState(0)
+  const [tab, setTabState] = useState<Tab>(savedTab)
+  const [pastId, setPastId] = useState<string | null>(null)
+  const [settings, setSettings] = useState(false)
+  const [asking, setAsking] = useState<'stop' | 'new' | null>(null)
   const fail = (err: unknown): void => setError(errorText(err))
 
   useEffect(() => {
@@ -20,11 +34,53 @@ export function BluePage() {
     const off = api.blue.onState(setState)
     return () => { window.removeEventListener('focus', load); off() }
   }, [])
+  const connected = !!state && state.access !== 'none'
+  useEffect(() => {
+    if (!connected) return
+    api.blue.shops().then((list) => { setShops(list); setShop((s) => s || list[0]?.slug || '') }, fail)
+  }, [connected])
+  // A new team takes the screen from the earlier conversation that was open.
+  const runId = state?.run?.id
+  useEffect(() => {
+    if (!runId) return
+    setPastId(null)
+    setTabState((t) => t === 'changes' ? 'chat' : t)
+  }, [runId])
 
-  return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-    {error && <div role="alert" className="flex items-center gap-3 border-b border-border bg-destructive/15 px-4 py-2 text-destructive">
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span><Btn onClick={() => setError('')}>Rendben</Btn></div>}
-    {state ? state.run && !state.starting ? <Team state={state} run={state.run} onError={fail} /> : <Start state={state} onError={fail} />
-      : !error && <p role="status" className="p-6 text-muted-foreground">BLUE betöltése…</p>}
+  const setTab = (next: Tab): void => {
+    setTabState(next)
+    // Remembering is a convenience: without storage the page just opens on the conversation.
+    try { localStorage.setItem(PANELS_KEY, next === 'panels' ? '1' : '0') } catch { /* private mode or a full disk */ }
+  }
+  const openStart = (): void => { setPastId(null); setGoal(''); setFresh((n) => n + 1) }
+  const stop = (then: 'stop' | 'new'): void => {
+    setAsking(null)
+    void api.blue.stop().then(then === 'new' ? () => { openStart(); setTab('chat') } : undefined, fail)
+  }
+
+  const past = state?.past.find((r) => r.id === pastId) ?? null
+  const run = state && !state.starting ? state.run : null
+
+  return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
+    {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
+      onNew={() => state.run ? setAsking('new') : openStart()}
+      onCurrent={() => { setPastId(null); setTab('chat') }} onPast={setPastId}
+      onShow={(id, zoom) => { setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
+      onSettings={() => setSettings(true)} />}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {error && <div role="alert" className="flex items-center gap-3 border-b border-border bg-destructive/15 px-4 py-2 text-destructive">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span><Btn onClick={() => setError('')}>Rendben</Btn></div>}
+      {!state ? !error && <p role="status" className="p-6 text-muted-foreground">BLUE betöltése…</p>
+        : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={() => setPastId(null)} onStop={() => setAsking('stop')} onSettings={() => setSettings(true)} onError={fail} />
+          : past ? <Past run={past} state={state} onBack={() => setPastId(null)} onSettings={() => setSettings(true)} onError={fail} />
+            : <Start key={fresh} state={state} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} onSettings={() => setSettings(true)} onError={fail} />}
+    </div>
+    {settings && state && <Settings state={state} shop={state.run?.shop ?? (shop || null)} onClose={() => setSettings(false)} onError={fail} />}
+    {asking && <Modal label={asking === 'new' ? 'Új beszélgetés' : 'Csapat leállítása'} onClose={() => setAsking(null)} className="w-[min(420px,92vw)]"><div className="p-5">
+      <h2 className="text-base font-semibold">{asking === 'new' ? 'Új beszélgetést kezdesz?' : 'Leállítod a csapatot?'}</h2>
+      <p className="mt-2 text-muted-foreground">{asking === 'new' && 'Előbb a mostani csapat leáll. '}Minden panel bezárul. Az elmentett vázlatok megmaradnak.</p>
+      <div className="mt-5 flex flex-wrap justify-end gap-2"><Btn autoFocus onClick={() => setAsking(null)}>Mégse</Btn>
+        <Btn danger onClick={() => stop(asking)}>{asking === 'new' ? 'Leállítás és új' : 'Leállítás'}</Btn></div>
+    </div></Modal>}
   </section>
 }

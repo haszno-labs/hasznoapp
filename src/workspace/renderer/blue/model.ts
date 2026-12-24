@@ -1,5 +1,25 @@
 // Texts and small rules of BLUE's page; no React here.
-import type { BlueAgentState, BlueRun, BlueState, PhoneLink } from '../../types'
+import type { BlueAgentState, BlueMessage, BlueRun, BlueState, PhoneLink } from '../../types'
+
+export const hasChanges = (run: BlueRun): boolean => !!run.draft?.after && run.draft.after !== run.draft.before
+
+/** One request and what followed it. steps: the team's own talk and saves; answers: what was said to the owner. */
+export interface Turn { ask: BlueMessage | null; steps: BlueMessage[]; answers: BlueMessage[] }
+export function turns(messages: BlueMessage[]): Turn[] {
+  const out: Turn[] = []
+  for (const m of messages) {
+    const asks = m.kind === 'message' && m.to === 'blue' && (m.from === 'owner' || m.from === 'machine')
+    if (asks || !out.length) out.push({ ask: asks ? m : null, steps: [], answers: [] })
+    if (!asks) out[out.length - 1][m.kind === 'message' && m.to === 'owner' ? 'answers' : 'steps'].push(m)
+  }
+  return out
+}
+
+/** "dec. 24." in local time. */
+export function day(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('hu', { month: 'short', day: 'numeric' })
+}
 
 export const STATE_LABEL: Record<BlueAgentState, string> = { working: 'Dolgozik', waiting: 'Rád vár', done: 'Kész', blocked: 'Elakadt', idle: 'Várakozik', stopped: 'Leállt' }
 export const STATE_DOT: Record<BlueAgentState, string> = {

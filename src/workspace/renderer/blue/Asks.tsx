@@ -39,6 +39,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
   }
   useEffect(() => {
     if (!body.current) return
+    look()
     const size = new ResizeObserver(look)
     size.observe(body.current)
     return () => size.disconnect()
