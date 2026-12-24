@@ -8,8 +8,9 @@ export type ReportEvent =
 
 /** As Haszno accepts a name; anything else is not sent at all. */
 const NAME = /^[a-z][a-z0-9_]{0,79}$/
-const BATCH = 50
-const KEPT = 200
+/** Haszno takes 20 events a request and 6 requests a minute: what is kept fits into one minute's worth. */
+const BATCH = 20
+const KEPT = 100
 const WAIT_MS = 20_000
 
 export interface Reporter { note(event: ReportEvent): void; flush(): Promise<void> }
