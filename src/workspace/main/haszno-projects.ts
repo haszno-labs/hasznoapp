@@ -1,8 +1,9 @@
 // The owner's webshop repositories, as linked in Haszno (Kód-repók): the ones that are already on this computer are added
 // to the projects by themselves, the others can be downloaded with one click.
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
+import { findProgram } from '../../features/agent/detect'
 import type { HasznoRepo, HasznoRepos, Project, WorkspaceMainContext } from '../types'
 import { UserError, git } from './repos'
 
@@ -10,6 +11,8 @@ const FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}\/(?!\.{1,2}$)[A-Za-z0-9_.][A-Z
 const REPOS_MAX = 50
 const DEPTH = 4
 const FOLDERS_MAX = 20_000
+/** A search that found nothing new is not repeated sooner. */
+const SEARCH_MS = 5 * 60_000
 const SKIP = new Set(['node_modules', 'dist', 'build', 'target', 'vendor', 'AppData', 'Library'])
 /** macOS asks the user for permission when an app looks into these, so the search leaves them alone there. */
 const MAC_ASKS = new Set(['Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures'])
@@ -35,7 +38,7 @@ const originIn = async (dir: string): Promise<string | null> => {
   try { return originOf(await readFile(path.join(dir, '.git', 'config'), 'utf8')) } catch { return null }
 }
 
-/** Where the wanted repositories are below `home`: the folder nearest to it wins. */
+/** Where the wanted repositories are below `home`: the folder nearest to it wins. Nothing in Downloads is trusted by itself. */
 export async function findRepos(home: string, wanted: ReadonlySet<string>, mac = process.platform === 'darwin'): Promise<Map<string, string>> {
   const found = new Map<string, string>()
   let level = [home]
@@ -50,7 +53,7 @@ export async function findRepos(home: string, wanted: ReadonlySet<string>, mac =
         if (name && wanted.has(name) && !found.has(name)) found.set(name, dir)
       }
       for (const e of entries) {
-        if (!e.isDirectory() || e.name.startsWith('.') || SKIP.has(e.name) || (mac && depth === 0 && MAC_ASKS.has(e.name))) continue
+        if (!e.isDirectory() || e.name.startsWith('.') || SKIP.has(e.name) || (depth === 0 && (e.name === 'Downloads' || (mac && MAC_ASKS.has(e.name))))) continue
         next.push(path.join(dir, e.name))
       }
     }
@@ -71,9 +74,11 @@ export interface HasznoProjectsDeps {
 }
 
 async function cloneWithGit(url: string, dir: string): Promise<void> {
+  // By its full path: an app started from the Dock or a menu has a short PATH.
+  const gh = await findProgram('gh').catch(() => null)
   await git(path.dirname(dir), [
     // The user's own sign-in: whatever git has, and that of the gh program if there is one. ssh must not wait for an answer.
-    '-c', 'credential.https://github.com.helper=!gh auth git-credential', '-c', 'core.sshCommand=ssh -o BatchMode=yes',
+    ...(gh ? ['-c', `credential.https://github.com.helper=!'${gh.replaceAll('\\', '/').replaceAll("'", "'\\''")}' auth git-credential`] : []), '-c', 'core.sshCommand=ssh -o BatchMode=yes',
     'clone', '--quiet', '--', url, dir
   ], { timeout: 15 * 60_000 })
 }
@@ -84,15 +89,29 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
   /** From the last answer: only these can be downloaded, so the page cannot name a repository of its own. */
   let linked: string[] = []
   let places = new Map<string, string>()
+  let searched = { names: '', at: 0 }
   let running: Promise<HasznoRepos> | null = null
+  let writing: Promise<void> = Promise.resolve()
   const downloads = new Map<string, Promise<void>>()
 
-  /** Repositories that were added by themselves once. A project the owner took off the list does not come back alone. */
-  async function added(): Promise<string[]> {
+  /** Repositories that were on the list once. A project the owner took off does not come back by itself. */
+  async function known(): Promise<string[]> {
     try {
       const saved: unknown = JSON.parse(await readFile(file, 'utf8'))
       return Array.isArray(saved) ? saved.filter((n): n is string => typeof n === 'string') : []
     } catch { return [] }
+  }
+
+  function remember(names: readonly string[]): Promise<void> {
+    const job = writing.then(async () => {
+      const before = await known()
+      const fresh = names.filter((n) => !before.includes(n))
+      if (!fresh.length) return
+      await writeFile(`${file}.tmp`, JSON.stringify([...before, ...fresh]))
+      await rename(`${file}.tmp`, file)
+    })
+    writing = job.catch(() => undefined)
+    return job
   }
 
   async function onList(): Promise<Set<string>> {
@@ -100,6 +119,13 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
   }
 
   async function look(): Promise<HasznoRepos> {
+    const answer = await ask()
+    // Signed out or another account: what the last answer named is not theirs.
+    if (answer.state !== 'ok') { linked = []; places = new Map(); searched = { names: '', at: 0 } }
+    return answer
+  }
+
+  async function ask(): Promise<HasznoRepos> {
     let res: Response
     try { res = await deps.get('/api/shop/code-repos/my') } catch { return { state: 'failed', repos: [] } }
     if (res.status === 401) return { state: 'signed-out', repos: [] }
@@ -111,16 +137,17 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
     let listed = await onList()
     const missing = names.filter((n) => !listed.has(n.toLowerCase()))
     if (missing.length) {
-      places = await findRepos(deps.home, new Set(missing.map((n) => n.toLowerCase())))
-      const before = await added()
-      const fresh = [...places].filter(([name]) => !before.includes(name))
-      if (fresh.length) {
-        await deps.projects.addFolders(fresh.map(([, dir]) => dir))
-        await writeFile(`${file}.tmp`, JSON.stringify([...before, ...fresh.map(([name]) => name)]))
-        await rename(`${file}.tmp`, file)
-        listed = await onList()
+      const wanted = missing.map((n) => n.toLowerCase())
+      if (searched.names !== wanted.join() || Date.now() - searched.at > SEARCH_MS) {
+        places = await findRepos(deps.home, new Set(wanted))
+        searched = { names: wanted.join(), at: Date.now() }
       }
+      const before = await known()
+      await deps.projects.addFolders([...places].filter(([name]) => wanted.includes(name) && !before.includes(name)).map(([, dir]) => dir))
+      // Also what a download added while the search was running.
+      listed = await onList()
     }
+    await remember(names.map((n) => n.toLowerCase()).filter((n) => listed.has(n)))
     return {
       state: 'ok', linked: names.length,
       repos: names.filter((n) => !listed.has(n.toLowerCase())).map((fullName): HasznoRepo => ({ fullName, here: places.has(fullName.toLowerCase()) }))
@@ -132,6 +159,19 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
     await mkdir(base, { recursive: true })
     const dir = [fullName.split('/')[1]!, fullName.replace('/', '-')].map((n) => path.join(base, n)).find((d) => !existsSync(d))
     if (!dir) throw new UserError('Ilyen nevű mappa már van a Haszno mappában. Add hozzá kézzel a mappát.')
+    // Into a hidden folder first, which the search skips: a download that stops halfway never looks like a project.
+    const part = await mkdtemp(path.join(base, '.letoltes-'))
+    try {
+      await fetchInto(fullName, part)
+      await rename(part, dir)
+    } finally {
+      await rm(part, { recursive: true, force: true }).catch((err: unknown) => main.log('workspace clone cleanup', err))
+    }
+    await deps.projects.addFolders([dir])
+    await remember([fullName.toLowerCase()])
+  }
+
+  async function fetchInto(fullName: string, dir: string): Promise<void> {
     try {
       await clone(`https://github.com/${fullName}.git`, dir)
     } catch (first) {
@@ -142,13 +182,13 @@ export function installHasznoProjects(main: WorkspaceMainContext, deps: HasznoPr
         throw new UserError(`A(z) ${fullName} letöltése nem sikerült. Ellenőrizd, hogy ezen a gépen be vagy-e jelentkezve a GitHubra (gh auth login), és hozzáférsz-e a tárolóhoz.`)
       }
     }
-    await deps.projects.addFolders([dir])
   }
 
   main.handle('projects.haszno', () => (running ??= look().finally(() => { running = null })))
   main.handle('projects.addHaszno', async (name) => {
     const fullName = linked.find((n) => n === name)
     if (!fullName) throw new UserError('Ez a tároló nincs a Hasznóhoz kötve. Frissítsd a listát.')
+    if ((await onList()).has(fullName.toLowerCase())) return
     const here = places.get(fullName.toLowerCase())
     if (here && await originIn(here) === fullName.toLowerCase()) return deps.projects.addFolders([here])
     const job = downloads.get(fullName) ?? download(fullName).finally(() => downloads.delete(fullName))

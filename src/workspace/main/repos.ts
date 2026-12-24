@@ -56,6 +56,8 @@ const str = (v: unknown): string => {
   if (typeof v !== 'string' || v.length > 4096 || v.includes('\0')) throw new UserError('Hibás kérés.')
   return v
 }
+/** git writes C:/bolt where Node writes C:\\bolt. */
+const samePath = (a: string, b: string): boolean => path.normalize(a) === path.normalize(b)
 const inside = (root: string, target: string): boolean => {
   const rel = path.relative(root, target)
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`))
@@ -76,10 +78,19 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
     })
     return projects
   }
-  async function save(next: Project[]): Promise<void> {
-    await writeFile(`${file}.tmp`, JSON.stringify(next.map(({ path: dir }) => ({ path: dir })), null, 2))
-    await rename(`${file}.tmp`, file)
-    projects = next
+  /** One change after the other, each on the newest list. */
+  let saving: Promise<void> = Promise.resolve()
+  function change(next: (list: Project[]) => Project[]): Promise<void> {
+    const job = saving.then(async () => {
+      const list = await load()
+      const changed = next(list)
+      if (changed.length === list.length) return
+      await writeFile(`${file}.tmp`, JSON.stringify(changed.map(({ path: dir }) => ({ path: dir })), null, 2))
+      await rename(`${file}.tmp`, file)
+      projects = changed
+    })
+    saving = job.catch(() => undefined)
+    return job
   }
   async function project(id: unknown): Promise<Project> {
     const found = (await load()).find((p) => p.id === id)
@@ -150,9 +161,8 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
   }
 
   async function addFolders(dirs: string[]): Promise<void> {
-    const list = await load()
-    const fresh = [...new Set(dirs)].filter((dir) => !list.some((p) => p.path === dir))
-    if (fresh.length) await save([...list, ...fresh.map((dir): Project => ({ id: idOf(dir), name: path.basename(dir), path: dir }))])
+    await change((list) => [...list, ...[...new Set(dirs)].filter((dir) => !list.some((p) => samePath(p.path, dir)))
+      .map((dir): Project => ({ id: idOf(dir), name: path.basename(dir), path: dir }))])
   }
 
   main.handle('projects.list', load)
@@ -165,16 +175,12 @@ export function installRepos(main: WorkspaceMainContext, deps: { hasRunningTermi
       dir = parseWorktrees(await git(picked, ['worktree', 'list', '--porcelain', '-z']))[0]?.path ?? ''
     } catch { dir = '' }
     if (!dir) throw new UserError('Ez a mappa nem git projekt.')
-    const list = await load()
-    const known = list.find((p) => p.path === dir)
-    if (known) return known
-    const added: Project = { id: idOf(dir), name: path.basename(dir), path: dir }
-    await save([...list, added])
-    return added
+    await addFolders([dir])
+    return (await load()).find((p) => samePath(p.path, dir)) ?? null
   })
   main.handle('projects.remove', async (id) => {
     const p = await project(id)
-    await save((await load()).filter((x) => x.id !== p.id))
+    await change((list) => list.filter((x) => x.id !== p.id))
     for (const [id, w] of worktrees) if (w.projectId === p.id) worktrees.delete(id)
   })
 

@@ -49,7 +49,8 @@ export function useHasznoProjects(count: number | null, onAdded: () => Promise<v
 }
 
 export function HasznoProjects({ found, busy, add, empty }: ReturnType<typeof useHasznoProjects> & { empty?: boolean }) {
-  if (!found) return empty ? <p role="status" className="mt-4 flex w-full items-center justify-center gap-2 text-muted-foreground"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />Webshopprojektek keresése a Hasznóban…</p> : null
+  // Right after the last project was taken off, the old answer has nothing to show yet.
+  if (!found || (found.state === 'ok' && found.linked !== 0 && found.repos.length === 0)) return empty ? <p role="status" className="mt-4 flex w-full items-center justify-center gap-2 text-muted-foreground"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />Webshopprojektek keresése a Hasznóban…</p> : null
   if (found.repos.length === 0) {
     if (!empty) return null
     const text = found.state === 'signed-out' ? 'Jelentkezz be a Haszno ablakában, és a webshopjaid projektjei itt maguktól megjelennek.'
@@ -68,7 +69,7 @@ export function HasznoProjects({ found, busy, add, empty }: ReturnType<typeof us
     </header>
     <ul>
       {found.repos.map(({ fullName, here }) => {
-        const label = `${fullName} ${here ? 'hozzáadása' : 'letöltése'}`
+        const label = `${fullName} ${here ? 'hozzáadása' : 'letöltése'}${busy === fullName ? ' folyamatban' : ''}`
         return <li key={fullName} className="flex h-9 items-center gap-2 pl-1.5">
           <span className="min-w-0 flex-1 truncate" title={fullName}>{fullName.split('/')[1]}</span>
           <Button disabled={busy !== null} aria-label={label} title={label} className="h-7 px-2 disabled:opacity-60" onClick={() => void add([fullName])}>
