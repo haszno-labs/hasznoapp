@@ -125,6 +125,15 @@ export function createHaszno(url: string, fetcher: typeof fetch = fetch) {
       if (res.status === 409) throw new Error('A vázlat azóta újra változott, ezért a visszavonás elvinné azt is. A szerkesztő előzményeiben választhatsz verziót.')
       if (!res.ok) throw new Error(`A visszavonás nem sikerült (${res.status}). A szerkesztő előzményeiben is visszaállíthatod.`)
     },
+    /** For the team's diagnostics: names and categories only (report.ts). An older Haszno answers 404, which is fine. */
+    report: async (token: string, events: readonly unknown[]): Promise<void> => {
+      const res = await fetcher(new URL('/api/blue/device/report', url).href, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ events })
+      })
+      if (!res.ok && res.status !== 404) throw new Error(`report ${res.status}`)
+    },
     call: async (token: string, name: string, args: unknown): Promise<ToolResult> => {
       const r = await rpc(token, 'tools/call', { name, arguments: args })
       return Array.isArray(r.content) ? r as unknown as ToolResult : refused('A Haszno üres választ adott.')
