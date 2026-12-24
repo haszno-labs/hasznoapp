@@ -1,0 +1,363 @@
+// BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
+// out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
+import type { BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { ControlStatus } from './control'
+import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
+import { hideSecrets } from './machine'
+
+const TIMEOUT_MS = 15_000
+const STATE_MAX = 64 * 1024
+const MESSAGES_MAX = 40
+const COMMANDS_MAX = 10
+const ACKS_MAX = 20
+const SHOPS_MS = 10 * 60_000
+const POLL_MS = 20_000
+/** The phone page is open while the server asks for a sync this often. */
+const ACTIVE_MS = 5000
+const SOON_MS = 1000
+/** How often a changed key is looked for while there is nothing to ask the server. */
+const KEY_MS = 5000
+const BACKOFF_MAX = 60_000
+/** The server counts a computer as gone after this; another one may have taken the link meanwhile. */
+const GONE_MS = 60_000
+/** What was fetched longer ago than this does not start any more, for example after the computer has slept. */
+const LATE_MS = 5 * 60_000
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export interface PhoneState {
+  status: ControlStatus['state'] | 'starting'
+  shop: string | null
+  goal: string | null
+  summary: string | null
+  agents: { name: string; page: string | null; state: string }[]
+  messages: { at: string; from: string; kind: 'message' | 'save'; text: string }[]
+  approvals: number
+  shops: BlueShop[]
+}
+export interface PhoneCommand { id: string; kind: 'say' | 'stop'; text: string; shop: string | null }
+
+const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
+/** What leaves the computer: no control characters, and nothing that looks like a key. */
+const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, max)), max)
+
+/** run: null when there is none, or when it belongs to another key. */
+export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']; approvals: number }): Omit<PhoneState, 'shops'> {
+  const r = o.run
+  const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : out(r?.agents.find((a) => a.id === id)?.name, 80) || 'Ügynök'
+  const messages = (r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
+    // The words of another agent of the computer never leave it, and neither do BLUE's words to one, or to its workers.
+    if (m.from === 'machine' || m.to === 'machine') return []
+    // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
+    if (!r?.ownWords && m.from === 'owner' && m.text === r?.goal) return []
+    const from = m.kind === 'save' ? nameOf(m.from) : m.from === 'owner' && m.to === BLUE_ID ? 'owner' : m.from === BLUE_ID && m.to === 'owner' ? 'BLUE' : null
+    const text = out(m.text, 2000)
+    return from && text ? [{ at: m.at, from, kind: m.kind, text }] : []
+  })
+  return {
+    status: o.status,
+    shop: r?.shop ?? null,
+    goal: r?.ownWords ? out(r.goal, 4000) : null,
+    summary: r?.summary ? out(r.summary, 4000) : null,
+    agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
+      .map((a) => ({ name: out(a.name, 80), page: a.page === null ? null : out(a.page, 80), state: a.state })),
+    messages: messages.slice(-MESSAGES_MAX),
+    approvals: o.approvals
+  }
+}
+
+/** The server takes 64 KB; the oldest messages give way. */
+export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
+  const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
+  const tooBig = (): boolean => Buffer.byteLength(JSON.stringify(state)) > STATE_MAX
+  while (state.messages.length && tooBig()) state.messages.shift()
+  while (state.shops.length && tooBig()) state.shops.pop()
+  return state
+}
+
+export function parseCommand(v: unknown): PhoneCommand | null {
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop')) return null
+  if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
+  const text = cleanText(v.text, 4000)
+  if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
+  return { id: v.id, kind: 'say', text, shop: v.shop === null ? null : v.shop.toLowerCase() }
+}
+
+export interface PhoneDeps {
+  origin: string
+  /** Of this computer, at most 60 characters. */
+  name: string
+  /** The key with write access, or null. Read afresh every time: it can become another account's. */
+  key(): string | null
+  fetch: typeof fetch
+  now(): number
+  /** Runs fn after ms; the answer cancels it. */
+  later(fn: () => void, ms: number): () => void
+  view(key: string): Promise<Omit<PhoneState, 'shops'>>
+  shops(key: string): Promise<BlueShop[]>
+  /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
+  command(c: PhoneCommand, alive: () => boolean): Promise<void>
+  /** The Hungarian words for the phone about a command that failed. */
+  explain(err: unknown): string
+  memory: {
+    device(): string
+    find(id: string): PhoneHandled | undefined
+    /** Those whose end is known, oldest first. */
+    answered(): PhoneHandled[]
+    /** False when it could not be written to disk. */
+    remember(h: PhoneHandled): boolean
+  }
+  /** The link or its note is different now. */
+  changed(): void
+  log(message: string, err?: unknown): void
+}
+
+export interface Phone {
+  status(): { link: PhoneLink; note: string | null }
+  /** The owner's switch. Turning off also removes the link at Haszno. */
+  set(on: boolean): Promise<void>
+  /** Something the phone shows may have changed. */
+  poke(): void
+  /** The app is closing: nothing more starts, the link stays. */
+  dispose(): void
+}
+
+export function createPhone(deps: PhoneDeps): Phone {
+  let on = false, dead = false
+  /** Goes up whenever what is under way must be forgotten: another key, or the switch turned off. */
+  let epoch = 0
+  let key: string | null = null
+  let link: PhoneLink = 'off', note: string | null = null
+  let lastSent: string | null = null, syncedAt = -Infinity
+  let started = false
+  let pollMs = POLL_MS, fails = 0, refused = false
+  let inFlight = false, dirty = false
+  let cancel: (() => void) | null = null, dueAt = Infinity
+  /** Handled ids whose answer the server has not got yet. */
+  const due = new Set<string>()
+  const queued = new Set<string>()
+  let running: string | null = null
+  /** A stop overtakes what was asked before it and has not started. */
+  let stops = 0
+  let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
+  /** One request at a time, and one command at a time. */
+  let net: Promise<void> = Promise.resolve(), work: Promise<void> = Promise.resolve()
+
+  const url = (p: string): string => new URL(p, deps.origin).href
+  function show(next: PhoneLink, why: string | null = null): void {
+    if (link === next && note === why) return
+    link = next
+    note = why
+    deps.changed()
+  }
+  function clear(): void {
+    cancel?.()
+    cancel = null
+    dueAt = Infinity
+  }
+  function schedule(ms: number): void {
+    clear()
+    dueAt = deps.now() + ms
+    cancel = deps.later(tick, ms)
+  }
+  function reset(): void {
+    epoch++
+    due.clear()
+    queued.clear()
+    lastSent = null
+    pollMs = POLL_MS
+    fails = 0
+    refused = false
+    shops = []
+    shopsAt = -Infinity
+  }
+  function poke(): void {
+    if (!on || dead || link !== 'connected' || pollMs > ACTIVE_MS) return
+    if (inFlight) { dirty = true; return }
+    if (dueAt - deps.now() > SOON_MS) schedule(SOON_MS)
+  }
+
+  /** For ten minutes, and beside the sync: a list that is slow or fails holds up nothing. */
+  function loadShops(token: string): void {
+    if (loadingShops || deps.now() - shopsAt < SHOPS_MS) return
+    loadingShops = true
+    const mine = epoch
+    void deps.shops(token).then((list) => {
+      if (epoch !== mine) return
+      shops = list
+      shopsAt = deps.now()
+      poke()
+    }, (err) => {
+      deps.log('blue: phone shops', err)
+      if (epoch === mine) shopsAt = deps.now() - SHOPS_MS + 60_000
+    }).finally(() => { loadingShops = false })
+  }
+
+  function failed(): number {
+    fails++
+    lastSent = null // what the server has now is not known
+    show('offline')
+    return Math.min(BACKOFF_MAX, 2500 * 2 ** Math.min(fails, 10))
+  }
+
+  /** The answer is when to ask next. */
+  async function sync(): Promise<number> {
+    if (!on || dead) return KEY_MS
+    const token = deps.key()
+    // The first key after the start changes nothing: the answers left from before stay due.
+    if (token !== key) { if (key !== null) reset(); key = token }
+    if (!token) { show('nokey'); return KEY_MS }
+    if (refused) return KEY_MS
+    const mine = epoch
+    const current = (): boolean => on && !dead && epoch === mine && deps.key() === token
+    if (link === 'off' || link === 'nokey' || link === 'refused') show('connecting')
+    loadShops(token)
+    dirty = false
+    const state = fitState(await deps.view(token), shops)
+    const json = JSON.stringify(state)
+    if (deps.now() - syncedAt > GONE_MS) lastSent = null
+    const device = { id: deps.memory.device(), name: deps.name }
+    const acks = [...due].slice(0, ACKS_MAX).flatMap((id) => {
+      const h = deps.memory.find(id)
+      return h && h.ok !== null ? [{ id, ok: h.ok, ...(h.error ? { error: h.error } : {}) }] : []
+    })
+    if (!current()) return 0
+    const askedAt = deps.now()
+
+    let status: number, body: unknown
+    try {
+      const res = await deps.fetch(url('/api/blue/device/sync'), {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ device, ...(json === lastSent ? {} : { state }), acks })
+      })
+      status = res.status
+      body = status === 200 || status === 409 ? await res.json() : status === 403 ? await res.json().catch(() => null) : null
+    } catch (err) {
+      if (!current()) return 0
+      deps.log('blue: phone sync', err)
+      return failed()
+    }
+    // The answer belongs to a key or a switch that is no more.
+    if (!current()) return 0
+    if (status === 401 || status === 403) {
+      refused = true
+      show('refused', status === 401 ? 'A Haszno nem fogadta el a kulcsot. Csatlakoztasd újra az appot, vagy kapcsold ki és be.' : (isObject(body) && cleanText(body.error, 300)) || 'Ehhez a bolt tulajdonosának módosítási jogú kulcsa kell.')
+      return KEY_MS
+    }
+    if (status === 409 && isObject(body) && body.code === 'other_device') {
+      fails = 0
+      lastSent = null // the other computer's state stands there now
+      pollMs = POLL_MS
+      show('other')
+      return BACKOFF_MAX
+    }
+    if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
+    fails = 0
+    lastSent = json
+    syncedAt = deps.now()
+    for (const a of acks) due.delete(a.id)
+    pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
+    show('connected')
+    for (const raw of (body.commands as unknown[]).slice(0, COMMANDS_MAX)) {
+      const c = parseCommand(raw)
+      if (c) take(c, token, askedAt)
+    }
+    return pollMs
+  }
+
+  function tick(): void {
+    clear()
+    if (!on || dead || inFlight) return
+    inFlight = true
+    net = net.then(sync).catch((err) => { deps.log('blue: phone', err); return POLL_MS }).then((wait) => {
+      inFlight = false
+      if (on && !dead) schedule(dirty && link === 'connected' && pollMs <= ACTIVE_MS ? Math.min(wait, SOON_MS) : wait)
+    })
+  }
+
+  /** The server repeats a command until it has the answer; it runs once. */
+  function take(c: PhoneCommand, token: string, askedAt: number): void {
+    if (queued.has(c.id) || running === c.id) return
+    const known = deps.memory.find(c.id)
+    if (known) {
+      // Written down and never finished: the app stopped in the middle, and it must not run again.
+      if (known.ok === null) deps.memory.remember({ id: c.id, ok: false, error: 'Az app közben leállt, ezért nem biztos, hogy BLUE megkapta. Nézd meg, és ha kell, küldd el újra.' })
+      due.add(c.id) // goes with the next sync
+      return
+    }
+    if (c.kind === 'stop') stops++
+    const mine = epoch, seen = stops
+    queued.add(c.id)
+    work = work.then(() => execute(c, token, mine, seen, askedAt)).catch((err) => deps.log('blue: phone command', err))
+  }
+
+  async function execute(c: PhoneCommand, token: string, mine: number, seen: number, askedAt: number): Promise<void> {
+    const same = (): boolean => on && !dead && epoch === mine && deps.key() === token
+    // Fetched but not started when the switch or the key changed: dropped, and not remembered.
+    if (!same()) return
+    queued.delete(c.id)
+    const overtaken = (): boolean => c.kind !== 'stop' && seen !== stops
+    const late = (): boolean => deps.now() - askedAt > LATE_MS
+    const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
+    const result: PhoneHandled = { id: c.id, ok: true }
+    running = c.id
+    try {
+      if (overtaken()) Object.assign(result, { ok: false, error: 'Utána leállítást kértél, ezért nem indult el.' })
+      else if (late()) Object.assign(result, { ok: false, error: tooLate })
+      // A stop does no harm twice, so it does not need the note.
+      else if (!deps.memory.remember({ id: c.id, ok: null }) && c.kind !== 'stop') Object.assign(result, { ok: false, error: 'A gép nem tudta feljegyezni az üzenetet, ezért nem indult el.' })
+      else await deps.command(c, () => same() && !overtaken() && !late())
+    } catch (err) {
+      deps.log('blue: phone command', err)
+      Object.assign(result, { ok: false, error: late() ? tooLate : cut(deps.explain(err), 300) })
+    } finally { running = null }
+    if (dead) return // it stays written down as begun
+    deps.memory.remember(result)
+    if (!same()) return
+    due.add(c.id)
+    poke()
+  }
+
+  return {
+    status: () => ({ link, note }),
+    set(next) {
+      if (dead) return Promise.resolve()
+      if (next) {
+        on = true
+        if (!started) {
+          started = true
+          // An answer the app could not give before it was closed.
+          for (const h of deps.memory.answered().slice(-ACKS_MAX)) due.add(h.id)
+        }
+        refused = false
+        fails = 0
+        if (link === 'off' || link === 'refused') show('connecting')
+        schedule(0)
+        return Promise.resolve()
+      }
+      if (!on) return Promise.resolve()
+      on = false
+      clear()
+      reset()
+      show('off')
+      // After the request under way, so that it cannot bring the link back.
+      net = net.then(async () => {
+        const token = deps.key()
+        if (!token) return
+        const res = await deps.fetch(url(`/api/blue/device?id=${encodeURIComponent(deps.memory.device())}`), {
+          method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { authorization: `Bearer ${token}` }
+        })
+        if (!res.ok) throw new Error(`unlink ${res.status}`)
+      }).catch((err) => {
+        deps.log('blue: phone off', err)
+        if (!on) show('off', 'A haszno.com-on most nem sikerült törölni a kapcsolatot. A gép már nem fogad üzenetet, a várakozók 5 percen belül lejárnak.')
+      })
+      return net
+    },
+    poke,
+    dispose() {
+      dead = true
+      clear()
+    }
+  }
+}

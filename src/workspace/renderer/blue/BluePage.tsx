@@ -1,12 +1,12 @@
 // BLUE's page: one goal, the team beside it, and the live tmux panels.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowUp, Check, Copy, ExternalLink, Images, Maximize2, Monitor, Save, Search, Square, X } from 'lucide-react'
+import { ArrowUp, Check, Copy, ExternalLink, Images, Maximize2, Monitor, Save, Search, Smartphone, Square, X } from 'lucide-react'
 import type { BlueAgent, BlueMessage, BluePictures, BlueRun, BlueShop, BlueState, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { Button, IconButton, Modal, cx, errorText } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import { BlueMark } from './BlueMark'
-import { changedPages, clock, EXAMPLES, missing, pageName, STATE_DOT, STATE_LABEL, whoName } from './model'
+import { changedPages, clock, EXAMPLES, missing, pageName, PHONE_LINK, STATE_DOT, STATE_LABEL, whoName } from './model'
 
 export function BluePage() {
   const [state, setState] = useState<BlueState | null>(null)
@@ -108,6 +108,7 @@ function Start({ state, onError }: { state: BlueState; onError: (err: unknown) =
       </div>
       <p className="text-xs text-muted-foreground">Minden változás vázlatba kerül. Élesbe csak te teheted ki, a szerkesztőben.</p>
       {state.supported && <MachineSwitch state={state} onError={onError} />}
+      {state.supported && <PhoneSwitch state={state} onError={onError} />}
       {last && <div className="border-t border-border pt-4">
         <h2 className="font-medium">Legutóbb</h2>
         <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{last.goal}</p>
@@ -226,6 +227,19 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: (err: un
   </div>
 }
 
+function PhoneSwitch({ state, onError }: { state: BlueState; onError: (err: unknown) => void }) {
+  const { on, link, note, address } = state.phone
+  return <div className="rounded-xl bg-card p-4 ring-1 ring-border">
+    <label className="flex cursor-pointer items-start gap-3">
+      <input type="checkbox" role="switch" checked={on} onChange={(e) => void api.blue.phone(e.target.checked).catch(onError)} className="mt-0.5 size-4 shrink-0 accent-brand" />
+      <span><span className="font-medium">Telefonról is elérhető</span>
+        <span className="mt-1 block text-muted-foreground">Az üzeneteid és BLUE válaszai a haszno.com-on át mennek, így csak vázlat készülhet, és a gépnek meg az appnak bekapcsolva kell maradnia. Ha a gépnél indított munkában BLUE az egész gépet látja, a válaszaiban onnan is lehet adat.</span></span>
+    </label>
+    {(on || note) && <p role="status" className="mt-3 border-t border-border pt-3 text-muted-foreground">{note ?? PHONE_LINK[link]}</p>}
+    {on && <div className="mt-2"><CopyLine text={address.replace(/^https:\/\//, '')} /></div>}
+  </div>
+}
+
 function Asks({ state, onError }: { state: BlueState; onError: (err: unknown) => void }) {
   return <>{state.asks.map((a) => <article key={a.id} aria-label="Jóváhagyásra vár" className="m-2 rounded-xl bg-[#3b82f6]/10 p-3 ring-1 ring-[#3b82f6]/40">
     <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">BLUE üzenne neki: <span className="font-medium text-foreground">{a.to}</span></p>
@@ -241,6 +255,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
   const [sending, setSending] = useState(false)
   const [asking, setAsking] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [remote, setRemote] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const blue = run.agents.find((a) => a.id === 'blue')
   const shown = run.agents.filter((a) => a.state !== 'stopped' || a.id === 'blue')
@@ -278,6 +293,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
           <p className="truncate text-xs text-muted-foreground">{run.survey ? run.state === 'finished' ? 'Átnézte a webshopod' : 'Átnézi a webshopod, semmin nem változtat' : run.state === 'finished' ? 'Elkészült, nézd át a vázlatot' : run.shop ?? 'A webshopodon dolgozik'}</p></div>
         <IconButton label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconButton>
         <IconButton label="Egész gép beállítása" onClick={() => setSettings(true)}><Monitor /></IconButton>
+        <IconButton label="Telefonos elérés beállítása" onClick={() => setRemote(true)}><Smartphone /></IconButton>
         <IconButton label="Csapat leállítása" onClick={() => setAsking(true)}><Square /></IconButton>
       </header>
       <ul className="border-b border-border p-1.5">
@@ -303,6 +319,7 @@ function Team({ state, run, onError }: { state: BlueState; run: BlueRun; onError
       </footer>
     </div>
     {settings && <Modal label="Egész gép beállítása" onClose={() => setSettings(false)} className="w-[min(520px,92vw)]"><div className="p-3"><MachineSwitch state={state} onError={onError} /></div></Modal>}
+    {remote && <Modal label="Telefonos elérés beállítása" onClose={() => setRemote(false)} className="w-[min(520px,92vw)]"><div className="p-3"><PhoneSwitch state={state} onError={onError} /></div></Modal>}
     {asking && <Modal label="Csapat leállítása" onClose={() => setAsking(false)} className="w-[min(420px,92vw)]"><div className="p-5">
       <h2 className="text-base font-semibold">Leállítod a csapatot?</h2>
       <p className="mt-2 text-muted-foreground">Minden panel bezárul. Az elmentett vázlatok megmaradnak.</p>

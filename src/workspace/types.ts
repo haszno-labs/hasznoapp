@@ -68,6 +68,10 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   sawMachine: boolean
   /** The draft before the team began and when it was done; null when Haszno did not tell. */
   draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
+  /** A message from the owner's phone has entered it: from then on nothing outside the webshop happens without the owner at the computer. */
+  phone?: boolean
+  /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
+  ownWords?: boolean
 }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
 export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
@@ -78,6 +82,8 @@ export interface BlueAsk { id: string; agent: string; to: string; text: string }
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
 export interface BlueShop { slug: string; name: string }
+/** other: another computer of the account holds the link. nokey: no key with write access. refused: Haszno said no. */
+export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' | 'refused' | 'offline'
 export interface BlueState {
   /** false on Windows: there is no tmux. */
   supported: boolean
@@ -95,6 +101,8 @@ export interface BlueState {
   suggestions: BlueSuggestion[]
   /** BLUE looks the shop over once a day by itself. */
   daily: boolean
+  /** The owner's "reachable from the phone" switch and how it stands. */
+  phone: { on: boolean; link: PhoneLink; note: string | null; address: string }
   /** For the owner's own terminal. */
   attachCommand: string
 }
@@ -230,6 +238,8 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and message the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    /** Lets the owner's phone talk to BLUE through haszno.com, or ends that. */
+    phone(on: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
     answer(id: string, yes: boolean): Promise<void>
     /** Empty while the whole-computer switch is off. */

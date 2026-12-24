@@ -278,7 +278,13 @@ export const parsePanes = (stdout: string): Map<string, boolean> => new Map(stdo
 export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and message others without asking first. */ machineFree: boolean; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
   /** Of the chief in the agent browser. */ chiefKey: string | null
   suggestions: BlueSuggestion[]; daily: boolean; dailyShop: string | null; /** The day BLUE last looked by itself. */ dailyAt: string | null
-  /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[] }
+  /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[]
+  /** Reachable from the owner's phone, and this computer's id for that. */ phone: boolean; phoneDevice: string | null
+  /** The last commands from the phone, so none runs twice. */ phoneHandled: PhoneHandled[] }
+
+/** ok is null from before the command starts until its end is known. */
+export interface PhoneHandled { id: string; ok: boolean | null; error?: string }
+export const PHONE_HANDLED_MAX = 100
 
 const STATES = new Set(['working', 'waiting', 'done', 'blocked', 'idle', 'stopped'])
 const isVersion = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
@@ -288,6 +294,9 @@ function parseDraft(v: unknown): BlueRun['draft'] {
 function parseSuggestion(v: unknown): BlueSuggestion[] {
   return isObject(v) && isText(v.id, 40) && isText(v.at, 40) && (v.shop === null || isText(v.shop, 40)) && (v.page === null || isPage(v.page)) && isText(v.title, 120) && isText(v.why, 600) && isText(v.task, 3000)
     ? [{ id: v.id, at: v.at, shop: v.shop, page: v.page, title: v.title, why: v.why, task: v.task, sawMachine: v.sawMachine === true }] : []
+}
+function parseHandled(v: unknown): PhoneHandled[] {
+  return isObject(v) && isText(v.id, 40) && (v.ok === null || typeof v.ok === 'boolean') ? [{ id: v.id, ok: v.ok, ...(isText(v.error, 300) ? { error: v.error } : {}) }] : []
 }
 /** Once a day from eight in the morning. */
 export const dayOf = (d: Date): string => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
@@ -302,10 +311,10 @@ function parseRun(v: unknown): BlueRun | null {
   if (agents.length !== v.agents.length) return null
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
     isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text }] : [])
-  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft) }
+  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}) }
 }
 export function parseSaved(json: string): Saved {
-  const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [] }
+  const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [] }
   try {
     const v: unknown = JSON.parse(json)
     if (!isObject(v) || v.version !== 1) return none
@@ -315,6 +324,8 @@ export function parseSaved(json: string): Saved {
     return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
       chiefKey: isText(v.chiefKey, 100) ? v.chiefKey : null, suggestions: (Array.isArray(v.suggestions) ? v.suggestions : []).flatMap(parseSuggestion).slice(-SUGGESTIONS_MAX),
       daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null,
-      marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)) }
+      marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)),
+      phone: v.phone === true, phoneDevice: isText(v.phoneDevice, 40) ? v.phoneDevice : null,
+      phoneHandled: (Array.isArray(v.phoneHandled) ? v.phoneHandled : []).flatMap(parseHandled).slice(-PHONE_HANDLED_MAX) }
   } catch { return none }
 }

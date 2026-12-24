@@ -83,6 +83,22 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 
 A többi ügynök parancsokat futtathat a gépeden, BLUE pedig idegen szövegeket is olvas a weboldaladról. Csak akkor kapcsold be, ha kell.
 
+### Telefonról is elérhető (alapból kikapcsolva)
+
+A kapcsoló a **BLUE csapata** oldalon van, az **Egész gép** kapcsolótól külön. Bekapcsolva a [haszno.com/app/blue](https://haszno.com/app/blue)
+oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot.
+
+- **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
+  Ezért a gépnek és az appnak bekapcsolva kell maradnia, és módosítási jogú Haszno-kulcs kell (a bolt tulajdonosáé).
+- **Ami a haszno.com-on át megy:** a te üzeneteid, BLUE neked írt válaszai és összefoglalója, a mentett vázlatok listája, az ügynökök neve és állapota,
+  a webshopok listája és az, hány jóváhagyás vár a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
+  lista és a javaslatok nem. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
+- **Telefonról legfeljebb vázlat készül.** A telefonról indított futás csak a webshopot látja. Ha a gépet is látó futásba írsz a telefonról, onnantól abban
+  a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, és BLUE a gép többi részét már nem láthatja, és böngészőt sem állíthat meg vagy indíthat újra.
+- **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
+  Egy üzenet legfeljebb egyszer fut le.
+- Egyszerre egy gép lehet összekötve. Kikapcsoláskor az app törli a kapcsolatot a haszno.com-ról, és a még el nem indult üzeneteket eldobja.
+
 ## Google Ads az agentben
 
 Ha a gépen van **`haszno` CLI ≥ 0.14.0** (`npm i -g @haszno/cli`) és be van állítva a Google Ads (`haszno ads setup`),
