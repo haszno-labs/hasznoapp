@@ -305,6 +305,33 @@ test('a no while a step is being opened: it does not get its task', async () => 
   assert.deepEqual([await started, plan.steps[0]!.state], [[], 'failed'])
 })
 
+test('a yes lets through only the unchecked steps its card names', async () => {
+  const names = ['A', 'B', 'C', 'D']
+  let plan: NonNullable<BlueRun['plan']> = { title: 'Terv', steps: names.map((name) => ({ name, agent: null, state: 'waiting' as const })) }
+  const opened: string[] = []
+  const cards: string[] = []
+  const runner = createPlan({
+    plan: () => plan, setPlan: (p) => { plan = p }, era: () => 0, now: () => 0, strange: () => 0, leads: () => true,
+    room: async () => ({ ok: true }),
+    open: async (s) => { opened.push(s.name); return `id-${s.name}` },
+    failed: async () => undefined, note: () => undefined, told: async () => undefined, ask: (_title, why) => { cards.push(why) }, unask: () => undefined
+  })
+  const steps: BluePlanStep[] = names.map((name) => ({ name, program: 'claude', folder: '/x', task: 'y', ...(name === 'B' ? { after: [0] } : name === 'D' ? { after: [2] } : {}) }))
+  const unchecked = (i: number): void => { plan = { ...plan, steps: plan.steps.map((s, at) => at === i ? { ...s, state: 'done', check: { ok: null, files: 0, text: 'x' } } : s) } }
+  await runner.start('Terv', steps)
+  unchecked(0)
+  await runner.advance()
+  assert.deepEqual([opened, cards.length], [['A', 'C'], 1])
+  assert.match(cards[0]!, /Nincs ellenőrizve: A\./)
+  // C ends while the card for A is before the owner: that yes says nothing about it.
+  unchecked(2)
+  await runner.renew()
+  assert.deepEqual([opened, cards.length], [['A', 'C', 'B'], 2])
+  assert.match(cards[1]!, /Nincs ellenőrizve: C\./)
+  await runner.renew()
+  assert.deepEqual(opened, ['A', 'C', 'B', 'D'])
+})
+
 const commit = (folder: string): void => {
   const git = (...args: string[]): void => void execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'ignore' })
   git('add', '-A')

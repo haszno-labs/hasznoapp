@@ -575,13 +575,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const treeOf = new WeakMap<BluePlanStep, OwnTree>()
   /** The work tree of an agent of the plan. */
   const agentTrees = new Map<string, string>()
-  /** The agent is gone: a tree nothing was done in goes with it, any other stays and the owner hears where. */
+  /** The owner's yes or BLUE closed the agent: a tree nothing was done in goes with it, any other stays and the owner hears where. */
   async function clearTree(id: string): Promise<void> {
     const dir = agentTrees.get(id)
     if (!dir) return
     agentTrees.delete(id)
+    const began = era
     const { text } = await trees.removeUntouched(dir)
-    note('app', 'owner', `${text} (${dir})`)
+    if (era === began) note('app', 'owner', `${text} (${dir})`)
   }
   async function openStep(s: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string> {
     const began = era
@@ -600,7 +601,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       note('app', 'owner', `Saját munkafa készült (${s.name}): ${folder}`)
     }
     const mark = await (await checker()).mark(atHome(folder))
-    if (!alive()) throw new UserError(GONE)
+    if (!alive()) {
+      // No agent was opened in it yet. A later try makes a new one.
+      if (treeOf.delete(s)) await trees.removeUntouched(folder).catch((err: unknown) => main.log('blue: tree', err))
+      throw new UserError(GONE)
+    }
     const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task }, alive)
     if (era !== began) return a.id
     if (s.ownTree) agentTrees.set(a.id, folder)
@@ -802,7 +807,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             line = checked?.line ?? ''
             settle(id, a ? 'done' : 'failed', checked?.check)
           }
-          if (!a) await clearTree(id)
         }
         if (f.theirs && !run()?.phone) heardOthers()
         await reportStop(m, id, f.label, a, began, line)

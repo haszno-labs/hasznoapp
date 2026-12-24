@@ -52,7 +52,7 @@ export interface PlanRunner {
 interface Flow {
   title: string; steps: BluePlanStep[]; era: number
   /** When the yes was given, and what had come in by then. */ at: number; strange: number
-  /** Unchecked steps the owner's new yes let through. */ passed: Set<number>
+  /** Unchecked steps the owner's new yes let through, and those the card before the owner names. */ passed: Set<number>; named: Set<number>
   asked: boolean; started: string[]; timer: NodeJS.Timeout | null
   /** The owner said no, or the card ran out: not even a step that is being opened gets its task. */ dead: boolean
   /** Steps that were Unsettled, and those the owner's new yes lets start all the same. */ unsettled: Set<number>; anyway: Set<number>
@@ -95,6 +95,10 @@ export function createPlan(deps: PlanDeps): PlanRunner {
     if (f.asked || !plan) return
     const left = f.steps.filter((_s, i) => plan.steps[i]?.state === 'waiting')
     if (!left.length) return
+    // The yes lets through only what the card names; a step that ends unchecked later gets a card of its own.
+    f.named = new Set(f.steps.flatMap((s, i) => plan.steps[i]?.state === 'waiting' ? s.after ?? [] : [])
+      .filter((n) => plan.steps[n]?.state === 'done' && typeof plan.steps[n].check?.ok !== 'boolean' && !f.passed.has(n)))
+    if (f.named.size) why += ` Nincs ellenőrizve: ${[...f.named].map((n) => f.steps[n].name).join(', ')}. Ha igent mondasz, az erre épülő lépések így is elindulnak.`
     f.asked = true
     deps.ask(f.title, why, left.map(({ after: _after, ...s }) => s))
     await deps.told(`A terv ezen lépései várnak: ${left.map((s) => s.name).join(', ')}. ${why} A tulajdonos új igene kell: kérdezd meg szavakkal (tell_owner); a kártya már előtte van. Ne indítsd el őket magad.`)
@@ -178,7 +182,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
   return {
     async start(title, steps) {
       drop()
-      const f: Flow = flow = { title, steps, era: deps.era(), at: deps.now(), strange: deps.strange(), passed: new Set(), asked: false, started: [], timer: null, dead: false, unsettled: new Set(), anyway: new Set() }
+      const f: Flow = flow = { title, steps, era: deps.era(), at: deps.now(), strange: deps.strange(), passed: new Set(), named: new Set(), asked: false, started: [], timer: null, dead: false, unsettled: new Set(), anyway: new Set() }
       await advance()
       return f.started
     },
@@ -189,7 +193,8 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       Object.assign(f, { at: deps.now(), strange: deps.strange(), asked: false })
       for (const i of f.unsettled) f.anyway.add(i)
       f.unsettled.clear()
-      deps.plan()?.steps.forEach((s, i) => { if (s.state === 'done' && s.check?.ok !== false) f.passed.add(i) })
+      for (const i of f.named) f.passed.add(i)
+      f.named.clear()
       return advance()
     },
     abandon,
