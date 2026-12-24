@@ -312,7 +312,7 @@ export function Shell() {
     </header>
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
-        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8"><BlueMark className="text-[#60a5fa]" /></IconButton>
+        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8"><BlueMark className="text-identity-fg" /></IconButton>
         <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8"><Layers /></IconButton>
         <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8"><Files /></IconButton>
         <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8"><Trophy /></IconButton>

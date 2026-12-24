@@ -1,8 +1,9 @@
-// The conversation: the owner's words in a bubble, BLUE's answer as plain text, the team's own talk folded away.
-import { useState, type ReactNode } from 'react'
+// The conversation: the owner's words in a bubble, BLUE's answer as formatted text, the team's own talk folded away.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronRight, Copy, Save } from 'lucide-react'
 import type { BlueMessage, BlueRun, BlueState } from '../../types'
 import { cx } from '../shell/ui'
+import { Markdown } from './Markdown'
 import { changedPages, clock, day, hasChanges, pageName, whoName } from './model'
 import { Btn, Flags, IconBtn, TopBar, type OnError } from './parts'
 import { Changes } from './Result'
@@ -13,12 +14,37 @@ export const COLUMN = 'mx-auto w-full max-w-[752px] px-4'
 export function Bubble({ children, meta }: { children: ReactNode; meta: ReactNode }) {
   return <article className="ml-auto flex w-fit max-w-[85%] min-w-0 flex-col items-end gap-1">
     <p className="text-xs text-muted-foreground">{meta}</p>
-    <p dir="auto" className="rounded-3xl bg-secondary px-4 py-3 text-[15px] leading-6 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{children}</p>
+    <p dir="auto" className="rounded-3xl bg-secondary px-4 py-3 text-read leading-6 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{children}</p>
   </article>
 }
 
-export const Answer = ({ children }: { children: string }): ReactNode =>
-  <p dir="auto" className="text-base leading-7 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{children}</p>
+/** When each conversation on the screen first showed something. What comes into it later has just arrived; what was there with it has not. */
+const opened = new WeakMap<Element, number>()
+
+function useArrived<T extends Element>(): [(node: T | null) => void, boolean] {
+  const node = useRef<T | null>(null)
+  const [arrived, setArrived] = useState(false)
+  useLayoutEffect(() => {
+    // Only the live conversation is a log: an earlier one, opened from history, is there at once.
+    const log = node.current?.closest('[role="log"]')
+    if (!log) return
+    const since = opened.get(log)
+    if (since === undefined) opened.set(log, performance.now())
+    else if (performance.now() - since > 500) setArrived(true)
+  }, [])
+  // Once only: a screen that was hidden and shown again must not play it again.
+  useEffect(() => {
+    if (!arrived) return
+    const timer = window.setTimeout(() => setArrived(false), 700)
+    return () => window.clearTimeout(timer)
+  }, [arrived])
+  return [(el) => { node.current = el }, arrived]
+}
+
+export function Answer({ children }: { children: string }): ReactNode {
+  const [ref, arrived] = useArrived<HTMLDivElement>()
+  return <div ref={ref} className="min-w-0"><Markdown text={children} appear={arrived} /></div>
+}
 
 export function CopyAnswer({ text }: { text: string }) {
   const [done, setDone] = useState(false)
@@ -27,11 +53,13 @@ export function CopyAnswer({ text }: { text: string }) {
 
 /** "Kész ›": one quiet line that opens what the team did and said. */
 export function Steps({ run, steps, label, live }: { run: BlueRun; steps: BlueMessage[]; label: string; live?: boolean }) {
+  // The first thing a conversation shows: it marks when the conversation was opened.
+  const [mark] = useArrived<HTMLSpanElement>()
   const dot = live && <span aria-hidden className="size-2 shrink-0 rounded-full bg-identity motion-safe:animate-pulse" />
-  if (!steps.length) return <p className="flex min-h-8 items-center gap-2 text-muted-foreground">{dot}{label}</p>
+  if (!steps.length) return <p className="flex min-h-8 items-center gap-2 text-muted-foreground"><span ref={mark} hidden />{dot}{label}</p>
   return <details className="group text-muted-foreground">
     <summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 hover:text-foreground [&::-webkit-details-marker]:hidden">
-      {dot}<span>{label} · {steps.length} lépés</span><ChevronRight aria-hidden className="size-4 group-open:rotate-90 motion-safe:transition-transform" />
+      <span ref={mark} hidden />{dot}<span>{label} · {steps.length} lépés</span><ChevronRight aria-hidden className="size-4 group-open:rotate-90 motion-safe:transition-transform" />
     </summary>
     <ol className="mt-1 mb-2 flex flex-col gap-3 border-l border-input pl-4 text-xs">{steps.map((m, i) => <li key={`${m.at}-${i}`}>
       {m.kind === 'save' ? <p className="flex items-center gap-2"><Save aria-hidden className="size-3.5 shrink-0 text-brand" />

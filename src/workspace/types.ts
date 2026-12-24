@@ -83,12 +83,14 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
   /** The goal split over agents of the computer, as approved; steps start one after another. */
-  plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed' }[] } | null
+  plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }
 /** One step of a plan: an agent of its own, in its own folder. */
-export interface BluePlanStep { name: string; program: 'claude' | 'codex'; folder: string; task: string }
+export interface BluePlanStep { name: string; program: 'claude' | 'codex'; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean }
+/** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
+export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
-export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker'; title: string; where: string; state: string; own: boolean; followed: boolean; repo: string | null; branch: string | null; changed: number }
+export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker'; title: string; where: string; state: string; own: boolean; followed: boolean; repo: string | null; branch: string | null; changed: number; /** The last thing it said, one line; a stranger's text. */ last?: string; /** Why it seems to be stuck, for the owner. */ stuck?: string }
 /** Two agents on the same files; a and b are row ids. */
 export interface BlueCollision { a: string; b: string; kind: 'folder' | 'files'; repo: string; files: string[] }
 export interface BlueMachineView { at: string; rows: BlueMachineRow[]; collisions: BlueCollision[] }

@@ -1,8 +1,10 @@
 // Everything the owner sets once: kept out of the way, in one dialog.
-import { X } from 'lucide-react'
+import { useState } from 'react'
+import { Check, X } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
+import { SIZES, THEMES, look, setLook, type TextSize, type Theme } from './look'
 import { PHONE_LINK } from './model'
 import { CopyLine, IconBtn, Switch, type OnError } from './parts'
 
@@ -21,9 +23,34 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
             <span className="mt-1 block text-muted-foreground">BLUE minden reggel magától átnézi (holnaptól, a Claude-keretedből, ha fut az app)</span></span>
           <Switch checked={state.daily} disabled={!state.supported} onChange={(e) => void api.blue.daily(e.target.checked, shop).catch(onError)} />
         </label>
+        <Appearance />
       </div>
     </div>
   </Modal>
+}
+
+const THEME_WORD: Record<Theme, string> = { system: 'Rendszer szerint', dark: 'Sötét', light: 'Világos' }
+const SIZE_WORD: Record<TextSize, string> = { normal: 'Normál', large: 'Nagy', larger: 'Nagyobb' }
+
+function Appearance() {
+  const [now, setNow] = useState(look)
+  return <section aria-label="Megjelenés" className="flex flex-col gap-3 py-4">
+    <h3 className="font-medium">Megjelenés</h3>
+    <Choice label="Téma" name="theme" value={now.theme} options={THEMES} words={THEME_WORD} onChange={(theme) => setNow(setLook({ theme }))} />
+    <Choice label="Betűméret" name="size" value={now.size} options={SIZES} words={SIZE_WORD} onChange={(size) => setNow(setLook({ size }))} />
+  </section>
+}
+
+/** Native radios drawn as one row of three: the arrows move between them, and the chosen one has a check mark. */
+function Choice<T extends string>({ label, name, value, options, words, onChange }: { label: string; name: string; value: T; options: readonly T[]; words: Record<T, string>; onChange: (v: T) => void }) {
+  return <fieldset className="m-0 min-w-0 border-0 p-0">
+    <legend className="mb-1.5 p-0 text-muted-foreground">{label}</legend>
+    <div className="flex gap-1 rounded-lg bg-background p-1 ring-1 ring-border">{options.map((o) => <label key={o} className="relative min-w-0 flex-1 cursor-pointer">
+      <input type="radio" name={`look-${name}`} checked={o === value} onChange={() => onChange(o)} className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-md" />
+      <span className="pointer-events-none flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2 text-center text-muted-foreground peer-checked:bg-accent peer-checked:font-medium peer-checked:text-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-ring">
+        {o === value && <Check aria-hidden className="size-4 shrink-0" />}<span className="min-w-0">{words[o]}</span></span>
+    </label>)}</div>
+  </fieldset>
 }
 
 function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError }) {
