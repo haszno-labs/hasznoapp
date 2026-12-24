@@ -20,6 +20,8 @@ export interface MachineAgent {
   state: string
   /** This panel was opened by BLUE. */
   own?: true
+  /** The panel's first process: another one means that tmux gave the id to another panel. */
+  pid?: number
 }
 export interface MachineDeps {
   tmux: string | null
@@ -39,8 +41,8 @@ export interface Machine {
   /** Brings an agent's panel to the front in the owner's own tmux. */
   show(id: string): Promise<void>
   send(id: string, text: string): Promise<void>
-  /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string }): Promise<MachineAgent>
+  /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string }, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. */
   interrupt(id: string): Promise<void>
   /** The open choice of a panel that stands before a prompt: its text and options, or null. */
@@ -60,6 +62,7 @@ export const MAX_OWN_PANELS = 8
 const OPEN_WAIT = 60_000
 /** Printed after the new panel's program has left; a shell stays, so that what it said can still be read. */
 const ENDED = '[haszno: program ended]'
+const STOPPED = 'Stopped before the task was given.'
 const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
 
 const SEP = '\x1f'
@@ -153,17 +156,22 @@ export const hideSecrets = (t: string): string => t
 const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
 const OPTION = /^(\s*)([❯›]\s*)?(\d+)[.)]\s+(\S.*)$/
-const EDGE = /^\s*[╭╰]?[─━╌]{8}/
+const EDGE = /^\s*[╭╰]?[─━╌]{8,}[╮╯]?\s*$/
+/** The top of a dialog: a rule or a box that begins in the first column. What the dialog shows is always indented. */
+const TOP = /^(?:[─━]{20,}|╭[─━]{18,}╮?)\s*$/
 const HINT = /esc to|enter to|tab to|↑\/↓|ctrl\+|shift\+tab|press enter/i
 
 /**
  * The numbered choice that stands at the very end of a screen (plain text), or null when it is not certainly one.
- * `text` holds the options too, so that comparing it compares the whole prompt.
+ * `text` holds the options too, so that comparing it compares the whole prompt. Whoever says yes must see all of it: a
+ * prompt whose top is not on the screen, that is too long or that holds something like a password is null, and its owner
+ * answers it in the panel.
  */
 export function parsePrompt(screen: string): { text: string; options: { key: string; label: string }[] } | null {
   if (busy(screen)) return null
   // A box's left border becomes a space, so the columns stay.
-  const lines = screen.split('\n').map((l) => l.replace(/^(\s*)[│|]/, '$1 ').replace(/\s*[│|]?\s*$/, ''))
+  const raw = screen.split('\n')
+  const lines = raw.map((l) => l.replace(/^(\s*)[│|]/, '$1 ').replace(/\s*[│|]?\s*$/, ''))
   let end = lines.length
   while (end > 0 && (!lines[end - 1].trim() || EDGE.test(lines[end - 1]) || (HINT.test(lines[end - 1]) && !OPTION.test(lines[end - 1])))) end--
 
@@ -189,10 +197,13 @@ export function parsePrompt(screen: string): { text: string; options: { key: str
   if (found[0].marked && EDGE.test(lines[first - 1] ?? '')) return null
 
   let start = first
-  while (start > 0 && first - start < 24 && !/^\s*╭/.test(lines[start]) && !/^\s*[─━]{8}/.test(lines[start - 1])) start--
-  const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l) && !/^\s*[✻✽✶✢]\s/.test(l)).map((l) => l.trim())
-  const options = found.map((o) => ({ key: o.key, label: hideSecrets(cleanText(o.label, 200)) }))
-  return { text: hideSecrets(cleanText([...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n'), 4000)), options }
+  while (start > 0 && !TOP.test(raw[start - 1])) start--
+  if (start === 0) return null
+  const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
+  const options = found.map(({ key, label }) => ({ key, label }))
+  const text = [...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n')
+  const whole = (t: string, max: number): boolean => t.length < max && t === cleanText(t, max) && t === visible(t) && t === hideSecrets(t)
+  return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
 }
 
 export function createMachine(deps: MachineDeps): Machine {
@@ -216,7 +227,7 @@ export function createMachine(deps: MachineDeps): Machine {
       return out.split('\n').flatMap((line): MachineAgent[] => {
         const [pane, pid, dead, where, folder, own, title = ''] = line.split(SEP)
         const kind = /^%\d+$/.test(pane) && dead === '0' ? kindOf(Number(pid)) : null
-        return kind ? [{ id: `tmux:${server}:${pane}`, kind, title: cleanText(title, 120), where: cleanText(`${where} ${folder}`, 120), state: titleState(title), ...(own === '1' ? { own: true as const } : {}) }] : []
+        return kind ? [{ id: `tmux:${server}:${pane}`, kind, title: cleanText(title, 120), where: cleanText(`${where} ${folder}`, 120), state: titleState(title), pid: Number(pid), ...(own === '1' ? { own: true as const } : {}) }] : []
       })
     }))
     return lists.flat()
@@ -260,7 +271,8 @@ export function createMachine(deps: MachineDeps): Machine {
     return job
   }
 
-  const send = (id: string, text: string): Promise<void> => inTurn(async () => {
+  const send = (id: string, text: string, alive: () => boolean = () => true): Promise<void> => inTurn(async () => {
+    if (!alive()) throw new Error(STOPPED)
     const agent = await find(id)
     // One line: whatever else goes wrong, there is no second line to be run. No control characters: an Escape is a key.
     const message = noFiles(visible(text).replace(/\s*\n\s*/g, ' '))
@@ -295,7 +307,9 @@ export function createMachine(deps: MachineDeps): Machine {
     if (!statSync(real).isDirectory()) throw new Error('That is not a folder.')
     const inside = path.relative(home, real)
     if (!inside || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) throw new Error('An agent may only be opened in a folder inside the owner\'s home.')
-    if (inside.startsWith('.')) throw new Error('An agent may not be opened in a hidden folder of the home, such as .ssh or .config.')
+    if (inside.split(path.sep).some((part) => part.startsWith('.'))) throw new Error('An agent may not be opened in a hidden folder, such as .ssh or .config.')
+    // The owner said yes to the folder as it was written.
+    if (real !== path.normalize(asked).replace(/(.)\/+$/, '$1')) throw new Error(`That folder is a link. Give the real one: ${real}`)
     // tmux would read a closing semicolon as the end of its command.
     if (real.endsWith(';')) throw new Error('The name of this folder cannot be given to tmux.')
     return real
@@ -344,13 +358,14 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
     },
-    send,
-    async open({ kind, folder, name, task }) {
+    send: (id, text) => send(id, text),
+    async open({ kind, folder, name, task }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {
+        if (!alive()) throw new Error(STOPPED)
         const { server, session } = await ownersSession()
         if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw new Error('Less than 2 GB of memory is available on this computer; no new agent now.')
         if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`)
@@ -372,6 +387,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const message = /^\s*[!/#&]/.test(task) ? `Task: ${task}` : task
       const until = Date.now() + OPEN_WAIT
       for (;;) {
+        if (!alive()) throw new Error(STOPPED)
         const now = await screen()
         if (now === null) throw new Error('The new panel closed at once.')
         if (plain(now).includes(ENDED)) throw await failed('The program ended.')
@@ -379,7 +395,7 @@ export function createMachine(deps: MachineDeps): Machine {
         if (problem === QUESTION) throw await failed('The new agent asks a question first, which only the owner may answer.')
         if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
           try {
-            await send(id, message)
+            await send(id, message, alive)
             break
           } catch (err) {
             if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
@@ -414,6 +430,8 @@ export function createMachine(deps: MachineDeps): Machine {
       // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
       const { server, pane } = split(id)
       if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')
+      const agent = (await panels()).find((a) => a.id === id)
+      if (agent && (await withState(agent)).state === 'working') throw new Error('It is still working. Stop it with interrupt_machine first.')
       await tmux(server, ['kill-pane', '-t', pane])
     })
   }

@@ -67,9 +67,10 @@ esac
     waiting: async () => [],
     show: async () => undefined,
     send: async (id, text) => { calls.push(['send', id, text]); if (knobs.busy-- > 0) throw new PanelBusy('Its owner is typing there.') },
-    open: async (o) => {
+    open: async (o, alive) => {
       calls.push(['open', o])
       await knobs.hold
+      if (!alive?.()) { calls.push(['stopped']); throw new Error('Stopped.') }
       const made = agent(5, { kind: o.kind, title: o.name, own: true })
       knobs.agents.push(made)
       return made
@@ -225,9 +226,9 @@ test('after ten minutes of a busy panel BLUE is told it was not delivered', { sk
   assert.equal(r.did('send').length, 41)
 }))
 
-test('a followed agent that stops is told once, a panel that is gone too', { skip }, (t) => rig(t, true, async (r) => {
+test('a followed agent that stops is told once, a panel that is gone too', { skip }, (t) => rig(t, false, async (r) => {
   mockClock(t)
-  await r.tool('message_machine', { ...ONE, text: 'Folytasd' })
+  await r.tool('follow_machine', ONE)
   await r.tool('follow_machine', { id: 'tmux:default:%2' })
   await tick(t, 10_000)
   assert.equal(r.told().includes('Megállt'), false)
@@ -248,6 +249,33 @@ test('an agent that has not begun yet is not taken for one that is done', { skip
   assert.equal(r.told().includes('Megállt'), false)
   await tick(t, 10_000)
   await until(t, () => r.told().includes('Megállt'), 250)
+}))
+
+test('in free mode a report carries no words from the screen', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  await r.tool('follow_machine', ONE)
+  r.knobs.agents = [agent(1, { state: 'idle' })]
+  await until(t, () => r.told().includes('Megállt'), 250)
+  assert.equal(r.told().includes('első sor'), false)
+}))
+
+test('stopping BLUE stops a start that is under way', { skip }, (t) => rig(t, false, async (r) => {
+  let release!: () => void
+  r.knobs.hold = new Promise((done) => { release = done })
+  await r.tool('start_machine', START)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.did('open').length === 1)
+  await r.call('blue.stop')
+  release()
+  await until(t, () => r.did('stopped').length === 1)
+}))
+
+test('a yes does not reach another agent that got the same panel id', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.agents = [agent(1, { pid: 10 })]
+  await r.tool('interrupt_machine', ONE)
+  r.knobs.agents = [agent(1, { pid: 11 })]
+  await assert.rejects(r.call('blue.answer', (await r.asks())[0]!.id, true))
+  assert.deepEqual(r.calls, [])
 }))
 
 test('switching the machine off drops the asks, the later tries and the following', { skip }, (t) => rig(t, true, async (r) => {
