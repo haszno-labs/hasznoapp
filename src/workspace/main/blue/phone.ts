@@ -203,7 +203,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   async function sync(): Promise<number> {
     if (!on || dead) return KEY_MS
     const token = deps.key()
-    if (token !== key) { reset(); key = token }
+    // The first key after the start changes nothing: the answers left from before stay due.
+    if (token !== key) { if (key !== null) reset(); key = token }
     if (!token) { show('nokey'); return KEY_MS }
     if (refused) return KEY_MS
     const mine = epoch
