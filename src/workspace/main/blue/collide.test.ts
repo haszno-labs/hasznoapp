@@ -41,7 +41,7 @@ test('two busy agents collide in one work tree while something is being written 
   mkdirSync(path.join(repo, 'sub'))
   const clean = await look()
   assert.deepEqual(clean.collisions, [])
-  assert.deepEqual(clean.places['2'], { repo: 'bolt', top: repo, branch: 'main', changed: 0 })
+  assert.deepEqual(clean.places['2'], { repo: 'bolt', branch: 'main', changed: 0 })
 
   write(repo, 'sub/új fájl.txt')
   const dirty = await look()
@@ -81,14 +81,14 @@ test('outside git only two busy agents collide, never in the home folder; a fail
   const plain = path.join(box, 'plain')
   mkdirSync(plain)
   const collide = createCollide({ git: 'git', env })
-  assert.deepEqual(await collide([agent('1', plain), agent('2', plain, 'working')]), { collisions: [], places: {} })
+  assert.deepEqual(await collide([agent('1', plain), agent('2', plain, 'working')]), { collisions: [], places: {}, tops: { 1: plain, 2: plain } })
   assert.deepEqual((await collide([agent('1', plain, 'working'), agent('2', plain, 'working')])).collisions, [{ agents: ['1', '2'], kind: 'folder', repo: 'plain', files: [] }])
   assert.deepEqual((await collide([agent('1', box, 'working'), agent('2', box, 'working')])).collisions, [])
   const gone = path.join(box, 'gone')
-  assert.deepEqual(await collide([agent('1', gone, 'working'), agent('2', gone, 'working')]), { collisions: [], places: {} })
+  assert.deepEqual(await collide([agent('1', gone, 'working'), agent('2', gone, 'working')]), { collisions: [], places: {}, tops: {} })
 
   const broken = createCollide({ git: path.join(box, 'no-such-git'), env })
-  assert.deepEqual(await broken([agent('1', repo, 'working'), agent('2', repo, 'working')]), { collisions: [], places: {} })
+  assert.deepEqual(await broken([agent('1', repo, 'working'), agent('2', repo, 'working')]), { collisions: [], places: {}, tops: {} })
 }))
 
 test('a filter of the folder\'s own config is not run', sandbox(async ({ box, repo, env, git, write }) => {
@@ -100,6 +100,7 @@ test('a filter of the folder\'s own config is not run', sandbox(async ({ box, re
   const found = await createCollide({ git: 'git', env })([agent('1', repo)])
   assert.equal(found.places['1']?.changed, 0)
   git(repo, 'config', 'lfs.extension.x.clean', 'echo ran')
-  assert.deepEqual((await createCollide({ git: 'git', env })([agent('1', repo)])).places, {})
+  const unsafe = await createCollide({ git: 'git', env })([agent('1', path.join(repo, '.git', '..'))])
+  assert.deepEqual([unsafe.places, unsafe.tops], [{}, { 1: repo }])
   assert.ok(!existsSync(path.join(repo, 'ran.marker')) && !existsSync(path.join(box, 'ran.marker')))
 }))

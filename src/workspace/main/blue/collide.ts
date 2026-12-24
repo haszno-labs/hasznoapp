@@ -7,7 +7,7 @@ import * as path from 'node:path'
 import type { MachineAgent } from './machine'
 
 export interface Collision { agents: [string, string]; /** the same folder, or the same files in two worktrees of one repository */ kind: 'folder' | 'files'; repo: string; files: string[] /* at most 20, relative */ }
-export interface Places { collisions: Collision[]; /** agent id -> its repository's name, work tree and branch */ places: Record<string, { repo: string; top: string; branch: string | null; changed: number }> }
+export interface Places { collisions: Collision[]; /** agent id -> its repository's name and branch */ places: Record<string, { repo: string; branch: string | null; changed: number }>; /** agent id -> its work tree, or its folder outside git; known also when git could not tell the rest */ tops: Record<string, string> }
 
 const AT_ONCE = 4
 const TIMEOUT = 5000
@@ -115,9 +115,11 @@ export function createCollide(deps: { git: string; env: NodeJS.ProcessEnv }): (a
     }))).flat()
 
     const places: Places['places'] = {}
+    const tops: Places['tops'] = {}
     const collisions: Collision[] = []
     found.forEach(({ agent, spot, tree }, i) => {
-      if (tree) places[agent.id] = { repo: repoName(spot), top: spot.top, branch: tree.branch, changed: tree.files.length }
+      tops[agent.id] = spot.top
+      if (tree) places[agent.id] = { repo: repoName(spot), branch: tree.branch, changed: tree.files.length }
       for (const other of found.slice(i + 1)) {
         const pair = { agents: [agent.id, other.agent.id] as [string, string], repo: repoName(spot) }
         if (spot.top === other.spot.top) {
@@ -131,6 +133,6 @@ export function createCollide(deps: { git: string; env: NodeJS.ProcessEnv }): (a
         }
       }
     })
-    return { collisions, places }
+    return { collisions, places, tops }
   }
 }
