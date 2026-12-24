@@ -11,7 +11,7 @@ const pairUrl = appOrigin + '/app/asztali-app'
 const pairLink = 'haszno://pair?code=AHJKMNPZ29'
 const token: PairResult = { token: 'fixture-only', scope: 'read', expiresAt: null, shopName: 'Test' }
 
-function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[]) => Promise<PairResult | null>, session: AgentSession | null = null, stored: PairResult | null = null) {
+function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[], refused?: (text: string) => void) => Promise<PairResult | null>, session: AgentSession | null = null, stored: PairResult | null = null) {
   const page = Object.assign(new EventEmitter(), {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}, send() {}
@@ -357,6 +357,28 @@ test('without a write key from the session the approval page opens and the read-
   await settle()
   assert.equal(f.getSaved()?.scope, 'read')
   assert.equal(f.visits.length, 1)
+})
+
+test('BLUE\'s own window gets a write key in one step, and hears why when Haszno refuses', async (t) => {
+  const session = { state: 'ready', onEvent: () => () => undefined, start: async () => undefined } as unknown as AgentSession
+  let owner = false
+  const f = fixture(appOrigin + '/app', false, async (scopes, refused) => {
+    if (!scopes) return token
+    if (owner) return { ...token, token: 'fixture-write', scope: 'write' }
+    refused?.('Írási kulcsot csak a bolt tulajdonosa hozhat létre')
+    return null
+  }, session)
+  t.after(() => f.panel.dispose())
+  f.panel.open()
+  await settle()
+  assert.deepEqual(await f.panel.grantWrite(), { refused: 'Írási kulcsot csak a bolt tulajdonosa hozhat létre' })
+  assert.equal(f.getSaved()?.scope, 'read')
+  // No approval page for a refusal: it would only say the same.
+  assert.deepEqual(f.visits, [])
+  owner = true
+  assert.equal(await f.panel.grantWrite(), 'granted')
+  assert.equal(f.getSaved()?.scope, 'write')
+  assert.equal(await f.panel.grantWrite(), 'granted')
 })
 
 test('the panel follows the dark mode of the page, and of nobody else', (t) => {
