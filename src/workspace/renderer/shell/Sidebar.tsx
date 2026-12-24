@@ -1,5 +1,5 @@
 // Adapted from Orca (MIT): components/sidebar.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChevronRight, FolderPlus, House, LockKeyhole, Plus, Search, SquareTerminal, Trash2, X } from 'lucide-react'
 import type { Activity, Project, TerminalInfo, Worktree } from '../../types'
 import { KIND_LABEL, ageText, filterWorktrees, splitWorktrees } from './model'
@@ -15,6 +15,8 @@ export function Sidebar(props: {
   onForgetProject: (p: Project) => void
   onCreate: (p: Project) => void
   onRemove: (w: Worktree) => void
+  /** Shown below the projects. */
+  children?: ReactNode
 }) {
   const [query, setQuery] = useState('')
   return <aside aria-label="Projektek" className="flex w-[264px] shrink-0 flex-col border-r border-border bg-sidebar">
@@ -30,6 +32,7 @@ export function Sidebar(props: {
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
       {props.projects.map((p) => <ProjectGroup key={p.id} {...props} project={p} list={props.worktrees[p.id]} query={query} />)}
+      {!query && props.children}
     </div>
   </aside>
 }

@@ -14,6 +14,7 @@ import { TerminalSplit } from '../terminal/TerminalSplit'
 import { TerminalView } from '../terminal/TerminalView'
 import { UsageStatus } from '../usage/UsageStatus'
 import { FilePanel, FileView } from './FilePanel'
+import { HasznoProjects, useHasznoProjects } from './HasznoProjects'
 import { Palette } from './Palette'
 import { AgentMark, Sidebar } from './Sidebar'
 import { KIND_LABEL, emptyTabs, tabReducer, type PaletteItem, type Tab } from './model'
@@ -137,6 +138,16 @@ export function Shell() {
       if (first) select(first)
     } catch (err) { fail(err) }
   }
+  // The projects that came from Haszno, without touching what is open.
+  const showAdded = async (): Promise<void> => {
+    const list = await api.projects.list()
+    const fresh = list.filter((p) => !projects?.some((x) => x.id === p.id))
+    if (!fresh.length) return
+    setProjects(list)
+    const loaded = await Promise.all(fresh.map((p) => loadWorktrees(p).catch((err) => { fail(new Error(`${p.name}: ${errorText(err)}`)); setWorktrees((every) => ({ ...every, [p.id]: [] })); return [] })))
+    setSelectedId((id) => id ?? loaded.flat()[0]?.id ?? null)
+  }
+  const haszno = useHasznoProjects(projects?.length ?? null, showAdded, fail)
   const forgetProject = async (p: Project): Promise<void> => {
     if (terminals.some((t) => t.running && worktrees[p.id]?.some((w) => w.id === t.worktreeId))) return setError('Ebben a projektben fut egy terminál. Előbb zárd be.')
     try {
@@ -310,7 +321,8 @@ export function Shell() {
       </nav>
       {/* A small window has no room for the list next to the preview. */}
       {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
-        onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove} /></div>}
+        onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove}>
+        {!!projects?.length && <HasznoProjects {...haszno} />}</Sidebar></div>}
       {page === 'blue' && <BluePage />}
       {page === 'artifacts' && project && <ArtifactsPage projectId={project.id} />}
       {page === 'races' && project && <Races races={races} activeId={raceId} worktrees={all} terminals={terminals} version={version} onPick={setRaceId}
@@ -319,7 +331,8 @@ export function Shell() {
         onRemoveLosers={(race) => void askRemoveLosers(race)} onForget={(race) => void updateRaces(race.projectId, () => api.races.forget(race.id))} />}
       <main className={cx('flex min-w-0 flex-1 flex-col bg-background', page !== 'work' && 'hidden')}>
         {projects?.length === 0 ? <Empty title="Adj hozzá egy projektet" text="Válassz egy mappát, amelyben git van. Minden feladat külön worktree-ben, vagyis külön munkapéldányban futhat, így az ügynökök nem zavarják egymást.">
-          <Button primary onClick={() => void addProject()}><FolderPlus />Projekt hozzáadása</Button></Empty>
+          <Button primary onClick={() => void addProject()}><FolderPlus />Projekt hozzáadása</Button>
+          <HasznoProjects {...haszno} empty /></Empty>
           : worktree && <>
             <div className="flex h-10 shrink-0 items-stretch border-b border-border bg-card">
               <div role="tablist" aria-label="Fülek" className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none]">

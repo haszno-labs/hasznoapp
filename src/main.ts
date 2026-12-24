@@ -704,6 +704,10 @@ function installFeatures(): void {
           return typeof result === 'object' ? result.refused : null
         },
         openEditor: () => workspaceCtx.navigate(new URL('/app/webshop/editor', workspaceCtx.appOrigin).href)
+      }, {
+        home: app.getPath('home'),
+        get: (path) => session.defaultSession.fetch(workspaceCtx.appOrigin + path, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(20_000) }),
+        openLinking: () => workspaceCtx.navigate(new URL('/app/kod-repok', workspaceCtx.appOrigin).href)
       })
       app.once('will-quit', () => workspace?.dispose())
       // The menu item of haszno.com. Only the main window's own page may ask, and it only shows BLUE's page.

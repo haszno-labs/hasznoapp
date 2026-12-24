@@ -5,6 +5,14 @@
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
 export interface Project { id: string; name: string; path: string }
+/** A GitHub repository ("owner/name") linked to the owner's webshops in Haszno; `here`: already on this computer. */
+export interface HasznoRepo { fullName: string; here: boolean }
+export interface HasznoRepos {
+  state: 'ok' | 'signed-out' | 'not-owner' | 'failed'
+  /** How many are linked in Haszno, the ones on the list included. */
+  linked?: number
+  repos: HasznoRepo[]
+}
 
 export interface Worktree {
   id: string
@@ -162,6 +170,12 @@ export interface WorkspaceApi {
     add(): Promise<Project | null>
     /** Forgets the project; never touches the folder. */
     remove(projectId: string): Promise<void>
+    /** Adds the webshop repositories linked in Haszno that are on this computer, and returns the ones not on the list. */
+    haszno(): Promise<HasznoRepos>
+    /** Adds one of those: its folder when it is here, otherwise after downloading it. */
+    addHaszno(fullName: string): Promise<void>
+    /** Opens the page of Haszno where a repository is linked. */
+    linkHaszno(): Promise<void>
   }
   worktrees: {
     list(projectId: string): Promise<Worktree[]>
