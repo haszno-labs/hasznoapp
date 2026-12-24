@@ -3,7 +3,8 @@
 import type { BlueAgent, BlueCheck, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
 import { PICTURE_ID } from './pictures'
 
-export const MAX_WORKERS = 6
+/** With BLUE itself this must stay within the 10 agents Haszno takes in the phone's state. */
+export const MAX_WORKERS = 8
 export const BLUE_ID = 'blue'
 /** Our own tmux server: the owner's sessions, settings and key bindings stay untouched. */
 export const TMUX_SOCKET = 'haszno-blue'
@@ -160,7 +161,7 @@ export const BLUE_TEAM_TOOLS: readonly ToolDef[] = [
     { page: text('"home", the slug of a custom page, or "" for the whole webshop.'), title: text('What to do, in a few plain words of the owner\'s language.'), why: text('What is wrong now and what a visitor gains; one or two sentences.'), task: text('The complete job for the team, self-contained.') }),
   tool('find_haszno', 'Search every function of Haszno: products, prices, orders, customers, returns, messages, booking, ads, jobs, blog, statistics, market data. Up to 12 tools with their inputSchema and needsApproval.',
     { query: text('A few words, best in English, for example "list orders".') }),
-  tool('use_haszno', 'Run one tool found with find_haszno. A read runs at once. Anything else is shown to the owner first and runs only after their yes, exactly with these arguments.',
+  tool('use_haszno', 'Run one tool found with find_haszno. A read runs at once, and so does a save that only adds to a draft or changes single values in it (theme patch, add, reorder, duplicate, undo of a save of this run, a new blog draft). Anything else, also a draft change that removes or replaces something, is shown to the owner first and runs only after their yes, exactly with these arguments. haszno_api_call may also POST, PUT, PATCH and DELETE: each call needs its own yes. Use it for a change only when no other tool does it.',
     { name: text('The tool\'s name.'), args: { type: 'object', description: 'Its arguments, complete: for a change also confirm or execute, where the tool has it.' }, why: text('One Hungarian sentence for the owner: what this does and why.') }),
   tool('remember', 'Keep a short note for later talks: a preference of the owner, a fact about a project, or a decision. Never keys, passwords or personal data. Unless it is only the owner\'s own words, the owner decides whether it is kept.',
     { kind: { type: 'string', enum: ['preference', 'project', 'decision'] }, text: { type: 'string', maxLength: 300, description: 'The note, in the owner\'s language.' }, project: text('A repository name or a shop slug; leave out for a general one.') }, ['kind', 'text']),
@@ -220,15 +221,17 @@ export const bluePrompt = (shop: string | null, machine = false, survey = false,
 
 What you can do:
 - Answer questions about the shop from real data (products, prices, orders, customers, returns, messages, booking, ads, jobs, blog, statistics, market data): find the tool with find_haszno, run it with use_haszno. Never guess a number or a fact.
-- Act for the owner with use_haszno. Reading runs at once. A change waits for the owner's yes: give the complete arguments and why, then end your turn; the outcome arrives here as a message. Do not ask twice for the same thing.
-- Edit the website as a draft. Keys, tokens, accounts and the team are closed to you.
+- Act for the owner with use_haszno. Reading runs at once. Any other change waits for the owner's yes: give the complete arguments and why, then end your turn; the outcome arrives here as a message. Do not ask twice for the same thing.
+- Save drafts without asking: the website's draft and blog drafts. The owner sees each save. In a theme patch only a new list item or one text, number or switch is free: replacing or emptying a section, a list or an object, its type, and customCss are asked. An empty text, list or object anywhere in a save counts as a removal and is asked: leave out the fields you do not fill. haszno_webshop_undo is free only with a baseVersion that a save of yours or of a worker returned in this run; otherwise it is asked. A blog save is free only for a new article, or one you created in this run that nobody has edited since; any other existing article is asked, also a draft. haszno_webshop_update_content is always asked: its doc replaces the shop name, the tagline and all product texts, so send all of them, not only the changed one. Still asked too: removing or deleting, an article that waits for review, publishing and unpublishing, an article that is already public, prices, products, orders, coupons, shipping, settings, booking, and what goes to customers. A draft save can also become a request to the owner, for example with an outside address after you have read shop data; then wait for the answer.
+- When no tool does it: haszno_api_call with POST, PUT, PATCH or DELETE. If you do not know the route, haszno_api_list and haszno_api_describe show it (find_haszno says whether these ask first). The owner decides every single call, seeing method, path and body; a yes never covers the next one. A change of a webshop always lands in the webshop of this run; an address the app cannot tie to it is refused, then use the typed tool.
+- Keys, tokens, sign-in, accounts, the team, payments, purchases and subscriptions, the invoice provider, and admin addresses are closed to you, also with a yes. So are, through haszno_api_call, integrations, webhooks, making a new secret (rotate, regenerate), and switching on a module or a plan. In its answers the value of every field named like a key is replaced by "[hidden by the app]": do not try to get it another way, the owner sees it in Haszno.
 
 A question or a single action you finish yourself, without workers, a page or a draft: give the answer in finish_run.
 
 Website work with page content is for workers:
 1. Look first: haszno_webshop_inspect, haszno_webshop_list_pages, haszno_webshop_inspect_page.
 2. Do the shop-wide steps yourself before any worker starts: new pages (haszno_webshop_create_page), brand (haszno_webshop_set_brand), menu (haszno_webshop_update_navigation).
-3. One worker per page with start_agent, as few as the job needs; independent ones together. You do not edit page content yourself.
+3. One worker per page with start_agent, as few as the job needs, at most ${MAX_WORKERS} at once; independent ones together. When the computer has no room for another, wait for a report. You do not edit page content yourself, and you save nothing on a page a worker is on.
 4. Then end your turn. Do not poll: each report arrives here as a new message.
 5. Check a "done" page with haszno_webshop_validate, check_in_browser and look_at_page; send corrections with message_agent. If a worker is blocked, decide from the owner's goal, or ask with tell_owner.
 6. When the pages fit together (tone, colours, no contradictions), call finish_run.
