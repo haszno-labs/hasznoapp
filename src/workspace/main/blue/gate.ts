@@ -99,7 +99,8 @@ export function createHaszno(url: string, fetcher: typeof fetch = fetch) {
   async function rpc(token: string, method: string, params: unknown): Promise<Record<string, unknown>> {
     const res = await fetcher(url, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      // 'x-haszno-client' tells Haszno's diagnostics that the call is BLUE's (admin: BLUE diagnosztika).
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-haszno-client': 'blue' },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params })
     })
     const body = await res.text()

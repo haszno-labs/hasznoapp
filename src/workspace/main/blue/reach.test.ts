@@ -21,6 +21,17 @@ test('only the server\'s own word makes a read; the list keeps it', async () => 
   assert.equal(isRead(tool('haszno_get_x', undefined, { annotations: { destructiveHint: false } })), false)
 })
 
+test('a call says it is BLUE\'s, so Haszno can count BLUE\'s calls apart from other agents', async () => {
+  let sent: Headers | undefined
+  const haszno = createHaszno('https://haszno.test/api/mcp', (async (_url: unknown, init?: RequestInit) => {
+    sent = new Headers(init?.headers)
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [] } }))
+  }) as typeof fetch)
+  await haszno.call('k', 'haszno_list_orders', {})
+  assert.equal(sent?.get('x-haszno-client'), 'blue')
+  assert.equal(sent?.get('authorization'), 'Bearer k')
+})
+
 test('keys, accounts, the team and every write through the generic call are refused', () => {
   for (const name of ['haszno_auth_revoke_token', 'haszno_account_configure', 'haszno_catalog_connect_supplier', 'haszno_peers_invite_create']) assert.ok(refusedCall(name, {}), name)
   for (const args of [{}, { path: '/api/orders' }, { method: 'POST', path: '/api/orders' }, { method: 'DELETE', path: '/api/orders' }, { method: 'GET', path: '/api/tokens' }, { method: 'GET', path: '/api/team/members' },
