@@ -47,7 +47,7 @@ export function Composer({ label, send, value, onChange, onSend, disabled, block
   const button = <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-background [&_svg]:size-5"><ArrowUp aria-hidden /></button>
   return <form onSubmit={(e) => { e.preventDefault(); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2')}>
     <textarea ref={inputRef} autoFocus={autoFocus} aria-label={label} rows={rows} maxLength={4000} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} onKeyDown={onEnter(onSend)}
-      placeholder={placeholder} className={cx('block resize-none bg-transparent px-3 text-[15px] leading-6 outline-none! placeholder:text-muted-foreground', line ? 'field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 py-2.5' : 'w-full pt-2 pb-1')} />
+      placeholder={placeholder} className={cx('block resize-none bg-transparent px-3 text-read leading-6 outline-none! placeholder:text-muted-foreground', line ? 'field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 py-2.5' : 'w-full pt-2 pb-1')} />
     {line ? <>{extra}{button}</> : <div className="flex items-center gap-2">{extra}{button}</div>}
   </form>
 }
@@ -58,6 +58,19 @@ export function CopyLine({ text }: { text: string }) {
     <span className="min-w-0 flex-1 truncate select-text" title={text}>{text}</span>
     <IconBtn label={done ? 'Kimásolva' : 'Másolás'} onClick={() => void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }, () => undefined)}>{done ? <Check /> : <Copy />}</IconBtn>
   </div>
+}
+
+/** The shape of something that is still loading. Size it with classes; the words belong to a role="status" beside it. */
+export function Skeleton({ className }: { className?: string }) {
+  return <span aria-hidden className={cx('block rounded-md bg-muted motion-safe:animate-shimmer', className ?? 'h-4 w-full')} />
+}
+
+/** A check mark that draws itself when it appears. Without a label it is decoration: say the state in words beside it. */
+export function DrawnCheck({ className, label }: { className?: string; label?: string }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+    role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true} className={cx('shrink-0', className ?? 'size-4')}>
+    <path d="M5 12.5 9.5 17 19 7.5" pathLength={1} className="motion-safe:animate-draw" />
+  </svg>
 }
 
 /** A native checkbox drawn as a switch. */

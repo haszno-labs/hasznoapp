@@ -1,15 +1,16 @@
 // A running team: tabs over one column (the conversation, what changed, the tmux panels), the asks and the composer under it.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronRight, ExternalLink, Square } from 'lucide-react'
-import type { BlueRun, BlueState } from '../../types'
+import { ArrowLeft, ExternalLink, Square } from 'lucide-react'
+import type { BlueMessage, BlueRun, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
+import { BlueMark, moodOf, type Mood } from './BlueMark'
 import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
-import { STEP } from './fleet'
 import { clock, hasChanges, turns, whoName } from './model'
 import { Btn, Composer, CopyLine, Flags, IconBtn, TopBar, type OnError } from './parts'
+import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 
 export type Tab = 'chat' | 'changes' | 'panels'
@@ -60,6 +61,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const now = !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
     : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
       : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' ? 'Dolgozik…' : 'Várakozik'
+  const mood = alive ? moodOf(state) : 'rest'
   const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 
   return <>
@@ -93,7 +95,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 return <div key={i} className="flex flex-col gap-4">
                   {turn.ask && <Bubble meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
                   <article aria-label="BLUE válasza" className="flex flex-col gap-2">
-                    <Steps run={run} steps={turn.steps} label={last ? now : 'Kész'} live={last && alive && !finished && blue?.state === 'working'} />
+                    {last ? <Status run={run} steps={turn.steps} label={now} mood={mood} /> : <Steps run={run} steps={turn.steps} label="Kész" />}
                     {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}<Answer>{m.text}</Answer></div>)}
                     {summary && <Answer>{summary}</Answer>}
                     {(answer || (last && finished && changed)) && <div className="-ml-3 flex flex-wrap items-center gap-1">
@@ -103,7 +105,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                   </article>
                 </div>
               })}
-              {!talk.length && <Steps run={run} steps={[]} label={now} live={alive && !finished} />}
+              {!talk.length && <Status run={run} steps={[]} label={now} mood={mood} />}
               {run.plan && <Plan plan={run.plan} onAgent={onAgent} />}
             </div>
           </div>}
@@ -118,16 +120,10 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   </>
 }
 
-function Plan({ plan, onAgent }: { plan: NonNullable<BlueRun['plan']>; onAgent: (id: string) => void }) {
-  const line = 'flex min-h-11 w-full items-center gap-3 rounded-lg px-2 py-1 text-left'
-  return <section aria-label="A terv" className="rounded-xl bg-card p-2 ring-1 ring-border [overflow-wrap:anywhere]">
-    <h2 dir="auto" className="px-2 py-1 font-semibold">Terv: {plan.title}</h2>
-    <ol>{plan.steps.map((s, i) => {
-      const body = <><span aria-hidden className={cx('size-2 shrink-0 rounded-full', STEP[s.state].dot)} /><span dir="auto" className="min-w-0 flex-1">{i + 1}. {s.name}</span>
-        <span className="shrink-0 text-xs text-muted-foreground">{STEP[s.state].word}</span></>
-      return <li key={i}>{s.agent
-        ? <button type="button" title="Megnyitás a Gépem képernyőn" onClick={() => onAgent(s.agent!)} className={cx(line, 'hover:bg-secondary')}>{body}<ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" /></button>
-        : <div className={line}>{body}<span aria-hidden className="size-4 shrink-0" /></div>}</li>
-    })}</ol>
-  </section>
+/** Where BLUE stands now, with its mark beside it; the mark's light is the sign of live work. */
+function Status({ run, steps, label, mood }: { run: BlueRun; steps: BlueMessage[]; label: string; mood: Mood }) {
+  return <div className="flex items-start gap-2">
+    <BlueMark mood={mood} className={cx('size-6 shrink-0', steps.length ? 'mt-2.5' : 'mt-1')} />
+    <div className="min-w-0 flex-1"><Steps run={run} steps={steps} label={label} /></div>
+  </div>
 }

@@ -1,13 +1,14 @@
 // "Gépem": every agent of the computer, live. The list by what each needs, the details of one beside or below it.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ArrowLeft, ChevronDown, ChevronRight, SquareTerminal, Square, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { ArrowLeft, ChevronDown, ChevronRight, SquareTerminal, Square, TriangleAlert, X } from 'lucide-react'
 import type { BlueCollision, BlueMachineRow, BlueMachineView, BlueState } from '../../types'
 import { api } from '../api'
 import { cx, errorText } from '../shell/ui'
 import { COLUMN } from './Conversation'
-import { GROUPS, groupOf, metaOf, search, stateDot, stateWord, titleOf } from './fleet'
+import { GROUPS, PROGRAM, groupOf, metaOf, orderOf, search, signOf, stateDot, stateWord, titleOf, waitingNews } from './fleet'
+import { Flip, fadeIn, grow } from './flip'
 import { clock } from './model'
-import { Btn, Composer, Flags, IconBtn, TopBar, type OnError } from './parts'
+import { Btn, Composer, Flags, IconBtn, Skeleton, TopBar, type OnError } from './parts'
 
 interface Props {
   state: BlueState
@@ -60,21 +61,51 @@ function Fleet({ selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'o
   const [query, setQuery] = useState('')
   /** null: nothing was chosen, so a long group starts closed. */
   const [open, setOpen] = useState<boolean | null>(null)
-  /** All collisions, not only the first ones. */
-  const [more, setMore] = useState(false)
+  /** Agents that began to wait at the last look: their cards call once. */
+  const [calling, setCalling] = useState<readonly string[]>([])
+  const waited = useRef<Set<string> | null>(null)
   const list = useRef<HTMLDivElement>(null)
-  usePoll(() => api.blue.machineView().then((v) => { setView(v); setError('') }, (err) => setError(errorText(err))), 5000)
+  const panel = useRef<HTMLElement>(null)
+  /** Where the details are about to grow from; back: they are closing into this agent's card. */
+  const moving = useRef<{ from: DOMRect; back?: string } | null>(null)
+  usePoll(() => api.blue.machineView().then((v) => {
+    const { waiting: now, news } = waitingNews(waited.current, v.rows)
+    waited.current = now
+    setCalling((c) => news.length || c.length ? news : c)
+    setView(v); setError('')
+  }, (err) => setError(errorText(err))), 5000)
 
   const rows = view?.rows ?? []
   const searched = rows.length >= 10 ? search(rows, query) : rows
   const searching = rows.length >= 10 && !!query.trim()
   const row = rows.find((r) => r.id === selected) ?? null
   const waiting = rows.filter((r) => groupOf(r.state) === 'waiting').length
-  const close = (): void => {
-    const back = [...list.current?.querySelectorAll<HTMLElement>('[data-agent]') ?? []].find((el) => el.dataset.agent === selected)
-    onSelect(null)
-    back?.focus()
+  const cardOf = (id: string | null): HTMLElement | undefined => [...list.current?.querySelectorAll<HTMLElement>('[data-agent]') ?? []].find((el) => el.dataset.agent === id)
+  const openCard = (id: string, from?: DOMRect): void => {
+    const start = from ?? cardOf(id)?.getBoundingClientRect()
+    if (start && id !== selected) moving.current = { from: start }
+    onSelect(id)
   }
+  const close = (): void => {
+    if (panel.current && selected) moving.current = { from: panel.current.getBoundingClientRect(), back: selected }
+    onSelect(null)
+  }
+  // After the layout has changed: the list has its new width, and the card its new place.
+  useLayoutEffect(() => {
+    const move = moving.current
+    moving.current = null
+    if (!move) return
+    if (move.back !== undefined) {
+      const card = cardOf(move.back)
+      card?.focus()
+      return card && grow(move.from, card.getBoundingClientRect())
+    }
+    const el = panel.current
+    if (!el) return
+    cardOf(selected)?.scrollIntoView({ block: 'nearest' })
+    fadeIn(el)
+    return grow(move.from, el.getBoundingClientRect())
+  }, [selected])
 
   // Headings and rows are siblings in one list: a row that changes its group moves, and keeps its focus.
   const items: ReactNode[] = []
@@ -83,32 +114,39 @@ function Fleet({ selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'o
     if (!of.length) continue
     const folds = group === 'rest' && of.length > 8 && !searching
     const shown = !folds || (open ?? of.some((r) => r.id === selected))
-    const heading = 'px-3 text-xs font-medium text-muted-foreground'
-    items.push(<li key={group}>{folds
-      ? <button type="button" aria-expanded={shown} onClick={() => setOpen(!shown)} className={cx(heading, 'mt-3 flex min-h-11 w-full items-center gap-2 rounded-lg text-left hover:bg-secondary [&_svg]:size-4')}>
+    const heading = 'px-1 text-xs font-medium text-muted-foreground'
+    items.push(<li key={group} data-flip={`h:${group}`} className="col-span-full">{folds
+      ? <button type="button" aria-expanded={shown} onClick={() => setOpen(!shown)} className={cx(heading, 'mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg text-left hover:bg-secondary [&_svg]:size-4')}>
         {shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}{label} ({of.length})</button>
-      : <h2 className={cx(heading, 'pt-4 pb-1')}>{label} ({of.length})</h2>}</li>)
-    if (shown) for (const r of of) items.push(<Row key={r.id} row={r} current={r.id === selected} onOpen={() => onSelect(r.id)} />)
+      : <h2 className={cx(heading, 'pt-2')}>{label} ({of.length})</h2>}</li>)
+    if (shown) for (const r of of) items.push(<Row key={r.id} row={r} current={r.id === selected} calling={calling.includes(r.id)} onOpen={(from) => openCard(r.id, from)} />)
   }
+  const grid = 'grid grid-cols-1 gap-2 @xl:grid-cols-2'
 
   return <div className="@container flex min-h-0 flex-1 flex-col">
     <p role="status" className="sr-only">{view ? `${waiting ? `${waiting} ügynök vár rád.` : ''} ${view.collisions.length ? 'Van, ahol ketten dolgoznak ugyanazon.' : ''}` : ''}</p>
     <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
-      <div ref={list} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className={cx(COLUMN, 'py-3')}>
+      <div ref={list} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+        <div className={cx(COLUMN, '@container py-3')}>
           {error && <p role="alert" className="mb-3 rounded-lg bg-destructive/15 px-3 py-2 text-destructive [overflow-wrap:anywhere]">{error}{view && ` Az alábbi lista ekkori: ${clock(view.at)}.`}</p>}
-          {!view ? !error && <p role="status" className="text-muted-foreground">Körülnézek a gépeden…</p> : <>
-            {(more ? view.collisions : view.collisions.slice(0, 3)).map((c) => <Warning key={`${c.a} ${c.b}`} collision={c} rows={rows} onOpen={onSelect} />)}
-            {view.collisions.length > 3 && <Btn quiet aria-expanded={more} onClick={() => setMore(!more)} className="mb-2 -ml-3">{more ? 'Kevesebb ütközés' : `Még ${view.collisions.length - 3} ütközés`}</Btn>}
+          {!view ? !error && <>
+            <p role="status" className="sr-only">Körülnézek a gépeden…</p>
+            <div aria-hidden className={grid}>{Array.from({ length: 6 }, (_, i) => <div key={i} className="flex gap-3 rounded-xl bg-card p-3 ring-1 ring-border">
+              <Skeleton className="size-9 shrink-0 rounded-lg" />
+              <div className="flex min-w-0 flex-1 flex-col gap-2 py-0.5"><Skeleton className="h-3.5 w-3/4" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-1/2" /></div>
+            </div>)}</div>
+          </> : <>
+            <Warnings collisions={view.collisions} rows={rows} onOpen={openCard} />
             {rows.length >= 10 && <input type="search" aria-label="Keresés az ügynökök között" placeholder="Keresés: név, repó, ág" value={query} onChange={(e) => setQuery(e.target.value)}
               className="min-h-11 w-full rounded-lg bg-card px-3 ring-1 ring-input placeholder:text-muted-foreground" />}
             {!rows.length ? <p className="py-5 text-muted-foreground">Most egy ügynök sem fut. Indíts egyet a tmuxban a <code className="font-mono text-xs">claude</code> vagy a <code className="font-mono text-xs">codex</code> paranccsal, vagy kérd meg BLUE-t, és itt megjelenik.</p>
               : !searched.length ? <p role="status" className="py-5 text-muted-foreground">Nincs ilyen ügynök.</p>
-                : <ul>{items}</ul>}
+                // Out of scroll anchoring: a card that moves must not take the scroll position with it.
+                : <Flip order={orderOf(rows)}><ul className={cx(grid, '[overflow-anchor:none]')}>{items}</ul></Flip>}
           </>}
         </div>
       </div>
-      {selected && view && <section aria-label="Az ügynök részletei" onKeyDown={(e) => { if (e.key === 'Escape') close() }}
+      {selected && view && <section ref={panel} aria-label="Az ügynök részletei" onKeyDown={(e) => { if (e.key === 'Escape') close() }}
         className="flex h-[64%] min-h-0 shrink-0 flex-col border-t border-border @3xl:h-auto @3xl:w-1/2 @3xl:border-t-0 @3xl:border-l">
         {row ? <Detail key={row.id} row={row} drafts={drafts} onClose={close} onError={onError} />
           : <div className="p-4"><p role="status" className="text-muted-foreground">Ez az ügynök már nincs a listán.</p><Btn autoFocus className="mt-3" onClick={close}>Bezárás</Btn></div>}
@@ -117,29 +155,75 @@ function Fleet({ selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'o
   </div>
 }
 
-function Row({ row, current, onOpen }: { row: BlueMachineRow; current: boolean; onOpen: () => void }) {
+/** The project at a glance, and on its corner the colour of the state; the words beside it say both. */
+function Sign({ row }: { row: BlueMachineRow }) {
+  const { letters, hue } = signOf(row.repo ?? PROGRAM[row.kind])
+  return <span aria-hidden className="relative shrink-0">
+    {/* A dark ground with light letters of the same hue reads on any theme. */}
+    <span style={{ '--sign': hue } as CSSProperties} className={cx('grid size-9 place-items-center rounded-lg text-xs font-semibold', row.repo ? 'bg-[oklch(0.45_0.09_var(--sign))] text-[oklch(0.97_0.02_var(--sign))]' : 'bg-accent text-foreground')}>{letters}</span>
+    <span className={cx('absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-card', stateDot(row.state))} />
+  </span>
+}
+
+function Stuck({ text, className }: { text: string; className?: string }) {
+  return <span className={cx('flex items-start gap-1.5 text-xs text-busy', className)}>
+    <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+    <span dir="auto" className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]"><span className="sr-only">Elakadás: </span>{text}</span>
+  </span>
+}
+
+function Row({ row, current, calling, onOpen }: { row: BlueMachineRow; current: boolean; calling: boolean; onOpen: (from: DOMRect) => void }) {
   const title = titleOf(row)
-  return <li>
-    <button type="button" data-agent={row.id} aria-current={current || undefined} onClick={onOpen}
-      className={cx('flex min-h-14 w-full items-start gap-3 rounded-lg px-3 py-2 text-left hover:bg-secondary', current && 'bg-secondary')}>
-      <span aria-hidden className={cx('mt-1.5 size-2 shrink-0 rounded-full', stateDot(row.state))} />
+  const waits = groupOf(row.state) === 'waiting'
+  return <li data-flip={row.id} className="min-w-0">
+    <button type="button" data-agent={row.id} aria-current={current || undefined} onClick={(e) => onOpen(e.currentTarget.getBoundingClientRect())}
+      className={cx('flex h-full min-h-14 w-full items-start gap-3 rounded-xl p-3 text-left ring-1 hover:bg-secondary', current ? 'bg-secondary ring-ring' : cx('bg-card', waits ? 'ring-claude/50' : 'ring-border'), calling && 'motion-safe:animate-call')}>
+      <Sign row={row} />
       <span className="min-w-0 flex-1">
-        <span dir="auto" title={title} className="block truncate text-sm">{title}</span>
-        <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]"><span className={groupOf(row.state) === 'waiting' ? 'font-medium text-claude' : 'text-foreground'}>{stateWord(row.state)}</span> · {metaOf(row)}</span>
+        <span dir="auto" title={title} className="block truncate text-sm font-medium">{title}</span>
+        <span className="line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"><span className={waits ? 'font-medium text-claude' : 'text-foreground'}>{stateWord(row.state)}</span> · {metaOf(row)}</span>
+        {row.last && <span dir="auto" title={row.last} className="mt-1 block truncate text-xs text-foreground/80">{row.last}</span>}
+        {row.stuck && <Stuck text={row.stuck} className="mt-1" />}
       </span>
     </button>
   </li>
 }
 
-function Warning({ collision: c, rows, onOpen }: { collision: BlueCollision; rows: BlueMachineRow[]; onOpen: (id: string) => void }) {
+type OpenAgent = (id: string) => void
+
+/** One line however many there are; the files and the buttons are a click away. */
+function Warnings({ collisions, rows, onOpen }: { collisions: BlueCollision[]; rows: BlueMachineRow[]; onOpen: OpenAgent }) {
   const [all, setAll] = useState(false)
+  if (!collisions.length) return null
+  const each = collisions.map((c) => <Warning key={`${c.a} ${c.b}`} collision={c} rows={rows} onOpen={onOpen} />)
+  if (collisions.length === 1) return <div className="mb-2">{each}</div>
+  return <div className="mb-2">
+    <FoldLine open={all} onClick={() => setAll(!all)}><span className="min-w-0 flex-1">{collisions.length} ütközés: többen dolgoznak ugyanazon</span></FoldLine>
+    {all && <div className="mt-2 flex flex-col gap-2 motion-safe:animate-rise">{each}</div>}
+  </div>
+}
+
+function FoldLine({ open, onClick, children }: { open: boolean; onClick: () => void; children: ReactNode }) {
+  return <button type="button" aria-expanded={open} onClick={onClick} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-1 text-left font-medium ring-1 ring-busy/50 hover:bg-secondary">
+    <TriangleAlert aria-hidden className="size-4 shrink-0 text-busy" />
+    {children}
+    {open ? <ChevronDown aria-hidden className="size-4 shrink-0" /> : <ChevronRight aria-hidden className="size-4 shrink-0" />}
+  </button>
+}
+
+function Warning({ collision: c, rows, onOpen }: { collision: BlueCollision; rows: BlueMachineRow[]; onOpen: OpenAgent }) {
+  const [open, setOpen] = useState(false)
   const name = (id: string): string => { const r = rows.find((x) => x.id === id); return r ? titleOf(r) : 'egy ügynök' }
-  return <section aria-label="Ütközés" className="mb-3 rounded-xl px-3 py-2 ring-1 ring-busy/50 [overflow-wrap:anywhere]">
-    <h2 dir="auto" className="font-semibold">Ketten dolgoznak ugyanazon: {name(c.a)} és {name(c.b)}</h2>
-    <p className="mt-0.5 text-xs text-muted-foreground">{c.repo} · {c.kind === 'folder' ? 'ugyanabban a mappában' : 'ugyanazok a fájlok két munkafában'}</p>
-    {c.files.length > 0 && <ul className="mt-1 font-mono text-xs select-text">{(all ? c.files : c.files.slice(0, 3)).map((f) => <li key={f}>{f}</li>)}</ul>}
-    {c.files.length > 3 && <Btn quiet aria-expanded={all} onClick={() => setAll(!all)} className="-ml-3">{all ? 'Kevesebb' : `Még ${c.files.length - 3} fájl`}</Btn>}
-    <div className="flex flex-wrap gap-2 py-1">{[c.a, c.b].map((id) => <Btn key={id} title={name(id)} onClick={() => onOpen(id)} className="max-w-full"><span className="min-w-0 max-w-[220px] truncate">Megnyitás: {name(id)}</span></Btn>)}</div>
+  return <section aria-label="Ütközés" className="[overflow-wrap:anywhere]">
+    <FoldLine open={open} onClick={() => setOpen(!open)}>
+      <span className="line-clamp-2 min-w-0 flex-1 @xl:line-clamp-1">Ketten dolgoznak ugyanazon: <bdi>{name(c.a)}</bdi> és <bdi>{name(c.b)}</bdi></span>
+      {c.files.length > 0 && <span className="shrink-0 text-xs text-muted-foreground"><span aria-hidden>· </span>{c.files.length} fájl</span>}
+    </FoldLine>
+    {open && <div className="px-3 pt-2 motion-safe:animate-rise">
+      <p className="text-xs text-muted-foreground">{c.repo} · {c.kind === 'folder' ? 'ugyanabban a mappában' : 'ugyanazok a fájlok két munkafában'}</p>
+      {c.files.length > 0 && <ul tabIndex={0} aria-label="Közös fájlok" className="mt-1 max-h-40 overflow-y-auto font-mono text-xs select-text">{c.files.map((f) => <li key={f}>{f}</li>)}</ul>}
+      <div className="flex flex-wrap gap-2 py-2">{[c.a, c.b].map((id) => <Btn key={id} title={name(id)} onClick={() => onOpen(id)} className="max-w-full"><span className="min-w-0 max-w-[220px] truncate">Megnyitás: {name(id)}</span></Btn>)}</div>
+    </div>}
   </section>
 }
 
@@ -183,13 +267,15 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   const show = <Btn onClick={() => void api.blue.machineShow(row.id).catch(onError)}><SquareTerminal aria-hidden />Megnyitás a terminálban</Btn>
 
   return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-    <header className="flex shrink-0 items-start gap-2">
-      <div className="min-w-0 flex-1 pl-1">
+    <header className="flex shrink-0 items-start gap-3">
+      <Sign row={row} />
+      <div className="min-w-0 flex-1">
         <h2 ref={heading} tabIndex={-1} dir="auto" title={title} className="truncate text-base font-semibold outline-none!">{title}</h2>
-        <p className="flex items-start gap-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"><span aria-hidden className={cx('mt-1 size-2 shrink-0 rounded-full', stateDot(row.state))} /><span className="min-w-0"><span className="text-foreground">{stateWord(row.state)}</span> · {metaOf(row)}</span></p>
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]"><span className="text-foreground">{stateWord(row.state)}</span> · {metaOf(row)}</p>
       </div>
       <IconBtn label="Részletek bezárása" onClick={onClose}><X /></IconBtn>
     </header>
+    {row.stuck && <Stuck text={row.stuck} className="shrink-0 px-1" />}
     <pre ref={screen} tabIndex={0} aria-label="Az utolsó sorok" onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8 }}
       className="m-0 min-h-28 flex-1 overflow-auto rounded-lg bg-card p-3 font-mono text-xs leading-5 whitespace-pre-wrap ring-1 ring-border select-text [overflow-wrap:anywhere]">{lines ?? (readError ? '' : 'Olvasom…')}</pre>
     {readError && <p role="alert" className="shrink-0 text-xs text-destructive">{readError}</p>}
