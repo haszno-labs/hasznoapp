@@ -208,6 +208,9 @@ export function parsePrompt(screen: string): { text: string; options: { key: str
   return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
 }
 
+/** Everything that writes goes one after another, so two never run into each other: BLUE's window and the side chat too. */
+let sending: Promise<unknown> = Promise.resolve()
+
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {
     const child = execFile(file, args, { env: deps.env, timeout: 8000, maxBuffer: 4_000_000, windowsHide: true }, (err, out) => err ? reject(err) : resolve(out))
@@ -265,8 +268,6 @@ export function createMachine(deps: MachineDeps): Machine {
     return parsePrompt(await tmux(server, ['capture-pane', '-p', '-J', '-t', pane]))
   }
 
-  /** Everything that writes goes one after another, so two never run into each other. */
-  let sending: Promise<unknown> = Promise.resolve()
   function inTurn<T>(work: () => Promise<T>): Promise<T> {
     const job = sending.then(work)
     sending = job.catch(() => undefined)

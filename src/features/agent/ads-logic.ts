@@ -18,17 +18,17 @@ export const ADS_WRITE_TOOLS: ReadonlySet<string> = new Set([
 
 // ---------- tool names ----------
 
-export interface ToolRef { server: 'haszno' | typeof ADS_SERVER; tool: string }
+export interface ToolRef { server: 'haszno' | 'computer' | typeof ADS_SERVER; tool: string }
 
 /** The one place that understands the adapter's `mcp__<server>__<tool>` prefix. */
 export function parseToolName(name: string | undefined): ToolRef | null {
-  const match = name?.match(/^mcp__(haszno-ads|haszno)__(.+)$/)
+  const match = name?.match(/^mcp__(haszno-ads|haszno|computer)__(.+)$/)
   return match ? { server: match[1] as ToolRef['server'], tool: match[2] } : null
 }
 
 /** UI label: the title the adapter gave, or the bare tool name without the MCP prefix. */
 export function stripToolPrefix(text: string): string {
-  return text.replace(/^mcp__haszno(?:-ads)?__/, '')
+  return text.replace(/^mcp__(?:haszno(?:-ads)?|computer)__/, '')
 }
 
 // ---------- permission policy ----------
@@ -176,13 +176,14 @@ export function parseToolOutput(raw: unknown): Record<string, unknown> | undefin
 export interface McpHttpServer { type: 'http'; name: string; url: string; headers: { name: string; value: string }[] }
 export interface McpStdioServer { type: 'stdio'; name: string; command: string; args: string[]; env: { name: string; value: string }[] }
 
-export function buildMcpServers(opts: { mcpUrl: string; token: string; adsCommand?: string; adsOnly?: boolean }): (McpHttpServer | McpStdioServer)[] {
+export function buildMcpServers(opts: { mcpUrl: string; token: string; adsCommand?: string; adsOnly?: boolean; computer?: { url: string; key: string } }): (McpHttpServer | McpStdioServer)[] {
   const servers: (McpHttpServer | McpStdioServer)[] = []
   if (!opts.adsOnly) {
     servers.push({ type: 'http', name: 'haszno', url: opts.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${opts.token}` }] })
   }
   // env stays empty: the CLI reads its own Google Ads config; the Haszno token is not handed to it by the app.
   if (opts.adsCommand) servers.push({ type: 'stdio', name: ADS_SERVER, command: opts.adsCommand, args: ['ads', 'mcp'], env: [] })
+  if (opts.computer) servers.push({ type: 'http', name: 'computer', url: opts.computer.url, headers: [{ name: 'Authorization', value: `Bearer ${opts.computer.key}` }] })
   return servers
 }
 

@@ -57,6 +57,7 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
   A panelen az olvasó eszközök kérdés nélkül futnak, minden módosítás és minden olyan lekérdezés előtt, amely kreditbe kerülhet, külön jóváhagyást kér. Korábbi, csak olvasási kulcsnál a **Módosítási jog megadása** gomb adja meg a jogot.
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
+- **A jobb oldali panelről a gép ügynökeit is irányítja** (Linux és macOS): látja a tmuxban futó Claude Code- és Codex-paneleket, újat nyit, üzen nekik, válaszol a kérdésükre, megállítja őket. A megnézésre beszélgetésenként egyszer kér engedélyt, minden beavatkozásra külön, a teljes szöveggel. Parancssora magának BLUE-nak itt sincs.
 - **BLUE az egész Hasznót eléri:** termékek, árak, rendelések, ügyfelek, visszaküldések, üzenetek, időpontfoglalás, hirdetések, állások, blog, statisztika, piaci adatok.
   Olvasni kérdés nélkül olvas. **Minden módosítás előtt jóváhagyást kér**: látod, mit és miért tenne, és pontosan az fut le, egyszer. A kérés egy óra múlva, a futás végén és kulcscserénél érvényét veszti.
   Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá. A munkások csak a saját oldalukat érik el.
@@ -98,8 +99,17 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **Ami a haszno.com-on át megy:** a te üzeneteid, BLUE neked írt válaszai és összefoglalója, a mentett vázlatok listája, az ügynökök neve és állapota,
   a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
   lista és a javaslatok nem. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
-- **Telefonról a gép többi része zárva marad.** A telefonról indított futás a Hasznót látja, a gépet nem; módosítás ott is csak a jóváhagyásoddal történik, amit a telefonon is megadhatsz. Ha a gépet is látó futásba írsz a telefonról, onnantól abban
+- **Telefonról a gép többi része zárva marad, amíg a gépnél be nem kapcsolod.** A telefonról indított futás a Hasznót látja, a gépet nem; módosítás ott is csak a jóváhagyásoddal történik, amit a telefonon is megadhatsz. Ha a gépet is látó futásba írsz a telefonról, onnantól abban
   a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, és BLUE a gép többi részét már nem láthatja, és böngészőt sem állíthat meg vagy indíthat újra.
+- **Telefonról is irányíthatja a gépet** (külön kapcsoló az **Egész gép** alatt, alapból ki; csak az appban állítható, és ahhoz a Haszno-kulcshoz
+  tartozik, amellyel bekapcsoltad). Bekapcsolva a telefonos üzenet után is látja és vezetheti a többi ügynököt. Minden változtatást te hagysz jóvá, a
+  telefonon is; egy másik ügynök kérdésére adott válasz, és ami nem fér ki egészben, a gépnél vár. A telefon a kért műveletet mutatja, a többi ügynök
+  képernyőjét nem, és miután BLUE a gépen dolgozott, a válaszai és az összefoglalója csak a gépnél olvashatók.
+- **A telefonon BLUE válaszai is olvashatók** (az előző kapcsoló alatt, csak azzal együtt, alapból ki, ugyanahhoz a kulcshoz kötve). Bekapcsolva ezek
+  a telefonon is látszanak, így a haszno.com-on át olyan szöveg is kikerülhet, amit BLUE a gépeden olvasott.
+- **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
+  (a Haszno egy oldala, vagy amit te írtál be a gépnél). A vázlatról készült kép a telefonra is átmegy, a böngészőről készült csak az előző kapcsolóval. A haszno.com a legutóbbi 30 képet őrzi,
+  legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.
 - Egyszerre egy gép lehet összekötve. Kikapcsoláskor az app törli a kapcsolatot a haszno.com-ról, és a még el nem indult üzeneteket eldobja.
