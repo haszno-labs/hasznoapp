@@ -316,10 +316,11 @@ const PLAN = { title: 'Nagy cél', steps: STEPS }
 const FIRST = { id: 'tmux:default:%5' }
 type Rig = Awaited<ReturnType<typeof setUp>>
 const states = async (r: Rig): Promise<string[] | undefined> => (await r.state()).run!.plan?.steps.map((s) => s.state)
-async function approve(t: TestContext, r: Rig): Promise<void> {
+/** step: with a mocked clock, how far it moves on each look. */
+async function approve(t: TestContext, r: Rig, step = 0): Promise<void> {
   assert.equal((await r.tool('propose_plan', PLAN)).isError, undefined)
   await r.call('blue.answer', (await r.asks())[0]!.id, true)
-  await until(t, () => r.told().includes('Jóváhagyva'))
+  await until(t, () => r.told().includes('Jóváhagyva'), step)
 }
 
 test('one yes starts every step exactly as shown, asked even in free mode', { skip }, (t) => rig(t, true, async (r) => {
@@ -356,7 +357,8 @@ test('stop in the middle starts no further step', { skip }, (t) => rig(t, false,
 test('a step that cannot start is marked and told, the others go on; all done closes the plan once', { skip }, (t) => rig(t, false, async (r) => {
   mockClock(t)
   r.knobs.broken = 'Kettő'
-  await approve(t, r)
+  await approve(t, r, 250)
+  assert.equal((await r.tool('finish_run', { summary: 'Kész.' })).isError, true)
   assert.deepEqual(await states(r), ['working', 'failed', 'working'])
   assert.match(r.told(), /nem indult el: Kettő\. There is no such folder/)
   r.knobs.agents = r.knobs.agents.map((a) => ({ ...a, state: 'idle' }))
@@ -365,6 +367,8 @@ test('a step that cannot start is marked and told, the others go on; all done cl
   assert.deepEqual(await states(r), ['done', 'failed', 'done'])
   assert.equal(r.told().split('minden ügynöke megállt').length, 2)
   assert.equal(r.told().split('Megállt, akit követsz').length, 3)
+  // The yes to the plan lets BLUE message them, so no words of a screen come in unasked.
+  assert.equal(r.told().includes('első sor'), false)
 }))
 
 test('messages to the agents of a plan need no new yes until shop data is read; prompts still do', { skip }, (t) => rig(t, false, async (r) => {
@@ -399,6 +403,7 @@ test('a working agent in the same folder is warned about and listed as a collisi
   r.knobs.agents = [agent(1, { folder }), agent(2, { folder })]
   assert.match((await r.tool('list_machine')).content[0]!.text!, /collisions[^]*folder/)
   assert.match((await r.tool('start_machine', { ...START, folder })).content[1]!.text!, /^Warning/)
+  assert.match((await r.asks())[0]!.why, /már dolgozik valaki: Agent 1, Agent 2/)
 }))
 
 test('the owner sees and tells the agents without BLUE asking; a busy panel is tried again', { skip }, (t) => rig(t, false, async (r) => {

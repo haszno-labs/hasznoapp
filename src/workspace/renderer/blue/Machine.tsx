@@ -60,6 +60,8 @@ function Fleet({ selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'o
   const [query, setQuery] = useState('')
   /** null: nothing was chosen, so a long group starts closed. */
   const [open, setOpen] = useState<boolean | null>(null)
+  /** All collisions, not only the first ones. */
+  const [more, setMore] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   usePoll(() => api.blue.machineView().then((v) => { setView(v); setError('') }, (err) => setError(errorText(err))), 5000)
 
@@ -96,7 +98,8 @@ function Fleet({ selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'o
         <div className={cx(COLUMN, 'py-3')}>
           {error && <p role="alert" className="mb-3 rounded-lg bg-destructive/15 px-3 py-2 text-destructive [overflow-wrap:anywhere]">{error}{view && ` Az alábbi lista ekkori: ${clock(view.at)}.`}</p>}
           {!view ? !error && <p role="status" className="text-muted-foreground">Körülnézek a gépeden…</p> : <>
-            {view.collisions.map((c) => <Warning key={`${c.a} ${c.b}`} collision={c} rows={rows} onOpen={onSelect} />)}
+            {(more ? view.collisions : view.collisions.slice(0, 3)).map((c) => <Warning key={`${c.a} ${c.b}`} collision={c} rows={rows} onOpen={onSelect} />)}
+            {view.collisions.length > 3 && <Btn quiet aria-expanded={more} onClick={() => setMore(!more)} className="mb-2 -ml-3">{more ? 'Kevesebb ütközés' : `Még ${view.collisions.length - 3} ütközés`}</Btn>}
             {rows.length >= 10 && <input type="search" aria-label="Keresés az ügynökök között" placeholder="Keresés: név, repó, ág" value={query} onChange={(e) => setQuery(e.target.value)}
               className="min-h-11 w-full rounded-lg bg-card px-3 ring-1 ring-input placeholder:text-muted-foreground" />}
             {!rows.length ? <p className="py-5 text-muted-foreground">Most egy ügynök sem fut. Indíts egyet a tmuxban a <code className="font-mono text-xs">claude</code> vagy a <code className="font-mono text-xs">codex</code> paranccsal, vagy kérd meg BLUE-t, és itt megjelenik.</p>

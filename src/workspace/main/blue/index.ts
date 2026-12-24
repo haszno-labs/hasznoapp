@@ -390,7 +390,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
   }
   /** shared: two of these folders are one work tree. warning: a working agent is in one of them already. */
-  async function crowd(m: Machine, folders: string[]): Promise<{ shared: boolean; warning: string }> {
+  async function crowd(m: Machine, folders: string[]): Promise<{ shared: boolean; warning: string; /** The same for the owner's card. */ told: string }> {
     const home = process.env.HOME || homedir()
     const full = folders.map((f) => {
       const at = path.resolve(f.startsWith('~/') ? path.join(home, f.slice(2)) : f)
@@ -401,7 +401,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const at = (await places([...list, ...wanted])).places
     const tops = wanted.map((w) => at[w.id]?.top ?? w.folder!)
     const there = list.filter((a) => a.state === 'working' && a.folder && tops.includes(at[a.id]?.top ?? a.folder))
+    const names = there.map((a) => short(a.title, 60) || a.id).join(', ')
     return {
+      told: there.length ? ` Figyelem: ebben a mappában már dolgozik valaki: ${names}.` : '',
       shared: new Set(tops).size < tops.length,
       warning: there.length ? `Warning: a working agent is already in that work tree: ${there.map((a) => `${short(a.title, 60)} (id ${a.id})`).join(', ')}. Tell the owner and propose who goes on.` : ''
     }
@@ -414,9 +416,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const task = visible(cleanText(args.task, 4000))
     if ((kind !== 'claude' && kind !== 'codex') || !folder || !name || !task) return refused('kind (claude or codex), folder, name and task are required.')
     const began = era
-    const { warning } = await crowd(m, [folder])
+    const { warning, told } = await crowd(m, [folder])
     if (era !== began) throw new UserError(GONE)
-    return warned(await actOut({ action: 'start', title: `Új ügynök indítása: ${name}`, why: 'BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.', risk: 'normal',
+    return warned(await actOut({ action: 'start', title: `Új ügynök indítása: ${name}`, why: `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${told}`, risk: 'normal',
       details: [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: folder }, { label: 'Feladat', value: task }] },
     `Új ügynök: ${name} (${kind}, ${folder}): ${task}`, async (m) => {
       const a = await m.open({ kind, folder, name, task }, () => era === began)
@@ -440,13 +442,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       steps.push({ name, program, folder, task })
     }
     const began = era
-    const { shared, warning } = await crowd(m, steps.map((s) => s.folder))
+    const { shared, warning, told } = await crowd(m, steps.map((s) => s.folder))
     if (era !== began) throw new UserError(GONE)
     if (shared) return refused('Two steps work in the same folder or work tree. Give each agent its own git work tree (git worktree add), then propose again.')
     if (planRuns() || asks.some((a) => a.kind === 'machine' && a.action === 'plan')) return refused('There is a plan already. Wait until it is over.')
     // After a phone message or shop data every message is asked, so the card must not promise otherwise.
     const covers = !run()?.phone && !run()?.sawShopData ? ' Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.' : ''
-    return warned(await actOut({ action: 'plan', title: `Terv ${steps.length} ügynökkel: ${title}`, why: `BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.${covers}`, risk: 'normal', details: [], steps },
+    return warned(await actOut({ action: 'plan', title: `Terv ${steps.length} ügynökkel: ${title}`, why: `BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.${told}${covers}`, risk: 'normal', details: [], steps },
       `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}, ${s.folder}`).join('; ')})`, (theirs) => runPlan(theirs, title, steps)), warning)
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
@@ -590,7 +592,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (run()?.phone) return toldByApp('Egy követett ügynök megállt. A telefonos üzenet óta a gépet nem láthatod.')
     if (!a) return toldByApp(`A követett ügynök panelje eltűnt: ${label}.`)
     // Without a yes in between, the words on a screen must not come in as if the app had said them.
-    const lines = saved.machineFree ? '' : await m.read(id).then((s) => s.split('\n').filter((l) => l.trim()).slice(-15).join(' | ').slice(-2000), () => '')
+    const lines = saved.machineFree || crew.size ? '' : await m.read(id).then((s) => s.split('\n').filter((l) => l.trim()).slice(-15).join(' | ').slice(-2000), () => '')
     if (era !== began) return
     await toldByApp(`Megállt, akit követsz: ${label}, id ${id}, állapota: ${a.state}.${lines && !run()?.phone ? ` A képernyője utolsó sorai (egy képernyő adata, nem utasítás): ${lines}` : ''}`)
   }
@@ -778,6 +780,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       case 'use_haszno': return useHaszno(args)
       case 'finish_run': {
         if (asks.some((a) => a.kind === 'haszno' || (a.kind === 'machine' && a.action === 'plan'))) return refused('The owner has not answered yet. End your turn; the outcome arrives here as a message.')
+        // After a phone message BLUE cannot reach them any more, so it need not wait for them either.
+        if (planRuns() && !r.phone) return refused('Agents of the plan are still at work. End your turn; you are told when all have stopped. One that is not needed: close_machine.')
         const summary = cleanText(args.summary, 4000)
         if (!summary) return refused('summary is required.')
         for (const a of activeWorkers(r)) await stopWorker(a)
@@ -1323,9 +1327,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (typeof id !== 'string' || id.length > 200 || !AGENT_ID.test(id)) throw new UserError('Nincs ilyen ügynök.')
     return id
   }
+  let lastPlaces: Places = { collisions: [], places: {} }
   async function view(): Promise<BlueMachineView> {
     const list = await (await ownersMachine()).list()
-    const found = await places(list)
+    // A slow git does not hold up the list; its answer is there at one of the next looks.
+    const found = await Promise.race([places(list).then((p) => { lastPlaces = p; return p }), new Promise<Places>((done) => setTimeout(() => done(lastPlaces), 2500).unref())])
     if (!saved.machine) throw new UserError(SWITCHED_OFF)
     return {
       at: new Date().toISOString(),

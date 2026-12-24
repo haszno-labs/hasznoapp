@@ -12,7 +12,7 @@ const agent = (id: string, folder: string, state = 'idle'): MachineAgent => ({ i
 /** A temporary home with its own git config, and a repository "bolt" whose origin/main is its first commit. */
 function sandbox(run: (s: { box: string; repo: string; env: NodeJS.ProcessEnv; git: (cwd: string, ...args: string[]) => void; write: (dir: string, file: string, text?: string) => void }) => Promise<void>): () => Promise<void> {
   return async () => {
-    const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hc-')))
+    const box = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'hc-')))
     try {
       const config = path.join(box, 'gitconfig')
       writeFileSync(config, '[user]\n\tname = t\n\temail = t@example.invalid\n[core]\n\tautocrlf = false\n')
@@ -99,5 +99,7 @@ test('a filter of the folder\'s own config is not run', sandbox(async ({ box, re
   utimesSync(path.join(repo, 'a.txt'), new Date(0), new Date(0))
   const found = await createCollide({ git: 'git', env })([agent('1', repo)])
   assert.equal(found.places['1']?.changed, 0)
+  git(repo, 'config', 'lfs.extension.x.clean', 'echo ran')
+  assert.deepEqual((await createCollide({ git: 'git', env })([agent('1', repo)])).places, {})
   assert.ok(!existsSync(path.join(repo, 'ran.marker')) && !existsSync(path.join(box, 'ran.marker')))
 }))

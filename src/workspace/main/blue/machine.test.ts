@@ -7,9 +7,9 @@ import { test } from 'node:test'
 import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, parsePrompt, parseWorkers, titleState } from './machine'
 
 test('an agent counts only while it has the terminal', () => {
-  const kindOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
+  const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
     ' 40 1 Ss+ zsh', ' 41 40 SN codex exec munka', ' 50 1 Ss+ bash', ' 51 50 Tl claude', ' 60 1 Ss bash', ' 61 60 S+ tail -f codex.log'].join('\n'))
-  assert.deepEqual([10, 20, 30, 40, 50, 60, 99].map(kindOf), ['claude', null, 'codex', null, null, null, null])
+  assert.deepEqual([10, 20, 30, 40, 50, 60, 99].map(agentOf), [{ kind: 'claude', pid: 12 }, null, { kind: 'codex', pid: 31 }, null, null, null, null])
 })
 
 test('the title says who waits', () => assert.deepEqual(['✳ Kész', '⠐ Dolgozik', 'bash'].map(titleState), ['idle', 'working', 'unknown']))

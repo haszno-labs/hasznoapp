@@ -76,13 +76,13 @@ export function createCollide(deps: { git: string; env: NodeJS.ProcessEnv }): (a
 
   const treeOf = kept(async (top): Promise<Tree> => {
     // A filter of the repository's own config would be run by status; the owner's global ones stay.
-    const filters = (await git(top, ['config', '-z', '--show-scope', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$'], [1])).split('\0')
+    const filters = (await git(top, ['config', '-z', '--show-scope', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$|^lfs\\.extension\\.'], [1])).split('\0')
     const off: string[] = []
     for (let i = 0; i + 1 < filters.length; i += 2) {
       if (filters[i] !== 'local' && filters[i] !== 'worktree') continue
       const key = filters[i + 1]
-      // -c ends the name at the first "=", so such a filter cannot be switched off.
-      if (key.includes('=')) throw new Error('unsafe filter name')
+      // -c ends the name at the first "=", so such a filter cannot be switched off. git-lfs runs its extensions.
+      if (key.includes('=') || key.startsWith('lfs.')) throw new Error('unsafe filter name')
       off.push('-c', `${key}=${key.endsWith('.required') ? 'false' : ''}`)
     }
     const status = await git(top, [...off, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'])
