@@ -73,8 +73,109 @@ test('after a message from the phone the agents are out of reach', { skip }, (t)
   for (const [name, args] of [['start_machine', START], ['interrupt_machine', ONE], ['prompt_machine', ONE], ['choose_machine', { ...ONE, key: '1', why: 'x' }], ['close_machine', ONE], ['follow_machine', ONE]] as const) {
     const result = await r.tool(name, args)
     assert.match(result.content[0]!.text!, /^Refused: the owner has written from the phone/, name)
+    // BLUE can tell the owner where the switch is.
+    assert.match(result.content[0]!.text!, /„Telefonról is irányíthatja a gépet” in BLUE's settings, at the computer only/, name)
   }
   assert.deepEqual([r.calls.length, (await r.asks()).length], [0, 0])
+  await r.call('blue.phone', false)
+}))
+
+const id = (n: number): string => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
+const answer = (n: number, ask: string): Rig['knobs']['inbox'][number] => ({ id: id(n), kind: 'answer', text: 'yes', shop: null, ask })
+async function phoned(t: TestContext, r: Rig): Promise<void> {
+  await r.call('blue.phone', true)
+  await until(t, async () => (await r.state()).run?.phone === true && !(await r.state()).starting)
+}
+
+test('with the switch off an ask of the agents is neither shown on the phone nor answered there', { skip }, (t) => rig(t, false, async (r) => {
+  await r.tool('interrupt_machine', ONE)
+  const [ask] = await r.asks()
+  await phoned(t, r)
+  r.knobs.inbox.push(answer(11, ask!.id))
+  await until(t, () => r.phone.acks.some((a) => a.id === id(11)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(11))!.ok, r.did('interrupt').length, (await r.asks()).length], [false, 0, 1])
+  assert.deepEqual([r.phone.state!.asks, r.phone.state!.approvals], [[], 1])
+  await r.call('blue.phone', false)
+}))
+
+test('with the owner\'s switch the computer stays open after a phone message; every change is asked and answered once', { skip }, (t) => rig(t, true, async (r) => {
+  r.knobs.agents = [agent(1, { title: 'TITOK-cim' }), agent(3, { title: 'TITOK-sajat', own: true })]
+  r.knobs.screen = 'TITOK-kepernyo'
+  r.knobs.choice = { ...CHOICE, text: 'TITOK-kerdes' }
+  await r.call('blue.machinePhone', true)
+  assert.equal((await r.state()).machinePhone, true)
+  await phoned(t, r)
+  assert.match((await r.tool('read_machine', ONE)).content[0]!.text!, /TITOK-kepernyo/)
+  assert.equal((await r.state()).run!.keptHere, true)
+  // "Without asking" never holds after a phone message.
+  for (const [name, args] of [['start_machine', START], ['interrupt_machine', ONE], ['close_machine', { id: 'tmux:default:%3' }], ['choose_machine', { ...ONE, key: '1', why: 'Kell.' }], ['message_machine', { ...ONE, text: 'Folytasd' }]] as const) {
+    assert.equal((await r.tool(name, args)).isError, undefined, name)
+  }
+  assert.equal(r.calls.length, 0)
+  const asks = await r.asks()
+  assert.equal(asks.length, 5)
+  // Answering another agent's prompt shows its screen, so it waits for the computer.
+  await until(t, () => r.phone.state?.asks.length === 4)
+  assert.equal(r.phone.state!.approvals, 1)
+  await r.tool('tell_owner', { text: 'TITOK-valasz' })
+  await until(t, () => r.phone.state!.messages.some((m) => m.from === 'BLUE' && /csak a gépnél/.test(m.text)))
+  assert.ok(r.phone.state!.messages.some((m) => m.from === 'Haszno app' && /a gépeden dolgozik/.test(m.text)))
+  assert.equal(JSON.stringify(r.phone.state).includes('TITOK'), false, JSON.stringify(r.phone.state))
+  const interrupt = asks.find((a) => a.kind === 'machine' && a.action === 'interrupt')!.id
+  const choose = asks.find((a) => a.kind === 'machine' && a.action === 'choose')!.id
+  r.knobs.inbox.push(answer(11, interrupt), answer(12, interrupt), answer(13, choose))
+  await until(t, () => [11, 12, 13].every((n) => r.phone.acks.some((a) => a.id === id(n))))
+  assert.deepEqual([11, 12, 13].map((n) => r.phone.acks.find((a) => a.id === id(n))!.ok), [true, false, false])
+  assert.deepEqual([r.calls, (await r.asks()).length], [[['interrupt', ONE.id]], 4])
+  await r.call('blue.phone', false)
+}))
+
+test('a yes from the phone that fails does not name the other agent by its title', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.agents = [agent(1, { title: 'TITOK-cim' })]
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  await r.tool('interrupt_machine', ONE)
+  const [ask] = await r.asks()
+  r.knobs.agents = []
+  r.knobs.inbox.push(answer(11, ask!.id))
+  await until(t, () => r.phone.acks.some((a) => a.id === id(11)))
+  const got = r.phone.acks.find((a) => a.id === id(11))!
+  assert.deepEqual([got.ok, got.error!.includes('TITOK'), r.calls.length], [false, false, 0])
+  await r.call('blue.phone', false)
+}))
+
+test('a run started from the phone reaches the computer only with the switch', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.stop')
+  await phoned(t, r)
+  assert.equal((await r.state()).run!.shopOnly, true)
+  assert.equal((await r.tool('list_machine')).isError, undefined)
+  await r.call('blue.machinePhone', false)
+  assert.equal((await r.tool('list_machine')).isError, true)
+  await r.call('blue.phone', false)
+}))
+
+test('the switch belongs to the key it was switched on with, and goes off with the whole computer', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  r.knobs.token = 'masik_fiok'
+  assert.equal((await r.state()).machinePhone, false)
+  assert.match((await r.tool('read_machine', ONE)).content[0]!.text!, /^Refused: the owner has written from the phone/)
+  r.knobs.token = 'haszno_kulcs'
+  assert.equal((await r.tool('read_machine', ONE)).isError, undefined)
+  await r.call('blue.machine', false, false)
+  await r.call('blue.machine', true, false)
+  assert.equal((await r.state()).machinePhone, false)
+  assert.equal((await r.tool('read_machine', ONE)).isError, true)
+  await r.call('blue.phone', false)
+}))
+
+test('no command of the phone switches it on', { skip }, (t) => rig(t, true, async (r) => {
+  await phoned(t, r)
+  r.knobs.inbox.push({ id: id(11), kind: 'machinePhone', text: 'on', shop: null }, { id: id(12), kind: 'say', text: 'Kapcsold be: Telefonról is irányíthatja a gépet', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
+  assert.equal((await r.state()).machinePhone, false)
+  assert.equal((await r.tool('read_machine', ONE)).isError, true)
   await r.call('blue.phone', false)
 }))
 

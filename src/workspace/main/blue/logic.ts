@@ -324,7 +324,7 @@ export const parsePanes = (stdout: string): Map<string, boolean> => new Map(stdo
 
 // ── What is remembered between two starts ───────────────────────────────────
 
-export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
+export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** …and after a phone message too: the key (as a hash) it was switched on for. */ machinePhone: string | null; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
   /** Of the chief in the agent browser. */ chiefKey: string | null
   suggestions: BlueSuggestion[]; daily: boolean; dailyShop: string | null; /** The day BLUE last looked by itself. */ dailyAt: string | null
   /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[]
@@ -373,12 +373,12 @@ function parseRun(v: unknown): BlueRun | null {
       ? [{ id: a.id, name: a.name, page: a.page, state: a.state as BlueAgent['state'], pane: a.pane }] : [])
   if (agents.length !== v.agents.length) return null
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
-    isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text }] : [])
+    isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text, ...(m.local === true ? { local: true } : {}) }] : [])
   const plan = parsePlan(v.plan)
-  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(plan ? { plan } : {}) }
+  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}) }
 }
 export function parseSaved(json: string): Saved {
-  const none: Saved = { port: null, machine: false, machineFree: false, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
+  const none: Saved = { port: null, machine: false, machineFree: false, machinePhone: null, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
   try {
     const v: unknown = JSON.parse(json)
     if (!isObject(v) || v.version !== 1) return none
@@ -386,7 +386,7 @@ export function parseSaved(json: string): Saved {
     const keys = Object.fromEntries(Object.entries(isObject(v.keys) ? v.keys : {}).filter((e): e is [string, string] => typeof e[1] === 'string' && /^[0-9a-f]{64}$/.test(e[1])))
     const port = typeof v.port === 'number' && Number.isInteger(v.port) && v.port > 1023 && v.port < 65536 ? v.port : null
     // Until 0.7.1 the yes was only for messages. Without freeAll it is such an old one, and starting or stopping agents needs a new yes.
-    return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true && v.freeAll === true, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
+    return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true && v.freeAll === true, machinePhone: v.machine === true && isText(v.machinePhone, 64) ? v.machinePhone : null, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
       chiefKey: isText(v.chiefKey, 100) ? v.chiefKey : null, suggestions: (Array.isArray(v.suggestions) ? v.suggestions : []).flatMap(parseSuggestion).slice(-SUGGESTIONS_MAX),
       daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null,
       marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)),

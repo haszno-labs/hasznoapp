@@ -5,7 +5,7 @@ import { appendHeard, daysText, firstScreen, mayTakeFocus, otherHits, ruleText, 
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
 const base: BlueState = {
-  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, asks: [],
+  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machinePhone: false, asks: [],
   suggestions: [{ id: 's1', at: '2026-12-24T06:00:00Z', shop: null, page: null, title: 'Képek', why: 'Nagyok.', task: 'Kicsinyítsd.', sawMachine: false }],
   daily: false, phone: { on: false, link: 'off', note: null, address: '' }, attachCommand: '', memories: [], rules: [], offers: [], schedules: [], digest: null, limit: null, mini: false
 }

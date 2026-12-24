@@ -34,9 +34,11 @@ export interface PhoneState {
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
   /** Changes in Haszno that wait for the owner's yes. */
-  asks: Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>[]
+  asks: PhoneAsk[]
   shops: BlueShop[]
 }
+/** An ask as the phone shows it. */
+export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** answer: text is 'yes' or 'no', ask is what is answered. */
 export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer'; text: string; shop: string | null; ask?: string }
 
@@ -45,30 +47,34 @@ const cut = (text: string, max: number): string => text.slice(0, max).replace(/[
 const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, max)), max)
 
 /** Only what the phone can show whole, word for word, may be answered there; the rest waits at the computer. */
-export const fitsPhone = (a: BlueHasznoAsk, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
+export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
   d.label.length <= 60 && d.value.length <= 500 && !(sawMachine && hideSecrets(`${d.label}: ${d.value}`) !== `${d.label}: ${d.value}`))
 
+/** Stands for words that stay on the computer. */
+export const KEPT_HERE = 'BLUE ebben a futásban a gépen is dolgozott, ezért ezt a szöveget csak a gépnél olvashatod.'
+
 /** run: null when there is none, or when it belongs to another key. */
-export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']; approvals: number; asks?: readonly BlueHasznoAsk[] }): Omit<PhoneState, 'shops'> {
+export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
   const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
-  const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : out(r?.agents.find((a) => a.id === id)?.name, 80) || 'Ügynök'
+  // BLUE names its agents itself, so after it has worked on the computer the names and pages stay here too.
+  const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : (!r?.keptHere && out(r?.agents.find((a) => a.id === id)?.name, 80)) || 'Ügynök'
   const messages = (r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
     // The words of another agent of the computer never leave it, and neither do BLUE's words to one, or to its workers.
     if (m.from === 'machine' || m.to === 'machine') return []
     // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
     if (!r?.ownWords && m.from === 'owner' && m.text === r?.goal) return []
     const from = m.kind === 'save' ? nameOf(m.from) : m.from === 'owner' && m.to === BLUE_ID ? 'owner' : m.from === BLUE_ID && m.to === 'owner' ? 'BLUE' : m.from === 'app' && m.to === 'owner' ? 'Haszno app' : null
-    const text = out(m.text, 2000)
+    const text = m.local ? KEPT_HERE : out(m.text, 2000)
     return from && text ? [{ at: m.at, from, kind: m.kind, text }] : []
   })
   return {
     status: o.status,
     shop: r?.shop ?? null,
     goal: r?.ownWords ? out(r.goal, 4000) : null,
-    summary: r?.summary ? out(r.summary, 4000) : null,
+    summary: r?.summary ? r.keptHere ? KEPT_HERE : out(r.summary, 4000) : null,
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
-      .map((a) => ({ name: out(a.name, 80), page: a.page === null ? null : out(a.page, 80), state: a.state })),
+      .map((a) => ({ name: r?.keptHere ? nameOf(a.id) : out(a.name, 80), page: a.page === null || r?.keptHere ? null : out(a.page, 80), state: a.state })),
     messages: messages.slice(-MESSAGES_MAX),
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length,
     asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))

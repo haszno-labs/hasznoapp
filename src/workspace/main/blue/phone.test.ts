@@ -8,7 +8,7 @@ import type { BlueRun, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import { parseSaved, type PhoneHandled } from './logic'
-import { createPhone, fitState, parseCommand, phoneView, type PhoneCommand, type PhoneState } from './phone'
+import { createPhone, fitState, parseCommand, KEPT_HERE, phoneView, type PhoneCommand, type PhoneState } from './phone'
 
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const DEVICE = '00000000-0000-4000-8000-0000000000dd'
@@ -290,6 +290,20 @@ test('nothing of the other agents, of orders to workers or of suggestions is in 
   assert.equal(json.includes('TITOK'), false, json)
   assert.equal(json.includes('%1'), false)
   assert.deepEqual([view.goal, view.approvals, view.messages.map((x) => [x.from, x.kind])], [null, 2, [['owner', 'message'], ['BLUE', 'message'], ['Főoldal', 'save']]])
+})
+
+test('after BLUE has worked on the computer for the phone, its own words and its agents\' names stay there', () => {
+  const at = '2026-12-24T10:00:00.000Z'
+  const run: BlueRun = { id: 'a1', goal: 'Cél', createdAt: at, state: 'finished', shop: 'bolt', summary: 'TITOK-osszefoglalo', survey: false, shopOnly: true, sawMachine: true, draft: null, phone: true, ownWords: true, keptHere: true,
+    agents: [{ id: 'blue', name: 'BLUE', page: null, state: 'working', pane: '%1' }, { id: 'w-1', name: 'TITOK-nev', page: 'titok-oldal', state: 'done', pane: '%2' }],
+    messages: [{ at, from: 'blue', to: 'owner', kind: 'message', text: 'TITOK-valasz', local: true }, { at, from: 'w-1', to: 'owner', kind: 'save', text: 'titok-oldal', local: true }] }
+  const view = phoneView({ run, status: 'finished', approvals: 0 })
+  assert.equal(/titok/i.test(JSON.stringify(view)), false, JSON.stringify(view))
+  assert.deepEqual([view.goal, view.summary, view.messages.map((m) => m.from), view.agents.map((a) => a.name)], ['Cél', KEPT_HERE, ['BLUE', 'Ügynök'], ['BLUE', 'Ügynök']])
+  // It outlives a restart of the app, and the switch is never on without the whole computer.
+  const saved = parseSaved(JSON.stringify({ version: 1, run, machinePhone: 'abc' }))
+  assert.deepEqual([saved.run!.keptHere, saved.run!.messages.map((m) => m.local), saved.machinePhone], [true, [true, true], null])
+  assert.equal(parseSaved(JSON.stringify({ version: 1, machine: true, machinePhone: 'abc' })).machinePhone, 'abc')
 })
 
 test('the state stays within 64 KB by leaving out the oldest messages', () => {
