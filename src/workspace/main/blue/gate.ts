@@ -4,6 +4,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { ToolDef } from './logic'
+import { ReportBusy } from './report'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string; text?: undefined }
 export interface ToolResult { content: ToolContent[]; isError?: boolean }
@@ -99,7 +100,8 @@ export function createHaszno(url: string, fetcher: typeof fetch = fetch) {
   async function rpc(token: string, method: string, params: unknown): Promise<Record<string, unknown>> {
     const res = await fetcher(url, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      // 'x-haszno-client' tells Haszno's diagnostics that the call is BLUE's (admin: BLUE diagnosztika).
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-haszno-client': 'blue' },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params })
     })
     const body = await res.text()
@@ -123,6 +125,16 @@ export function createHaszno(url: string, fetcher: typeof fetch = fetch) {
       })
       if (res.status === 409) throw new Error('A vázlat azóta újra változott, ezért a visszavonás elvinné azt is. A szerkesztő előzményeiben választhatsz verziót.')
       if (!res.ok) throw new Error(`A visszavonás nem sikerült (${res.status}). A szerkesztő előzményeiben is visszaállíthatod.`)
+    },
+    /** For the team's diagnostics: names and categories only (report.ts). An older Haszno answers 404, which is fine. */
+    report: async (token: string, events: readonly unknown[]): Promise<void> => {
+      const res = await fetcher(new URL('/api/blue/device/report', url).href, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ events })
+      })
+      if (res.status === 429) throw new ReportBusy('report 429')
+      if (!res.ok && res.status !== 404) throw new Error(`report ${res.status}`)
     },
     call: async (token: string, name: string, args: unknown): Promise<ToolResult> => {
       const r = await rpc(token, 'tools/call', { name, arguments: args })

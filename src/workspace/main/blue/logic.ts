@@ -199,6 +199,9 @@ export const WORKER_TEAM_TOOLS: readonly ToolDef[] = [
   tool('report', 'Report to BLUE. Send "done" or "blocked" once, as the last thing before you end your turn.',
     { status: { type: 'string', enum: ['done', 'blocked', 'progress'] }, text: text('What changed and how you checked it, or what you need.') })
 ]
+const TEAM_NAMES = new Set([...BLUE_TEAM_TOOLS, ...MACHINE_TOOLS, ...WORKER_TEAM_TOOLS].map((t) => t.name))
+/** A tool an agent of the team can really have; any other name is the agent's own words. */
+export const isKnownTool = (name: string): boolean => TEAM_NAMES.has(name) || isTeamTool(name)
 
 // ── Instructions ────────────────────────────────────────────────────────────
 
