@@ -418,13 +418,13 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     effectiveScope: () => tokens.get()?.scope ?? null,
     sessionStale: () => !!current && currentAds !== adsCommandOf(adsCache?.info),
     pairUrl: new URL('/app/asztali-app', agentCtx.appOrigin).href,
-    async autoPair(scopes) {
+    async autoPair(scopes, refused) {
       // No new key that could not be used either.
       if (withheld()) return null
       // Asked before and after: a key made while the account was changing must not be filed under the wrong one.
       const before = await accounts?.current()
       if (!before) return null
-      const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch, scopes)
+      const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch, scopes, undefined, refused)
       return (await accounts?.current())?.id === before.id ? result : null
     },
     getSession: () => current,
@@ -696,7 +696,13 @@ function installFeatures(): void {
       workspace = installWorkspace(workspaceCtx, app.getPath('userData'), {
         origin: workspaceCtx.appOrigin,
         get: () => agentKey?.() ?? null,
-        connect: () => { workspaceCtx.showWindow(); agentPanel?.open() },
+        connect: async () => {
+          const result = await agentPanel?.grantWrite()
+          // The rest happens in the main window: the panel, or the approval page.
+          if (!result || result === 'panel' || result === 'approval') workspaceCtx.showWindow()
+          if (!result) agentPanel?.open()
+          return typeof result === 'object' ? result.refused : null
+        },
         openEditor: () => workspaceCtx.navigate(new URL('/app/webshop/editor', workspaceCtx.appOrigin).href)
       }, {
         home: app.getPath('home'),
