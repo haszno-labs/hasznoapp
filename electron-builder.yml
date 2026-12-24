@@ -60,6 +60,8 @@ mac:
   identity: "-"
   # Ad hoc aláírással a hardened runtime nem töltené be az Electron keretrendszerét.
   hardenedRuntime: false
+  extendInfo:
+    NSMicrophoneUsageDescription: A Haszno a mikrofont csak diktáláskor használja, miután rákattintottál.
 protocols:
   - name: Haszno
     schemes:

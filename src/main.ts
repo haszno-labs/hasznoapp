@@ -67,6 +67,8 @@ function openedAtLoginOnMac(): boolean {
 // Hungarian UI: haszno.com picks its language from navigator.language / Accept-Language. Without this the app
 // inherits the OS locale and haszno.com offers „Looks like you speak English — switch to English?”.
 app.commandLine.appendSwitch('lang', process.env.HASZNO_LANG || 'hu')
+// Without it Chromium offers no voice on Linux, and BLUE's answers cannot be read aloud.
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-dispatcher')
 const ASSETS_DIR = path.join(app.getAppPath(), 'assets')
 
 interface WindowState extends Rectangle {

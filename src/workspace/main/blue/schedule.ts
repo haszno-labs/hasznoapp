@@ -97,7 +97,7 @@ export function pendingToday(items: Schedule[], now: Date): { schedule: Schedule
 
 /** The goal of the run. BLUE's own proposal stays marked as that. */
 export const scheduledGoal = (s: Schedule): string =>
-  `[Időzített feladat${s.by === 'blue' ? ', a saját javaslatod, amit a tulajdonos bekapcsolt' : ''}: ${s.title}] A tulajdonos most nincs a gépnél. Nézz körül, javasolj és készíts elő; ami jóváhagyást kér, az várjon rá.\n${s.task}`
+  `[Időzített feladat${s.by === 'blue' ? ', a saját javaslatod, amit a tulajdonos bekapcsolt' : ''}: ${s.title}] A tulajdonos most nincs a gépnél. Most csak nézz körül és javasolj: módosítani és jóváhagyást kérni nem tudsz.\n${s.task}`
 
 // ── The store ───────────────────────────────────────────────────────────────
 
