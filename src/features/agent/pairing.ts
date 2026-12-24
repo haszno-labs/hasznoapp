@@ -52,7 +52,9 @@ export function isPairingPage(url: string, pairUrl: string, challenge?: string |
  */
 export async function pairFromSession(
   appOrigin: string, device: string, sessionFetch: typeof fetch, scopes: readonly AgentScope[] = ['write', 'read'],
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  /** Told why, when Haszno refuses the last scope asked for (not the owner, or a shop in Demó mode). */
+  refused?: (text: string) => void
 ): Promise<PairResult | null> {
   const [scope, ...rest] = scopes
   if (!scope) return null
@@ -67,7 +69,12 @@ export async function pairFromSession(
       redirect: 'error',
       signal: AbortSignal.timeout(10_000)
     })
-    if (started.status === 403) return await pairFromSession(appOrigin, device, sessionFetch, rest, fetchImpl)
+    if (started.status === 403) {
+      if (rest.length) return await pairFromSession(appOrigin, device, sessionFetch, rest, fetchImpl, refused)
+      const body = await started.json().catch(() => null) as { error?: unknown } | null
+      refused?.(typeof body?.error === 'string' && body.error ? body.error.slice(0, 200) : 'A Haszno ezt a jogot ennek a fióknak nem adja meg.')
+      return null
+    }
     if (started.status !== 201) return null
     const { code } = await started.json() as { code?: unknown }
     if (typeof code !== 'string') return null

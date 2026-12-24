@@ -282,6 +282,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     }
     current = state
     panel.classList.toggle('open', state.open)
+    panel.classList.toggle('ready', state.status.state === 'ready')
     document.documentElement.classList.toggle('dark', state.dark)
     scope.hidden = state.scope === null
     scope.textContent = state.scope === 'write' ? 'Módosíthat' : 'Csak olvasás'
@@ -349,6 +350,10 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   stop.onclick = cancel
   copy.onclick = () => { if (current?.command) bridge.copy(current.command) }
   input.oninput = refreshSend
+  // An example fills the box; the owner still sends it.
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ask]'))) {
+    button.onclick = () => { input.value = button.textContent ?? ''; refreshSend(); input.focus() }
+  }
   input.onkeydown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()
@@ -381,13 +386,18 @@ const style = `
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important}}
 header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
 .mark{width:24px;height:24px;flex:none}
-h1{font-size:16px;margin:0 auto 0 0}.chip{padding:3px 8px;border-radius:20px;background:var(--tint);color:var(--tint-ink);font-size:12px}
+h1{font-size:16px;margin:0 auto 0 0}.chip{padding:4px 10px;border-radius:20px;font-weight:600;background:var(--tint);color:var(--tint-ink);font-size:12px}
 button{border:0;border-radius:8px;background:var(--accent);color:#fff;padding:7px 10px;font:inherit;font-weight:600;cursor:pointer}
-button:disabled{opacity:.55;cursor:default}button.secondary{color:var(--soft-ink);background:var(--soft)}button.secondary:hover:enabled{background:var(--soft-hover)}.close{font-size:20px;line-height:1}
+button:disabled{opacity:.55;cursor:default}button.secondary{color:var(--soft-ink);background:var(--soft)}button.secondary:hover:enabled{background:var(--soft-hover)}.close{display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:50%;font-size:20px;line-height:1}
 button:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .body{min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;padding:14px;gap:10px}
 #messages{min-height:0;flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}
-#messages>*{flex-shrink:0}
+#messages>*{flex-shrink:0}#messages:empty{flex:0}
+#grant{background:var(--tint);border-color:transparent;color:var(--tint-ink)}#grant:has(#upgrade[hidden]){display:none}#grant button{width:100%;min-height:40px}
+#empty{display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px 6px;text-align:center}
+.panel.ready .body:has(#messages:empty) #empty{display:flex}
+#empty .mark{width:44px;height:44px;margin-bottom:6px}#empty h2{margin:0;font-size:18px}#empty p{color:var(--muted)}
+.asks{display:grid;gap:8px;width:100%;margin-top:12px}.asks button{min-height:44px;padding:10px 12px;border-radius:12px;text-align:left;font-weight:500}
 .user{position:relative;padding:7px 10px 7px 26px;border-radius:8px;background:var(--bubble);white-space:pre-wrap}.user::before{content:'❯';position:absolute;left:10px;color:var(--muted)}
 .line{position:relative;padding-left:18px}.line::before{content:'';position:absolute;left:2px;top:.5em;width:8px;height:8px;border-radius:50%;background:currentColor}
 .tool::before{background:var(--muted)}.tool.done::before{background:var(--ok)}.tool.failed::before{background:var(--bad)}
@@ -409,12 +419,14 @@ button:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outli
 #adsCommandRow{display:flex;align-items:center;gap:6px;margin-top:6px}
 #adsCommand{flex:1;min-width:0;padding:6px;overflow-wrap:anywhere}
 #adsCopy{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0}
-p{margin:0}#setup,#notice{overflow-wrap:anywhere}#status{white-space:pre-line}#notice{color:var(--tint-ink)}#notice.error{color:var(--bad)}
+p{margin:0}#setup,#notice{overflow-wrap:anywhere}#status{white-space:pre-line}#notice{padding:8px 10px;border-radius:10px;background:var(--tint);color:var(--tint-ink)}#notice.error{background:transparent;border:1px solid currentColor;color:var(--bad)}
 #setup:has(.actions button:not([hidden])) .actions{margin-top:8px}#command{display:block;margin-top:8px;padding:6px;white-space:pre-wrap}
 code{border-radius:4px;background:var(--code);padding:1px 3px}
-footer{border-top:1px solid var(--border);padding:10px 14px;display:grid;gap:8px}
-form{display:flex;gap:8px;align-items:flex-end}textarea{flex:1;min-width:0;resize:vertical;max-height:30vh;border:1px solid var(--border);border-radius:8px;padding:8px;font:inherit;color:inherit;background:var(--field)}textarea::placeholder{color:var(--muted)}
-small{font-size:12px;color:var(--muted)}
+footer{padding:10px 14px 12px;display:grid;gap:8px}
+form{display:flex;gap:8px;align-items:flex-end;padding:6px;border:1px solid var(--border);border-radius:16px;background:var(--field)}form:focus-within{border-color:var(--focus);box-shadow:0 0 0 3px var(--tint)}
+textarea{flex:1;min-width:0;resize:none;max-height:30vh;border:0;padding:6px 8px;font:inherit;color:inherit;background:transparent}textarea:focus-visible{outline:0}textarea::placeholder{color:var(--muted)}
+#send{min-height:36px;padding:0 14px;border-radius:12px}
+small{font-size:12px;color:var(--muted);text-align:center}
 `
 
 const script = `(${renderPanel.toString()})(window.hasznoAgent, (text) => {
@@ -428,7 +440,7 @@ export const AGENT_PANEL_HTML = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; base-uri 'none'; form-action 'none'">
 <style>${style}</style></head>
 <body><main class="panel" aria-label="BLUE, a Haszno ügynöke">
-  <header><svg class="mark" aria-hidden="true" viewBox="106 104 301 301" fill="none"><defs><linearGradient id="blueRibbon" x1="150" y1="370" x2="340" y2="200" gradientUnits="userSpaceOnUse"><stop stop-color="#1d4ed8"/><stop offset=".5" stop-color="#2f7df6"/><stop offset="1" stop-color="#38d6f5"/></linearGradient><clipPath id="blueEdge"><path d="M134 100h260v310H134z"/></clipPath></defs><path d="M134 114h36a35 35 0 0 1 35 35v43l-71 71z" fill="currentColor"/><path d="M344 290a70 70 0 0 1-140 0" stroke="currentColor" stroke-width="70"/><path d="M114 351 224.5 240.5A70 70 0 0 1 344 290" stroke="url(#blueRibbon)" stroke-width="70" clip-path="url(#blueEdge)"/></svg><h1>BLUE</h1><span id="scope" class="chip" hidden></span><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
+  <header><svg class="mark" aria-hidden="true" viewBox="106 104 301 301" fill="none"><defs><linearGradient id="blueRibbon" x1="150" y1="370" x2="340" y2="200" gradientUnits="userSpaceOnUse"><stop stop-color="#1d4ed8"/><stop offset=".5" stop-color="#2f7df6"/><stop offset="1" stop-color="#38d6f5"/></linearGradient><clipPath id="blueEdge"><path d="M134 100h260v310H134z"/></clipPath></defs><g id="blueMark"><path d="M134 114h36a35 35 0 0 1 35 35v43l-71 71z" fill="currentColor"/><path d="M344 290a70 70 0 0 1-140 0" stroke="currentColor" stroke-width="70"/><path d="M114 351 224.5 240.5A70 70 0 0 1 344 290" stroke="url(#blueRibbon)" stroke-width="70" clip-path="url(#blueEdge)"/></g></svg><h1>BLUE</h1><span id="scope" class="chip" hidden></span><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
   <div class="body">
     <p id="notice" role="status" hidden></p>
     <div id="setup" hidden><p id="status" role="status"></p><code id="command" hidden></code>
@@ -454,13 +466,25 @@ export const AGENT_PANEL_HTML = `<!doctype html>
     <details id="summary" hidden><summary id="summaryTitle"></summary><p id="summaryText" class="detail"></p>
       <div class="actions"><button id="execute" hidden>Javaslatok végrehajtása</button></div>
     </details>
+    <section id="grant" class="card"><p><strong>BLUE most csak olvas.</strong> Módosítási joggal vázlatot is menthet a boltodban, és itt minden módosítás előtt megkérdez.</p>
+      <div class="actions"><button id="upgrade" hidden>Módosítási jog megadása</button></div>
+    </section>
     <div id="messages" role="log" aria-label="Beszélgetés"></div>
+    <section id="empty" aria-label="Példák">
+      <svg class="mark" aria-hidden="true" viewBox="106 104 301 301" fill="none"><use href="#blueMark"/></svg>
+      <h2>Miben segítsek?</h2>
+      <p>Kérdezz a boltodról, vagy válassz egy példát.</p>
+      <div class="asks">
+        <button type="button" class="secondary" data-ask>Mely rendelések várnak még feladásra?</button>
+        <button type="button" class="secondary" data-ask>Hogyan alakult a forgalmam az elmúlt 30 napban?</button>
+        <button type="button" class="secondary" data-ask>Melyik terméken keresek a legkevesebbet?</button>
+      </div>
+    </section>
     <div id="working" hidden><span id="star" aria-hidden="true"></span><span id="word" role="status"></span><span id="elapsed"></span></div>
   </div>
   <footer>
     <button id="stop" class="secondary" hidden>Leállítás</button>
     <form id="composer"><textarea id="prompt" rows="2" aria-label="Üzenet" placeholder="Írj egy üzenetet…"></textarea><button id="send" disabled>Küldés</button></form>
-    <button id="upgrade" class="secondary" title="BLUE módosíthat is a boltodban. Itt minden módosítás előtt megkérdez." hidden>Módosítási jog megadása</button>
     <small>A saját Claude-előfizetésedet használja.</small>
   </footer>
 </main><script>${script}</script></body></html>`

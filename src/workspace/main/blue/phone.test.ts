@@ -331,7 +331,7 @@ test('from the phone only drafts; after a phone message the computer is asked ab
   let waiting: PhoneCommand[] = []
   const synced: string[] = []
   const blue = installBlue(main, {
-    socket, access: { origin: 'https://haszno.test', get: () => ({ token: 'haszno_kulcs', scope: 'write' }), connect: () => undefined, openEditor: () => undefined },
+    socket, access: { origin: 'https://haszno.test', get: () => ({ token: 'haszno_kulcs', scope: 'write' }), connect: async () => null, openEditor: () => undefined },
     find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? claude : p === 'fcc-worker' ? fcc : null, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
     haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
     fetch: (async (_url: string, init: RequestInit) => {

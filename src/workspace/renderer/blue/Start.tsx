@@ -1,5 +1,5 @@
 // The first screen: BLUE's mark, one question and the composer; example requests and suggestions below.
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { ChartColumn, Globe, Search, ShoppingBag, Square, Tag, Users, type LucideIcon } from 'lucide-react'
 import type { BlueShop, BlueState } from '../../types'
 import { api } from '../api'
@@ -17,6 +17,8 @@ interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => v
 export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, onSettings, onError }: Props) {
   const box = useRef<HTMLTextAreaElement>(null)
   const need = missing(state)
+  /** The key is being asked for: a second click would only be told to wait. */
+  const [connecting, setConnecting] = useState(false)
   const working = busy || state.starting
   const start = (): void => {
     if (need || working || !goal.trim()) return
@@ -46,7 +48,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           <h2 className="font-semibold">{need.title}</h2>
           <p className="mt-1 text-muted-foreground">{need.text}</p>
           {need.copy && <div className="mt-3"><CopyLine text={need.copy} /></div>}
-          {need.connect && <Btn primary className="mt-3" onClick={() => void api.blue.connect().catch(onError)}>{need.connect}</Btn>}
+          {need.connect && <Btn primary className="mt-3" disabled={connecting} onClick={() => { setConnecting(true); void api.blue.connect().catch(onError).finally(() => setConnecting(false)) }}>{connecting ? 'Kérés folyamatban…' : need.connect}</Btn>}
         </div>}
         <div>
           <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={setGoal} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={3}
