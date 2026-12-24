@@ -56,10 +56,12 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
   Ha nincs külön Claude Code a gépen, vagy régebbi, az adapterrel érkező változat fut.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
   A panelen az olvasó eszközök kérdés nélkül futnak, minden módosítás és minden olyan lekérdezés előtt, amely kreditbe kerülhet, külön jóváhagyást kér. Korábbi, csak olvasási kulcsnál a **Módosítási jog megadása** gomb adja meg a jogot.
-- Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 6 munkás fut.
+- Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 8 munkás fut, és új csak akkor indul, ha van hozzá elég szabad memória.
 - **BLUE az egész Hasznót eléri:** termékek, árak, rendelések, ügyfelek, visszaküldések, üzenetek, időpontfoglalás, hirdetések, állások, blog, statisztika, piaci adatok.
-  Olvasni kérdés nélkül olvas. **Minden módosítás előtt jóváhagyást kér**: látod, mit és miért tenne, és pontosan az fut le, egyszer. A kérés egy óra múlva, a futás végén és kulcscserénél érvényét veszti.
-  Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá. A munkások csak a saját oldalukat érik el.
+  Olvasni kérdés nélkül olvas, és **vázlatot is kérdés nélkül ment** (a weboldalét és a blogét); minden mentést látsz a futás üzenetei között.
+  **Minden más módosítás előtt jóváhagyást kér**, a törlés és a közzététel előtt is: látod, mit és miért tenne, és pontosan az fut le, egyszer. A kérés egy óra múlva, a futás végén és kulcscserénél érvényét veszti.
+  Amire nincs külön eszköz, azt a Haszno API-n át is módosíthatja, de csak hívásonkénti jóváhagyással: a módszert, a címet és a teljes tartalmat látod, és ez mindig magas kockázatú kérés.
+  Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá, az API-n át a fizetéshez, az előfizetéshez és az admin címekhez sem. A munkások csak a saját oldalukat érik el.
 - **A weboldal változásai vázlatba kerülnek.** Közzétenni BLUE csak a jóváhagyásoddal tud, a munkások egyáltalán nem.
 - Ha BLUE bolti adatot (rendelést, üzenetet, ügyfelet) olvasott, onnantól abban a futásban a vázlatba nem kerülhet új külső cím.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.

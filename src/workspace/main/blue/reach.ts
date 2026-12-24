@@ -20,13 +20,33 @@ const REFUSED = new Set([
 ])
 const CLOSED_PATH = /^(?:(?:api[-_])?(?:tokens?|keys?)|auth|oauth|team|members?|invites?|accounts?|sessions?|credentials?|secrets?|device|device-code|pair|pairing)$|api[-_]?key|token|secret|password|credential/i
 
+/** For the generic call only, for every method: also whole words inside a segment, and what costs money or gives access. */
+const CLOSED_API = /(?:^|[-_.])(?:o?auth\d?|logins?|keys?|passkeys?|teams?|members?|memberships?|invit(?:es?|ations?)|accounts?|users?|sessions?|admins?|billing|payments?|payouts?|checkouts?|subscri(?:be|bers?|ptions?)|credits?|wallets?)(?:[-_.]|$)/i
+/** BLUE's own link to the phone, and the ways a call could be sent on inside another one, past this list. */
+const CLOSED_ROOT = /^\/api\/(?:blue|mcp|agent\/(?:api-calls|actions))(?:\/|$)/i
+/** A field that hands over a key: connecting a service is the owner's own step. */
+const KEY_FIELD = /token|secret|passw|credential|jelsz|(?:api|access|private|consumer|license)[-_]?key/i
+const holdsKey = (v: unknown): boolean => Array.isArray(v) ? v.some(holdsKey) : isObject(v) && Object.entries(v).some(([k, x]) => KEY_FIELD.test(k) || holdsKey(x))
+const API_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+
+/** Anything but a GET through the generic call: always the owner's yes, for this one call, at high risk. */
+export const isApiChange = (name: string, args: Record<string, unknown>): boolean => name === 'haszno_api_call' && args.method !== 'GET'
+/** The generic call in one spelling, with what the owner must read first at the top. */
+export function apiArgs(name: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (name !== 'haszno_api_call' || typeof args.method !== 'string') return args
+  const { method, path, ...rest } = args
+  return { method: method.toUpperCase(), path, ...rest }
+}
+
 /** Why this call is never made, or null. */
 export function refusedCall(name: string, args: Record<string, unknown>): string | null {
   if (REFUSED.has(name)) return 'Keys, tokens, accounts and the team are closed to BLUE. The owner does this in Haszno.'
   if (name !== 'haszno_api_call') return null
-  if (typeof args.method !== 'string' || args.method.toUpperCase() !== 'GET') return 'haszno_api_call may only GET here. Use the tool made for the change (find_haszno).'
-  // No encoded or unusual signs: the path that is judged is the path that is asked for.
-  if (typeof args.path !== 'string' || !/^\/api\/[\w./-]*$/.test(args.path) || args.path.split('/').some((s) => CLOSED_PATH.test(s))) return 'This address is closed to BLUE.'
+  const method = typeof args.method === 'string' ? args.method.toUpperCase() : ''
+  if (!API_METHODS.has(method)) return 'method must be GET, POST, PUT, PATCH or DELETE.'
+  // No encoded or unusual signs, no empty or dot segments: the path that is judged is the path that is asked for.
+  if (typeof args.path !== 'string' || !/^\/api(?:\/[\w-][\w.-]*)+$/.test(args.path) || CLOSED_ROOT.test(args.path) || args.path.split('/').some((s) => CLOSED_PATH.test(s) || CLOSED_API.test(s))) return 'This address is closed to BLUE.'
+  if (method !== 'GET' && (args.path.split('/').some((s) => /^(?:dis)?connect$/i.test(s)) || holdsKey([args.body, args.query]))) return 'Keys, passwords and connecting accounts are closed to BLUE. The owner does this in Haszno.'
   return null
 }
 
@@ -77,7 +97,7 @@ const TITLES: Readonly<Record<string, string>> = {
   haszno_memory_remember: 'Megjegyzés elmentése', haszno_memory_forget: 'Megjegyzés törlése', haszno_data_put: 'Adat mentése', haszno_data_delete: 'Adat törlése', haszno_data_delete_collection: 'Adatgyűjtemény törlése',
   haszno_api_call: 'Lekérdezés a Haszno API-ból'
 }
-const titleOf = (tool: ToolDef): string => TITLES[tool.name]
+export const titleOf = (tool: ToolDef): string => TITLES[tool.name]
   ?? (cleanText(tool.annotations?.title ?? tool.title, 120) || cleanText(cleanText(tool.description, 500).split(/(?<=[.!?])\s|\n/)[0], 120) || tool.name)
 
 /** Money, orders, publishing and what goes out to customers. */
@@ -90,6 +110,40 @@ const HIGH = new Set([
 ])
 export const riskOf = (tool: ToolDef): BlueHasznoAsk['risk'] =>
   tool.annotations?.destructiveHint === true || HIGH.has(tool.name) || (tool.name !== 'haszno_api_call' && HIGH_WORD.test(tool.name)) ? 'high' : 'normal'
+
+/**
+ * Saves of a DRAFT that run without the owner's yes; everything not named here is asked. Each only makes a new draft version
+ * (or, for an article, an unpublished one), and the server marks none of them destructive. The other draft saves (page batch,
+ * new page, page SEO, picture, brand, menu) are the team's own tools: guardCall judges them, and they ask nothing either.
+ * Not here, though they too touch only the draft: removing a section or a page.
+ */
+const DRAFT_SAVES = new Set([
+  'haszno_webshop_apply_theme_patch', 'haszno_webshop_update_content', 'haszno_webshop_add_section', 'haszno_webshop_reorder_sections',
+  'haszno_webshop_duplicate_page', 'haszno_webshop_undo', 'haszno_webshop_blog_save', 'haszno_blog_save'
+])
+/** Taking out, or putting something in the place of a whole list or a whole page. Anything unclear counts as that. */
+const takesOut = (op: unknown): boolean => !isObject(op) || typeof op.path !== 'string' || (op.op === 'replace'
+  ? /\/(?:pages(?:\/[^/]*)?|sections|columns|widgets)\/?$/.test(op.path)
+  : op.op !== 'add' || /\/(?:pages|sections|columns|widgets)\/?$/.test(op.path))
+export function savesDraft(tool: ToolDef, args: Record<string, unknown>): boolean {
+  // The server's word is needed here too: without it a tool counts as destructive.
+  if (!DRAFT_SAVES.has(tool.name) || tool.annotations?.destructiveHint !== false) return false
+  // haszno_blog_save changes a published article only with confirm; without it the server saves drafts alone.
+  if ('confirm' in args) return false
+  const ops = [args.ops ?? [], args.themePatch ?? []]
+  return ops.every(Array.isArray) && !ops.flat().some(takesOut)
+}
+/** An article is no part of the webshop's design draft, which "before and after" and the undo are about. */
+export const isBlog = (name: string): boolean => /^haszno_(?:webshop_)?blog_/.test(name)
+
+/** What a call without an error has really done: Haszno may only have tried it (dry), or put it on its own approval page (queued). */
+export function outcomeOf(answer: string): 'ran' | 'dry' | 'queued' {
+  try {
+    const v: unknown = JSON.parse(answer)
+    if (isObject(v)) return v.dryRun === true ? 'dry' : v.pending === true && typeof v.actionId === 'number' ? 'queued' : 'ran'
+  } catch { /* plain words */ }
+  return 'ran'
+}
 
 /** The arguments without signs that hide or turn words around: what the owner reads is what runs. */
 export function cleanArgs(v: unknown): unknown {
@@ -114,8 +168,10 @@ export function askDetails(args: Record<string, unknown>): BlueHasznoAsk['detail
 export const canonical = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) =>
   isObject(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x)
 
-export const askOf = (tool: ToolDef, details: BlueHasznoAsk['details'], why: string, id: string, at: string): BlueHasznoAsk =>
-  ({ id, kind: 'haszno', tool: tool.name, title: titleOf(tool), why, details, risk: riskOf(tool), at })
+export const askOf = (tool: ToolDef, details: BlueHasznoAsk['details'], why: string, id: string, at: string, args: Record<string, unknown> = {}): BlueHasznoAsk => {
+  const change = isApiChange(tool.name, args)
+  return { id, kind: 'haszno', tool: tool.name, title: change ? `Módosítás a Haszno API-n át (${String(args.method)})` : titleOf(tool), why, details, risk: change ? 'high' : riskOf(tool), at }
+}
 
 const plain = (t: string): string => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
@@ -126,5 +182,5 @@ export function findTools(tools: readonly ToolDef[], query: string, hidden: (nam
     const name = plain(t.name), title = plain(TITLES[t.name] ?? ''), about = plain(t.description ?? '')
     return { t, score: words.reduce((sum, w) => sum + (name.includes(w) ? 4 : 0) + (title.includes(w) ? 3 : 0) + (about.includes(w) ? 1 : 0), 0) }
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, FOUND_MAX)
-    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) }))
+    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) && !savesDraft(t, {}) }))
 }

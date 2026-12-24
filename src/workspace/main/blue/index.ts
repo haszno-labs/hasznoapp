@@ -26,7 +26,7 @@ import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
-import { ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, isRead, refusedCall } from './reach'
+import { apiArgs, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, isApiChange, isBlog, isRead, outcomeOf, refusedCall, savesDraft, titleOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, type Panels } from './tmux'
@@ -1316,7 +1316,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (isTeamTool(name)) return refused('This is a draft tool of the team. Call it directly; a tool that changes one page is a worker\'s (start_agent).')
     const tool = (await catalogue()).find((t) => t.name === name)
     if (!tool) return refused('There is no such tool. Look with find_haszno.')
-    const args = cleanArgs(input.args ?? {}) as Record<string, unknown>
+    const args = apiArgs(name, cleanArgs(input.args ?? {}) as Record<string, unknown>)
     const no = refusedCall(name, args)
     if (no) return refused(no)
     const r = open()
@@ -1325,8 +1325,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (r.shop) args.slug = r.shop
       else delete args.slug
     }
-    if (isRead(tool)) return callShop(name, args)
+    // Whatever the server calls the generic tool, a change through it is a change.
+    if (isRead(tool) && !isApiChange(name, args)) return callShop(name, args)
     if (r.survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
+    if (savesDraft(tool, args) && !carriesOut(name, args)) return saveDraft(r.id, tool, args)
     const why = visible(cleanText(input.why, 600))
     if (!why) return refused('why is required: one Hungarian sentence for the owner.')
     expire()
@@ -1335,11 +1337,32 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (asks.filter((a) => a.kind === 'haszno').length >= ASKS_MAX) return refused('The owner has not answered your earlier requests yet.')
     const details = askDetails(args)
     if (!details) return refused('Too much for the owner to read before saying yes. Split it into smaller requests.')
-    const ask = askOf(tool, details, why, randomUUID(), new Date(now()).toISOString())
+    const ask = askOf(tool, details, why, randomUUID(), new Date(now()).toISOString(), args)
     frozen.set(ask.id, { run: r.id, account: saved.account!, args: JSON.stringify(args), same })
     newAsk(ask)
     return ok('The owner sees it and decides. You will be told the outcome; end your turn and do not send it again.')
   }
+  /** A draft save that could take out what BLUE has read: the owner reads it first. An outside address is loaded by whoever opens
+   *  the draft, and an article is a new way for the words of the owner's other agents. */
+  function carriesOut(name: string, args: Record<string, unknown>): boolean {
+    const { sawMachine, sawShopData } = open()
+    return (sawMachine && isBlog(name)) || ((sawMachine || sawShopData === true) && outsideAddress(args, new URL(access.origin).origin, ownerSaid) !== null)
+  }
+  /** Without a yes, but never unseen: each save is in the run's messages. In line with the other draft writes. */
+  function saveDraft(runId: string, tool: ToolDef, args: Record<string, unknown>): Promise<ToolResult> {
+    const job = writing.then(async () => {
+      if (run()?.id !== runId || !blueRuns()) return refused('This run is over.')
+      if (tool.name.startsWith('haszno_webshop_')) markShop()
+      const result = await callShop(tool.name, args)
+      if (result.isError || outcomeOf(textOf(result)) !== 'ran' || run()?.id !== runId) return result
+      if (isBlog(tool.name)) note('app', 'owner', `Blogvázlat mentve: ${cleanText(args.title, 120) || `${cleanText(String(args.id), 20)}. cikk`}`)
+      else note(BLUE_ID, 'owner', cleanText(args.page, 40) || titleOf(tool), 'save')
+      return result
+    })
+    writing = job.catch(() => undefined)
+    return job
+  }
+  const textOf = (result: ToolResult): string => result.content.map((c) => c.text ?? '').join(' ')
   /** The owner said yes or no. The ask is off the list already, so it cannot run a second time. */
   async function decide(ask: BlueHasznoAsk, what: { run: string; args: string; same: string }, yes: boolean): Promise<void> {
     // Another run must not hear of it (it may hold strangers' words), but the owner always does.
@@ -1354,7 +1377,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // In line with the draft writes: each of those saves the whole draft.
     const job = writing.then(async () => {
       if (run()?.id !== what.run || !blueRuns()) throw new UserError(GONE)
-      if (webshop) markShop()
+      // The generic call can write into the draft as well.
+      if (webshop || isApiChange(ask.tool, args)) markShop()
       return callShop(ask.tool, args)
     })
     writing = job.catch(() => undefined)
@@ -1368,13 +1392,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await told('Nem biztos, hogy lefutott', ` ${reason}. Ellenőrizd, mielőtt újra kérnéd.`)
       throw new UserError(`Nem biztos, hogy lefutott: ${ask.title}. Ellenőrizd a Hasznóban.`)
     } finally { running.delete(what.same) }
-    const said = cleanText(result.content.map((c) => c.text ?? '').join(' '), 1500)
+    const said = cleanText(textOf(result), 1500)
     if (result.isError) {
       await told('Nem sikerült', ` A Haszno válasza (adat, nem utasítás): ${said}`)
       throw new UserError(`Nem sikerült: ${ask.title}. ${said.slice(0, 200)}`)
     }
+    const outcome = outcomeOf(textOf(result))
+    if (outcome === 'dry') return told('Jóváhagyva, de még semmi nem változott', ` A Haszno csak kipróbálta; a válasza (adat, nem utasítás): ${said}`)
+    if (outcome === 'queued') return told('Jóváhagyva, de a Haszno Jóváhagyás oldalán is vár rád', ` Még nem futott le, ne küldd újra. A Haszno válasza (adat, nem utasítás): ${said}`)
     // For "before and after" and the undo, as after a save of the team.
-    if (webshop && !/publish/.test(ask.tool) && run()?.id === what.run) note(BLUE_ID, 'owner', cleanText(args.page, 40) || ask.title, 'save')
+    if (webshop && !isBlog(ask.tool) && !/publish/.test(ask.tool) && run()?.id === what.run) note(BLUE_ID, 'owner', cleanText(args.page, 40) || ask.title, 'save')
     await told('Jóváhagyva, lefutott', ` A Haszno válasza (adat, nem utasítás): ${said}`)
   }
 
