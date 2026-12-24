@@ -60,11 +60,13 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 - **A jobb oldali panelről a gép ügynökeit is irányítja** (Linux és macOS): látja a tmuxban futó Claude Code- és Codex-paneleket, újat nyit, üzen nekik, válaszol a kérdésükre, megállítja őket. A megnézésre beszélgetésenként egyszer kér engedélyt, minden beavatkozásra külön, a teljes szöveggel. Parancssora magának BLUE-nak itt sincs.
 - **BLUE az egész Hasznót eléri:** termékek, árak, rendelések, ügyfelek, visszaküldések, üzenetek, időpontfoglalás, hirdetések, állások, blog, statisztika, piaci adatok.
   Olvasni kérdés nélkül olvas, és **vázlatot is kérdés nélkül ment** (a weboldalét és a blogét); minden mentést látsz a futás üzenetei között.
-  A vázlatnál is kérdez, ha a mentés elvenne vagy lecserélne valamit (szakaszt, listát, a bolt összes szövegét), ha nem tudni, melyik mentést vonná vissza, vagy ha egy ellenőrzésre beküldött cikket írna át.
+  A vázlatnál is kérdez, ha a mentés elvenne vagy lecserélne valamit (szakaszt, listát, a bolt összes szövegét), vagy üresen küldene egy mezőt. Visszavonni kérdés nélkül csak olyan mentést tud, amelyet abban a futásban ő vagy egy munkása készített.
+  Blogcikknél csak az új vázlat megy kérdés nélkül, és az, amelyet abban a futásban ő hozott létre, és azóta más nem szerkesztette. Minden más meglévő cikk mentése előtt kérdez, a vázlatoknál is.
   **Minden más módosítás előtt jóváhagyást kér**, a törlés és a közzététel előtt is: látod, mit és miért tenne, és pontosan az fut le, egyszer. A kérés egy óra múlva, a futás végén és kulcscserénél érvényét veszti.
   Amire nincs külön eszköz, azt a Haszno API-n át is módosíthatja, de csak hívásonkénti jóváhagyással: a módszert, a címet és a teljes tartalmat látod, és ez mindig magas kockázatú kérés.
   Webshopot csak a futás saját webshopjában módosíthat így, és a kérésen látod, melyik az. Amit az app nem tud ehhez kötni, azt elutasítja.
-  Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá, az API-n át a fizetéshez, a vásárláshoz, az előfizetéshez, a számlázó bekötéséhez és az admin címekhez sem. A munkások csak a saját oldalukat érik el.
+  Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá, az API-n át a fizetéshez, a vásárláshoz, az előfizetéshez, a számlázó bekötéséhez és az admin címekhez sem.
+  Ugyanígy zárva vannak az integrációk, a webhookok, az új titkos kulcs készítése és a modulok vagy csomagok bekapcsolása. Az API válaszaiban a kulcsnak látszó mezők értékét az app kitakarja, mielőtt BLUE megkapná. A munkások csak a saját oldalukat érik el.
 - **A weboldal változásai vázlatba kerülnek.** Közzétenni BLUE csak a jóváhagyásoddal tud, a munkások egyáltalán nem.
 - Ha BLUE bolti adatot (rendelést, üzenetet, ügyfelet) olvasott, onnantól abban a futásban a vázlatba nem kerülhet új külső cím.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.

@@ -1,7 +1,7 @@
 // BLUE's way to the rest of Haszno: which tool only reads, which is never run, and what the owner is shown before a
 // change. Pure parts; the rules are applied in the app, never by the prompt.
 import type { BlueHasznoAsk } from '../../types'
-import { cleanText, isObject, visible, type ToolDef } from './logic'
+import { cleanText, isObject, isWrite, visible, type ToolDef } from './logic'
 
 /** An ask dies after this. */
 export const ASK_MS = 60 * 60_000
@@ -22,11 +22,30 @@ const CLOSED_PATH = /^(?:(?:api[-_])?(?:tokens?|keys?)|auth|oauth|team|members?|
 
 /** For the generic call only, for every method: also whole words inside a segment, and what costs money or gives access. */
 const CLOSED_API = /(?:^|[-_.])(?:o?auth\d?|logins?|keys?|passkeys?|teams?|members?|memberships?|invit(?:es?|ations?)|accounts?|users?|sessions?|admins?|billing|pay|payments?|payouts?|purchas(?:es?|ing)|invoice[-_]?providers?|checkouts?|subscri(?:be|bers?|ptions?)|credits?|wallets?)(?:[-_.]|$)/i
+/** Addresses that make or hand out a secret, whatever they call it: a new one also ends the old one, and what used it stops. */
+const MAKES_KEY = /integration|rotat|regenerat|reissue|webhook/i
+/** On the paths of modules and plans these words start a subscription. */
+const PLAN_PATH = /(?:^|[-_.])(?:modules?|plans?|billing)(?:[-_.]|$)/i
+const STARTS_PLAN = /activat|enabl|subscri|upgrad|resum/i
 /** BLUE's own link to the phone, and the ways a call could be sent on inside another one, past this list. */
 const CLOSED_ROOT = /^\/api\/(?:blue|mcp|agent\/(?:api-calls|actions))(?:\/|$)/i
 /** A field that hands over a key: connecting a service is the owner's own step. Any name that ends in "key" counts (agentKey). */
 const KEY_FIELD = /token|secret|passw|credential|jelsz|(?:api|access|private|consumer|license)[-_]?key|keys?[-_]*$/i
 const holdsKey = (v: unknown): boolean => Array.isArray(v) ? v.some(holdsKey) : isObject(v) && Object.entries(v).some(([k, x]) => KEY_FIELD.test(k) || holdsKey(x))
+const HIDDEN = '[hidden by the app]'
+/**
+ * An answer of the generic call without the value of any field that is named like a key: a new secret must not reach BLUE, its
+ * messages, the phone or a log. JSON inside a text counts too. Haszno cuts a long answer in the middle, and what is no longer
+ * whole JSON ends before the first such name.
+ */
+export function hideKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(hideKeys)
+  if (isObject(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, KEY_FIELD.test(k) ? HIDDEN : hideKeys(x)]))
+  if (typeof v !== 'string') return v
+  if (/^\s*[[{"]/.test(v)) try { return JSON.stringify(hideKeys(JSON.parse(v))) } catch { /* cut, or no JSON */ }
+  for (const m of v.matchAll(/["']([^"'\\]+)\\*["']\s*:/g)) if (KEY_FIELD.test(m[1])) return v.slice(0, m.index) + HIDDEN
+  return v
+}
 const API_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 
 /** Anything but a GET through the generic call: always the owner's yes, for this one call, at high risk. */
@@ -69,8 +88,10 @@ export function refusedCall(name: string, args: Record<string, unknown>): string
   const method = typeof args.method === 'string' ? args.method.toUpperCase() : ''
   if (!API_METHODS.has(method)) return 'method must be GET, POST, PUT, PATCH or DELETE.'
   // No encoded or unusual signs, no empty or dot segments: the path that is judged is the path that is asked for.
-  if (typeof args.path !== 'string' || !/^\/api(?:\/[\w-][\w.-]*)+$/.test(args.path) || CLOSED_ROOT.test(args.path) || args.path.split('/').some((s) => CLOSED_PATH.test(s) || CLOSED_API.test(s))) return 'This address is closed to BLUE.'
-  if (method !== 'GET' && (args.path.split('/').some((s) => /^(?:dis)?connect$/i.test(s)) || holdsKey([args.body, args.query]))) return 'Keys, passwords and connecting accounts are closed to BLUE. The owner does this in Haszno.'
+  if (typeof args.path !== 'string' || !/^\/api(?:\/[\w-][\w.-]*)+$/.test(args.path) || CLOSED_ROOT.test(args.path)) return 'This address is closed to BLUE.'
+  const parts = args.path.split('/')
+  if (parts.some((s) => CLOSED_PATH.test(s) || CLOSED_API.test(s) || MAKES_KEY.test(s)) || (parts.some((s) => PLAN_PATH.test(s)) && parts.some((s) => STARTS_PLAN.test(s)))) return 'This address is closed to BLUE.'
+  if (method !== 'GET' && (parts.some((s) => /^(?:dis)?connect$/i.test(s)) || holdsKey([args.body, args.query]))) return 'Keys, passwords and connecting accounts are closed to BLUE. The owner does this in Haszno.'
   return null
 }
 
@@ -158,15 +179,37 @@ function keepsRest(op: unknown): boolean {
   if (LIST_PLACE.test(leaf)) return op.op === 'add' && value !== undefined && value !== null
   return !HEAVY_FIELD.has(leaf) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.trim() !== ''))
 }
-export function savesDraft(tool: ToolDef, args: Record<string, unknown>): boolean {
+/** Nothing in it, at any depth: null, a text without a visible sign, an empty list or object. Sent over something, it removes that. */
+const holdsEmpty = (v: unknown): boolean => v === null || (typeof v === 'string' && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(v)) ||
+  (Array.isArray(v) ? !v.length || v.some(holdsEmpty) : isObject(v) && (!Object.keys(v).length || Object.values(v).some(holdsEmpty)))
+
+/** What the run's own saves have made, by the answers of Haszno. Kept in memory only: after a restart the owner is asked. */
+export interface OwnSaves { /** Articles BLUE created, each with the updatedAt of its last free save. */ articles: Map<string, string>; /** Versions of the webshop draft. */ versions: Set<number> }
+export const noSaves = (): OwnSaves => ({ articles: new Map(), versions: new Set() })
+/** The two blogs number their articles apart. */
+export const articleKey = (tool: string, id: unknown): string => `${tool}:${JSON.stringify(id)}`
+const BLOG_SAVES = new Set(['haszno_blog_save', 'haszno_webshop_blog_save'])
+/** Notes what a save has made. free: it ran without a yes, so an article with an id was BLUE's own already. */
+export function noteSave(own: OwnSaves, tool: string, args: Record<string, unknown>, answer: string, free: boolean): void {
+  let v: unknown
+  try { v = JSON.parse(answer) } catch { return }
+  if (!isObject(v) || outcomeOf(answer) !== 'ran') return
+  if (BLOG_SAVES.has(tool)) {
+    // An existing article the owner said yes to does not become BLUE's.
+    if (typeof v.id === 'number' && typeof v.updatedAt === 'string' && (args.id === undefined || free)) own.articles.set(articleKey(tool, v.id), v.updatedAt)
+  } else if ((isWrite(tool) || DRAFT_SAVES.has(tool) || tool === 'haszno_webshop_remove_section' || tool === 'haszno_webshop_update_content') && Number.isInteger(v.version) && args.dryRun !== true) own.versions.add(v.version as number)
+}
+
+export function savesDraft(tool: ToolDef, args: Record<string, unknown>, own: OwnSaves = noSaves()): boolean {
   // The server's word is needed here too: without it a tool counts as destructive.
   if (!DRAFT_SAVES.has(tool.name) || tool.annotations?.destructiveHint !== false) return false
   // haszno_blog_save changes a published article only with confirm; without it the server saves drafts alone.
   if ('confirm' in args) return false
-  // null takes something out of an article: its cover, its translations.
-  if (isBlog(tool.name) && Object.values(args).includes(null)) return false
-  // Without the version it means, an undo could take back what the owner or a worker has just saved.
-  if (tool.name === 'haszno_webshop_undo' && !Number.isInteger(args.baseVersion)) return false
+  if (Object.values(args).some(holdsEmpty)) return false
+  // Articles have no earlier versions to go back to, so only a new one, or one that BLUE made in this run, is written freely.
+  if (isBlog(tool.name) && args.id !== undefined && !own.articles.has(articleKey(tool.name, args.id))) return false
+  // The version must come from a save of this run: any other one, also a number BLUE has only read, may be the owner's own work.
+  if (tool.name === 'haszno_webshop_undo' && !(typeof args.baseVersion === 'number' && own.versions.has(args.baseVersion))) return false
   const ops = args.ops ?? []
   return Array.isArray(ops) && ops.every(keepsRest)
 }
@@ -220,5 +263,5 @@ export function findTools(tools: readonly ToolDef[], query: string, hidden: (nam
     return { t, score: words.reduce((sum, w) => sum + (name.includes(w) ? 4 : 0) + (title.includes(w) ? 3 : 0) + (about.includes(w) ? 1 : 0), 0) }
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, FOUND_MAX)
     // Whether it can run without a yes at all; the arguments decide in the end.
-    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) && !savesDraft(t, { baseVersion: 0 }) }))
+    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) && !savesDraft(t, { baseVersion: 0 }, { articles: new Map(), versions: new Set([0]) }) }))
 }
