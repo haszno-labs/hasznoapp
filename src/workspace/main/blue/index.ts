@@ -2,7 +2,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BluePictures, BlueRun, BlueShop, BlueState, BlueWaiting, HasznoAccess, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
@@ -13,10 +13,11 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import {
   activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isObject, isPage, isReportStatus, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
-  MAX_WORKERS, noFiles, outsideAddress, ownerAddresses, parseSaved, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type ToolDef
+  MAX_WORKERS, noFiles, outsideAddress, ownerAddresses, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, type Machine } from './machine'
+import { createPhone, phoneView, type Phone, type PhoneCommand } from './phone'
 import { attachArgs, createPanels, type Panels } from './tmux'
 
 const TICK_MS = 1500
@@ -34,6 +35,8 @@ export interface BlueDeps {
   /** Takes the pictures; without it the team works from the text alone. */
   eyes?: Eyes
   haszno?: Omit<Haszno, 'restore'> & Partial<Pick<Haszno, 'restore'>>
+  /** For the link to the owner's phone. */
+  fetch?: typeof fetch
   socket?: string
 }
 
@@ -70,6 +73,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The owner has stopped a team that was still starting. */
   let cancelled = false
   const live = new Map<string, Live>()
+  let phone: Phone | null = null
 
   const run = (): BlueRun | null => saved.run
   const open = (): BlueRun => {
@@ -94,21 +98,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (upTo === stored || disposed) return // written already
       mkdirSync(root, { recursive: true, mode: 0o700 })
       await writeFile(`${file}.tmp`, toJson(), { mode: 0o600 })
-      if (disposed) return
+      if (disposed || stored >= upTo) return // closing, or saveNow has written something newer meanwhile
       renameSync(`${file}.tmp`, file) // at once: a rename still under way at the end would put an older state back
       stored = upTo
     }).catch((err) => main.log('blue: save', err))
+    show()
+    phone?.poke()
+  }
+  function show(): void {
     void state().then((s) => { if (!disposed) main.send('blue.state', s) }, (err) => main.log('blue: state', err))
   }
-  /** The app is closing: what happened in the last moment must be there when it opens again. */
-  function saveNow(): void {
-    if (stored === changes) return
+  /** At once: the app is closing, or something must be on disk before the next step. */
+  function saveNow(): boolean {
+    if (stored === changes) return true
     try {
       mkdirSync(root, { recursive: true, mode: 0o700 })
       writeFileSync(`${file}.last`, toJson(), { mode: 0o600 })
       renameSync(`${file}.last`, file)
       stored = changes
-    } catch (err) { main.log('blue: save', err) }
+      return true
+    } catch (err) { main.log('blue: save', err); return false }
   }
   function patch(p: Partial<BlueRun>): void {
     if (saved.run) saved = { ...saved, run: { ...saved.run, ...p } }
@@ -123,7 +132,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, claude] = process.platform === 'win32' ? [null, null] : await Promise.all([deps.find('tmux'), deps.find('claude')])
     return {
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, asks, suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -234,6 +243,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const where = `böngésző: ${cleanText(space.name, 80)}`
     if (name === 'message_browser') return messageOut({ agent: `ego:${space.id}`, to: where, text: cleanText(args.text, 2000) })
     if (typeof args.pause !== 'boolean') return refused('pause must be true or false.')
+    if (run()?.phone) return refused('Refused: the owner has written from the phone in this run, so nothing outside the webshop may be changed without the owner at the computer. A browser space cannot be paused or resumed in it; tell the owner with tell_owner.')
     await b.command(args.pause ? 'pause' : 'resume', space.id)
     note(BLUE_ID, 'machine', args.pause ? `Megállítva (${where})` : `Folytathatja (${where})`)
     return ok(args.pause ? 'Paused; the page is still open.' : 'Resumed.')
@@ -243,6 +253,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine()
     if (name === 'list_machine') return ok(await m.list())
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
+    // What BLUE reads it can repeat to the owner, and that now goes through haszno.com.
+    if (name === 'read_machine' && run()?.phone) return refused('Refused: the owner has written from the phone in this run, so the screens of other agents stay on the computer. Tell the owner with tell_owner that this needs a run started at the computer.')
     if (name === 'read_machine') return ok(await m.read(args.id))
     const to = (await m.list()).find((a) => a.id === args.id)
     if (!to) return refused('There is no such agent on this computer now. Look at list_machine again.')
@@ -255,7 +267,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Two agents that answer each other would never stop.
     if ((run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX) return refused('Too many messages in this run. Ask the owner with tell_owner.')
     const ask = { id: randomUUID(), ...message }
-    if (saved.machineFree) { await deliver(ask); return ok('Sent.') }
+    if (saved.machineFree && !run()?.phone) { await deliver(ask); return ok('Sent.') }
     if (asks.length >= 5) return refused('The owner has not answered your earlier messages yet.')
     asks = [...asks, ask]
     changed()
@@ -586,18 +598,21 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   main.handle('blue.state', async () => { await ready; return state() })
   main.handle('blue.connect', () => access.connect())
   main.handle('blue.openEditor', () => access.openEditor())
-  main.handle('blue.shops', async (): Promise<BlueShop[]> => {
-    const a = access.get()
-    if (!a) return []
-    const r = await haszno.call(a.token, 'haszno_webshop_list', {})
+  const shopsOf = async (key: string): Promise<BlueShop[]> => {
+    const r = await haszno.call(key, 'haszno_webshop_list', {})
     if (r.isError) throw new UserError('A webshopok listája most nem érhető el.')
     const { items } = JSON.parse(r.content[0]?.text ?? '{}') as { items?: unknown }
     return (Array.isArray(items) ? items as unknown[] : []).flatMap((s): BlueShop[] => {
       const { slug, name } = (s ?? {}) as Record<string, unknown>
       return typeof slug === 'string' && slug.length <= 40 ? [{ slug, name: cleanText(name, 80) || slug }] : []
     })
+  }
+  main.handle('blue.shops', async (): Promise<BlueShop[]> => {
+    const a = access.get()
+    return a ? shopsOf(a.token) : []
   })
-  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false): Promise<void> => {
+  /** from 'phone': the owner's own words, but never more than drafts. alive: false when a phone command may no longer be delivered. */
+  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true): Promise<void> => {
     await ready
     const goal = cleanText(goalArg, 4000)
     const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg.toLowerCase() : null // as Haszno compares them
@@ -618,15 +633,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, keys: {}, account: account(a.token), port: null }
       const before = await draftNow(shop)
       const limited = sawMachine || await stillMarked(shop ?? before?.slug ?? null)
-      if (cancelled) throw new UserError('Leállítottad, mielőtt elindult.')
+      if (cancelled || !alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion', sawMachine: limited,
+      saved = { ...saved, run: { id: randomUUID(), goal, createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'phone', sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(from === 'owner' || from === 'phone' ? { ownWords: true } : {}),
         draft: before && !survey ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       await ensureGate()
-      note(from === 'suggestion' ? 'owner' : from, BLUE_ID, goal)
+      if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
+      note(from === 'suggestion' || from === 'phone' ? 'owner' : from, BLUE_ID, goal)
       asks = []
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey), task: (from === 'owner' ? fromOwner : from === 'suggestion' ? fromSuggestion : fromOther)(goal) })
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey), task: (from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : fromOther)(goal) })
       watchPanels()
     } catch (err) {
       await end()
@@ -646,8 +662,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!text) throw new UserError('Írj be egy üzenetet.')
     if (open().survey) throw new UserError('BLUE most csak átnézi a webshopot, semmit nem változtat. Ha végzett, indíts új feladatot.')
     if (from === 'owner') for (const u of ownerAddresses(text)) ownerSaid.add(u)
-    await tell(BLUE_ID, from === 'owner' ? fromOwner(text) : fromOther(text))
-    note(from, BLUE_ID, text)
+    // Before BLUE reads it: from here on this run asks at the computer.
+    if (from === 'phone') {
+      patch({ phone: true })
+      if (!saveNow()) throw new UserError('A gép nem tudta feljegyezni, hogy telefonról írtál, ezért az üzenet nem ment el BLUE-nak.')
+    }
+    await tell(BLUE_ID, from === 'owner' || from === 'phone' ? fromOwner(text) : fromOther(text))
+    note(from === 'phone' ? 'owner' : from, BLUE_ID, text)
     if (run()?.state === 'finished') patch({ state: 'running', summary: null })
   }
   main.handle('blue.start', (goal, shop) => start(goal, shop))
@@ -717,21 +738,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   // The `blue` command of the owner's other agents; open only while the owner allows it.
   let control: { close(): void } | null = null
+  /** A message from outside the window: it goes to the running team, or starts one. */
+  async function pass(text: string, shop: string | null, from: 'machine' | 'phone', alive: () => boolean = () => true): Promise<void> {
+    // Never fall back to the default webshop when another one was meant.
+    if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
+    if (starting) throw new UserError('BLUE épp indul. Próbáld újra egy perc múlva.')
+    const r = run()
+    if (r?.survey && r.state === 'running' && blueRuns()) throw new UserError('BLUE épp átnézi a webshopot. Próbáld újra pár perc múlva.')
+    if (r && (r.survey || !blueRuns())) await end() // its panel was closed: start afresh
+    else if (r && shop !== null && shop !== r.shop) {
+      if (r.state === 'running') throw new UserError(`BLUE most egy másik webshopon dolgozik (${r.shop ?? 'alapértelmezett'}).`)
+      await end()
+    }
+    if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
+    if (run()) await say(text, from)
+    else await start(text, shop, from, false, false, alive)
+  }
   const handlers = {
     async ask(text: string, shop: string | null): Promise<void> {
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
-      // Never fall back to the default webshop when another one was meant.
-      if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
-      if (starting) throw new UserError('BLUE épp indul. Próbáld újra egy perc múlva.')
-      const r = run()
-      if (r?.survey && r.state === 'running' && blueRuns()) throw new UserError('BLUE épp átnézi a webshopot. Próbáld újra pár perc múlva.')
-      if (r && (r.survey || !blueRuns())) await end() // its panel was closed: start afresh
-      else if (r && shop !== null && shop !== r.shop) {
-        if (r.state === 'running') throw new UserError(`BLUE most egy másik webshopon dolgozik (${r.shop ?? 'alapértelmezett'}).`)
-        await end()
-      }
-      if (run()) await say(text, 'machine')
-      else await start(text, shop, 'machine')
+      await pass(text, shop, 'machine')
     },
     status: (): ControlStatus => {
       const r = run()
@@ -777,6 +803,56 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }))
     await applySwitch()
   })
+  // ── The owner's phone ───────────────────────────────────────────────────
+
+  const remember = (h: PhoneHandled): boolean => {
+    if (disposed) return false // a newer app may own the file by now
+    saved = { ...saved, phoneHandled: [...saved.phoneHandled.filter((x) => x.id !== h.id), h].slice(-PHONE_HANDLED_MAX) }
+    changes++
+    return saveNow()
+  }
+  phone = createPhone({
+    origin: access.origin,
+    name: cleanText(hostname(), 60) || 'Számítógép',
+    key: () => { const a = access.get(); return a?.scope === 'write' ? a.token : null },
+    fetch: deps.fetch ?? fetch,
+    now: Date.now,
+    later: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => clearTimeout(t) },
+    async view(key) {
+      await ready
+      // A run of another account is nothing this key may hear of.
+      const mine = saved.account === account(key)
+      return phoneView({ run: mine ? saved.run : null, status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length : 0 })
+    },
+    shops: shopsOf,
+    async command(c: PhoneCommand, alive) {
+      await ready
+      if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
+      if (c.kind === 'stop') return stop()
+      const key = access.get()?.token
+      if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le, és küldd el újra.')
+      await pass(c.text, c.shop, 'phone', alive)
+    },
+    explain: (err) => err instanceof UserError ? err.message : 'Nem sikerült átadni BLUE-nak. Nézd meg a gépnél.',
+    memory: {
+      device() {
+        if (!saved.phoneDevice) { saved = { ...saved, phoneDevice: randomUUID() }; changed() }
+        return saved.phoneDevice!
+      },
+      find: (id) => saved.phoneHandled.find((h) => h.id === id),
+      remember
+    },
+    changed: show,
+    log: main.log
+  })
+  void ready.then(() => { if (saved.phone && process.platform !== 'win32') return phone?.set(true) })
+  main.handle('blue.phone', async (on): Promise<void> => {
+    await ready
+    saved = { ...saved, phone: on === true && process.platform !== 'win32' }
+    changed()
+    await phone?.set(saved.phone)
+  })
+
   main.handle('blue.answer', async (id, yes): Promise<void> => {
     const ask = asks.find((a) => a.id === id)
     if (!ask) return
@@ -815,6 +891,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dispose() {
       if (!disposed) saveNow()
       disposed = true
+      phone?.dispose()
       clearInterval(daily)
       if (ticker) clearInterval(ticker)
       gate?.close()

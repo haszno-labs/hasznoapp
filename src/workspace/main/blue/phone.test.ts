@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { test } from 'node:test'
+import type { BlueRun, BlueState, WorkspaceMainContext } from '../../types'
+import { ok, parseRpc, type ToolResult } from './gate'
+import { installBlue } from './index'
+import { parseSaved, type PhoneHandled } from './logic'
+import { createPhone, fitState, parseCommand, phoneView, type PhoneCommand, type PhoneState } from './phone'
+
+const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
+const DEVICE = '00000000-0000-4000-8000-0000000000dd'
+const say = (id: string, text = 'Szia'): PhoneCommand => ({ id, kind: 'say', text, shop: null })
+const answer = (commands: unknown[] = [], pollSeconds: unknown = 3): Response => new Response(JSON.stringify({ commands, pollSeconds }), { status: 200 })
+const settle = async (): Promise<void> => { for (let i = 0; i < 30; i++) await new Promise((done) => setImmediate(done)) }
+
+interface Sent { method: string; url: string; key: string; body: { device: { id: string }; state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[] } }
+
+/** The loop with a clock that moves only when told, and a server that answers what the test says. */
+function rig(disk: PhoneHandled[] = []) {
+  let now = 0
+  let timers: { at: number; fn: () => void }[] = []
+  const sent: Sent[] = []
+  const ran: { id: string; written: PhoneHandled | undefined }[] = []
+  // Declared before the loop that reads them.
+  const knobs: { key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void> } =
+    { key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
+  const phone = createPhone({
+    origin: 'https://haszno.test', name: 'gép',
+    key: () => knobs.key,
+    fetch: (async (url: string, init: RequestInit) => {
+      assert.equal(init.redirect, 'error')
+      const s: Sent = { method: init.method!, url, key: (init.headers as Record<string, string>).authorization.slice(7), body: init.body ? JSON.parse(init.body as string) as Sent['body'] : undefined as never }
+      sent.push(s)
+      return knobs.respond(s)
+    }) as typeof fetch,
+    now: () => now,
+    later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: [], approvals: 0 }),
+    shops: async () => { throw new Error('no list today') },
+    command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
+    explain: (err) => (err as Error).message,
+    memory: {
+      device: () => DEVICE,
+      find: (id) => disk.find((h) => h.id === id),
+      remember: (h) => { const at = disk.findIndex((x) => x.id === h.id); if (at < 0) disk.push({ ...h }); else disk[at] = { ...h }; return true }
+    },
+    changed: () => undefined,
+    log: () => undefined
+  })
+  const pass = async (ms: number): Promise<void> => {
+    const end = now + ms
+    for (;;) {
+      await settle()
+      const next = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0]
+      if (!next) break
+      timers = timers.filter((x) => x !== next)
+      now = next.at
+      next.fn()
+    }
+    now = end
+    await settle()
+  }
+  const t = Object.assign(knobs, { sent, ran, disk, phone, pass, on: async (): Promise<void> => { await phone.set(true); await pass(0) } })
+  return t
+}
+
+test('a command is written down before it runs, runs once over a restart, and only its answer is repeated', async () => {
+  const first = rig()
+  first.respond = () => answer([say(A)])
+  await first.on()
+  assert.deepEqual(first.ran, [{ id: A, written: { id: A, ok: null } }])
+  await first.pass(3000)
+  assert.deepEqual(first.sent[1].body.acks, [{ id: A, ok: true }])
+  await first.pass(3000)
+  assert.equal(first.ran.length, 1)
+  assert.deepEqual(first.sent[2].body.acks, [{ id: A, ok: true }])
+  first.phone.dispose()
+
+  const saved = parseSaved(JSON.stringify({ version: 1, phone: true, phoneDevice: DEVICE, phoneHandled: first.disk }))
+  assert.deepEqual([saved.phone, saved.phoneDevice, saved.phoneHandled], [true, DEVICE, [{ id: A, ok: true }]])
+  const second = rig(saved.phoneHandled)
+  second.respond = () => answer([say(A)])
+  await second.on()
+  await second.pass(3000)
+  assert.equal(second.ran.length, 0)
+  assert.deepEqual(second.sent[1].body.acks, [{ id: A, ok: true }])
+})
+
+test('a command the app stopped in the middle of is answered as failed, not run again', async () => {
+  const t = rig([{ id: A, ok: null }])
+  t.respond = () => answer([say(A)])
+  await t.on()
+  await t.pass(3000)
+  assert.equal(t.ran.length, 0)
+  assert.equal(t.sent[1].body.acks[0].ok, false)
+})
+
+test('a failed command answers with its error; a stop overtakes what has not started', async () => {
+  const t = rig()
+  t.command = async (c) => { if (c.id === A) throw new Error('BLUE épp indul.') }
+  t.respond = () => answer([say(A)])
+  await t.on()
+  t.respond = () => answer()
+  await t.pass(3000)
+  assert.deepEqual(t.sent[1].body.acks, [{ id: A, ok: false, error: 'BLUE épp indul.' }])
+
+  const u = rig()
+  u.respond = () => answer([say(A), { id: B, kind: 'stop', text: '', shop: null }])
+  await u.on()
+  assert.deepEqual(u.ran.map((r) => r.id), [B])
+  assert.equal(u.disk.find((h) => h.id === A)!.ok, false)
+})
+
+test('an answer for a key that is gone delivers nothing, and the new key starts clean', async () => {
+  const t = rig()
+  await t.on()
+  let release!: (r: Response) => void
+  t.respond = () => new Promise<Response>((done) => { release = done })
+  await t.pass(3000)
+  t.key = 'k2'
+  t.respond = () => answer()
+  release(answer([say(A)]))
+  await t.pass(0)
+  assert.deepEqual([t.ran.length, t.disk.length], [0, 0])
+  const last = t.sent.at(-1)!
+  assert.deepEqual([last.key, last.body.state?.goal], ['k2', 'cél'])
+})
+
+test('a command waiting its turn is dropped when the key changes', async () => {
+  const t = rig()
+  let finish!: () => void
+  t.command = () => new Promise<void>((done) => { finish = done })
+  t.respond = () => answer([say(A), say(B)])
+  await t.on()
+  t.key = 'k2'
+  t.respond = () => answer()
+  finish()
+  await t.pass(3000)
+  assert.deepEqual(t.ran.map((r) => r.id), [A])
+  assert.equal(t.disk.some((h) => h.id === B), false)
+  assert.equal(t.sent.some((s) => s.key === 'k2' && s.body.acks.length > 0), false)
+})
+
+test('switched off while a request is under way: nothing is delivered, and the link is removed after it', async () => {
+  const t = rig()
+  await t.on()
+  let release!: (r: Response) => void
+  t.respond = () => new Promise<Response>((done) => { release = done })
+  await t.pass(3000)
+  const off = t.phone.set(false)
+  await settle()
+  assert.equal(t.sent.filter((s) => s.method === 'DELETE').length, 0)
+  t.respond = () => new Response(null, { status: 204 })
+  release(answer([say(A)]))
+  await off
+  await t.pass(120_000)
+  assert.equal(t.ran.length, 0)
+  assert.equal(t.sent.at(-1)!.url, `https://haszno.test/api/blue/device?id=${DEVICE}`)
+  assert.deepEqual([t.sent.length, t.phone.status().link], [3, 'off'])
+})
+
+test('another computer: shown, and asked again in a minute', async () => {
+  const t = rig()
+  t.respond = () => new Response(JSON.stringify({ error: 'x', code: 'other_device' }), { status: 409 })
+  await t.on()
+  assert.equal(t.phone.status().link, 'other')
+  await t.pass(59_000)
+  assert.equal(t.sent.length, 1)
+  t.respond = () => answer()
+  await t.pass(1000)
+  assert.deepEqual([t.sent.length, t.phone.status().link, !!t.sent[1].body.state], [2, 'connected', true])
+})
+
+test('a refused key stops the asking until the key changes or the switch is turned on again', async () => {
+  for (const status of [401, 403]) {
+    const t = rig()
+    t.respond = () => new Response('{}', { status })
+    await t.on()
+    assert.equal(t.phone.status().link, 'refused')
+    assert.ok(t.phone.status().note)
+    await t.pass(600_000)
+    assert.equal(t.sent.length, 1)
+    await t.on()
+    assert.equal(t.sent.length, 2)
+    t.key = 'k2'
+    await t.pass(5000)
+    assert.equal(t.sent.length, 3)
+  }
+})
+
+test('no network or a broken server is asked ever more rarely, at most a minute apart', async () => {
+  const t = rig()
+  t.respond = () => { throw new TypeError('fetch failed') }
+  await t.on()
+  assert.equal(t.phone.status().link, 'offline')
+  for (const [i, wait] of [5000, 10_000, 20_000, 40_000, 60_000, 60_000].entries()) {
+    if (i === 2) t.respond = () => new Response('', { status: 502 })
+    await t.pass(wait - 1)
+    assert.equal(t.sent.length, i + 1)
+    await t.pass(1)
+    assert.equal(t.sent.length, i + 2)
+  }
+})
+
+test('the state goes only when it changed, soon only while the phone looks, and the pace stays within 2 and 60 seconds', async () => {
+  const t = rig()
+  await t.on()
+  await t.pass(3000)
+  assert.deepEqual([!!t.sent[0].body.state, !!t.sent[1].body.state], [true, false])
+  t.goal = 'új cél'
+  t.phone.poke()
+  t.phone.poke()
+  await t.pass(1000)
+  assert.deepEqual([t.sent.length, t.sent[2].body.state?.goal], [3, 'új cél'])
+  t.respond = () => answer([], 20)
+  await t.pass(3000)
+  t.phone.poke()
+  await t.pass(19_999)
+  assert.equal(t.sent.length, 4)
+  t.respond = () => answer([], 0)
+  await t.pass(1)
+  t.respond = () => answer([], 900)
+  await t.pass(2000)
+  assert.equal(t.sent.length, 6)
+  await t.pass(59_999)
+  assert.equal(t.sent.length, 6)
+})
+
+test('without a write key nothing is asked', async () => {
+  const t = rig()
+  t.key = null
+  await t.on()
+  await t.pass(60_000)
+  assert.deepEqual([t.sent.length, t.phone.status().link], [0, 'nokey'])
+})
+
+test('a malformed command is no command', () => {
+  for (const c of [null, 'x', {}, { id: 'x', kind: 'say', text: 'a', shop: null }, { id: A, kind: 'publish', text: 'a', shop: null }, { id: A, kind: 'say', text: '  ', shop: null }, { id: A, kind: 'say', text: 'a', shop: '../x y' }, { id: A, kind: 'say', text: 'a' }]) {
+    assert.equal(parseCommand(c), null, JSON.stringify(c))
+  }
+  assert.deepEqual(parseCommand({ id: A, kind: 'say', text: ' Szia ', shop: 'BOLT' }), { id: A, kind: 'say', text: 'Szia', shop: 'bolt' })
+})
+
+test('nothing of the other agents, of orders to workers or of suggestions is in what the phone gets', () => {
+  const at = '2026-12-24T10:00:00.000Z'
+  const m = (from: string, to: string, text: string, kind: 'message' | 'save' = 'message') => ({ at, from, to, text, kind })
+  const run: BlueRun = { id: 'r', goal: 'TITOK-javaslat', createdAt: at, state: 'running', shop: 'bolt', summary: null, survey: false, shopOnly: true, sawMachine: true, draft: null,
+    agents: [{ id: 'blue', name: 'BLUE', page: null, state: 'working', pane: '%1' }, { id: 'w-1', name: 'Főoldal', page: 'home', state: 'done', pane: '%2' }],
+    messages: [m('owner', 'blue', 'TITOK-javaslat'), m('machine', 'blue', 'TITOK-gepi'), m('blue', 'machine', 'TITOK-ki'), m('blue', 'w-1', 'TITOK-parancs'), m('w-1', 'blue', 'TITOK-jelentes'),
+      m('owner', 'blue', 'Kérdés'), m('blue', 'owner', 'Válasz, api_key=TITOK-kulcs'), m('w-1', 'owner', 'home', 'save')] }
+  const view = phoneView({ run, status: 'running', approvals: 2 })
+  const json = JSON.stringify(view)
+  assert.equal(json.includes('TITOK'), false, json)
+  assert.equal(json.includes('%1'), false)
+  assert.deepEqual([view.goal, view.approvals, view.messages.map((x) => [x.from, x.kind])], [null, 2, [['owner', 'message'], ['BLUE', 'message'], ['Főoldal', 'save']]])
+})
+
+test('the state stays within 64 KB by leaving out the oldest messages', () => {
+  const messages = Array.from({ length: 40 }, (_, i) => ({ at: 'x', from: 'BLUE', kind: 'message' as const, text: `${i} ${'ű'.repeat(1990)}` }))
+  const state = fitState({ status: 'running', shop: null, goal: null, summary: null, agents: [], messages, approvals: 0 }, [{ slug: 'bolt', name: 'Bolt' }])
+  assert.ok(Buffer.byteLength(JSON.stringify(state)) <= 64 * 1024)
+  assert.ok(state.messages.at(-1)!.text.startsWith('39 '))
+  assert.equal(state.shops.length, 1)
+})
+
+const tmux = ((): string | null => {
+  if (process.platform === 'win32') return null
+  try { return execFileSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim() || null } catch { return null }
+})()
+
+test('from the phone only drafts; after a phone message the computer is asked about every message out', { skip: tmux ? false : 'no tmux here' }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'haszno-phone-'))
+  const home = process.env.HOME
+  process.env.HOME = box // the switch below installs the `blue` command into the home folder
+  const script = (name: string, body: string): string => {
+    const file = path.join(box, 'bin', name)
+    writeFileSync(file, `#!/bin/sh\n${body}\n`)
+    chmodSync(file, 0o755)
+    return file
+  }
+  mkdirSync(path.join(box, 'bin'))
+  const claude = script('claude', 'exec cat')
+  const sentToWorker = path.join(box, 'sent')
+  const fcc = script('fcc-worker', `if [ "$1" = status ]; then echo 'w1 running  teszt'; else echo "$@" >> '${sentToWorker}'; fi`)
+  mkdirSync(path.join(box, 'blue'))
+  writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, machine: true, machineFree: true }))
+
+  const socket = `haszno-phone-${process.pid}`
+  const handlers = new Map<string, (...a: unknown[]) => unknown>()
+  const main: WorkspaceMainContext = {
+    userDataDir: box, handle: (c, fn) => void handlers.set(c, fn), on: () => undefined, send: () => undefined, pickFolder: async () => null,
+    openPath: async () => undefined, trash: async () => undefined, notify: () => undefined, log: () => undefined
+  }
+  let waiting: PhoneCommand[] = []
+  const synced: string[] = []
+  const blue = installBlue(main, {
+    socket, access: { origin: 'https://haszno.test', get: () => ({ token: 'haszno_kulcs', scope: 'write' }), connect: () => undefined, openEditor: () => undefined },
+    find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? claude : p === 'fcc-worker' ? fcc : null, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
+    haszno: { tools: async () => [], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
+    fetch: (async (_url: string, init: RequestInit) => {
+      if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      synced.push(init.body as string)
+      const { acks } = JSON.parse(init.body as string) as Sent['body']
+      waiting = waiting.filter((c) => !acks.some((a) => a.id === c.id))
+      return answer(waiting, 2)
+    }) as typeof fetch
+  })
+  const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T
+  const state = (): Promise<BlueState> => call('blue.state')
+  const until = async (done: () => Promise<boolean>): Promise<void> => {
+    for (let i = 0; i < 150; i++) {
+      if (await done()) return
+      await new Promise((next) => setTimeout(next, 100))
+    }
+    assert.fail('did not happen')
+  }
+  const rpc = async (method: string, params: unknown): Promise<unknown> => {
+    const file = path.join(box, 'blue', 'runs', (await state()).run!.id, 'blue', 'mcp.json')
+    const server = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers: { blue: { url: string; headers: Record<string, string> } } }).mcpServers.blue
+    const res = await fetch(server.url, { method: 'POST', headers: server.headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+    return parseRpc(await res.text()).result
+  }
+  const toWorker = async (): Promise<ToolResult> => await rpc('tools/call', { name: 'message_machine', arguments: { id: 'fcc:w1', text: 'TITOK-uzenet' } }) as ToolResult
+  const sentLines = (): number => { try { return readFileSync(sentToWorker, 'utf8').trim().split('\n').length } catch { return 0 } }
+
+  try {
+    waiting = [{ id: A, kind: 'say', text: 'Írd át a címet', shop: 'bolt' }]
+    await call('blue.phone', true)
+    await until(async () => waiting.length === 0)
+    const started = (await state()).run!
+    assert.deepEqual([started.shopOnly, started.phone, started.goal], [true, true, 'Írd át a címet'])
+    assert.equal(((await rpc('tools/list', {})) as { tools: { name: string }[] }).tools.some((x) => x.name === 'message_machine'), false)
+    assert.equal((await toWorker()).isError, true)
+    await call('blue.stop')
+
+    await call('blue.start', 'Munka', 'bolt')
+    assert.equal((await toWorker()).isError, undefined)
+    assert.deepEqual([sentLines(), (await state()).asks.length], [1, 0])
+    waiting = [{ id: B, kind: 'say', text: 'Hogy állsz?', shop: null }]
+    await until(async () => waiting.length === 0)
+    assert.equal((await state()).run!.phone, true)
+    const screen = await rpc('tools/call', { name: 'read_machine', arguments: { id: 'fcc:w1' } }) as ToolResult
+    assert.match(screen.content[0]!.text!, /^Refused: the owner has written from the phone/)
+    assert.equal((await toWorker()).isError, undefined)
+    assert.deepEqual([sentLines(), (await state()).asks.length], [1, 1])
+    await until(async () => synced.some((s) => s.includes('"approvals":1')))
+    assert.equal(synced.some((s) => s.includes('TITOK')), false)
+    await call('blue.phone', false)
+    await call('blue.stop')
+  } finally {
+    blue.dispose()
+    process.env.HOME = home
+    try { execFileSync(tmux!, ['-L', socket, 'kill-server'], { stdio: 'ignore' }) } catch { /* already gone */ }
+    rmSync(box, { recursive: true, force: true })
+  }
+})

@@ -1,9 +1,14 @@
 // Texts and small rules of BLUE's page; no React here.
-import type { BlueAgentState, BlueRun, BlueState } from '../../types'
+import type { BlueAgentState, BlueRun, BlueState, PhoneLink } from '../../types'
 
 export const STATE_LABEL: Record<BlueAgentState, string> = { working: 'Dolgozik', waiting: 'Rád vár', done: 'Kész', blocked: 'Elakadt', idle: 'Várakozik', stopped: 'Leállt' }
 export const STATE_DOT: Record<BlueAgentState, string> = {
   working: 'bg-busy motion-safe:animate-pulse', waiting: 'bg-claude', done: 'bg-ok', blocked: 'bg-destructive', idle: 'bg-muted-foreground', stopped: 'bg-accent'
+}
+
+export const PHONE_LINK: Record<PhoneLink, string> = {
+  off: 'Kikapcsolva', connecting: 'Kapcsolódás…', connected: 'Kapcsolódva', other: 'Most egy másik gép van összekötve a fiókoddal; percenként újrapróbáljuk.',
+  nokey: 'Nincs módosítási jogú Haszno-kulcs.', refused: 'A Haszno elutasította a kapcsolatot.', offline: 'Nincs hálózat vagy a haszno.com nem válaszol; újrapróbáljuk.'
 }
 
 export const pageName = (page: string): string => page === 'home' ? 'főoldal' : page
