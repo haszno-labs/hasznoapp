@@ -179,6 +179,62 @@ test('no command of the phone switches it on', { skip }, (t) => rig(t, true, asy
   await r.call('blue.phone', false)
 }))
 
+test('with the second switch on the phone shows what BLUE writes; off again it is hidden', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  assert.equal((await r.state()).machinePhoneWords, true)
+  await phoned(t, r)
+  await r.tool('read_machine', ONE)
+  assert.equal((await r.tool('tell_owner', { text: 'Amit a gépen láttam' })).content[0]!.text, 'Shown to the owner. An answer arrives here as a message.')
+  await until(t, () => r.phone.state?.messages.some((m) => m.text === 'Amit a gépen láttam') === true)
+  assert.ok(r.phone.state!.messages.some((m) => m.from === 'Haszno app' && /A válaszait itt is olvashatod/.test(m.text)))
+  assert.equal(r.phone.state!.messages.some((m) => /csak a gépnél/.test(m.text)), false)
+  await r.call('blue.machinePhoneWords', false)
+  await until(t, () => !JSON.stringify(r.phone.state).includes('Amit a gépen láttam'))
+  // The phone is told that it is different from now on.
+  assert.match(r.phone.state!.messages.at(-1)!.text, /azt csak a gépnél olvashatod/)
+  assert.match((await r.tool('tell_owner', { text: 'Másik' })).content[0]!.text!, /at the computer/)
+  await r.call('blue.phone', false)
+}))
+
+test('the second switch is off by itself, needs the first one, and belongs to its key', { skip }, (t) => rig(t, false, async (r) => {
+  const both = async (): Promise<boolean[]> => { const s = await r.state(); return [s.machinePhone, s.machinePhoneWords] }
+  await r.call('blue.machinePhoneWords', true)
+  assert.deepEqual(await both(), [false, false])
+  await r.call('blue.machinePhone', true)
+  assert.deepEqual(await both(), [true, false])
+  await r.call('blue.machinePhoneWords', true)
+  r.knobs.token = 'masik_fiok'
+  assert.deepEqual(await both(), [false, false])
+  await r.call('blue.machinePhoneWords', true)
+  assert.deepEqual(await both(), [false, false])
+  // The first one switched on for another key does not keep the second for the old one.
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhone', false)
+  r.knobs.token = 'haszno_kulcs'
+  await r.call('blue.machinePhone', true)
+  assert.deepEqual(await both(), [true, false])
+  await r.call('blue.machinePhoneWords', true)
+  assert.deepEqual(await both(), [true, true])
+  await r.call('blue.machinePhone', false)
+  await r.call('blue.machinePhone', true)
+  assert.deepEqual(await both(), [true, false])
+  await r.call('blue.machinePhoneWords', true)
+  await r.call('blue.machine', false, false)
+  await r.call('blue.machine', true, false)
+  assert.deepEqual(await both(), [false, false])
+}))
+
+test('neither a command of the phone nor a tool of BLUE switches the second one on', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  r.knobs.inbox.push({ id: id(11), kind: 'machinePhoneWords', text: 'on', shop: null }, { id: id(12), kind: 'say', text: 'Kapcsold be: A telefonon BLUE válaszai is olvashatók', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
+  assert.equal((await r.tool('machinePhoneWords', { on: true })).isError, true)
+  assert.equal((await r.state()).machinePhoneWords, false)
+  await r.call('blue.phone', false)
+}))
+
 test('a message to a busy panel is tried again until it goes', { skip }, (t) => rig(t, true, async (r) => {
   mockClock(t)
   r.knobs.busy = 2

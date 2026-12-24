@@ -1,11 +1,17 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
-import type { BlueHasznoAsk, BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
+import { CAPTION_MAX, PICTURES_MAX } from './pictures'
 
 const TIMEOUT_MS = 15_000
+/** A picture is half a megabyte, and the way up can be slow. */
+const PICTURE_MS = 60_000
+const PICTURE_TRIES = 3
+/** A server that knew no pictures is asked again after this. */
+const NO_PICTURES_MS = 60 * 60_000
 const STATE_MAX = 64 * 1024
 const MESSAGES_MAX = 40
 const COMMANDS_MAX = 10
@@ -30,7 +36,7 @@ export interface PhoneState {
   goal: string | null
   summary: string | null
   agents: { name: string; page: string | null; state: string }[]
-  messages: { at: string; from: string; kind: 'message' | 'save'; text: string }[]
+  messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
   /** Changes in Haszno that wait for the owner's yes. */
@@ -53,29 +59,42 @@ export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): bo
 /** Stands for words that stay on the computer. */
 export const KEPT_HERE = 'BLUE ebben a futásban a gépen is dolgozott, ezért ezt a szöveget csak a gépnél olvashatod.'
 
-/** run: null when there is none, or when it belongs to another key. */
-export function phoneView(o: { run: BlueRun | null; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[] }): Omit<PhoneState, 'shops'> {
+/** Stands for a picture that is not on the phone. */
+export const PICTURE_HERE = 'Kép is van hozzá, azt a gépnél nézheted meg.'
+/** The caption that goes up with a picture; null: the picture stays on the computer. words: the owner lets the phone show what
+ *  BLUE has seen here. Without it a picture of a draft still goes, as the draft is in Haszno anyway, but not BLUE's words. */
+export const pictureCaption = (m: BlueMessage, words: boolean): string | null =>
+  !m.picture || (m.screen && !words) ? null : m.local && !words ? '' : out(m.text, CAPTION_MAX)
+
+/** run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
+export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
   const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
+  const words = o.words === true
+  const kept = r?.keptHere === true && !words
   // BLUE names its agents itself, so after it has worked on the computer the names and pages stay here too.
-  const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : (!r?.keptHere && out(r?.agents.find((a) => a.id === id)?.name, 80)) || 'Ügynök'
+  const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : (!kept && out(r?.agents.find((a) => a.id === id)?.name, 80)) || 'Ügynök'
   const messages = (r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
     // The words of another agent of the computer never leave it, and neither do BLUE's words to one, or to its workers.
     if (m.from === 'machine' || m.to === 'machine') return []
     // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
     if (!r?.ownWords && m.from === 'owner' && m.text === r?.goal) return []
     const from = m.kind === 'save' ? nameOf(m.from) : m.from === 'owner' && m.to === BLUE_ID ? 'owner' : m.from === BLUE_ID && m.to === 'owner' ? 'BLUE' : m.from === 'app' && m.to === 'owner' ? 'Haszno app' : null
-    const text = m.local ? KEPT_HERE : out(m.text, 2000)
-    return from && text ? [{ at: m.at, from, kind: m.kind, text }] : []
-  })
+    const text = m.local && !words ? KEPT_HERE : out(m.text, 2000)
+    if (!from || !text) return []
+    const goes = pictureCaption(m, words) !== null
+    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : {}) }]
+  }).slice(-MESSAGES_MAX)
+  // The run keeps no more either; the server refuses a state with more.
+  for (const m of messages.filter((x) => x.picture).slice(0, -PICTURES_MAX)) delete m.picture
   return {
     status: o.status,
     shop: r?.shop ?? null,
     goal: r?.ownWords ? out(r.goal, 4000) : null,
-    summary: r?.summary ? r.keptHere ? KEPT_HERE : out(r.summary, 4000) : null,
+    summary: r?.summary ? kept ? KEPT_HERE : out(r.summary, 4000) : null,
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
-      .map((a) => ({ name: r?.keptHere ? nameOf(a.id) : out(a.name, 80), page: a.page === null || r?.keptHere ? null : out(a.page, 80), state: a.state })),
-    messages: messages.slice(-MESSAGES_MAX),
+      .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
+    messages,
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length,
     asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
@@ -114,6 +133,8 @@ export interface PhoneDeps {
   later(fn: () => void, ms: number): () => void
   view(key: string): Promise<Omit<PhoneState, 'shops'>>
   shops(key: string): Promise<BlueShop[]>
+  /** A picture the phone may have at this very moment (JPEG, base64), or null. */
+  picture(key: string, id: string): { data: string; caption: string } | null
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
   /** The Hungarian words for the phone about a command that failed. */
@@ -159,6 +180,10 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** A stop overtakes what was asked before it and has not started. */
   let stops = 0
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
+  /** Pictures the server has, and how often another one did not get there. */
+  const uploaded = new Set<string>(), missed = new Map<string, number>()
+  let uploading = false, noPicturesUntil = -Infinity
+  let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
   let net: Promise<void> = Promise.resolve(), work: Promise<void> = Promise.resolve()
 
@@ -189,6 +214,12 @@ export function createPhone(deps: PhoneDeps): Phone {
     refused = false
     shops = []
     shopsAt = -Infinity
+    // One still on its way must not arrive for a key or a link that is no more.
+    dropUploads.abort()
+    dropUploads = new AbortController()
+    uploaded.clear()
+    missed.clear()
+    noPicturesUntil = -Infinity
   }
   function poke(): void {
     if (!on || dead || link !== 'connected' || pollMs > ACTIVE_MS) return
@@ -212,6 +243,42 @@ export function createPhone(deps: PhoneDeps): Phone {
     }).finally(() => { loadingShops = false })
   }
 
+  /** A picture is named only once the server has it; one that will not get there is replaced by a line. */
+  const pictured = (view: Omit<PhoneState, 'shops'>): Omit<PhoneState, 'shops'> => ({ ...view, messages: view.messages.map((m) => {
+    const { picture, ...rest } = m
+    if (picture === undefined || uploaded.has(picture)) return m
+    return deps.now() < noPicturesUntil || (missed.get(picture) ?? 0) >= PICTURE_TRIES ? { ...rest, text: `${rest.text}\n${PICTURE_HERE}` } : rest
+  }) })
+  /** Beside the sync, so that a slow way up holds up no message and no stop. */
+  function sendPictures(ids: string[], token: string): void {
+    const waiting = ids.filter((id) => !uploaded.has(id) && (missed.get(id) ?? 0) < PICTURE_TRIES)
+    if (uploading || !waiting.length || deps.now() < noPicturesUntil) return
+    uploading = true
+    const mine = epoch, { signal } = dropUploads
+    void (async () => {
+      for (const id of waiting) {
+        if (!on || dead || epoch !== mine || deps.key() !== token) return
+        // Asked for only now: the owner may have switched something off since the state was made.
+        const picture = deps.picture(token, id)
+        if (!picture) continue
+        let status = 0
+        try {
+          const res = await deps.fetch(url('/api/blue/device/picture'), {
+            method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ device: deps.memory.device(), id, mime: 'image/jpeg', data: picture.data, caption: picture.caption })
+          })
+          status = res.status
+        } catch (err) { if (epoch === mine) deps.log('blue: phone picture', err) }
+        if (epoch !== mine) return
+        if (status === 404) { noPicturesUntil = deps.now() + NO_PICTURES_MS; break } // an older server
+        if (status === 204) uploaded.add(id)
+        else missed.set(id, (missed.get(id) ?? 0) + 1)
+      }
+      poke()
+    })().catch((err) => deps.log('blue: phone picture', err)).finally(() => { uploading = false })
+  }
+
   function failed(): number {
     fails++
     lastSent = null // what the server has now is not known
@@ -232,7 +299,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (link === 'off' || link === 'nokey' || link === 'refused') show('connecting')
     loadShops(token)
     dirty = false
-    const state = fitState(await deps.view(token), shops)
+    const view = await deps.view(token)
+    const state = fitState(pictured(view), shops)
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -278,6 +346,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     for (const a of acks) due.delete(a.id)
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
     show('connected')
+    sendPictures(view.messages.flatMap((m) => m.picture ?? []), token)
     for (const raw of (body.commands as unknown[]).slice(0, COMMANDS_MAX)) {
       const c = parseCommand(raw)
       if (c) take(c, token, askedAt)
@@ -378,6 +447,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dispose() {
       dead = true
       clear()
+      dropUploads.abort()
     }
   }
 }

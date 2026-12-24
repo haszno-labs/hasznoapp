@@ -2,12 +2,15 @@
 // real browser, and BLUE sees, pauses and messages the agents that work there.
 import { execFile } from 'node:child_process'
 import { hideSecrets } from './machine'
+import { LONGEST_MAX } from './pictures'
 
 export interface Finding { size: 'phone' | 'desktop'; problem: string; where: string }
 export interface BrowserSpace { id: number; name: string; ownership: string; title: string; url: string; pane: { id: string; socket: string } | null }
 export interface Browser {
   check(url: string, version: number): Promise<Finding[]>
   spaces(): Promise<BrowserSpace[]>
+  /** What a page shows now, as a JPEG in base64. Another agent's space only while that agent has it, never while the owner does. */
+  picture(of: ShotOf): Promise<ScreenShot>
   command(what: 'say' | 'pause' | 'resume', id: number, text?: string): Promise<void>
   /** Makes BLUE the chief there and gives its key, or dismisses it. */
   appoint(on: boolean): Promise<string | null>
@@ -72,6 +75,67 @@ export function parseCheck(stdout: string): Finding[] {
   return (Array.isArray(found) ? found as Record<string, unknown>[] : []).slice(0, 60).map((f) => ({ size: f.size === 'phone' ? 'phone' : 'desktop', problem: String(f.problem).slice(0, 80), where: String(f.where).slice(0, 120) }))
 }
 
+/** From whose page: a space another agent works in, or an address opened in a space of BLUE's own. */
+export type ShotOf = { space: number } | { url: string; phone: boolean }
+/** urls: where the page stood before and after the picture. */
+export interface ScreenShot { data: string; urls: string[] }
+const SHOT = 'BLUE_SHOT '
+/** The visible part of `page` at most `longest` px long. Through cdp: page.screenshot() can come back blank. */
+const CAPTURE = `
+const say = (answer) => console.log(${JSON.stringify(SHOT)} + JSON.stringify(answer))
+const capture = async (page) => {
+  const look = () => ({ url: location.href, x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 })
+  const v = await page.evaluate(look)
+  const scale = Math.min(1, ${LONGEST_MAX} / Math.max(v.width, v.height)) / v.dpr
+  const shot = await page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: false, clip: { x: v.x, y: v.y, width: v.width, height: v.height, scale } })
+  say({ data: shot.data, urls: [v.url, (await page.evaluate(look)).url] })
+}
+`
+/** The script for `ego-browser nodejs`. In another agent's space it opens, scrolls, types and closes nothing. */
+export const shotScript = (of: ShotOf): string => 'space' in of ? `${CAPTURE}
+const id = ${JSON.stringify(of.space)}
+const space = (await listTaskSpaces()).find((s) => s.id === id)
+if (!space) say({ error: 'gone' })
+else if (space.ownership !== 'agent') say({ error: 'held' })
+else {
+  const tabs = await (await useTaskSpace(id)).tabs()
+  const tab = tabs.find((t) => t.active) ?? tabs[0]
+  if (tab?.label) await capture(tab.page)
+  else say({ error: 'empty' })
+}
+` : `${CAPTURE}
+const input = ${JSON.stringify(of)}
+const task = await createTaskSpace('BLUE képet készít')
+try {
+  const page = task.page('p1')
+  await page.goto('about:blank')
+  await page.cdp('Emulation.setDeviceMetricsOverride', input.phone ? { width: 375, height: 812, deviceScaleFactor: 1, mobile: true } : { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+  await page.goto(input.url)
+  await page.evaluate(async () => {
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+    await Promise.race([Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.complete || new Promise((done) => { i.onload = i.onerror = done }))]), wait(4000)])
+    await wait(500)
+  })
+  await capture(page)
+} finally {
+  await task.finish({ keep: [] })
+}
+`
+const NO_SHOT: Readonly<Record<string, string>> = {
+  gone: 'There is no such browser space now. Look at list_browser again.',
+  held: 'The owner has this browser space in hand, or it is paused; no picture is taken of it then.',
+  empty: 'No page is open in this browser space.'
+}
+export function parseShot(stdout: string): ScreenShot {
+  const line = stdout.split('\n').find((l) => l.startsWith(SHOT))
+  if (!line) throw new Error('The browser gave no answer.')
+  const { error, data, urls } = JSON.parse(line.slice(SHOT.length)) as { error?: unknown; data?: unknown; urls?: unknown }
+  if (typeof error === 'string') throw new Error(NO_SHOT[error] ?? 'The browser gave no picture.')
+  // Without the address nobody can tell whether the page is a closed one.
+  if (typeof data !== 'string' || !data || !Array.isArray(urls) || !urls.length || !urls.every((u) => typeof u === 'string')) throw new Error('The browser gave no picture.')
+  return { data, urls: urls as string[] }
+}
+
 export function parseSpaces(stdout: string): BrowserSpace[] {
   const { spaces } = JSON.parse(stdout) as { spaces?: unknown }
   return (Array.isArray(spaces) ? spaces as Record<string, unknown>[] : []).flatMap((s): BrowserSpace[] => {
@@ -100,6 +164,7 @@ export function createBrowser(ego: string, env: Record<string, string>, key: str
   const cut = (t: string): string => { const lines = t.trim().split('\n'); return (lines.find((l) => /error/i.test(l)) ?? lines.at(-1) ?? '').trim().slice(0, 200) }
   return {
     check: async (url, version) => parseCheck(await run(['nodejs'], 90_000, checkScript(url, version))),
+    picture: async (of) => parseShot(await run(['nodejs'], 60_000, shotScript(of))),
     spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),
     command: async (what, id, text) => { await run(['team', what, String(id), ...(what === 'say' && text ? [text] : [])], 15_000) },
     appoint: async (on) => {

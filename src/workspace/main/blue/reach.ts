@@ -30,6 +30,19 @@ export function refusedCall(name: string, args: Record<string, unknown>): string
   return null
 }
 
+/** The same on Haszno's own pages, in both languages of their addresses. */
+const CLOSED_PAGE = /kulcs|jelszo|csapat|tagok|munkatars|meghiv|fiok|profil|beallit|biztonsag|szamlaz|elofizet|asztali-app|parosit|setting|billing|subscription|payment|security|profile/
+/** A page BLUE may put no picture of into the chat: where Haszno shows keys, accounts, the team or billing, and anything that is no web page. */
+export function closedPage(address: string, origin: string): boolean {
+  const url = URL.parse(address)
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) return true
+  const own = new URL(origin).hostname
+  if (url.hostname !== own && !url.hostname.endsWith(`.${own}`)) return false
+  let path: string
+  try { path = plain(decodeURIComponent(`${url.pathname}/${url.hash.slice(1)}`)) } catch { return true }
+  return path.split(/[/?#&=]+/).some((s) => CLOSED_PATH.test(s) || CLOSED_PAGE.test(s))
+}
+
 const TITLES: Readonly<Record<string, string>> = {
   haszno_webshop_publish: 'Webshop közzététele', haszno_webshop_unpublish_page: 'Oldal levétele', haszno_webshop_apply_theme_patch: 'Webshop megjelenésének módosítása',
   haszno_webshop_update_content: 'Webshop szövegeinek módosítása', haszno_webshop_add_section: 'Új szakasz a webshopon', haszno_webshop_remove_section: 'Szakasz törlése a webshopról',

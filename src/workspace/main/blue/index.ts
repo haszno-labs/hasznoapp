@@ -4,11 +4,11 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, wr
 import { writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueState, BlueWaiting, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueState, BlueWaiting, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
-import { createBrowser, type Browser } from './browser'
+import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
 import { createCollide, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
@@ -23,9 +23,10 @@ import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, PanelBusy, type Machine, type MachineAgent } from './machine'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
-import { createPhone, fitsPhone, phoneView, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
+import { createPhone, fitsPhone, phoneView, pictureCaption, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
+import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
-import { ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, findTools, isRead, refusedCall } from './reach'
+import { ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, isRead, refusedCall } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, type Panels } from './tmux'
@@ -55,6 +56,10 @@ const OWN_RESULTS = new Set(['remember', 'tell_owner', 'start_agent', 'list_agen
 const PHONE_SWITCH = ' The owner can allow this with the switch „Telefonról is irányíthatja a gépet” in BLUE\'s settings, at the computer only. Tell the owner so in one sentence with tell_owner.'
 /** Said once, on the phone too, when BLUE first works on the computer for a run the phone has written into. */
 const WORKED_HERE = 'BLUE a gépeden dolgozik. Amit ettől kezdve ír, azt csak a gépnél olvashatod; itt a jóváhagyást kérő műveleteit látod.'
+/** The same with the owner's second switch on. */
+const WORKED_WORDS = 'BLUE a gépeden dolgozik. A válaszait itt is olvashatod, így az is ide kerülhet, amit a gépeden olvasott. A jóváhagyást kérő műveleteit is itt látod.'
+/** Goes after the caption of a picture that newer ones have pushed out. */
+const PICTURE_GONE = `(A kép már nincs meg: egy futás a legutóbbi ${PICTURES_MAX} képet őrzi.)`
 /** How an agent is named on the phone: its program and address. Its title is a text of its screen, which stays here. */
 const farName = (a: MachineAgent): string => `${a.kind === 'claude' ? 'Claude Code' : a.kind === 'codex' ? 'Codex' : 'fcc-worker'}, ${a.id}`
 const farSpace = (id: number | string): string => `ügynök-böngésző, ${id}. ablak`
@@ -153,6 +158,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const fromAfar = (): boolean => saved.machine && saved.machinePhone !== null && saved.machinePhone === saved.account && saved.machinePhone === activeAccount()
   /** …and this run has a phone message, so the switch is what opens the computer. */
   const afar = (): boolean => run()?.phone === true && fromAfar()
+  /** …and the second one: what BLUE has seen here may go to the phone. It never holds without the first, nor for another key. */
+  const phoneWords = (): boolean => fromAfar() && saved.machinePhoneWords === saved.machinePhone
+  const pictures = createPictures(path.join(root, 'pictures'), main.log)
   const dirOf = (runId: string, agentId: string): string => path.join(root, 'runs', runId, agentId)
   const liveOf = (id: string): Live => {
     let l = live.get(id)
@@ -201,12 +209,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** A stopped agent stays stopped, whatever was still under way for it. */
   const patchAgent = (id: string, p: Partial<BlueAgent>): void => patch({ agents: (run()?.agents ?? []).map((a) => a.id === id && a.state !== 'stopped' ? { ...a, ...p } : a) })
-  const note = (from: string, to: string, text: string, kind: 'message' | 'save' = 'message'): void =>
-    patch({ messages: [...(run()?.messages ?? []), { at: new Date().toISOString(), from, to, kind, text: text.slice(0, 4000), ...(run()?.keptHere && to === 'owner' && from !== 'owner' ? { local: true } : {}) }].slice(-MESSAGES_MAX) })
-  /** BLUE is about to read the computer for a run the phone follows: from here on its own words stay here. */
+  const note = (from: string, to: string, text: string, kind: 'message' | 'save' = 'message', more: Partial<BlueMessage> = {}): void =>
+    patch({ messages: [...(run()?.messages ?? []), { at: new Date().toISOString(), from, to, kind, text: text.slice(0, 4000), ...(run()?.keptHere && to === 'owner' && from !== 'owner' ? { local: true } : {}), ...more }].slice(-MESSAGES_MAX) })
+  /** BLUE is about to read the computer for a run the phone follows: from here on its own words stay here, unless the second switch lets them go. */
   function keepHere(): void {
     if (!run() || run()!.keptHere) return
-    note('app', 'owner', WORKED_HERE)
+    note('app', 'owner', phoneWords() ? WORKED_WORDS : WORKED_HERE)
     patch({ keptHere: true })
   }
 
@@ -216,7 +224,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), mini: deps.extra?.state().mini ?? false,
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -1041,6 +1049,88 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       ...(s.jpeg ? [{ type: 'image' as const, data: s.jpeg, mimeType: 'image/jpeg' }] : [])
     ]) }
   }
+  /** Why the rest of the computer is closed to BLUE now, or null; then it is noted that BLUE has seen it. */
+  function closedHere(name: string): ToolResult | null {
+    const r = open()
+    if (!mayLeaveShop()) return refused(`In this run you see the webshop only.${saved.machine && r.phone && r.ownWords && !r.survey && !r.scheduled && !fromAfar() ? PHONE_SWITCH : ''}`)
+    // What BLUE reads there it could repeat to the owner, and that goes through haszno.com; a message out waits for the owner anyway.
+    if (r.phone && !fromAfar() && !name.startsWith('message_')) return refused(`Refused: the owner has written from the phone in this run, so the rest of the computer can no longer be seen or changed in it.${PHONE_SWITCH} Without the switch it needs a run started at the computer.`)
+    if (!r.sawMachine) patch({ sawMachine: true })
+    if (afar()) keepHere()
+    return null
+  }
+
+  // ── Pictures for the owner ──────────────────────────────────────────────
+
+  async function draftPicture(args: Record<string, unknown>, size: 'phone' | 'desktop'): Promise<string | ToolResult> {
+    const part = args.part === undefined ? 1 : args.part
+    if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 20) return refused('part must be a whole number from 1 to 20.')
+    if (!deps.eyes) return refused('Pictures are not available here.')
+    const draft = await draftOf(agentOf(BLUE_ID), args)
+    if ('content' in draft) return draft
+    const shot = (await deps.eyes.shoot(draft.url, draft.version, part)).find((s) => s.name === size)
+    return shot?.jpeg ?? refused(`The page ends before this part; it has ${shot?.parts ?? 1}.`)
+  }
+  /** Of the agent browser. The rules are those of the other browser tools, before the picture is taken and again after it. */
+  async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop'): Promise<string | ToolResult> {
+    const no = closedHere('show_picture')
+    if (no) return no
+    const { space, address } = args
+    let of: ShotOf
+    if (space !== undefined) {
+      const found = typeof space === 'number' ? (await (await browser()).spaces()).find((x) => x.id === space) : undefined
+      if (!found) return refused('There is no such browser space now. Look at list_browser again.')
+      if (found.ownership !== 'agent') return refused('The owner has this browser space in hand, or it is paused; no picture is taken of it then.')
+      if (closedPage(found.url, access.origin)) return refused(CLOSED_PICTURE)
+      of = { space: found.id }
+    } else {
+      // The rule for every address in a run that has seen the computer: opening one could carry off what BLUE has read.
+      if (typeof address !== 'string' || address.length > 2000 || !/^https?:\/\//i.test(address) || !URL.parse(address)) return refused('address must be a complete http(s) address.')
+      if (outsideAddress(address, new URL(access.origin).origin, ownerSaid)) return refused('Refused: you may open only a plain address of Haszno, or one the owner has written at the computer in this run, exactly as they wrote it. If it is needed, ask the owner to write it in a message.')
+      if (closedPage(address, access.origin)) return refused(CLOSED_PICTURE)
+      of = { url: address, phone: size === 'phone' }
+    }
+    const began = era
+    const job = checking.then(async (): Promise<ScreenShot> => {
+      if (era !== began) throw new UserError(GONE)
+      return (await browser()).picture(of)
+    })
+    checking = job.catch(() => undefined)
+    const shot = await job
+    // The page may have led somewhere else.
+    if (shot.urls.some((u) => closedPage(u, access.origin))) return refused(CLOSED_PICTURE)
+    if (era !== began) throw new UserError(GONE)
+    return closedHere('show_picture') ?? shot.data
+  }
+  const CLOSED_PICTURE = 'Refused: no picture is taken of this page. Keys, accounts, the team and billing are closed to BLUE, and so is anything that is not a web page.'
+  async function showPicture(args: Record<string, unknown>): Promise<ToolResult> {
+    const r = open()
+    const caption = oneLine(visible(cleanText(args.caption, CAPTION_MAX))).trim()
+    if (!caption) return refused('caption is required: one short sentence in the owner\'s language.')
+    if ([args.page, args.space, args.address].filter((x) => x !== undefined).length !== 1) return refused('Give exactly one of page, space and address.')
+    const size = args.size === undefined ? 'desktop' : args.size
+    if (size !== 'desktop' && size !== 'phone') return refused('size must be desktop or phone.')
+    const screen = args.page === undefined
+    const taken = await (screen ? screenPicture(args, size) : draftPicture(args, size))
+    if (typeof taken !== 'string') return taken
+    const jpeg = fitPicture(Buffer.from(taken, 'base64'), deps.eyes?.smaller)
+    if (!jpeg) return refused('The picture is not usable, or could not be made small enough.')
+    // Stopped, or another run, while it was taken.
+    if (open().id !== r.id) return refused('This run is over.')
+    const id = randomUUID()
+    pictures.save(r.id, id, jpeg)
+    note(BLUE_ID, 'owner', caption, 'message', { picture: id, ...(screen ? { screen: true } : {}) })
+    const all = open().messages.flatMap((m) => m.picture ?? [])
+    const kept = all.slice(-PICTURES_MAX)
+    if (kept.length < all.length) patch({ messages: open().messages.map((m) => {
+      if (!m.picture || kept.includes(m.picture)) return m
+      const { picture: _picture, screen: _screen, ...rest } = m
+      return { ...rest, text: `${rest.text} ${PICTURE_GONE}` }
+    }) })
+    pictures.only(r.id, kept)
+    main.notify('BLUE képet küldött', caption)
+    return ok(`Shown to the owner.${screen && saved.phone && !phoneWords() ? ' At the computer only: the phone gets a line instead of this picture until the owner switches on „A telefonon BLUE válaszai is olvashatók” in BLUE\'s settings, at the computer.' : ''}`)
+  }
 
   async function teamCall(agent: BlueAgent, name: string, args: Record<string, unknown>): Promise<ToolResult | null> {
     if (name === 'look_at_page') return lookAt(agent, args)
@@ -1086,8 +1176,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (!text) return refused('text is required.')
         note(BLUE_ID, 'owner', text)
         main.notify('BLUE', text.slice(0, 200))
-        return ok(open().keptHere ? 'Shown to the owner at the computer. The phone does not get the words, only that you wrote: you have worked on the computer in this run.' : 'Shown to the owner. An answer arrives here as a message.')
+        return ok(open().keptHere && !phoneWords() ? 'Shown to the owner at the computer. The phone does not get the words, only that you wrote: you have worked on the computer in this run.' : 'Shown to the owner. An answer arrives here as a message.')
       }
+      case 'show_picture': return showPicture(args)
       case 'suggest': {
         const page = args.page === '' ? null : args.page
         const [title, why, task] = [cleanText(args.title, 120), cleanText(args.why, 600), cleanText(args.task, 3000)]
@@ -1152,12 +1243,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine':
-        if (!mayLeaveShop()) return refused(`In this run you see the webshop only.${saved.machine && r.phone && r.ownWords && !r.survey && !r.scheduled && !fromAfar() ? PHONE_SWITCH : ''}`)
-        // What BLUE reads there it could repeat to the owner, and that goes through haszno.com; a message out waits for the owner anyway.
-        if (r.phone && !fromAfar() && !name.startsWith('message_')) return refused(`Refused: the owner has written from the phone in this run, so the rest of the computer can no longer be seen or changed in it.${PHONE_SWITCH} Without the switch it needs a run started at the computer.`)
-        if (!r.sawMachine) patch({ sawMachine: true })
-        if (afar()) keepHere()
-        return name.endsWith('_browser') ? browserCall(name, args) : machineCall(name, args)
+        return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : machineCall(name, args))
       default: return null
     }
   }
@@ -1404,6 +1490,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, past: [...saved.past, { ...done, ...(r.account || !saved.account ? {} : { account: saved.account }) }].slice(-20) }
     }
     saved = { ...saved, run: null, keys: {}, account: null }
+    pictures.keepRuns(saved.past.map((x) => x.id))
     live.clear()
     held = null
     changed()
@@ -1412,6 +1499,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The panels outlive the app (for example an update): take the team over again. */
   async function restore(): Promise<void> {
     const r = saved.run
+    pictures.keepRuns([...saved.past, ...(r ? [r] : [])].map((x) => x.id))
     if (!r) return
     const tmux = await deps.find('tmux')
     if (tmux) {
@@ -1592,6 +1680,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [after, before] = await Promise.all([shoot(draft.after!), shoot(draft.before).catch(none)])
     return { before, after }
   })
+  main.handle('blue.picture', async (runId, id): Promise<string> => {
+    await ready
+    const r = typeof id === 'string' ? [saved.run, ...saved.past].find((x) => x?.id === runId) : null
+    const jpeg = r?.messages.some((m) => m.picture === id) ? pictures.read(r.id, id as string) : null
+    if (!jpeg) throw new UserError('Ez a kép már nincs meg.')
+    return jpeg.toString('base64')
+  })
   main.handle('blue.undo', async (id): Promise<void> => {
     const { draft } = runOf(id)
     if (starting || run()?.state === 'running') throw new UserError('BLUE épp dolgozik a vázlaton. Várd meg, míg végez.')
@@ -1692,7 +1787,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   if (saved.machine) void applySwitch().catch(() => undefined)
   main.handle('blue.machine', async (on, free): Promise<void> => {
     await ready
-    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machinePhone: on === true ? saved.machinePhone : null }
+    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null }
     if (!saved.machine) {
       outside = 0
       dropAsks((a) => a.kind !== 'haszno')
@@ -1713,7 +1808,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // Only the window calls this: no tool of BLUE, no command of the phone and no `blue` command leads here.
   main.handle('blue.machinePhone', async (on): Promise<void> => {
     await ready
-    saved = { ...saved, machinePhone: on === true && saved.machine ? activeAccount() : null }
+    const next = on === true && saved.machine ? activeAccount() : null
+    // The second switch belongs to this very yes: off, or for another key, it must be switched on anew.
+    saved = { ...saved, machinePhone: next, machinePhoneWords: next === saved.machinePhone ? saved.machinePhoneWords : null }
+    changed()
+  })
+  main.handle('blue.machinePhoneWords', async (on): Promise<void> => {
+    await ready
+    const before = phoneWords()
+    const key = activeAccount()
+    saved = { ...saved, machinePhoneWords: on === true && saved.machine && key !== null && saved.machinePhone === key ? key : null }
+    // What the phone was told when BLUE began here is no longer so.
+    if (run()?.keptHere && afar() && phoneWords() !== before) note('app', 'owner', phoneWords() ? WORKED_WORDS : WORKED_HERE, 'message', { local: false })
     changed()
   })
   // ── The "Gépem" screen: the owner, not BLUE ─────────────────────────────
@@ -1829,9 +1935,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
       const shown = mine ? asks.flatMap((a) => phoneAsk(a) ?? []) : []
-      return phoneView({ run: mine ? saved.run : null, status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length : 0, asks: shown })
+      return phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length : 0, asks: shown })
     },
     shops: shopsOf,
+    picture(key, id) {
+      const r = saved.account === account(key) ? saved.run : null
+      const m = r?.messages.find((x) => x.picture === id)
+      const caption = m ? pictureCaption(m, phoneWords()) : null
+      const jpeg = r && caption !== null ? pictures.read(r.id, id) : null
+      return jpeg && caption !== null ? { data: jpeg.toString('base64'), caption } : null
+    },
     async command(c: PhoneCommand, alive) {
       await ready
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')

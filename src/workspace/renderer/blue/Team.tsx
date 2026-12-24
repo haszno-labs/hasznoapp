@@ -13,6 +13,7 @@ import { Offers } from './Offer'
 import { Btn, Composer, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
+import { Shot } from './Shot'
 
 export type Tab = 'chat' | 'changes' | 'panels'
 
@@ -56,7 +57,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   }
 
   // The result shows the summary; the same words as a message would only repeat it.
-  const messages = finished && run.summary ? run.messages.filter((m) => !(m.from === 'blue' && m.to === 'owner' && m.text === run.summary)) : run.messages
+  const messages = finished && run.summary ? run.messages.filter((m) => !(m.from === 'blue' && m.to === 'owner' && !m.picture && m.text === run.summary)) : run.messages
   const goalShown = messages.some((m) => m.from === 'owner' && m.text === run.goal)
   const talk = turns(messages)
   const now = !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
@@ -97,7 +98,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                   {turn.ask && <Bubble meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
                   <article aria-label="BLUE válasza" className="flex flex-col gap-2">
                     <Status run={run} steps={turn.steps} label={last ? now : 'Kész'} mood={last ? mood : null} />
-                    {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}<Answer>{m.text}</Answer></div>)}
+                    {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}{m.picture ? <Shot runId={run.id} id={m.picture} caption={m.text} /> : <Answer>{m.text}</Answer>}</div>)}
                     {summary && <Answer>{summary}</Answer>}
                     {(answer || (last && finished && changed)) && <div className="-ml-3 flex flex-wrap items-center gap-1">
                       {answer && <CopyAnswer text={answer} />}
