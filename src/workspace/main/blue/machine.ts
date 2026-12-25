@@ -50,7 +50,7 @@ export interface Machine {
   show(id: string): Promise<void>
   send(id: string, text: string, alive?: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. */
   interrupt(id: string): Promise<void>
   /** The open choice of a panel that stands before a prompt: its text and options, or null. */
@@ -62,6 +62,11 @@ export interface Machine {
 }
 /** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
 export class PanelBusy extends Error {}
+
+/** open() throws this when the new panel stays open for the owner to look at. */
+export class PanelLeft extends Error {
+  constructor(message: string, readonly id: string) { super(message) }
+}
 
 /** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
  *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */
@@ -370,14 +375,14 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-pane', '-t', pane])
     },
     send,
-    async open({ kind, folder, name, task, profile, account }, alive = () => true) {
+    async open({ kind, folder, name, task, from, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
       if (kind !== 'claude' && (profile || account)) throw new Error('A profile or an account can be chosen for claude only.')
       if (profile || account) await programs.validate({ profile, account })
       const words = kind === 'claude'
-        ? claudeWords({ profile: profile ?? await programs.profileOf(cwd) ?? undefined, account }, !!deps.cue, deps.env)
+        ? claudeWords(await programs.launchOf(from ? workFolder(from) : cwd, { profile, account }), deps.cue ?? null, deps.env)
         : [kind]
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {
@@ -397,7 +402,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => null)
       const failed = async (why: string): Promise<Error> => {
         const shown = plain(await screen() ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-15).join('\n')
-        return new Error(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideSecrets(cleanText(shown, 4000)).slice(-700)}`)
+        return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideSecrets(cleanText(shown, 4000)).slice(-700)}`, id)
       }
       // A first sign of ! / # would be a command to the program, not words of a task.
       const message = /^\s*[!/#&]/.test(task) ? `Task: ${task}` : task

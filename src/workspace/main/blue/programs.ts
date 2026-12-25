@@ -15,9 +15,13 @@ const PROFILE = /^[a-z0-9][\w.-]*(\+[a-z0-9][\w.-]*)*$/i
 const ACCOUNT = /^[a-z0-9][\w-]*$/i
 
 export interface Setup { profile?: string; account?: string }
+/** What Claude Code is started with. off: the MCP servers the owner has switched off in cue for the folder. */
+export interface Launch extends Setup { off?: string[] }
 export interface Programs {
-  /** The profile Claude Code gets in a folder, or null: no cue, or none chosen there. */
+  /** The profile Claude Code gets in a folder, or null: no cue, or none chosen there. Throws when cue does not answer. */
   profileOf(folder: string): Promise<string | null>
+  /** The folder's own profile and switched-off MCP servers, with what was chosen instead. */
+  launchOf(folder: string, setup: Setup): Promise<Launch>
   profiles(): Promise<string[]>
   accounts(): string[]
   /** The queues of gx, and with a folder its profile and its queue of merges. */
@@ -31,14 +35,16 @@ const homeOf = (env: Record<string, string>): string => env.HOME || homedir()
 /** Where authmux keeps the owner's further Claude accounts. */
 const accountsDir = (env: Record<string, string>): string => path.join(homeOf(env), '.claude-accounts')
 
-/** What starts Claude Code in a panel. Through cue the profile is always named and one MCP server that does not exist is
- *  left out: without these cue opens its own menus first, and nobody is at the computer to answer them. */
-export function claudeWords(setup: Setup, cue: boolean, env: Record<string, string>): string[] {
-  const { profile, account } = setup
+const quoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
+/** What starts Claude Code in a panel. Through cue the profile is always named, and so is what stays off, at least one MCP
+ *  server that does not exist: without these cue opens its own menus first, and nobody is at the computer to answer them. */
+export function claudeWords(launch: Launch, cue: string | null, env: Record<string, string>): string[] {
+  const { profile, account } = launch
+  const off = (launch.off ?? []).filter((id) => ACCOUNT.test(id))
   if ((profile && !PROFILE.test(profile)) || (account && !ACCOUNT.test(account))) throw new Error('There is no such profile or account.')
   return [
-    ...(account ? [`CLAUDE_CONFIG_DIR='${path.join(accountsDir(env), account).replaceAll("'", "'\\''")}'`] : []),
-    ...(cue && profile ? ['cue', 'launch', 'claude', '--cue-profile', profile, '--disable-mcp', 'none'] : ['claude'])
+    ...(account ? [`CLAUDE_CONFIG_DIR=${quoted(path.join(accountsDir(env), account))}`] : []),
+    ...(cue && profile ? [quoted(cue), 'launch', 'claude', '--cue-profile', profile, ...(off.length ? off : ['none']).flatMap((id) => ['--disable-mcp', id])] : ['claude'])
   ]
 }
 
@@ -61,7 +67,7 @@ const row = (v: unknown): Record<string, unknown> => {
   const r = isObject(v) ? v : {}
   const words = r.command ?? r.label ?? r.title ?? r.branch
   return {
-    ...(typeof words === 'string' ? { what: hideSecrets(oneLine(visible(cleanText(words, 160)))) } : {}),
+    ...(typeof words === 'string' ? { what: hideSecrets(oneLine(visible(cleanText(words, 4000)))).slice(0, 160) } : {}),
     ...(typeof r.branch === 'string' && r.branch !== words ? { branch: oneLine(visible(cleanText(r.branch, 100))) } : {}),
     ...(typeof r.seconds === 'number' ? { seconds: r.seconds } : {})
   }
@@ -69,7 +75,7 @@ const row = (v: unknown): Record<string, unknown> => {
 const rows = (v: unknown): Record<string, unknown>[] => Array.isArray(v) ? v.slice(0, ROWS_MAX).map(row) : []
 const count = (v: unknown): number => Array.isArray(v) ? v.length : 0
 const gb = (v: unknown): number | null => typeof v === 'number' ? Math.round(v / 1024 ** 3 * 10) / 10 : null
-const queue = (v: Record<string, unknown>): Record<string, unknown> => ({ running: rows(v.running), waiting: rows(v.waiting), waitingInAll: count(v.waiting) })
+const queue = (v: Record<string, unknown>): Record<string, unknown> => ({ running: rows(v.running), waiting: rows(v.waiting), waitingInAll: count(v.waiting), ...(count(v.held) ? { heldForMemory: count(v.held) } : {}) })
 
 /** `gx queue --json`, as much of it as says something to the owner. */
 export function queueFacts(json: unknown): Record<string, unknown> | null {
@@ -92,8 +98,22 @@ export function createPrograms(deps: ProgramsDeps): Programs {
     child.stdin?.end()
   })
   async function profileOf(folder: string): Promise<string | null> {
+    if (!deps.cue) return null
     const found = await json(deps.cue, ['current', '--json'], folder)
+    if (found === null) throw new Error('cue did not say which profile this folder has. Try again.')
     return isObject(found) && typeof found.profile === 'string' && PROFILE.test(found.profile) ? found.profile : null
+  }
+  /** cue keeps the choice by the folder that holds the profile, so the nearest one upwards counts. */
+  function switchedOff(folder: string): string[] {
+    try {
+      const all: unknown = JSON.parse(readFileSync(path.join(env.XDG_CONFIG_HOME || path.join(homeOf(env), '.config'), 'cue', 'mcp-overrides.json'), 'utf8'))
+      for (let dir = folder; isObject(all); dir = path.dirname(dir)) {
+        const kept = all[dir]
+        if (isObject(kept) && Array.isArray(kept.disabled)) return kept.disabled.filter((id): id is string => typeof id === 'string')
+        if (dir === path.dirname(dir)) break
+      }
+    } catch { /* nothing is switched off */ }
+    return []
   }
   async function profiles(): Promise<string[]> {
     const all = await json(deps.cue, ['list', '--json'])
@@ -106,11 +126,14 @@ export function createPrograms(deps: ProgramsDeps): Programs {
   }
   return {
     profileOf, profiles, accounts,
+    async launchOf(folder, { profile, account }) {
+      return { profile: profile ?? await profileOf(folder) ?? undefined, account, off: switchedOff(folder) }
+    },
     async state(folder) {
       const [checks, merges, profile] = await Promise.all([
         json(deps.gx, ['queue', '--json']),
         folder ? json(deps.gx, ['land', '--queue', '--json'], folder) : null,
-        folder ? profileOf(folder) : null
+        folder ? profileOf(folder).catch(() => null) : null
       ])
       return {
         gx: deps.gx ? queueFacts(checks) ?? 'gx did not answer.' : 'gx is not installed.',

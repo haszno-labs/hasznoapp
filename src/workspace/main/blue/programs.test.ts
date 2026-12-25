@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
@@ -12,15 +12,19 @@ test('the profile and the account are read from the settings folder', () => {
   assert.deepEqual(setupOf('/home/a/.claude'), {})
 })
 
-test('nothing but a name gets into the command line', () => {
+test('nothing but a name gets into the command line', { skip: process.platform === 'win32' }, () => {
   const env = { HOME: '/home/a' }
-  assert.deepEqual(claudeWords({}, true, env), ['claude'])
-  assert.deepEqual(claudeWords({ profile: 'core' }, false, env), ['claude'])
-  assert.equal(claudeWords({ profile: 'core', account: 'claude4' }, true, env).join(' '), "CLAUDE_CONFIG_DIR='/home/a/.claude-accounts/claude4' cue launch claude --cue-profile core --disable-mcp none")
-  for (const bad of [{ profile: 'core; id' }, { profile: '--dry-run' }, { profile: '$(id)' }, { account: '../x' }, { account: "a'b" }]) assert.throws(() => claudeWords(bad, true, env), /no such/)
+  assert.deepEqual(claudeWords({}, '/b/cue', env), ['claude'])
+  assert.deepEqual(claudeWords({ profile: 'core' }, null, env), ['claude'])
+  assert.equal(claudeWords({ profile: 'core', account: 'claude4' }, '/b/cue', env).join(' '), "CLAUDE_CONFIG_DIR='/home/a/.claude-accounts/claude4' '/b/cue' launch claude --cue-profile core --disable-mcp none")
+  assert.match(claudeWords({ profile: 'core', off: ['context7', 'x; id'] }, '/b/cue', env).join(' '), /core --disable-mcp context7$/)
+  for (const bad of [{ profile: 'core; id' }, { profile: '--dry-run' }, { profile: '$(id)' }, { account: '../x' }, { account: "a'b" }]) assert.throws(() => claudeWords(bad, '/b/cue', env), /no such/)
 })
 
 test('the queue is short, and holds no key', () => {
+  const long = { command: `${'x'.repeat(130)} postgres://admin:titkos${'y'.repeat(40)}@db` }
+  assert.doesNotMatch(JSON.stringify(queueFacts({ running: [long], held: [{}] })), /titkos/)
+  assert.equal(queueFacts({ held: [{}] })!.heldForMemory, 1)
   const facts = queueFacts({
     hostAvailableBytes: 4 * 1024 ** 3, hostTotalBytes: 31 * 1024 ** 3, running: [], waiting: Array.from({ length: 12 }, () => ({ command: 'pnpm gate', seconds: 5 })),
     checkServer: { name: 'szerver', places: 2, running: [{ command: 'API_TOKEN=titok pnpm test', head: 'abc', seconds: 53 }], waiting: [] }
@@ -40,5 +44,10 @@ test('a tool that is missing or fails leaves the rest standing', { skip: process
     const cue = program('cue', `[ "$1" = current ] && echo '{"profile":"core"}' || echo '[{"name":"core"}]'`)
     assert.deepEqual(await createPrograms({ gx: program('gx', 'exit 1'), cue, env }).state(box), { gx: 'gx did not answer.', merges: 'gx did not answer.', profile: 'core', accounts: [] })
     assert.deepEqual(await createPrograms({ gx: null, cue: null, env }).state(), { gx: 'gx is not installed.', accounts: [] })
+    // What the owner has switched off for a repository stays off in the folders below it.
+    mkdirSync(path.join(box, '.config', 'cue'), { recursive: true })
+    writeFileSync(path.join(box, '.config', 'cue', 'mcp-overrides.json'), JSON.stringify({ [path.join(box, 'repo')]: { disabled: ['context7'], fingerprint: 'x' } }))
+    assert.deepEqual(await createPrograms({ gx: null, cue, env }).launchOf(path.join(box, 'repo', 'api'), {}), { profile: 'core', account: undefined, off: ['context7'] })
+    await assert.rejects(createPrograms({ gx: null, cue: program('bad', 'exit 1'), env }).launchOf(box, {}), /did not say/)
   } finally { rmSync(box, { recursive: true, force: true }) }
 })

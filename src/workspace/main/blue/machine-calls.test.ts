@@ -477,3 +477,9 @@ test('BLUE sees how gx and cue stand, and the owner sees a chosen profile, accou
   assert.match(said['Mappa']!, /saját munkafát kap/)
   assert.equal(r.calls.length, 0)
 }))
+
+test('another profile or account always waits for the owner, also when BLUE may act freely', { skip }, (t) => rig(t, true, async (r) => {
+  await r.tool('start_machine', { ...START, account: 'claude4' })
+  assert.equal((await r.state()).asks.length, 1)
+  assert.equal(r.calls.length, 0)
+}))

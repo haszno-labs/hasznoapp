@@ -23,7 +23,7 @@ import {
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
-import { createMachine, hideSecrets, PanelBusy, type Machine, type MachineAgent } from './machine'
+import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
@@ -758,7 +758,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (ownTree) await trees.removeUntouched(at).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await m.open({ kind, folder: at, name, task, ...(profile ? { profile } : {}), ...(account ? { account } : {}) }, () => era === began)
+      const a = await m.open({ kind, folder: at, name, task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(account ? { account } : {}) }, () => era === began)
+        .catch(async (err: unknown) => {
+          // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
+          if (ownTree && err instanceof PanelLeft) agentTrees.set(err.id, at)
+          else if (ownTree) {
+            const gone = await trees.removeUntouched(at).catch((e: unknown) => main.log('blue: tree', e))
+            if (gone && era === began) note('app', 'owner', `${gone.text} (${at})`)
+          }
+          throw err
+        })
       if (era === began) {
         if (ownTree) agentTrees.set(a.id, at)
         marks.set(a.id, mark)
@@ -766,7 +775,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       return `Started "${name}", id ${a.id}. You will be told once when it stops working; do not poll.`
     // A rule of the owner covers a plain start only.
-    }, special.length ? undefined : ruleAsk('start', kind, atHome(folder)), { title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details }), warning)
+    }, special.length ? undefined : ruleAsk('start', kind, atHome(folder)), { title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details }, !!(profile || account)), warning)
   }
 
   // ── One goal, several agents, one yes ───────────────────────────────────
@@ -883,7 +892,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       throw new UserError(GONE)
     }
-    const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task }, alive)
+    const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}) }, alive)
     if (era !== began) return a.id
     if (s.ownTree) agentTrees.set(a.id, folder)
     crew.set(a.id, a)
@@ -972,10 +981,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // Two agents that answer each other would never stop.
   const tooMany = (): boolean => (run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX
   /** The same rule as for a message; an answer to another agent's prompt is asked always, it may let that one run a command. */
-  async function actOut(ask: Omit<BlueMachineAsk, 'id' | 'kind'>, said: string, go: Act['go'], rule?: RuleAsk, far?: Omit<PhoneAsk, 'id'>): Promise<ToolResult> {
+  async function actOut(ask: Omit<BlueMachineAsk, 'id' | 'kind'>, said: string, go: Act['go'], rule?: RuleAsk, far?: Omit<PhoneAsk, 'id'>, always = false): Promise<ToolResult> {
     if (tooMany()) return refused(TOO_MANY)
     const act: Act = { era, at: now(), same: JSON.stringify([ask.action, ask.details, ask.steps]), title: ask.title, said, go }
-    if (ask.action !== 'choose' && ask.action !== 'plan' && saved.machineFree && !run()?.phone && !run()?.sawShopData) return ok(await perform(act))
+    if (!always && ask.action !== 'choose' && ask.action !== 'plan' && saved.machineFree && !run()?.phone && !run()?.sawShopData) return ok(await perform(act))
     if (rule && ruled(rule)) return ok(await perform(act))
     if ([...acts.values()].some((x) => x.same === act.same)) return refused('The owner has this one already. End your turn and wait.')
     if (asks.filter((a) => a.kind === 'machine').length >= ASKS_MAX) return refused('The owner has not answered your earlier requests yet.')

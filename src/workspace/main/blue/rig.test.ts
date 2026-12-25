@@ -133,7 +133,7 @@ esac
   let commanded = false
   const blue = installBlue(main, {
     socket: `haszno-test-${process.pid}`, machine: () => machine, programs: {
-      profileOf: async () => 'core', profiles: async () => ['core', 'haszno-dev'], accounts: () => ['claude4'],
+      profileOf: async () => 'core', launchOf: async (_folder, setup) => setup, profiles: async () => ['core', 'haszno-dev'], accounts: () => ['claude4'],
       state: async (folder) => ({ gx: { waitingInAll: 0 }, ...(folder ? { profile: 'core' } : {}) }),
       validate: async ({ profile }) => { if (profile && profile !== 'core') throw new Error('There is no such cue profile.') }
     }, freeMemory: () => knobs.free, now: () => Date.now() + knobs.skew,
