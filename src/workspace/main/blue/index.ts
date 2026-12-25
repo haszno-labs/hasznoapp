@@ -1894,7 +1894,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.')
   }
   const failedTo = (to: string, err: unknown): string => notSure(err) ? `Nem biztos, hogy az üzenet megérkezett (${to}). ${whyOf(err) === 'mailed' ? 'A következő lépésénél még megkaphatja, ne küldd újra.' : 'Nézd meg a paneljét, mielőtt újra küldöd.'}`
-    : `Az üzenet nem ment el (${to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}${whyOf(err) === 'left' ? ' Lehet, hogy mégis ott van, ezért ne küldd újra: a tulajdonos megnézi.' : ''}`
+    : `Az üzenet nem ment el (${to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}${whyOf(err) === 'left' ? ' Lehet, hogy mégis ott van, ezért ne küldd újra, hanem szólj a tulajdonosnak, hogy nézze meg.' : ''}`
   const SENT = {
     typed: 'Sent.',
     mail: 'Sent through cue, past its input line, which is taken: the agent gets it at its next step, or once its open question is answered. Do not send it again.',

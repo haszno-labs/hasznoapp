@@ -71,7 +71,7 @@ for (const [why, words, open] of [
 
 test('a message BLUE may send without asking did not go: it is told what may be there, and not to send it again', { skip }, (t) => rig(t, true, async (r) => {
   for (const [why, words, not] of [
-    ['left', /^Az üzenet nem ment el .*Lehet, hogy mégis ott van, ezért ne küldd újra/, /Nem biztos/],
+    ['left', /^Az üzenet nem ment el .*Lehet, hogy mégis ott van, ezért ne küldd újra, hanem szólj a tulajdonosnak/, /Nem biztos/],
     ['mailed', /^Nem biztos, hogy az üzenet megérkezett .*következő lépésénél még megkaphatja, ne küldd újra/, /paneljét/],
     ['unsure', /^Nem biztos, hogy az üzenet megérkezett .*Nézd meg a paneljét, mielőtt újra küldöd/, /következő lépésénél/]
   ] as const) {
