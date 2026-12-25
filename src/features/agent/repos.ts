@@ -28,8 +28,7 @@ type Answer = { ok: boolean; status: number; body: Record<string, unknown> }
 
 /** Told to the agent together with the message; the owner sees only the labels above the box. */
 function repoContext(repos: LinkedRepo[]): string {
-  if (!repos.length) return ''
-  return 'A bolt tulajdonosa ezeket a kapcsolt GitHub-repókat csatolta a beszélgetéshez: ' +
+  return 'A bolt tulajdonosa most ezeket a kapcsolt GitHub-repókat csatolta a beszélgetéshez: ' +
     repos.map((repo) => `${repo.fullName} (repoId: ${repo.id})`).join(', ') +
     '. Ha a kérés kódról szól, ezekben dolgozz a haszno_repo_* eszközökkel; módosítást csak pull requestben javasolj.'
 }
@@ -39,12 +38,14 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
   /** Grows when the account changes: a late answer belongs to the one before. */
   let round = 0
   let loading: Promise<void> | null = null
+  let told = false
 
   async function call(path: string, body?: unknown): Promise<Answer> {
     const response = await sessionFetch(new URL('/api/shop/code-repos/my' + path, appOrigin).href, {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
         Accept: 'application/json',
+        'Accept-Language': 'hu',
         // Same-origin marker for haszno.com's CSRF check on cookie-authenticated writes.
         ...(body !== undefined && { 'Content-Type': 'application/json', Origin: appOrigin })
       },
@@ -79,7 +80,9 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
     show({ phase: view.phase === 'ready' ? 'ready' : 'loading', message: '' })
     try {
       const my = await call('')
-      if (!my.ok) return show({ phase: 'error', message: said(my), linked: [], available: [] })
+      // Signed out or not the owner: nothing to show. Any other trouble passes, and the attached ones stay.
+      if (my.status === 401 || my.status === 403) return show({ phase: 'error', message: said(my), linked: [], available: [] })
+      if (!my.ok) return show(view.linked.length ? { phase: 'ready', message: said(my) } : { phase: 'error', message: said(my) })
       const linked = linkedOf(my.body.repos)
       if (my.body.githubConnected !== true) return show({ phase: 'no-github', linked, available: [] })
       const all = await call('/available')
@@ -92,7 +95,7 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
           ? [{ fullName: repo.fullName }] : [])
       show({ phase: 'ready', linked, available })
     } catch {
-      show(view.linked.length ? { message: FAILED } : { phase: 'error', message: FAILED })
+      show(view.linked.length ? { phase: 'ready', message: FAILED } : { phase: 'error', message: FAILED })
     }
   }
 
@@ -140,15 +143,28 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
       if (mine !== round) return
       view = { ...view, ...next, linking: null }
       changed()
+      if (!next.message) return
+      // It may be linked after all (a lost answer, or done on the page): the list tells.
+      await read(mine)
+      if (mine !== round || !view.available.some((repo) => repo.fullName === fullName)) return
+      view = { ...view, message: next.message }
+      changed()
     },
     dropRisk(): void {
       view = { ...view, risk: null }
       changed()
     },
-    context: (): string => repoContext(view.linked.filter((repo) => view.attached.includes(repo.id))),
+    /** For the message being sent. Once a repository was named, taking all of them off is said too. */
+    context(): string {
+      const attached = view.linked.filter((repo) => view.attached.includes(repo.id))
+      const before = told
+      told = attached.length > 0
+      return told ? repoContext(attached) : before ? 'A bolt tulajdonosa levette a beszélgetésről a csatolt GitHub-repókat.' : ''
+    },
     reset(): void {
       round++
       loading = null
+      told = false
       view = emptyRepos()
     }
   }

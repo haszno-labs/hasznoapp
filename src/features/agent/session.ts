@@ -178,7 +178,7 @@ class LocalAgentSession implements AgentSession {
     this.cancelling = false
     const userText = this.redactToken(trimmed)
     const response = conn.request<{ stopReason?: string }>('session/prompt', {
-      sessionId, prompt: [...(context ? [{ type: 'text', text: context }] : []), { type: 'text', text: userText }],
+      sessionId, prompt: [{ type: 'text', text: userText }, ...(context ? [{ type: 'text', text: context }] : [])],
     }, 10 * 60_000)
     this.setState('busy')
     this.emit({ type: 'text', role: 'user', text: userText })

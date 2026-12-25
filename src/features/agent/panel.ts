@@ -573,6 +573,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     askedWrite = false
     state.notice = null
     repos.reset()
+    publish()
     if (state.open) void (refreshTask ?? Promise.resolve()).then(() => refresh())
     else syncToken()
   }

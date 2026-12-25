@@ -122,10 +122,12 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       repoFind.value = ''
       drawRepos()
       bridge.repos()
+      panel.querySelector<HTMLElement>(repoFind.hidden ? '#repoClose' : '#repoFind')!.focus()
     } else repoOpen.focus()
   }
 
   let drawnRepos = ''
+  let pressed: string | undefined
   function drawRepos(): void {
     const repos = current?.repos
     if (!repos) return
@@ -149,7 +151,10 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     if (repoSheet.hidden) return
 
     // The row that was pressed keeps the focus when the list is rebuilt, and the list its place.
-    const focused = repoList.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined
+    const inside = repoList.contains(document.activeElement)
+    if (inside) pressed = (document.activeElement as HTMLElement).dataset.key ?? pressed
+    // A row being linked cannot hold the focus: it gets it back afterwards.
+    const waiting = document.activeElement === repoSheet
     const place = repoList.scrollTop
     repoFind.hidden = !!repos.risk || repos.linked.length + repos.available.length < 6
     repoSay.classList.toggle('bad', !!repos.message)
@@ -160,17 +165,19 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       const { fullName, risks } = repos.risk
       const card = add(repoList, 'div', 'card ask')
       add(card, 'strong', '', fullName)
-      add(card, 'p', 'detail', 'A repó GitHub-műveletei BLUE ágain is elindulhatnak. Nézd meg, mielőtt kapcsolod:')
+      add(card, 'p', 'detail', 'A repó GitHub-műveletei BLUE ágain is elindulhatnak. Nézd meg, mielőtt kapcsolnád:')
       const items = add(card, 'ul', 'detail')
       for (const risk of risks) add(items, 'li', '', risk)
       const actions = add(card, 'div', 'actions')
-      add(actions, 'button', '', 'Értem, kapcsolom').onclick = () => bridge.repoLink(fullName, true)
+      const yes = add(actions, 'button', '', 'Értem, kapcsolom')
+      yes.onclick = () => bridge.repoLink(fullName, true)
       add(actions, 'button', 'secondary', 'Mégse').onclick = () => bridge.repoRiskClose()
+      if (inside || waiting) yes.focus()
       return
     }
     if (repos.phase === 'no-github') {
       const card = add(repoList, 'div', 'card')
-      add(card, 'strong', '', 'Kapcsold össze a GitHubot')
+      add(card, 'strong', '', 'Csatlakoztasd a GitHubot')
       add(card, 'p', 'detail', 'Utána itt választhatod ki, melyik repóban dolgozzon BLUE.')
       add(add(card, 'div', 'actions'), 'button', '', 'GitHub csatlakoztatása').onclick = () => bridge.repoPage()
     }
@@ -199,7 +206,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     const some = [
       group('Kapcsolt repók', repos.linked.map((repo) => {
         const on = repos.attached.includes(repo.id)
-        return { key: String(repo.id), fullName: repo.fullName, on, label: on ? '✓ Csatolva' : 'Csatolom', press: () => bridge.repoAttach(repo.id) }
+        return { key: repo.fullName, fullName: repo.fullName, on, label: on ? '✓ Csatolva' : 'Csatolom', press: () => bridge.repoAttach(repo.id) }
       })),
       group('Többi repó a GitHubodon', repos.available.map(({ fullName }) => ({
         key: fullName, fullName, label: repos.linking === fullName ? 'Kapcsolom…' : 'Kapcsolom', press: () => bridge.repoLink(fullName, false)
@@ -209,7 +216,9 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       add(repoList, 'p', 'detail', wanted ? 'Nincs ilyen nevű repó.' : 'Nincs olyan GitHub-repód, amelyet BLUE módosíthat.')
     }
     repoList.scrollTop = place
-    if (focused) Array.from(repoList.querySelectorAll<HTMLElement>('[data-key]')).find((node) => node.dataset.key === focused)?.focus()
+    if (!inside && !waiting) return
+    const row = Array.from(repoList.querySelectorAll<HTMLButtonElement>('[data-key]')).find((node) => node.dataset.key === pressed)
+    ;(row && !row.disabled ? row : repoSheet).focus()
   }
 
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -551,7 +560,7 @@ textarea{flex:1;min-width:0;resize:none;max-height:30vh;border:0;padding:6px 8px
 #repoBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px}#repoChips{display:contents}
 #repoOpen,.repo-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:4px 11px;border-radius:16px;font-size:13px}#repoOpen svg{flex:none}
 .repo-chip{background:var(--tint);color:var(--tint-ink)}.repo-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.repo-chip i{font-style:normal;font-size:16px;line-height:1}
-#repoSheet{display:flex;flex-direction:column;gap:8px;max-height:56vh;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--field);box-shadow:0 14px 34px -18px rgba(12,36,22,.45);animation:sheet-in .18s ease-out both}@keyframes sheet-in{from{opacity:0;transform:translateY(10px)}}
+#repoSheet:focus{outline:0}#repoSheet{display:flex;flex-direction:column;gap:8px;max-height:56vh;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--field);box-shadow:0 14px 34px -18px rgba(12,36,22,.45);animation:sheet-in .18s ease-out both}@keyframes sheet-in{from{opacity:0;transform:translateY(10px)}}
 .sheet-head{display:flex;align-items:center;gap:8px}.sheet-head h2{margin:0 auto 0 0;font-size:15px}#repoManage{min-height:32px;padding:4px 10px;font-size:13px}
 #repoFind{width:100%;min-height:38px;padding:6px 12px;border:1px solid var(--border);border-radius:12px;font:inherit;color:inherit;background:var(--bg)}#repoFind:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 #repoSay{font-size:13px;color:var(--muted)}#repoSay:empty{display:none}#repoSay.bad{color:var(--bad)}
@@ -616,7 +625,7 @@ export const AGENT_PANEL_HTML = `<!doctype html>
   </div>
   <footer>
     <button id="stop" class="secondary" hidden>Leállítás</button>
-    <section id="repoSheet" aria-label="GitHub-repók" hidden>
+    <section id="repoSheet" tabindex="-1" aria-label="GitHub-repók" hidden>
       <div class="sheet-head"><h2>GitHub-repók</h2><button id="repoManage" class="secondary">Kezelés</button><button id="repoClose" class="secondary close" aria-label="Repók bezárása">×</button></div>
       <input id="repoFind" type="search" placeholder="Repó keresése…" aria-label="Repó keresése" autocomplete="off" spellcheck="false">
       <p id="repoSay" role="status"></p>

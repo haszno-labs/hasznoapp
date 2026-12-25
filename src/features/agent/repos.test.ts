@@ -33,7 +33,37 @@ test('lists the linked repositories and the ones that can still be linked', asyn
   repos.toggle(99)
   assert.match(repos.context(), /me\/shop \(repoId: 1\)/)
   repos.toggle(1)
+  assert.match(repos.context(), /levette/)
   assert.equal(repos.context(), '')
+})
+
+test('a passing server error keeps what is attached; losing the right to see it does not', async () => {
+  let status = 200
+  const { sessionFetch } = server({ ...lists, 'GET ': () => status === 200 ? lists['GET ']() : Response.json({}, { status }) })
+  const repos = createRepos(origin, sessionFetch, () => {})
+  await repos.load()
+  repos.toggle(1)
+  status = 502
+  await repos.load()
+  assert.deepEqual([repos.view().phase, repos.view().attached], ['ready', [1]])
+  assert.notEqual(repos.view().message, '')
+  status = 403
+  await repos.load()
+  assert.deepEqual([repos.view().phase, repos.view().attached, repos.view().linked], ['error', [], []])
+})
+
+test('a linking whose answer was lost shows up as linked', async () => {
+  let linked = false
+  const { sessionFetch } = server({
+    ...lists,
+    'GET ': () => Response.json({ githubConnected: true, repos: linked ? [repo(1, 'me/shop'), repo(2, 'me/app')] : [repo(1, 'me/shop')] }),
+    'POST ': () => { linked = true; return Promise.reject(new Error('timeout')) }
+  })
+  const repos = createRepos(origin, sessionFetch, () => {})
+  await repos.load()
+  await repos.link('me/app')
+  assert.deepEqual(repos.view().linked.map(({ id }) => id), [1, 2])
+  assert.equal(repos.view().message, '')
 })
 
 test('linking works only from the list, marks the origin and attaches the repository', async () => {
@@ -88,6 +118,16 @@ test('says what is wrong: no GitHub, not the owner, offline', async () => {
   assert.deepEqual(await phase({ ...lists, 'GET /available': () => Response.json({ code: 'github_token_invalid' }, { status: 409 }) }), ['no-github', ''])
   assert.deepEqual(await phase({ 'GET ': () => Response.json({ error: 'Csak a tulajdonos.' }, { status: 403 }) }), ['error', 'Csak a tulajdonos.'])
   assert.equal((await phase({ 'GET ': () => Promise.reject(new Error('offline')) }))[0], 'error')
+})
+
+test('a refused linking says why and leaves the repository in the list', async () => {
+  const { sessionFetch } = server({ ...lists, 'POST ': () => Response.json({ error: 'Nincs írási jog.' }, { status: 403 }) })
+  const repos = createRepos(origin, sessionFetch, () => {})
+  await repos.load()
+  await repos.link('me/app')
+  assert.equal(repos.view().message, 'Nincs írási jog.')
+  assert.deepEqual(repos.view().available, [{ fullName: 'me/app' }])
+  assert.equal(repos.view().linking, null)
 })
 
 test('an answer that arrives after an account switch is dropped', async () => {
