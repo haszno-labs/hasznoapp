@@ -15,7 +15,6 @@ import { Team, type Tab } from './Team'
 import { Timeline } from './Timeline'
 import { MicShown } from './Voice'
 import { Work, useWork } from './Work'
-import { countOf } from './workRows'
 
 const PANELS_KEY = 'blue.panels'
 export type Screen = 'talk' | 'machine' | 'work' | 'timeline' | 'knowledge'
@@ -99,7 +98,7 @@ export function BluePage() {
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={countOf(work.view?.works ?? [], 'working')} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
+      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
       onCurrent={openCurrent} onPast={openPast}
       onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}

@@ -39,6 +39,8 @@ export function linesOf(w: BlueWork): { added: string; removed: string; spoken: 
   return { added: `+${count(w.added)}`, removed: `−${count(w.removed)}`, spoken: `${count(w.added)} új sor, ${count(w.removed)} törölt sor` }
 }
 export const uncommittedOf = (w: BlueWork): string => w.uncommitted > 0 ? `${count(w.uncommitted)} fájl nincs commitolva` : ''
+/** Where there are no lines to show; "none yet" only when git has said so. */
+export const quietOf = (w: BlueWork): string => uncommittedOf(w) || (w.looked ? 'még nincs' : 'még nem látszik')
 export const filesOf = (w: BlueWork): string => w.files > 0 ? `${count(w.files)} fájl` : ''
 
 /** "Ma, 13:45", "december 22., kedd, 8:05"; empty when it is not known. */
@@ -46,5 +48,8 @@ export function startedAt(iso: string | null, now: Date): string {
   const at = new Date(iso ?? NaN)
   return Number.isNaN(at.getTime()) ? '' : `${dayLabel(at, now)}, ${clock(at.toISOString())}`
 }
+
+/** What stays in a field after its words were sent: what was written since the press is the next task. */
+export const leftOver = (now: string, sent: string): string => now === sent ? '' : now
 
 export const countOf = (works: readonly BlueWork[], state: BlueWork['state']): number => works.filter((w) => w.state === state).length
