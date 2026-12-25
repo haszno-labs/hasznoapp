@@ -78,6 +78,11 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
     </label>}
     {state.machine && state.machineAnswers && <Goals saved={state.goals} onError={onError} />}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
+      <span className="min-w-0 flex-1"><span className="font-medium">Terminált is használhat</span>
+        <span className="mt-1 block text-muted-foreground">BLUE látja a sima terminálablakaidat is, a tmuxban és ebben az appban, és parancsot futtathat a gépeden, ha a feladathoz kell. Minden parancsot előbb te olvasol el és hagysz jóvá, akkor is, ha a „Kérdezés nélkül irányíthat” be van kapcsolva. A parancs külön panelben fut, a te ablakaidba BLUE nem ír. Ha a telefonról is irányíthatja a gépet, ott is jóváhagyhatod. A következő beszélgetéstől él, a kikapcsolás azonnal.</span></span>
+      <Switch checked={state.machineTerminal} onChange={(e) => void api.blue.machineTerminal(e.target.checked).catch(onError)} />
+    </label>}
+    {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Telefonról is irányíthatja a gépet</span>
         <span className="mt-1 block text-muted-foreground">Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is. A telefon a kért műveletet mutatja (a BLUE által írt szöveget és mappát), és azt, hány ügynök dolgozik, pihen vagy vár rád; a nevüket és a kérdésüket csak az alábbi kapcsolóval. Engedélykérésre csak a gépnél válaszolhatsz. Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.</span></span>
       <Switch checked={state.machinePhone} disabled={!state.account} onChange={(e) => void api.blue.machinePhone(e.target.checked).catch(onError)} />

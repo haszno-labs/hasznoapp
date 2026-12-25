@@ -86,6 +86,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - BLUE látja azokat a tmux-paneleket, amelyekben Claude Code vagy Codex fut, és a futó `fcc-worker` munkásokat, ha van ilyen a gépen.
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
+- **Terminált is használhat** (külön kapcsoló az **Egész gép** alatt, alapból ki): BLUE látja a sima terminálablakaidat a tmuxban és az appban, és ha a feladathoz kell, parancsot futtat a gépeden.
+  Minden egyes parancsot előbb te olvasol el és hagysz jóvá, a **Kérdezés nélkül irányíthat** mellett is; ha BLUE telefonról is irányíthatja a gépet, a telefonon is megteheted. Pontosan a kiírt parancs fut le, egyszer, a te jogaiddal,
+  külön „BLUE parancs” tmux-ablakban; a te ablakaidba BLUE nem ír. Ha a parancs jelszót vagy választ kér, azt te írod be abban az ablakban. BLUE megkapja, hogyan ért véget, és az utolsó sorait (a kulcsnak látszó részek nélkül).
+  Egyszerre legfeljebb 4 parancsa futhat. A már elindult parancs BLUE leállítása után is fut tovább, az ablakában tudod leállítani. Időzített futásban, és ha egy másik ügynök adta a feladatot, nem kérhet parancsot.
 - Ha van a gépen cue, minden Claude Code-nál látja a **cue-profilt és a Claude-fiókot**, az újat pedig a mappa profiljával indítja, menü nélkül. Kérésedre más profillal vagy fiókkal is; ez rajta van a jóváhagyó kártyán.
 - **Több Claude-fiók ([authmux](https://github.com/opencue/authmux)):** ha több fiókkal is be vagy jelentkezve (pl. `claude4`, `claude5`), BLUE látja őket, és azt is, melyik keretéből mennyi fogyott el.
   Új ügynököt vagy egy terv lépését bármelyikkel elindíthatja: ha megnevezed, vagy ha az alapértelmezett fiók kerete fogytán van. A fiók neve rajta van a kártyán, és mindig te hagyod jóvá.
