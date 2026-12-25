@@ -1,6 +1,6 @@
 // What a real Claude Code (2.1.358, in tmux 3.4) wrote into its record and onto its screen, with made-up words: it was run
 // in a closed room against a stand-in for the API. Left out of the lines are only fields nobody reads here (session, folder,
-// version, usage). `todo`: the app does not read this rightly yet; take the mark off with the change that does.
+// version, usage).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ChatItem, ChatTool } from './chat'
@@ -53,7 +53,7 @@ test('a message from the phone, what was read and an edit with its changed lines
 
 test('a long text comes as pasted; an answer that was stopped stays as far as it got; words beside a yes are the owner\'s', () => {
   assert.deepEqual(said(claudeItems([human(`\n\n<pasted_content id="4a81">\n${MESSAGE}Hosszú szöveg eleje. 1. sor: kék gomb\n</pasted_content id="4a81">`)])), ['owner: Hosszú szöveg eleje. 1. sor: kék gomb'])
-  assert.deepEqual(said(claudeItems([human('Mesélj hosszan'), says('Egyszer volt, hol nem', { isAbortedMidStream: true }), interrupted('')])), ['owner: Mesélj hosszan', 'agent: Egyszer volt, hol nem'])
+  assert.deepEqual(said(claudeItems([human('Mesélj hosszan'), says('Egyszer volt, hol nem', { isAbortedMidStream: true }), interrupted('')])), ['owner: Mesélj hosszan', 'agent: Egyszer volt, hol nem', 'owner: [Request interrupted by user]'])
   const yes = chained({ type: 'user', message: { role: 'user', content: [{ tool_use_id: 'toolu_01Fake000009000000000132', type: 'tool_result', content: 'kesz', is_error: false }, { type: 'text', text: 'de csak ezt' }] }, toolUseResult: { stdout: 'kesz', stderr: '', interrupted: false, isImage: false, noOutputExpected: false } })
   assert.deepEqual(said(claudeItems([uses('toolu_01Fake000009000000000132', 'Bash', { command: 'rm -f szemet.txt && echo kesz', description: 'Remove the leftover file' }), yes])), ['tool: Bash Remove the leftover file done', 'owner: de csak ezt'])
 })
@@ -88,11 +88,20 @@ test('typed while it worked: taken in between two steps, it stands there once', 
   // Taken at the end of the turn: it leaves the queue without its words, and comes as a message of its own.
   assert.deepEqual(said(claudeItems([queue('enqueue', { content: 'Harmadik szó' }), queue('dequeue'), human('Harmadik szó', { promptSource: 'queued' }), says('Kész vagyok.')])), ['owner: Harmadik szó', 'agent: Kész vagyok.'])
 })
-test('typed while it worked: it stands in the chat also while it waits', { todo: 'only the queue-operation line tells of it until then' }, () => {
+test('what waited when the owner stopped it is taken up at once: each stands there once, in order', () => {
+  const two = [...waitingInQueue(), queue('enqueue', { content: `${MESSAGE}Meg ezt` })], turn = ['owner: Várj és válaszolj', 'agent: Most dolgozom rajta.']
+  assert.deepEqual(said(claudeItems([
+    ...two, result(STEP, STOP, 'User rejected tool use', { toolDenialKind: 'user-rejected', toolCallEnded: 'stopped_during_run' }, { is_error: true }), interrupted(), queue('dequeue'), queue('dequeue'),
+    human(`${MESSAGE}Közben ezt is nézd meg`, { promptSource: 'queued' }), human(`${MESSAGE}Meg ezt`, { promptSource: 'queued' }), says('Mindkettőt láttam.')
+  ])), [...turn, 'tool: Bash First step failed', 'owner: [Request interrupted by user for tool use]', 'owner: Közben ezt is nézd meg', 'owner: Meg ezt', 'agent: Mindkettőt láttam.'])
+  // Taken back into the input line, or lost with a program that was closed: a new message shows that nothing waits any more.
+  for (const gone of [queue('popAll', { content: 'x' }), human('Más')]) assert.doesNotMatch(said(claudeItems([...two, gone])).join('\n'), /Közben|Meg ezt/)
+})
+test('typed while it worked: it stands in the chat also while it waits', () => {
   assert.deepEqual(said(claudeItems(waitingInQueue())), ['owner: Várj és válaszolj', 'agent: Most dolgozom rajta.', 'tool: Bash First step working', 'owner: Közben ezt is nézd meg'])
 })
 
-test('a tool the owner refused or stopped says nothing of what the program tells the model', { todo: 'toolDenialKind' }, () => {
+test('a tool the owner refused or stopped says nothing of what the program tells the model', () => {
   const refused = tool([uses('toolu_01Fake000009000000000012', 'Write', { file_path: '/home/x/bolt/uj.md', content: '# Új\n\negy\nkettő\n' }), result('toolu_01Fake000009000000000012', STOP, 'User rejected tool use', { toolDenialKind: 'user-rejected', toolDenialBeforeRun: true, toolDenialByPerson: true }, { is_error: true }), interrupted()], 'Write')
   assert.equal(refused.state, 'failed')
   assert.doesNotMatch(refused.output ?? '', FOR_THE_MODEL)
@@ -100,13 +109,13 @@ test('a tool the owner refused or stopped says nothing of what the program tells
   assert.equal(stopped.state, 'failed')
   assert.doesNotMatch(stopped.output ?? '', FOR_THE_MODEL)
 })
-test('what the owner wrote beside a no is the owner\'s message', { todo: 'userFeedback' }, () => {
+test('what the owner wrote beside a no is the owner\'s message', () => {
   const text = `${NO} To tell you how to proceed, the user said:\nInkább nevezd át`
   const items = claudeItems([uses('toolu_01Fake000009000000000129', 'Bash', { command: 'rm -f szemet.txt', description: 'Remove the leftover file' }), result('toolu_01Fake000009000000000129', text, `Error: ${text}`, { toolDenialKind: 'user-rejected', userFeedback: 'Inkább nevezd át', feedbackTyped: true, holdsPersonsWords: true }, { is_error: true }), says('Rendben.')])
   assert.deepEqual(said(items), ['tool: Bash Remove the leftover file failed', 'owner: Inkább nevezd át', 'agent: Rendben.'])
 })
 
-test('a question of the agent: what it asks and what was answered can be read', { todo: 'title is empty, input is JSON' }, () => {
+test('a question of the agent: what it asks and what was answered can be read', () => {
   const questions = [{ question: 'Milyen színű legyen a gomb?', header: 'Szín', multiSelect: false, options: [{ label: 'Kék', description: 'Mint a többi' }, { label: 'Zöld', description: 'Jobban látszik' }] }]
   const ask = tool([uses('toolu_01Fake000009000000000052', 'AskUserQuestion', { questions }), result('toolu_01Fake000009000000000052', 'Your questions have been answered: "Milyen színű legyen a gomb?"="Zöld". You can now continue with these answers in mind.', { questions, answers: { 'Milyen színű legyen a gomb?': 'Zöld' }, annotations: {} })], 'AskUserQuestion')
   assert.equal(ask.title, 'Milyen színű legyen a gomb?')
@@ -115,7 +124,7 @@ test('a question of the agent: what it asks and what was answered can be read', 
   assert.doesNotMatch(ask.output ?? '', FOR_THE_MODEL)
 })
 
-test('a helper in the background is at work until the program tells that it is done; then its answer stands there', { todo: 'toolUseResult.isAsync, <tool-use-id>' }, () => {
+test('a helper in the background is at work until the program tells that it is done; then its answer stands there', () => {
   const id = 'toolu_01Fake000009000000000055', task = 'a5499c2ae98f01dc5', done = notification(task, id, 'Agent "Sorok átnézése" finished', '\n<result>Öt sor.</result>\n<usage><subagent_tokens>1250</subagent_tokens><tool_uses>1</tool_uses><duration_ms>3633</duration_ms></usage>')
   const begun = [
     human('Küldj ki egy segédet'), uses(id, 'Agent', { description: 'Sorok átnézése', prompt: 'SEGÉD: számold meg a sorokat', subagent_type: 'general-purpose' }),
@@ -126,7 +135,7 @@ test('a helper in the background is at work until the program tells that it is d
   assert.deepEqual([now.state, now.output ?? ''], ['working', ''])
   assert.deepEqual([then.state, then.output], ['done', 'Öt sor.'])
 })
-test('a command in the background likewise', { todo: 'toolUseResult.backgroundTaskId, <tool-use-id>' }, () => {
+test('a command in the background likewise', () => {
   const id = 'toolu_01Fake000009000000000062', done = notification('beceygo39', id, 'Background command "Long build" completed (exit code 0)')
   const begun = [human('Indíts háttérmunkát'), uses(id, 'Bash', { command: 'pnpm build', description: 'Long build', run_in_background: true }), result(id, 'Command running in background with ID: beceygo39. Output is being written to: /tmp/x/tasks/beceygo39.output. You will be notified when it completes — do not poll that file or sleep while waiting.', { stdout: '', stderr: '', interrupted: false, isImage: false, noOutputExpected: false, backgroundTaskId: 'beceygo39', backgroundOutputPath: '/tmp/x/tasks/beceygo39.output' }, {}, { is_error: false }), says('Fut a háttérben.'), turnEnd()]
   const now = tool(begun, 'Bash'), then = tool([...begun, queue('enqueue', { content: done }), queue('dequeue'), notified(done)], 'Bash')
@@ -135,11 +144,18 @@ test('a command in the background likewise', { todo: 'toolUseResult.backgroundTa
   for (const t of [now, then]) assert.doesNotMatch(t.output ?? '', FOR_THE_MODEL)
 })
 
-test('a command that printed nothing has no output', { todo: 'the program says so in English' }, () => {
+test('something in the background that failed, was stopped, or did not live through the program\'s end has failed', () => {
+  const id = 'toolu_01Fake000009000000000042', begun = [human('Hibás háttér'), uses(id, 'Bash', { command: 'sleep 3000', description: 'Dev server', run_in_background: true }), result(id, 'Command running in background with ID: bj1xo6kz1.', { stdout: '', stderr: '', backgroundTaskId: 'bj1xo6kz1' }), says('Fut.'), turnEnd()]
+  for (const status of ['failed', 'killed', 'stopped']) assert.equal(tool([...begun, notified(notification('bj1xo6kz1', id, 'x').replace(/<status>\w+</, `<status>${status}<`))], 'Bash').state, 'failed')
+  // A note about something else changes nothing.
+  assert.equal(tool([...begun, notified(notification('b', 'toolu_other', 'x'))], 'Bash').state, 'working')
+})
+
+test('a command that printed nothing has no output', () => {
   assert.equal(tool([uses('toolu_01Fake000009000000000024', 'Bash', { command: 'node --check kosar.js', description: 'Check the syntax' }), result('toolu_01Fake000009000000000024', '(Bash completed with no output)', { stdout: '', stderr: '', interrupted: false, isImage: false, noOutputExpected: false }, {}, { is_error: false })], 'Bash').output ?? '', '')
 })
 
-test('a plan can be read as it was written', { todo: 'it stands behind "plan: ", its whole text is the title, and 600 characters of it go out' }, () => {
+test('a plan can be read as it was written', () => {
   const plan = `# Terv\n\n1. Kék gomb\n2. Teszt\n${'Egy részlet a tervből.\n'.repeat(60)}`
   const items = claudeItems([uses('toolu_01Fake000009000000000087', 'ExitPlanMode', { plan, planFilePath: '/home/x/.claude/plans/zany-swinging-stardust.md' })])
   // A tool shows 600 characters; what the agent says shows 8000.
@@ -147,7 +163,7 @@ test('a plan can be read as it was written', { todo: 'it stands behind "plan: ",
   assert.ok(items.every((i) => i.kind !== 'tool' || !i.title.includes('Kék gomb')))
 })
 
-test('what the owner took back with /rewind is gone, as on the screen', { todo: 'the lines stay in the file; only parentUuid tells' }, () => {
+test('what the owner took back with /rewind is gone, as on the screen', () => {
   const at = (uuid: string, parentUuid: string | null, v: object): string => JSON.stringify({ parentUuid, isSidechain: false, ...v, uuid })
   const typed = (content: string): object => ({ type: 'user', message: { role: 'user', content }, origin: { kind: 'human' }, promptSource: 'typed' }), answer = (text: string): object => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }), end = { type: 'system', subtype: 'turn_duration', durationMs: 5 }
   assert.deepEqual(said(claudeItems([
@@ -157,9 +173,24 @@ test('what the owner took back with /rewind is gone, as on the screen', { todo: 
   ])), ['owner: Csak beszélj', 'agent: Lassan mondom el.', 'owner: Mennyi kettő meg kettő', 'agent: Négy.'])
 })
 
-test('what a command of the owner printed can be read', { todo: 'bash-stdout is left out' }, () => {
+test('taken back up to the very first message: the next one is the owner\'s, also in a panel BLUE has opened', () => {
+  const at = (uuid: string, parentUuid: string | null, content: string): string => JSON.stringify({ parentUuid, isSidechain: false, type: 'user', message: { role: 'user', content }, uuid, origin: { kind: 'human' }, promptSource: 'typed' })
+  assert.deepEqual(said(claudeItems([at('0ab2f001', null, 'Van kérdésed'), at('0ab2f002', '0ab2f001', 'Mennyi?'), at('f1960001', null, 'Emojis válasz')], true)), ['owner: Emojis válasz'])
+  // Read from the middle on: what a line goes on from may stand further up, and then nothing is known to be taken back.
+  assert.deepEqual(said(claudeItems([at('0ab2f002', '0ab2f001', 'Mennyi?'), at('0ab2f003', '0ab2f000', 'És most?')])), ['owner: Mennyi?', 'owner: És most?'])
+})
+
+test('what a command of the owner printed can be read', () => {
   const items = claudeItems([local('<bash-input>ls</bash-input>'), local('<bash-stdout>kosar.js\nlista.txt</bash-stdout><bash-stderr></bash-stderr>')])
   assert.match(JSON.stringify(items), /kosar\.js/)
+  const [, printed] = claudeItems([local('<bash-input>printf x</bash-input>'), local('<bash-stdout></bash-stdout><bash-stderr>a&lt;b&gt;&amp;amp; "c"\nbaj\n</bash-stderr>')])
+  assert.deepEqual(printed?.kind === 'tool' && [printed.tool, printed.title, printed.output], ['Bash', 'printf x', 'a<b>&amp; "c"\nbaj\n'])
+  assert.deepEqual(said(claudeItems([local('<bash-input>true</bash-input>'), local('<bash-stdout></bash-stdout><bash-stderr></bash-stderr>')])), ['owner: !true'])
+})
+test('an answer to a question about a password is hidden', () => {
+  const ask = (question: string, answer: string): string => tool([uses('q1', 'AskUserQuestion', { questions: [{ question, options: [{ label: 'Kihagyom', description: 'Később' }] }] }), result('q1', 'x', { answers: { [question]: answer } })], 'AskUserQuestion').output ?? ''
+  assert.equal(ask('Mi legyen a jelszó?', 'nyuszika12'), '[elrejtve]')
+  assert.equal(ask('Mi legyen a szín?', 'kék'), 'kék')
 })
 
 // ── The screen ──────────────────────────────────────────────────────────────
@@ -235,7 +266,9 @@ test('where the marked option is a line to write in, a key would be written ther
   assert.equal(parsePrompt(COMMAND(' ❯ 4. No, inkább ne', 'esc to cancel', '   1. Yes')), null)
 })
 test('an option that only opens such a line is not offered to the phone', () => {
-  assert.deepEqual(parsePrompt(QUESTION('  ❯ 1. Kék', '    3. Type something else', '↑/↓ to navigate · enter to select · esc to cancel'))?.options.map((o) => o.label), ['Kék Mint a többi', 'Zöld Jobban látszik'])
+  const question = QUESTION('  ❯ 1. Kék', '    3. Type something else', '↑/↓ to navigate · enter to select · esc to cancel')
+  assert.deepEqual(parsePrompt(question)?.options.map((o) => o.label), ['Kék Mint a többi', 'Zöld Jobban látszik'])
+  assert.equal(wants(question)?.text, 'Ask · Szín\nMilyen színű legyen a gomb?\n1. Kék\nMint a többi\n2. Zöld\nJobban látszik')
 })
 
 test('the program\'s own menus begin at their rule; what was said before them is no part of them', () => {
