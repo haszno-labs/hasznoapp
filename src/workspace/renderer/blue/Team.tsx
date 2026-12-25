@@ -16,6 +16,7 @@ import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot } from './Shot'
 import { StartCard } from './StartCard'
+import { Tidy } from './Tidy'
 import { Workflow } from './Workflow'
 
 export type Tab = 'chat' | 'changes' | 'panels'
@@ -128,6 +129,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       <Asks asks={state.asks} onError={onError} />
       {/* Never on top of an ask. */}
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
+      {!past && !state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}
       {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <Limit text={state.limit} />}
       {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}

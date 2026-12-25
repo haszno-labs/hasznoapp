@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
@@ -19,6 +19,8 @@ import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolC
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
 import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, workOf, type Choice, type FarWork } from './far'
+import { judge, lookAtPane, readProcs, type Verdict } from './space-owner'
+import { createTidy, REST_MS, type Space } from './tidy'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
@@ -90,7 +92,7 @@ const LIMIT_SHOWN_MS = 5 * 60_000
 /** BLUE's tools whose answer holds nothing that others wrote. After any other one, and after an error of these, what it keeps
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
 const OWN_RESULTS = new Set(['remember', 'tell_owner', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
-  'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser'])
+  'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
 /** For BLUE, when the phone closes the computer to it. */
 const PHONE_SWITCH = ' The owner can allow this with the switch „Telefonról is irányíthatja a gépet” in BLUE\'s settings, at the computer only. Tell the owner so in one sentence with tell_owner.'
 /** Said once, on the phone too, when BLUE first works on the computer for a run the phone has written into. */
@@ -117,6 +119,10 @@ const farSteps = (steps: readonly BluePlanStep[]): PhoneAsk['details'] => steps.
   { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}${s.account ? `, fiók: ${s.account}` : ''}), ${s.folder}${s.agent ? `, már nyitott panelben (${s.agent})` : ''}${s.ownTree ? ', saját munkafában' : s.inFolder ? ', közvetlenül a mappádban' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
   { label: `${i + 1}. feladat`, value: s.task }
 ])
+/** How often browser spaces without an agent are looked for. */
+const TIDY_MS = 10 * 60_000
+/** phoneView shows so many asks. */
+const PHONE_ASKS = 5
 /** A panel id or a worker's. */
 const AGENT_ID = /^(tmux:[\w.-]+:%\d+|fcc:[\w.-]+)$/
 /** Names from the computer's screens and git: one clean, short line. */
@@ -161,6 +167,8 @@ export interface BlueDeps {
   freeMemory?: () => number | null
   /** The owner's projects in the workspace: BLUE finds a folder by its name. */
   projects?: () => Promise<{ name: string; path: string }[]>
+  /** Instead of looking at what runs on this computer; for tests. */
+  spaceOwners?: (spaces: readonly Space[]) => Promise<Verdict[]>
   /** How often a running workflow is looked at; for tests. */
   workflowMs?: number
   /** Instead of asking GitHub; for tests. */
@@ -324,7 +332,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), mini: deps.extra?.state().mini ?? false,
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, machinePhonePicks: !!key && picks(key), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, machinePhonePicks: !!key && picks(key), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -605,6 +613,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The tabs as BLUE last saw them in this run: a picture is of the page it has read about, not of what came after it. */
   let listed: { run?: string; tabs: Map<number, BrowserTab[]> } = { tabs: new Map() }
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    if (name === 'tidy_browser') {
+      const { found, unknown } = await tidy.look()
+      return ok({ leftBehind: found, ownerUnknown: unknown, note: found ? 'The owner sees the list and decides. End your turn; do not ask again.' : 'Nothing to propose.' })
+    }
     const b = await browser()
     if (name === 'list_browser') {
       // Without the tabs the list is still worth having.
@@ -637,6 +649,29 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     note(BLUE_ID, 'machine', said)
     return ok(done)
   }
+  /** Browser spaces nobody comes back to: proposed to the owner, closed only after their yes. */
+  const tidy = createTidy({
+    dir: root, now, changed, log: main.log, on: () => !disposed && saved.machine,
+    spaces: async () => (await browser()).tidyList(now() - REST_MS),
+    owners: deps.spaceOwners ?? (async (spaces) => {
+      const [procs, tmux] = await Promise.all([readProcs(), deps.find('tmux')])
+      return Promise.all(spaces.map(async (s) => judge(s, procs, s.pane ? await lookAtPane(tmux, s.pane, procs) : 'unknown')))
+    }),
+    close: async (space) => (await browser()).tidyClose(space)
+  })
+  async function tidyClose(ids: readonly string[], from: 'computer' | 'phone'): Promise<NonNullable<BlueTidy['result']>> {
+    const { closed, kept } = await tidy.close(ids, from)
+    // Names other agents gave: they stay here unless the owner's second switch lets them go.
+    if (closed.length) note('app', 'owner', oneLine(`Bezárt böngészőfelület a te igeneddel: ${closed.join(', ')}.${kept.length ? ` Nyitva maradt: ${kept.map((k) => `${k.name} (${k.why})`).join(', ')}.` : ''}`), 'message', { local: true })
+    return { closed, kept }
+  }
+  const tidyIds = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 200) : []
+  main.handle('blue.tidyClose', async (ids): Promise<void> => { await ready; await tidyClose(tidyIds(ids), 'computer') })
+  main.handle('blue.tidyDismiss', async (ids): Promise<void> => { await ready; tidy.dismiss(tidyIds(ids)) })
+  main.handle('blue.tidySeen', async (): Promise<void> => { tidy.seen() })
+  const tidyLook = (): void => { if (saved.machine && process.platform === 'linux') void tidy.look().catch((err) => main.log('blue: browser spaces', err)) }
+  const tidyTimer = setInterval(tidyLook, TIDY_MS)
+  tidyTimer.unref()
   let asks: BlueAsk[] = []
   /** What a Haszno ask will run: fixed when it is made, and gone with the ask. */
   const frozen = new Map<string, { run: string; account: string; args: string; same: string }>()
@@ -2105,7 +2140,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (r.survey) setTimeout(() => { if (run()?.id === r.id && run()?.survey && run()?.state === 'finished') void end() }, 5000).unref()
         return ok('The owner sees the summary. End your turn.')
       }
-      case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
+      case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
       case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
@@ -2848,6 +2883,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!saved.machine) {
       outside = 0
       dropAnswers()
+      tidy.drop()
       dropAsks((a) => a.kind !== 'haszno')
       dropLater()
       dropOwnerSays()
@@ -3300,6 +3336,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changes++
     return saveNow()
   }
+  /** The cards of tidy.ts hold other agents' words, so the phone gets them with the second switch only; between two tasks too. */
+  const tidyAfar = (key: string): boolean => (saved.account === account(key) ? phoneWords() : idleAfar(key) && saved.machinePhoneWords === saved.machinePhone)
   /** What the phone shows of an ask and may answer; the agents' asks only while the owner's switch holds. */
   const phoneAsk = (a: BlueAsk): PhoneAsk | undefined => a.kind === 'haszno' ? a : afar() && (phoneWords() || !wordy.has(a.id)) ? farAsks.get(a.id) : undefined
   /** An agent of the team that has not begun, as the phone may decide it. A sign-in, a used-up limit, an unknown question and
@@ -3352,7 +3390,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const its = memberId(r!.id, id), at = since(its)
         return { id: its, ...(at ? { since: at } : {}) }
       }
-      return { takesPictures: true, ...(deps.app ? { app: deps.app.info() } : {}), ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...(work.length ? { work } : {}), ...phoneView({ run: r && !fromAfar() ? { ...r, workflow: undefined } : r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      return { takesPictures: true, ...(deps.app ? { app: deps.app.info() } : {}), ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...(work.length ? { work } : {}), ...phoneView({ run: r && !fromAfar() ? { ...r, workflow: undefined } : r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown, ...(tidyAfar(key) ? tidy.forPhone(PHONE_ASKS - granting.length - shown.length) : [])], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -3368,6 +3406,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'answer') {
         // What concerns the computer's agents is approved at the computer, unless the owner's switch says otherwise.
         if (c.ask === grantNow()?.id) return answerGrant(c.text === 'yes')
+        if (tidy.view()?.items.some((x) => x.id === c.ask)) {
+          const key = access.get()?.token
+          if (!key || !tidyAfar(key)) throw new UserError(GONE)
+          if (c.text !== 'yes') return tidy.dismiss([c.ask!])
+          const { kept } = await tidyClose([c.ask!], 'phone')
+          if (kept.length) throw new UserError(`Nyitva maradt: ${kept[0]!.why}.`)
+          return
+        }
         expire()
         const start = [...starts.values()].find((s) => s.id === c.ask)
         const begins = start && startForPhone(start)
@@ -3534,6 +3580,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       phone?.dispose()
       clearInterval(daily)
       clearInterval(answersTimer)
+      clearInterval(tidyTimer)
       dropAnswers()
       if (ticker) clearInterval(ticker)
       gate?.close()
