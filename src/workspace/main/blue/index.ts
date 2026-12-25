@@ -129,7 +129,7 @@ function freeMemory(): number | null {
   try { return Math.round(Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))![1]) / 1024) } catch { return null }
 }
 
-interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE that went into the chat. */ answeredAt: number; reported: boolean; nudged: boolean
+interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE that went into the chat: the time of its file, and when that was looked at. */ answeredAt: number; shownAt: number; reported: boolean; nudged: boolean
   /** When it was started, or its last start question went away. */ since: number
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
@@ -188,7 +188,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const dirOf = (runId: string, agentId: string): string => path.join(root, 'runs', runId, agentId)
   const liveOf = (id: string): Live => {
     let l = live.get(id)
-    if (!l) live.set(id, l = { seenAt: 0, toldAt: Date.now(), answeredAt: 0, reported: false, nudged: false, since: now(), given: false, begun: false })
+    if (!l) live.set(id, l = { seenAt: 0, toldAt: Date.now(), answeredAt: 0, shownAt: 0, reported: false, nudged: false, since: now(), given: false, begun: false })
     return l
   }
 
@@ -328,14 +328,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (at <= l.answeredAt) return
       text = lastWords(readFileSync(file, 'utf8'))
     } catch { return }
-    const since = l.answeredAt
-    l.answeredAt = at
+    // Not the time of the file: the last answer itself came into the chat a moment after its file.
+    const since = l.shownAt
+    Object.assign(l, { answeredAt: at, shownAt: Date.now() })
     if (!text || r.survey) return
     // Of this turn only: the same short answer may come again. After a start of the app (since is 0) the last ones, whatever their turn.
     const said = r.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && Date.parse(m.at) > since)
     // Said with tell_owner already, or the turn ended with finish_run, whose summary stands there.
     if (said.slice(-10).some((m) => m.text === text || m.text === r.summary)) return
     note(BLUE_ID, 'owner', text)
+    l.shownAt = Date.now()
     main.notify('BLUE', text.slice(0, 200))
   }
   /** What its hooks have last written; null while Claude Code has run none. */
@@ -1795,7 +1797,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           }
           // What the agents did while the app was closed still counts; what was already told does not count again.
           const spoke = (id: string): boolean => r.messages.some((m) => m.from === id)
-          for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, answeredAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle', since: now(), given: spoke(a.id), begun: spoke(a.id) })
+          for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, answeredAt: 0, shownAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle', since: now(), given: spoke(a.id), begun: spoke(a.id) })
           watchPanels()
           restorePlan()
           return
