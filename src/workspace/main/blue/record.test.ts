@@ -9,6 +9,9 @@ import type { MachineAgent } from './machine'
 import { createRecords } from './record'
 import { claudeItems, codexItems, codexTalk } from './record-parse'
 
+/** The processor time of this test in ms: a clock would also count what else the computer is busy with. */
+const worked = (): number => { const { user, system } = process.cpuUsage(); return Math.round((user + system) / 1000) }
+
 const KEY = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
 const AT = '2026-12-25T10:00:00.000Z'
 let n = 0
@@ -103,15 +106,15 @@ test('a hostile record of Codex is no burden: programs, notes and patches of any
     'commands in the background': many(400, (i) => [item('function_call', { name: 'exec_command', call_id: `c${i}`, arguments: '{"cmd":"a"}' }), item('function_call_output', { call_id: `c${i}`, output: `Process running with session ID ${i}\nOutput:\n` })].join('\n')).flatMap((l) => l.split('\n'))
   }
   for (const [name, lines] of Object.entries(records)) {
-    const began = Date.now(), items = fitChat('record', codexItems(lines)).items
+    const began = worked(), items = fitChat('record', codexItems(lines)).items
     assert.ok(items.length > 0 && items.length <= ITEMS_MAX, name)
-    assert.ok(Date.now() - began < 6000, `${name}: ${Date.now() - began} ms`)
+    assert.ok(worked() - began < 6000, `${name}: ${worked() - began} ms`)
   }
   // Each stands alone in a program too.
   for (const t of ['tools.a(', 'tools.exec_command({cmd:"', '"\\"', '`${', '*** Update File: a\n@@\n+b\n', '{', '/*']) {
-    const began = Date.now()
+    const began = worked()
     fitChat('record', codexItems([program('p', t.repeat(500_000 / t.length)), program('q', `tools.apply_patch("${t.repeat(500_000 / t.length)}")`)]))
-    assert.ok(Date.now() - began < 4000, `${t}: ${Date.now() - began} ms`)
+    assert.ok(worked() - began < 4000, `${t}: ${worked() - began} ms`)
   }
 })
 
@@ -209,14 +212,14 @@ test('a time the server would not take is left out, not the item', () => {
 test('a hostile record is no burden for either parser: each text is looked at once', () => {
   const long = (t: string): string => t.repeat(500_000 / t.length)
   for (const t of ['<system-reminder ', '<system-reminder>', '</system-reminder ', '<system-reminder></system-reminder ', '<pasted_content ', '<image ', '<oai-mem-citation>', '<command-name>/x</command-name><command-args>', '\n', '/', 'a-token-', '"/a ', '\n[kép]', 'Output:', '*** Update File: a\n']) {
-    const text = long(t), began = Date.now()
+    const text = long(t), began = worked()
     const both = [
       claudeItems([user(text), use('t', 'Bash', { command: text }), result('t', text), use('e', 'Edit', { file_path: text, old_string: text, new_string: `${text}x` }), use('m', 'mcp__a__b', { [text.slice(0, 5000)]: text, ...Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, t])) }), queued(text), agent(text)]),
       codexItems([message('user', text), message('assistant', text), event('user_message', { message: text }), rollout('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'c', input: text }), rollout('response_item', { type: 'function_call', name: 'x', call_id: 'd', arguments: text }), rollout('response_item', { type: 'function_call_output', call_id: 'd', output: text })])
     ]
     for (const items of both) fitChat('record', items)
     // One of these texts alone took ten seconds when a pattern began anew at every place.
-    assert.ok(Date.now() - began < 4000, `${JSON.stringify(t)}: ${Date.now() - began} ms`)
+    assert.ok(worked() - began < 4000, `${JSON.stringify(t)}: ${worked() - began} ms`)
   }
 })
 
@@ -230,11 +233,11 @@ test('one line of megabytes is no burden, however many parts it has, and none ca
     'a text of many messages': () => claudeItems([user(blue.repeat(30))]), 'a message of many texts': () => claudeItems([user(Array.from({ length: 160_000 }, () => ({ type: 'text', text: 'a' })))]),
     'fields within fields': () => claudeItems([`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d","name":"x","input":{"a":${deep}}}]}}`, user('utána')])
   })) {
-    const began = Date.now()
+    const began = worked()
     let items: ChatItem[] = []
     assert.doesNotThrow(() => { items = fitChat('record', read()).items }, name)
     assert.ok(items.length > 0, name)
-    assert.ok(Date.now() - began < 5000, `${name}: ${Date.now() - began} ms`)
+    assert.ok(worked() - began < 5000, `${name}: ${worked() - began} ms`)
   }
 })
 
@@ -279,9 +282,9 @@ test('texts are cut between characters and with a sign, a cut code block is clos
   assert.ok(long.endsWith('…\n```'))
   assert.doesNotMatch(long, /[\ud800-\udfff]/u)
   assert.equal(words('a\x1b[31mb\x1b[0m\u0000\r\nc\ud800', 100), 'ab \nc\ufffd')
-  const began = Date.now()
+  const began = worked()
   for (const t of ['a-', 'a.', 'token', '/a', 'aB3/', '\x1b[']) assert.ok(words(t.repeat(500_000), 8000).length <= 8000)
-  assert.ok(Date.now() - began < 1000)
+  assert.ok(worked() - began < 1000)
 })
 
 test('a chat keeps the limits: the words of the oldest tools go first, then the oldest items', () => {
