@@ -1077,6 +1077,66 @@ test('the name of an account and what is left of its plan are on the phone only 
   await r.call('blue.phone', false)
 }))
 
+test('„Frissítés most” on the phone asks the app for the new version, unless that needs the owner at the computer', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.app !== undefined)
+  assert.deepEqual(r.phone.state!.app, { version: '0.8.13', asked: false, next: '0.8.14' })
+  r.knobs.inbox.push({ id: id(41), kind: 'update', text: '', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(41)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(41))!.ok, r.wanted()], [true, 1])
+  r.knobs.updateHere = true
+  r.knobs.inbox.push({ id: id(42), kind: 'update', text: '', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(42)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(42))!.ok, r.wanted()], [false, 1])
+  await r.call('blue.phone', false)
+}))
+
+test('a file on its way from the phone holds the new version back, also when the owner asks for it', { skip }, (t) => rig(t, true, async (r) => {
+  const rest = async (): Promise<void> => {
+    writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done')
+    await until(t, () => !r.busy(true))
+  }
+  await phoned(t, r)
+  await until(t, () => r.phone.acks.length > 0)
+  await rest()
+  let go = (): void => undefined
+  r.knobs.fileHold = new Promise((done) => { go = done })
+  r.knobs.ownerFiles = { [id(51)]: Buffer.from('abc') }
+  const withFile = { id: id(51), kind: 'say', text: 'Nézd meg', shop: null, file: { name: 'a.txt', mime: 'text/plain', size: 3 } }
+  r.knobs.inbox.push(withFile)
+  await until(t, () => r.phone.fetched.length > 0)
+  assert.equal((await r.state()).run!.agents.find((a) => a.id === 'blue')!.state === 'working', false)
+  assert.equal(r.busy(true), true)
+  go()
+  await until(t, () => r.phone.acks.some((a) => a.id === id(51)))
+  await r.call('blue.phone', false)
+}))
+
+test('a task that BLUE started beside its own work holds the new version back until it stops', { skip }, (t) => rig(t, true, async (r) => {
+  await r.tool('start_machine', START)
+  writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done')
+  await until(t, async () => (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working')
+  r.knobs.skew += 60 * 60_000
+  assert.deepEqual([r.busy(), r.busy(true)], [true, true])
+}))
+
+test('a run at rest does not hold back the new version; work and an open ask do', { skip }, (t) => rig(t, false, async (r) => {
+  assert.deepEqual([r.busy(), r.busy(true)], [true, true])
+  const runs = path.join(r.box, 'blue', 'runs')
+  writeFileSync(path.join(runs, (await r.state()).run!.id, 'blue', 'activity'), 'done')
+  await until(t, async () => (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working')
+  // Just spoken: only the owner's own wish is quicker.
+  assert.deepEqual([r.busy(), r.busy(true)], [true, false])
+  r.knobs.skew += 2 * 60_000 + 1000
+  assert.equal(r.busy(), false)
+  await r.tool('interrupt_machine', ONE)
+  assert.equal((await r.asks()).length, 1)
+  assert.deepEqual([r.busy(), r.busy(true)], [true, true])
+  // The open ask lives in this app only, also once the run has ended.
+  await r.tool('finish_run', { summary: 'Kész.' })
+  if ((await r.asks()).length) assert.equal(r.busy(true), true)
+}))
+
 test('`blue terminal on` too waits for the yes on the phone, one wish at a time; off works at once', { skip }, (t) => rig(t, false, async (r) => {
   await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
   assert.equal((await terminal(r, 'POST', '/terminal?to=on')).code, 400) // no phone is linked

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 
 import type { FileContentMatch } from '../types'
+import { programFile } from './program'
 
 const MATCH_LIMIT = 100
 
@@ -9,7 +10,9 @@ export function searchFileContents(cwd: string, input: string): Promise<FileCont
   const query = input.trim()
   if (!query || query.length > 256 || /[\0\r\n]/.test(query)) return Promise.resolve([])
   return new Promise((resolve, reject) => {
-    execFile('git', [
+    const file = programFile('git')
+    if (!file) return reject(new Error('A git nincs telepítve.'))
+    execFile(file, [
       '-c', 'core.fsmonitor=false', '-c', 'grep.fallbackToNoIndex=false',
       'grep', '--no-textconv', '--no-recurse-submodules', '--untracked', '--exclude-standard',
       '--no-color', '--no-column', '-I', '-F', '-i', '-n', '-z', '--threads=2', '--max-count=3', '-e', query, '--'

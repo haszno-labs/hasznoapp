@@ -85,6 +85,7 @@ export interface PhoneState {
   takesFiles?: true
   /** This app can be paired anew after its key was refused (key-watch.ts): the phone may say so. */
   pairsAgain?: true
+  app?: PhoneApp
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
@@ -98,8 +99,10 @@ export interface PhoneState {
 export type PhoneView = Omit<PhoneState, 'shops' | 'messages'> & { messages: (PhoneState['messages'][number] & { file?: true })[] }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
-/** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+/** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
+export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
+/** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -249,9 +252,9 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
-  if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
+  if (v.kind === 'stop' || v.kind === 'update') return { id: v.id, kind: v.kind, text: '', shop: null }
   if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
   // ask: the open choice; text: the number of one of its options.
   if (v.kind === 'choose') return typeof v.text === 'string' && /^[1-9]$/.test(v.text) && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'choose', text: v.text, shop: null, ask: v.ask.toLowerCase() } : null
@@ -298,6 +301,8 @@ export interface Phone {
   set(on: boolean): Promise<void>
   /** Something the phone shows may have changed. */
   poke(): void
+  /** A command of the phone is being carried out, or waits for its turn. */
+  busy(): boolean
   /** The owner has the phone page open. */
   watched(): boolean
   /** The app is closing: nothing more starts, the link stays. */
@@ -310,6 +315,7 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ takesFiles: _takesFiles, ...s }) => s,
   ({ work: _work, ...s }) => s,
   ({ permissions: _permissions, runPulls: _runPulls, prompts: _prompts, done: _done, ...s }) => ({ ...s, agents: s.agents.map(({ account: _account, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ account: _account, ...p }) => p) } : {}) }),
+  ({ app: _app, ...s }) => s,
   // An older server cuts off longer words, and its page cannot answer a choice.
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ takes: _takes, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ options, ...q }) => options ? { ...q, text: q.text && cut(q.text, 900) } : q) } : {}) }),
   ({ pulls: _pulls, ...s }) => s,
@@ -319,25 +325,59 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first six came to the server in no fixed order: a server may lack any of them and know the others. */
-const FREE = 6
-/** Which groups go, step by step: as few of the first six as it takes, then the older ones too. */
-const LESS: readonly (readonly number[])[] = [
-  ...Array.from({ length: 2 ** FREE }, (_, bits) => OLDER.slice(0, FREE).map((_less, i) => i).filter((i) => bits & 1 << i)).sort((a, b) => a.length - b.length),
-  ...OLDER.slice(FREE).map((_, i) => OLDER.slice(0, FREE + i + 1).map((_less, j) => j))
-]
+/** The first seven came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+ *  only together with all before it. */
+const FREE = 7
+const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
+/** The groups that are in this state. */
+const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
+
+/** Finds out which groups a server refuses, in as many tries as there are groups, about twice: first each of the free ones is left out
+ *  alone, the newest first; then all of them, and those it takes come back one by one. Older groups go one after another. */
+function createSparing(): { /** What is left out of the next state. */ out(): number[]; /** The next state has one more group than what the server took. */ adding(): boolean; /** false: there is nothing left to try. */ refused(present: readonly number[]): boolean; /** true: there is one more to try at once. */ taken(): boolean } {
+  let out: number[] = [], next: number[][] = []
+  /** Left out together, so each may be known after all. all: that try. */
+  let doubtful: number[] = [], all: number[] | null = null
+  /** So many were left out before. */
+  let known = 0
+  let trying: number | null = null
+  const addOne = (): boolean => {
+    // Without only one of them it was refused already.
+    trying = out.length - known > 2 ? doubtful.shift() ?? null : null
+    return trying !== null
+  }
+  return {
+    out: () => trying === null ? out : out.filter((i) => i !== trying),
+    adding: () => trying !== null,
+    refused(present) {
+      if (trying !== null) { addOne(); return true }
+      if (!next.length && !all) {
+        const more = present.filter((i) => !out.includes(i)), free = more.filter((i) => i < FREE)
+        known = out.length
+        all = [...out, ...free]
+        doubtful = free.length > 1 ? free : []
+        const old = more.filter((i) => i >= FREE)
+        next = [...(free.length > 1 ? free.map((i) => [...out, i]) : []), ...(free.length ? [all] : []), ...old.map((_, n) => [...all!, ...old.slice(0, n + 1)])]
+      }
+      const less = next.shift()
+      if (!less) return false
+      out = less
+      return true
+    },
+    taken() {
+      if (trying !== null) { out = out.filter((i) => i !== trying); return addOne() }
+      const found = out === all
+      next = []; all = null
+      return found && addOne()
+    }
+  }
+}
 /** A server that takes no files takes six ids in all: the files get what the pictures leave, the newest first. */
 function fewerFiles(state: PhoneState, view: PhoneView): PhoneState {
   if (state.takesFiles) return state
   const files = view.messages.flatMap((m) => m.file && m.picture ? m.picture : []), pictures = view.messages.filter((m) => m.picture && !m.file).length
   const gone = new Set(files.slice(0, Math.max(0, files.length - Math.max(0, PICTURES_MAX - pictures))))
   return gone.size ? { ...state, messages: state.messages.map(({ picture, ...m }) => picture === undefined || gone.has(picture) ? m : { ...m, picture }) } : state
-}
-const asOlder = (state: PhoneState, step: number): PhoneState => LESS[step]!.reduce((s, i) => OLDER[i]!(s), state)
-/** The next step after a refused one that sends something the server has not refused yet; 0: none. */
-function lessThan(whole: PhoneState, step: number): number {
-  const tried = LESS.map((_, i) => JSON.stringify(asOlder(whole, i)))
-  return Math.max(0, tried.findIndex((s, i) => i > step && !tried.slice(0, i).includes(s)))
 }
 
 /** The longest wait after a 401. */
@@ -374,8 +414,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   const videos = new Set<string>()
-  /** The step of LESS that this server takes, and until when it holds. */
-  let spared = 0, sparedUntil = -Infinity
+  /** What this server gets less of, and until when that holds. */
+  let sparing = createSparing(), sparedUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -428,7 +468,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
-    spared = 0
+    sparing = createSparing()
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -568,8 +608,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     urgent = false
     const view = await deps.view(token)
     const whole = fitState({ ...pictured(view), pairsAgain: true }, shops)
-    if (deps.now() >= sparedUntil) spared = 0
-    const state = fewerFiles(asOlder(whole, spared), view)
+    if (deps.now() >= sparedUntil) sparing = createSparing()
+    const state = fewerFiles(asOlder(whole, sparing.out()), view)
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -610,16 +650,22 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    // The newest fields first, so an only slightly older one keeps the rest. A group that is not in this state changes nothing.
+    // An only slightly older one keeps the rest. A group that is not in this state changes nothing.
     if (status === 400) {
-      const next = lessThan(whole, spared)
-      if (next) { spared = next; sparedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+      const adding = sparing.adding()
+      if (sparing.refused(groupsIn(whole))) {
+        sparedUntil = deps.now() + NO_PICTURES_MS
+        // A refused addition leaves the server with what it took before.
+        if (!adding) lastSent = null
+        return 0
+      }
     }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     denied = 0
     lastSent = json
     syncedAt = deps.now()
+    const oneMore = sparing.taken()
     for (const a of acks) due.delete(a.id)
     const wasOpen = pollMs <= ACTIVE_MS
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
@@ -631,8 +677,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       if (c && take(c, token, askedAt)) { calls = 0; calmUntil = -Infinity }
     }
     // Else the sync that follows at once does it.
-    if (!urgent) hold()
-    return pollMs
+    if (!urgent && !oneMore) hold()
+    return oneMore ? 0 : pollMs
   }
 
   function tick(): void {
@@ -668,7 +714,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }
@@ -696,6 +742,7 @@ export function createPhone(deps: PhoneDeps): Phone {
 
   return {
     status: () => ({ link, note }),
+    busy: () => running !== null || queued.size > 0,
     set(next) {
       if (dead) return Promise.resolve()
       if (next) {

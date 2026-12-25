@@ -140,7 +140,8 @@ const fieldsOf = (s: PhoneState): string[] => [...Object.keys(s), ...['agents', 
 test('each older server gets all it knows: the newest fields go first, in any mix, then the ideas, the ids, the projects, the rest', async () => {
   const IDEAS = ['ideas'], PULLS = ['pulls'], HANDS = ['panels.takes', 'questions.options'], OURS = ['permissions', 'runPulls', 'prompts', 'done', 'agents.account', 'panels.account'], IDS = ['agents.id', 'agents.since', 'agents.stops', 'panels.id', 'panels.since', 'panels.stops', 'panels.kind', 'panels.own']
   const LEAN = ['chats', 'panels.project', 'panels.doing'], OLD = ['panels', 'questions', 'steps', 'projects', 'takesPictures']
-  const run = async (refuses: string[]): Promise<{ states: string[][]; link: string }> => {
+  const run = async (refuses: string[]): Promise<{ states: string[][]; last: string[]; link: string }> => {
+    let last: string[] = []
     const states: string[][] = [], waits: (() => void)[] = []
     let now = 0
     const phone = createPhone({
@@ -148,30 +149,34 @@ test('each older server gets all it knows: the newest fields go first, in any mi
       fetch: (async (_url: string, init: RequestInit) => {
         const { state } = JSON.parse(init.body as string) as { state?: PhoneState }
         if (state) states.push(fieldsOf(state))
-        return state && fieldsOf(state).some((f) => refuses.includes(f)) ? new Response('{}', { status: 400 }) : new Response(JSON.stringify({ commands: [], pollSeconds: 3 }))
+        const refused = state && fieldsOf(state).some((f) => refuses.includes(f))
+        if (state && !refused) last = fieldsOf(state)
+        return refused ? new Response('{}', { status: 400 }) : new Response(JSON.stringify({ commands: [], pollSeconds: 3 }))
       }) as typeof fetch,
       view: async () => ({ ...phoneView({ run: { ...newRun(), ideas: { topic: 'x', state: 'done', startedAt: at, endedAt: at, thinkers: [], choosing: 'done', list: [] }, agents: [...newRun().agents, { id: 'w', name: 'Panni', page: 'home', state: 'working', pane: null }], prompts: ['Tovább'], pulls: [{ repo: 'a/b', number: 1, title: 'x', state: 'open', additions: 1, deletions: 1, files: 1 }] }, status: 'running', approvals: 0, pulls: true, steps: [],
-        member: () => ({ id: uuid(3), since: at, account: 'claude4' }), past: [{ ...newRun(), id: '0', ownWords: true }] }), permissions: { free: true, accounts: false, machine: true, words: false }, pulls: [{ repo: 'a/b', number: 2, title: 'y', added: 1, removed: 0, draft: false, checks: 'passed' as const }], done: [ended(1)], work: [{ id: uuid(6), name: 'x', project: 'bolt', branch: 'blue/x-a1b2c3', state: 'closed' as const, added: 1, removed: 0, files: 1 }], questions: [{ id: uuid(5), name: 'x', kind: 'permission' as const, text: 'Mehet?', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }], projects: ['bolt'], takesPictures: true as const, takesFiles: true as const,
+        member: () => ({ id: uuid(3), since: at, account: 'claude4' }), past: [{ ...newRun(), id: '0', ownWords: true }] }), permissions: { free: true, accounts: false, machine: true, words: false }, pulls: [{ repo: 'a/b', number: 2, title: 'y', added: 1, removed: 0, draft: false, checks: 'passed' as const }], done: [ended(1)], work: [{ id: uuid(6), name: 'x', project: 'bolt', branch: 'blue/x-a1b2c3', state: 'closed' as const, added: 1, removed: 0, files: 1 }], questions: [{ id: uuid(5), name: 'x', kind: 'permission' as const, text: 'Mehet?', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }], projects: ['bolt'], takesPictures: true as const, takesFiles: true as const, app: { version: '0.8.21', asked: false },
         panels: [{ id: uuid(4), name: 'x', state: 'working' as const, kind: 'claude' as const, own: true as const, stops: true as const, takes: true as const, since: at, account: 'claude4', project: 'bolt', doing: 'x' }] }),
       shops: async () => [], picture: () => null, command: async () => undefined, explain: String,
       memory: { device: () => 'd', find: () => undefined, answered: () => [], remember: () => true }, changed: () => undefined, log: () => undefined
     })
     await phone.set(true)
-    for (let i = 0; i < 76; i++) { waits.shift()?.(); now += 3000; for (let j = 0; j < 100; j++) await new Promise((done) => setImmediate(done)) }
+    for (let i = 0; i < 24; i++) { waits.shift()?.(); now += 3000; for (let j = 0; j < 100; j++) await new Promise((done) => setImmediate(done)) }
     const { link } = phone.status()
     phone.dispose()
-    return { states, link }
+    return { states, last, link }
   }
-  const PAIRS = ['pairsAgain'], WORK = ['work'], FILES = ['takesFiles'], older = [IDEAS, IDS, LEAN, OLD]
-  // Of the first six a server may lack any; it has the older ones only when it has all before them.
-  const free = [PAIRS, FILES, WORK, OURS, HANDS, PULLS]
+  const PAIRS = ['pairsAgain'], WORK = ['work'], FILES = ['takesFiles'], APP = ['app'], older = [IDEAS, IDS, LEAN, OLD]
+  // Of the first seven a server may lack any; it has the older ones only when it has all before them.
+  const free = [PAIRS, FILES, WORK, OURS, APP, HANDS, PULLS]
   const servers = [...Array.from({ length: 2 ** free.length }, (_, bits) => free.filter((_g, i) => bits & 1 << i)), ...older.map((_, i) => [...free, ...older.slice(0, i + 1)])]
   for (const refuses of servers) {
-    const { states, link } = await run(refuses.flat())
+    const { states, last, link } = await run(refuses.flat())
     const known = [...free, ...older].filter((g) => !refuses.includes(g)).flat()
-    assert.deepEqual([states.at(-1)!.filter((f) => [...free, ...older].flat().includes(f)).sort(), link], [[...known].sort(), 'connected'], refuses.flat().join())
+    assert.deepEqual([last.filter((f) => [...free, ...older].flat().includes(f)).sort(), link], [[...known].sort(), 'connected'], refuses.flat().join())
     // No try is made twice.
     assert.equal(new Set(states.map((s) => s.join())).size, states.length)
+    // One with everything, one without each, one without all, and each again.
+    assert.ok(states.length <= 2 * free.length + 2, `${states.length}: ${refuses.join()}`)
   }
 })
 

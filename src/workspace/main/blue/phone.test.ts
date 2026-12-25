@@ -311,6 +311,25 @@ test('pieces of work an older server refuses cost nothing else, not even the pul
   assert.deepEqual(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.work, [WORK])
 })
 
+test('a field that comes up later and is refused too costs only itself; a word the server refuses always stops the tries', async () => {
+  const t = rig()
+  const bad: (keyof PhoneState)[] = ['work', 'pulls', 'pairsAgain']
+  t.work = [WORK]
+  t.respond = (s) => bad.some((f) => s.body.state?.[f]) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  t.ideas = { topic: 'x', state: 'done', startedAt: '', endedAt: null, thinkers: [], choosing: 'done', list: [] }
+  t.pulls = [{ repo: 'a/b', number: 1, title: 'x', added: 1, removed: 0, draft: false, checks: 'passed' }]
+  await t.pass(120_000)
+  const last = t.sent.filter((s) => s.body.state).at(-1)!.body.state!
+  assert.deepEqual([last.work, last.pulls, last.pairsAgain, !!last.ideas, t.phone.status().link], [undefined, undefined, undefined, true, 'connected'])
+  t.goal = 'rossz'
+  t.respond = (s) => s.body.state?.goal === 'rossz' ? new Response('{}', { status: 400 }) : answer()
+  const before = t.sent.length
+  await t.pass(10 * 60_000)
+  assert.ok(t.sent.length - before < 40, `${t.sent.length - before}`)
+})
+
 test('a state that is too big goes without the pieces of work before a message is lost', () => {
   const view = { status: 'running' as const, shop: null, goal: null, summary: null, agents: [], approvals: 0, asks: [], work: Array.from({ length: 30 }, () => ({ ...WORK, name: 'á'.repeat(80), branch: 'á'.repeat(120) })) }
   const messages = (n: number): PhoneState['messages'] => Array.from({ length: 30 }, () => ({ at: '2026-12-25T10:00:00.000Z', from: 'BLUE', kind: 'message' as const, text: 'á'.repeat(n) }))

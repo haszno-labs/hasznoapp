@@ -10,7 +10,7 @@ import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
-import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
+import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, createGh, type CheckMark, type Checked } from './check'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import { createCollide, createSafeGit, type Places } from './collide'
@@ -31,7 +31,7 @@ import { createMachine, hideSecrets, LEAVE_IT, NotTaken, PanelBusy, PanelLeft, t
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
-import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
+import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { createFiles, fetchOwnerFile, FILES_MAX, fileNote, handedNote, lostNote, lostWords, PART_CHARS, readFile, type SentFile } from './phone-file'
 import { isMp4, VIDEO_BYTES_MAX, VIDEOS_MAX, videoSteps, type Film } from './video'
@@ -43,7 +43,7 @@ import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, setupOf, type Account, type Programs } from './programs'
-import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
+import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
@@ -175,6 +175,8 @@ export interface BlueDeps {
   projects?: () => Promise<{ name: string; path: string }[]>
   /** Instead of asking GitHub; for tests. */
   ownPulls?: (folders: readonly string[]) => Promise<OwnPull[]>
+  /** The app itself: its version, and the owner's wish from the phone for the newer one. */
+  app?: { info(): PhoneApp; update(): Promise<void> }
   /** The small window: its state, and what it shows. */
   extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
 }
@@ -185,6 +187,8 @@ export function teamEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password|^GIT_CONFIG_(?:COUNT|VALUE_|PARAMETERS)/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
 }
 
+/** So long after the last word BLUE counts as resting, and so long when it has agents' work to check. */
+const QUIET_MS = 2 * 60_000, QUIET_WORK_MS = 30 * 60_000
 /** What a worker needs beside the owner's own programs. */
 const WORKER_MB = 900
 /** In MB; null where the system does not say (elsewhere "free" leaves out what can be freed at once). */
@@ -197,7 +201,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(): boolean; ready: Promise<void> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href, access.fetch)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -682,10 +686,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Asked from the phone, with the owner's switch, the computer needs no webshop to be chosen.
     return (r.shop != null && r.shopOnly === false) || (afar() && r.ownWords === true && !r.survey && !r.scheduled)
   }
+  /** The tabs as BLUE last saw them in this run: a picture is of the page it has read about, not of what came after it. */
+  let listed: { run?: string; tabs: Map<number, BrowserTab[]> } = { tabs: new Map() }
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const b = await browser()
+    if (name === 'list_browser') {
+      // Without the tabs the list is still worth having.
+      const [spaces, tabs] = await Promise.all([b.spaces(), b.tabs().catch(() => new Map<number, BrowserTab[]>())])
+      listed = { run: run()?.id, tabs }
+      return ok(spaces.map((s) => ({ ...s, tabs: tabs.get(s.id)?.map(({ url, ...t }) => ({ ...t, domain: URL.parse(url)?.host ?? '' })) })))
+    }
     const spaces = await b.spaces()
-    if (name === 'list_browser') return ok(spaces)
     const space = spaces.find((x) => x.id === args.id)
     if (!space) return refused('There is no such browser space now. Look at list_browser again.')
     const where = `böngésző: ${cleanText(space.name, 80)}`
@@ -1881,19 +1892,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop'): Promise<string | ToolResult> {
     const no = closedHere('show_picture')
     if (no) return no
-    const { space, address } = args
+    const { space, address, tab } = args
     let of: ShotOf
     if (space !== undefined) {
       const found = typeof space === 'number' ? (await (await browser()).spaces()).find((x) => x.id === space) : undefined
       if (!found) return refused('There is no such browser space now. Look at list_browser again.')
       if (found.ownership !== 'agent') return refused('The owner has this browser space in hand, or it is paused; no picture is taken of it then.')
-      if (closedPage(found.url, access.origin)) return refused(CLOSED_PICTURE)
-      of = { space: found.id }
+      const page = tab === undefined ? found : listed.run === run()?.id ? listed.tabs.get(found.id)?.find((x) => x.id === tab) : undefined
+      if (!page) return refused('This tab is not in your last list_browser. Look at it again.')
+      if (closedPage(page.url, access.origin)) return refused(CLOSED_PICTURE)
+      if (signInPage(page.url)) return refused(SIGN_IN_PICTURE)
+      of = tab === undefined ? { space: found.id } : { space: found.id, tab: page.id as string, at: page.url }
     } else {
       // The rule for every address in a run that has seen the computer: opening one could carry off what BLUE has read.
       if (typeof address !== 'string' || address.length > 2000 || !/^https?:\/\//i.test(address) || !URL.parse(address)) return refused('address must be a complete http(s) address.')
       if (outsideAddress(address, new URL(access.origin).origin, ownerSaid)) return refused('Refused: you may open only a plain address of Haszno, or one the owner has written at the computer in this run, exactly as they wrote it. If it is needed, ask the owner to write it in a message.')
       if (closedPage(address, access.origin)) return refused(CLOSED_PICTURE)
+      if (signInPage(address)) return refused(SIGN_IN_PICTURE)
       of = { url: address, phone: size === 'phone' }
     }
     const began = era
@@ -1905,9 +1920,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const shot = await job
     // The page may have led somewhere else.
     if (shot.urls.some((u) => closedPage(u, access.origin))) return refused(CLOSED_PICTURE)
+    if (shot.urls.some(signInPage)) return refused(SIGN_IN_PICTURE)
     if (era !== began) throw new UserError(GONE)
     return closedHere('show_picture') ?? shot.data
   }
+  const SIGN_IN_PICTURE = 'Refused: no picture is taken of a page where one signs in.'
   const CLOSED_PICTURE = 'Refused: no picture is taken of this page. Keys, accounts, the team and billing are closed to BLUE, and so is anything that is not a web page.'
   /** After a picture has come into the chat: the oldest gives way. */
   function keepNewest(): void {
@@ -1930,6 +1947,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const caption = oneLine(visible(cleanText(args.caption, CAPTION_MAX))).trim()
     if (!caption) return refused('caption is required: one short sentence in the owner\'s language.')
     if ([args.page, args.space, args.address].filter((x) => x !== undefined).length !== 1) return refused('Give exactly one of page, space and address.')
+    if (args.tab !== undefined && args.space === undefined) return refused('tab goes with space: give the id of its space too.')
     const size = args.size === undefined ? 'desktop' : args.size
     if (size !== 'desktop' && size !== 'phone') return refused('size must be desktop or phone.')
     const screen = args.page === undefined
@@ -3527,7 +3545,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read }
       const done = tasks.done({ run: mine, panels: maySee(), words, kept: r?.keptHere === true && !words })
       const own = words ? ownPulls() : []
-      return { takesPictures: true, takesFiles: true, permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      return { takesPictures: true, takesFiles: true, ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -3562,6 +3580,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'choose') return chooseThere(c.ask!, c.text, alive)
       if (c.kind === 'tell') return tellThere(c.ask!, c.text, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
+      if (c.kind === 'update') {
+        if (!deps.app) throw new UserError('Ez az app nem tudja magát frissíteni.')
+        if (deps.app.info().here) throw new UserError('Ezt a verziót a gépnél kell telepíteni.')
+        return deps.app.update()
+      }
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
       if (c.kind === 'stop') return stop()
@@ -3697,8 +3720,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   return {
     ready,
-    /** A run is going on: the app must not restart now. */
-    busy: (): boolean => starting || run()?.state === 'running',
+    /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
+     *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
+    busy: (asked = false): boolean => {
+      const r = run()
+      // These live in this app's memory only, also after the run has ended.
+      if (starting || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || awaited.size > 0 || planOpen || grantNow() || phone?.busy()) return true
+      if (r?.state !== 'running') return false
+      if (r.agents.find((a) => a.id === BLUE_ID)?.state === 'working' || activeWorkers(r).some((a) => a.state === 'working') || r.ideas?.state === 'running') return true
+      // What the agents of this run began with is known to this app only: BLUE may still check or merge their work.
+      const quiet = marks.size > 0 || agentTrees.size > 0 ? QUIET_WORK_MS : QUIET_MS
+      return !asked && now() - Date.parse(r.messages.at(-1)?.at ?? r.createdAt) < quiet
+    },
     dispose() {
       if (!disposed) saveNow()
       disposed = true

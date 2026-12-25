@@ -5,13 +5,13 @@ import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
 import { macDownloadUrl } from './updater/mac-download'
-import { installAutoRestart, keepsOpen, takeHiddenRestart } from './features/auto-restart'
+import { installAutoRestart, keepsOpen, takeHiddenRestart, takeWorkspaceRestart } from './features/auto-restart'
 import { canRelease, installReleaseWindow } from './features/release-window'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
 import { restorableBounds } from './window-bounds'
-import { createPageSignInGuard, createSignInCache, desktopUserAgent, firstPageUrl, readSignInResponse } from './auth-guard-logic'
+import { createFirstPage, createPageSignInGuard, createSignInCache, desktopUserAgent, firstPageUrl, readSignInResponse } from './auth-guard-logic'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './features/context'
 import { createSettingsStore } from './features/settings'
@@ -42,10 +42,8 @@ import { pairFromSession, parsePairLink } from './features/agent/pairing'
 import { createAgentSession } from './features/agent/session'
 import { createKeyWatch, type KeyWatch } from './features/agent/key-watch'
 import { createTokenStore } from './features/agent/token-store'
-import { teamEnv } from './workspace/main/blue'
-import { TMUX_SOCKET } from './workspace/main/blue/logic'
-import { createMachine, type Machine } from './workspace/main/blue/machine'
-import { installWorkspace } from './workspace/main/window'
+import type { Machine } from './workspace/main/blue/machine'
+import type { installWorkspace as InstallWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
 import { installSessionKeep } from './features/session-keep'
 import { attachTaskbarBadge, installJumpList, setAppIdentity } from './features/windows'
@@ -160,17 +158,32 @@ async function autoSignIn(ms: number): Promise<boolean> {
   }
 }
 
-/** First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash). */
-async function startUrl(deepLink: string | null): Promise<string> {
+const autoLoginSeen = (): string => path.join(app.getPath('userData'), 'auto-login-v1')
+
+/**
+ * The page to open while the sign-in check is still on its way: the one a signed-in account gets. Null when nobody is
+ * expected to be signed in (first start, signed out here, locked). A wrong guess stays behind the splash.
+ */
+function earlyUrl(deepLink: string | null): string | null {
+  const userData = app.getPath('userData')
+  if (!fs.existsSync(autoLoginSeen()) || getSignedOutMarker(userData).isSet() || getLockedMarker(userData).isSet()) return null
+  return firstPageUrl(null, deepLink, APP_ORIGIN, APP_URL)
+}
+
+/**
+ * First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash).
+ * Null: the page opened early (`early`, null once it failed to load) is the right one.
+ */
+async function startUrl(deepLink: string | null, early: () => string | null): Promise<string | null> {
   // One budget for the whole choice: the first page is decided within 5 s, however slow the API is.
   const deadline = Date.now() + 5000
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
-  const seen = path.join(app.getPath('userData'), 'auto-login-v1')
+  const seen = autoLoginSeen()
   if (ok === true) {
     // Signed in at the first start of this version: nobody signed out, so later expiries may sign in automatically.
     try { if (!fs.existsSync(seen)) fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ }
   }
-  if (ok !== false) return firstPageUrl(ok, deepLink, APP_ORIGIN, APP_URL)
+  if (ok !== false) return early() ? null : firstPageUrl(ok, deepLink, APP_ORIGIN, APP_URL)
   let hasSaved = false
   let setting: boolean | undefined
   let signedOut = false
@@ -252,7 +265,12 @@ function createWindow(deepLink: string | null = null): void {
 
   const wc = w.webContents
   const authDestination = createPageSignInGuard(APP_ORIGIN, (fresh) => checkSignedIn(fresh ? 0 : 30_000), resetSignIn)
+  const early = earlyUrl(deepLink)
+  let earlyFailed = false
+  const first = createFirstPage(early)
   const guardPage = async (url: string): Promise<void> => {
+    // Until then the start itself decides, and may be signing in with the saved pair.
+    if (!first.decided()) return
     const signIn = await authDestination(url, () => wc.isDestroyed() ? '' : wc.getURL())
     if (signIn && !wc.isDestroyed()) void wc.loadURL(signIn)
   }
@@ -292,28 +310,51 @@ function createWindow(deepLink: string | null = null): void {
   }
   // did-finish-load is the first real paint on haszno.com (measured: capturePage/FCP produce no frame before it),
   // so revealing earlier would only show the blank background.
-  wc.on('did-finish-load', () => reveal('did-finish-load'))
+  wc.on('did-finish-load', () => {
+    first.finished()
+    if (first.ready()) reveal('did-finish-load')
+  })
   // The page keeps itself open: the app goes on running, and closing its window hides it to the tray again.
   wc.on('will-prevent-unload', () => {
     quitting = false
     relaunchAtQuit = false
   })
   // A page that never finishes loading must not keep the splash (or the updater) waiting forever.
-  setTimeout(() => reveal('failsafe'), 20_000).unref?.()
+  setTimeout(() => {
+    if (revealed) return
+    // From here on the guard watches what is shown.
+    if (!first.decided()) {
+      first.answer(null)
+      if (!wc.isDestroyed()) void guardPage(wc.getURL())
+    }
+    reveal('failsafe')
+  }, 20_000).unref?.()
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || code === -3 || validatedURL.startsWith('data:')) return
+    if (!first.decided()) earlyFailed = true
     void wc.loadURL(offlinePage(APP_URL))
   })
 
-  // Network starts first; splash view + show() are set up while the request is already in flight.
+  // Network starts first; splash view + show() are set up while the requests are already in flight.
   // Éles-only desktop app: signed out → straight to the sign-in page, never into the public demo.
-  wc.on('did-navigate', (_e, u) => void guardPage(u))
+  wc.on('did-navigate', (_e, u) => {
+    first.navigated(u)
+    void guardPage(u)
+  })
   wc.on('did-navigate-in-page', (_e, u, isMainFrame) => {
     if (isMainFrame) void guardPage(u)
   })
   mark('loadURL start')
-  void startUrl(deepLink).then((u) => {
-    if (!w.isDestroyed()) void w.loadURL(u)
+  if (early) void w.loadURL(early)
+  void startUrl(deepLink, () => earlyFailed ? null : early).then((u) => {
+    if (w.isDestroyed()) return
+    first.answer(u)
+    if (u) {
+      void w.loadURL(u)
+      return
+    }
+    void guardPage(wc.getURL())
+    if (first.ready()) reveal('sign-in check')
   })
   splash = attachSplash(w, ASSETS_DIR)
   mark('splash attached')
@@ -335,6 +376,7 @@ let updateCard: ReturnType<typeof CreateUpdateCard> | null = null
 
 function handleUpdateStatus(status: UpdateStatus): void {
   lastUpdateStatus = status
+  if (status.state === 'not-available' || status.state === 'error') autoRestart?.forget()
   if (status.state === 'downloading' && !status.quiet) {
     win?.setProgressBar(Math.max(0, Math.min(1, status.percent / 100)))
   } else {
@@ -376,7 +418,7 @@ function initUpdates(): void {
   const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
   const u = createUpdater({
     channel: settingsStore?.get().updateChannel ?? 'stable',
-    autoDownload: () => settingsStore?.get().autoUpdate ?? false,
+    autoDownload: () => (settingsStore?.get().autoUpdate ?? false) || (autoRestart?.asked() ?? false),
     restart: () => {
       // Windows: the installer that is already running starts the app.
       // At the very end: a page may still keep the app open.
@@ -420,11 +462,12 @@ let relaunchAtQuit = false
 let autostart: ReturnType<typeof installAutostart> | null = null
 let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
+let autoRestart: ReturnType<typeof installAutoRestart> | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
 /** Only on the machine that releases Haszno. */
 let releaseWindow: { open(): void } | null = null
-let workspace: ReturnType<typeof installWorkspace> | null = null
+let workspace: ReturnType<typeof InstallWorkspace> | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
 let agentKey: (() => PairResult | null) | null = null
 let keyWatch: KeyWatch | null = null
@@ -473,6 +516,9 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   const computerAgents = async (): Promise<Machine> => {
     const [tmux, fcc, cue] = await Promise.all([findProgram('tmux'), findProgram('fcc-worker'), findProgram('cue')])
     const programs = `${tmux}\n${fcc}\n${cue}`
+    const { teamEnv } = await import('./workspace/main/blue')
+    const { TMUX_SOCKET } = await import('./workspace/main/blue/logic')
+    const { createMachine } = await import('./workspace/main/blue/machine')
     if (machine?.programs !== programs) machine = { programs, made: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: TMUX_SOCKET }) }
     return machine.made
   }
@@ -772,6 +818,9 @@ function installFeatures(): void {
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
     ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => [...autoLoginItems(settings), ...confirmSavedLoginItems(settings)])],
     ['workspace', () => {
+      // More than half of the app's own code: read here, when the page is already being fetched.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installWorkspace } = require('./workspace/main/window') as { installWorkspace: typeof InstallWorkspace }
       const workspaceCtx = makeContext('workspace', base)
       workspace = installWorkspace(workspaceCtx, app.getPath('userData'), {
         origin: workspaceCtx.appOrigin,
@@ -793,7 +842,20 @@ function installFeatures(): void {
         home: app.getPath('home'),
         get: (path) => session.defaultSession.fetch(workspaceCtx.appOrigin + path, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(20_000) }),
         openLinking: () => workspaceCtx.navigate(new URL('/app/kod-repok', workspaceCtx.appOrigin).href)
+      }, {
+        info: () => {
+          const s = lastUpdateStatus
+          const next = s && (s.state === 'available' || s.state === 'downloading' || s.state === 'downloaded') ? s : null
+          // A .deb asks for the computer's password, and macOS opens the installer in the browser.
+          const here = next !== null && next !== undefined && process.platform !== 'win32' && !(process.platform === 'linux' && process.env.APPIMAGE)
+          return { version: app.getVersion(), asked: autoRestart?.asked() ?? false, ...(next?.version ? { next: next.version } : {}), ...(here ? { here: true as const } : {}) }
+        },
+        update: async () => {
+          autoRestart?.ask()
+          await updater?.checkQuietly()
+        }
       })
+      if (takeWorkspaceRestart(app.getPath('userData'))) workspace.open()
       app.once('will-quit', () => workspace?.dispose())
       // The menu item of haszno.com. Only the main window's own page may ask, and it only shows BLUE's page.
       ipcMain.on('haszno:open-blue', (e) => {
@@ -803,11 +865,12 @@ function installFeatures(): void {
     }],
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {
-      const auto = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
+      const auto = autoRestart = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
         ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing
           ? lastUpdateStatus.version : null,
-        busy: () => agentBusy() || (workspace?.busy() ?? false),
+        busy: (asked) => agentBusy() || (workspace?.busy(asked) ?? false),
         ignoreWindow: () => workspace?.mini() ?? null,
+        workspace: () => workspace?.window() ?? null,
         restart: () => updater?.quitAndInstall()
       })
       app.once('will-quit', auto.dispose)
@@ -845,7 +908,7 @@ setAppIdentity()
 // Local-only minidumps (no upload) so Diagnosztika can export startup crashes too.
 startLocalCrashReporter()
 
-// macOS delivers a cold-start haszno:// link via 'open-url' before 'ready': queue it now.
+// macOS delivers a cold-start haszno:// link via 'open-url' before 'ready', and a second start may bring one while this one is starting: queue them now.
 captureEarlyOpenUrls()
 
 if (!lockInstance()) {
@@ -856,7 +919,7 @@ if (!lockInstance()) {
     if (!(data as { waiting?: boolean } | null)?.waiting) focusWindow()
   })
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     mark('app ready')
     // Marks the desktop app for haszno.com (web/src/lib/desktop-app.ts): no demo, no Demó ↔ Éles switch.
     session.defaultSession.setUserAgent(desktopUserAgent(session.defaultSession.getUserAgent(), app.getVersion()))
@@ -882,7 +945,9 @@ if (!lockInstance()) {
 
     createWindow(initialDeepLink)
     installJumpList()
-    // The menu only matters once the user can interact; building it after loadURL keeps it off the critical path.
+    // The menu only matters once the user can interact. Installing blocks this process, and the page's request leaves
+    // only when it has a few free turns: a moment later keeps both the request and the splash off that wait.
+    await new Promise((r) => setTimeout(r, 50))
     installFeatures()
     mark('menu + features set')
 
