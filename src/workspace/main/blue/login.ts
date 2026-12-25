@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { UserError } from '../repos'
 import type { Browser, BrowserSpace } from './browser'
-import { MESSAGE, STANDS_MS, WATCHED_MS, type FarQuestion } from './far'
+import { MESSAGE, STANDS_MS, taskId, WATCHED_MS, type FarQuestion } from './far'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import { hideSecrets, notSure, PanelBusy, type Machine, type MachineAgent } from './machine'
 
@@ -78,7 +78,8 @@ export function loginQuestion(w: LoginWait, { lead, words }: { lead: boolean; wo
   const next = w.freshAt ? `Az ügynök frissítette a belépőlapot (${clock(w.freshAt)}). Lépj be a gépeden, az ügynök böngészőablakában, aztán válaszd ezt: Beléptem.`
     : w.calledAt ? w.agent ? `Szóltam az ügynöknek (${clock(w.calledAt)}): most frissíti a belépőlapot a gépeden.` : `Átadtam (${clock(w.calledAt)}): az ügynök a következő ránézésekor látja, és frissíti a belépőlapot.`
       : 'Teendő: ha a gépednél vagy, válaszd ezt: Most ráérek. Az ügynök ekkor frissíti a belépőlapot, és beléphetsz.'
-  return { id: w.id, name, kind: 'question', text: [what, ...page, `Mióta vár: ${clock(w.since)}`, '', next, NOT_HERE].join('\n'), options: LOGIN_OPTIONS }
+  // Two panels can have the same name, and a title changes: the phone finds the panel by its id.
+  return { id: w.id, ...(w.agent ? { agent: taskId(w.agent) } : {}), name, kind: 'question', text: [what, ...page, `Mióta vár: ${clock(w.since)}`, '', next, NOT_HERE].join('\n'), options: LOGIN_OPTIONS }
 }
 
 export interface LoginDeps {
