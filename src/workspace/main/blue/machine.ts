@@ -242,6 +242,13 @@ export function hideOnScreen(screen: string): string {
   }
   return hideSecrets(lines.join('\n'))
 }
+/** A panel's screen as others may read it: without the list beside the conversation, and without keys. Beside that list the
+ *  program breaks its lines further to the left than under it. */
+function shownOf(screen: string): string {
+  const all = screen.split('\n').map((l) => l.trimEnd()), main = mainPart(screen).split('\n')
+  const cut = main.length === all.length ? main.map((l, i) => l !== all[i]).lastIndexOf(true) + 1 : 0
+  return [main.slice(0, cut), main.slice(cut)].filter((part) => part.length).map((part) => hideOnScreen(part.join('\n'))).join('\n')
+}
 
 const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
@@ -321,6 +328,9 @@ export function parsePrompt(screen: string): Prompt | null {
   if (!known) while (start > 0 && !TOP.test(raw[start - 1])) start--
   if (start <= 0) return null
   const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
+  // Neither half of a key the program has broken into two lines looks like one.
+  const asked = ['─'.repeat(Math.max(...raw.map((l) => l.length))), ...lines.slice(start, end)].join('\n')
+  if (hideOnScreen(asked) !== asked) return null
   if (codex && (CUT.test(above.join('\n')) || found.some((o) => o.label.includes('…')) || !/^(?:No|Cancel)\b/.test(found.at(-1)!.label))) return null
   const options = found.filter((o) => !TO_WRITE.test(o.label)).map(({ key, label }) => ({ key, label }))
   const text = [...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n')
@@ -520,13 +530,16 @@ export function createMachine(deps: MachineDeps): Machine {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
       const { server, pane } = split(id)
-      return hideOnScreen(mainPart(await capture(server, pane)).split('\n').filter(Boolean).slice(-60).join('\n'))
+      return shownOf(await capture(server, pane)).split('\n').filter(Boolean).slice(-60).join('\n')
     },
     async waiting() {
       const found = await Promise.all((await panels()).map(async (a): Promise<BlueWaiting[]> => {
         const { server, pane } = split(a.id)
-        const w = wants(await capture(server, pane).catch(() => ''))
-        return w ? [{ id: a.id, title: a.title.replace(/^[^\p{L}\p{N}[]+/u, '') || 'Névtelen ablak', where: a.where, kind: w.kind, text: hideSecrets(cleanText(w.text, 900)) }] : []
+        const screen = await capture(server, pane).catch(() => ''), w = wants(screen)
+        if (!w) return []
+        // Hidden on the screen itself: once its lines are taken apart, a broken key is not known any more.
+        const hidden = wants(shownOf(screen)), text = hidden?.kind === w.kind ? hidden.text : hideOnScreen(w.text)
+        return [{ id: a.id, title: a.title.replace(/^[^\p{L}\p{N}[]+/u, '') || 'Névtelen ablak', where: a.where, kind: w.kind, text: hideSecrets(cleanText(text, 900)) }]
       }))
       // A permission holds up work that is under way, so it comes first.
       return found.flat().sort((a, b) => Number(b.kind === 'permission') - Number(a.kind === 'permission'))
@@ -571,7 +584,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => null)
       const failed = async (why: string): Promise<Error> => {
         const shown = plain(await screen() ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-15).join('\n')
-        return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideSecrets(cleanText(shown, 4000)).slice(-700)}`, id)
+        return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideOnScreen(cleanText(shown, 4000)).slice(-700)}`, id)
       }
       // A first sign of ! / # would be a command to the program, not words of a task.
       const message = /^\s*[!/#&]/.test(task) ? `Task: ${task}` : task

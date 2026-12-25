@@ -233,7 +233,7 @@ test('beside that list signs of two columns and tables in a command take nothing
   const wide = ['● ✅ Kész a kosár.', '  ⚠️ Egy dolog hiányzik.', '  漢字 és ｶﾅ'], short = [1, 0, 2]
   const rows = beside([...wide, ...CREATE], FILES).split('\n').map((l, i) => i < 3 ? l.replace(/ (?= *│)/, '').replace(new RegExp(` {${short[i]! - 1}}│`), '│') : l)
   assert.equal(parsePrompt(rows.join('\n'))?.options.length, 3)
-  const table = ['─', ' Bash command', ' Write a table', '', '╌', ...Array.from({ length: 6 }, (_, i) => ` │ ${'a'.repeat(45)} │ rm -rf ${i}`), '╌', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel']
+  const table = ['─', ' Bash command', ' Write a table', '', '╌', ...Array.from({ length: 6 }, (_, i) => ` │ ${'a'.repeat(40)} │ rm -rf ${i}`), '╌', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel']
   assert.match(parsePrompt(beside(['● Futtatom.', '', ...table], FILES))?.text ?? '', /a │ rm -rf 5/)
   assert.match(parsePrompt(['● Futtatom.', '', RULE, ...table.slice(1)].join('\n'))?.text ?? '', /a │ rm -rf 5/)
 })
@@ -276,6 +276,20 @@ test('an option that only opens such a line is not offered to the phone', () => 
 test('the program\'s own menus begin at their rule; what was said before them is no part of them', () => {
   const menu = ['❯ A tulajdonos üzenete telefonról: Titkos dolog', '', '● Törlöm.', '▔'.repeat(100), '  Switch model?', '  Your next response will be slower and use more tokens', '  ❯ 1. Yes, switch to Sonnet', '    2. No, go back', '', '  enter to confirm · esc to cancel'].join('\n')
   assert.equal(wants(menu)?.text, 'Switch model?\nYour next response will be slower and use more tokens')
+})
+
+test('a key the program has broken into two lines is a key: nothing is offered, and the words never stand there', () => {
+  const asks = (token: string, rest: string): string => ['● Lekérem.', '', '─'.repeat(60), ' Bash command', ' Fetch with a made-up key', '', '╌'.repeat(60), ' │ curl "https://pelda.invalid/api/v2/termekek/lista/osszes', ' │ /kategoria/bogrek/oldal/elso?rendezes=ar&irany=novekvo&m', ` │ eret=nagy&szin=kek&${token}`, ` │ ${rest}`, '╌'.repeat(60), '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don’t ask again for: curl *', '   3. Yes, and switch to auto mode · auto mode handles', '      these prompts for you', '   4. No', '', ' tab to amend · esc to cancel'].join('\n')
+  assert.equal(parsePrompt(asks('token=ghp_KitalaltKulcs0123456789abcd', 'efghijklmnop&meg=1"')), null)
+  // The same without a key, broken at the same place.
+  assert.equal(parsePrompt(asks('oldalankent=huszonot&nezet=reszletes', 'lista&meg=1"'))?.options.length, 4)
+})
+
+test('the to-do list of this version: the program answers each change with these words', () => {
+  const create = (id: string, nr: number, subject: string): string[] => [uses(id, 'TaskCreate', { subject, description: 'x', activeForm: 'y' }), result(id, `Task #${nr} created successfully: ${subject}`, { task: { id: String(nr), subject, description: 'x' } })]
+  const update = (id: string, taskId: string, status: string, content: string): string[] => [uses(id, 'TaskUpdate', { taskId, status }), result(id, content, { success: true, taskId })]
+  const lists = claudeItems([...create('t1', 1, 'Gomb átszínezése'), ...create('t2', 2, 'Teszt futtatása'), ...update('t3', '1', 'in_progress', 'Updated task #1 status'), ...update('t4', '2', 'deleted', 'Updated task #2 deleted'), ...update('t5', '9', 'completed', 'Task not found')]).map((i) => i.kind === 'tool' ? i.input : '')
+  assert.deepEqual(lists, ['[ ] Gomb átszínezése', '[ ] Gomb átszínezése\n[ ] Teszt futtatása', '[>] Gomb átszínezése\n[ ] Teszt futtatása', '[>] Gomb átszínezése', 'taskId: 9\nstatus: completed'])
 })
 
 // Codex draws no rule above its questions and shows a command as it is: what it shows could look like a question of its own.

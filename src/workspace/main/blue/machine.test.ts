@@ -347,6 +347,18 @@ esac`)
       assert.equal(early.keys(), `\x1b${more}`)
       on('kill-pane', '-t', early.pane)
     }
+    // A key the program has broken into two lines, in its question and beside the list of changed files: gone from what is told and read.
+    const question = ['─'.repeat(60), ' Bash command', ' Fetch with a made-up key', '╌'.repeat(60), ' │ curl "https://pelda.invalid/api/v2/termekek/lista/osszes', ' │ /kategoria/bogrek/oldal/elso?rendezes=ar&irany=novekvo&m', ' │ eret=nagy&szin=kek&token=ghp_KitalaltKulcs0123456789abcd', ' │ efghijklmnop&meg=1"', '╌'.repeat(60), ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' tab to amend · esc to cancel']
+    const beside = (rows: string[]): string => rows.map((l) => `${l.padEnd(60)}│ kosar.js`).join('\n')
+    for (const [name, screen, asks] of [['key', question.join('\n'), true], ['key2', beside(question), true], ['key3', `${beside(['● Kész.', ...question.slice(4, 8), '', '  Ezt futtassam?', ''])}\n${'─'.repeat(110)}\n❯ \n${'─'.repeat(110)}`, false]] as const) {
+      const keyed = await panel(name, screen)
+      const told = (await m.waiting()).find((w) => w.id === keyed.id)
+      assert.equal(told?.kind, asks ? 'permission' : 'question')
+      for (const t of [told!.text, await m.read(keyed.id)]) assert.doesNotMatch(t, /ghp_|Kitalalt|efghijklmnop|kosar/)
+      if (asks) assert.match(told!.text, /token=\[elrejtve\]\n&meg=1"\nDo you want to proceed\?$/)
+      assert.equal(await m.prompt(keyed.id), null)
+      on('kill-pane', '-t', keyed.pane)
+    }
     // Only a helper goes on: the key would do nothing, and nobody may be told that it was stopped.
     const helped = await panel('helped', `✻ Waiting for 1 background agent to finish\n${rule}\n❯ \n${rule}\n  ● main\n  ◯ general-purpose  Munka`)
     on('select-pane', '-t', helped.pane, '-T', '⠂ Munka')
