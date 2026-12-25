@@ -128,8 +128,8 @@ const asksSecret = async (send, deep = 0) => {
     const said = [a.name, a.id, a.placeholder, a['aria-label'], label, labels['#' + a.id]].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2')
     const short = type === 'tel' || type === 'number' || /numeric/i.test(a.inputmode ?? '') || (a.maxlength > 2 && a.maxlength < 9)
     if (type === 'password' || /password|one-time-code/i.test(a.autocomplete ?? '')
-      || /passw|jelsz|(^|[^a-z])(otp|totp|2fa|mfa)|pass-?code|one.?time|(verif|security|login|auth|sms|confirm|digit|bel[eé]p|ellen[oő]rz|meger[oő]s|bizton|sz[aá]mjegy).{0,12}(code|k[oó]d)/i.test(said)
-      || (short && /(^|[^a-z])(code|k[oó]d|pin|cvc|cvv|token)([^a-z]|$)/i.test(said) && !/zip|post|ir[aá]ny|coupon|kupon|promo|discount|gift|country|area|product|item|vat|tax/i.test(said))) found.push(id)
+      || /pass ?w|jelsz|(^|[^a-z])(otp|totp|2fa|mfa)|pass[- ]?code|one.?time|(verif|security|login|auth|sms|confirm|digit|bel[eé]p|ellen[oő]rz|meger[oő]s|bizton|sz[aá]mjegy).{0,12}(code|k[oó]d)/i.test(said)
+      || (short && /(^|[^a-z])(code|k[oó]d|pin|cvc|cvv|token)([^a-z]|$)/i.test(said) && !/zip|post|ir[aá]ny|coupon|kupon|promo|discount|gift|country|area|product|item|(^|[^a-z])(vat|tax)([^a-z]|$)/i.test(said))) found.push(id)
     else if (a.maxlength === '1') digits.push(id)
   }
   // A code typed into one box per digit.
@@ -195,11 +195,12 @@ const shoot = async () => {
     return late ? { error: late } : shot
   } finally { await cdp('Target.detachFromTarget', { sessionId }).catch(() => {}) }
 }
-const HELD = 'EGO_TASK_SPACE_USER_IN_CONTROL'
-const again = async (error, next) => { const no = await wrong(); if (no) return { error: no }; if (next && error?.error_code === HELD) return next(); throw error }
-// The browser judges a script that has selected no space by the one selected last, by whichever agent: while the owner has that
-// one in hand, nothing may be read. Then this space is selected, as for the tab in front.
-say(await shoot().catch((error) => again(error, async () => { await useTaskSpace(input.space); return shoot() })).catch((error) => again(error)))
+// The browser judges a script that has selected no space by the one selected last, by whichever agent. While its owner has that
+// one in hand nothing may be read, and one refused step costs the script all it says. So this space is selected then, as for the
+// tab in front.
+if (!await wrong() && (await listTaskSpaces()).some((s) => s.ownership !== 'agent')) await useTaskSpace(input.space)
+// Closed while it was looked at: the browser's own error says nothing useful then.
+say(await shoot().catch(async (error) => { const no = await wrong(); if (no) return { error: no }; throw error }))
 `
 /** The script for `ego-browser nodejs`. In another agent's space it opens, scrolls, types and closes nothing. */
 export const shotScript = (of: ShotOf): string => 'tab' in of ? tabScript(of) : 'space' in of ? `${CAPTURE}

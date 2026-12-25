@@ -50,13 +50,13 @@ const input = (nodeId: number, attributes: string[], more: Partial<Node> = {}): 
 const text = (nodeValue: string): Node => ({ nodeId: 90, nodeName: '#text', nodeValue })
 const label = (words: string, attributes: string[] = []): Node => ({ nodeId: 91, nodeName: 'LABEL', attributes, children: [text(words)] })
 /** Two tabs, `b` in front. during: what happens while the picture is taken. */
-function browserWith(more: Partial<Tab> & { frame?: Node[]; guarded?: boolean } = {}, during: (s: { ownership: string; targetIds: string[] }, tab: Tab) => void = () => undefined) {
+function browserWith(more: Partial<Tab> & { frame?: Node[]; guarded?: boolean; alone?: boolean } = {}, during: (s: { ownership: string; targetIds: string[] }, tab: Tab) => void = () => undefined) {
   // Another site's frame, and the browser's guard: until this script selects a space, the one selected last counts.
-  const { frame, guarded, ...own } = more
+  const { frame, guarded, alone, ...own } = more
   let blocked = guarded === true
   const a: Tab = { targetId: 'a', title: 'Árak', url: 'https://bolt.test/arak?x=1', ready: true, fields: [], ...own }
   const b: Tab = { ...a, targetId: 'b', title: 'Rólunk', url: 'https://bolt.test/rolunk', ready: true, fields: [] }
-  const spaces = [{ id: 3, ownership: 'agent', targetIds: ['a', 'b'], activeTargetId: 'b' }, { id: 4, ownership: 'agentDelegatedToUser', targetIds: ['c'], activeTargetId: 'c' }]
+  const spaces = [{ id: 3, ownership: 'agent', targetIds: ['a', 'b'], activeTargetId: 'b' }, { id: 4, ownership: 'agentDelegatedToUser', targetIds: ['c'], activeTargetId: 'c' }].slice(0, alone ? 1 : 2)
   const methods: string[] = [], shots: string[] = []
   const cdp = async (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> => {
     methods.push(method)
@@ -107,7 +107,7 @@ test('every open tab of an agent is listed; those of a space its owner has are n
 })
 
 test('a tab behind the others gives its own picture, and nothing brings it forward', async () => {
-  const b = browserWith()
+  const b = browserWith({ alone: true })
   assert.deepEqual(parseShot(await play(shotScript(TAB), b)), { data: 'kep-a', urls: ['https://bolt.test/arak?x=1', 'https://bolt.test/arak?x=1'] })
   assert.deepEqual(parseShot(await play(shotScript({ space: 3, tab: 'b', at: 'https://bolt.test/rolunk' }), b)).data, 'kep-b')
   assert.deepEqual(b.shots, ['a', 'b'])
@@ -136,7 +136,7 @@ test('no picture of a tab that has been closed, taken over, led elsewhere or not
 test('no picture of a page with a field for a password or a code; a hidden form or an ordinary field does not count', async () => {
   const digits = [2, 3, 4, 5].map((n) => input(n, ['maxlength', '1']))
   for (const fields of [[input(2, ['type', 'password'])], [input(2, ['type', 'text', 'autocomplete', 'one-time-code'])], [input(2, ['name', 'otpCode'])], [input(2, ['placeholder', 'Ellenőrző kód'])], [input(2, ['name', 'code', 'inputmode', 'numeric', 'maxlength', '6'])], digits,
-    [input(2, ['name', 'emailCode', 'maxlength', '6'])], [input(2, ['name', 'smsOtp'])], [input(2, ['placeholder', 'Enter the 6-digit code'])],
+    [input(2, ['name', 'emailCode', 'maxlength', '6'])], [input(2, ['name', 'smsOtp'])], [input(2, ['name', 'userPassCode'])], [input(2, ['name', 'activationCode', 'maxlength', '6'])], [input(2, ['placeholder', 'Enter the 6-digit code'])],
     [label('Ellenőrző kód', ['for', 'f1']), input(2, ['id', 'f1'])], [{ ...label('PIN'), children: [text('PIN'), input(2, ['maxlength', '4'])] }],
     [{ nodeId: 2, nodeName: 'DIV', shadowRoots: [input(3, ['TYPE', 'Password'])] }], [{ nodeId: 2, nodeName: 'IFRAME', frameId: 'unknown' }]]) {
     const b = browserWith({ fields })
@@ -160,10 +160,12 @@ test('another space in its owner\'s hands does not stand in the way of this one'
   const b = browserWith({ guarded: true })
   assert.equal(parseShot(await play(shotScript(TAB), b)).data, 'kep-a')
   assert.deepEqual([b.methods.filter((m) => m === 'useTaskSpace').length, b.shots], [1, ['a']])
+  // One refused step makes the browser swallow everything the script says.
+  assert.ok(b.methods.indexOf('useTaskSpace') < b.methods.findIndex((m) => !m.startsWith('Target.') && m !== 'useTaskSpace'))
 })
 
-test('another error of the browser does not make the script select the space', async () => {
-  const b = browserWith({}, () => { throw new Error('Internal error') })
+test('another error of the browser is not hidden, and does not make the script select the space', async () => {
+  const b = browserWith({ alone: true }, () => { throw new Error('Internal error') })
   await assert.rejects(play(shotScript(TAB), b), /Internal error/)
   assert.equal(b.methods.includes('useTaskSpace'), false)
 })
