@@ -227,7 +227,11 @@ function createWindow(deepLink: string | null = null): void {
   })
   win = w
   attachTaskbarBadge(w)
-  if (st.maximized) w.maximize()
+  // maximize() also shows the window: one that starts in the tray gets it when it is opened.
+  if (st.maximized) {
+    if (startHidden) w.once('show', () => w.maximize())
+    else w.maximize()
+  }
   // App-like chrome: no permanent Fájl/Nézet/Súgó bar (Alt still reveals it, shortcuts keep working).
   w.setMenuBarVisibility(false)
   w.on('close', () => saveState(w))
@@ -280,6 +284,8 @@ function createWindow(deepLink: string | null = null): void {
   // did-finish-load is the first real paint on haszno.com (measured: capturePage/FCP produce no frame before it),
   // so revealing earlier would only show the blank background.
   wc.on('did-finish-load', () => reveal('did-finish-load'))
+  // The page keeps itself open: the app goes on running, and closing its window hides it to the tray again.
+  wc.on('will-prevent-unload', () => { quitting = false })
   // A page that never finishes loading must not keep the splash (or the updater) waiting forever.
   setTimeout(() => reveal('failsafe'), 20_000).unref?.()
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
@@ -359,6 +365,11 @@ function initUpdates(): void {
   const u = createUpdater({
     channel: settingsStore?.get().updateChannel ?? 'stable',
     autoDownload: () => settingsStore?.get().autoUpdate ?? false,
+    restart: () => {
+      // Windows: the installer that is already running starts the app.
+      if (process.env.APPIMAGE) app.relaunch({ execPath: process.env.APPIMAGE })
+      app.quit()
+    },
     // No Developer ID, so Squirrel.Mac cannot install: the card downloads the .dmg in the browser.
     manualDownload: process.platform === 'darwin'
       ? (version) => openExternal(macDownloadUrl(process.arch, app.runningUnderARM64Translation, version))
@@ -508,7 +519,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     current?.dispose()
     current = null
   }
-  app.once('before-quit', disposeAgent)
+  // Not before-quit: a page with unsaved changes can still stop that.
+  app.once('will-quit', disposeAgent)
   agentCtx.getWindow()?.once('closed', disposeAgent)
   return (url) => {
     if (!/^haszno:\/\/pair(?:[/?#:]|$)/i.test(url)) return false
@@ -747,7 +759,8 @@ function installFeatures(): void {
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {
       const auto = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
-        ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing,
+        ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing
+          ? lastUpdateStatus.version : null,
         busy: () => agentBusy() || (workspace?.busy() ?? false),
         ignoreWindow: () => workspace?.mini() ?? null,
         restart: () => updater?.quitAndInstall()
@@ -770,6 +783,17 @@ function installFeatures(): void {
   if (startHidden && !hasTray()) win?.show()
 }
 
+/** Started by an update: the old version may still be closing. Waits for it, or no Haszno would be left running. */
+function lockInstance(): boolean {
+  const updated = process.env.APPIMAGE_SILENT_INSTALL === 'true' && process.env.APPIMAGE_EXIT_AFTER_INSTALL !== 'true'
+  delete process.env.APPIMAGE_SILENT_INSTALL
+  for (let tries = updated ? 40 : 0; ; tries--) {
+    if (app.requestSingleInstanceLock()) return true
+    if (tries <= 0) return false
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)
+  }
+}
+
 // Windows: notifications and the taskbar need the installer's app id.
 setAppIdentity()
 
@@ -779,10 +803,13 @@ startLocalCrashReporter()
 // macOS delivers a cold-start haszno:// link via 'open-url' before 'ready': queue it now.
 captureEarlyOpenUrls()
 
-if (!app.requestSingleInstanceLock()) {
+if (!lockInstance()) {
   app.quit()
 } else {
-  app.on('second-instance', focusWindow)
+  app.on('second-instance', () => {
+    // The new version waiting for this one to close.
+    if (!quitting) focusWindow()
+  })
 
   void app.whenReady().then(() => {
     mark('app ready')

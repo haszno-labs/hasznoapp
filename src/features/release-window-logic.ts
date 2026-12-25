@@ -3,7 +3,7 @@
 export interface ReleaseInput {
   /** live.json of the release script: what is live now. */
   live: { version: string; commit: string; builtAt: string } | null
-  /** `systemctl --user show` of the service: ActiveState, Result, ExecMainExitTimestamp. */
+  /** `systemctl --user show` of the service: ActiveState, SubState, ExecMainExitTimestamp. */
   service: Record<string, string>
   /** The release script holds its lock: also true for one started by hand. */
   locked: boolean
@@ -52,6 +52,12 @@ export function parseLive(json: string): ReleaseInput['live'] {
 export const lockHeld = (procLocks: string, inode: number): boolean =>
   procLocks.split('\n').some((l) => !l.includes('->') && l.trim().split(/\s+/)[5]?.split(':')[2] === String(inode))
 
+/** „Fri 2026-12-25 11:32:02 CET”, in this machine's own time zone. */
+export function systemdTime(text: string): number | null {
+  const m = /(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)/.exec(text)
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null
+}
+
 const day = new Intl.DateTimeFormat('hu-HU', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const when = (value: string): string => {
   const t = new Date(value)
@@ -67,16 +73,24 @@ export function describeRelease(i: ReleaseInput): ReleaseView {
     more: Math.max(0, waiting.length - MAX_TITLES)
   }
   const count = waiting.length === 1 ? '1 kész változás vár' : `${waiting.length} kész változás vár`
-  if (i.locked || ['activating', 'active', 'reloading'].includes(i.service.ActiveState)) {
+  // Between two tries of a failed release systemd says „activating” too.
+  const retrying = i.service.SubState === 'auto-restart'
+  if (i.locked || !retrying && ['activating', 'active', 'reloading'].includes(i.service.ActiveState)) {
     return { ...base, state: 'running', title: 'Kiadás folyamatban…', detail: i.lastLine, canStart: false }
   }
   if (i.waiting === null) {
     return { ...base, state: 'unknown', title: 'Nem látszik, mi vár kiadásra', detail: 'A változások listáját nem sikerült lekérni.', canStart: true }
   }
+  // A release started by hand after the failed one is newer than the failure.
+  const ended = systemdTime(i.service.ExecMainExitTimestamp ?? '')
+  const failed = (retrying || i.service.ActiveState === 'failed') && !(i.live && ended && Date.parse(i.live.builtAt) > ended)
+  if (waiting.length === 0 && failed) {
+    return { ...base, state: 'failed', title: 'Az utolsó kiadás ellenőrzése nem sikerült', detail: i.lastLine, canStart: true }
+  }
   if (waiting.length === 0) {
     return { ...base, state: 'current', title: 'Minden kész változás élesben van', detail: '', canStart: false }
   }
-  if (i.service.ActiveState === 'failed') {
+  if (failed) {
     return { ...base, state: 'failed', title: 'Az utolsó kiadás nem sikerült', detail: `${count}. ${i.lastLine}`.trim(), canStart: true }
   }
   return { ...base, state: 'waiting', title: count, detail: '', canStart: true }

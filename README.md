@@ -146,7 +146,8 @@ A panel jelzi, ha valami hiányzik („bekötve / nincs beállítva / frissítsd
 
 Az app indításkor és utána óránként megnézi, van-e új verzió. Windowson és Linux AppImage-ben **kattintás nélkül**
 letölti és telepíti: újraindul, ha legalább 5 perce a tálcán van, vagy ha 30 perce senki nem nyúlt a géphez. Nem indul
-újra, amíg BLUE vagy egy terminál dolgozik, más Haszno-ablak is nyitva van, vagy beírtál valamit a nyitott oldalon;
+újra, amíg BLUE vagy egy terminál dolgozik, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
+a nyitott oldalon;
 ilyenkor kilépéskor települ, vagy azonnal az **Újraindítás** gombra. Kikapcsolható:
 **Beállítások → Automatikus frissítés**; ekkor a **Frissítés** gombra vár.
 Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** billentyű mutatja).

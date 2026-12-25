@@ -67,7 +67,6 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40 # elakadt gép ne fogja meg a kiadást; a release-retry.yml újraindítja
     strategy:
       fail-fast: true
       matrix:
@@ -92,11 +91,16 @@ jobs:
           node-version: 22
           cache: 'pnpm'
       # Native modules are built here: the shared cache may hold one built against another system's glibc.
+      # Időkorlát lépésenként: így az elakadt gép „elbukott” lesz, nem „megszakított”, és a release-retry.yml újraindítja.
       - run: pnpm install --frozen-lockfile --config.side-effects-cache=false
+        timeout-minutes: 10
       - run: pnpm build
+        timeout-minutes: 10
       - run: pnpm test
+        timeout-minutes: 10
       # A meglévő piszkozat-kiadásba tölt fel (electron-builder a piszkozatot újrahasznosítja).
       - run: pnpm exec electron-builder ${{ matrix.platform }} ${{ matrix.arch }} --publish always
+        timeout-minutes: 20
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

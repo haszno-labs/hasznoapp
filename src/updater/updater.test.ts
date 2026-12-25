@@ -159,13 +159,14 @@ class FakeAutoUpdater extends EventEmitter {
   }
 }
 
-function setup(packageType: LinuxPackageType = 'AppImage', autoDownload = false) {
+function setup(packageType: LinuxPackageType = 'AppImage', autoDownload = false, restart = () => {}) {
   const fake = new FakeAutoUpdater()
   const updater = createUpdater({
     isPackaged: true,
     packageType,
     loadAutoUpdater: () => fake as unknown as AppUpdater,
     autoDownload: () => autoDownload,
+    restart,
     log: () => {}
   })
   const seen: UpdateStatus[] = []
@@ -397,6 +398,20 @@ test('updater: a check asked for during a quiet download shows it', async (t) =>
   await updater.checkNow()
   const st = updater.getStatus()
   assert.deepEqual([st.state, 'quiet' in st], ['downloading', false])
+  updater.stop()
+})
+
+test('updater: an installed update is never installed twice, only restarted', async (t) => {
+  let restarts = 0
+  const { fake, updater } = setup('AppImage', true, () => void restarts++)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/a.AppImage' })
+  updater.quitAndInstall()
+  t.mock.timers.tick(45_000)
+  updater.quitAndInstall()
+  assert.deepEqual([fake.quits, restarts], [1, 1])
   updater.stop()
 })
 

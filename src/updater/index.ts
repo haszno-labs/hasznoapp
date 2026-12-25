@@ -19,6 +19,8 @@ export interface UpdaterOptions {
   manualDownload?: (version: string) => void
   /** True: a new version is downloaded without a click, where the app can install it itself. Asked at every check. */
   autoDownload?: () => boolean
+  /** The new version is in place but the app did not quit (a page kept itself open): only restart, never install twice. */
+  restart?: () => void
   log?: (message: string, err?: unknown) => void
 }
 
@@ -68,6 +70,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   }
 
   let errorCount = 0
+  let installed = false
   let quitAt = 0
   /** Slow shutdowns (AppImage handoff) are normal: the card's own 15 s fallback comes first, the reset much later. */
   const QUIT_RETRY_AFTER_MS = 12_000
@@ -75,6 +78,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   const setError = (err: unknown): void => {
     errorCount += 1
     installAfterDownload = false
+    installed = false
     // A failed quit stopped the schedule: resume background checks.
     if (quitRequested) queueMicrotask(() => scheduler.start())
     // A failed attempt to quit must not block a genuine retry.
@@ -152,6 +156,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
         setStatus({ state: 'downloaded', version: e.version, packageType })
       }
     })
+    // The file got a new name: a later restart must start that one.
+    u.on('appimage-filename-updated', (file: string) => { process.env.APPIMAGE = file })
     u.on('error', (err: Error) => {
       // A background check failing while a download runs must not replace the download state;
       // the download's own failure arrives through downloadUpdate()'s rejection.
@@ -280,8 +286,12 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       }, QUIT_GIVE_UP_MS)
       quitTimer.unref?.()
       try {
+        // A second install would delete the AppImage: its download has been moved into place already.
+        if (installed) return opts.restart?.()
+        const errorsBefore = errorCount
         // Windows: without the installer's own window.
         autoUpdater.quitAndInstall(status.packageType === 'nsis', true)
+        installed = errorCount === errorsBefore
       } catch (err) {
         userInitiated = true
         setError(err)

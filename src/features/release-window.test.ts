@@ -21,7 +21,14 @@ test('release window: no second start while a release runs, however it was start
 })
 
 test('release window: nothing to release, a failed release, and an unreadable list', () => {
-  assert.equal(describeRelease(input({ waiting: [], service: { ActiveState: 'failed' } })).state, 'current')
+  // The live build of 10:33 UTC: the check after it failed, or a failure before it that a later release has put right.
+  const after = { ActiveState: 'failed', ExecMainExitTimestamp: 'Sat 2026-12-26 23:00:00 CET' }
+  const before = { ActiveState: 'failed', ExecMainExitTimestamp: 'Thu 2026-12-24 08:00:00 CET' }
+  assert.equal(describeRelease(input({ waiting: [], service: after })).state, 'failed')
+  assert.equal(describeRelease(input({ waiting: [], service: before })).state, 'current')
+  assert.equal(describeRelease(input({ service: before })).state, 'waiting')
+  const retry = describeRelease(input({ service: { ActiveState: 'activating', SubState: 'auto-restart' } }))
+  assert.deepEqual([retry.state, retry.canStart], ['failed', true])
   assert.equal(describeRelease(input({ waiting: [] })).canStart, false)
   const failed = describeRelease(input({ service: { ActiveState: 'failed' } }))
   assert.deepEqual([failed.state, failed.canStart, failed.detail], ['failed', true, '1 kész változás vár. utolsó sor'])

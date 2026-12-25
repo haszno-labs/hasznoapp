@@ -39,7 +39,7 @@ async function collect(root: string, fetchNow: boolean): Promise<ReleaseView> {
   const locked = lockHeld(read('/proc/locks'), inode)
   const quiet = (p: Promise<string>): Promise<string> => p.catch(() => '')
   const [service, timer, lastLine, waiting] = await Promise.all([
-    quiet(run('systemctl', ['--user', 'show', `${UNIT}.service`, '-p', 'ActiveState', '-p', 'Result'])),
+    quiet(run('systemctl', ['--user', 'show', `${UNIT}.service`, '-p', 'ActiveState', '-p', 'SubState', '-p', 'ExecMainExitTimestamp'])),
     quiet(run('systemctl', ['--user', 'show', `${UNIT}.timer`, '-p', 'NextElapseUSecRealtime'])),
     // Only the script's own sentences ("[2026-…] text"), not the build's output.
     quiet(run('journalctl', ['--user', '-u', UNIT, '-n', '200', '-o', 'cat', '--no-pager'])),

@@ -11,11 +11,11 @@ export interface RestartState {
   busy: boolean
   /** Another window of the app is on screen (workspace, diagnostics…). */
   otherWindow: boolean
-  /** How long the main window has been in the tray; null while it is on screen. */
+  /** How long the main window has been in the tray; null while it is on screen or minimized. */
   hiddenMs: number | null
   /** Seconds since the last key press or mouse move on the computer. */
   idleSeconds: number
-  /** Something was typed on the page that is open now: it may not be saved. */
+  /** Something was typed on the page that is open now, or the page itself says so: it may not be saved. */
   typed: boolean
 }
 
