@@ -1,11 +1,11 @@
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.)
 
 export const FIRST_CHECK_DELAY_MS = 10_000
-export const CHECK_INTERVAL_MS = 60 * 60 * 1000
-export const RETRY_BASE_MS = 60 * 60 * 1000
+export const CHECK_INTERVAL_MS = 10 * 60 * 1000
+export const RETRY_BASE_MS = 10 * 60 * 1000
 export const RETRY_MAX_MS = 6 * 60 * 60 * 1000
 
-/** Delay before the next retry after `consecutiveFailures` failed checks (1h, 2h, 4h, 6h cap). */
+/** Delay before the next retry after `consecutiveFailures` failed checks (10 min, 20 min, 40 min… 6h cap). */
 export function backoffDelayMs(consecutiveFailures: number): number {
   const n = Math.max(1, Math.floor(consecutiveFailures))
   // Clamp the exponent so huge failure counts cannot overflow to Infinity.

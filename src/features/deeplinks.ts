@@ -10,9 +10,15 @@ const onEarlyOpenUrl = (e: Electron.Event, url: string): void => {
   e.preventDefault()
   earlyUrls.push(url)
 }
-/** Call at module load (before 'ready'): keeps macOS open-url events until installDeepLinks runs. */
+/** The same from a second start on Linux and Windows: a link clicked while the app is still starting. */
+const onEarlySecond = (_e: unknown, argv: string[]): void => {
+  const link = findDeepLink(argv)
+  if (link) earlyUrls.push(link)
+}
+/** Call at module load (before 'ready'): keeps the links that come before installDeepLinks runs. */
 export function captureEarlyOpenUrls(): void {
   app.on('open-url', onEarlyOpenUrl)
+  app.on('second-instance', onEarlySecond)
 }
 
 /** A link the start page already opens (cold start), so installDeepLinks must not open it a second time. */
@@ -29,7 +35,7 @@ export function takeColdStartLink(appOrigin: string): string | null {
     const url = toHttpsUrl(raw, appOrigin)
     if (!url) continue
     const i = earlyUrls.indexOf(raw)
-    // A queued macOS open-url is consumed here and never replayed; only an argv link (which installDeepLinks reads
+    // A queued link is consumed here and never replayed; only an argv link (which installDeepLinks reads
     // again from process.argv) needs the skip-once marker — otherwise a later click on the same link would be dropped.
     if (i >= 0) earlyUrls.splice(i, 1)
     else coldStartRaw = raw
@@ -64,6 +70,7 @@ export function installDeepLinks(ctx: AppContext, intercept?: (url: string) => b
   }
 
   const onSecond = (_e: unknown, argv: string[]): void => open(argv)
+  app.removeListener('second-instance', onEarlySecond)
   app.on('second-instance', onSecond)
   // macOS delivers protocol URLs through 'open-url', not argv.
   const onOpenUrl = (e: Electron.Event, url: string): void => {

@@ -1,5 +1,5 @@
 // BLUE's page: the sidebar and one reading column — the start screen, the running team or an earlier conversation.
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Modal, cx, errorText } from '../shell/ui'
@@ -20,7 +20,8 @@ const PANELS_KEY = 'blue.panels'
 export type Screen = 'talk' | 'machine' | 'work' | 'timeline' | 'knowledge'
 const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
-export function BluePage() {
+/** onShown: the first view is on the screen. memo: the projects and terminals of the workspace do not draw this page again. */
+export const BluePage = memo(function BluePage({ onShown }: { onShown: () => void }) {
   const [state, setState] = useState<BlueState | null>(null)
   const [error, setError] = useState('')
   const [shops, setShops] = useState<BlueShop[]>([])
@@ -52,6 +53,13 @@ export function BluePage() {
     const off = api.blue.onState(setState)
     return () => { window.removeEventListener('focus', load); off() }
   }, [])
+  const shown = state !== null || error !== ''
+  useEffect(() => {
+    if (!shown) return
+    // A hidden window has no idle time, so not later than a second.
+    const id = requestIdleCallback(onShown, { timeout: 1000 })
+    return () => cancelIdleCallback(id)
+  }, [shown, onShown])
   const account = state?.account ?? null
   const runId = state?.run?.id
   // Another account has other webshops: the old list goes at once, and an answer that was still on its way is dropped.
@@ -125,4 +133,4 @@ export function BluePage() {
         <Btn danger onClick={() => stop(question)}>{question === 'new' ? 'Leállítás és új' : 'Leállítás'}</Btn></div>
     </div></Modal>}
   </section>
-}
+})
