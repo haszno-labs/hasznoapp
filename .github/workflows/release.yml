@@ -130,7 +130,7 @@ jobs:
       - name: Kiadás közzététele (ettől kezdve kapják meg a futó appok)
         run: |
           # Egy újraindított régi kiadás nem kerülhet a közben megjelent újabb elé.
-          LATEST=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          LATEST=$(gh release view --json tagName --jq .tagName)
           case "$TAG" in
             *-*) ;;
             *) if [ -n "$LATEST" ] && [ "$LATEST" != "$TAG" ] && [ "$(printf '%s\n%s\n' "$LATEST" "$TAG" | sort -V | tail -1)" = "$LATEST" ]; then
@@ -140,6 +140,8 @@ jobs:
           esac
           # Amíg az új macOS csomag nincs kész, a Mac-letöltés az előző verzióra mutat.
           if [ -n "$LATEST" ] && [ "$LATEST" != "$TAG" ] && ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx latest-mac.yml; then
-            gh release download "$LATEST" --dir mac --pattern latest-mac.yml && gh release upload "$TAG" mac/latest-mac.yml
+            # Két külön sor: ha a másolás nem sikerül, a kiadás se jelenjen meg, különben eltörne a Mac-letöltés.
+            gh release download "$LATEST" --dir mac --pattern latest-mac.yml
+            gh release upload "$TAG" mac/latest-mac.yml
           fi
           gh release edit "$TAG" --draft=false

@@ -191,7 +191,8 @@ pnpm dist:linux     # helyi .deb + AppImage a release/ mappába
    - lefuttatja a teszteket, majd párhuzamosan megépíti a **Windows `.exe`** és a **Linux `.deb` + AppImage** csomagot;
    - ha mindkettő sikerült, közzéteszi a kiadást. A futó appok ettől kezdve egy órán belül letöltik.
 3. A **macOS** csomagot a **Release macOS** workflow teszi hozzá, amint a GitHub ad hozzá Mac-gépet; addig a Mac-letöltés
-   az előző verziót adja. Béta verzióból nem készül macOS csomag.
+   az előző verziót adja. Béta verzióból nem készül macOS csomag,
+   és a fokozatos kiadás a Macre nem érvényes.
 4. Ha a Windows vagy a Linux elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést. Az elbukott vagy
    elakadt részt a **Release retry** workflow magától újraindítja, legfeljebb kétszer.
 

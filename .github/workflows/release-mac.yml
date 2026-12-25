@@ -11,11 +11,6 @@ on:
 permissions:
   contents: write
 
-# Csak a legújabb verzió számít: egy új kiadás leváltja a még várakozót.
-concurrency:
-  group: release-mac
-  cancel-in-progress: true
-
 jobs:
   prepare:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
@@ -42,7 +37,14 @@ jobs:
     if: needs.prepare.outputs.tag != ''
     runs-on: macos-latest
     timeout-minutes: 60
+    # Egy új kiadás leváltja a még várakozót, a már futót nem. Itt, nem a workflow-n: egy elbukott Release nem állíthatja le.
+    concurrency:
+      group: release-mac
+      cancel-in-progress: false
     env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
       CSC_IDENTITY_AUTO_DISCOVERY: false
     steps:
       - uses: actions/checkout@v4
@@ -66,10 +68,10 @@ jobs:
         timeout-minutes: 20
       # A latest-mac.yml az utolsó: attól kezdve mutat a letöltés az új csomagra.
       - run: |
+          test -f release/mac/Haszno.app/Contents/Resources/app-update.yml
+          # Egy párhuzamos futás már feltölthette: élő fájlt nem cserélünk.
+          gh release download "$TAG" --dir live --pattern latest-mac.yml || true
+          if grep -qx "version: ${TAG#v}" live/latest-mac.yml 2>/dev/null; then exit 0; fi
           gh release upload "$TAG" --clobber release/*.dmg release/*.zip release/*.blockmap
           gh release upload "$TAG" --clobber release/latest-mac.yml
         timeout-minutes: 10
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.prepare.outputs.tag }}
