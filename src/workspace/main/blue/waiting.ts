@@ -30,6 +30,7 @@ export const OUT_OF_SIGHT = /^\s*[↑↓].*\b\d+ more lines?\b/
 /** The upright lines of a row from the 40th column on: at which column of the screen and at which place of the text. */
 function uprights(row: string): { col: number; at: number }[] {
   const found: { col: number; at: number }[] = []
+  if (row.lastIndexOf('│') < 20) return found
   let col = 0, at = 0, before = ''
   for (const c of row) {
     if (c === '│' && col >= 40) found.push({ col, at })
@@ -58,7 +59,7 @@ export function mainPart(screen: string, sure = false): string {
   let last = lastWhere(rows, (l) => l !== '')
   const input = lastWhere(rows, (l) => /^\s*[❯›]/.test(l))
   if (input > 1 && RULE.test(rows[input - 1]) && rows.slice(input + 1).some((l) => RULE.test(l))) last = input - 2
-  if (last < 4) return rows.join('\n')
+  if (last < 4 || !uprights(rows[last]).length) return rows.join('\n')
   const lines = rows.slice(0, last + 1).map(uprights)
   let cuts: number[] = []
   for (const { col } of lines[last]) {
