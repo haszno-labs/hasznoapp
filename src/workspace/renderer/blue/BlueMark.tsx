@@ -14,7 +14,7 @@ export function moodOf(state: BlueState): Mood {
   const blue = run.agents.find((a) => a.id === 'blue')
   if (blue?.state === 'waiting') return 'waiting'
   if (run.agents.some((a) => a.id !== 'blue' && a.state === 'working')) return 'working'
-  return blue?.state === 'working' ? 'thinking' : 'rest'
+  return blue?.state === 'working' || run.ideas?.state === 'running' ? 'thinking' : 'rest'
 }
 
 const RIBBON = 'M114 351 224.5 240.5A70 70 0 0 1 344 290'
