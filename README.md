@@ -127,7 +127,12 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **A telefonon BLUE válaszai is olvashatók** (az előző kapcsoló alatt, csak azzal együtt, alapból ki, ugyanahhoz a kulcshoz kötve). Bekapcsolva ezek
   a telefonon is látszanak, így a haszno.com-on át olyan szöveg is kikerülhet, amit BLUE a gépeden olvasott.
   Látod a többi ügynök nevét és azt a kérdésüket is, amely legalább egy perce áll, és válaszolni is tudsz rá: a válaszod annak az ügynöknek a beviteli
-  sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. Engedélykérésre a telefonról nem lehet válaszolni.
+  sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. Engedélykérésre a telefonról nem lehet válaszolni. A **+** gombbal projektet is
+  választhatsz: a telefon csak a projektek nevét kapja meg, a mappájukat nem.
+- **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
+  **A telefonon BLUE válaszai is olvashatók** kapcsolóval, a legutóbbi 12 lépésnél, rövidítve (a gép többi ügynökének képernyőjét és a nekik írt üzenetet így sem); ami kulcsnak vagy jelszónak látszik, azt az app kitakarja.
+- **Git és pull requestek:** BLUE megnézheti egy projekt gitjét és PR-jeit, és beolvaszthat egyet, de csak a te jóváhagyásod után. A kártya a
+  **Telefonról is irányíthatja a gépet** kapcsolóval a telefonon is megjelenik.
 - **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
   (a Haszno egy oldala, vagy amit te írtál be a gépnél). A vázlatról készült kép a telefonra is átmegy, a böngészőről készült csak az előző kapcsolóval. A haszno.com a legutóbbi 30 képet őrzi,
   legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.

@@ -8,7 +8,7 @@ import type { BlueRun, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import { parseSaved, type PhoneHandled } from './logic'
-import { createPhone, fitState, parseCommand, KEPT_HERE, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState } from './phone'
+import { createPhone, fitState, parseCommand, KEPT_HERE, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
 
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const DEVICE = '00000000-0000-4000-8000-0000000000dd'
@@ -517,4 +517,38 @@ test('the phone gets the steps of the team by name and tool only; a kept run hid
   assert.deepEqual(phoneView({ run: team, status: 'running', approvals: 0, steps }).steps, [{ ...steps[0], from: 'BLUE' }, { ...steps[1], from: 'Panni' }])
   assert.equal(phoneView({ run: { ...team, keptHere: true }, status: 'running', approvals: 0, steps }).steps![1]!.from, 'Ügynök')
   assert.equal(phoneView({ run: null, status: 'none', approvals: 0, steps }).steps, undefined)
+})
+
+test('what went into a step and came out goes to the phone only with the second switch, cut and without keys', () => {
+  const team = { goal: 'x', messages: [], agents: [] } as unknown as BlueRun
+  const secret = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
+  const steps = Array.from({ length: 14 }, (_, i) => ({ at: `2026-12-25T10:00:${String(i).padStart(2, '0')}.000Z`, from: 'blue', tool: 'git_folder', state: 'done' as const, input: `folder: ~/haszno\ntoken: ${secret}`, output: 'á'.repeat(4000) }))
+  assert.doesNotMatch(JSON.stringify(phoneView({ run: team, status: 'running', approvals: 0, steps })), /~\/haszno|áá/)
+  const told = phoneView({ run: team, words: true, status: 'running', approvals: 0, steps })
+  assert.doesNotMatch(JSON.stringify(told), new RegExp(secret))
+  assert.deepEqual(told.steps!.map((s) => s.output?.length), [undefined, undefined, ...Array(12).fill(1500)])
+  assert.match(told.steps!.at(-1)!.input!, /folder: ~\/haszno/)
+  const fitted = fitState({ ...told, messages: Array.from({ length: 30 }, () => ({ at: steps[0]!.at, from: 'BLUE', kind: 'message' as const, text: 'á'.repeat(900) })) }, [])
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
+  assert.deepEqual([fitted.messages.length, fitted.steps!.length, fitted.steps![2]!.output], [30, 14, undefined])
+})
+
+test('a key or password that stands where a step is cut is hidden whole, and the words of other agents stay here', () => {
+  const team = { goal: 'x', messages: [], agents: [] } as unknown as BlueRun
+  const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789', link = 'postgres://user:S3cretPass@db.pelda.hu/x'
+  const at = '2026-12-25T10:00:00.000Z'
+  const steps = [token, link].flatMap((secret) => Array.from({ length: secret.length }, (_, i) => ({ at, from: 'blue', tool: 'use_haszno', state: 'done' as const, input: `${'x '.repeat(300 - 25)}${' '.repeat(50 - i)}${secret}`, output: `${'x '.repeat(750 - 25)}${' '.repeat(50 - i)}${secret}` })))
+  for (const step of steps) {
+    const said = JSON.stringify(phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: [step] }).steps)
+    assert.doesNotMatch(said, /ghp_|S3c|user:/)
+  }
+  const [other] = phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: [{ at, from: 'blue', tool: 'read_machine', state: 'done', input: 'id: x', output: 'képernyő' }] }).steps!
+  assert.deepEqual(other, { at, from: 'BLUE', tool: 'read_machine', state: 'done' })
+})
+
+test('a very long text without spaces does not hold the app up, and the key where it is cut goes', () => {
+  const began = performance.now()
+  stepWords('a-'.repeat(200_000))
+  assert.ok(performance.now() - began < 2000)
+  assert.doesNotMatch(stepWords(`${'token: x '.repeat(888)}ghp_abcdefghijklmnopqrstuvwxyz0123456789`), /ghp_/)
 })

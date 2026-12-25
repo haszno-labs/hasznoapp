@@ -34,9 +34,13 @@ const GONE_MS = 60_000
 const LATE_MS = 5 * 60_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** One tool call of the team: who, which tool and how it ended. Never its arguments or its answer. */
-export interface PhoneStep { at: string; from: string; tool: string; state: 'working' | 'done' | 'refused' | 'failed' }
+/** One tool call of the team: who, which tool and how it ended. What went in and came out leaves the computer only with the owner's second switch. */
+export interface PhoneStep { at: string; from: string; tool: string; state: 'working' | 'done' | 'refused' | 'failed'; input?: string; output?: string }
 export const STEPS_MAX = 40
+/** Of so many newest steps the phone gets the words too, cut to what the server takes. */
+const STEP_WORDS = 12
+const STEP_INPUT = 600
+const STEP_OUTPUT = 1500
 
 export interface PhoneState {
   status: ControlStatus['state'] | 'starting'
@@ -67,7 +71,12 @@ export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'r
 
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
-const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, max)), max)
+// Hidden before it is cut: half a key no longer looks like one.
+const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, WHOLE)), max)
+/** Hiding takes long on a long text without spaces, and this runs in the main process. */
+const WHOLE = 8000
+/** What is kept of a step: hidden first, and without the last word of a cut text, which may be the beginning of a key. */
+export const stepWords = (text: string): string => (text.length > WHOLE ? hideSecrets(text.slice(0, WHOLE).replace(/\S*$/, '')) : hideSecrets(text)).slice(0, 4000)
 
 /** Only what the phone can show whole, word for word, may be answered there; the rest waits at the computer. */
 export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
@@ -119,7 +128,12 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
     messages,
-    ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map((s) => ({ ...s, from: nameOf(s.from) })) } : {}),
+    ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
+      // The words of the computer's other agents, and those to them, stay here with the second switch too.
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser)$|^propose_plan$/.test(s.tool)
+      const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
+      return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
+    }) } : {}),
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length + (o.questions?.length ?? 0),
     asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
@@ -129,7 +143,11 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
 export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
   const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
   const tooBig = (): boolean => Buffer.byteLength(JSON.stringify(state)) > STATE_MAX
-  // The steps first: they say the least.
+  // The steps first: their words from the oldest on, then all of them.
+  for (let i = 0; state.steps && i < state.steps.length && tooBig(); i++) {
+    const { input: _input, output: _output, ...bare } = state.steps[i]!
+    state.steps = state.steps.map((s, j) => j === i ? bare : s)
+  }
   if (state.steps && tooBig()) delete state.steps
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
