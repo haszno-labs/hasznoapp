@@ -6,9 +6,10 @@ import path from 'node:path'
 import type { BlueWaiting, BlueWork, BlueWorkPull } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
+import { accountName, outwardName, withoutPlaces } from './outward'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
-  /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
+  /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
@@ -31,7 +32,7 @@ export const CHOICE_MAX = 2000
 const UNSEEN = /\p{Default_Ignorable_Code_Point}/u
 /** May be answered from the phone, as far as its words go. */
 export const showsWhole = (c: Choice): boolean => c.text.length <= CHOICE_MAX && !UNSEEN.test(c.text)
-const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
+export const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
 /** The same while the same words stand in the same panel; it tells the server nothing of either. */
 export const questionId = (w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string => idOf([w.id, w.kind, w.text.replace(/\s+/g, ' ')])
@@ -50,9 +51,12 @@ function idOf(what: unknown[]): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
-const nameOf = (a: MachineAgent, words: boolean): string =>
-  (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
+export const nameOf = (a: MachineAgent, words: boolean): string =>
+  // The sign Claude Code puts before its title goes; a path or a name of the home folder keeps its beginning, so that it is seen as one.
+  (words && outwardName(a.title.replace(/^[^\p{L}\p{N}[~/\\.]+/u, ''), 80)) || KIND[a.kind]
 
+/** The button is only for one that can be told from the next one in the same panel (taskId). */
+const canStop = (a: MachineAgent, state: FarPanel['state']): boolean => a.kind === 'worker' ? state === 'working' || a.state === 'queued' : state === 'working' && a.pid !== undefined
 /** The owner's home folder, where its name says something: /root does not. */
 const HOME = /^\/[^/]+\/.*[^/]/.exec(homedir())?.[0] ?? null
 /** …and as Claude Code names a project's folder (-home-x-project). */
@@ -90,9 +94,9 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
   // A worker that is done is no panel any more.
   const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a): FarPanel => {
     const known = words ? about(a) : {}
-    const project = told(known.project, 80), doing = told(short(known.doing ?? ''), 160)
+    const project = outwardName(known.project, 80), doing = told(withoutPlaces(short(oneLine(visible(cleanText(known.doing ?? '', 500))))), 160), account = words ? accountName(a.account) : null
     const state = stateOf(a)
-    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(state === 'working' || a.state === 'queued' ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' ? { chat: true as const } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' ? { chat: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
@@ -113,12 +117,18 @@ export const WORK_MAX = 30
 /** What the server takes as a repository and a number. */
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 const NUMBER_MAX = 99_999_999
+/** A branch has slashes of its own, so each part is judged alone. The app makes its own ones of the name, so they go with that. */
+function branchOf(w: BlueWork, named: boolean): string {
+  if (!named && w.branch.startsWith('blue/')) return 'blue/…'
+  return told(w.branch.split('/').map((part) => outwardName(part, 120) ?? '…').join('/'), 120)
+}
 /** Only with the words. panels: what the phone is shown of the agents at the same time. */
 export function workOf(list: readonly { work: BlueWork; agent: MachineAgent | null; tree: { root: string } }[], panels: readonly FarPanel[], known: readonly { name: string; path: string }[]): FarWork[] {
   return list.slice(0, WORK_MAX).map(({ work: w, agent, tree }): FarWork => {
     const panel = agent && panels.find((p) => p.id === taskId(agent))
+    const name = outwardName(w.name, 80)
     return {
-      id: w.id, name: told(w.name, 80) || 'Munka', project: told(known.find((p) => p.path === tree.root)?.name ?? w.repo, 80), branch: told(w.branch, 120),
+      id: w.id, name: name ?? 'Munka', project: outwardName(known.find((p) => p.path === tree.root)?.name, 80) ?? outwardName(w.repo, 80) ?? 'Projekt', branch: branchOf(w, name !== null),
       // The same agent never looks different in the two lists.
       state: panel?.state ?? w.state, ...(panel ? { agent: panel.id } : {}), ...(w.madeAt ? { madeAt: w.madeAt } : {}),
       added: w.added, removed: w.removed, files: w.files, ...(w.pull && REPO.test(w.pull.repo) && w.pull.number <= NUMBER_MAX ? { pull: w.pull } : {})

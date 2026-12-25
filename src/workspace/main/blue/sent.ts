@@ -1,0 +1,40 @@
+// Why something the owner allowed at another agent did not happen, in words that may go to the phone: no title, no path and
+// nothing from a screen. The errors themselves keep their own text, for BLUE and the log.
+export type Why = 'gone' | 'question' | 'scrolls' | 'idle' | 'changed' | 'works' | 'unseen' | 'left' | 'unsure' | 'stopped' | 'browser'
+
+const MESSAGE: Partial<Record<Why, string>> = {
+  gone: 'Az az ügynök már nem fut, így az üzenet nem ment el.',
+  question: 'Az az ügynök épp kérdez valamit, ezért az üzenet nem ment el. Előbb arra válaszolj, utána próbáld újra.',
+  unseen: 'A gép most nem éri el azt az ablakot, ezért az üzenet nem ment el. Próbáld újra egy perc múlva.',
+  left: 'Az üzenet elküldetlenül ott maradhatott az ügynök beviteli sorában. Nézd meg a gépnél; az app nem küldi el újra.',
+  unsure: 'Nem biztos, hogy az üzenet odaért. Nézd meg a gépnél; az app nem küldi el újra.',
+  stopped: 'Közben leállt a munka, így az üzenet nem ment el.',
+  browser: 'Az ügynök-böngésző nem érhető el a gépen, így az üzenet nem ment el.'
+}
+const ACT: Partial<Record<Why, string>> = {
+  gone: 'Az az ügynök már nem fut, így nem történt semmi.',
+  scrolls: 'Valaki épp görget abban az ablakban, ezért nem történt semmi. Próbáld újra egy perc múlva.',
+  idle: 'Az az ügynök most nem dolgozik, így nincs mit megállítani.',
+  changed: 'Az a kérdés már nincs a képernyőn, így az app nem válaszolt rá.',
+  works: 'Az az ügynök még dolgozik, ezért az ablaka nyitva maradt. Előbb állítsd meg.',
+  unseen: 'A gép most nem éri el azt az ablakot, ezért nem történt semmi. Próbáld újra egy perc múlva.',
+  unsure: 'Nem biztos, hogy sikerült. Nézd meg a gépnél.',
+  stopped: 'Közben leállt a munka, így nem történt semmi.',
+  browser: 'Az ügynök-böngésző nem érhető el a gépen, így nem történt semmi.'
+}
+/** Certain that nothing was typed or pressed, and it may work soon: the ask stays open, so that it can be allowed again. */
+const OPEN: ReadonlySet<Why> = new Set<Why>(['question', 'scrolls', 'unseen'])
+
+/** The error with its reason; one that has a reason keeps it. */
+export function because<E extends Error>(why: Why, err: E): E & { why: Why } {
+  return whyOf(err) ? err as E & { why: Why } : Object.assign(err, { why })
+}
+/** For .catch(): whatever failed there has this reason. */
+export const as = (why: Why) => (err: unknown): never => { throw because(why, err instanceof Error ? err : new Error(String(err))) }
+export const whyOf = (err: unknown): Why | null => {
+  const why = err instanceof Error ? (err as Error & { why?: unknown }).why : null
+  return typeof why === 'string' && (Object.hasOwn(MESSAGE, why) || Object.hasOwn(ACT, why)) ? why as Why : null
+}
+export const staysOpen = (err: unknown): boolean => { const why = whyOf(err); return why !== null && OPEN.has(why) }
+/** null: the reason is not known. */
+export const reasonOf = (err: unknown, kind: 'message' | 'act'): string | null => { const why = whyOf(err); return (why && (kind === 'message' ? MESSAGE : ACT)[why]) ?? null }

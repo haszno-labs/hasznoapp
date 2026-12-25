@@ -16,8 +16,8 @@ export interface Panels {
   add(o: { cwd: string; script: string; name: string }): Promise<string>
   /** pane → the program in it has ended. Empty when the session is gone. */
   list(): Promise<Map<string, boolean>>
-  /** Pastes the text as one message and presses Enter. */
-  type(pane: string, text: string): Promise<void>
+  /** Pastes the text as one message and presses Enter. sending runs right before that key: what fails until then was surely not sent. */
+  type(pane: string, text: string, sending?: () => void): Promise<void>
   /** One key, for a choice on the screen. */
   press(pane: string, key: 'Up' | 'Down' | 'Enter'): Promise<void>
   read(pane: string, lines: number): Promise<string>
@@ -25,6 +25,9 @@ export interface Panels {
   close(pane: string): Promise<void>
   end(): Promise<void>
 }
+
+/** tmux gave no answer: the key may have got there. */
+export class Unanswered extends Error {}
 
 export function createPanels(tmux: string, env: Record<string, string>, socket = TMUX_SOCKET): Panels {
   function run(args: string[], input?: string, startsServer = false): Promise<string> {
@@ -37,7 +40,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       child.stdin.on('error', () => undefined)
       child.stdin.end(input ?? '')
       child.once('error', reject)
-      child.once('close', (code) => code === 0 ? resolve(out) : reject(new Error(`tmux ${args[0]}: ${err.trim() || code}`)))
+      child.once('close', (code) => code === 0 ? resolve(out) : reject(new (code === null ? Unanswered : Error)(`tmux ${args[0]}: ${err.trim() || code}`)))
     })
   }
   const label = (pane: string, name: string): Promise<string> => run(['set-option', '-p', '-t', pane, '@haszno_name', name])
@@ -89,7 +92,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       return pane
     },
     list,
-    type: (pane, text) => inTurn(pane, async () => {
+    type: (pane, text, sending) => inTurn(pane, async () => {
       const buffer = `haszno-${++buffers}`
       await run(['load-buffer', '-b', buffer, '-'], text)
       await leaveScrollback(pane)
@@ -104,6 +107,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
         seen = standing(typed ?? '', text) !== 'none' ? seen + 1 : 0
       }
       await leaveScrollback(pane)
+      sending?.()
       await run(['send-keys', '-t', pane, 'Enter'])
     }),
     press: (pane, key) => inTurn(pane, async () => {

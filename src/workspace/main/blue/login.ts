@@ -9,6 +9,7 @@ import type { Browser, BrowserSpace } from './browser'
 import { MESSAGE, STANDS_MS, taskId, WATCHED_MS, type FarQuestion } from './far'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import { hideSecrets, notSure, PanelBusy, type Machine, type MachineAgent } from './machine'
+import { namesPlace, outwardName } from './outward'
 
 /** Memory is short: every space kept open is a page in the browser. */
 export const LOGINS_MAX = 3
@@ -69,9 +70,13 @@ const clock = (at: string): string => new Date(at).toLocaleString('hu-HU', { mon
 export const LOGIN_OPTIONS = [{ key: '1', label: 'Most ráérek' }, { key: '2', label: 'Beléptem, folytathatja' }, { key: '3', label: 'Most nem tudok belépni' }]
 const NOT_HERE = 'A jelszót és a kódot soha ne ide írd: a gépeden, magán az oldalon add meg.'
 
+/** The title of a panel; '' when it names a place on the computer or somebody (outward.ts). */
+const agentTitle = (title: string): string => { const name = title.replace(/^[^\p{L}\p{N}[~/\\.]+/u, ''); return namesPlace(name) ? '' : plainTitle(name) }
+
 /** What the phone shows. words: the owner lets it read names and texts. lead: it may tell the agents something. */
 export function loginQuestion(w: LoginWait, { lead, words }: { lead: boolean; words: boolean }): FarQuestion {
-  const name = (words && w.agent?.title) || (w.agent ? KIND[w.agent.kind] : 'Ügynök')
+  // Again here: a wait kept from before may still have a folder in it.
+  const name = (words && outwardName(w.agent?.title, 80)) || (w.agent ? KIND[w.agent.kind] : 'Ügynök')
   if (!lead) return { id: w.id, name, kind: 'question', text: null }
   const what = w.what === 'code' ? 'Kétlépcsős kódra vár.' : 'Belépésre vár.'
   const page = words ? [`Oldal: ${w.host}`, ...(w.title ? [`Az oldal címe: „${w.title}”`] : [])] : ['Hogy melyik oldalon, azt a gépnél látod.']
@@ -172,7 +177,7 @@ export function createLogins(deps: LoginDeps) {
     if (!host) throw new UserError('Ezen a felületen nincs weboldal nyitva. Előbb nyisd meg a belépőlapot.')
     // Only the panel the command was given in: the space knows who opened it, and that may be another agent by now.
     const a = agents.find((x) => x.id === from)
-    const agent = a ? { id: a.id, kind: a.kind, ...(a.pid === undefined ? {} : { pid: a.pid }), title: plainTitle(a.title.replace(/^[^\p{L}\p{N}[]+/u, '')) } : null
+    const agent = a ? { id: a.id, kind: a.kind, ...(a.pid === undefined ? {} : { pid: a.pid }), title: agentTitle(a.title) } : null
     answers.delete(id)
     const now = new Date(deps.now()).toISOString()
     const page = { space: space.id, name: plainTitle(space.name), what, host, title: pageTitle(space.title, host), agent }

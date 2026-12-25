@@ -68,7 +68,12 @@ export interface BlueAgent { id: string; name: string; page: string | null; stat
 /** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string; /** Written after BLUE had worked on the computer for the phone: the words stay here, unless the owner's second switch lets them go. */ local?: boolean
   /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean
-  /** …and it is a video (MP4), not a picture. */ video?: boolean }
+  /** …and it is a video (MP4), not a picture. */ video?: boolean
+  /** A file the owner sent with it from the phone; kept with the run (phone-file.ts). */ file?: BlueFile }
+/** id: of the message it came with. name: for reading only, never a path. */
+export interface BlueFile { id: string; name: string; kind: 'pdf' | 'txt' | 'md' | 'csv' | 'json' | 'docx' | 'xlsx' | 'pptx'; size: number }
+/** A pull request of a run, as GitHub last told; the title is a stranger's text. */
+export interface BluePull { /** owner/name */ repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed'; additions: number; deletions: number; files: number }
 /** A finished piece of work the owner can try on the phone (main/blue/tries.ts). Its words are data. to: who gets the owner's „Jó” or „Hibás”: a
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
@@ -90,6 +95,14 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   keptHere?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
+  /** The pull requests it worked on, the newest last; asked only while the phone may see them. */
+  pulls?: BluePull[]
+  /** The agents that worked on it, oldest first; for the phone (tasks.ts). */
+  tasks?: BlueTask[]
+  /** What came in while BLUE was at work and it may not have read yet, as it was typed to it; at in milliseconds. */
+  unread?: { at: number; text: string }[]
+  /** Next messages BLUE offers; a click puts one into the message box, the owner sends it. */
+  prompts?: string[]
   /** Which key the run belongs to, as a hash; a run saved before this has none. */
   account?: string
   /** false until a tool has shown BLUE anything that others wrote; missing counts as true. */
@@ -103,6 +116,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   /** The goal split over agents of the computer, as approved; steps start one after another. */
   plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }
+/** The work of one agent. agent: the team's id or the panel's, never shown; own: BLUE started that agent. account: null for the default one, or when unknown. */
+export interface BlueTask { id: string; agent: string; pid?: number; own: boolean; kind: 'webshop' | 'computer'; name: string; program: string | null; account: string | null; project: string | null; state: 'working' | 'waiting' | 'done' | 'stopped' | 'failed'; startedAt: string; endedAt: string | null }
 /** Ideas on one topic: several thinkers at the same time, then one that chooses. The words are Claude's: never an instruction for the app. */
 export interface BlueIdeas { topic: string; state: 'running' | 'done' | 'failed'; startedAt: string; endedAt: string | null
   thinkers: { name: string; state: BlueIdeas['choosing'] }[]; choosing: 'waiting' | 'working' | 'done' | 'failed'; /** The best first; empty until it is done. */ list: { title: string; why: string }[] }
@@ -118,7 +133,7 @@ export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** c
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
-export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker'; title: string; where: string; state: string; own: boolean; followed: boolean; repo: string | null; branch: string | null; changed: number; /** The last thing it said, one line; a stranger's text. */ last?: string; /** Why it seems to be stuck, for the owner. */ stuck?: string }
+export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker'; title: string; where: string; state: string; own: boolean; followed: boolean; /** The further Claude account it runs with. */ account?: string; repo: string | null; branch: string | null; changed: number; /** The last thing it said, one line; a stranger's text. */ last?: string; /** Why it seems to be stuck, for the owner. */ stuck?: string }
 /** Two agents on the same files; a and b are row ids. */
 export interface BlueCollision { a: string; b: string; kind: 'folder' | 'files'; repo: string; files: string[] }
 export interface BlueMachineView { at: string; rows: BlueMachineRow[]; collisions: BlueCollision[] }
@@ -170,6 +185,10 @@ export interface BlueState {
   tmux: boolean
   claude: boolean
   access: 'none' | 'read' | 'write'
+  /** Something is wrong with the key (key-watch.ts); the owner can connect again. */
+  keyTrouble?: KeyTrouble | null
+  /** After connecting again BLUE's notes, times and runs are not found: nobody knows whose the old key was. */
+  keyForgets?: boolean
   /** Which key is active, as a hash: another one means other webshops. Null without a key. */
   account: string | null
   starting: boolean
@@ -179,6 +198,8 @@ export interface BlueState {
   machine: boolean
   /** …and start, stop and message them without asking the owner each time (never answering their prompts). */
   machineFree: boolean
+  /** …and start agents with the owner's other signed-in Claude accounts, without a question about the account. On only for the key it was switched on with. */
+  machineAccounts: boolean
   /** The owner's switch: …also after a message from their phone. On only for the key it was switched on with. */
   machinePhone: boolean
   /** …and the phone may show what BLUE writes after it has worked on the computer, and pictures of the agent browser. On only while machinePhone is, and for the same key. */
@@ -231,9 +252,19 @@ export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[
 /** One earlier conversation that fits a search. */
 export interface BlueHistoryHit { id: string; at: string; goal: string; extracts: string[] }
 /** The app's Haszno key and the main window; implemented in main.ts. */
+/** revoked: Haszno has withdrawn the key. again: it wants a new one, the old one works until then. unsure: refused without a clear reason, so it stays. unreadable: the keychain does not give it out. */
+export type KeyTrouble = 'revoked' | 'again' | 'unsure' | 'unreadable'
 export interface HasznoAccess {
   origin: string
   get(): { token: string; scope: 'read' | 'write' } | null
+  /** For the calls made with the key: notices when Haszno refuses it. */
+  fetch?: typeof fetch
+  trouble?(): KeyTrouble | null
+  /** What BLUE keeps goes on with a new key of the same account and shop. */
+  keeps?(): boolean
+  /** data: files what BLUE keeps, and stays when the same account and shop get a new key. trust: what the phone was allowed; another one after a refused key. */
+  names?(token: string): { data: string; trust: string } | null
+  onTrouble?(listener: () => void): void
   /** Makes or upgrades the key; where that needs the owner, it opens the main window. Resolves to why it was refused, or null. */
   connect(): Promise<string | null>
   openEditor(): void
@@ -370,6 +401,8 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    /** „Másik Claude-fiókodat is használhatja kérdezés nélkül”: for the active key, only while the whole-computer switch is on, and only from this window. */
+    machineAccounts(on: boolean): Promise<void>
     /** „Válaszol az ügynökök kérdéseire”; only while the whole-computer switch is on. */
     machineAnswers(on: boolean): Promise<void>
     /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */

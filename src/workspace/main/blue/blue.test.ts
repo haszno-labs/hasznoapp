@@ -201,6 +201,8 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     assert.equal((await use('BLUE', 'haszno_webshop_inspect', {})).isError, true)
     token = 'haszno_kulcs'
 
+    // The report came in the middle of its turn: it is told once more before the end.
+    assert.match((await use('BLUE', 'finish_run', { summary: 'Kész a főoldal.' })).content[0]!.text!, /came in[^]*Új cím a hero-ban/)
     await use('BLUE', 'finish_run', { summary: 'Kész a főoldal.' })
     const done = (await state()).run!
     assert.deepEqual([done.state, done.summary, done.agents.map((a) => a.state)], ['finished', 'Kész a főoldal.', ['working', 'stopped', 'stopped']])

@@ -104,6 +104,8 @@ test('„Jó” answers no ask and allows nothing; when the agent is gone, BLUE 
   tap(r, 21, 'good')
   await until(t, () => !!acked(r, 21))
   assert.equal(acked(r, 21)!.ok, true)
+  // It came while BLUE was at work: the run does not end over it.
+  assert.match(JSON.stringify(await r.tool('finish_run', { summary: 'Kész' })), /Új kosár/)
   assert.match(r.told(), /\[Haszno app\] A tulajdonos a telefonján válaszolt egy kész munkára \(készítette, a saját nevén: Agent 1\).*„Új kosár”\. Jó\. \(Haszno app: ez csak visszajelzés/)
   // It is not signed as a message of the owner, the ask still waits, and nothing was started, sent or merged.
   assert.equal(/\[Üzenet a tulajdonostól\][^\n]*Új kosár/.test(r.told()), false)
@@ -122,5 +124,15 @@ test('a draft goes with its picture; without the phone, or the switch for words,
   const [shown] = r.phone.state!.tries!
   assert.deepEqual([shown!.live, shown!.link, shown!.when, r.phone.pictures.at(-1)!.id], [false, undefined, DRAFT.when, shown!.picture])
   assert.equal(r.phone.pictures.at(-1)!.data, jpeg(375, 1500).toString('base64'))
+  await r.call('blue.phone', false)
+}))
+
+test('a panel whose title names a folder goes onto the card by the name of its program', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.agents = [agent(1, { pid: 10, title: 'kovacs@gep: ~/ugyfelek/titkos-bank' })]
+  await words(r)
+  await phoned(t, r)
+  assert.equal((await r.tool('offer_try', { ...LIVE, agent: 'tmux:default:%1' })).isError, undefined)
+  await until(t, () => r.phone.state?.tries?.length === 1)
+  assert.deepEqual([r.phone.state!.tries![0]!.from, /titkos|kovacs/.test(JSON.stringify(r.phone.state))], ['Claude Code', false])
   await r.call('blue.phone', false)
 }))
