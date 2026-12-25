@@ -9,6 +9,7 @@ import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
+import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
 import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, mainPart, OUT_OF_SIGHT, TOP, wants } from './waiting'
 
@@ -422,7 +423,9 @@ export function createMachine(deps: MachineDeps): Machine {
   async function withState(a: MachineAgent): Promise<MachineAgent> {
     const { server, pane } = split(a.id)
     const screen = await capture(server, pane).catch(() => null)
-    return { ...a, state: screen === null ? 'unknown' : wants(screen)?.kind ?? (busy(screen) ? 'working' : a.state) }
+    if (screen === null) return { ...a, state: 'unknown' }
+    const state = wants(screen)?.kind ?? (busy(screen) ? 'working' : a.state)
+    return { ...a, state: state === 'idle' && a.kind === 'claude' && a.pid && await notedBusy(a.pid, deps.env.HOME || homedir()) ? 'working' : state }
   }
   /** For what only a panel can do. */
   async function findPanel(id: string): Promise<MachineAgent & { kind: 'claude' | 'codex' }> {
