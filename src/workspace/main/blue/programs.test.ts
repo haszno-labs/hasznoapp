@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
-import { claudeWords, createPrograms, queueFacts, setupOf } from './programs'
+import { claudeWords, createPrograms, keepPrograms, queueFacts, setupOf } from './programs'
 
 test('the profile and the account are read from the settings folder', () => {
   assert.deepEqual(setupOf('/home/a/.config/cue/runtime/haszno-dev@claude4/claude'), { profile: 'haszno-dev', account: 'claude4' })
@@ -60,5 +60,21 @@ test('a tool that is missing or fails leaves the rest standing', { skip: process
     writeFileSync(path.join(box, '.config', 'cue', 'mcp-overrides.json'), JSON.stringify({ [path.join(box, 'repo')]: { disabled: ['context7'], fingerprint: 'x' } }))
     assert.deepEqual(await createPrograms({ gx: null, cue, env }).launchOf(path.join(box, 'repo', 'api'), {}), { profile: 'core', account: undefined, off: ['context7'] })
     await assert.rejects(createPrograms({ gx: null, cue: program('bad', 'exit 1'), env }).launchOf(box, {}), /did not say/)
+  } finally { rmSync(box, { recursive: true, force: true }) }
+})
+
+test('authmux is not asked again for each look at the programs', { skip: process.platform === 'win32' }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hp-'))
+  try {
+    mkdirSync(path.join(box, '.claude-accounts/claude4'), { recursive: true })
+    writeFileSync(path.join(box, '.claude-accounts/claude4/.credentials.json'), '{}')
+    const authmux = path.join(box, 'authmux')
+    writeFileSync(authmux, `#!/bin/sh\necho x >> '${box}/asked'\necho '{"data":{"profiles":[]}}'\n`)
+    chmodSync(authmux, 0o755)
+    const programs = keepPrograms({ HOME: box, PATH: '/usr/bin:/bin' })
+    for (let i = 0; i < 3; i++) assert.deepEqual(await programs({ gx: null, cue: null, authmux }).accountFacts(), [{ name: 'claude4' }])
+    assert.equal(readFileSync(path.join(box, 'asked'), 'utf8'), 'x\n')
+    // Another program found meanwhile: looked at afresh.
+    assert.notEqual(programs({ gx: null, cue: null, authmux: null }), programs({ gx: null, cue: null, authmux }))
   } finally { rmSync(box, { recursive: true, force: true }) }
 })

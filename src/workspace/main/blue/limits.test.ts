@@ -75,4 +75,7 @@ test('what Haszno knows of the default account helps a proposal and never holds 
   assert.equal((await l.mayStart('claude')).ok, true)
   assert.equal((await limits({ usage: () => [use('claude', 100)] }).mayStart('claude')).plan, true)
   assert.equal((await limits({ freeMemory: () => 0 }).mayStart('claude')).plan, undefined)
+  // Not even in words, when nothing better is known.
+  const alone = await limits({ usage: () => [use('claude', null, null, 'unavailable'), use('codex', null, null, 'not-installed')], reported: async () => use('claude', 100) }).advice('hard')
+  assert.match(alone.told, /You can try claude/)
 })

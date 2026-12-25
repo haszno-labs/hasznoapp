@@ -33,7 +33,7 @@ import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { createAccountUsage, withUsage } from './accounts'
-import { createPrograms, type Account, type Programs } from './programs'
+import { keepPrograms, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
@@ -523,11 +523,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket }) }
     return made.machine
   }
+  const keptPrograms = keepPrograms(teamEnv(process.env))
   /** gx, cue and authmux, found again on each call too. */
   async function programs(): Promise<Programs> {
     if (deps.programs) return deps.programs
     const [gx, cue, authmux] = await Promise.all([deps.find('gx'), deps.find('cue'), deps.find('authmux')])
-    return createPrograms({ gx, cue, authmux, env: teamEnv(process.env) })
+    return keptPrograms({ gx, cue, authmux })
   }
   async function browser(): Promise<Browser> {
     const ego = await deps.find('ego-browser')
@@ -871,13 +872,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       steps.push({ name, program, ...(to?.account ?? account ? { account: to?.account ?? account } : {}), folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
       if (to) targets.set(steps.at(-1)!, to)
     }
+    // Only Linux lets the app see which account an open Claude Code runs with.
+    const accountsUnseen = process.platform !== 'linux' && targets.size > 0 && (await programs()).accounts().length > 0
     // What would start at once must have something left. A later step may find its plan renewed by then.
     for (const s of steps.filter((x) => !x.after)) {
+      const to = targets.get(s)
+      // Which account that panel runs with cannot be seen here, so its plan is not known either.
+      if (to?.kind === 'claude' && !to.account && accountsUnseen) continue
       const room = await limits.mayStart(s.program, 0, true, s.account)
-      if (room.plan) return refused(`${s.name}: ${room.told}${room.elsewhere ? ` ${room.elsewhere}` : ''}`)
+      // An open panel keeps its account: another one takes a new panel.
+      const elsewhere = room.elsewhere && to ? `${room.elsewhere} For that leave out agent, so that a new panel is opened.` : room.elsewhere
+      if (room.plan) return refused(`${s.name}: ${room.told}${elsewhere ? ` ${elsewhere}` : ''}`)
     }
-    // Only Linux lets the app see which account an open Claude Code runs with.
-    const unseen = process.platform !== 'linux' && [...targets.values()].some((a) => a.kind === 'claude' && !a.account) && (await programs()).accounts().length > 0
+    const unseen = accountsUnseen && [...targets.values()].some((a) => a.kind === 'claude' && !a.account)
     if (era !== began) throw new UserError(GONE)
     if (targets.size) heardOthers()
     // A step with a work tree of its own shares none.
@@ -910,7 +917,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         for (const [s, to] of targets) targetOf.set(s, to)
         return runPlan(title, steps)
       }, undefined,
-      { title: heading, why: `${why}${late}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps) }), warning)
+      { title: heading, why: `${why}${blind}${late}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps) }), warning)
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
     const plan = run()?.plan

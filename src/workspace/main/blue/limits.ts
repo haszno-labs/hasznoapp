@@ -145,7 +145,8 @@ export function createLimits(deps: LimitsDeps): Limits {
       return u?.state === 'not-installed' || u?.state === 'signed-out' ? [] : [{ p, left: planLeft(u, at) }]
     })
     const own = there.find((t) => t.p === 'claude')
-    if (own && !own.left) own.left = planLeft(await figure(async () => deps.reported?.()) ?? undefined, at)
+    const guessed = own && !own.left ? own : undefined
+    if (guessed) guessed.left = planLeft(await figure(async () => deps.reported?.()) ?? undefined, at)
     // An unknown account is not proposed: it would cost the owner a yes for nothing.
     const main = there.find((t) => t.p === 'claude')
     if (!main || (main.left?.pct ?? 50) < ACCOUNT_BELOW_PCT) {
@@ -164,6 +165,8 @@ export function createLimits(deps: LimitsDeps): Limits {
     const nameOf = (t: { p: UsageProvider; account?: string }): string => t.account ? `${NAMES[t.p]} (${t.account})` : NAMES[t.p]
     const name = nameOf(best)
     if (best.left && best.left.pct < MIN_LEFT_PCT) {
+      // Haszno's own row may be another computer's account: it advises, it never says no.
+      if (best === guessed) return { program: best.p, reason: `A Haszno adatai szerint a ${name} kerete elfogyhatott, de ezen a gépen ez nem látszik biztosan; megpróbálható.`, told: `According to Haszno the ${best.p} plan may be used up, but this computer does not know it for sure. You can try ${best.p}.` }
       return { program: best.p, reason: `Az előfizetések kerete elfogyott; elsőként a ${name} jöhet szóba${resetText(best.left.resetsAt)}.`, told: `The plans are used up; ${best.p} cannot start now. Wait for the reset and tell the owner.` }
     }
     const figures = there.map((t) => ({ name: nameOf(t), pct: t.left ? Math.floor(t.left.pct) : null }))

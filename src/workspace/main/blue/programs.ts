@@ -94,6 +94,16 @@ export function queueFacts(json: unknown): Record<string, unknown> | null {
   }
 }
 
+/** The same Programs while the found programs are the same, so that what it has just asked authmux is not asked again. */
+export function keepPrograms(env: ProgramsDeps['env']): (found: Omit<ProgramsDeps, 'env'>) => Programs {
+  let kept: { found: string; programs: Programs } | null = null
+  return ({ gx, cue, authmux }) => {
+    const found = JSON.stringify([gx, cue, authmux])
+    if (kept?.found !== found) kept = { found, programs: createPrograms({ gx, cue, authmux, env }) }
+    return kept.programs
+  }
+}
+
 export function createPrograms(deps: ProgramsDeps): Programs {
   const { env } = deps
   /** null: not installed, failed, too slow, or no JSON. The rest is still worth showing. */
