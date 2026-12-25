@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
 import { macDownloadUrl } from './updater/mac-download'
-import { installAutoRestart, keepsOpen, takeHiddenRestart } from './features/auto-restart'
+import { installAutoRestart, keepsOpen, takeHiddenRestart, takeWorkspaceRestart } from './features/auto-restart'
 import { canRelease, installReleaseWindow } from './features/release-window'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
@@ -334,6 +334,7 @@ let updateCard: ReturnType<typeof CreateUpdateCard> | null = null
 
 function handleUpdateStatus(status: UpdateStatus): void {
   lastUpdateStatus = status
+  if (status.state === 'not-available' || status.state === 'error') autoRestart?.forget()
   if (status.state === 'downloading' && !status.quiet) {
     win?.setProgressBar(Math.max(0, Math.min(1, status.percent / 100)))
   } else {
@@ -375,7 +376,7 @@ function initUpdates(): void {
   const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
   const u = createUpdater({
     channel: settingsStore?.get().updateChannel ?? 'stable',
-    autoDownload: () => settingsStore?.get().autoUpdate ?? false,
+    autoDownload: () => (settingsStore?.get().autoUpdate ?? false) || (autoRestart?.asked() ?? false),
     restart: () => {
       // Windows: the installer that is already running starts the app.
       // At the very end: a page may still keep the app open.
@@ -419,6 +420,7 @@ let relaunchAtQuit = false
 let autostart: ReturnType<typeof installAutostart> | null = null
 let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
+let autoRestart: ReturnType<typeof installAutoRestart> | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
 /** Only on the machine that releases Haszno. */
@@ -773,7 +775,20 @@ function installFeatures(): void {
         home: app.getPath('home'),
         get: (path) => session.defaultSession.fetch(workspaceCtx.appOrigin + path, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(20_000) }),
         openLinking: () => workspaceCtx.navigate(new URL('/app/kod-repok', workspaceCtx.appOrigin).href)
+      }, {
+        info: () => {
+          const s = lastUpdateStatus
+          const next = s && (s.state === 'available' || s.state === 'downloading' || s.state === 'downloaded') ? s : null
+          // A .deb asks for the computer's password, and macOS opens the installer in the browser.
+          const here = next !== null && next !== undefined && process.platform !== 'win32' && !(process.platform === 'linux' && process.env.APPIMAGE)
+          return { version: app.getVersion(), asked: autoRestart?.asked() ?? false, ...(next?.version ? { next: next.version } : {}), ...(here ? { here: true as const } : {}) }
+        },
+        update: async () => {
+          autoRestart?.ask()
+          await updater?.checkQuietly()
+        }
       })
+      if (takeWorkspaceRestart(app.getPath('userData'))) workspace.open()
       app.once('will-quit', () => workspace?.dispose())
       // The menu item of haszno.com. Only the main window's own page may ask, and it only shows BLUE's page.
       ipcMain.on('haszno:open-blue', (e) => {
@@ -783,11 +798,12 @@ function installFeatures(): void {
     }],
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {
-      const auto = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
+      const auto = autoRestart = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
         ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing
           ? lastUpdateStatus.version : null,
-        busy: () => agentBusy() || (workspace?.busy() ?? false),
+        busy: (asked) => agentBusy() || (workspace?.busy(asked) ?? false),
         ignoreWindow: () => workspace?.mini() ?? null,
+        workspace: () => workspace?.window() ?? null,
         restart: () => updater?.quitAndInstall()
       })
       app.once('will-quit', auto.dispose)

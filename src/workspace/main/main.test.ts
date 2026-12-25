@@ -9,7 +9,7 @@ import { installArtifacts, titleOf } from './artifacts'
 import { installChanges } from './changes'
 import { installRaces } from './races'
 import { branchName, installRepos, parseWorktrees } from './repos'
-import { appendHistory, command, installTerminals, terminalEnv } from './terminals'
+import { appendHistory, command, installTerminals, terminalEnv, typedDraft } from './terminals'
 import { parseCodexUsage } from './usage'
 
 // realpathSync.native also expands Windows 8.3 short names (C:\\Users\\RUNNER~1 → runneradmin); the JS realpathSync does not.
@@ -256,4 +256,10 @@ test('reads the newest Codex limits and treats a past reset as unused', () => {
   assert.deepEqual([fresh.state, fresh.plan, fresh.windows[0]!.label, fresh.windows[0]!.usedPct], ['limited', 'prolite', '7 nap', 100])
   assert.deepEqual(parseCodexUsage(line(100), at + 200_000)!.windows[0], { label: '7 nap', usedPct: 0, resetsAt: null })
   assert.equal(parseCodexUsage('{}'), null)
+})
+
+test('a line that is not sent yet counts as a draft; what the terminal answers by itself does not', () => {
+  for (const data of ['a', 'git status', '\x1b[200~beillesztett\x1b[201~', '\x7f', 'x\ry']) assert.equal(typedDraft(data), true, JSON.stringify(data))
+  for (const data of ['\r', 'ls\r', '\x03', '\x04']) assert.equal(typedDraft(data), false, JSON.stringify(data))
+  for (const data of ['', '\x1b', '\x1b[I', '\x1b[O', '\x1b[A', '\x1bOB', '\x1b[12;40R', '\x1b[?1;2c', '\x1b]11;rgb:0a0a/0a0a/0a0a\x07']) assert.equal(typedDraft(data), null, JSON.stringify(data))
 })
