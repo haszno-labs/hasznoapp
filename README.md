@@ -106,7 +106,8 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - **Gazdátlan böngészőfelületek (Linuxon):** BLUE 10 percenként megnézi, maradt-e nyitva az ego-browserben olyan felület, amelynek az ügynöke már nem fut, és legalább 10 perce senki nem nyúlt hozzá.
   Listát kapsz róluk: név, domain és oldalcím, mióta áll, és miért tűnik gazdátlannak. Csak az záródik be, amit kijelölsz, és bezárás előtt BLUE újra megnézi; ha közben valaki használatba vette, nyitva marad.
   A belépett, belépésre váró, félig kitöltött, átvett vagy megállított lap jelölést kap, és nincs előre kijelölve; ha ez nem állapítható meg, azt is kiírja. Aminek a gazdája nem biztos, azt nem ajánlja bezárásra.
-  Ilyen minden felület, amelyet a megnyitása után egy másik futás is használt: az ego-browser csak a megnyitóját jegyzi fel, az utolsó használóját nem.
+  Az újabb ego-browser feljegyzi, kik használták a felületet, és BLUE csak akkor ajánlja fel, ha már egyikük sem fut.
+  Régebbi ego-browsernél, vagy a frissítése előtt nyitott felületnél ez nem látszik: ha a megnyitása után egy másik futás is használta, akkor „nem tudni”.
   Ha nemet mondasz, egy napig nem kérdezi újra. A telefonon felületenként egy kártya jön, egyszerre legfeljebb három, és csak ha a gép irányítása és BLUE válaszai is engedélyezve vannak a telefonra.
   A bezárások naplója: `blue/closed-spaces.jsonl` az app adatmappájában. (Az ego-browsernek ettől független saját szabálya is van: a 30 perce nem használt ügynökfelületeket magától zárja.)
 - BLUE magától is szól: a **Nézd át** gombbal (vagy ha kéred, minden reggel) átnézi a webshopot, semmin nem változtat, és javaslatokat tesz. Csak az indul el, amire rábólintasz. Ilyenkor a gép többi részét nem látja.
@@ -164,6 +165,11 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   ha pontosan ugyanaz a kérdés áll még ott. Ami 2000 karakternél hosszabb, vagy kulcsnak látszó szöveg van benne, a gépnél vár.
   Ha a Claude Code auto módja állított meg egy parancsot („Run anyway?”), a telefonon két válasz van: **Futtatás most, csak egyszer** (Ctrl+X O, csak ha a doboz is ezt a billentyűt írja ki), vagy **Ne fusson le**
   (az app semmit nem nyom le, a parancs megállítva marad). Tágabb engedélyt a telefonról nem adhatsz, és BLUE maga ilyenre nem válaszolhat. Ha a parancs nem látszik egészben, a gépnél vár.
+- **„Rád várnak”, ha egy ügynök belépésnél elakad.** Az ügynök átadja a böngészőfelületet (`taskSpaces.handOff`), és kiadja: `blue login SZÁM` (kétlépcsős kódnál `--kod`; ha már nem kell, `--kesz`).
+  Az app nem találgat az oldalakból: csak erre a parancsra szól. Egy perc múlva (ha a telefonos oldal nyitva van, azonnal) egy kérdés jelenik meg a telefonodon, egy értesítéssel: melyik ügynök, melyik oldalon (csak a domain és az oldal címe),
+  mire és mióta vár. A válaszok: **Most ráérek** (az ügynök frissíti a belépőlapot, és újra átadja), **Beléptem, folytathatja**, **Most nem tudok belépni**. A jelszót és a kódot mindig a gépeden, az oldalon add meg, soha ne a chatben.
+  A nevek és az oldal csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval látszanak, válaszolni a **Telefonról is irányíthatja a gépet** kapcsolóval lehet. A jelzés eltűnik, ha az ügynök visszaveszi vagy bezárja a felületet, vagy kilép.
+  Egyszerre legfeljebb 3 felület várhat, legfeljebb 24 óráig. A várakozókat a `login-waits.json` jelöli (a `control.sock` mellett): amit ott lát, azt az üres felületek takarítása nem zárja be.
 - **Terminálból:** `blue phone` kiírja a három kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
   bejelentkezve, egy jóváhagyó kártyán tudod, a parancs maga semmit nem kapcsol be. Ha egy ügynököd a bejelentkezett böngésződet is használja, elvileg ott ő is megnyomhatja az Igent.
 - **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
