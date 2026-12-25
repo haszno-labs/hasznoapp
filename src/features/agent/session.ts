@@ -345,7 +345,7 @@ class LocalAgentSession implements AgentSession {
   }
 
   private title(tool: Tool): string {
-    return this.redactToken(stripToolPrefix(tool.title || tool.name || 'Haszno'))
+    return seen(this.redactToken(stripToolPrefix(tool.title || tool.name || 'Haszno')))
   }
 
   private async onRequest(method: string, params: unknown): Promise<unknown> {
@@ -413,7 +413,7 @@ class LocalAgentSession implements AgentSession {
     const permissionId = String(this.nextPermissionId++)
     return new Promise((resolve) => {
       this.permissions.set(permissionId, { options, resolve })
-      this.emit({ type: 'permission', id: permissionId, title: this.redactToken(card.title), detail: seen(this.redactToken(card.detail)) })
+      this.emit({ type: 'permission', id: permissionId, title: seen(this.redactToken(card.title)), detail: seen(this.redactToken(card.detail)) })
     })
   }
 
