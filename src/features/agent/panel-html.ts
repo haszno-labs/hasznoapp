@@ -112,6 +112,8 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   const fileChips = document.querySelector<HTMLElement>('#fileChips')!
   const fileSay = document.querySelector<HTMLElement>('#fileSay')!
   let files: AgentFile[] = []
+  /** Files still being read: the message waits for them. */
+  let reading = 0
   const toolRows = new Map<string, HTMLElement>()
   const permissions = new Map<string, HTMLElement>()
   let answer: { node: HTMLElement; text: string; shown: number } | null = null
@@ -120,7 +122,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   let current: AgentPanelState | undefined
 
   function refreshSend(): void {
-    send.disabled = current?.status.state !== 'ready' || (!input.value.trim() && !files.length)
+    send.disabled = current?.status.state !== 'ready' || reading > 0 || (!input.value.trim() && !files.length)
   }
 
   function add<K extends keyof HTMLElementTagNameMap>(
@@ -133,16 +135,17 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     return node
   }
 
+  let drawnChats = ''
   function showChats(open: boolean): void {
     chatSheet.hidden = !open
     chatList.setAttribute('aria-expanded', String(open))
+    drawnChats = ''
     if (open) {
       drawChats()
       ;(chatRows.querySelector<HTMLElement>('button') ?? chatSheet).focus()
     } else chatList.focus()
   }
 
-  let drawnChats = ''
   function drawChats(): void {
     if (!current) return
     const { chats, chat, status: { state: phase } } = current
@@ -228,7 +231,11 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     fileSay.textContent = ''
     for (const one of list) {
       const mine = person
+      reading++
+      refreshSend()
       const result = await readFile(one).catch(() => (one.name || 'Kép') + ': ezt a fájlt nem tudom megnyitni.')
+      reading--
+      refreshSend()
       if (mine !== person) return
       if (typeof result === 'string') {
         fileSay.textContent = result

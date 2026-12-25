@@ -3,6 +3,7 @@ import { hostname } from 'node:os'
 import * as path from 'node:path'
 import { readAccount } from '../accounts-logic'
 import type { AppContext } from '../context'
+import { redact } from '../diagnostics-logic'
 import { parseFiles } from './attachments'
 import { chatTitle, createChats, type Chat } from './chats'
 import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
@@ -297,6 +298,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   async function loadAgent(): Promise<void> {
+    const mine = account
     await Promise.all([loadAds(), loadOwner()])
     if (disposed) return
     await raiseKey()
@@ -319,10 +321,11 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     setStatus('starting')
     try {
       info = await deps.adapter()
-      if (disposed) return
+      // The conversation to go on with belongs to the account before: the next refresh starts afresh.
+      if (disposed || mine !== account) return
       if (!info.found) return setStatus('missing-adapter')
       const session = await deps.ensureSession()
-      if (disposed) return
+      if (disposed || mine !== account) return
       if (!session) return setStatus(syncToken() ? 'error' : 'not-paired')
       bind(session)
       if (session.state === 'idle') await session.start(back)
@@ -330,6 +333,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
         chat = null
         state.conversation++
         state.notice = { text: 'Ezt a beszélgetést nem sikerült megnyitni, ezért újat kezdtem.', error: true }
+        publish()
       }
       if (!disposed && state.status.state !== session.state) setStatus(session.state)
     } catch {
@@ -388,9 +392,12 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   async function openChat(next: Chat | null): Promise<boolean> {
     const allowed = (): boolean => !disposed && state.status.state === 'ready' && !prompting && syncToken()
     const mine = account
-    if (!allowed()) return false
-    await refreshTask
-    if (!allowed() || mine !== account) return false
+    if (allowed()) await refreshTask
+    if (!allowed() || mine !== account) {
+      // Locked meanwhile, for one: nothing of the conversation stays on the screen.
+      publish()
+      return false
+    }
     deps.startExecuteSession()
     chat = next
     state.notice = null
@@ -530,7 +537,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     }
     prompting = session
     if (owner !== null && session.id) {
-      chat = { id: session.id, title: chat?.title ?? chatTitle(text), at: Date.now(), repos: repos.attached() }
+      chat = { id: session.id, title: chat?.title ?? chatTitle(redact(credential ? text.replaceAll(credential, '') : text)), at: Date.now(), repos: repos.attached() }
       chats.put(owner, chat)
     }
     try {
@@ -650,6 +657,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     askedWrite = false
     state.notice = null
     repos.reset()
+    state.person++
     owner = null
     chat = null
     publish()

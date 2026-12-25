@@ -17,7 +17,7 @@ const token: PairResult = { token: 'fixture-only', scope: 'read', expiresAt: nul
 const userData = mkdtempSync(join(tmpdir(), 'haszno-panel-'))
 test.after(() => rmSync(userData, { recursive: true, force: true }))
 
-function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[], refused?: (text: string) => void) => Promise<PairResult | null>, session: AgentSession | null = null, stored: PairResult | null = null, dropSession = () => {}) {
+function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[], refused?: (text: string) => void) => Promise<PairResult | null>, session: AgentSession | null = null, stored: PairResult | null = null, dropSession = () => {}, detecting = async () => {}) {
   const page = Object.assign(new EventEmitter(), {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}, send() {}
@@ -65,7 +65,7 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
     tokens: { get: () => (withheld ? null : saved), set: (result) => { saved = result }, clear: () => { saved = null } },
     pairUrl, autoPair: autoPair ?? (async () => null), getSession: () => session, ensureSession: async () => session, effectiveScope: () => saved?.scope ?? null,
     adsInfo: async () => ({ state: 'no-cli' }), adsSummary: () => null, sessionStale: () => false,
-    startExecuteSession: dropSession, adapter: async () => ({ found: !!autoPair, installHint: '', loginHint: '' })
+    startExecuteSession: dropSession, adapter: async () => { await detecting(); return { found: !!autoPair, installHint: '', loginHint: '' } }
   })
 
   return {
@@ -435,12 +435,14 @@ test('an earlier conversation is opened again, only for its own account', async 
       started.push(resume)
       session.state = 'ready'
       session.id = resume && resume !== gone ? resume : 'chat-' + next++
+      listener({ type: 'status', state: 'ready' })
     },
     async prompt(...args: unknown[]) { prompts.push(args) },
     async forget(id: string) { forgotten.push(id) }
   }
   let me = 7
-  const f = fixture(appOrigin + '/app', false, async () => ({ ...token, scope: 'write' }), session as unknown as AgentSession, null, () => { session.state = 'idle' })
+  let found = Promise.resolve()
+  const f = fixture(appOrigin + '/app', false, async () => ({ ...token, scope: 'write' }), session as unknown as AgentSession, null, () => { session.state = 'idle' }, () => found)
   Object.assign(f.page, { session: { fetch: async () => Response.json({ id: me }) } })
   t.after(() => f.panel.dispose())
   type Seen = { chats: { id: string; title: string }[]; chat: string | null; notice: { text: string } | null }
@@ -472,11 +474,20 @@ test('an earlier conversation is opened again, only for its own account', async 
   assert.match(seen?.notice?.text ?? '', /nem sikerült megnyitni/)
   assert.equal(seen?.chat, null)
 
+  // The account is switched while the agent of an opened conversation is still starting.
+  gone = ''
+  let go = () => {}
+  found = new Promise((resolve) => { go = resolve })
+  f.act('chat-open', 'chat-1')
+  await settle()
+  const before = started.length
   me = 8
   session.state = 'idle'
   f.panel.accountChanged()
   assert.deepEqual(seen?.chats, [])
+  go()
   await settle()
+  assert.deepEqual(started.slice(before), [undefined])
   assert.deepEqual(seen?.chats, [])
   f.act('chat-open', 'chat-1')
   await settle()

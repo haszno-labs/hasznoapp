@@ -97,7 +97,7 @@ readline.createInterface({ input: createReadStream(null, { fd: 0, autoClose: fal
         break
       }
       assert.equal(msg.params.sessionId, sessionId)
-      for (const text of ['Mi ez?', '[@k%C3%A9k%20(1).txt](file:///k%C3%A9k%20(1).txt)', '[Haszno app] rejtett', '\n<context ref="file:///x">\nalma\n</context>']) send(chunk('user_message_chunk', text))
+      for (const text of ['Mi ez?', '[@k%C3%A9k%20(1).txt](file:///k%C3%A9k%20(1).txt)', '[Haszno app] rejtett', '[Request interrupted by user]', '\n<context ref="file:///x">\nalma\n</context>']) send(chunk('user_message_chunk', text))
       send(change('user_message_chunk', { content: { type: 'image', mimeType: 'image/jpeg', data: 'AAAA' } }))
       for (let i = 0; i < 45; i++) send(change('tool_call', { toolCallId: 'old-' + i, title: 'Tool', status: 'completed' }))
       send(chunk('agent_message_chunk', 'Egy alma.'))

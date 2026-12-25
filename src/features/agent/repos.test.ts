@@ -52,6 +52,22 @@ test('a passing server error keeps what is attached; losing the right to see it 
   assert.deepEqual([repos.view().phase, repos.view().attached, repos.view().linked], ['error', [], []])
 })
 
+test('another conversation brings its own repositories, also when the list comes later', async () => {
+  let up = false
+  const { sessionFetch } = server({ ...lists, 'GET ': () => up ? lists['GET ']() : Response.json({}, { status: 502 }) })
+  const repos = createRepos(origin, sessionFetch, () => {})
+  repos.restore([1, 9])
+  await repos.load()
+  assert.deepEqual(repos.attached(), [1, 9])
+  up = true
+  await repos.load()
+  assert.deepEqual([repos.attached(), repos.view().attached], [[1], [1]])
+  repos.restore([])
+  assert.deepEqual(repos.attached(), [])
+  repos.restore([1])
+  assert.deepEqual(repos.view().attached, [1])
+})
+
 test('a linking whose answer was lost shows up as linked', async () => {
   let linked = false
   const { sessionFetch } = server({

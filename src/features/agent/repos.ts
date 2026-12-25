@@ -39,7 +39,8 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
   let round = 0
   let loading: Promise<void> | null = null
   let told = false
-  let conversation = 0
+  /** Attached to the opened conversation, until the list of the linked ones is there. */
+  let wanted: number[] = []
 
   async function call(path: string, body?: unknown): Promise<Answer> {
     const response = await sessionFetch(new URL('/api/shop/code-repos/my' + path, appOrigin).href, {
@@ -75,7 +76,9 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
       if (mine !== round) return
       // A repository may have been taken off meanwhile, or unlinked on the page.
       const linked = next.linked ?? view.linked
-      view = { ...view, ...next, attached: view.attached.filter((id) => linked.some((repo) => repo.id === id)) }
+      const attached = linked.length && wanted.length ? wanted : view.attached
+      if (linked.length) wanted = []
+      view = { ...view, ...next, attached: attached.filter((id) => linked.some((repo) => repo.id === id)) }
       changed()
     }
     show({ phase: view.phase === 'ready' ? 'ready' : 'loading', message: '' })
@@ -157,18 +160,14 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
       view = { ...view, risk: null }
       changed()
     },
-    attached: (): number[] => view.attached,
+    attached: (): number[] => wanted.length ? wanted : view.attached,
     /** Another conversation: the repositories that were attached to it, as far as they are still linked. */
-    async restore(ids: number[]): Promise<void> {
-      const mine = ++conversation
+    restore(ids: number[]): void {
       told = false
-      view = { ...view, attached: [] }
+      wanted = view.linked.length ? [] : ids
+      view = { ...view, attached: ids.filter((id) => view.linked.some((repo) => repo.id === id)) }
       changed()
-      if (!ids.length) return
-      if (!view.linked.length) await load()
-      if (mine !== conversation) return
-      view = { ...view, attached: view.linked.filter((repo) => ids.includes(repo.id)).map((repo) => repo.id) }
-      changed()
+      if (wanted.length) void load()
     },
     /** For the message being sent. Once a repository was named, taking all of them off is said too. */
     context(): string {
@@ -179,7 +178,7 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
     },
     reset(): void {
       round++
-      conversation++
+      wanted = []
       loading = null
       told = false
       view = emptyRepos()

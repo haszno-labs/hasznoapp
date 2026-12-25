@@ -194,7 +194,8 @@ class LocalAgentSession implements AgentSession {
   }
 
   async forget(id: string): Promise<void> {
-    await this.connection?.request('session/delete', { sessionId: id })
+    if (!this.connection) throw new Error('Az agent nem fut.')
+    await this.connection.request('session/delete', { sessionId: id })
   }
 
   async prompt(text: string, context = '', files: AgentFile[] = []): Promise<void> {
@@ -406,7 +407,7 @@ class LocalAgentSession implements AgentSession {
   /** The owner's earlier message as it was shown: without the app's notes, and only with the names of the files. */
   private replayUser(content: Record<string, unknown> | undefined): void {
     const text = content?.type === 'image' ? '' : str(content?.text)
-    if (text === undefined || text.startsWith(CONTEXT_MARK) || /^\s*<context ref="/.test(text)) return
+    if (text === undefined || text.startsWith(CONTEXT_MARK) || /^\s*<context ref="|^\[Request interrupted by user/.test(text)) return
     const file = content?.type === 'image' || text.startsWith('[Image ') ? 'Kép' : /^\[@(.+)\]\(file:\/\/\/.*\)$/.exec(text)?.[1]
     if (file === undefined) return this.emit({ type: 'text', role: 'user', text: this.redactToken(text) })
     let name = file

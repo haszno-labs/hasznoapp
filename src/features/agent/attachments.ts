@@ -13,7 +13,8 @@ export function parseFiles(value: unknown): AgentFile[] | null {
   const files: AgentFile[] = []
   for (const item of value as Record<string, unknown>[]) {
     if (!item || typeof item !== 'object' || typeof item.name !== 'string') return null
-    const name = item.name.replace(/[\s/\\[\]]+/g, ' ').trim().slice(0, 100) || 'fájl'
+    // Whole characters only: half of an emoji could not be sent.
+    const name = Array.from(item.name.replace(/[\s/\\[\]]+/g, ' ').replace(/\p{Cs}/gu, '').trim()).slice(0, 100).join('') || 'fájl'
     const { mime, data, text } = item
     if (typeof text === 'string' && text.length <= TEXT_MAX) files.push({ name, text })
     else if (mime === 'image/jpeg' && typeof data === 'string' && data.length <= DATA_MAX && /^[A-Za-z0-9+/]+={0,2}$/.test(data)) files.push({ name, mime, data })

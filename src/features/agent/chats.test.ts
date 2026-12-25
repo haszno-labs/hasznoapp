@@ -37,6 +37,8 @@ test('attached files are taken only in the shape and size the panel makes', () =
   const image = { name: 'kép.png', mime: 'image/jpeg', data: 'AAAA' }
   assert.deepEqual(parseFiles(undefined), [])
   assert.deepEqual(parseFiles([{ ...image, extra: 1 }, { name: 'a/b\n.txt', text: 'alma' }]), [image, { name: 'a b .txt', text: 'alma' }])
+  assert.equal(parseFiles([{ name: '😀'.repeat(150), text: '' }])?.[0].name, '😀'.repeat(100))
+  assert.equal(parseFiles([{ name: 'a\ud83d', text: '' }])?.[0].name, 'a')
   for (const bad of ['x', [null], [{ name: 'a' }], [{ ...image, mime: 'text/html' }], [{ ...image, data: '<script>' }],
     [{ name: 'a', text: 'x'.repeat(200_001) }], Array(6).fill(image)]) assert.equal(parseFiles(bad), null)
 })
