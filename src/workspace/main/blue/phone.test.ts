@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; workflow?: PhoneState['workflow']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -328,6 +328,53 @@ test('a field that comes up later and is refused too costs only itself; a word t
   const before = t.sent.length
   await t.pass(10 * 60_000)
   assert.ok(t.sent.length - before < 40, `${t.sent.length - before}`)
+})
+
+test('a field that comes up at any time during the search does not cut the phone off, and the server gets all it knows', async () => {
+  const at = '2026-12-25T10:00:00.000Z'
+  const all = {
+    work: [WORK], takesFiles: true as const, app: { version: '0.8.21', asked: false }, pulls: [{ repo: 'a/b', number: 1, title: 'x', added: 1, removed: 0, draft: false, checks: 'passed' as const }],
+    workflow: { id: 'w', title: null, state: 'done' as const, startedAt: at, endedAt: at, phases: [] }
+  }
+  type Field = keyof typeof all
+  const fields = Object.keys(all) as Field[]
+  let most = 0
+  for (const [i, a] of fields.entries()) for (const b of fields.slice(i + 1)) for (const late of fields) for (let when = 2; when <= 12; when++) {
+    const t = rig(), name = `without ${a} and ${b}, ${late} at ${when}`
+    let states = 0, last: PhoneState | undefined
+    Object.assign(t, all, { [late]: undefined })
+    t.respond = (s) => {
+      if (!s.body.state) return answer()
+      if (++states === when) Object.assign(t, { [late]: all[late] })
+      if (s.body.state[a] || s.body.state[b]) return new Response('{}', { status: 400 })
+      last = s.body.state
+      return answer()
+    }
+    await t.on()
+    await t.pass(60_000)
+    Object.assign(t, { [late]: all[late] })
+    await t.pass(60_000)
+    assert.equal(t.phone.status().link, 'connected', name)
+    assert.deepEqual(fields.filter((f) => last?.[f]), fields.filter((f) => f !== a && f !== b), name)
+    most = Math.max(most, states)
+    t.phone.dispose()
+  }
+  assert.ok(most <= 24, `${most}`)
+})
+
+test('once a word the server refuses always is gone, what was left out for it comes back at once', async () => {
+  const t = rig()
+  t.work = [WORK]; t.takesFiles = true
+  t.ideas = { topic: 'x', state: 'done', startedAt: '', endedAt: null, thinkers: [], choosing: 'done', list: [] }
+  t.goal = 'rossz'
+  t.respond = (s) => s.body.state?.goal === 'rossz' ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(5 * 60_000)
+  assert.notEqual(t.phone.status().link, 'connected')
+  t.goal = 'jó'
+  await t.pass(2 * 60_000)
+  const last = t.sent.filter((s) => s.body.state).at(-1)!.body.state!
+  assert.deepEqual([!!last.work, last.takesFiles, last.pairsAgain, !!last.ideas, t.phone.status().link], [true, true, true, true, 'connected'])
 })
 
 test('a state that is too big goes without the pieces of work before a message is lost', () => {

@@ -1138,6 +1138,53 @@ test('a file on its way from the phone holds the new version back, also when the
   await r.call('blue.phone', false)
 }))
 
+/** BLUE has ended its turn, and nothing else holds the new version. */
+async function rests(t: Parameters<typeof until>[0], r: Rig): Promise<void> {
+  const { id } = (await r.state()).run!
+  await until(t, async () => { writeFileSync(path.join(r.box, 'blue', 'runs', id, 'blue', 'activity'), 'done'); await r.state(); return !r.busy(true) })
+}
+
+test('what the owner has allowed holds the new version back while it is carried out, also when it fails', { skip }, (t) => rig(t, false, async (r) => {
+  let go = (): void => undefined
+  const held = (): Promise<void> => new Promise((done) => { go = done })
+  await r.tool('message_machine', { ...ONE, text: 'Nézd át' })
+  r.knobs.typing = held()
+  r.knobs.refusal = new Error('x')
+  const { id } = (await r.asks())[0]!
+  writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done')
+  const said = r.call('blue.answer', id, true).then(() => true, () => false)
+  await until(t, async () => r.did('send').length === 1 && (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working')
+  assert.deepEqual([(await r.asks()).length, r.busy(true)], [0, true])
+  go()
+  assert.equal(await said, false)
+  await rests(t, r)
+
+  r.knobs.hold = held()
+  await r.tool('start_machine', START)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, async () => { writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done'); return r.did('open').length === 1 && (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working' })
+  assert.deepEqual([(await r.asks()).length, r.busy(true)], [0, true])
+  go()
+}))
+
+test('the owner\'s message that is typed at a later try holds the new version back, and no longer than that', { skip }, (t) => rig(t, false, async (r) => {
+  await rests(t, r)
+  for (const refusal of [undefined, new Error('x')]) {
+    r.knobs.typing = undefined
+    r.knobs.refusal = undefined
+    r.knobs.busy = 1
+    const before = r.did('send').length
+    assert.equal(await r.call('blue.machineSay', ONE.id, 'Szia'), 'queued')
+    let go = (): void => undefined
+    r.knobs.typing = new Promise((done) => { go = done })
+    r.knobs.refusal = refusal
+    await until(t, () => r.did('send').length === before + 2)
+    assert.equal(r.busy(true), true)
+    go()
+    await until(t, () => !r.busy(true))
+  }
+}))
+
 test('a task that BLUE started beside its own work holds the new version back until it stops', { skip }, (t) => rig(t, true, async (r) => {
   await r.tool('start_machine', START)
   writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done')

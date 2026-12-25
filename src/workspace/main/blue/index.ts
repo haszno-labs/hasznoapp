@@ -454,7 +454,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Types a message into a panel; what the agent did before it no longer counts as its answer. All that is written down
    *  about it is there before the agent can read it: it may have answered, or finished, before tmux says that the key is pressed.
    *  sending: more of that (busy: BLUE is in the middle of a turn); what it returns takes it back when the message surely did not go. */
-  async function tell(id: string, text: string, sending?: (busy: boolean) => () => void): Promise<void> {
+  const tell = (id: string, text: string, sending?: (busy: boolean) => () => void): Promise<void> => hold(() => typeTo(id, text, sending))
+  async function typeTo(id: string, text: string, sending?: (busy: boolean) => () => void): Promise<void> {
     const pane = await openPane(id), r = run()!.id
     let undo: (() => void) | null = null
     try {
@@ -752,6 +753,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let planOpen = false
   let follower: NodeJS.Timeout | null = null
   let following = false
+  /** Work this app has in hand that stands in no list, such as a message being typed: a restart would cut it in two. */
+  let inHand = 0
+  async function hold<T>(work: () => Promise<T>): Promise<T> {
+    inHand++
+    try { return await work() } finally { inHand-- }
+  }
   function dropAsks(gone: (a: BlueAsk) => boolean): BlueAsk[] {
     const dropped = asks.filter(gone)
     if (dropped.length) asks = asks.filter((a) => !dropped.includes(a))
@@ -1652,7 +1659,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** A rule of the owner lets it go without a card; never for a goal that is not the owner's own words. */
   const ruled = (ask: RuleAsk): boolean => run()?.ownWords === true && run()?.readElse === false && !!saved.account && keeper.rules.use(saved.account, ask)
   /** Written down before it is done, so nothing happens without a trace. */
-  async function perform(act: Act): Promise<string> {
+  const perform = (act: Act): Promise<string> => hold(() => carryOut(act))
+  async function carryOut(act: Act): Promise<string> {
     const m = await machine()
     if (era !== act.era) throw because('stopped', new UserError(GONE))
     note(BLUE_ID, 'machine', act.said)
@@ -1664,14 +1672,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The owner said yes or no to a machine ask. */
   async function decideMachine(ask: BlueMachineAsk, act: Act, yes: boolean, back: () => boolean): Promise<void> {
     if (!yes) return toldByApp(`A tulajdonos nem engedte: ${ask.title}. Ne kérd újra.`)
-    const job = perform(act).then(
+    const job = hold(() => perform(act).then(
       async (said) => { if (era === act.era) await toldByApp(ask.action === 'command' ? `Jóváhagyva: ${short(ask.details[0].value, 200)}. ${said}` : `Jóváhagyva, lefutott: ${ask.title}. ${said}`) },
       async (err: unknown) => {
         const open = staysOpen(err) && back() ? ` ${STILL_OPEN}` : '', how = notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'
         if (era === act.era) await toldByApp((run()?.phone ? `${how}: ${ask.title}.` : `${how} (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}`) + open)
         const why = whyOf(err), said = new UserError(`${how}: ${ask.title}. ${(!notSure(err) && reasonOf(err, 'act')) || 'Nézd meg a paneljét.'}`)
         throw why ? because(why, said) : said
-      })
+      }))
     if (ask.action !== 'start' && ask.action !== 'plan' && ask.action !== 'merge' && ask.action !== 'command') return job
     // These can take a minute: neither the window's call nor a stop from the phone waits for it.
     void job.catch(() => main.notify(ask.action === 'merge' ? 'BLUE: a beolvasztás nem sikerült' : ask.action === 'command' ? 'BLUE: a parancs nem indult el' : 'BLUE: az ügynök nem indult el', ask.title))
@@ -1835,7 +1843,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return await m.send(ask.agent, `[BLUE üzenete] ${ask.text}`, () => era === began, true) ?? 'typed'
   }
   /** Written down before it is typed, so nothing is ever sent without a trace. 'later': the panel is busy, and it has no mailbox. */
-  async function deliver(ask: BlueMessageAsk): Promise<keyof typeof SENT> {
+  const deliver = (ask: BlueMessageAsk): Promise<keyof typeof SENT> => hold(() => deliverNow(ask))
+  async function deliverNow(ask: BlueMessageAsk): Promise<keyof typeof SENT> {
     note(BLUE_ID, 'machine', `${ask.to}: ${ask.text}`)
     const began = era
     const ego = ask.agent.startsWith('ego:')
@@ -1861,7 +1870,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function sendLater(ask: BlueMessageAsk, left: number, began: number): void {
     const timer = setTimeout(() => {
       retries.delete(timer)
-      void typedTo(ask, began).then(
+      void hold(() => typedTo(ask, began).then(
         () => { if (era === began) sentTo(ask) },
         async (err: unknown) => {
           if (era !== began) return
@@ -1870,7 +1879,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           note(BLUE_ID, 'machine', `${notGone(err)}: ${ask.to}`)
           heardOthers()
           await toldByApp(failedTo(ask.to, err))
-        })
+        }))
     }, retryIn(left))
     timer.unref()
     retries.add(timer)
@@ -3194,7 +3203,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       madeTrees = made
       if (saved.machineAnswers && phone?.watched()) await answers.look(waiting)
       // What BLUE answers by itself goes to the owner only when it has left it to them.
-      tasks.seen(agents.map((a) => ({ ...a, folder: homeOf(a.folder) })), new Set(waiting.map((w) => w.id)), (id) => followed.has(id))
+      tasks.seen(agents.filter((a) => !flows.owns(a.id)).map((a) => ({ ...a, folder: homeOf(a.folder) })), new Set(waiting.map((w) => w.id)), (id) => followed.has(id))
       const left = new Set(answers.open().map((o) => o.id))
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
       // Their last words are read in the background; one of the next looks has them.
@@ -3496,11 +3505,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function sayLater(to: MachineAgent, text: string, left: number, began: number): void {
     const timer = setTimeout(() => {
       ownerRetries.delete(timer)
-      void (async () => {
+      void hold(async () => {
         const m = await ownersMachine()
         await sameAgent(m, to)
         await m.send(to.id, text, () => ownerEra === began)
-      })().catch((err: unknown) => {
+      }).catch((err: unknown) => {
         if (ownerEra !== began) return
         if (err instanceof PanelBusy && left > 1) return sayLater(to, text, left - 1, began)
         main.log('blue: say', err)
@@ -3519,7 +3528,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!to) throw new UserError(NOT_SENT)
     const began = ownerEra
     try {
-      await m.send(which, text, () => ownerEra === began)
+      await hold(() => m.send(which, text, () => ownerEra === began))
       return 'sent'
     } catch (err) {
       if (!(err instanceof PanelBusy) || ownerEra !== began) { main.log('blue: say', err); throw new UserError(notSure(err) ? NOT_SURE : NOT_SENT) }
@@ -3728,7 +3737,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await phone?.set(saved.phone)
   })
 
-  async function answerAsk(id: string, yes: boolean): Promise<void> {
+  const answerAsk = (id: string, yes: boolean): Promise<void> => hold(() => answerNow(id, yes))
+  async function answerNow(id: string, yes: boolean): Promise<void> {
     expire()
     const ask = asks.find((a) => a.id === id)
     if (!ask) throw new UserError(GONE)
@@ -3758,7 +3768,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (yes) {
         note(BLUE_ID, 'machine', ask.kind === 'machine' ? ask.title : '')
         // Starting can take a minute: the window's call does not wait for it.
-        void planned.renew().then(closePlan).catch((err) => main.log('blue: plan', err))
+        void hold(() => planned.renew().then(closePlan)).catch((err) => main.log('blue: plan', err))
         return
       }
       planned.abandon()
@@ -3831,7 +3841,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     busy: (asked = false): boolean => {
       const r = run()
       // These live in this app's memory only, also after the run has ended.
-      if (starting || flowRuns() || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || awaited.size > 0 || planOpen || grantNow() || phone?.busy()) return true
+      if (starting || answering || following || inHand > 0 || flowRuns() || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || awaited.size > 0 || planOpen || grantNow() || phone?.busy()) return true
       if (r?.state !== 'running') return false
       if (r.agents.find((a) => a.id === BLUE_ID)?.state === 'working' || activeWorkers(r).some((a) => a.state === 'working') || r.ideas?.state === 'running') return true
       // What the agents of this run began with is known to this app only: BLUE may still check or merge their work.

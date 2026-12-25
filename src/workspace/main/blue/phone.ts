@@ -6,6 +6,7 @@ import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion, FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
+import { outwardName, withoutPlaces } from './outward'
 import type { Open } from './answers'
 import { CAPTION_MAX, PICTURES_MAX } from './pictures'
 import { parseOffer, type FileOffer } from './phone-file'
@@ -112,6 +113,8 @@ const cut = (text: string, max: number): string => text.slice(0, max).replace(/[
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
 // Hidden before it is cut: half a key no longer looks like one.
 const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, WHOLE)), max)
+/** What an agent of a workflow answered: often a list of files, so without where they lie. */
+const said = (text = ''): { said?: string } => { const words = out(text.split('\n').map(withoutPlaces).join('\n'), 600).trim(); return words ? { said: words } : {} }
 /** Hiding takes long on a long text without spaces, and this runs in the main process. */
 const WHOLE = 8000
 /** What is kept of a step: hidden first, and without the last word of a cut text, which may be the beginning of a key. */
@@ -209,8 +212,8 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     messages,
     ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
-    ...(r?.workflow ? { workflow: { id: r.workflow.id, title: words ? out(r.workflow.title, 80) : null, state: r.workflow.state, startedAt: r.workflow.startedAt, endedAt: r.workflow.endedAt, phases: r.workflow.phases.map((p) => ({ title: words ? out(p.title, 60) : null,
-      agents: p.agents.map((a, i) => ({ name: words ? out(a.name, 80) : `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...(words && a.said ? { said: out(a.said, 600) } : {}) })) })) } } : {}),
+    ...(r?.workflow ? { workflow: { id: r.workflow.id, title: words ? outwardName(r.workflow.title, 80) : null, state: r.workflow.state, startedAt: r.workflow.startedAt, endedAt: r.workflow.endedAt, phases: r.workflow.phases.map((p) => ({ title: words ? outwardName(p.title, 60) : null,
+      agents: p.agents.map((a, i) => ({ name: (words && outwardName(a.name, 80)) || `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...said(words ? a.said : undefined) })) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
       const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|remove_work)$/.test(s.tool)
@@ -339,42 +342,59 @@ const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.r
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
 
 /** Finds out which groups a server refuses, in as many tries as there are groups, about twice: first each of the free ones is left out
- *  alone, the newest first; then all of them, and those it takes come back one by one. Older groups go one after another. */
-function createSparing(): { /** What is left out of the next state. */ out(): number[]; /** The next state has one more group than what the server took. */ adding(): boolean; /** false: there is nothing left to try. */ refused(present: readonly number[]): boolean; /** true: there is one more to try at once. */ taken(): boolean } {
-  let out: number[] = [], next: number[][] = []
-  /** Left out together, so each may be known after all. all: that try. */
-  let doubtful: number[] = [], all: number[] | null = null
-  /** So many were left out before. */
-  let known = 0
-  let trying: number | null = null
+ *  alone, the newest first; then all of them, and those it takes come back one by one. Older groups go one after another. A group may
+ *  come up at any time during the search: it is left out too, and has its own try to come back. present: the groups in the whole state. */
+function createSparing(): { /** What is left out of the next state. */ out(): number[]; /** The next state has one more group than what the server took. */ adding(): boolean; /** false: there is nothing left to try. */ refused(present: readonly number[]): boolean; /** true: there is one more to try at once. */ taken(present: readonly number[]): boolean } {
+  let out: number[] = []
+  /** Of the last state it took. */
+  let known: number[] = []
+  /** base: left out before this search. singles: still to be left out alone; alone: have been. all: all are left out together. */
+  let search: { base: number[]; singles: number[]; alone: number[]; all: boolean; /** Not even that helped. */ end: boolean } | null = null
+  /** Left out together, so each may be known after all; the first of them is in the next state. */
+  let doubtful: number[] = [], trying: number | null = null
   const addOne = (): boolean => {
-    // Without only one of them it was refused already.
-    trying = out.length - known > 2 ? doubtful.shift() ?? null : null
-    return trying !== null
+    for (;;) {
+      trying = doubtful.shift() ?? null
+      if (trying === null || !search) { search = null; return trying !== null }
+      const { base, alone, end } = search, left = out.filter((i) => i !== trying && !base.includes(i))
+      // With only that one left out, or none, it was refused already; all others have come back since.
+      if (end || left.length > 1 || (left.length === 1 && !alone.includes(left[0]!))) return true
+    }
   }
   return {
     out: () => trying === null ? out : out.filter((i) => i !== trying),
     adding: () => trying !== null,
     refused(present) {
-      if (trying !== null) { addOne(); return true }
-      if (!next.length && !all) {
-        const more = present.filter((i) => !out.includes(i)), free = more.filter((i) => i < FREE)
-        known = out.length
-        all = [...out, ...free]
-        doubtful = free.length > 1 ? free : []
-        const old = more.filter((i) => i >= FREE)
-        next = [...(free.length > 1 ? free.map((i) => [...out, i]) : []), ...(free.length ? [all] : []), ...old.map((_, n) => [...all!, ...old.slice(0, n + 1)])]
+      const more = present.filter((i) => !out.includes(i))
+      if (trying !== null) {
+        // One that came up meanwhile may be the reason: the same try again without it.
+        const late = more.filter((i) => !known.includes(i))
+        if (late.length) { out = [...out, ...late]; doubtful.push(...late) } else addOne()
+        return true
       }
-      const less = next.shift()
-      if (!less) return false
-      out = less
-      return true
+      if (!search) {
+        doubtful = []
+        const free = more.filter((i) => i < FREE)
+        search = { base: out, singles: free.length > 1 ? free : [], alone: [], all: false, end: false }
+      }
+      const one = search.singles.shift()
+      if (one !== undefined) { search.alone.push(one); out = [...search.base, one]; return true }
+      search.all = true
+      const free = more.filter((i) => i < FREE), next = free.length ? free : more.slice(0, 1)
+      search.end = !next.length
+      out = [...out, ...next]
+      return !search.end
     },
-    taken() {
-      if (trying !== null) { out = out.filter((i) => i !== trying); return addOne() }
-      const found = out === all
-      next = []; all = null
-      return found && addOne()
+    taken(present) {
+      if (trying !== null) out = out.filter((i) => i !== trying)
+      known = present.filter((i) => !out.includes(i))
+      if (trying !== null) return addOne()
+      if (search?.all) {
+        const { base, end } = search, left = out.filter((i) => !base.includes(i))
+        // After the end it was no group at all. A server that lacks an older one lacks all before it.
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : left
+      }
+      return addOne()
     }
   }
 }
@@ -671,7 +691,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     denied = 0
     lastSent = json
     syncedAt = deps.now()
-    const oneMore = sparing.taken()
+    const oneMore = sparing.taken(groupsIn(whole))
     for (const a of acks) due.delete(a.id)
     const wasOpen = pollMs <= ACTIVE_MS
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
