@@ -49,6 +49,8 @@ export interface PhoneState {
   questions?: FarQuestion[]
   /** What the team has done in this run, oldest first. */
   steps?: PhoneStep[]
+  /** The names of the owner's projects in the workspace, never their folders: the phone offers them beside the message. */
+  projects?: string[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
@@ -334,7 +336,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -374,7 +376,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

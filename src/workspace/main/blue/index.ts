@@ -21,8 +21,8 @@ import { historyForBlue, searchRuns } from './history'
 import { createStanding, farOf, questionId, REPLY, type Far } from './far'
 import { createLimits, systemFreeMemory, type Program } from './limits'
 import {
-  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
-  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
+  activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
+  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
@@ -49,6 +49,7 @@ const GONE = 'Ez a kérés már nem érvényes.'
 const START_MS = 90_000
 /** How long the panels shown on the phone are good. */
 const FAR_MS = 5000
+const PROJECTS_MS = 60_000
 /** How often BLUE looks for questions of the other agents, and how long it may think about one. */
 const ANSWERS_MS = 15_000
 const THINK_MS = 120_000
@@ -121,6 +122,8 @@ export interface BlueDeps {
   usage?: () => Promise<ProviderUsage[]>
   /** Bytes; stands in for the computer's figure in tests. */
   freeMemory?: () => number | null
+  /** The owner's projects in the workspace: BLUE finds a folder by its name. */
+  projects?: () => Promise<{ name: string; path: string }[]>
   /** The small window: its state, and what it shows. */
   extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
 }
@@ -137,7 +140,7 @@ function freeMemory(): number | null {
   try { return Math.round(Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))![1]) / 1024) } catch { return null }
 }
 
-interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean
+interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE that went into the chat: the time of its file, and when that was looked at. */ answeredAt: number; shownAt: number; reported: boolean; nudged: boolean
   /** When it was started, or its last start question went away. */ since: number
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
@@ -198,7 +201,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const dirOf = (runId: string, agentId: string): string => path.join(root, 'runs', runId, agentId)
   const liveOf = (id: string): Live => {
     let l = live.get(id)
-    if (!l) live.set(id, l = { seenAt: 0, toldAt: Date.now(), reported: false, nudged: false, since: now(), given: false, begun: false })
+    if (!l) live.set(id, l = { seenAt: 0, toldAt: Date.now(), answeredAt: 0, shownAt: 0, reported: false, nudged: false, since: now(), given: false, begun: false })
     return l
   }
 
@@ -274,7 +277,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const put = (name: string, text: string): void => writeFileSync(path.join(dir, name), text, { mode: 0o600 })
     put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }))
     // The agents have no file tools; this also closes the way of a file named in a message.
-    put('settings.json', JSON.stringify({ ...JSON.parse(claudeSettings(dir, null)) as object, permissions: { deny: ['Read(//**)'] } }))
+    const settings = JSON.parse(claudeSettings(dir, null)) as { hooks: Record<string, unknown> }
+    // What BLUE wrote at the end of its turn: before "done", so that it is there when the app looks.
+    if (agent.id === BLUE_ID) settings.hooks.Stop = [{ hooks: [{ type: 'command', command: answerHook(dir) }] }]
+    put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
     put('system.txt', o.system)
     put('task.txt', noFiles(o.task))
     put('start.sh', launchScript({ claude, dir, name: agent.name }))
@@ -326,6 +332,27 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   // ── Has it begun? ───────────────────────────────────────────────────────
 
+  /** The words BLUE ended its turn with stand in its panel, where the owner does not look: they go into the chat, once. */
+  function showAnswer(r: BlueRun): void {
+    const file = path.join(dirOf(r.id, BLUE_ID), 'answer.json'), l = liveOf(BLUE_ID)
+    let at: number, text: string
+    try {
+      at = statSync(file).mtimeMs
+      if (at <= l.answeredAt) return
+      text = lastWords(readFileSync(file, 'utf8'))
+    } catch { return }
+    // Not the time of the file: the last answer itself came into the chat a moment after its file.
+    const since = l.shownAt
+    Object.assign(l, { answeredAt: at, shownAt: Date.now() })
+    if (!text || r.survey) return
+    // Of this turn only: the same short answer may come again. After a start of the app (since is 0) the last ones, whatever their turn.
+    const said = r.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && Date.parse(m.at) > since)
+    // Said with tell_owner already, or the turn ended with finish_run, whose summary stands there.
+    if (said.slice(-10).some((m) => m.text === text || m.text === r.summary)) return
+    note(BLUE_ID, 'owner', text)
+    l.shownAt = Date.now()
+    main.notify('BLUE', text.slice(0, 200))
+  }
   /** What its hooks have last written; null while Claude Code has run none. */
   function activityOf(id: string): { at: number; activity: ReturnType<typeof parseActivity> } | null {
     const f = path.join(dirOf(run()?.id ?? '', id), 'activity')
@@ -505,7 +532,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The rest of the computer is for a run the owner has started in their own words; from the phone only with their switch. */
   const mayLeaveShop = (): boolean => {
     const r = run()
-    return r?.shop != null && saved.machine && (r.shopOnly === false || (afar() && r.ownWords === true && !r.survey && !r.scheduled))
+    if (!r || !saved.machine) return false
+    // Asked from the phone, with the owner's switch, the computer needs no webshop to be chosen.
+    return (r.shop != null && r.shopOnly === false) || (afar() && r.ownWords === true && !r.survey && !r.scheduled)
   }
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const b = await browser()
@@ -596,7 +625,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine()
     if (name === 'list_machine') {
       const agents = await m.list()
-      return ok({ agents, collisions: (await places(agents)).collisions })
+      const known = await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? []
+      // A folder whose name would have to be cleaned is left out: a changed path leads nowhere.
+      const projects = known.filter((p) => short(p.path, 500) === p.path).slice(0, 50).map((p) => ({ name: short(p.name, 100), folder: p.path }))
+      return ok({ agents, collisions: (await places(agents)).collisions, projects })
     }
     if (name === 'start_machine') return startMachine(m, args)
     if (name === 'propose_plan') return proposePlan(m, args)
@@ -978,11 +1010,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const stop = blocker(pull)
       if (stop) return refused(stop)
       const title = `Pull request beolvasztása: ${repo} #${number}`
-      return await actOut({ action: 'merge', title, why, risk: 'high', details: [
+      const details = [
         { label: 'Tároló', value: repo }, { label: 'Pull request', value: `#${number} ${pull.title}` }, { label: 'Ág', value: `${pull.branch} → ${pull.base}` },
         { label: 'Szerző', value: pull.author || 'ismeretlen' }, { label: 'Honnan', value: !pull.from ? 'ismeretlen tároló' : pull.from.toLowerCase() === repo.toLowerCase() ? 'ugyanebből a tárolóból' : `MÁSIK tárolóból (fork): ${pull.from}` },
         { label: 'GitHub-ellenőrzések', value: CHECKS[pull.checks] }, { label: 'Review', value: REVIEWS[pull.review] ?? 'nem kért a tároló' }, { label: 'Mód', value: method === 'squash' ? 'squash (egy commit lesz belőle)' : 'merge commit' }, { label: 'Commit', value: pull.head.slice(0, 12) }
-      ] }, `Beolvasztás: ${repo} #${number} (${method})`, async () => {
+      ]
+      // The phone may decide it too, with every one of these facts, but only while the owner's switch lets it lead the computer.
+      return await actOut({ action: 'merge', title, why, risk: 'high', details }, `Beolvasztás: ${repo} #${number} (${method})`, async () => {
         // The yes may have come much later: only what the owner saw is merged.
         const now = (await r.pull(atHome(folder), number))
         if (now.repo !== repo || !sameAsShown(now.pull, pull)) throw new UserError('The pull request has changed since the owner saw it. Look at it again and ask again.')
@@ -990,7 +1024,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (late) throw new UserError(late)
         await r.merge(repo, number, pull.head, method)
         return `Merged ${repo} #${number} (${method}).`
-      })
+      }, undefined, { title, why, risk: 'high', details })
     } catch (err) {
       if (err instanceof RepoError) return refused(err.message)
       if (err instanceof UserError) throw err
@@ -1827,6 +1861,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const l = liveOf(a.id)
         if (!answering) await lookAtStart(a)
         if (starts.has(a.id)) continue
+        if (a.id === BLUE_ID) showAnswer(run()!)
         const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
         if (at <= l.seenAt || at < l.toldAt || !activity) continue
         l.seenAt = at
@@ -1911,7 +1946,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           }
           // What the agents did while the app was closed still counts; what was already told does not count again.
           const spoke = (id: string): boolean => r.messages.some((m) => m.from === id)
-          for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle', since: now(), given: spoke(a.id), begun: spoke(a.id) })
+          for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, answeredAt: 0, shownAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle', since: now(), given: spoke(a.id), begun: spoke(a.id) })
           watchPanels()
           restorePlan()
           return
@@ -2245,6 +2280,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   })
   // ── …and the panels, on the phone ───────────────────────────────────────
 
+  /** The ones BLUE can find too: see list_machine. */
+  let seenProjects: { at: number; names: string[] } | null = null
+  async function projectNames(): Promise<string[]> {
+    if (!seenProjects || now() - seenProjects.at > PROJECTS_MS) {
+      const known = await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? []
+      seenProjects = { at: now(), names: [...new Set(known.filter((p) => short(p.path, 500) === p.path).map((p) => hideSecrets(short(oneLine(p.name), 80))).filter(Boolean))].slice(0, 50) }
+    }
+    return seenProjects.names
+  }
   const standing = createStanding(now)
   let seenFar: { at: number; words: boolean; far: Far } | null = null
   /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
@@ -2448,7 +2492,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const mine = saved.account === account(key)
       const shown = mine ? asks.flatMap((a) => phoneAsk(a) ?? []) : []
       const others = mine && fromAfar() ? await far() : null
-      return { takesPictures: true, ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
+      // Names like those of the panels: with the second switch only.
+      const projects = mine && phoneWords() ? await projectNames() : []
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
     },
     shops: shopsOf,
     picture(key, id) {

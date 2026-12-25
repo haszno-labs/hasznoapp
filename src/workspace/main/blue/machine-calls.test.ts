@@ -1,7 +1,7 @@
 // BLUE leading the computer's agents: what waits for the owner's yes, what is tried again and followed, what is dropped.
 // The agents and tmux are stand-ins: nothing here touches a real panel.
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState } from '../../types'
@@ -469,6 +469,7 @@ test('with both switches the phone sees the panels and their question, and its a
   await phoned(t, r)
   await until(t, () => r.phone.state?.panels?.length === 2)
   assert.deepEqual(r.phone.state!.panels, [{ name: 'Agent 1', state: 'working' }, { name: 'Agent 2', state: 'waiting' }])
+  assert.deepEqual(r.phone.state!.projects, ['opus-5.6'])
   assert.equal(r.phone.state!.questions?.length, 0)
   r.knobs.skew += 60_000
   await until(t, () => r.phone.state?.questions?.length === 1)
@@ -500,6 +501,23 @@ test('without the second switch the phone sees that a panel asks, not what, and 
   r.knobs.inbox.push({ id: id(23), kind: 'reply', text: 'Igen', shop: null, ask: q!.id })
   await until(t, () => r.phone.acks.some((a) => a.id === id(23)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(23))!.ok, r.did('send').length], [false, 0])
+}))
+
+test('BLUE gets the owner\'s projects by name and folder', { skip }, (t) => rig(t, false, async (r) => {
+  const { projects } = JSON.parse((await r.tool('list_machine')).content[0]!.text!) as { projects: unknown }
+  assert.deepEqual(projects, [{ name: 'opus-5.6', folder: '/home/teszt/trading/opus-5.6' }])
+}))
+
+test('a run started from the phone without a webshop reaches the computer too, only with the switch', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.stop')
+  // Haszno names no webshop, as for an owner of several who chose none.
+  r.knobs.shop = async () => { throw new Error('no webshop') }
+  await phoned(t, r)
+  assert.equal((await r.state()).run!.shop, null)
+  assert.equal((await r.tool('list_machine')).isError, undefined)
+  await r.call('blue.machinePhone', false)
+  assert.equal((await r.tool('list_machine')).isError, true)
   await r.call('blue.phone', false)
 }))
 
@@ -525,4 +543,26 @@ test('another profile or account always waits for the owner, also when BLUE may 
   await r.tool('start_machine', { ...START, account: 'claude4' })
   assert.equal((await r.state()).asks.length, 1)
   assert.equal(r.calls.length, 0)
+}))
+
+test('the words BLUE ends its turn with come into the chat, once, and not beside the same words', { skip }, (t) => rig(t, false, async (r) => {
+  const said = async (): Promise<string[]> => (await r.state()).run!.messages.filter((m) => m.from === 'blue' && m.to === 'owner').map((m) => m.text)
+  const dir = path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue')
+  const end = (text: string): void => {
+    writeFileSync(path.join(dir, 'answer.json'), JSON.stringify({ last_assistant_message: text }))
+    writeFileSync(path.join(dir, 'activity'), 'done')
+  }
+  end('Két ügynök dolgozik.')
+  await until(t, async () => (await said()).length === 1)
+  await r.tool('tell_owner', { text: 'Megnézem.' })
+  end('Megnézem.')
+  // Longer than one look of the app.
+  for (let i = 0; i < 50; i++) await settle()
+  assert.equal((await said()).length, 2)
+  end('Kész vagyok.')
+  await until(t, async () => (await said()).includes('Kész vagyok.'))
+  // The same words in a later turn are an answer again.
+  end('Kész vagyok.')
+  await until(t, async () => (await said()).length === 4)
+  assert.deepEqual(await said(), ['Két ügynök dolgozik.', 'Megnézem.', 'Kész vagyok.', 'Kész vagyok.'])
 }))
