@@ -1,7 +1,8 @@
 // BLUE leading the computer's agents: what waits for the owner's yes, what is tried again and followed, what is dropped.
 // The agents and tmux are stand-ins: nothing here touches a real panel.
+import { request } from 'node:http'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState } from '../../types'
@@ -565,4 +566,46 @@ test('the words BLUE ends its turn with come into the chat, once, and not beside
   end('Kész vagyok.')
   await until(t, async () => (await said()).length === 4)
   assert.deepEqual(await said(), ['Két ügynök dolgozik.', 'Megnézem.', 'Kész vagyok.', 'Kész vagyok.'])
+}))
+
+const terminal = (r: Rig, method: string, at: string): Promise<{ code: number; text: string }> => new Promise((resolve, reject) => {
+  request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: at, method }, (res) => {
+    let text = ''
+    res.setEncoding('utf8').on('data', (d: string) => { text += d }).on('end', () => resolve({ code: res.statusCode!, text }))
+  }).on('error', reject).end()
+})
+
+test('`blue phone on` switches nothing on until the owner says yes on the phone; off works at once', { skip }, (t) => rig(t, false, async (r) => {
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400) // no phone is linked
+  await phoned(t, r)
+  const on = async (): Promise<boolean[]> => { const s = await r.state(); return [s.machinePhone, s.machinePhoneWords] }
+  const wanted = async (): Promise<string> => {
+    assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 200)
+    await until(t, () => r.phone.state!.asks.length === 1)
+    return r.phone.state!.asks[0]!.id
+  }
+  const first = await wanted()
+  assert.equal(r.phone.state!.asks[0]!.risk, 'high')
+  assert.deepEqual(await on(), [false, false])
+  // Asked again it is the same one.
+  await terminal(r, 'POST', '/phone?to=on')
+  r.knobs.inbox.push({ ...answer(31, first), text: 'no' })
+  await until(t, () => r.phone.state!.asks.length === 0)
+  assert.deepEqual(await on(), [false, false])
+  assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400) // not again right after a no
+  r.knobs.skew += 11 * 60_000
+  // One that has run out is no yes any more.
+  const late = await wanted()
+  r.knobs.skew += 11 * 60_000
+  r.knobs.inbox.push(answer(32, late))
+  await until(t, () => r.phone.acks.some((a) => a.id === id(32)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(32))!.ok, await on()], [false, [false, false]])
+  await until(t, () => r.phone.state!.asks.length === 0)
+  r.knobs.inbox.push(answer(33, await wanted()))
+  await until(t, async () => (await on()).every(Boolean))
+  assert.match((await terminal(r, 'GET', '/phone')).text, /irányíthatja a gépet: be\n.*olvashatók: be/)
+  assert.equal((await terminal(r, 'POST', '/phone?to=off')).code, 200)
+  assert.deepEqual(await on(), [false, false])
+  await r.call('blue.phone', false)
 }))
