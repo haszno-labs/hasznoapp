@@ -9,6 +9,9 @@ blue --wait "feladat"        megvárja a végét, és kiírja az összegzést
 blue status                  ki min dolgozik most
 blue wait                    megvárja, amíg BLUE elkészül (legfeljebb 30 perc)
 blue stop                    leállítja a csapatot
+blue phone                   mit tehet a telefon: a két kapcsoló állása
+blue phone on                bekapcsolná mindkettőt: a telefonodon kell jóváhagynod
+blue phone off               kikapcsolja mindkettőt
 BLUE csak vázlatot ment, közzétenni nem tud. Hosszú szöveg a bemenetről: blue - < feladat.txt
 EOF
 }
@@ -48,6 +51,11 @@ case ${1:-help} in
   status) say GET /status </dev/null; exit ;;
   wait) wait_done; exit ;;
   stop) say POST /stop </dev/null; exit ;;
+  phone) case ${2:-status} in
+    status) say GET /phone </dev/null; exit ;;
+    on | off) say POST "/phone?to=$2" </dev/null; exit ;;
+    *) usage >&2; exit 2 ;;
+  esac ;;
 esac
 shop='' wait='' plan=''
 while :; do
