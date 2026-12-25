@@ -640,7 +640,7 @@ test('what auto mode has blocked is run once or left from the phone; left, it is
   assert.match((await r.tool('prompt_machine', { id: WANTS.id })).content[0]!.text!, /[Nn]o /)
   assert.equal((await r.tool('choose_machine', { id: WANTS.id, key: '1', why: 'Mehet.' })).isError, true)
   // Only what the server takes: nothing says how it is answered.
-  assert.deepEqual(q, { id: q!.id, name: q!.name, kind: 'permission', text: BLOCKED.text, options: BLOCKED.options })
+  assert.deepEqual(q, { id: q!.id, agent: r.phone.state!.panels!.find((p) => p.name === q!.name)!.id, name: q!.name, kind: 'permission', text: BLOCKED.text, options: BLOCKED.options })
   r.knobs.inbox.push({ id: id(61), kind: 'choose', text: '2', shop: null, ask: q!.id })
   await until(t, () => r.phone.acks.some((a) => a.id === id(61) && a.ok))
   await until(t, () => !r.phone.state?.questions?.length)
@@ -689,6 +689,50 @@ test('the owner writes from the phone to a panel that asks nothing, also between
   r.knobs.inbox.push({ id: id(52), kind: 'tell', text: '/clear', shop: null, ask: to.id })
   await until(t, () => r.did('send').length === 1)
   assert.deepEqual(r.did('send')[0], ['send', 'tmux:default:%1', 'A tulajdonos üzenete telefonról: /clear'])
+  await r.call('blue.phone', false)
+}))
+
+test('a panel\'s own conversation goes to the phone while its chat is open there, and never without the second switch', { skip }, (t) => rig(t, false, async (r) => {
+  const put = (file: string, text: string): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text) }
+  const session = '11111111-1111-4111-8111-111111111111'
+  put(path.join(r.box, '.claude/sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: session, startedAt: Date.now() }))
+  put(path.join(r.box, '.claude/projects/-x', `${session}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u-1', message: { role: 'user', content: 'A tulajdonos üzenete telefonról: Kész?' } }))
+  r.knobs.agents = [agent(1, { pid: process.pid }), agent(2)]
+  const [one, two] = r.knobs.agents.map(taskId) as [string, string]
+  r.phone.wanted = [one]
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.panels?.length === 2)
+  assert.deepEqual([r.phone.state!.panels!.map((p) => p.chat), r.phone.chats], [[undefined, undefined], []])
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => r.phone.chats.length === 1)
+  assert.deepEqual(r.phone.state!.panels!.map((p) => p.chat), [true, true])
+  assert.deepEqual([r.phone.chats[0]!.agent, r.phone.chats[0]!.chat], [one, { source: 'record', items: [{ id: 'u-1', kind: 'owner', text: 'Kész?' }] }])
+  // What runs there keeps no record that can be found: its screen, also between two tasks.
+  await r.call('blue.stop')
+  r.phone.wanted = [two]
+  await until(t, () => r.phone.chats.length === 2)
+  assert.deepEqual([r.phone.chats[1]!.agent, r.phone.chats[1]!.chat], [two, { source: 'screen', items: [{ id: 'screen', kind: 'screen', text: 'első sor\nKész: három fájl' }] }])
+  // Switched off while the screen is read.
+  let release!: (screen: string) => void
+  let reached = false
+  const held = new Promise<string>((done) => { release = done })
+  Object.defineProperty(r.knobs, 'screen', { get: () => { reached = true; return held } })
+  await until(t, () => reached)
+  await r.call('blue.machinePhoneWords', false)
+  release('titkos képernyő')
+  await until(t, () => r.phone.state?.panels?.every((p) => !p.chat) === true)
+  r.phone.wanted = [one, two]
+  for (let i = 0; i < 5; i++) await settle()
+  assert.equal(r.phone.chats.length, 2)
+  // Nobody has the page open, so the next sync is a minute away: the server hears of the switch at once all the same.
+  r.phone.wanted = undefined
+  r.knobs.poll = 60
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => r.phone.state?.panels?.every((p) => p.chat) === true)
+  for (let i = 0; i < 5; i++) await settle()
+  await r.call('blue.machinePhoneWords', false)
+  await until(t, () => r.phone.state?.panels?.every((p) => !p.chat) === true)
   await r.call('blue.phone', false)
 }))
 

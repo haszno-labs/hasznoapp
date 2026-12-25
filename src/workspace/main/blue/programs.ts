@@ -38,7 +38,7 @@ export interface ProgramsDeps { gx: string | null; cue: string | null; authmux?:
 
 const homeOf = (env: Record<string, string>): string => env.HOME || homedir()
 /** Where authmux keeps the owner's further Claude accounts. */
-const accountsDir = (env: Record<string, string>): string => path.join(homeOf(env), '.claude-accounts')
+export const accountsDir = (env: Record<string, string>): string => path.join(homeOf(env), '.claude-accounts')
 
 const quoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 /** What starts Claude Code in a panel. Through cue the profile is always named, and so is what stays off, at least one MCP
