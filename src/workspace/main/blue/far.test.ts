@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
-import { createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short } from './far'
+import { createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
 import type { MachineAgent } from './machine'
 
 const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `✳ Ablak ${n}`, where: `a:0.${n} titkos-mappa`, folder: '/home/x/titkos-mappa', state: 'idle', ...more })
@@ -57,6 +57,17 @@ test('a question calls the owner after it has stood a minute; other words are an
   assert.deepEqual(standing([asks(1, { text: 'Zöld legyen?' })]), [])
   assert.match(questionId(asks(1)), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/)
   assert.notEqual(questionId(asks(1)), questionId(asks(2)))
+})
+
+test('while the owner has the phone page open a question goes out after two looks, and is not news again when they close it', () => {
+  let now = 0, watched = true
+  const standing = createStanding(() => now, () => watched)
+  assert.deepEqual(standing([asks(1)]), [])
+  now = WATCHED_MS
+  assert.deepEqual(standing([asks(1), asks(2)]), [asks(1)])
+  watched = false
+  now += WATCHED_MS
+  assert.deepEqual(standing([asks(1), asks(2)]), [asks(1)])
 })
 
 test('the time runs from when an agent was seen to begin; what ran before the first look, or while nobody looked, has none', () => {

@@ -122,6 +122,8 @@ A kapcsoló a **BLUE csapata** oldalon van, az **Egész gép** kapcsolótól kü
 oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot.
 
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
+  Közben egy kérést nyitva tart, amelyre a haszno.com azonnal válaszol, ha írtál; ebben a kérésben és a válaszában nincs üzenet, csak annyi, hogy van-e mit lekérni.
+  Amíg a telefonos oldal nyitva van, egy ügynök kérdése is pár másodperc után megjelenik rajta, egyébként egy perc után. Ha BLUE az ügynökök kérdéseire is válaszol, ez arra igaz, amiről mindenképp te döntesz.
   Ezért a gépnek és az appnak bekapcsolva kell maradnia, és módosítási jogú Haszno-kulcs kell (a bolt tulajdonosáé).
 - **Ami a haszno.com-on át megy:** a te üzeneteid, a legutóbbi tíz feladatod első sora és összefoglalója (a gépnél beírtaké is; ha BLUE közben a gépedet is nézte, az összefoglaló csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval), BLUE neked írt válaszai és összefoglalója, az összegyűjtött ötletek (ha BLUE a gépen is dolgozott, csak az, hogy hol tart), a mentett vázlatok listája, az ügynökök neve és állapota,
   a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**

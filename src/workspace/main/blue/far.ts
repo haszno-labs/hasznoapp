@@ -20,6 +20,8 @@ export const PANELS_MAX = 38
 export const QUESTIONS_MAX = 10
 /** A question stands this long before it calls the owner: they may be sitting in front of it. */
 export const STANDS_MS = 60_000
+/** …and this long while the owner has the phone page open: long enough to be no screen in motion. */
+export const WATCHED_MS = 2000
 const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
 /** The same while the same words stand in the same panel; it tells the server nothing of either. */
@@ -84,13 +86,13 @@ export function createClock(now: () => number): (list: readonly { id: string; bu
   }
 }
 
-/** Which questions have stood long enough. */
-export function createStanding(now: () => number): (waiting: readonly BlueWaiting[]) => BlueWaiting[] {
-  let since = new Map<string, number>()
+/** Which questions have stood long enough. One that has gone out stays, though the owner closes the phone page: it must not be news twice. */
+export function createStanding(now: () => number, watched: () => boolean = () => false): (waiting: readonly BlueWaiting[]) => BlueWaiting[] {
+  let since = new Map<string, { at: number; out: boolean }>()
   return (waiting) => {
-    const at = now()
-    since = new Map(waiting.map((w) => [questionId(w), since.get(questionId(w)) ?? at]))
-    return waiting.filter((w) => at - since.get(questionId(w))! >= STANDS_MS)
+    const at = now(), needed = watched() ? WATCHED_MS : STANDS_MS
+    since = new Map(waiting.map((w) => [questionId(w), since.get(questionId(w)) ?? { at, out: false }]))
+    return waiting.filter((w) => { const q = since.get(questionId(w))!; return q.out ||= at - q.at >= needed })
   }
 }
 

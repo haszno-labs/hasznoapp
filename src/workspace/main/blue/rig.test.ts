@@ -170,6 +170,7 @@ esac
     fetch: (async (url: string, init: RequestInit) => {
       if (url.endsWith('/api/auth/ai-usage')) return Response.json({ usage: Object.entries(knobs.accountUse).map(([account, usedPct]) => ({ provider: 'claude', account, fiveHour: { usedPct, resetsAt: null }, weekly: null, reportedAt: '2026-12-25T10:00:00.000Z' })) })
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      if (url.endsWith('/api/blue/device/wait')) return new Response(null, { status: 404 })
       if (url.includes('/api/blue/device/picture/')) {
         phone.fetched.push(url)
         return knobs.ownerPicture ? new Response(new Uint8Array(knobs.ownerPicture)) : new Response(null, { status: 404 })
