@@ -16,6 +16,7 @@ import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot } from './Shot'
 import { StartCard } from './StartCard'
+import { Workflow } from './Workflow'
 
 export type Tab = 'chat' | 'changes' | 'panels'
 
@@ -68,7 +69,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const talk = turns(messages)
   const now = unborn ? unborn.kind === 'none' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
     : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
-      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
+      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' || run.workflow?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
   const mood = alive ? moodOf(state) : 'rest'
   const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 
@@ -118,6 +119,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
               {!talk.length && <Status run={run} steps={[]} label={now} mood={mood} />}
               {run.ideas && <Ideas key={run.ideas.startedAt} ideas={run.ideas} use={alive && !past ? (title) => { setText((now) => `${now.trimEnd()}${now.trim() && '\n'}Ezt az ötletet valósítsd meg: ${title}`); box.current?.focus() } : undefined} />}
               {run.plan && <Plan key={[run.plan.title, ...run.plan.steps.map((s) => s.name)].join('\n')} plan={run.plan} onAgent={onAgent} />}
+              {run.workflow && <Workflow key={run.workflow.id} workflow={run.workflow} onStop={past ? undefined : () => void api.blue.stopWorkflow().catch(onError)} />}
             </div>
           </div>}
 

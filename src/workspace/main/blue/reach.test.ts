@@ -59,6 +59,9 @@ test('the closed addresses are closed for every method, and so is every other sp
     for (const path of closed) assert.ok(refusedCall('haszno_api_call', { method, path }), `${method} ${path}`)
     for (const path of ['/api/products/5', '/api/orders/3/approve', '/api/coupons', '/api/shop-connections/2/pricing', '/api/seo/keywords', '/api/accounting/months']) assert.equal(refusedCall('haszno_api_call', { method, path }), null, `${method} ${path}`)
   }
+  // The queue of the approval page stays closed here, and the refusal names the tool that reads it.
+  for (const path of ['/api/agent/api-calls', '/api/agent/actions/4/approve']) assert.match(refusedCall('haszno_api_call', { method: 'GET', path }) ?? '', /haszno_list_approvals/)
+  assert.equal(refusedCall('haszno_list_approvals', {}), null)
   // A key does not go in through the body either, and nothing is connected.
   for (const body of [{ apiKey: 'x' }, { shop: [{ consumer_secret: 'x' }] }, { password: 'x' }, { accessToken: 'x' },
     { provider: 'szamlazz', agentKey: 'x' }, { agent_key: 'x' }, { 'AGENT-KEY': 'x' }, { key: 'x' }, { a: [{ signingKey: 'x' }] }, { claimToken: 'x' }, { client_secret: 'x' }, { 'smtp-password': 'x' }]) assert.ok(refusedCall('haszno_api_call', { method: 'POST', path: '/api/products', body }), JSON.stringify(body))
