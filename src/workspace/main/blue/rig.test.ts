@@ -85,7 +85,12 @@ esac
   writeFileSync(ego, `#!/bin/sh
 case "$*" in
   'team list') cat '${box}/spaces.json' ;;
-  nodejs) cat >> '${box}/scripts'; cat '${box}/shot' ;;
+  nodejs)
+    script=$(cat)
+    case "$script" in
+      *'BLUE_TABS '*) cat '${box}/tabs' ;;
+      *) printf '%s\\n' "$script" >> '${box}/scripts'; cat '${box}/shot' ;;
+    esac ;;
   *) echo '{}' ;;
 esac
 `)
