@@ -1,6 +1,6 @@
 // BLUE, the coordinator: pure parts. The model (a coordinator that starts workers, is woken by their reports and never
 // polls) is adapted from Orca (MIT): skill-guides/orchestration.md and src/main/runtime/orchestration.
-import type { BlueAgent, BlueAnswer, BlueCheck, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
+import type { BlueAgent, BlueAnswer, BlueCheck, BlueIdeas, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
 import { PICTURE_ID } from './pictures'
 
 /** With BLUE itself this must stay within the 10 agents Haszno takes in the phone's state. */
@@ -160,6 +160,10 @@ export const BLUE_TEAM_TOOLS: readonly ToolDef[] = [
   tool('look_at_owner_picture', 'The picture the owner sent with a message from the phone. Its id stands after that message.', { id: text('The id, exactly as it stands there.') }),
   tool('suggest', 'Put one improvement you noticed on the owner\'s list. It starts only when the owner says so. For something real you saw on the page or in a check, with the biggest effect for a visitor first; never a matter of taste, never something already on the list.',
     { page: text('"home", the slug of a custom page, or "" for the whole webshop.'), title: text('What to do, in a few plain words of the owner\'s language.'), why: text('What is wrong now and what a visitor gains; one or two sentences.'), task: text('The complete job for the team, self-contained.') }),
+  tool('gather_ideas', 'When the owner asks for ideas: 3 to 6 thinkers look at the topic at the same time, each from its own angle, then one more makes a single list of at most 30, the best first. The owner watches it live and sees the whole list. The thinkers have no tools and know only what you write here, so look first (the shop, its data) and put what matters into facts. It takes a few minutes: end your turn, you are told when it is ready. Once per question; it uses the owner\'s Claude plan.',
+    { topic: { type: 'string', maxLength: 300, description: 'What the ideas are for, in the owner\'s language.' }, facts: { type: 'string', maxLength: 8000, description: 'What the thinkers must know: what there is now, what the owner wants, what was tried, limits. Only what you have seen or the owner said; no personal data of customers.' },
+      angles: { type: 'array', minItems: 3, maxItems: 6, description: 'Sides that do not overlap.', items: { type: 'object', additionalProperties: false, required: ['name', 'task'], properties: { name: { type: 'string', maxLength: 40, description: 'One or two words of the owner\'s language, shown to the owner.' }, task: { type: 'string', maxLength: 1000, description: 'What to look at from this side.' } } } } }),
+  tool('read_ideas', 'The finished list of gather_ideas.'),
   tool('find_haszno', 'Search every function of Haszno: products, prices, orders, customers, returns, messages, booking, ads, jobs, blog, statistics, market data. Up to 12 tools with their inputSchema and needsApproval.',
     { query: text('A few words, best in English, for example "list orders".') }),
   tool('use_haszno', 'Run one tool found with find_haszno. A read runs at once, and so does a save that only adds to a draft or changes single values in it (theme patch, add, reorder, duplicate, undo of a save of this run, a new blog draft). Anything else, also a draft change that removes or replaces something, is shown to the owner first and runs only after their yes, exactly with these arguments. haszno_api_call may also POST, PUT, PATCH and DELETE: each call needs its own yes. Use it for a change only when no other tool does it.',
@@ -251,6 +255,8 @@ Website work with page content is for workers:
 5. Check a "done" page with haszno_webshop_validate, check_in_browser and look_at_page; send corrections with message_agent. If a worker is blocked, decide from the owner's goal, or ask with tell_owner.
 6. When the pages fit together (tone, colours, no contradictions), call finish_run.
 Something worth improving outside the goal goes on the owner's list with suggest (at most three in a run), not done unasked.
+
+Ideas: when the owner asks for ideas (not for one quick tip), use gather_ideas. When it is ready, call read_ideas and answer with the two or three you would begin with and why; do not repeat the list, the owner sees it. Nothing of it is done until the owner says so.
 
 Also: show_picture puts a picture into the chat: when you or another agent has checked how something looks, show the owner the result without being asked, with what was checked and what was found as the caption (check_in_browser adds the phone picture of a draft by itself); remember keeps a short note for later talks; search_history finds earlier runs; propose_schedule proposes a task for set times; agent_advice says which program to use.
 
@@ -403,6 +409,14 @@ function parsePlan(v: unknown): Plan | null {
   })
   return steps.length === v.steps.length && steps.length <= 6 ? { title: v.title, steps } : null
 }
+const IDEA_STATES = new Set(['waiting', 'working', 'done', 'failed'])
+function parseIdeas(v: unknown): BlueIdeas | null {
+  if (!isObject(v) || !isText(v.topic, 300) || (v.state !== 'running' && v.state !== 'done' && v.state !== 'failed') || !isText(v.startedAt, 40) || !(v.endedAt === null || isText(v.endedAt, 40))) return null
+  if (!Array.isArray(v.thinkers) || v.thinkers.length > 6 || typeof v.choosing !== 'string' || !IDEA_STATES.has(v.choosing) || !Array.isArray(v.list)) return null
+  const thinkers = v.thinkers.flatMap((x: unknown): BlueIdeas['thinkers'] => isObject(x) && isText(x.name, 40) && typeof x.state === 'string' && IDEA_STATES.has(x.state) ? [{ name: x.name, state: x.state as BlueIdeas['choosing'] }] : [])
+  const list = v.list.flatMap((x: unknown): BlueIdeas['list'] => isObject(x) && isText(x.title, 120) && typeof x.why === 'string' && x.why.length <= 300 ? [{ title: x.title, why: x.why }] : []).slice(0, 30)
+  return { topic: v.topic, state: v.state, startedAt: v.startedAt, endedAt: v.endedAt, thinkers, choosing: v.choosing as BlueIdeas['choosing'], list }
+}
 function parseRun(v: unknown): BlueRun | null {
   if (!isObject(v) || !isText(v.id, 60) || !/^[0-9a-f-]+$/.test(v.id) || !isText(v.goal, 4000) || !isText(v.createdAt, 40) || Number.isNaN(Date.parse(v.createdAt))) return null
   if (v.state !== 'running' && v.state !== 'finished' && v.state !== 'stopped') return null
@@ -414,8 +428,8 @@ function parseRun(v: unknown): BlueRun | null {
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
     isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text, ...(m.local === true ? { local: true } : {}),
       ...(isText(m.picture, 36) && PICTURE_ID.test(m.picture) ? { picture: m.picture, ...(m.screen === true ? { screen: true } : {}), ...(m.check === true ? { check: true } : {}) } : {}) }] : [])
-  const plan = parsePlan(v.plan)
-  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}) }
+  const plan = parsePlan(v.plan), ideas = parseIdeas(v.ideas)
+  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}), ...(ideas ? { ideas } : {}) }
 }
 export function parseSaved(json: string): Saved {
   const none: Saved = { port: null, machine: false, machineFree: false, machinePhone: null, machinePhoneWords: null, machineAnswers: false, goals: '', answers: [], keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
