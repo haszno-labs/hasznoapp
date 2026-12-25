@@ -294,14 +294,15 @@ const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:line
 /**
  * Where Codex's own question begins, or -1 when that is not certain. It draws no rule there, and a command stands under it as
  * it is, so a line of the command may look just like the first one: with two of them nobody can tell which is the real one.
- * Only the two kinds that were seen on real screens: one about edits shows them further up, others show who knows what.
+ * Only the two kinds that were seen on real screens: one about edits shows them further up, others show who knows what. In the
+ * words of such another kind that first line may stand too, so `yes`, the first choice, has to be the one of its kind.
  * With something else and two empty rows above it, it has the place it needs; else Codex leaves out its last lines.
  */
-function codexTop(raw: readonly string[], first: number): number {
+function codexTop(raw: readonly string[], first: number, yes: string): number {
   const tops = raw.flatMap((l, i) => CODEX_TOP.test(l) ? [i] : []), [top, next] = tops
   if (top === undefined || top < 3 || top >= first || raw[top - 1].trim() || raw[top - 2].trim() || !raw.slice(0, top).some((l) => l.trim())) return -1
-  if (tops.length === 1 && raw[top].trimEnd() === '  Would you like to run the following command?') return top
-  return tops.length === 2 && next === top + 1 && raw[top].trimEnd() === '  Field 1/1' && /^ {2}Allow the \S.* MCP server to run tool "/.test(raw[next]) ? top : -1
+  if (tops.length === 1 && raw[top].trimEnd() === '  Would you like to run the following command?') return yes === 'Yes, proceed (y)' ? top : -1
+  return yes === 'Allow Run the tool and continue' && tops.length === 2 && next === top + 1 && raw[top].trimEnd() === '  Field 1/1' && /^ {2}Allow the \S.* MCP server to run tool "/.test(raw[next]) ? top : -1
 }
 
 /** Can be shown to its owner as it is, with nothing left out. */
@@ -311,9 +312,9 @@ const whole = (t: string, max: number): boolean => t.length < max && t === clean
  * The numbered choice that stands at the very end of a screen (plain text), or null when it is not certainly one.
  * `text` holds the options too, so that comparing it compares the whole prompt. Whoever says yes must see all of it: a
  * prompt whose top is not on the screen, that is too long or that holds something like a password is null, and its owner
- * answers it in the panel.
+ * answers it in the panel. kind: whose screen it is, when that is known.
  */
-export function parsePrompt(screen: string): Prompt | null {
+export function parsePrompt(screen: string, kind?: 'claude' | 'codex'): Prompt | null {
   if (busy(screen)) return null
   // A box's left border becomes a space, so the columns stay. Only the drawn one: a plain | is a part of the command.
   const { rows: raw, from } = surePart(screen)
@@ -345,9 +346,10 @@ export function parsePrompt(screen: string): Prompt | null {
   const keys = lines.slice(end).filter((l) => l.trim() && !EDGE.test(l)).join(' ')
   if (writing(keys, found.find((o) => o.marked)!.label)) return null
 
-  const codex = CODEX_KEYS.test(keys), known = codex && raw.some((l) => CODEX_TOP.test(l))
-  let start = known ? codexTop(raw, first) : first
-  if (!known) while (start > 0 && !TOP.test(raw[start - 1])) start--
+  const codex = kind === 'codex' || CODEX_KEYS.test(keys)
+  // Codex draws no rule above its question: one further up belongs to something else.
+  let start = codex ? codexTop(raw, first, found[0].label.replace(/\s+/g, ' ')) : first
+  if (!codex) while (start > 0 && !TOP.test(raw[start - 1])) start--
   // With its first row: what was cut off beside all of it must certainly be the list, and nothing of a command.
   if (start <= 0 || start - 1 < from) return null
   const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
@@ -470,10 +472,10 @@ export function createMachine(deps: MachineDeps): Machine {
     return { ...agent, kind: agent.kind }
   }
   const scrolling = async (server: string, pane: string): Promise<boolean> => (await tmux(server, ['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0'
-  async function promptOf(id: string, blocked: boolean): Promise<Prompt | null> {
+  async function promptOf(id: string, kind: 'claude' | 'codex', blocked: boolean): Promise<Prompt | null> {
     const { server, pane } = split(id)
     const screen = await tmux(server, ['capture-pane', '-p', '-J', '-t', pane])
-    return parsePrompt(screen) ?? (blocked ? parseBlocked(screen) : null)
+    return parsePrompt(screen, kind) ?? (blocked ? parseBlocked(screen) : null)
   }
 
   function inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -671,20 +673,21 @@ export function createMachine(deps: MachineDeps): Machine {
       await run(deps.fcc!, ['stop', id.slice(4)])
     }),
     async prompt(id, blocked = false) {
-      return (await find(id)).kind === 'worker' ? null : promptOf(id, blocked)
+      const { kind } = await find(id)
+      return kind === 'worker' ? null : promptOf(id, kind, blocked)
     },
     choose: (id, key, text, still = () => true, blocked = false) => inTurn(async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
-      const now = await promptOf(id, blocked)
+      const now = await promptOf(id, agent.kind, blocked)
       if (!now || now.text !== text || !!now.blocked !== blocked) throw new Error('That question is not on the screen any more. Look again.')
       if (!now.options.some((o) => o.key === key)) throw new Error('There is no such option in this question.')
       if (!still(agent)) throw new Error(STOPPED)
       if (now.blocked) {
         if (key !== RUN_ONCE) return
         await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o'])
-        const there = (): Promise<Prompt | null> => promptOf(id, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
+        const there = (): Promise<Prompt | null> => promptOf(id, agent.kind, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
         for (const until = Date.now() + ANSWER_WAIT; (await there())?.text === text;) {
           if (Date.now() >= until) throw new NotTaken('The question still stands there.')
           await new Promise((done) => setTimeout(done, 150))

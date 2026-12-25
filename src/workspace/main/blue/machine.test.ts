@@ -150,7 +150,7 @@ const PROMPT = `╭${BOX}\n│ Bash command\n│   rm -rf build\n│ Do you want
 test('only a sure numbered choice at the end of the screen is a prompt', () => {
   assert.deepEqual(parsePrompt(PROMPT)?.options, [{ key: '1', label: 'Yes' }, { key: '2', label: 'No, and tell Claude what to do (esc)' }])
   assert.match(parsePrompt(PROMPT)!.text, /rm -rf build\nDo you want to proceed\?\n1\. Yes/)
-  assert.deepEqual(parsePrompt(`${'─'.repeat(40)}\n Run it?\n\n› 1. Yes\n  2. No\n\n  Press enter to confirm or esc to cancel`)?.options.map((o) => o.key), ['1', '2'])
+  assert.deepEqual(parsePrompt(`${'─'.repeat(40)}\n Run it?\n\n› 1. Yes\n  2. No\n\n  Enter to confirm · Esc to cancel`)?.options.map((o) => o.key), ['1', '2'])
   const ten = Array.from({ length: 10 }, (_, i) => `${i ? ' ' : '❯'} ${i + 1}. x`).join('\n')
   // An old answer above the input box, a plain list, the owner's own typing, too many, a gap, boxes to tick.
   const asked = `${BOX}\n Run it?\n\n`

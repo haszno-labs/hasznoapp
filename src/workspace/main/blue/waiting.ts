@@ -20,7 +20,7 @@ const lastWhere = (list: readonly string[], is: (l: string) => boolean): number 
 /** The last line of Codex's own questions. */
 export const CODEX_KEYS = /^\s*(?:press enter to confirm or esc to cancel|enter to submit \| esc to cancel)\s*$/i
 /** Codex draws no rule above them: their first lines, wherever they stand. */
-export const CODEX_TOP = /^\s*(?:Field \d+\/\d+\s*$|Would you like to (?:run|make|grant|send)\b.*\?|Do you want to approve\b|Allow the \S.* MCP server to\b|Folder access\s*$)/
+export const CODEX_TOP = /^\s*(?:Field \d+\/\d+\s*$|Would you like to (?:run|make|grant|send)\b.*\?|Do you want to approve\b|Allow the \S.* MCP server to\b|Folder access\s*$|\S.{0,80} needs your approval\.\s*$)/
 
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}/u
 /**
