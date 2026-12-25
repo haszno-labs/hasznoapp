@@ -2139,7 +2139,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return seenFar.far
     } catch (err) {
       main.log('blue: panels for the phone', err)
-      return null
+      // One look that failed must not make the same questions news again.
+      return seenFar?.words === words ? seenFar.far : null
     }
   }
   /** The owner's own words, from the phone, to the agent that asked. Into its input line only: never as the key of a prompt. */
