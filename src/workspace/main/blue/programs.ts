@@ -1,5 +1,5 @@
-// How the owner's own two tools stand, for BLUE: gx (the queue of checks and of merges) and cue (the profile and account
-// Claude Code runs with). Everything here only reads.
+// How the owner's own tools stand, for BLUE: gx (the queue of checks and of merges), cue (the profile and account Claude Code
+// runs with) and authmux (the owner's further Claude accounts). Everything here only reads.
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -17,6 +17,8 @@ const ACCOUNT = /^[a-z0-9][\w-]*$/i
 export interface Setup { profile?: string; account?: string }
 /** What Claude Code is started with. off: the MCP servers the owner has switched off in cue for the folder. */
 export interface Launch extends Setup { off?: string[] }
+/** sameLoginAs: another name for the same Claude login, so its plan is the same one too. */
+export interface Account { name: string; sameLoginAs?: string }
 export interface Programs {
   /** The profile Claude Code gets in a folder, or null: no cue, or none chosen there. Throws when cue does not answer. */
   profileOf(folder: string): Promise<string | null>
@@ -29,7 +31,7 @@ export interface Programs {
   /** Throws, with words for BLUE, when there is no such profile or account. */
   validate(setup: Setup): Promise<void>
 }
-export interface ProgramsDeps { gx: string | null; cue: string | null; env: Record<string, string> }
+export interface ProgramsDeps { gx: string | null; cue: string | null; authmux?: string | null; env: Record<string, string> }
 
 const homeOf = (env: Record<string, string>): string => env.HOME || homedir()
 /** Where authmux keeps the owner's further Claude accounts. */
@@ -52,8 +54,9 @@ export function claudeWords(launch: Launch, cue: boolean, env: Record<string, st
 /** The profile and the account in the settings folder Claude Code runs with. */
 export function setupOf(configDir: string): Setup {
   const runtime = /\/cue\/runtime\/([^/@]+)(?:@([^/]+))?\/claude\/?$/.exec(configDir)
-  const own = /\/\.claude-accounts\/([^/]+)\/?$/.exec(configDir)
-  const [profile, account] = [runtime?.[1], runtime?.[2] ?? own?.[1]]
+  // authmux runs each session from a copy of the account's folder: .claude-accounts-sessions/<account>/<session>
+  const own = /\/\.claude-accounts(?:\/([^/]+)|-sessions\/([^/]+)\/[^/]+)\/?$/.exec(configDir)
+  const [profile, account] = [runtime?.[1], runtime?.[2] ?? own?.[1] ?? own?.[2]]
   return { ...(profile && PROFILE.test(profile) ? { profile } : {}), ...(account && ACCOUNT.test(account) ? { account } : {}) }
 }
 /** The same of a running process. Only this one variable is taken out of its environment. Linux only. */
@@ -125,22 +128,35 @@ export function createPrograms(deps: ProgramsDeps): Programs {
     const dir = accountsDir(env)
     try { return readdirSync(dir).filter((n) => ACCOUNT.test(n) && existsSync(path.join(dir, n, '.credentials.json'))).sort() } catch { return [] }
   }
+  /** The same with what authmux knows of them; without authmux only the names. */
+  async function accountFacts(): Promise<Account[]> {
+    const names = accounts()
+    if (!names.length || !deps.authmux) return names.map((name) => ({ name }))
+    const all = await json(deps.authmux, ['parallel', '--list', '--json'])
+    const data = isObject(all) && isObject(all.data) && Array.isArray(all.data.profiles) ? all.data.profiles.filter(isObject) : []
+    return names.map((name) => {
+      const known = data.find((p) => p.name === name)
+      const same = known?.credentialsDuplicateOf ?? known?.claudeAccountDuplicateOf
+      return { name, ...(typeof same === 'string' && ACCOUNT.test(same) ? { sameLoginAs: same } : {}) }
+    })
+  }
   return {
     profileOf, profiles, accounts,
     async launchOf(folder, { profile, account }) {
       return { profile: profile ?? await profileOf(folder) ?? undefined, account, off: switchedOff(folder) }
     },
     async state(folder) {
-      const [checks, merges, profile] = await Promise.all([
+      const [checks, merges, profile, claudeAccounts] = await Promise.all([
         json(deps.gx, ['queue', '--json']),
         folder ? json(deps.gx, ['land', '--queue', '--json'], folder) : null,
-        folder ? profileOf(folder).catch(() => null) : null
+        folder ? profileOf(folder).catch(() => null) : null,
+        accountFacts()
       ])
       return {
         gx: deps.gx ? queueFacts(checks) ?? 'gx did not answer.' : 'gx is not installed.',
         ...(folder && deps.gx ? { merges: Array.isArray(merges) ? rows(merges) : 'gx did not answer.' } : {}),
         ...(folder ? { profile } : {}),
-        accounts: accounts()
+        accounts: claudeAccounts
       }
     },
     async validate({ profile, account }) {

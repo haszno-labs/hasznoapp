@@ -54,3 +54,17 @@ test('advice', async () => {
   assert.equal((await limits({ usage: () => [use('claude', 90), use('codex', null, null, 'not-installed')] }).advice('hard')).program, 'claude')
   assert.match((await limits({ usage: () => [use('claude', 100), use('codex', 100)] }).advice('hard')).told, /used up/)
 })
+
+test('each Claude account has a plan of its own', async () => {
+  const accounts = async () => [{ name: 'claude4', usage: use('claude', 30) }, { name: 'claude5', usage: use('claude', 100) }, { name: 'claude6' }]
+  const full = limits({ usage: () => [use('claude', 100), use('codex', 90)], accounts })
+  const no = await full.mayStart('claude')
+  assert.equal(no.ok, false)
+  assert.match(no.elsewhere!, /"claude4" has 70% left/)
+  for (const [account, may] of [['claude4', true], ['claude5', false], ['claude6', true]] as const) assert.equal((await full.mayStart('claude', 0, false, account)).ok, may)
+  assert.match((await limits({ usage: () => [use('claude', 10)], accounts: async () => [{ name: 'claude5', usage: use('claude', 100) }] }).mayStart('claude', 0, false, 'claude5')).elsewhere!, /default/)
+  const best = await full.advice('hard')
+  assert.deepEqual([best.program, best.account], ['claude', 'claude4'])
+  // While the default one has enough, no other is proposed.
+  assert.equal((await limits({ usage: () => [use('claude', 60)], accounts }).advice('hard')).account, undefined)
+})

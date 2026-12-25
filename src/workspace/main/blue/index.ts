@@ -32,7 +32,8 @@ import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
-import { createPrograms, type Programs } from './programs'
+import { createAccountUsage } from './accounts'
+import { createPrograms, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
@@ -86,7 +87,7 @@ const farSpace = (id: number | string): string => `ügynök-böngésző, ${id}. 
 const CROWDED = ' Figyelem: ebben a mappában már dolgozik valaki.'
 /** A plan's steps as rows, so that the phone shows every one whole. */
 const farSteps = (steps: readonly BluePlanStep[]): PhoneAsk['details'] => steps.flatMap((s, i) => [
-  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}), ${s.folder}${s.agent ? `, már nyitott panelben (${s.agent})` : ''}${s.ownTree ? ', saját munkafában' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
+  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}${s.account ? `, fiók: ${s.account}` : ''}), ${s.folder}${s.agent ? `, már nyitott panelben (${s.agent})` : ''}${s.ownTree ? ', saját munkafában' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
   { label: `${i + 1}. feladat`, value: s.task }
 ])
 /** A panel id or a worker's. */
@@ -102,7 +103,7 @@ interface Act { era: number; at: number; same: string; title: string; said: stri
 export interface BlueDeps {
   access: HasznoAccess
   /** Absolute path of a program, or null. Launchers that ask questions first (version-manager shims) are skipped. */
-  find(program: 'tmux' | 'claude' | 'fcc-worker' | 'ego-browser' | 'gh' | 'gx' | 'cue'): Promise<string | null>
+  find(program: 'tmux' | 'claude' | 'fcc-worker' | 'ego-browser' | 'gh' | 'gx' | 'cue' | 'authmux'): Promise<string | null>
   attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
   isRunning(terminalId: string): boolean
   /** The script behind the `blue` command. */
@@ -521,11 +522,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket }) }
     return made.machine
   }
-  /** gx and cue, found again on each call too. */
+  /** gx, cue and authmux, found again on each call too. */
   async function programs(): Promise<Programs> {
     if (deps.programs) return deps.programs
-    const [gx, cue] = await Promise.all([deps.find('gx'), deps.find('cue')])
-    return createPrograms({ gx, cue, env: teamEnv(process.env) })
+    const [gx, cue, authmux] = await Promise.all([deps.find('gx'), deps.find('cue'), deps.find('authmux')])
+    return createPrograms({ gx, cue, authmux, env: teamEnv(process.env) })
   }
   async function browser(): Promise<Browser> {
     const ego = await deps.find('ego-browser')
@@ -645,7 +646,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (!folder.startsWith(realpathSync(atHome('~/')) + path.sep) || !statSync(folder).isDirectory()) return refused('Give a folder inside the owner\'s home.')
       }
       const [state, profiles] = await Promise.all([p.state(folder), args.profiles === true ? p.profiles() : undefined])
-      return ok({ ...state, ...(profiles ? { profiles } : {}) })
+      return ok({ ...state, ...await accountsLeft(state.accounts), ...(profiles ? { profiles } : {}) })
     }
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
     if (name === 'read_machine') return ok(await m.read(args.id))
@@ -780,8 +781,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (kind !== 'claude') return refused('A profile or an account can be chosen for claude only.')
       try { await (await programs()).validate({ profile, account }) } catch (err) { return refused(err instanceof Error ? err.message : 'There is no such profile or account.') }
     }
-    const room = await roomFor(kind)
-    if (!room.ok) return refused(room.told)
+    const room = await roomFor(kind, 0, false, account)
+    if (!room.ok) return refused(room.elsewhere ? `${room.told} ${room.elsewhere}` : room.told)
     // A work tree of its own is shared with nobody.
     const { warning, told } = ownTree ? { warning: '', told: '' } : await crowd(m, [folder])
     if (era !== began) throw new UserError(GONE)
@@ -794,7 +795,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
     `Új ügynök: ${name} (${[kind, folder, ...special].join(', ')}): ${task}`, async (m) => {
       // The yes may have come much later.
-      const still = await roomFor(kind)
+      const still = await roomFor(kind, 0, false, account)
       if (!still.ok) throw new UserError(still.told)
       if (era !== began) throw new UserError(GONE)
       let at = folder
@@ -835,6 +836,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   const planRuns = (): boolean => !!run()?.plan?.steps.some(unfinished)
   async function proposePlan(m: Machine, args: Record<string, unknown>): Promise<ToolResult> {
+    const began = era
     const title = short(args.title, 80)
     const raw: unknown[] = Array.isArray(args.steps) ? args.steps : []
     if (!title || raw.length < 2 || raw.length > 6) return refused('title and 2 to 6 steps are required.')
@@ -849,6 +851,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (rest.agent !== undefined) {
         to = there.find((a) => a.id === rest.agent)
         if (!to || !isFree(to)) return refused('agent must be the id of an idle Claude Code or Codex panel. Look at list_machine again.')
+        if (rest.account !== undefined) return refused('An agent that is open already keeps its account: leave out account, or leave out agent for a new panel.')
         if (rest.ownTree === true) return refused('An agent that is open already works in the folder it is in: leave out ownTree, or leave out agent for a new panel.')
         if (steps.some((x) => x.agent === to!.id)) return refused('Two steps name the same agent. Put them into one task, or give one of them to another agent.')
         if (!to.folder) return refused('The folder of that agent is not known.')
@@ -856,13 +859,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         folder = to.folder
       }
       if ((program !== 'claude' && program !== 'codex') || !name || !folder || !task) return refused('Every step needs name and task, and either agent, or program (claude or codex) and folder.')
+      const account = short(rest.account, 60) || undefined
+      if (account) {
+        if (program !== 'claude') return refused('An account can be chosen for claude only.')
+        try { await (await programs()).validate({ account }) } catch (err) { return refused(err instanceof Error ? err.message : 'There is no such account.') }
+      }
       const after = rest.after ?? []
       if (!Array.isArray(after) || !after.every((n): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < steps.length)) return refused('after holds indexes (from 0) of earlier steps only.')
-      steps.push({ name, program, folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
+      steps.push({ name, program, ...(account ? { account } : {}), folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
       if (to) targets.set(steps.at(-1)!, to)
     }
+    if (era !== began) throw new UserError(GONE)
     if (targets.size) heardOthers()
-    const began = era
     // A step with a work tree of its own shares none.
     const { shared, warning, told } = await crowd(m, steps.filter((s) => !s.ownTree).map((s) => s.folder))
     if (era !== began) throw new UserError(GONE)
@@ -998,7 +1006,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       throw new UserError(GONE)
     }
-    const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}) }, alive)
+    const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(s.account ? { account: s.account } : {}) }, alive)
     if (era !== began) return a.id
     if (s.ownTree) agentTrees.set(a.id, folder)
     crew.set(a.id, a)
@@ -1015,8 +1023,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     leads: () => saved.machine && blueRuns() && run()?.state === 'running',
     room: async (s, pending) => {
       const to = targetOf.get(s)
-      // It is open already, so only the limit of its plan counts; that of another account is not known here.
-      return to?.account ? { ok: true } : roomFor(s.program, pending, !!to)
+      // It is open already, so only the limit of its plan counts.
+      return roomFor(s.program, pending, !!to, to ? to.account : s.account)
     },
     open: openStep,
     async failed(name, err) {
@@ -1128,8 +1136,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   // ── Room for more ───────────────────────────────────────────────────────
 
+  const usageOf = createAccountUsage({ fetch: deps.fetch ?? fetch, origin: access.origin, token: () => access.get()?.token ?? null, now })
+  /** What rig_machine adds to the names of the further Claude accounts: how much of each plan is used. */
+  async function accountsLeft(known: unknown): Promise<Record<string, unknown>> {
+    if (!Array.isArray(known) || !known.length) return {}
+    const [usage, own] = await Promise.all([usageOf(), Promise.resolve(deps.usage?.() ?? []).catch((): ProviderUsage[] => [])])
+    const left = (u: ProviderUsage | undefined): Record<string, unknown> => u?.windows.length ? { windows: u.windows, measuredAt: u.measuredAt } : { windows: 'not known' }
+    return { defaultAccount: left(own.find((u) => u.provider === 'claude')), accounts: known.map((a: Account) => ({ ...a, ...left(usage.get(a.name)) })) }
+  }
   const limits = createLimits({
     usage: () => deps.usage?.() ?? [],
+    async accounts() {
+      // They are of use to the agents of the computer only.
+      const names = mayLeaveShop() ? (await programs()).accounts() : []
+      if (!names.length) return []
+      const usage = await usageOf()
+      return names.map((name) => ({ name, usage: usage.get(name) }))
+    },
     async running() {
       const team = run() ? activeWorkers(run()!).length : 0
       // Only what BLUE itself started: the owner's panels and fcc workers do not hold it back.
@@ -1140,8 +1163,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     now: () => new Date(now())
   })
   const limitNow = (): string | null => held && now() - held.at < LIMIT_SHOWN_MS ? held.reason : null
-  async function roomFor(program: Program, pending = 0, open = false): Promise<{ ok: boolean; told: string }> {
-    const room = await limits.mayStart(program, pending, open)
+  async function roomFor(program: Program, pending = 0, open = false, account?: string): Promise<{ ok: boolean; told: string; elsewhere?: string }> {
+    const room = await limits.mayStart(program, pending, open, account)
     const before = limitNow()
     held = room.ok ? null : { reason: room.reason, at: now() }
     if (limitNow() !== before) show()

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { BlueState } from '../../types'
+import type { BlueState, ProviderUsage } from '../../types'
 import { agent, CHOICE, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const START = { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki\u202e a hibát' }
@@ -523,8 +523,8 @@ test('a run started from the phone without a webshop reaches the computer too, o
 
 test('BLUE sees how gx and cue stand, and the owner sees a chosen profile, account and work tree before the yes', { skip }, (t) => rig(t, false, async (r) => {
   const rigged = async (args = {}): Promise<unknown> => JSON.parse((await r.tool('rig_machine', args)).content[0]!.text!)
-  assert.deepEqual(await rigged(), { gx: { waitingInAll: 0 } })
-  assert.deepEqual(await rigged({ folder: '~/blue', profiles: true }), { gx: { waitingInAll: 0 }, profile: 'core', profiles: ['core', 'haszno-dev'] })
+  assert.deepEqual(await rigged(), { gx: { waitingInAll: 0 }, accounts: [] })
+  assert.deepEqual(await rigged({ folder: '~/blue', profiles: true }), { gx: { waitingInAll: 0 }, profile: 'core', accounts: [], profiles: ['core', 'haszno-dev'] })
   for (const folder of ['/usr', '~/nincs', '~']) assert.equal((await r.tool('rig_machine', { folder })).isError, true)
 
   assert.equal((await r.tool('start_machine', { ...START, profile: 'nincs' })).isError, true)
@@ -543,6 +543,40 @@ test('another profile or account always waits for the owner, also when BLUE may 
   await r.tool('start_machine', { ...START, account: 'claude4' })
   assert.equal((await r.state()).asks.length, 1)
   assert.equal(r.calls.length, 0)
+}))
+
+const claudePlan = (usedPct: number): ProviderUsage => ({ provider: 'claude', state: 'ok', plan: null, windows: [{ label: '5 óra', usedPct, resetsAt: null }], measuredAt: null })
+test('BLUE sees what each Claude account has left, and one that is used up does not hold back another', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.plans = [claudePlan(100)]
+  r.knobs.accountUse = { claude4: 10 }
+  const said = async (name: string, args = {}): Promise<string> => (await r.tool(name, args)).content[0]!.text!
+  const { defaultAccount, accounts } = JSON.parse(await said('rig_machine'))
+  assert.deepEqual([defaultAccount.windows[0].usedPct, accounts[0].name, accounts[0].windows[0].usedPct], [100, 'claude4', 10])
+  assert.match(await said('agent_advice', { kind: 'hard' }), /account "claude4"/)
+  const full = await r.tool('start_machine', START)
+  assert.equal(full.isError, true)
+  assert.match(full.content[0]!.text!, /used up.*"claude4" has 90% left/)
+  assert.equal((await r.tool('start_machine', { ...START, account: 'claude4' })).isError, undefined)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.did('open').length === 1)
+  assert.equal((r.did('open')[0]![1] as { account?: string }).account, 'claude4')
+}))
+
+test('a step of a plan runs on the account the owner has seen on the card', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  r.knobs.plans = [claudePlan(100)]
+  r.knobs.accountUse = { claude4: 10 }
+  const [one, two] = STEPS
+  const propose = async (...steps: unknown[]): Promise<boolean> => (await r.tool('propose_plan', { title: 'Cél', steps })).isError === true
+  assert.equal(await propose({ ...one, account: 'claude9' }, two), true)
+  assert.equal(await propose(one, { ...two, account: 'claude4' }), true)
+  assert.equal(await propose({ name: 'Egy', agent: ONE.id, task: 'x', account: 'claude4' }, two), true)
+  assert.equal(await propose({ ...one, account: 'claude4' }, two), false)
+  const ask = (await r.asks())[0]!
+  assert.deepEqual(ask.steps!.map((s) => s.account), ['claude4', undefined])
+  await r.call('blue.answer', ask.id, true)
+  await until(t, () => r.did('open').length === 2, 250)
+  assert.deepEqual(r.did('open').map((c) => (c[1] as { account?: string }).account), ['claude4', undefined])
 }))
 
 test('the words BLUE ends its turn with come into the chat, once, and not beside the same words', { skip }, (t) => rig(t, false, async (r) => {

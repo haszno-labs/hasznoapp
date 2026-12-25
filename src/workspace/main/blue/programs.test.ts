@@ -9,6 +9,8 @@ test('the profile and the account are read from the settings folder', () => {
   assert.deepEqual(setupOf('/home/a/.config/cue/runtime/haszno-dev@claude4/claude'), { profile: 'haszno-dev', account: 'claude4' })
   assert.deepEqual(setupOf('/home/a/.config/cue/runtime/backend+postgres/claude'), { profile: 'backend+postgres' })
   assert.deepEqual(setupOf('/home/a/.claude-accounts/claude5'), { account: 'claude5' })
+  assert.deepEqual(setupOf('/home/a/.claude-accounts-sessions/claude4/20261225T101500123Z-4242'), { account: 'claude4' })
+  assert.deepEqual(setupOf('/home/a/.claude-accounts-sessions/claude4'), {})
   assert.deepEqual(setupOf('/home/a/.claude'), {})
 })
 
@@ -44,6 +46,14 @@ test('a tool that is missing or fails leaves the rest standing', { skip: process
     const cue = program('cue', `[ "$1" = current ] && echo '{"profile":"core"}' || echo '[{"name":"core"}]'`)
     assert.deepEqual(await createPrograms({ gx: program('gx', 'exit 1'), cue, env }).state(box), { gx: 'gx did not answer.', merges: 'gx did not answer.', profile: 'core', accounts: [] })
     assert.deepEqual(await createPrograms({ gx: null, cue: null, env }).state(), { gx: 'gx is not installed.', accounts: [] })
+    // Only signed-in accounts, and two names for one login are told apart; without authmux the names are still there.
+    for (const [name, file] of [['claude4', '.credentials.json'], ['claude5', '.credentials.json'], ['claude6', 'settings.json']]) {
+      mkdirSync(path.join(box, '.claude-accounts', name!), { recursive: true })
+      writeFileSync(path.join(box, '.claude-accounts', name!, file!), '{}')
+    }
+    const authmux = program('authmux', `[ "$*" = 'parallel --list --json' ] && echo '{"ok":true,"data":{"action":"list","profiles":[{"name":"claude4"},{"name":"claude5","claudeAccountDuplicateOf":"claude4"},{"name":"claude6"}]}}'`)
+    assert.deepEqual((await createPrograms({ gx: null, cue: null, authmux, env }).state()).accounts, [{ name: 'claude4' }, { name: 'claude5', sameLoginAs: 'claude4' }])
+    assert.deepEqual((await createPrograms({ gx: null, cue: null, authmux: program('bad-authmux', 'exit 1'), env }).state()).accounts, [{ name: 'claude4' }, { name: 'claude5' }])
     // What the owner has switched off for a repository stays off in the folders below it.
     mkdirSync(path.join(box, '.config', 'cue'), { recursive: true })
     mkdirSync(path.join(box, 'repo', 'api'), { recursive: true })
