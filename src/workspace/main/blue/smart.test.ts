@@ -93,6 +93,25 @@ test('a panel that got busy, or belongs to another agent by now, does not get th
   void r.call('blue.answer', (await card(r))!.id, true)
   await until(t, () => r.did('send').length === 1, 250)
   assert.equal(r.did('send')[0]![1], 'tmux:default:%2')
+  await until(t, async () => (await states(r))![1] === 'working', 250)
+  // The owner's panel is not BLUE's to close, but BLUE can let go of the step.
+  assert.equal((await r.tool('close_machine', { id: 'tmux:default:%2' })).isError, undefined)
+  assert.deepEqual([await states(r), r.did('close').length], [['failed', 'failed'], 0])
+}))
+
+test('in the owner\'s own panel the yes covers later messages only while it is free', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  r.knobs.agents = [free(1, repo(r, 'a'), { pid: 11 })]
+  await approve(t, r, [{ name: 'Egy', agent: ONE.id, task: 'Írd meg.' }, step('Kettő', repo(r, 'b'))])
+  const more = async (text: string): Promise<number> => {
+    let over = false
+    void r.tool('message_machine', { ...ONE, text }).then(() => { over = true })
+    await until(t, () => over, 250)
+    return (await r.asks()).length
+  }
+  assert.deepEqual([await more('Még ezt is.'), r.did('send').length], [0, 2])
+  r.knobs.agents = r.knobs.agents.map((x) => ({ ...x, state: 'working' }))
+  assert.deepEqual([await more('És ezt.'), r.did('send').length], [1, 2])
 }))
 
 test('a run with a plan ends with a word on the goal, and BLUE is sent back to it once', { skip }, (t) => rig(t, true, async (r) => {
@@ -106,9 +125,9 @@ test('a run with a plan ends with a word on the goal, and BLUE is sent back to i
     return x.isError ? JSON.stringify(x.content) : null
   }
   assert.match((await end({}))!, /goal .* and proof are required/)
-  assert.match((await end({ goal: 'met', proof: 'Lefutott.' }))!, /found a problem in: Kettő/)
+  assert.match((await end({ goal: 'met', proof: 'Lefutott.' }))!, /found a problem in them: Kettő/)
   assert.equal(await end({ goal: 'met', proof: 'A második csak utánanézett.' }), null)
-  assert.equal((await r.state()).run!.summary, 'A cél megvan: A második csak utánanézett.\nAz app ellenőrzése itt problémát látott: Kettő.\n\nKész.')
+  assert.equal((await r.state()).run!.summary, 'A cél megvan: A második csak utánanézett.\nEzek a lépések nem készültek el, vagy az app ellenőrzése problémát látott bennük: Kettő.\n\nKész.')
 }))
 
 test('a check that found a problem stops the steps behind it', { skip }, (t) => rig(t, false, async (r) => {

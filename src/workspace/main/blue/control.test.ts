@@ -37,7 +37,7 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       const done = await blue('--shop', 'bolt', '--wait', 'Írd át $(touch x) "a" címet')
       assert.deepEqual([done.code, asked], [0, [['Írd át $(touch x) "a" címet', 'bolt']]])
       assert.match(done.out, /BLUE megkapta\.\nBLUE elkészült \(bolt\)\.\n\nKész a főoldal\./)
-      assert.equal((await blue('plan', 'Gyorsabb', 'kosár')).code, 0)
+      assert.equal((await blue('--shop', 'bolt', 'plan', 'Gyorsabb', 'kosár')).code, 0)
       assert.match(asked.at(-1)![0], /propose_plan[^]*A cél: Gyorsabb kosár$/)
       assert.equal((await blue('plan')).code, 2)
       status = { ...status, state: 'running', steps: [{ name: 'Egy', state: 'working' }, { name: 'Kettő', state: 'waiting' }] }

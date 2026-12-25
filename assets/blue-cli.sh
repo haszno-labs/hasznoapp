@@ -50,11 +50,11 @@ case ${1:-help} in
   stop) say POST /stop </dev/null; exit ;;
 esac
 shop='' wait='' plan=''
-if [ "$1" = plan ]; then plan=1; shift; fi
 while :; do
   case ${1:-} in
     --shop) [ $# -ge 2 ] || { usage >&2; exit 2; }; shop=$2; shift 2 ;;
     --wait) wait=1; shift ;;
+    plan) [ -z "$plan" ] || break; plan=1; shift ;;
     -?*) echo "Ismeretlen kapcsoló: $1" >&2; usage >&2; exit 2 ;;
     *) break ;;
   esac

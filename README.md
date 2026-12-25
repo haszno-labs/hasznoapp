@@ -98,7 +98,7 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - A kész munkánál a **Mi változott?** gomb oldalanként megmutatja az előtte és utána képet, telefonon és asztalin, és egy kattintással visszavonható.
 - **Terv a nyitott paneleidnek:** BLUE egy nagyobb célt 2–6 lépésre bont, és a szabad, már nyitott Claude- és Codex-paneleknek üzenetben adja ki; új panelt csak akkor nyit, ha nincs megfelelő.
   Az egész tervet egyszer hagyod jóvá, minden feladat teljes szövegével. Ha az ügynökök megálltak, BLUE megnézi, megvan-e a cél, és ha nincs, tovább küldi őket.
-  Az összefoglaló elején mindig ott van, hogy a cél megvan-e, mi bizonyítja, és ha az app saját ellenőrzése problémát látott, az is. Terminálból: `blue plan "cél"`.
+  Az összefoglaló elején ott van, hogy a cél megvan-e, mi bizonyítja, és melyik lépés nem készült el vagy akadt fenn az app saját ellenőrzésén (kivéve, ha telefonos üzenet után BLUE már nem éri el a gépet). Terminálból: `blue plan "cél"`.
 - Bármelyik ügynököd feladatot adhat BLUE-nak a `blue "feladat"` paranccsal (`~/.local/bin/blue`; `blue help`). Ez egy unix socketen át
   éri el a futó appot, amit csak a te felhasználód nyithat meg. Kikapcsoláskor a parancs és a socket is megszűnik.
 

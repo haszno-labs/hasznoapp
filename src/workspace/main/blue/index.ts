@@ -76,7 +76,7 @@ const farSpace = (id: number | string): string => `ügynök-böngésző, ${id}. 
 const CROWDED = ' Figyelem: ebben a mappában már dolgozik valaki.'
 /** A plan's steps as rows, so that the phone shows every one whole. */
 const farSteps = (steps: readonly BluePlanStep[]): PhoneAsk['details'] => steps.flatMap((s, i) => [
-  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}), ${s.folder}${s.agent ? ', már nyitott panelben' : ''}${s.ownTree ? ', saját munkafában' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
+  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}), ${s.folder}${s.agent ? `, már nyitott panelben (${s.agent})` : ''}${s.ownTree ? ', saját munkafában' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
   { label: `${i + 1}. feladat`, value: s.task }
 ])
 /** A panel id or a worker's. */
@@ -637,7 +637,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!(await m.list()).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid)) throw new UserError('That agent is gone.')
   }
   async function closeMachine(m: Machine, id: string, to: MachineAgent | undefined): Promise<ToolResult> {
-    if (to && !to.own) return refused('Only a panel you opened yourself can be closed.')
+    if (to && !to.own) {
+      if (!run()?.plan?.steps.some((s) => s.agent === id && s.state === 'working')) return refused('Only a panel you opened yourself can be closed.')
+      // A step of the plan in the owner's panel: BLUE lets go of it, the panel and its agent stay as they are.
+      followed.delete(id)
+      watch.forget(id)
+      crew.delete(id)
+      settle(id, 'failed')
+      note(BLUE_ID, 'machine', `BLUE elengedte ezt a lépést, a panel nyitva marad: ${oneLine(visible(to.title || id))}`)
+      goOn()
+      return ok('The step is given up. The panel is not yours, so it stays open.')
+    }
     const label = oneLine(visible(to ? `${to.title || to.id} (${to.where})` : id))
     // After a phone message every change is asked.
     if (run()?.phone) {
@@ -907,7 +917,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     now,
     strange: () => strange,
     leads: () => saved.machine && blueRuns() && run()?.state === 'running',
-    room: (program, pending) => roomFor(program, pending),
+    room: roomFor,
     open: openStep,
     async failed(name, err) {
       note(BLUE_ID, 'machine', `Nem indult el: ${name}`)
@@ -969,8 +979,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     now: () => new Date(now())
   })
   const limitNow = (): string | null => held && now() - held.at < LIMIT_SHOWN_MS ? held.reason : null
-  async function roomFor(program: Program, pending = 0): Promise<{ ok: boolean; told: string }> {
-    const room = await limits.mayStart(program, pending)
+  async function roomFor(program: Program, pending = 0, open = false): Promise<{ ok: boolean; told: string }> {
+    const room = await limits.mayStart(program, pending, open)
     const before = limitNow()
     held = room.ok ? null : { reason: room.reason, at: now() }
     if (limitNow() !== before) show()
@@ -1135,10 +1145,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     follow(ask.agent, ask.to, 2, true)
   }
-  /** The yes to the plan was for this very agent, and nothing has come in since that strangers wrote. */
+  /** The yes to the plan was for this very agent, and nothing has come in since that strangers wrote. In a panel of the owner's own
+   *  it holds only while that is free and in the same folder: the owner may be at other work there by now. */
   const covered = (to: MachineAgent | undefined): boolean => {
     const mine = to && crew.get(to.id)
-    return !!mine && mine.kind === to?.kind && mine.pid === to.pid && !run()?.phone && !run()?.sawShopData
+    return !!mine && !!to && mine.kind === to.kind && mine.pid === to.pid && (!!to.own || (isFree(to) && to.folder === mine.folder)) && !run()?.phone && !run()?.sawShopData
   }
   async function messageOut(message: Omit<BlueMessageAsk, 'id' | 'kind'>, to?: MachineAgent): Promise<ToolResult> {
     if (!message.text) return refused('text is required.')
@@ -1442,17 +1453,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (plan && !(r.phone && !fromAfar())) {
           const proof = visible(cleanText(args.proof, 1000))
           if ((args.goal !== 'met' && args.goal !== 'not_met') || !proof) return refused('After a plan goal (met or not_met) and proof are required: check the result against the owner\'s goal first.')
-          const wrong = plan.steps.filter((s) => s.check?.ok === false).map((s) => s.name)
+          const wrong = plan.steps.filter((s) => s.state === 'failed' || s.check?.ok === false).map((s) => s.name)
           // Once only: a step that had nothing to change (looking something up) is no mistake, and some goals need the owner.
           if (!urged && !tooMany() && args.goal === 'met' && wrong.length) {
             urged = true
-            return refused(`The app's own check found a problem in: ${wrong.join(', ')}. Look at it, and send that agent what to fix. If it is no mistake (its task changed nothing on purpose), call finish_run again and say so in proof.`)
+            return refused(`These steps did not get done, or the app's own check found a problem in them: ${wrong.join(', ')}. Look at it, and send that agent what to fix. If it is no mistake (its task changed nothing on purpose), call finish_run again and say so in proof.`)
           }
           if (!urged && !tooMany() && args.goal === 'not_met') {
             urged = true
             return refused('Not yet: send the agent that can do it the exact next task (message_machine), or propose a new plan for what is missing. If only the owner can help, call finish_run with not_met again.')
           }
-          summary = `${args.goal === 'met' ? 'A cél megvan' : 'A cél még nincs meg'}: ${proof}${wrong.length ? `\nAz app ellenőrzése itt problémát látott: ${wrong.join(', ')}.` : ''}\n\n${summary}`.slice(0, 4000)
+          summary = `${args.goal === 'met' ? 'A cél megvan' : 'A cél még nincs meg'}: ${proof}${wrong.length ? `\nEzek a lépések nem készültek el, vagy az app ellenőrzése problémát látott bennük: ${wrong.join(', ')}.` : ''}\n\n${summary}`.slice(0, 4000)
         }
         // Nothing of a plan starts after the run is over.
         planned.abandon()
