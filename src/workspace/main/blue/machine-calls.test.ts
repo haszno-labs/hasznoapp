@@ -591,6 +591,7 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   // Asked again it is the same one.
   await terminal(r, 'POST', '/phone?to=on')
   r.knobs.inbox.push({ ...answer(31, first), text: 'no' })
+  await new Promise((done) => setTimeout(done, 2200))
   await until(t, () => r.phone.state!.asks.length === 0)
   assert.deepEqual(await on(), [false, false])
   assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400) // not again right after a no
@@ -599,11 +600,17 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   const late = await wanted()
   r.knobs.skew += 11 * 60_000
   r.knobs.inbox.push(answer(32, late))
+  await new Promise((done) => setTimeout(done, 2200))
   await until(t, () => r.phone.acks.some((a) => a.id === id(32)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(32))!.ok, await on()], [false, [false, false]])
   await until(t, () => r.phone.state!.asks.length === 0)
   r.knobs.inbox.push(answer(33, await wanted()))
+  await new Promise((done) => setTimeout(done, 2200)) // the phone's next turn
+  await until(t, () => r.phone.acks.some((a) => a.id === id(33)))
+  assert.equal(r.phone.acks.find((a) => a.id === id(33))!.error, undefined)
   await until(t, async () => (await on()).every(Boolean))
+  assert.match((await terminal(r, 'GET', '/phone')).text, /irányíthatja a gépet: be\n.*olvashatók: be/)
+  await r.call('blue.stop')
   assert.match((await terminal(r, 'GET', '/phone')).text, /irányíthatja a gépet: be\n.*olvashatók: be/)
   assert.equal((await terminal(r, 'POST', '/phone?to=off')).code, 200)
   assert.deepEqual(await on(), [false, false])

@@ -2304,7 +2304,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     stop: (): Promise<void> => stop(),
     phone: (): string => {
       const on = (yes: boolean): string => yes ? 'be' : 'ki'
-      return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(fromAfar())}`, `A telefonon BLUE válaszai is olvashatók: ${on(phoneWords())}`,
+      return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(switches().lead)}`, `A telefonon BLUE válaszai is olvashatók: ${on(switches().words)}`,
         ...(grantNow() ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n')
     },
     async setPhone(to: 'on' | 'off'): Promise<string> {
@@ -2318,9 +2318,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
       const key = activeAccount()
       if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
-      if (fromAfar() && phoneWords()) return 'Már mindkettő be van kapcsolva.'
+      if (switches().words) return 'Már mindkettő be van kapcsolva.'
       if (now() < noGrantUntil) throw new UserError('Nemrég nemet mondtál erre. Próbáld újra később, vagy kapcsold be az appban.')
-      if (!grantNow()) grant = { id: randomUUID(), account: key, at: now() }
+      if (!grantNow()) {
+        // Each new one can bring a notification: a loop of off and on must not ring the phone.
+        if (now() < nextGrantAt) throw new UserError('Az előbb már kérted. Próbáld újra egy perc múlva.')
+        nextGrantAt = now() + 60_000
+        grant = { id: randomUUID(), account: key, at: now() }
+      }
       phone.poke()
       return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
     }
@@ -2479,10 +2484,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
   })
-  // Only the window calls this: no tool of BLUE, no command of the phone and no `blue` command leads here.
-  /** Asked with `blue phone on`: both switches, once the owner says yes on the phone. The computer's programs cannot answer it. */
+  // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
+  /** Asked with `blue phone on`: both switches, once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
   let grant: { id: string; account: string; at: number } | null = null
-  let noGrantUntil = 0
+  let noGrantUntil = 0, nextGrantAt = 0
+  /** As the settings show them, with or without a run. */
+  const switches = (): { lead: boolean; words: boolean } => {
+    const key = activeAccount()
+    const lead = saved.machine && !!key && saved.machinePhone === key
+    return { lead, words: lead && saved.machinePhoneWords === key }
+  }
   const grantNow = (): typeof grant => grant && now() - grant.at < GRANT_MS && saved.machine && saved.phone && grant.account === activeAccount() ? grant : null
   const grantAsk = (id: string): PhoneAsk => ({
     id, title: 'A telefonod irányíthassa a gépedet?', risk: 'high',
