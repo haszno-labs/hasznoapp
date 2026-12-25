@@ -11,7 +11,7 @@ import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
-import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, mainPart, OUT_OF_SIGHT, TOP, wants } from './waiting'
+import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -306,7 +306,7 @@ const whole = (t: string, max: number): boolean => t.length < max && t === clean
 export function parsePrompt(screen: string): Prompt | null {
   if (busy(screen)) return null
   // A box's left border becomes a space, so the columns stay. Only the drawn one: a plain | is a part of the command.
-  const raw = mainPart(screen, true).split('\n')
+  const { rows: raw, from } = surePart(screen)
   if (raw.some((l) => OUT_OF_SIGHT.test(l))) return null
   const lines = raw.map((l) => l.replace(/^(\s*)│/, '$1 ').replace(/\s*│?\s*$/, ''))
   let end = lines.length
@@ -338,7 +338,8 @@ export function parsePrompt(screen: string): Prompt | null {
   const codex = CODEX_KEYS.test(keys), known = codex && raw.some((l) => CODEX_TOP.test(l))
   let start = known ? codexTop(raw, first) : first
   if (!known) while (start > 0 && !TOP.test(raw[start - 1])) start--
-  if (start <= 0) return null
+  // With its first row: what was cut off beside all of it must certainly be the list, and nothing of a command.
+  if (start <= 0 || start - 1 < from) return null
   const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
   // Neither half of a key the program has broken into two lines looks like one.
   const asked = ['─'.repeat(Math.max(...raw.map((l) => l.length))), ...lines.slice(start, end)].join('\n')
@@ -362,10 +363,11 @@ const onceKey = (keys: string): boolean => keys.split(/[·•,|]|\s{2,}/).some((
  */
 export function parseBlocked(screen: string): Prompt | null {
   if (busy(screen)) return null
-  const lines = mainPart(screen, true).split('\n').filter(Boolean)
+  const { rows, from } = surePart(screen), at = rows.flatMap((l, i) => l ? [i] : []), lines = at.map((i) => rows[i])
   const box = blockedBox(lines)
   // Two of them on one screen: an agent has written one that looks like it. The owner looks for themselves.
-  if (!box || box.top < 0 || lines.filter((l) => /╭.*run anyway\?/i.test(l)).length !== 1) return null
+  // And as with any question: what was cut off beside all of it must certainly be the list.
+  if (!box || box.top < 0 || at[box.top] < from || lines.filter((l) => /╭.*run anyway\?/i.test(l)).length !== 1) return null
   const body = lines.slice(box.top + 1, box.end).map((l) => l.replace(/^ ?│/, '').replace(/│$/, '').trim()).filter(Boolean)
   // A box with a bottom line of its own has the keys above it. They stay in the text: a line in there may be the command's.
   if (!onceKey(/[\p{L}\d]/u.test(lines[box.end]) ? lines[box.end] : body.at(-1) ?? '')) return null
