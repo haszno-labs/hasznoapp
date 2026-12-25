@@ -186,6 +186,7 @@ esac
       await knobs.shop()
       return ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 })
     }, report: async (token, events) => { reports.push({ token, events }) } },
+    spaceOwners: async (spaces) => spaces.map(() => ({ state: 'orphan', why: 'Az ügynök panelje bezárult.' })),
     film: async () => knobs.film ?? Promise.reject(new Error('no film')),
     eyes: { shoot: async (_url, _version, part): Promise<Shot[]> => [{ name: 'phone', jpeg: part > 1 ? null : jpeg(375, 1500).toString('base64'), parts: 1 }, { name: 'desktop', jpeg: part > 1 ? null : jpeg(1280, 1500).toString('base64'), parts: 1 }] },
     fetch: (async (url: string, init: RequestInit) => {

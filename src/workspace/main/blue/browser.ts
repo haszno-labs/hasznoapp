@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { hideSecrets } from './machine'
 import { PART_HEIGHT } from './look'
 import { LONGEST_MAX } from './pictures'
+import { closeScript, listScript, parseClosed, parseList, type Closed, type Space } from './tidy'
 import { parseVideo, videoScript, type Recording, type VideoStep } from './video'
 
 export interface Finding { size: 'phone' | 'desktop'; problem: string; where: string }
@@ -22,6 +23,9 @@ export interface Browser {
   /** The agent walks through a saved draft in a browser space of its own, filmed. */
   record(o: { url: string; version: number; phone: boolean; steps: VideoStep[] }): Promise<Recording>
   command(what: 'say' | 'pause' | 'resume', id: number, text?: string): Promise<void>
+  /** For tidy.ts. Pages used after `rested` are not looked into. Empty when the browser does not run. */
+  tidyList(rested: number): Promise<Space[]>
+  tidyClose(space: Space): Promise<Closed>
   /** Makes BLUE the chief there and gives its key, or dismisses it. */
   appoint(on: boolean): Promise<string | null>
 }
@@ -311,6 +315,9 @@ export function createBrowser(ego: string, env: Record<string, string>, key: str
     spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),
     tabs: async () => parseTabs(await run(['nodejs'], 20_000, TABS_SCRIPT)),
     command: async (what, id, text) => { await run(['team', what, String(id), ...(what === 'say' && text ? [text] : [])], 15_000) },
+    // `team list` starts no browser; a script would.
+    tidyList: async (rested) => parseSpaces(await run(['team', 'list'], 15_000)).length ? parseList(await run(['nodejs'], 60_000, listScript(rested))) : [],
+    tidyClose: async (space) => parseSpaces(await run(['team', 'list'], 15_000)).some((s) => s.id === space.id) ? parseClosed(await run(['nodejs'], 60_000, closeScript(space))) : 'gone',
     appoint: async (on) => {
       const { key: fresh } = JSON.parse(await run(on ? ['team', 'grant', 'BLUE'] : ['team', 'revoke'], 15_000, '', asOwner)) as { key?: unknown }
       return typeof fresh === 'string' ? fresh : null
