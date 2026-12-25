@@ -8,7 +8,7 @@ import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
-  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
+  /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
@@ -114,6 +114,17 @@ export function createClock(now: () => number): (list: readonly { id: string; bu
     looked = at
     since = new Map(list.filter((x) => x.busy).map((x) => [x.id, blind ? null : since.has(x.id) ? since.get(x.id)! : at]))
     return (id) => { const t = since.get(id); return t == null ? undefined : new Date(t).toISOString() }
+  }
+}
+
+/** Since when each is at rest after its work. What was at rest at the first look, or has not worked yet, has no time: it has nothing new to tell. */
+export function createRest(now: () => number): (list: readonly { id: string; busy: boolean }[]) => (id: string) => string | undefined {
+  /** null: at work. */
+  let rest = new Map<string, number | null>()
+  return (list) => {
+    const at = now()
+    rest = new Map(list.flatMap((x): [string, number | null][] => x.busy ? [[x.id, null]] : rest.has(x.id) ? [[x.id, rest.get(x.id) ?? at]] : []))
+    return (id) => { const t = rest.get(id); return t == null ? undefined : new Date(t).toISOString() }
   }
 }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
-import { CHOICE_MAX, choiceId, createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
+import { CHOICE_MAX, choiceId, createClock, createRest, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
 import type { MachineAgent } from './machine'
 
 const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `✳ Ablak ${n}`, where: `a:0.${n} titkos-mappa`, folder: '/home/x/titkos-mappa', state: 'idle', ...more })
@@ -95,6 +95,19 @@ test('the time runs from when an agent was seen to begin; what ran before the fi
   assert.deepEqual(look('a'), ['2026-12-25T10:01:00.000Z', undefined])
   now += LOOKS_MS + 1
   assert.deepEqual(look('a', 'b'), [undefined, undefined])
+})
+
+test('the time of a rest runs from the end of the work; one that has not worked yet, or rested at the first look, has none', () => {
+  let now = Date.parse('2026-12-25T10:00:00.000Z')
+  const clock = createRest(() => now)
+  const look = (a: boolean, b?: boolean) => { const since = clock([{ id: 'a', busy: a }, ...(b === undefined ? [] : [{ id: 'b', busy: b }])]); return [since('a'), since('b')] }
+  assert.deepEqual(look(false), [undefined, undefined])
+  now += 20_000
+  assert.deepEqual(look(true, false), [undefined, undefined])
+  now += 20_000
+  assert.deepEqual(look(false, true), ['2026-12-25T10:00:40.000Z', undefined])
+  now += 20_000
+  assert.deepEqual(look(false, false), ['2026-12-25T10:00:40.000Z', '2026-12-25T10:01:00.000Z'])
 })
 
 test('another agent in the same panel has another id, so an old stop button does not reach it', () => {

@@ -19,7 +19,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
-import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, type Choice } from './far'
+import { createClock, createRest, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, type Choice } from './far'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
@@ -2729,7 +2729,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return now() - seenPulls.okAt < PULLS_GOOD_MS ? seenPulls.list : []
   }
   const standing = createStanding(now, () => phone?.watched() === true)
-  const panelClock = createClock(now), teamClock = createClock(now)
+  const panelClock = createClock(now), panelRest = createRest(now), teamClock = createClock(now)
   /** The blocked commands the owner answered "Ne fusson le" on the phone: the panel, its questionId and its choiceId. */
   const leftBlocked = new Map<string, { asked: string; choice: string }>()
   let seenFar: { at: number; words: boolean; picks: boolean; far: Far } | null = null
@@ -2756,7 +2756,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const known = seenProjects?.all ?? []
       seenAgents = { at: now(), list: agents }
       const seen = farOf(agents, waiting, open, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
-      const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
+      const busy = seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })), works = panelClock(busy), rests = panelRest(busy)
+      const since = (id: string): string | undefined => works(id) ?? rests(id)
       seenFar = { at: now(), words, picks: mayPick, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
       return seenFar.far
     } catch (err) {
