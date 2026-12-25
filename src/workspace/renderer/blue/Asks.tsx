@@ -19,6 +19,7 @@ function outcome(ask: BlueAsk): string {
   if (ask.action === 'plan') return `Ha igent mondasz, elindul a ${ask.steps?.length ?? 0} lépéses terv${ask.steps?.some((s) => s.after?.length) ? ': ami nem vár másra, rögtön, a többi a maga sorában' : ''}.`
   if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
+  if (ask.action === 'close' && ask.title.startsWith('Munkamenet törlése: ')) return 'Ha igent mondasz, BLUE törli ezt a munkafát a gépedről.'
   if (ask.action === 'close') return 'Ha igent mondasz, BLUE bezárja ezt a panelt.'
   if (ask.action === 'merge') return 'Ha igent mondasz, BLUE beolvasztja ezt a pull requestet a GitHubon. Ezt utólag csak egy visszavonó változtatással lehet helyrehozni.'
   if (ask.action === 'command') return 'Ha igent mondasz, ez a parancs egyszer lefut a gépeden, a te jogaiddal, pontosan így.'

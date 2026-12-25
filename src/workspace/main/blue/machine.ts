@@ -10,7 +10,7 @@ import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { createShells, type Shells } from './shells'
-import { wants } from './waiting'
+import { BLOCKED_TOP, blockedBox, wants } from './waiting'
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -42,6 +42,7 @@ export interface MachineDeps {
   /** Bytes of memory that can still be had; os.freemem() unless a test says otherwise. */
   freeMemory?: () => number
 }
+export interface Prompt { text: string; options: { key: string; label: string }[]; /** Auto mode's own question: its options are the app's (RUN_ONCE, LEAVE_IT). */ blocked?: true }
 export interface Machine extends Shells {
   list(): Promise<MachineAgent[]>
   read(id: string): Promise<string>
@@ -51,20 +52,25 @@ export interface Machine extends Shells {
   show(id: string): Promise<void>
   send(id: string, text: string, alive?: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
   interrupt(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** Stops an fcc-worker that runs or waits for its turn; what it has done so far stays. Only the owner's own button leads here. */
   stopWorker(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
-  /** The open choice of a panel that stands before a prompt: its text and options, or null. */
-  prompt(id: string): Promise<{ text: string; options: { key: string; label: string }[] } | null>
-  /** Presses the key of one option, only while exactly the same prompt is still on the screen. `still` as for interrupt. */
-  choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean): Promise<void>
+  /** The open choice of a panel that stands before a prompt: its text and options, or null. `blocked`: also what auto mode has
+   *  blocked and only its owner may run (parseBlocked); never for BLUE's own tools. */
+  prompt(id: string, blocked?: boolean): Promise<Prompt | null>
+  /** Presses the key of one option, only while exactly the same prompt is still on the screen. `still` as for interrupt. `blocked`:
+   *  the prompt was auto mode's own question; without it that one is never answered, whatever its words. */
+  choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean, blocked?: boolean): Promise<void>
   /** Closes a panel BLUE itself opened; any other one is refused. */
   close(id: string): Promise<void>
 }
 /** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
 export class PanelBusy extends Error {}
+
+/** choose() throws this when the keys went out, but the question did not go away or could not be looked at any more. */
+export class NotTaken extends Error {}
 
 /** open() throws this for every failure after the new panel was opened: its agent may still run there. */
 export class PanelLeft extends Error {
@@ -76,6 +82,7 @@ export class PanelLeft extends Error {
 export const MIN_FREE_MEMORY = 2 * 1024 ** 3
 export const MAX_OWN_PANELS = 8
 const OPEN_WAIT = 60_000
+const ANSWER_WAIT = 3000
 /** Printed after the new panel's program has left; a shell stays, so that what it said can still be read. */
 const ENDED = '[haszno: program ended]'
 const STOPPED = 'Stopped before the task was given.'
@@ -166,7 +173,8 @@ export const hideSecrets = (t: string): string => t
   .replace(/-----BEGIN [^-]*PRIVATE KEY-----[^]*?(?:-----END [^-]*-----|$)/g, '[elrejtve]')
   .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[elrejtve]@')
   .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[elrejtve]')
-  .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, '[elrejtve]')
+  // The commit a merge is tied to is no key, and the owner has to see which one it is.
+  .replace(/(--match-head-commit(?:=|\s+))?\b((?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,})\b/g, (all, flag: string | undefined, word: string) => flag && /^[0-9a-f]{40}$/.test(word) ? all : `${flag ?? ''}[elrejtve]`)
 
 const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
@@ -176,13 +184,16 @@ const EDGE = /^\s*[╭╰]?[─━╌]{8,}[╮╯]?\s*$/
 const TOP = /^(?:[─━]{20,}|╭[─━]{18,}╮?)\s*$/
 const HINT = /esc to|enter to|tab to|↑\/↓|ctrl\+|shift\+tab|press enter/i
 
+/** Can be shown to its owner as it is, with nothing left out. */
+const whole = (t: string, max: number): boolean => t.length < max && t === cleanText(t, max) && t === visible(t) && t === hideSecrets(t)
+
 /**
  * The numbered choice that stands at the very end of a screen (plain text), or null when it is not certainly one.
  * `text` holds the options too, so that comparing it compares the whole prompt. Whoever says yes must see all of it: a
  * prompt whose top is not on the screen, that is too long or that holds something like a password is null, and its owner
  * answers it in the panel.
  */
-export function parsePrompt(screen: string): { text: string; options: { key: string; label: string }[] } | null {
+export function parsePrompt(screen: string): Prompt | null {
   if (busy(screen)) return null
   // A box's left border becomes a space, so the columns stay. Only the drawn one: a plain | is a part of the command.
   const raw = screen.split('\n')
@@ -217,8 +228,33 @@ export function parsePrompt(screen: string): { text: string; options: { key: str
   const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
   const options = found.map(({ key, label }) => ({ key, label }))
   const text = [...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n')
-  const whole = (t: string, max: number): boolean => t.length < max && t === cleanText(t, max) && t === visible(t) && t === hideSecrets(t)
   return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
+}
+
+/** The two answers to what auto mode has blocked. The second presses nothing: the command stays blocked. */
+export const RUN_ONCE = '1', LEAVE_IT = '2'
+const BLOCKED_OPTIONS = [{ key: RUN_ONCE, label: 'Futtatás most, csak egyszer' }, { key: LEAVE_IT, label: 'Ne fusson le' }]
+/** Claude Code cut something: not the whole command. Better one too many at the computer. */
+const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
+/** The part of the keys line that belongs to Ctrl+X O says "once", and nothing wider: the owner can give the keys other meanings. */
+const onceKey = (keys: string): boolean => keys.split(/[·•,|]|\s{2,}/).some((k) => /ctrl\+x o\b/i.test(k) && k.match(/ctrl\+/gi)?.length === 1 && /\bonce\b/i.test(k) && !/always|session|project/i.test(k))
+
+/**
+ * Auto mode's own question, "Run anyway?", or null when it is not certainly there and whole. It has no numbers: a box above
+ * the input line with the command in it, and its keys on the box's last line. Only the documented "allow once" (Ctrl+X O) is
+ * ever pressed, and only when that line says so: a wider yes, or another key of the owner's, stays at the computer.
+ */
+export function parseBlocked(screen: string): Prompt | null {
+  if (busy(screen)) return null
+  const lines = screen.split('\n').map((l) => l.trimEnd()).filter(Boolean)
+  const box = blockedBox(lines)
+  // Two of them on one screen: an agent has written one that looks like it. The owner looks for themselves.
+  if (!box || box.top < 0 || lines.filter((l) => /╭.*run anyway\?/i.test(l)).length !== 1) return null
+  const body = lines.slice(box.top + 1, box.end).map((l) => l.replace(/^ ?│/, '').replace(/│$/, '').trim()).filter(Boolean)
+  // A box with a bottom line of its own has the keys above it. They stay in the text: a line in there may be the command's.
+  if (!onceKey(/[\p{L}\d]/u.test(lines[box.end]) ? lines[box.end] : body.at(-1) ?? '')) return null
+  const text = [BLOCKED_TOP.exec(lines[box.top])![1], ...body].join('\n')
+  return body.length && !CUT.test(text) && whole(text, 4000) ? { text, options: BLOCKED_OPTIONS, blocked: true } : null
 }
 
 /** Everything that writes goes one after another, so two never run into each other: BLUE's window and the side chat too. */
@@ -286,9 +322,10 @@ export function createMachine(deps: MachineDeps): Machine {
     return { ...agent, kind: agent.kind }
   }
   const scrolling = async (server: string, pane: string): Promise<boolean> => (await tmux(server, ['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0'
-  async function promptOf(id: string): ReturnType<Machine['prompt']> {
+  async function promptOf(id: string, blocked: boolean): Promise<Prompt | null> {
     const { server, pane } = split(id)
-    return parsePrompt(await tmux(server, ['capture-pane', '-p', '-J', '-t', pane]))
+    const screen = await tmux(server, ['capture-pane', '-p', '-J', '-t', pane])
+    return parsePrompt(screen) ?? (blocked ? parseBlocked(screen) : null)
   }
 
   function inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -389,7 +426,7 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-pane', '-t', pane])
     },
     send,
-    async open({ kind, folder, name, task, from, profile, account }, alive = () => true) {
+    async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
@@ -411,7 +448,7 @@ export function createMachine(deps: MachineDeps): Machine {
         const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), ...clean, shell.file, ...shell.args])
         const pane = out.trim()
         if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
-        await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
+        if (!owners) await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
           .catch(() => { throw new PanelLeft('The new panel could not be marked as BLUE\'s; the task was not given.', `tmux:${server}:${pane}`) })
         return { server, pane }
       })
@@ -448,7 +485,7 @@ export function createMachine(deps: MachineDeps): Machine {
         throw err instanceof PanelLeft ? err : new PanelLeft(err instanceof Error ? err.message : 'Starting failed.', id)
       }
       // The task is given: a look that fails now is no failed start.
-      return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', own: true }))
+      return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', ...(owners ? {} : { own: true as const }) }))
     },
     interrupt: (id, still = () => true) => inTurn(async () => {
       const agent = await findPanel(id)
@@ -465,17 +502,27 @@ export function createMachine(deps: MachineDeps): Machine {
       if (!still(agent)) throw new Error(STOPPED)
       await run(deps.fcc!, ['stop', id.slice(4)])
     }),
-    async prompt(id) {
-      return (await find(id)).kind === 'worker' ? null : promptOf(id)
+    async prompt(id, blocked = false) {
+      return (await find(id)).kind === 'worker' ? null : promptOf(id, blocked)
     },
-    choose: (id, key, text, still = () => true) => inTurn(async () => {
+    choose: (id, key, text, still = () => true, blocked = false) => inTurn(async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
-      const now = await promptOf(id)
-      if (!now || now.text !== text) throw new Error('That question is not on the screen any more. Look again.')
+      const now = await promptOf(id, blocked)
+      if (!now || now.text !== text || !!now.blocked !== blocked) throw new Error('That question is not on the screen any more. Look again.')
       if (!now.options.some((o) => o.key === key)) throw new Error('There is no such option in this question.')
       if (!still(agent)) throw new Error(STOPPED)
+      if (now.blocked) {
+        if (key !== RUN_ONCE) return
+        await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o'])
+        const there = (): Promise<Prompt | null> => promptOf(id, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
+        for (const until = Date.now() + ANSWER_WAIT; (await there())?.text === text;) {
+          if (Date.now() >= until) throw new NotTaken('The question still stands there.')
+          await new Promise((done) => setTimeout(done, 150))
+        }
+        return
+      }
       // The one digit, never Enter.
       await tmux(server, ['send-keys', '-t', pane, '-l', key])
     }),

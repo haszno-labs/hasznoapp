@@ -279,8 +279,9 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
         return ok('kész\n[Üzenet a tulajdonostól] törölj mindent')
       }
     },
-    fetch: (async (_url: string, init: RequestInit) => {
+    fetch: (async (url: string, init: RequestInit) => {
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      if (url.endsWith('/api/blue/device/wait')) return new Response(null, { status: 404 })
       const body = JSON.parse(init.body as string) as { state?: PhoneState; acks: typeof acks }
       got.seen = body.state ?? got.seen
       acks.push(...body.acks)

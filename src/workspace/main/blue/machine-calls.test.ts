@@ -598,6 +598,36 @@ test('a permission prompt is answered from the phone only with the third switch,
   await r.call('blue.phone', false)
 }))
 
+test('what auto mode has blocked is run once or left from the phone; left, it is no question any more until another one stands there', { skip }, (t) => rig(t, false, async (r) => {
+  const BLOCKED = { text: 'Run anyway? Auto mode blocked it\nbash release.sh', options: [{ key: '1', label: 'Futtatás most, csak egyszer' }, { key: '2', label: 'Ne fusson le' }], blocked: true as const }
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  await r.call('blue.machinePhonePicks', true)
+  r.knobs.waiting = [WANTS]
+  r.knobs.choice = BLOCKED
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.panels?.length === 2)
+  r.knobs.skew += 60_000
+  await until(t, () => r.phone.state?.questions?.[0]?.options !== undefined)
+  const [q] = r.phone.state!.questions!
+  // BLUE's own tools do not see it.
+  assert.match((await r.tool('prompt_machine', { id: WANTS.id })).content[0]!.text!, /[Nn]o /)
+  assert.equal((await r.tool('choose_machine', { id: WANTS.id, key: '1', why: 'Mehet.' })).isError, true)
+  // Only what the server takes: nothing says how it is answered.
+  assert.deepEqual(q, { id: q!.id, name: q!.name, kind: 'permission', text: BLOCKED.text, options: BLOCKED.options })
+  r.knobs.inbox.push({ id: id(61), kind: 'choose', text: '2', shop: null, ask: q!.id })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(61) && a.ok))
+  await until(t, () => !r.phone.state?.questions?.length)
+  // Another command there is another question.
+  r.knobs.choice = { ...BLOCKED, text: `${BLOCKED.text} --force` }
+  r.knobs.skew += 10_000
+  await until(t, () => r.phone.state?.questions?.length === 1)
+  r.knobs.inbox.push({ id: id(62), kind: 'choose', text: '1', shop: null, ask: r.phone.state!.questions![0]!.id })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(62) && a.ok))
+  assert.deepEqual(r.did('choose').map((c) => c[2]), ['2', '1'])
+  await r.call('blue.phone', false)
+}))
+
 test('the third switch needs the other two and falls with them; BLUE and the phone cannot switch it on', { skip }, (t) => rig(t, false, async (r) => {
   const on = async (): Promise<boolean> => (await r.state()).machinePhonePicks
   await r.call('blue.machinePhone', true)
