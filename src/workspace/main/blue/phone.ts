@@ -403,7 +403,7 @@ export function createPhone(deps: PhoneDeps): Phone {
         const ms = Math.min(3600, Math.max(3, body.again)) * 1000
         againAt = deps.now() + ms
         cancelAgain?.()
-        cancelAgain = deps.later(hold, ms)
+        cancelAgain = deps.later(() => { againAt = -Infinity; hold() }, ms)
       }
       else if (deps.now() - began < HELD_MS) waitAfter = deps.now() + HELD_MS
       else hold()

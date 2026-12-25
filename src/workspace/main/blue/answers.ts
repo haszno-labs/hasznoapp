@@ -183,7 +183,7 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { /** seen: what
       else { old.missed = 0; old.w = w }
     }
     const here = new Set(list.map((w) => w.id))
-    for (const [id, e] of entries) if (!here.has(id) && ((!seen && ++e.missed >= GONE_LOOKS) || e.state === 'new' || e.state === 'sending')) entries.delete(id)
+    for (const [id, e] of entries) if (!seen && !here.has(id) && (++e.missed >= GONE_LOOKS || e.state === 'new' || e.state === 'sending')) entries.delete(id)
     shown = here
     if (openOnes().length !== before) deps.changed()
     const asking = [...entries.values()].filter((e) => here.has(e.w.id))
