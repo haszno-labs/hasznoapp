@@ -33,6 +33,27 @@ const OPERATION = { merge: 'egyesítés (merge)', rebase: 'rebase', 'cherry-pick
 
 type Ci = 'passed' | 'failed' | 'pending' | 'stale' | 'no-pr' | 'no-checks' | 'unknown'
 
+export interface GhDeps { env: NodeJS.ProcessEnv; /** null: no gh on this computer. */ gh: string | null; /** Instead of running gh; for tests. */ runGh?: (args: string[]) => Promise<string> }
+/** Runs gh with a bare environment, outside every folder; null when this computer has no gh. */
+export function createGh(deps: GhDeps, timeout = 20_000): ((args: string[]) => Promise<string>) | null {
+  return deps.runGh ?? (deps.gh === null ? null : (args: string[]): Promise<string> => new Promise((resolve, reject) => {
+    const env: NodeJS.ProcessEnv = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GH_HOST: 'github.com' }
+    for (const name of GH_ENV) if (deps.env[name] !== undefined) env[name] = deps.env[name]
+    // Not in the folder: everything gh needs is in the arguments.
+    execFile(deps.gh!, args, { cwd: deps.env.HOME || homedir(), env, timeout, maxBuffer: 2_000_000, windowsHide: true },
+      (err, out, stderr) => err ? reject(Object.assign(err, { stderr })) : resolve(out))
+  }))
+}
+
+/** What the checks of a pull request say together, from gh's statusCheckRollup. */
+export function checksOf(rollup: unknown): { state: 'passed' | 'failed' | 'pending' | 'no-checks'; failed: number } {
+  const all = (Array.isArray(rollup) ? rollup : []) as { status?: string; conclusion?: string; state?: string }[]
+  if (!all.length) return { state: 'no-checks', failed: 0 }
+  const failed = all.filter((c) => FAILED.has(c.conclusion || c.state || '')).length
+  if (failed) return { state: 'failed', failed }
+  return { state: all.some((c) => (c.status ? c.status !== 'COMPLETED' : c.state !== 'SUCCESS')) ? 'pending' : 'passed', failed: 0 }
+}
+
 async function fingerprint(file: string): Promise<string> {
   try {
     const info = await lstat(file)
@@ -55,13 +76,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
 } {
   const git = createSafeGit(deps)
 
-  const runGh = deps.runGh ?? (deps.gh === null ? null : (args: string[]): Promise<string> => new Promise((resolve, reject) => {
-    const env: NodeJS.ProcessEnv = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GH_HOST: 'github.com' }
-    for (const name of GH_ENV) if (deps.env[name] !== undefined) env[name] = deps.env[name]
-    // Not in the folder: everything gh needs is in the arguments.
-    execFile(deps.gh!, args, { cwd: deps.env.HOME || homedir(), env, timeout: 20_000, maxBuffer: 2_000_000, windowsHide: true },
-      (err, out, stderr) => err ? reject(Object.assign(err, { stderr })) : resolve(out))
-  }))
+  const runGh = createGh(deps)
 
   const headOf = async (top: string): Promise<string | null> => (await git.run(top, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim() || null
 
@@ -85,11 +100,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     if (pr?.state === 'CLOSED') return none('no-pr')
     // Checks of another commit say nothing about this work.
     if (pr?.headRefOid !== head) return none('stale')
-    const all = (Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : []) as { status?: string; conclusion?: string; state?: string }[]
-    if (!all.length) return none('no-checks')
-    const failed = all.filter((c) => FAILED.has(c.conclusion || c.state || '')).length
-    if (failed) return { state: 'failed', failed }
-    return none(all.some((c) => (c.status ? c.status !== 'COMPLETED' : c.state !== 'SUCCESS')) ? 'pending' : 'passed')
+    return checksOf(pr.statusCheckRollup)
   }
 
   const unchecked = (why: string, line: string): Checked => ({ check: { ok: null, files: 0, text: `${why} A munkát nem tudtam ellenőrizni.` }, line: `Check not possible: ${line}. Nothing is verified; do not call it done on the agent's word alone.` })

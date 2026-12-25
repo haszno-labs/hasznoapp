@@ -20,9 +20,11 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(): boolean; dispose(): void } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
+  /** Unfinished requests of the page: a repository being cloned goes on after the window is closed. */
+  let calls = 0
 
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent): boolean =>
     !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame
@@ -31,11 +33,14 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     userDataDir,
     handle: (channel, fn) => ipcMain.handle(`workspace:${channel}`, async (e, ...args: unknown[]) => {
       if (!trusted(e)) return { ok: false, message: 'Nem engedélyezett hívás.' }
+      calls++
       try {
         return { ok: true, value: await fn(...args) }
       } catch (err) {
         ctx.log(`workspace ${channel}`, err)
         return { ok: false, message: err instanceof Error ? err.message : 'Ismeretlen hiba.' }
+      } finally {
+        calls--
       }
     }),
     on: (channel, fn) => void ipcMain.on(`workspace:${channel}`, (e, ...args: unknown[]) => {
@@ -141,5 +146,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { open, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
+  return { open, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: () => calls > 0 || terminals.working() || blue.busy(), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
 }

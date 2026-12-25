@@ -95,7 +95,7 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }
 /** One step of a plan: an agent of its own, in its own folder. */
-export interface BluePlanStep { name: string; program: 'claude' | 'codex'; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean }
+export interface BluePlanStep { name: string; program: 'claude' | 'codex'; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
@@ -112,7 +112,7 @@ export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
 /** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
-export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
+export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause' | 'merge'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }

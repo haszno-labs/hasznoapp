@@ -20,6 +20,7 @@ function outcome(ask: BlueAsk): string {
   if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
   if (ask.action === 'close') return 'Ha igent mondasz, BLUE bezárja ezt a panelt.'
+  if (ask.action === 'merge') return 'Ha igent mondasz, BLUE beolvasztja ezt a pull requestet a GitHubon. Ezt utólag csak egy visszavonó változtatással lehet helyrehozni.'
   if (ask.action === 'pause') return 'Ha igent mondasz, BLUE megállítja vagy folytatni engedi a böngészős ügynököt az itt leírtak szerint.'
   return 'Ha igent mondasz, BLUE válaszol a másik ügynök kérdésére az itt leírtak szerint.'
 }
@@ -98,7 +99,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
       {steps && steps.length > 0 && <div className="mt-3"><Picture steps={steps} small /></div>}
       {steps && <ol className="mt-3 flex flex-col gap-2 select-text">{steps.map((s, i) => <li key={i} className="rounded-lg bg-background px-3 py-2">
         <h3 dir="auto" className="font-semibold">{i + 1}. {s.name}</h3>
-        <p className="text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.folder}</p>
+        <p className="text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.panel ? <>már nyitott panel: <bdi>{s.panel}</bdi> · </> : 'új panel · '}{s.folder}</p>
         <p dir="auto" className="mt-1 whitespace-pre-wrap">{s.task}</p>
       </li>)}</ol>}
     </div>
