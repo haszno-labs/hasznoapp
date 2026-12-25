@@ -158,6 +158,8 @@ test('what stands in the input line is ours, ours with more, or something else',
 test('a hint is not the owner\'s text, a printed example is not the input line, and a sign of ours is not the footer', () => {
   const rule = '─'.repeat(20)
   for (const hint of ['\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m', '\x1b[7mP\x1b[27m\x1b[2mress up\x1b[0m', '\x1b[2mTry "fix it"\x1b[0m']) assert.equal(cannotType('claude', `${rule}\n❯ ${hint}\n${rule}\n  ⏸ manual mode on`), null, hint)
+  // The list of agents: its line starts a new session, whatever the colour of its hint.
+  for (const grey of ['\x1b[2m', '\x1b[38;5;248m']) assert.equal(inputText('claude', `${rule}\n❯ \x1b[7md\x1b[0m${grey}escribe a task for a new session\x1b[0m\n${rule}\n  enter to return`), null)
   assert.equal(inputText('claude', `● Így néz ki:\n  ${rule}\n  ❯ npm test\n  ${rule}\nMegengeded?`), null)
   const codex = '› Nézd meg a kosár\n  oldalt · a fizetést · és a\n  címlapot is'
   assert.equal(inputText('codex', `${codex}\n\n  gpt-5 · 97% left`)?.replace(/\s+/g, ' '), 'Nézd meg a kosár oldalt · a fizetést · és a címlapot is')

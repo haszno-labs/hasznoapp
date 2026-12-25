@@ -162,6 +162,9 @@ const RULE = /^[─━╭╰]{8}/
 /** The rule of a box that is longer than its place: so many rows are not shown. */
 const MORE = /^[─━]{2,} [↑↓] (\d+) more [─━]/
 
+/** Claude Code's list of agents, one press of Left away: what is typed there starts a new session. */
+const NEW_SESSION = /^\s*❯\s*describe a task for a new session\s*$/i
+
 /** The rows of the input box of Claude Code or Codex that are shown, and how many are not; null when the box is not on the screen. Suggestions are not text. */
 function inputBox(kind: 'claude' | 'codex', screen: string): { shown: string[]; hidden: number } | null {
   const lines = screen.split('\n')
@@ -176,7 +179,7 @@ function inputBox(kind: 'claude' | 'codex', screen: string): { shown: string[]; 
   let hidden = 0
   if (kind === 'claude') {
     // Claude's box has a rule above and below. A shell prompt with the same sign has none.
-    if (at === 0 || !(cut > sign || RULE.test(text[at - 1]))) return null
+    if (at === 0 || NEW_SESSION.test(text[at]) || !(cut > sign || RULE.test(text[at - 1]))) return null
     while (end < text.length && !RULE.test(text[end]) && !MORE.test(text[end])) end++
     if (end >= text.length) return null
     hidden = more(text[at - 1]) + more(text[end])
