@@ -11,7 +11,10 @@ export interface OwnTree { path: string; branch: string }
 /** The tree to build on has changes that are in no commit. */
 export class DirtyTree extends Error {}
 export interface Removed { removed: boolean; /** For the owner. */ text: string; /** For BLUE. */ line: string }
-interface Made extends OwnTree { /** The repository's shared git folder and the folder git is asked from. */ common: string; root: string; /** The commit it began at. */ base?: string }
+/** A tree as it is written down. An older app wrote down less. */
+export interface MadeTree extends OwnTree { /** The repository's shared git folder and the folder git is asked from. */ common: string; root: string; /** The commit it began at. */ base?: string
+  /** What the work is called, when it began, and which program it was given to. */ name?: string; at?: string; kind?: 'claude' | 'codex'
+  /** It was made for this folder of the repository, not for its top. */ below?: string }
 
 const MAX_RECORDS = 200
 const MAX_BYTES = 500_000
@@ -23,22 +26,23 @@ export const shortName = (name: string): string =>
 
 export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The app's own list of the trees it made. */ file: string }): {
   /** on: an earlier tree of the same repository whose commits this one begins with (anyway: although it has uncommitted changes). */
-  create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }): Promise<OwnTree>
+  create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }, kind?: MadeTree['kind']): Promise<MadeTree>
   remove(tree: string): Promise<Removed>
   /** As remove, and only when nothing was done in the tree since it was made. */
   removeUntouched(tree: string): Promise<Removed>
-  list(): Promise<OwnTree[]>
+  /** The oldest first. */
+  list(): Promise<MadeTree[]>
 } {
   const git = createSafeGit(deps)
 
-  async function load(): Promise<Made[]> {
+  async function load(): Promise<MadeTree[]> {
     try {
       if ((await stat(deps.file)).size > MAX_BYTES) return []
       const v: unknown = JSON.parse(await readFile(deps.file, 'utf8'))
-      return Array.isArray(v) ? v.filter((m): m is Made => !!m && ['path', 'branch', 'common', 'root'].every((k) => typeof (m as Record<string, unknown>)[k] === 'string')).slice(-MAX_RECORDS) : []
+      return Array.isArray(v) ? v.filter((m): m is MadeTree => !!m && ['path', 'branch', 'common', 'root'].every((k) => typeof (m as Record<string, unknown>)[k] === 'string')).slice(-MAX_RECORDS) : []
     } catch { return [] }
   }
-  async function save(all: Made[]): Promise<void> {
+  async function save(all: MadeTree[]): Promise<void> {
     await mkdir(path.dirname(deps.file), { recursive: true })
     const tmp = `${deps.file}.${randomUUID()}.tmp`
     await writeFile(tmp, JSON.stringify(all.slice(-MAX_RECORDS)), { mode: 0o600 })
@@ -56,7 +60,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
 
   /** mkdir takes the name only when nothing is there, so nothing is ever written over. */
   async function claim(base: string): Promise<string> {
-    for (let n = 1; n <= 20; n++) {
+    for (let n = 1; n <= MAX_RECORDS; n++) {
       const dir = n === 1 ? base : `${base}-${n}`
       try { await mkdir(dir); return dir } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
@@ -74,7 +78,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
     return (await git.run(on.path, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
   }
 
-  async function create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }): Promise<OwnTree> {
+  async function create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }, kind?: MadeTree['kind']): Promise<MadeTree> {
     const cwd = await realpath(folder)
     const top = await realpath((await git.run(cwd, ['rev-parse', '--show-toplevel'])).trim())
     const common = await commonOf(cwd)
@@ -93,12 +97,14 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
       dir = await claim(path.join(path.dirname(root), `${path.basename(root)}-blue-${short}`))
       await git.run(top, [...off, 'worktree', 'add', '--quiet', '--no-checkout', '-b', branch, '--', dir, head], { hooks, timeout: 60_000 })
       added = true
-      const made = { path: await realpath(dir), branch, common, root, base: head }
+      const made: MadeTree = { path: await realpath(dir), branch, common, root, base: head, name: name.slice(0, 80), at: new Date().toISOString(), ...(kind ? { kind } : {}) }
+      const below = path.relative(top, cwd)
       // Asked again inside the new tree: config can be included for one branch or one folder only.
       const inside = await git.off(made.path)
       await git.run(made.path, [...inside, 'reset', '--hard', '--quiet'], { hooks, timeout: 300_000 })
+      if (below && existsSync(path.join(made.path, below))) made.below = below
       await save([...(await load()).filter((m) => m.path !== made.path), made])
-      return { path: made.path, branch }
+      return made
     } catch (err) {
       // Only what this very call has just made.
       if (added) {
@@ -163,9 +169,9 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
   }
 
   return {
-    create: (folder, name, on) => inTurn(() => create(folder, name, on)),
+    create: (folder, name, on, kind) => inTurn(() => create(folder, name, on, kind)),
     remove: (tree) => inTurn(() => remove(tree)),
     removeUntouched: (tree) => inTurn(() => removeUntouched(tree)),
-    list: async () => (await load()).map(({ path, branch }) => ({ path, branch }))
+    list: load
   }
 }
