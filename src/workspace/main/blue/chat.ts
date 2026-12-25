@@ -54,7 +54,7 @@ const lines = (n: number | undefined): number | undefined => n === undefined || 
 const toolName = (t: string): string => /^[\w.:-]{1,80}$/.test(t) ? t : oneLine(words(t, TEXT_MAX.tool)).trim() || '?'
 /** Most of a chat was cleaned at the last look and is the same still. A step may have got its end since, or other words with the end it had. */
 const cleaned = new WeakMap<ChatItem, { was: ChatItem; item: ChatItem | null }>()
-const same = (a: object, b: object): boolean => { const [x, y] = [Object.entries(a), new Map(Object.entries(b))]; return x.length === y.size && x.every(([k, v]) => y.get(k) === v) }
+export const same = (a: object, b: object): boolean => { const [x, y] = [Object.entries(a), new Map(Object.entries(b))]; return x.length === y.size && x.every(([k, v]) => y.get(k) === v) }
 function clean(raw: ChatItem): ChatItem | null {
   const known = cleaned.get(raw)
   if (known && same(known.was, raw)) return known.item
@@ -73,6 +73,11 @@ function cleanOne(item: ChatItem): ChatItem | null {
   const [added, removed] = [lines(item.added), lines(item.removed)]
   return { ...head, kind: 'tool', tool: toolName(item.tool), title, state: item.state, ...(added === undefined ? {} : { added }), ...(removed === undefined ? {} : { removed }),
     ...(input && input.trim() !== title ? { input } : {}), ...(output ? { output } : {}) }
+}
+
+/** Cleans what fitChat will need, so that it finds all of it done: `pause` lets the app's other work go on in between. */
+export async function cleanFirst(raw: readonly ChatItem[], pause: () => Promise<void> | null): Promise<void> {
+  for (let from = raw.length, n = 0; from > 0 && n < ITEMS_MAX;) { if (clean(raw[--from]!)) n++; await pause() }
 }
 
 const isTodo = ({ tool, input = '' }: ChatTool): boolean => /^(?:TodoWrite|update_plan|TaskCreate|TaskUpdate)$/.test(tool) && /^\[[x> ]\] /.test(input)

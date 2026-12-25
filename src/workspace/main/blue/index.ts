@@ -2211,9 +2211,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const told = oneLine(verdictMessage(card, c, picture ? pictureNote(picture) : undefined))
       const message = fromApp(`A tulajdonos a telefonján válaszolt egy kész munkára (készítette, a saját nevén: ${card.name.replace(/[„”"]/g, '')}): ${told}`)
       await (member ? tell(member.id, message) : tellBlue(message, () => {
-        const { state, summary } = open()
-        if (state === 'finished') patch({ state: 'running', summary: null })
-        return () => { if (state === 'finished' && open().state === 'running') patch({ state, summary }) }
+        const { prompts, state, summary } = open()
+        // The next messages were offered for the moment before this answer (as in say).
+        patch({ prompts: undefined, ...(state === 'finished' ? { state: 'running', summary: null } : {}) })
+        return () => {
+          const now = open()
+          patch({ ...(now.prompts ? {} : { prompts }), ...(state === 'finished' && now.state === 'running' ? { state, summary } : {}) })
+        }
       })).catch((err) => { throw err instanceof Unanswered ? new UserError(`Nem biztos, hogy ${member?.name ?? 'BLUE'} megkapta. Nézd meg a gépnél, mielőtt újra elküldöd.`) : err })
     }
     keepTries(saved.tries.map((x) => x.id === card.id ? { ...x, said: c.text === 'good' ? 'good' : 'bad' } : x))
