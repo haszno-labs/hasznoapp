@@ -21,6 +21,7 @@ function outcome(ask: BlueAsk): string {
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
   if (ask.action === 'close') return 'Ha igent mondasz, BLUE bezárja ezt a panelt.'
   if (ask.action === 'merge') return 'Ha igent mondasz, BLUE beolvasztja ezt a pull requestet a GitHubon. Ezt utólag csak egy visszavonó változtatással lehet helyrehozni.'
+  if (ask.action === 'command') return 'Ha igent mondasz, ez a parancs egyszer lefut a gépeden, a te jogaiddal, pontosan így.'
   if (ask.action === 'pause') return 'Ha igent mondasz, BLUE megállítja vagy folytatni engedi a böngészős ügynököt az itt leírtak szerint.'
   return 'Ha igent mondasz, BLUE válaszol a másik ügynök kérdésére az itt leírtak szerint.'
 }
@@ -93,7 +94,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
       {view.details.length > 0 && <dl className="mt-3 divide-y divide-border rounded-lg bg-background px-3 select-text">
         {view.details.map((d, i) => <div key={i} className="flex flex-wrap gap-x-3 gap-y-0.5 py-1.5">
           <dt className="w-32 shrink-0 text-muted-foreground">{d.label}</dt>
-          <dd dir="auto" className="m-0 min-w-[180px] flex-1 whitespace-pre-wrap">{d.value}</dd>
+          <dd dir="auto" className={cx('m-0 min-w-[180px] flex-1 whitespace-pre-wrap', ask.kind === 'machine' && ask.action === 'command' && i === 0 && 'font-mono text-foreground')}>{d.value}</dd>
         </div>)}
       </dl>}
       {steps && steps.length > 0 && <div className="mt-3"><Picture steps={steps} small /></div>}
@@ -105,7 +106,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
       {covers && <p className="w-full text-xs">{COVERS}</p>}
-      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? 'Ezzel a másik ügynök parancsot futtathat a gépeden.' : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
+      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
       <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-24 max-sm:flex-1">Nem</Btn>
       <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps ? 'Mehet mind' : 'Igen'}</Btn>
     </footer>

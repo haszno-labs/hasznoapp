@@ -118,7 +118,7 @@ export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
 /** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
-export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause' | 'merge'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
+export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause' | 'merge' | 'command'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
@@ -151,6 +151,8 @@ export interface BlueState {
   machinePhoneWords: boolean
   /** BLUE answers the other agents' questions by the owner's goals; what only the owner may decide goes to them, on the phone too. */
   machineAnswers: boolean
+  /** BLUE sees the plain terminals too and may ask to run a command; the owner allows each one. */
+  machineTerminal: boolean
   /** The owner's own words on what they are after; for those answers. */
   goals: string
   /** The last answers BLUE gave, and what it left to the owner; the newest last. */
@@ -330,6 +332,8 @@ export interface WorkspaceApi {
     machine(on: boolean, free: boolean): Promise<void>
     /** „Válaszol az ügynökök kérdéseire”; only while the whole-computer switch is on. */
     machineAnswers(on: boolean): Promise<void>
+    /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */
+    machineTerminal(on: boolean): Promise<void>
     goals(text: string): Promise<void>
     /** „Telefonról is irányíthatja a gépet”: for the active key, and only from this window. */
     machinePhone(on: boolean): Promise<void>
