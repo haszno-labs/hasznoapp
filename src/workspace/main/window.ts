@@ -6,6 +6,7 @@ import type { HasznoAccess, WorkspaceMainContext } from '../types'
 import { installArtifacts } from './artifacts'
 import { installBlue } from './blue'
 import { createEyes } from './blue/eyes'
+import { createFilm } from './blue/film'
 import { createExtras } from './blue/extras'
 import { installChanges } from './changes'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
@@ -94,7 +95,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     },
     open: () => open('blue')
   })
-  const blue = installBlue(main, { projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log) })
+  const blue = installBlue(main, { projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log), film: createFilm() })
   const preview = installPreview(main, () => win, ctx.openExternal)
 
   function open(at?: 'blue'): void {

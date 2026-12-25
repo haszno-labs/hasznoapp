@@ -30,6 +30,7 @@ import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
+import { isMp4, VIDEO_BYTES_MAX, VIDEOS_MAX, videoSteps, type Film } from './video'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { createAccountUsage, withUsage } from './accounts'
@@ -82,6 +83,7 @@ const WORKED_HERE = 'BLUE a gépeden dolgozik. Amit ettől kezdve ír, azt csak 
 const WORKED_WORDS = 'BLUE a gépeden dolgozik. A válaszait itt is olvashatod, így az is ide kerülhet, amit a gépeden olvasott. A jóváhagyást kérő műveleteit is itt látod.'
 /** Goes after the caption of a picture that newer ones have pushed out. */
 const PICTURE_GONE = `(A kép már nincs meg: egy futás a legutóbbi ${PICTURES_MAX} képet őrzi.)`
+const VIDEO_GONE = `(A videó már nincs meg: egy futás a legutóbbi ${VIDEOS_MAX} videót őrzi.)`
 /** How an agent is named on the phone: its program and address. Its title is a text of its screen, which stays here. */
 const farName = (a: MachineAgent): string => `${a.kind === 'claude' ? 'Claude Code' : a.kind === 'codex' ? 'Codex' : 'fcc-worker'}, ${a.id}`
 const farSpace = (id: number | string): string => `ügynök-böngésző, ${id}. ablak`
@@ -112,6 +114,8 @@ export interface BlueDeps {
   command: string
   /** Takes the pictures; without it the team works from the text alone. */
   eyes?: Eyes
+  /** Makes a video file of what the agent browser filmed. */
+  film?: Film
   haszno?: Omit<Haszno, 'restore' | 'report'> & Partial<Pick<Haszno, 'restore' | 'report'>>
   /** For the link to the owner's phone. */
   fetch?: typeof fetch
@@ -1538,11 +1542,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function keepNewest(): void {
     const r = open()
     const all = r.messages.flatMap((m) => m.picture ?? [])
-    const kept = all.slice(-PICTURES_MAX)
+    const videos = r.messages.flatMap((m) => m.video && m.picture ? m.picture : []).slice(0, -VIDEOS_MAX)
+    const kept = all.filter((id) => !videos.includes(id)).slice(-PICTURES_MAX)
     if (kept.length < all.length) patch({ messages: r.messages.map((m) => {
       if (!m.picture || kept.includes(m.picture)) return m
-      const { picture: _picture, screen: _screen, ...rest } = m
-      return { ...rest, text: `${rest.text} ${PICTURE_GONE}` }
+      const { picture: _picture, screen: _screen, video, ...rest } = m
+      return { ...rest, text: `${rest.text} ${video ? VIDEO_GONE : PICTURE_GONE}` }
     }) })
     pictures.only(r.id, kept)
   }
@@ -1566,6 +1571,37 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     keepNewest()
     main.notify('BLUE képet küldött', caption)
     return ok(`Shown to the owner.${screen && saved.phone && !phoneWords() ? ' At the computer only: the phone gets a line instead of this picture until the owner switches on „A telefonon BLUE válaszai is olvashatók” in BLUE\'s settings, at the computer.' : ''}`)
+  }
+
+  async function showVideo(args: Record<string, unknown>): Promise<ToolResult> {
+    const r = open()
+    const caption = oneLine(visible(cleanText(args.caption, CAPTION_MAX))).trim()
+    if (!caption) return refused('caption is required: one short sentence in the owner\'s language.')
+    const size = args.size === undefined ? 'desktop' : args.size
+    if (size !== 'desktop' && size !== 'phone') return refused('size must be desktop or phone.')
+    const steps = videoSteps(args.steps)
+    if (typeof steps === 'string') return refused(steps)
+    const { film } = deps
+    if (!film) return refused('Videos are not available here.')
+    const draft = await draftOf(agentOf(BLUE_ID), args)
+    if ('content' in draft) return draft
+    const over = (): boolean => run()?.id !== r.id
+    const job = checking.then(async () => {
+      if (over()) throw new UserError(GONE)
+      const recording = await (await browser()).record({ ...draft, phone: size === 'phone', steps })
+      if (over()) throw new UserError(GONE)
+      return { mp4: await film(recording, VIDEO_BYTES_MAX), recording }
+    })
+    checking = job.catch(() => undefined)
+    const { mp4, recording } = await job
+    if (!isMp4(mp4) || mp4.length > VIDEO_BYTES_MAX) return refused('The video is not usable, or it became too big. Try fewer steps.')
+    if (over()) return refused('This run is over.')
+    const id = randomUUID()
+    pictures.save(r.id, id, mp4, true)
+    note(BLUE_ID, 'owner', caption, 'message', { picture: id, video: true })
+    keepNewest()
+    main.notify('BLUE videót küldött', caption)
+    return ok(`Shown to the owner: ${Math.round(recording.ms / 1000)} seconds of draft v${draft.version}.${recording.missed.length ? ` Left out: ${recording.missed.join('; ')}` : ''}`)
   }
 
   async function teamCall(agent: BlueAgent, name: string, args: Record<string, unknown>): Promise<ToolResult | null> {
@@ -1615,6 +1651,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         return ok(open().keptHere && !phoneWords() ? 'Shown to the owner at the computer. The phone does not get the words, only that you wrote: you have worked on the computer in this run.' : 'Shown to the owner. An answer arrives here as a message.')
       }
       case 'show_picture': return showPicture(args)
+      case 'show_video': return showVideo(args)
       case 'look_at_owner_picture': {
         const m = r.messages.find((x) => x.from === 'owner' && x.picture !== undefined && x.picture === args.id)
         const jpeg = m?.picture ? pictures.read(r.id, m.picture) : null
@@ -2268,7 +2305,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   main.handle('blue.picture', async (runId, id): Promise<string> => {
     await ready
     const r = typeof id === 'string' ? [saved.run, ...saved.past].find((x) => x?.id === runId) : null
-    const jpeg = r?.messages.some((m) => m.picture === id) ? pictures.read(r.id, id as string) : null
+    const m = r?.messages.find((x) => x.picture === id)
+    const jpeg = r && m ? pictures.read(r.id, id as string, m.video) : null
     if (!jpeg) throw new UserError('Ez a kép már nincs meg.')
     return jpeg.toString('base64')
   })
@@ -2715,8 +2753,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const r = saved.account === account(key) ? saved.run : null
       const m = r?.messages.find((x) => x.picture === id)
       const caption = m ? pictureCaption(m, phoneWords()) : null
-      const jpeg = r && caption !== null ? pictures.read(r.id, id) : null
-      return jpeg && caption !== null ? { data: jpeg.toString('base64'), caption } : null
+      const jpeg = r && caption !== null ? pictures.read(r.id, id, m?.video) : null
+      return jpeg && caption !== null ? { data: jpeg.toString('base64'), caption, ...(m?.video ? { video: true } : {}) } : null
     },
     async command(c: PhoneCommand, alive) {
       await ready

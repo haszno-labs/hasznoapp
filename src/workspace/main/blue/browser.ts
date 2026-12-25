@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process'
 import { hideSecrets } from './machine'
 import { LONGEST_MAX } from './pictures'
+import { parseVideo, videoScript, type Recording, type VideoStep } from './video'
 
 export interface Finding { size: 'phone' | 'desktop'; problem: string; where: string }
 export interface BrowserSpace { id: number; name: string; ownership: string; title: string; url: string; pane: { id: string; socket: string } | null }
@@ -11,6 +12,8 @@ export interface Browser {
   spaces(): Promise<BrowserSpace[]>
   /** What a page shows now, as a JPEG in base64. Another agent's space only while that agent has it, never while the owner does. */
   picture(of: ShotOf): Promise<ScreenShot>
+  /** The agent walks through a saved draft in a browser space of its own, filmed. */
+  record(o: { url: string; version: number; phone: boolean; steps: VideoStep[] }): Promise<Recording>
   command(what: 'say' | 'pause' | 'resume', id: number, text?: string): Promise<void>
   /** Makes BLUE the chief there and gives its key, or dismisses it. */
   appoint(on: boolean): Promise<string | null>
@@ -157,8 +160,8 @@ export function createBrowser(ego: string, env: Record<string, string>, key: str
   const asBlue = { ...env, EGO_LINUX_CURSOR_NAME: 'BLUE', EGO_BROWSER_SESSION_ID: 'haszno-blue', EGO_BROWSER_CHIEF_KEY: key ?? '' }
   // The appointment is the owner's click in this app, whatever agent the app was once started by.
   const asOwner = Object.fromEntries(Object.entries(env).filter(([k]) => !/^(EGO_BROWSER|CLAUDE_CODE|CODEX|OMX)_/.test(k)))
-  const run = (args: string[], ms: number, input = '', as: Record<string, string> = asBlue): Promise<string> => new Promise((resolve, reject) => {
-    const child = execFile(ego, args, { env: as, timeout: ms, maxBuffer: 4_000_000, windowsHide: true },
+  const run = (args: string[], ms: number, input = '', as: Record<string, string> = asBlue, most = 4_000_000): Promise<string> => new Promise((resolve, reject) => {
+    const child = execFile(ego, args, { env: as, timeout: ms, maxBuffer: most, windowsHide: true },
       (err, out, stderr) => err ? reject(new Error(cut(stderr) || 'The agent browser did not answer.')) : resolve(out))
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(input)
@@ -167,6 +170,8 @@ export function createBrowser(ego: string, env: Record<string, string>, key: str
   return {
     check: async (url, version) => parseCheck(await run(['nodejs'], 90_000, checkScript(url, version))),
     picture: async (of) => parseShot(await run(['nodejs'], 60_000, shotScript(of))),
+    // A frame is about 100 KB, ten a second.
+    record: async (o) => parseVideo(await run(['nodejs'], 120_000, videoScript(o), asBlue, 150_000_000)),
     spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),
     command: async (what, id, text) => { await run(['team', what, String(id), ...(what === 'say' && text ? [text] : [])], 15_000) },
     appoint: async (on) => {
