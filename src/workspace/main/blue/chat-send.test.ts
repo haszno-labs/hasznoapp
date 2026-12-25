@@ -23,6 +23,8 @@ function rig() {
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép', key: () => t.key, now: () => now,
     fetch: (async (url: string, init: RequestInit) => {
+      // The held request is phone.test.ts's: here only the syncs and the chats count.
+      if (url.endsWith('/api/blue/device/wait')) return new Response(null, { status: 404 })
       const body = init.body ? JSON.parse(init.body as string) as { state?: PhoneState } & NonNullable<Sent['chat']> : undefined
       const s: Sent = { key: (init.headers as Record<string, string>).authorization!.slice(7), signal: init.signal!, ...(url.endsWith('/api/blue/device/chat') ? { chat: body! } : { state: body?.state }) }
       sent.push(s)
