@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { after, test } from 'node:test'
 import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
 import { installBlue, teamEnv } from './index'
-import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, reportText } from './logic'
+import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, reportText } from './logic'
 
 const WORKER = { id: 'w-1', page: 'rolunk' }
 const batch = (...ops: unknown[]) => guardCall(WORKER, null, 'haszno_webshop_page_batch', { ops })
@@ -59,6 +59,24 @@ test('text that reaches a terminal or a tmux border is harmless', () => {
   assert.equal(cleanName('Fő#{oldal}  #(rm) "x"'), 'Fő oldal rm x')
   assert.ok(launchScript({ claude: "/a b/cla'ude", dir: '/d', name: 'BLUE' }).includes(`exec '/a b/cla'\\''ude' --tools ''`))
   assert.deepEqual(Object.keys(teamEnv({ PATH: '/bin', HASZNO_API_TOKEN: 'x', MY_SECRET: 'x', TMUX: 'x', CLAUDECODE: '1' })).sort(), ['COLORTERM', 'PATH', 'TERM', 'TERM_PROGRAM'])
+})
+
+test('the first message waits until the tools are there, a later one does not', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "blue it's "))
+  try {
+    const child = spawn('sh', ['-c', promptHook(dir)])
+    let ended = false
+    const end = new Promise<void>((done) => child.once('close', () => { ended = true; done() }))
+    await new Promise((done) => setTimeout(done, 1000))
+    assert.equal(ended, false)
+    // The app sees at once that the task has arrived.
+    assert.equal(readFileSync(path.join(dir, 'activity'), 'utf8'), 'working')
+    writeFileSync(path.join(dir, 'ready'), '')
+    await end
+    assert.equal(child.exitCode, 0)
+    // No loop for the next message: without "sleep" on the PATH a loop would fail.
+    execFileSync('/bin/sh', ['-c', `${promptHook(dir)} && exit 0`], { env: { PATH: '' }, timeout: 5000 })
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('a damaged state file is an empty state', () => {
@@ -138,7 +156,10 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
 
   try {
     await call('blue.start', 'Karácsonyi főoldal', 'bolt')
+    const ready = path.join(box, 'blue', 'runs', (await state()).run!.id, 'blue', 'ready')
+    assert.equal(existsSync(ready), false)
     assert.deepEqual((await toolsOf('BLUE')).filter((n) => n.startsWith('haszno')), ['haszno_webshop_inspect'])
+    assert.equal(existsSync(ready), true)
     assert.equal((await use('BLUE', 'start_agent', { name: 'Főoldal', page: 'home', task: 'Írd át a címet.' })).isError, undefined)
     assert.equal((await use('BLUE', 'start_agent', { name: 'Másik', page: 'home', task: 'x' })).isError, true)
     await use('BLUE', 'start_agent', { name: 'Rólunk', page: 'rolunk', task: 'x' })

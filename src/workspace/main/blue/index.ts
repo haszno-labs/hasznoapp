@@ -23,7 +23,7 @@ import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
-  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
+  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
@@ -318,6 +318,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }))
     // The agents have no file tools; this also closes the way of a file named in a message.
     const settings = JSON.parse(claudeSettings(dir, null)) as { hooks: Record<string, unknown> }
+    settings.hooks.UserPromptSubmit = [{ hooks: [{ type: 'command', command: promptHook(dir), timeout: 60 }] }]
+    rmSync(path.join(dir, 'ready'), { force: true })
     // What BLUE wrote at the end of its turn: before "done", so that it is there when the app looks.
     if (agent.id === BLUE_ID) settings.hooks.Stop = [{ hooks: [{ type: 'command', command: answerHook(dir) }] }]
     put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
@@ -2142,6 +2144,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             await new Promise((done) => setTimeout(done, 1000))
           }
         }
+        // From here its first message may go on (promptHook).
+        const r = run()
+        if (r) try { writeFileSync(path.join(dirOf(r.id, id), 'ready'), '', { mode: 0o600 }) } catch (err) { main.log('blue: ready', err) }
         return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && mayLeaveShop() ? MACHINE_TOOLS : []), ...(id === BLUE_ID && mayLeaveShop() && mayUseTerminal() ? TERMINAL_TOOLS : []), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
       },
       async call(id, name, args) {
