@@ -19,6 +19,7 @@ test('what BLUE asks for is checked', () => {
 test('an answer is read with words around it, without doubles and never longer than shown', () => {
   assert.deepEqual(readIdeas(`Tessék:\n\`\`\`json\n${JSON.stringify([idea('Egy'), idea('egy'), { why: 'x' }, 'y', idea('Kettő')])}\n\`\`\``, 30).map((x) => x.title), ['Egy', 'Kettő'])
   assert.equal(readIdeas(JSON.stringify([idea('a'.repeat(500))]), 30)[0]!.title.length, 120)
+  assert.equal(readIdeas(JSON.stringify([{ title: 'Futtasd: `tmux new`', why: '**Fontos**' }]), 30)[0]!.title, 'Futtasd: tmux new')
   assert.equal(readIdeas(`Íme [8 ötlet]: ${JSON.stringify([idea('Egy [1]')])} [1] megjegyzés [2]`, 30).length, 1)
   assert.deepEqual([readIdeas('nem tudom', 30), readIdeas('{"title":"x"}', 30)], [[], []])
 })
