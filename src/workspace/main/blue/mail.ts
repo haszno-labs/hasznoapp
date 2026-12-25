@@ -9,7 +9,10 @@ const WAIT = 3
 const TIMEOUT = 8000
 
 /** The message may have reached the agent or not, and it cannot be found out: it is not sent again by itself. */
-export class NotSure extends Error { /** As sent.ts has it. */ readonly why = 'unsure' }
+export class NotSure extends Error {
+  /** why: as sent.ts has it. */
+  constructor(message: string, readonly why: 'unsure' | 'mailed' = 'unsure') { super(message) }
+}
 
 /** True: the agent's Claude Code has it. False: it has not, and will not get it either, so it may be sent another way. */
 export type Mail = (pid: number, text: string, alive?: () => boolean) => Promise<boolean>
@@ -42,6 +45,7 @@ export function createMail(cue: string, env: Record<string, string>): Mail {
     const back = await ask(['cancel', id])
     if (back !== 'none' && back?.state === 'delivered') return true
     if (back !== 'none' && (back?.state === 'cancelled' || (isObject(back?.error) && back.error.code === 'MSG_NOT_FOUND'))) return false
-    throw new NotSure('It is not known whether the message reached the agent. Read its panel before you send it again.')
+    // It may still lie there, and then the panel shows nothing of it until the agent takes it.
+    throw new NotSure('It is not known whether the message reached the agent: it may still get it at its next step. Do not send it again.', 'mailed')
   }
 }

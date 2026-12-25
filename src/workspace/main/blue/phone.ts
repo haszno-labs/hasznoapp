@@ -223,7 +223,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
       agents: p.agents.map((a, i) => ({ name: (words && outwardName(a.name, 80)) || `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...said(words ? a.said : undefined) })) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|remove_work)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|remove_work|offer_try)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),

@@ -100,7 +100,7 @@ export class PanelLeft extends Error {
   constructor(message: string, readonly id: string, readonly unsure = false) { super(message) }
 }
 /** Nobody can say whether the words arrived; anything else that send() and open() throw means they did not. */
-export const notSure = (err: unknown): boolean => whyOf(err) === 'unsure' || err instanceof NotSure || (err instanceof PanelLeft && err.unsure)
+export const notSure = (err: unknown): boolean => ['unsure', 'mailed'].includes(whyOf(err) ?? '') || err instanceof NotSure || (err instanceof PanelLeft && err.unsure)
 
 /** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
  *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */

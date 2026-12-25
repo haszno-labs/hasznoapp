@@ -43,6 +43,7 @@ for (const [why, words, open] of [
   ['unseen', /nem éri el azt az ablakot.*egy perc múlva/, true],
   ['left', /elküldetlenül ott maradhatott.*nem küldi el újra/, false],
   ['unsure', /Nem biztos, hogy az üzenet odaért.*nem küldi el újra/, false],
+  ['mailed', /következő lépésénél még megkaphatja, ne küldd újra/, false],
   [null, /^Nem sikerült: Üzenet egy másik ügynöknek\. Nézd meg a gépnél\.$/, false]
 ] as const) {
   test(`a message the owner allowed on the phone did not go (${why ?? 'not known'}): the reason, and ${open ? 'the ask stays' : 'it is not sent again'}`, { skip }, (t) => rig(t, false, async (r) => {
@@ -56,6 +57,7 @@ for (const [why, words, open] of [
     assert.deepEqual([(await r.state()).asks.map((a) => a.id), r.did('send').length], [open ? [id] : [], 1])
     if (why === 'left') assert.match(r.told(), /ezért ne küldd újra/)
     if (why === 'unsure') assert.match(r.told(), /Nem biztos, hogy az üzenet megérkezett .*mielőtt újra küldöd/)
+    if (why === 'mailed') assert.match(r.told(), /Nem biztos, hogy az üzenet megérkezett .*következő lépésénél még megkaphatja, ne küldd újra/)
     if (open) {
       assert.match(r.told(), /nyitva maradt a tulajdonosnál/)
       await until(t, () => r.phone.state?.asks.some((a) => a.id === id) === true)
@@ -66,6 +68,21 @@ for (const [why, words, open] of [
     await r.call('blue.phone', false)
   }))
 }
+
+test('a message BLUE may send without asking did not go: it is told what may be there, and not to send it again', { skip }, (t) => rig(t, true, async (r) => {
+  for (const [why, words, not] of [
+    ['left', /^Az üzenet nem ment el .*Lehet, hogy mégis ott van, ezért ne küldd újra/, /Nem biztos/],
+    ['mailed', /^Nem biztos, hogy az üzenet megérkezett .*következő lépésénél még megkaphatja, ne küldd újra/, /paneljét/],
+    ['unsure', /^Nem biztos, hogy az üzenet megérkezett .*Nézd meg a paneljét, mielőtt újra küldöd/, /következő lépésénél/]
+  ] as const) {
+    r.knobs.refusal = because(why, new Error('paste-buffer failed'))
+    const said = await r.tool('message_machine', { id: ONE, text: TOLD })
+    assert.equal(said.isError, true)
+    assert.match(said.content[0]!.text!, words)
+    assert.doesNotMatch(said.content[0]!.text!, not)
+  }
+  assert.deepEqual([r.did('send').length, (await r.state()).asks], [3, []])
+}))
 
 test('the agent that ended, or gave its panel to another one, before the yes', { skip }, (t) => rig(t, false, async (r) => {
   await link(t, r)

@@ -3,21 +3,22 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { createMail } from './mail'
+import { createMail, NotSure } from './mail'
 
 const DELIVERED = '{"id":"x","to":"y","state":"delivered"}', WAITING = '{"id":"x","to":"y","state":"waiting"}', CANCELLED = '{"id":"x","to":"y","state":"cancelled"}'
 const error = (code: string): string => JSON.stringify({ error: { code, message: 'x' } })
 
 /** What cue answers to send and to cancel, as shell lines; what came of it, and what it was asked. */
-async function mailed(send: string, cancel = 'exit 1'): Promise<{ way: boolean | string; asked: string[]; ids: string[] }> {
+async function mailed(send: string, cancel = 'exit 1'): Promise<{ way: boolean | string; why?: string; asked: string[]; ids: string[] }> {
   const box = mkdtempSync(path.join(tmpdir(), 'hmail-'))
   try {
     const cue = path.join(box, 'cue'), log = path.join(box, 'log')
     writeFileSync(cue, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$2" in send) ${send};; cancel) ${cancel};; esac\n`)
     chmodSync(cue, 0o755)
-    const way = await createMail(cue, { PATH: process.env.PATH ?? '' })(42, 'Szia').catch((err: Error) => err.message)
+    let why: string | undefined
+    const way = await createMail(cue, { PATH: process.env.PATH ?? '' })(42, 'Szia').catch((err: Error) => { why = err instanceof NotSure ? err.why : undefined; return err.message })
     const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
-    return { way, asked: lines.map((l) => l.split(' ')[1]), ids: lines.map((l) => /[0-9a-f-]{36}/.exec(l)?.[0] ?? '') }
+    return { way, ...(why ? { why } : {}), asked: lines.map((l) => l.split(' ')[1]), ids: lines.map((l) => /[0-9a-f-]{36}/.exec(l)?.[0] ?? '') }
   } finally { rmSync(box, { recursive: true, force: true }) }
 }
 const says = (json: string, code = 0): string => `echo '${json}'; exit ${code}`
@@ -50,7 +51,10 @@ test('without a mailbox, or with an older cue, the message has not gone', { skip
   // Cut off before it had said anything: asked about by the id it was given.
   assert.deepEqual(await mailed('kill -9 $$', says(error('MSG_NOT_FOUND'), 1)).then((r) => [r.way, r.asked]), [false, ['send', 'cancel']])
   assert.equal((await mailed('kill -9 $$', says(DELIVERED))).way, true)
-  assert.match(String((await mailed('kill -9 $$', 'kill -9 $$')).way), /not known/)
+  // Calling it back was cut off: it may still lie there.
+  const cut = await mailed('kill -9 $$', 'kill -9 $$')
+  assert.match(String(cut.way), /not known.*may still get it at its next step\. Do not send it again/)
+  assert.equal(cut.why, 'mailed')
   // The same, told by a program that had started cue for us.
   assert.deepEqual(await mailed('exit 137', says(CANCELLED)).then((r) => [r.way, r.asked]), [false, ['send', 'cancel']])
   assert.equal(await createMail('/nincs/cue', {})(1, 'x').catch((err: Error) => err.message), false)
