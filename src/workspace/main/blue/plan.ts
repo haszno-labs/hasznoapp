@@ -23,8 +23,7 @@ export interface PlanDeps {
   strange(): number
   /** BLUE still leads this run. */
   leads(): boolean
-  /** open: the agent is open already, so only the limit of its plan counts. */
-  room(program: BluePlanStep['program'], pending: number, open: boolean): Promise<{ ok: boolean }>
+  room(step: BluePlanStep, pending: number): Promise<{ ok: boolean }>
   /** Opens the step's agent, or gives the task to the free one it names, and follows it; the task must not be given once alive() is false. Returns the agent's id.
    *  before: the steps it waited for. anyway: the owner's new yes came after it was Unsettled. */
   open(step: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string>
@@ -129,7 +128,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       const old = stale(f)
       if (old) { await hold(f, old); break }
       const step = f.steps[i]
-      const room = await deps.room(step.program, opened, !!step.agent)
+      const room = await deps.room(step, opened)
       if (!current(f)) return
       if (stale(f)) continue
       if (!room.ok) {

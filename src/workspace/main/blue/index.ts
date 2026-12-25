@@ -970,7 +970,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     now,
     strange: () => strange,
     leads: () => saved.machine && blueRuns() && run()?.state === 'running',
-    room: roomFor,
+    room: async (s, pending) => {
+      const to = targetOf.get(s)
+      // It is open already, so only the limit of its plan counts; that of another account is not known here.
+      return to?.account ? { ok: true } : roomFor(s.program, pending, !!to)
+    },
     open: openStep,
     async failed(name, err) {
       note(BLUE_ID, 'machine', `Nem indult el: ${name}`)
