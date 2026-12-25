@@ -63,8 +63,8 @@ test('an agent is told what the earlier ones answered, as data, and who did not 
   assert.match(long, /a@b\.hu/)
 })
 
-/** Ids like the program's own. HIBA in a task: that agent fails. VAR: it works until it is stopped. SOR: it waits for its turn. KESO: it is on the list only later.
- *  Files: hold keeps all of them at work, blind: no status, hang: the program itself does not end, deaf: a stop does nothing. begun: all of a phase are at work. */
+/** Ids like the program's own. HIBA in a task: that agent fails. VAR: it works until it is stopped. SOR: it waits for its turn. KESO: it is on the list only once there is a file ready.
+ *  Files: hold keeps all of them at work, blind: no status, hang: the program itself does not end, deaf: a stop does nothing, looks: each status is counted there. begun: all of a phase are at work. */
 function program(box: string): string {
   const file = path.join(box, 'fcc-worker')
   writeFileSync(file, `#!/bin/sh
@@ -78,7 +78,7 @@ case "$1" in
       cp "\${task#@}" "brief-$name"; echo "$(echo $kind)|$name|$(echo $dir)|$(echo $access)" >> tasks
       grep -q KESO "brief-$name" || echo running > "state-$id"
       if grep -q SOR "brief-$name"; then echo queued > "state-$id"; (while grep -q queued "state-$id"; do sleep 0.05; done) &
-      elif grep -q KESO "brief-$name"; then (sleep 0.1; echo running > "state-$id") >/dev/null 2>&1 &
+      elif grep -q KESO "brief-$name"; then (while [ ! -f ready ] && [ -f calls ]; do sleep 0.02; done; [ ! -f ready ] || echo running > "state-$id") >/dev/null 2>&1 &
       elif [ -f hold ]; then (while [ -f hold ]; do sleep 0.02; done; echo done > "state-$id") &
       elif grep -q VAR "brief-$name"; then (while grep -q running "state-$id"; do sleep 0.05; done) &
       elif grep -q HIBA "brief-$name"; then (sleep 0.1; echo failed > "state-$id") &
@@ -87,7 +87,7 @@ case "$1" in
     echo begun >> begun
     wait
     [ ! -f hang ] || exec sleep 30 ;;
-  status) [ ! -f blind ] || exit 1; for f in state-*; do [ ! -f "$f" ] || echo "\${f#state-}  $(cat "$f")  [kimi] cím"; done ;;
+  status) [ ! -f looks ] || echo look >> looks; [ ! -f blind ] || exit 1; for f in state-*; do [ ! -f "$f" ] || echo "\${f#state-}  $(cat "$f")  [kimi] cím"; done ;;
   result) echo "Válasz innen: $2 token=abc123" ;;
   stop) echo "stop $2" >> calls; [ -f deaf ] || echo stopped > "state-$2" ;;
 esac
@@ -235,10 +235,22 @@ test('one that was just being started is ended too, and the program with it', { 
   await until(t, () => lines(box, 'begun').length === 1)
   assert.equal(flows.stop(), true)
   assert.equal(state().state, 'stopped')
+  // The computer is slow: the agent is there only after several looks have found nothing.
+  writeFileSync(path.join(box, 'looks'), '')
+  await until(t, () => lines(box, 'looks').length >= 3)
+  assert.equal(flows.ends(), true)
+  writeFileSync(path.join(box, 'ready'), '')
   await until(t, () => readdirSync(box).some((f) => f.startsWith('state-') && lines(box, f)[0] === 'stopped'))
   await until(t, () => gone(box))
-  // It must be on the list by the second look, also on a slow computer.
-}, { lookMs: 1000 }))
+}, { lookMs: 500 }))
+test('one that was being started and never came holds nothing up for long, and nobody is alarmed', { skip }, (t) => bench(async ({ box, flows, stuck }) => {
+  writeFileSync(path.join(box, 'hang'), '')
+  await flows.start(workflowAsk({ ...LONG, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'KESO' })] }] }, real) as WorkflowAsk, () => undefined)
+  await until(t, () => lines(box, 'begun').length === 1)
+  flows.stop()
+  await until(t, () => !flows.ends())
+  assert.deepEqual([stuck.length, lines(box, 'calls').filter((l) => l.startsWith('stop '))], [0, []])
+}))
 const gone = (box: string): boolean => { try { process.kill(Number(lines(box, 'pid')[0]), 0); return false } catch { return true } }
 
 test('a program that does not end, or says nothing, holds nothing up', { skip }, async (t) => {

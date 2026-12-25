@@ -157,7 +157,7 @@ export interface Workflows {
 }
 
 export function createWorkflows(deps: WorkflowDeps): Workflows {
-  interface Job { id: string; mark: string; end: AbortController; /** By the name of the agent it was made for. */ trees: Map<string, { path: string; at: string }> }
+  interface Job { id: string; mark: string; end: AbortController; /** By the name of the agent it was made for. */ trees: Map<string, { path: string; at: string }>; /** Given to the program, and not on its list yet: it may be starting them. */ late: Set<string> }
   let job: Job | null = null, closed = false
   /** Stopped, but its agents have not surely ended: by the mark, the work trees they may still be in. sure: how the first try went. */
   const ending = new Map<string, { trees: readonly string[]; since: number; sure: Promise<boolean> }>()
@@ -175,17 +175,20 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
     if (signal?.aborted) end()
   })
 
-  /** Until two looks in a row find none at work: one that was just being started is on the list a moment later. known: for when the program does not tell. */
-  async function endAll(fcc: string, mark: string, known: readonly string[] = []): Promise<boolean> {
-    let clear = 0
-    for (let look = 0; look < STOP_LOOKS && clear < 2; look++) {
+  /** Until two looks in a row find none at work. known: for when the program does not tell. late: these were just being started, and may
+   *  come on the list much later on a busy computer, so all the looks are for them. */
+  async function endAll(fcc: string, mark: string, known: readonly string[] = [], late: readonly string[] = []): Promise<boolean> {
+    let clear = 0, last = STOP_LOOKS
+    for (let look = 0; look < last && (clear < 2 || late.length); look++) {
       if (look) await wait(deps.lookMs ?? LOOK_MS)
       const list = await call(fcc, ['status']).then(parseWorkers, (err: unknown) => { deps.log('blue: workflow stop', err); return null })
+      const still = list ? late.filter((name) => !list.some((w) => isNamed(w.id, name))) : late
+      if (still.length < late.length) { late = still; last = look + STOP_LOOKS }
       const left = list ? list.filter((w) => isOf(w.id, mark) && !over(stateOf(w.state))).map((w) => w.id) : known
       clear = list && !left.length ? clear + 1 : 0
       for (const id of left) await call(fcc, ['stop', id.slice(4)]).catch((err: unknown) => deps.log('blue: workflow stop', err))
     }
-    return clear === 2
+    return clear >= 2
   }
   /** Removes the work trees in which nothing was done, once nobody is in them. */
   async function tidy(trees: readonly string[]): Promise<void> {
@@ -199,11 +202,11 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
   }
   /** Ends its agents. Until that is sure their work trees stay, and nobody else gives them work: when it is not at once, it is
    *  tried again from time to time, and the work trees are tidied then. */
-  function end(o: { id: string; mark: string; known: readonly string[]; trees: readonly string[] }): Promise<boolean> {
+  function end(o: { id: string; mark: string; known: readonly string[]; late: readonly string[]; trees: readonly string[] }): Promise<boolean> {
     // The owner's stop, while a phase that took too long is being ended already: once is enough, and is told once.
     const already = ending.get(o.mark)
     if (already) return already.sure
-    const end = (): Promise<boolean> => deps.find().then((fcc) => fcc ? endAll(fcc, o.mark, o.known) : false).catch((err: unknown) => { deps.log('blue: workflow stop', err); return false })
+    const end = (): Promise<boolean> => deps.find().then((fcc) => fcc ? endAll(fcc, o.mark, o.known, o.late) : false).catch((err: unknown) => { deps.log('blue: workflow stop', err); return false })
     const sure = end().then((ended) => {
       if (ended) return ending.delete(o.mark)
       if (closed) return false
@@ -229,7 +232,7 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
   }
   void sweep().catch((err: unknown) => deps.log('blue: workflow files', err))
 
-  async function runPhase(fcc: string, { id, mark, end: { signal }, trees }: Job, ask: WorkflowAsk, p: number, folders: (string | null)[], set: (i: number, to: Partial<BlueWorkflowAgent>) => void, missing: string[]): Promise<void> {
+  async function runPhase(fcc: string, { id, mark, end: { signal }, trees, late: starting }: Job, ask: WorkflowAsk, p: number, folders: (string | null)[], set: (i: number, to: Partial<BlueWorkflowAgent>) => void, missing: string[]): Promise<void> {
     const { agents } = ask.phases[p]!
     const nameOf = (i: number): string => `${mark}-${p + 1}-${i + 1}`
     const states = agents.map((_, i): State => folders[i] === null ? 'skipped' : 'waiting')
@@ -247,6 +250,7 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
       const list = path.join(box, 'tasks')
       await writeFile(list, `${rows.join('\n')}\n`, { mode: 0o600 })
       if (signal.aborted) return
+      for (const [i] of agents.entries()) if (folders[i] !== null) starting.add(nameOf(i))
       let words = ''
       child = spawn(fcc, ['swarm', '-f', list, '-t', String(AGENT_S), '-w'], { cwd: deps.env.HOME || homedir(), env: deps.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
       const hear = (d: Buffer): void => { words = (words + d.toString()).slice(-4000) }
@@ -273,6 +277,7 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
         for (const [i] of agents.entries()) {
           if (over(states[i]!)) continue
           const w = seen?.find((x) => isNamed(x.id, nameOf(i)))
+          if (w) starting.delete(nameOf(i))
           if (w && ids[i] !== w.id) set(i, { worker: ids[i] = w.id })
           let state: State = w ? stateOf(w.state) : states[i]!
           // It has left the list, or was never on it: the program's own end tells how that was.
@@ -289,8 +294,9 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
           states[i] = state
         }
         // It waits for all of them: gone without an error, it has seen them end.
-        if (late || (lost && gone.code !== 0)) await end({ id, mark, known, trees: [...trees.values()].map((x) => x.path) })
+        if (late || (lost && gone.code !== 0)) await end({ id, mark, known, late: [...starting], trees: [...trees.values()].map((x) => x.path) })
       }
+      starting.clear()
       if (states.every((s) => s !== 'done')) deps.log(`blue: workflow phase ${p + 1}: ${hideSecrets(cleanText(words, 1000))}`)
     } finally {
       // Nothing is left for it to wait for; after a stop it must start no more of them.
@@ -356,16 +362,16 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
 
   const workersOf = (w: BlueWorkflow | undefined): string[] => (w?.phases ?? []).flatMap((p) => p.agents).flatMap((a) => a.worker && !over(a.state) ? [a.worker] : [])
   const treesOf = (w: BlueWorkflow | undefined): string[] => (w?.phases ?? []).flatMap((p) => p.agents).flatMap((a) => a.tree ? [a.tree] : [])
-  const finish = (id: string, mark: string, known: readonly string[], trees: readonly string[]): void => { void end({ id, mark, known, trees }).then((sure) => sure ? tidy(trees) : undefined) }
+  const finish = (id: string, mark: string, known: readonly string[], trees: readonly string[], late: readonly string[] = []): void => { void end({ id, mark, known, late, trees }).then((sure) => sure ? tidy(trees) : undefined) }
   function stop(): boolean {
     const w = deps.get(), runs = w?.state === 'running', known = workersOf(w)
     const mark = job?.mark ?? (runs ? w.mark : undefined)
-    const id = job?.id ?? w?.id, trees = new Set([...[...(job?.trees.values() ?? [])].map((x) => x.path), ...(runs ? treesOf(w) : [])])
+    const late = [...job?.late ?? []], id = job?.id ?? w?.id, trees = new Set([...[...(job?.trees.values() ?? [])].map((x) => x.path), ...(runs ? treesOf(w) : [])])
     // Marked first: once aborted, nothing of the job is written any more.
     if (runs) deps.set(cutWorkflow(w, at()))
     job?.end.abort()
     job = null
-    if (mark && id) finish(id, mark, known, [...trees])
+    if (mark && id) finish(id, mark, known, [...trees], late)
     return runs
   }
 
@@ -377,7 +383,7 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
       if (job) throw new Error('A workflow is running already.')
       const mark = `blue${randomBytes(3).toString('hex')}`
       const id = randomUUID()
-      const mine = job = { id, mark, end: new AbortController(), trees: new Map() }
+      const mine = job = { id, mark, end: new AbortController(), trees: new Map(), late: new Set() }
       answers = []
       deps.set({ id, mark, title: ask.title, state: 'running', startedAt: at(), endedAt: null,
         phases: ask.phases.map((p) => ({ title: p.title, agents: p.agents.map((a) => ({ name: a.name, state: 'waiting' as const, free: a.free, write: a.write })) })) })
