@@ -56,9 +56,10 @@ const saidBy = (text: string): Said[] => text.split(/\n(?=A tulajdonos (?:válas
   return rest ? [{ kind: from === BLUE_SAYS ? 'blue' : 'owner', text: rest }] : []
 })
 /** The first words in a panel BLUE has opened are its task: they were typed without that beginning. After /clear the command stands first. */
-function firstByBlue(items: ChatItem[]): void {
+function firstByBlue(items: ChatItem[]): boolean {
   const first = items.find((i) => i.kind === 'owner' || i.kind === 'blue')
   if (first?.kind === 'owner' && !first.text.startsWith('/')) first.kind = 'blue'
+  return !!first
 }
 
 // ── Tools ───────────────────────────────────────────────────────────────────
@@ -132,6 +133,23 @@ function todoLines(todos: Todo[], part = false): string {
   return `${todos.map((t) => `[${t.status === 'completed' ? 'x' : t.status === 'in_progress' ? '>' : ' '}] ${text(t.text)}`).join('\n').slice(0, 2 * TEXT_MAX.input)}${part ? '\n…' : ''}`
 }
 
+/** A question of Claude Code to its owner, as a person would write it down; with more than one, how many more. */
+function questioned(i: Record<string, unknown>): Pick<ChatTool, 'title' | 'input'> {
+  const all = list(i.questions).filter(isObject).slice(0, 10), first = str(all[0]?.question)
+  return {
+    title: all.length > 1 ? `${first} (+${all.length - 1})` : first,
+    input: all.flatMap((q) => [...(all.length > 1 ? [str(q.question)] : []), ...list(q.options).filter(isObject).slice(0, 20).map((o) => `- ${str(o.label)}${o.description ? `: ${str(o.description)}` : ''}`)]).join('\n')
+  }
+}
+/** …and what was answered. A password stands there without the word that says so: that is in the question. */
+function answered(answers: Record<string, unknown>): string {
+  const all = Object.entries(answers).slice(0, 10).map(([q, v]) => {
+    const a = typeof v === 'string' ? v : list(v).map(str).join(', '), said = `${q.replace(/[?!.\s]+$/, '')}: ${a}`
+    return [q, hideSecrets(said) === said ? a : '[elrejtve]'] as const
+  })
+  return all.length === 1 ? all[0]![1] : all.map(([q, a]) => `${q}\n${a}`).join('\n')
+}
+
 /** What a tool of either program was asked, as its line in the chat says it. */
 function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' | 'added' | 'removed'> {
   if (typeof given === 'string') {
@@ -158,6 +176,9 @@ function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' |
   if (name === 'WebFetch') return { title: URL.parse(str(i.url))?.host ?? '', input: others(i) }
   if (name === 'WebSearch') return { title: str(i.query), input: others(i, 'query') }
   if (name === 'TodoWrite' || name === 'update_plan') return { title: '', input: todoLines(list(i.todos ?? i.plan).filter(isObject).slice(0, TODOS_MAX).map((o) => todoOf(o.content ?? o.step, o.status))) }
+  if (name === 'AskUserQuestion') return questioned(i)
+  // The plan itself stands above it, as the agent's words.
+  if (name === 'ExitPlanMode') return { title: '' }
   if (name === 'Skill') return { title: str(i.skill) || command, input: others(i, 'skill') }
   return { title: titleOf(i), input: others(i) }
 }
@@ -170,6 +191,8 @@ function createTools(items: ChatItem[]) {
   const known = new Map<string, (ChatItem & ChatTool) | null>()
   const gone = new WeakSet<ChatItem>()
   const placed: [string, string][] = []
+  /** What goes on in the background, over the turns. */
+  const behind = new Map<string, { item: ChatItem & ChatTool; task: string }>()
   let turn = 0
   /** The present Claude Code changes its list one by one, by number. Seen from the first one on, or only a part of it. */
   const tasks = new Map<string, Todo>()
@@ -228,6 +251,20 @@ function createTools(items: ChatItem[]) {
       const all = failed ? null : listed(item.tool, given, output)
       if (all !== null) { item.title = ''; item.input = all; delete item.output }
     },
+    /** It has only begun: the program tells later, by its id, how it ended. */
+    behind(raw: unknown, task: string): void {
+      const item = open.get(str(raw))?.item
+      if (item) { open.delete(str(raw)); behind.set(str(raw), { item, task }) }
+    },
+    /** The agent has ended it itself: then nothing more is told of it. */
+    stopped(task: string): void { for (const [raw, b] of behind) if (b.task === task) { b.item.state = 'done'; behind.delete(raw) } },
+    endBehind(raw: string, failed: boolean, output: string): void {
+      const item = behind.get(raw)?.item
+      if (!item) return
+      behind.delete(raw)
+      item.state = failed ? 'failed' : 'done'
+      if (output) item.output = ends(output)
+    },
     /** The items as they stand now. */
     shown(): ChatItem[] {
       const seen = new Set<string>(), left = new Map<ChatItem, { aside?: true }>([...open.values()].filter((o) => o.turn !== turn).map((o) => [o.item, o]))
@@ -247,28 +284,27 @@ export interface Talk { /** from: the byte of the file the first of these lines 
 /** Far more than a chat shows. */
 const KEPT = 1000
 /** opened: the lines begin with the record's first one, in a panel BLUE has opened. */
-const talk = (start: (items: ChatItem[], tools: Tools) => (line: string) => void) => (opened = false): Talk => {
-  const items: ChatItem[] = [], tools = createTools(items), read = start(items, tools)
+const talk = (start: (items: ChatItem[], tools: Tools, /** What is said, but not taken in yet: it stands below everything else. */ waiting: ChatItem[]) => (line: string) => void) => (opened = false): Talk => {
+  const items: ChatItem[] = [], waiting: ChatItem[] = [], tools = createTools(items), read = start(items, tools, waiting)
   const starts = new Map<string, number>()
   let whole = opened
   return {
     add(lines, from) {
       for (const line of lines) {
-        const before = items.length
         read(line)
         for (const [id, by] of tools.placed.splice(0)) starts.set(id, starts.get(by) ?? from)
-        for (const { id } of items.slice(before)) if (!starts.has(id)) starts.set(id, from)
+        // The new ones stand at the end; a line may also take back some before them.
+        for (const all of [items, waiting]) for (let i = all.length - 1; i >= 0 && !starts.has(all[i]!.id); i--) starts.set(all[i]!.id, from)
         from += Buffer.byteLength(line) + 1
+        // Looked at after every line: the first message may be taken back later, and the next one is the owner's.
+        if (whole) whole = !firstByBlue(items)
         if (items.length <= 2 * KEPT) continue
-        if (whole) firstByBlue(items)
         const old = items.splice(0, items.length - KEPT)
         tools.forget(old)
         for (const { id } of old) starts.delete(id)
-        whole = false
       }
-      if (whole) firstByBlue(items)
     },
-    items: tools.shown,
+    items: () => [...tools.shown(), ...waiting],
     at: (id) => starts.get(id)
   }
 }
@@ -276,39 +312,128 @@ const itemsOf = (lines: readonly string[], t: Talk): ChatItem[] => { t.add(lines
 
 // ── Claude Code ─────────────────────────────────────────────────────────────
 
-export const claudeTalk = talk((items, tools) => (line) => {
-  // Looked at before it is parsed: snapshots and other notes of the program are long.
-  if (!/"type":"(?:user|assistant|queued_command)"|"subtype":"local_command"/.test(line)) return
-  const d = json(line)
-  if (!d || d.isMeta || d.isSidechain || d.isCompactSummary) return
-  const at = timeOf(d.timestamp)
-  let part = 0
-  const id = (): string => { const n = part++; return idOf(typeof d.uuid === 'string' ? n ? `${d.uuid}-${n}` : d.uuid : null, `${line}${n}`) }
-  const say = (...texts: string[]): void => { for (const s of saidBy(texts.map(typed).filter(Boolean).join('\n\n'))) items.push({ id: id(), ...at, ...s }) }
-  if (d.type === 'attachment') {
-    // Typed while it worked: it has taken it in between two steps.
-    const a = isObject(d.attachment) ? d.attachment : {}
-    if (a.type === 'queued_command' && !a.isMeta && (a.commandMode ?? 'prompt') === 'prompt' && byPerson(a.origin)) say(textOf(a.prompt))
-    return
+/** The words the program itself puts there when the owner stops it; the phone shows them as such. */
+const STOPPED = /^\s*\[Request interrupted by user(?: for tool use)?\]\s*$/
+/** What stands between the first <name> and the end after it, in a note of the program's. */
+function within(t: string, name: string, last = false): string {
+  const from = t.indexOf(`<${name}>`) + name.length + 2
+  const to = last ? t.lastIndexOf(`</${name}>`) : t.indexOf(`</${name}>`, from)
+  return from > name.length + 1 && to >= from ? t.slice(from, to) : ''
+}
+const NOTE = /^\s*<task-notification>/
+/** As far back as /rewind is followed. */
+const LINES_BACK = 5000
+
+export const claudeTalk = talk((items, tools, waiting) => {
+  /** The messages in the program's queue; what waits there without being anybody's words has no items. */
+  let queue: { text: string; items: ChatItem[] }[] = []
+  const inQueue = (now: typeof queue): void => { queue = now; waiting.splice(0, waiting.length, ...now.flatMap((q) => q.items)) }
+  const without = (q: (typeof queue)[number] | undefined): void => { if (q) inQueue(queue.filter((x) => x !== q)) }
+
+  /** The last item before each line's end. A line names the one it goes on from: after /rewind that is an earlier one. */
+  const upTo = new Map<string, ChatItem | null>()
+  const note = (uuid: string, item: ChatItem | null): void => {
+    if (uuid.length > 64) return
+    if (upTo.size >= LINES_BACK) upTo.delete(upTo.keys().next().value!)
+    upTo.set(uuid, item)
   }
-  if (d.type === 'system') { say(str(d.content)); return }
-  const content = isObject(d.message) ? d.message.content : null
-  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : list(content).filter(isObject)
-  if (d.type === 'user') {
-    // The program loads a skill in the owner's place too: that belongs to a tool.
-    const words = d.sourceToolUseID || !byPerson(d.origin) ? [] : blocks.filter((b) => b.type === 'text')
-    const results = blocks.filter((b) => b.type === 'tool_result')
-    for (const b of results) tools.end(b.tool_use_id, b.is_error === true, noReminder(ends(textOf(b.content))).replace(/<\/?tool_use_error>/g, ''), results.length === 1 && isObject(d.toolUseResult) ? list(d.toolUseResult.structuredPatch) : [])
-    if (!results.length) tools.next()
-    say(...words.map((b) => str(b.text)))
-    if (!results.length && !words.length && blocks.some((b) => b.type === 'image')) say('[kép]')
-  } else if (d.type === 'assistant') {
-    for (const b of blocks) {
-      const type = str(b.type)
-      if (type === 'text') { if (str(b.text).trim() && !(isObject(d.message) && d.message.model === '<synthetic>' && b.text === 'No response requested.')) items.push({ id: id(), ...at, kind: 'agent', text: front(str(b.text)) }) }
-      else if (/tool_use$/.test(type)) tools.begin(b.id, line, at, str(b.name), b.input)
-      else if (/tool_result$/.test(type)) tools.end(b.tool_use_id, b.is_error === true, textOf(b.content))
+  const last = (): ChatItem | null => items.at(-1) ?? null
+  /** A line that says nothing itself: whatever goes on from it goes on from the line before it. */
+  const passed = (uuid: string, parent: string): void => { if (uuid) note(uuid, upTo.has(parent) ? upTo.get(parent)! : last()) }
+  function takenBack(parent: unknown): void {
+    const from = parent === null && upTo.size ? null : upTo.get(str(parent))
+    if (from === undefined || from === last()) return
+    const at = from ? items.indexOf(from) : -1
+    if (at >= 0 || !from) items.splice(at + 1)
+  }
+  let command = '', stopped = false
+
+  return (line) => {
+    // Looked at before it is parsed: snapshots and other notes of the program are long.
+    if (!/"type":"(?:user|assistant|queued_command|queue-operation)"|"subtype":"local_command"/.test(line)) {
+      const at = line.lastIndexOf('"uuid":"') + 8
+      if (at > 7) passed(line.slice(at, line.indexOf('"', at)), /^\{"parentUuid":"([^"]{1,64})"/.exec(line)?.[1] ?? '')
+      return
     }
+    const d = json(line)
+    if (!d || d.isSidechain) return
+    const uuid = str(d.uuid), before = last()
+    if (d.isMeta || d.isCompactSummary) { passed(uuid, str(d.parentUuid)); return }
+    const at = timeOf(d.timestamp)
+    let part = 0
+    const id = (): string => { const n = part++; return idOf(uuid ? n ? `${uuid}-${n}` : uuid : null, `${line}${n}`) }
+    const saying = (...texts: string[]): ChatItem[] => saidBy(texts.map(typed).filter(Boolean).join('\n\n')).map((s) => ({ id: id(), ...at, ...s }))
+    const say = (...texts: string[]): void => { items.push(...saying(...texts)) }
+    /** How something in the background has ended. */
+    const ended = (t: string): void => { const status = within(t, 'status'); if (status) tools.endBehind(within(t, 'tool-use-id'), status !== 'completed', within(t, 'result', true)) }
+
+    if (d.type === 'queue-operation') {
+      const text = textOf(d.content)
+      if (d.operation === 'enqueue') inQueue([...queue, { text, items: saying(text) }].slice(-50))
+      else if (d.operation === 'popAll') inQueue([])
+      // Without its words it is the first one of the owner's: they go before what the program tells itself.
+      else if (d.operation === 'dequeue' || d.operation === 'remove') without(text ? queue.find((q) => q.text === text) : queue.find((q) => q.items.length) ?? queue[0])
+      return
+    }
+    if (d.type === 'attachment') {
+      // Typed while it worked: it has taken it in between two steps.
+      const a = isObject(d.attachment) ? d.attachment : {}
+      if (a.type === 'queued_command' && !a.isMeta) {
+        const text = textOf(a.prompt)
+        without(queue.find((q) => q.text === text))
+        if (NOTE.test(text)) ended(text)
+        else if ((a.commandMode ?? 'prompt') === 'prompt' && byPerson(a.origin)) say(text)
+      }
+    } else if (d.type === 'system') say(str(d.content))
+    else {
+      const content = isObject(d.message) ? d.message.content : null
+      const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : list(content).filter(isObject)
+      if (d.type === 'user') {
+        // The program loads a skill in the owner's place too: that belongs to a tool.
+        const words = d.sourceToolUseID || !byPerson(d.origin) ? [] : blocks.filter((b) => b.type === 'text').map((b) => str(b.text))
+        const results = blocks.filter((b) => b.type === 'tool_result'), more = results.length === 1 && isObject(d.toolUseResult) ? d.toolUseResult : {}
+        for (const b of results) {
+          if (more.isAsync === true || typeof more.backgroundTaskId === 'string') { tools.behind(b.tool_use_id, str(more.backgroundTaskId ?? more.agentId)); continue }
+          if (/^Successfully (?:stopped|killed) /.test(str(more.message)) && (more.task_id || more.shell_id)) tools.stopped(str(more.task_id ?? more.shell_id))
+          const failed = b.is_error === true, text = noReminder(ends(textOf(b.content))).replace(/<\/?tool_use_error>/g, '')
+          // What was refused, stopped, silent or a plan has a text that only tells the model what to do.
+          const forTheModel = d.toolDenialKind === 'user-rejected' || /^\(\w{1,40} completed with no output\)$/.test(text) || (!failed && typeof more.plan === 'string')
+          tools.end(b.tool_use_id, failed, forTheModel ? '' : isObject(more.answers) && !failed ? answered(more.answers) : text, list(more.structuredPatch))
+        }
+        const halt = words.length === 1 && STOPPED.test(words[0]!)
+        if (!results.length) {
+          // One of the program's own notes begins no other branch.
+          if (words.length && !halt) takenBack(d.parentUuid)
+          tools.next()
+          if (typeof d.promptSource === 'string' && d.promptSource !== 'queued' && words.length) inQueue([])
+          for (const b of blocks) if (b.type === 'text' && NOTE.test(str(b.text))) ended(str(b.text))
+        }
+        // Once for a turn, though the program may write it for each step it has stopped.
+        if (halt) { if (!stopped) items.push({ id: id(), ...at, kind: 'owner', text: words[0]!.trim() }) } else say(...words)
+        stopped = halt || (stopped && !!results.length)
+        if (typeof d.userFeedback === 'string') say(d.userFeedback)
+        if (!results.length && !words.length && blocks.some((b) => b.type === 'image')) say('[kép]')
+        // A command the owner has run with !, and then what it printed.
+        const t = words.length === 1 ? words[0]! : ''
+        if (/^\s*<bash-input>/.test(t)) command = within(t, 'bash-input')
+        else if (/^\s*<bash-std(?:out|err)>/.test(t)) {
+          const output = [within(t, 'bash-stdout', true), within(t, 'bash-stderr', true)].filter((x) => x.trim()).join('\n')
+          // Only here the program writes three signs in another way.
+          if (output) items.push({ id: id(), ...at, kind: 'tool', tool: 'Bash', title: command, state: 'done', output: ends(output).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') })
+        }
+        if (words.length) queue.filter((q) => q.items.length && words.some((w) => w.includes(q.text))).forEach(without)
+      } else if (d.type === 'assistant') {
+        for (const b of blocks) {
+          const type = str(b.type)
+          if (type === 'text') { if (str(b.text).trim() && !(isObject(d.message) && d.message.model === '<synthetic>' && b.text === 'No response requested.')) items.push({ id: id(), ...at, kind: 'agent', text: front(str(b.text)) }) }
+          else if (/tool_use$/.test(type)) {
+            if (b.name === 'ExitPlanMode' && isObject(b.input) && str(b.input.plan).trim()) items.push({ id: id(), ...at, kind: 'agent', text: front(str(b.input.plan)) })
+            tools.begin(b.id, line, at, str(b.name), b.input)
+          } else if (/tool_result$/.test(type)) tools.end(b.tool_use_id, b.is_error === true, textOf(b.content))
+        }
+      }
+    }
+    if (uuid) { if (d.type === 'system' && before === last()) passed(uuid, str(d.parentUuid)); else note(uuid, last()) }
   }
 })
 export const claudeItems = (lines: readonly string[], opened = false): ChatItem[] => itemsOf(lines, claudeTalk(opened))

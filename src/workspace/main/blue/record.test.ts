@@ -43,7 +43,7 @@ test('Claude Code: what the owner, BLUE and the phone typed, without their begin
     user([{ type: 'image', source: {} }]), user('emberi', { origin: { kind: 'human' } }),
     'nem json', '{"type":"user"', line({ type: 'file-history-snapshot' })
   ])
-  assert.deepEqual(said(items), ['owner: Javítsd meg a kosarat', 'agent: Megnézem.', 'owner: Kész vagy?', 'owner: Kék legyen.', 'blue: Kezdd a teszttel.', 'owner: egy', 'owner: kettő', 'owner: Közben ezt is', 'owner: /review 12 gyorsan', 'owner: /model', 'owner: !ls', 'owner: Két rész', 'owner: [kép]', 'owner: emberi'])
+  assert.deepEqual(said(items), ['owner: Javítsd meg a kosarat', 'agent: Megnézem.', 'owner: Kész vagy?', 'owner: Kék legyen.', 'blue: Kezdd a teszttel.', 'owner: egy', 'owner: kettő', 'owner: Közben ezt is', 'owner: /review 12 gyorsan', 'owner: /model', 'owner: !ls', 'tool: Bash ls done', 'owner: Két rész', 'owner: [Request interrupted by user]', 'owner: [kép]', 'owner: emberi'])
   assert.equal(items[0]!.at, AT)
   for (const i of items) assert.match(i.id, /^[A-Za-z0-9_-]{1,64}$/)
   assert.equal(new Set(items.map((i) => i.id)).size, items.length)
@@ -164,6 +164,13 @@ test('no key and no folder goes out, also where a text is cut, and Markdown keep
   // A key at every place around the cut: nothing of it is left.
   for (let at = 550; at <= 2650; at += 7) assert.doesNotMatch(words(`${'x '.repeat(at / 2)}https://nev:${KEY}@h.hu ${KEY} vége`, 600), /ghp|nev:/)
   assert.doesNotMatch(words(`${'"a",'.repeat(700)}"${KEY}${'b'.repeat(9000)}"`, 600), /ghp/)
+})
+
+test('that the owner has stopped it stands there once for a turn, and only in the program\'s own words', () => {
+  const stop = '[Request interrupted by user]', tool = '[Request interrupted by user for tool use]'
+  assert.deepEqual(said(claudeItems([user('egy'), use('a', 'Bash', { command: 'ls' }), use('b', 'Bash', { command: 'pwd' }), user([{ type: 'tool_result', tool_use_id: 'a', content: '', is_error: true }, { type: 'text', text: tool }]), user([{ type: 'tool_result', tool_use_id: 'b', content: '', is_error: true }]), user(tool), user('kettő'), user(stop)])),
+    ['owner: egy', 'tool: Bash ls failed', 'tool: Bash pwd failed', `owner: ${tool}`, 'owner: kettő', `owner: ${stop}`])
+  assert.deepEqual(said(claudeItems([user(`${stop} és tovább`), user([{ type: 'text', text: stop }, { type: 'text', text: 'Mást kérek' }])])), ['owner: Mást kérek'])
 })
 
 test('a title is no password, whichever way a tool got it, and a key that stands across a cut is hidden before it', () => {
