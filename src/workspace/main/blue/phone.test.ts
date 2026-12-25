@@ -571,3 +571,11 @@ test('a long ask goes to the phone whole, in rows the server takes; a key in it 
   const emoji = phoneDetails({ details: [{ label: 'Feladat', value: `${'x'.repeat(499)}😀${'y'.repeat(20)}` }] }, true)!
   assert.deepEqual(emoji.map((r) => r.value.length), [499, 22])
 })
+
+test('the earlier tasks go to the phone: the newest first, only the owner\'s own words, and no summary that stays here', () => {
+  const past = (n: number, more: Partial<BlueRun> = {}): BlueRun => ({ id: `r${n}`, goal: `Feladat ${n}`, createdAt: `2026-12-2${n}T10:00:00.000Z`, state: 'finished', shop: null, summary: `Kész ${n}`, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null, ownWords: true, ...more })
+  const list = [past(1), past(2, { ownWords: false }), past(3, { keptHere: true }), past(4, { state: 'stopped', summary: null })]
+  const chats = (words: boolean): unknown => phoneView({ run: null, past: list, words, status: 'none', approvals: 0 }).chats?.map((c) => [c.title, c.state, c.summary])
+  assert.deepEqual(chats(false), [['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', null], ['Feladat 1', 'finished', 'Kész 1']])
+  assert.deepEqual(chats(true), [['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', 'Kész 3'], ['Feladat 1', 'finished', 'Kész 1']])
+})

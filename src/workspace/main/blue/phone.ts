@@ -3,7 +3,7 @@
 import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion } from './far'
-import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
+import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
 import type { Open } from './answers'
 import { CAPTION_MAX, PICTURES_MAX } from './pictures'
@@ -55,6 +55,8 @@ export interface PhoneState {
   steps?: PhoneStep[]
   /** The names of the owner's projects in the workspace, never their folders: the phone offers them beside the message. */
   projects?: string[]
+  /** The owner's earlier tasks, newest first. summary null: none, or it stays at the computer. */
+  chats?: { at: string; title: string; state: 'finished' | 'stopped'; summary: string | null }[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
@@ -69,6 +71,8 @@ export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. */
 export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
 
+/** The server takes no more. */
+const CHATS_MAX = 10
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
 // Hidden before it is cut: half a key no longer looks like one.
@@ -123,7 +127,8 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
 
 /** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
  *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
-export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
+/** past: runs of this account that are over, oldest first. */
+export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
   const here = (o.asks ?? []).flatMap((a) => {
     const details = phoneDetails(a, r?.sawMachine === true)
@@ -149,7 +154,13 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
   }), ...asked].slice(-MESSAGES_MAX)
   // The run keeps no more either; the server refuses a state with more.
   for (const m of messages.filter((x) => x.picture).slice(0, -PICTURES_MAX)) delete m.picture
+  // As with the run itself: only the owner's own words as a title, and no summary that stays at the computer.
+  const chats = (o.past ?? []).filter((p) => p.ownWords && p.id !== r?.id).slice(-CHATS_MAX).reverse().flatMap((p) => {
+    const title = oneLine(out(p.goal, 120)).trim()
+    return title ? [{ at: p.createdAt, title, state: p.state === 'finished' ? 'finished' as const : 'stopped' as const, summary: p.keptHere && !words ? null : out(p.summary ?? '', 600) || null }] : []
+  })
   return {
+    ...(chats.length ? { chats } : {}),
     status: o.status,
     shop: r?.shop ?? null,
     goal: r?.ownWords ? out(r.goal, 4000) : null,
@@ -178,6 +189,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
+  if (state.chats && tooBig()) delete state.chats
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -383,7 +395,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -423,7 +435,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
-import { createStanding, farOf, questionId, STANDS_MS } from './far'
+import { createStanding, farOf, projectOf, questionId, STANDS_MS } from './far'
 import type { MachineAgent } from './machine'
 
 const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `✳ Ablak ${n}`, where: `a:0.${n} titkos-mappa`, folder: '/home/x/titkos-mappa', state: 'idle', ...more })
@@ -18,6 +18,20 @@ test('a panel goes out as a name and a state; folder, place and panel id stay', 
 test('without the second switch neither names nor words go out', () => {
   const far = farOf([agent(1, { state: 'working' })], [asks(1)], [asks(1)], false)
   assert.deepEqual([far.panels[0].name, far.questions[0].name, far.questions[0].text], ['Claude Code', 'Claude Code', null])
+})
+
+test('what a panel works on goes out only with the second switch: the project by its name, the last line without keys', () => {
+  const about = () => ({ project: 'Haszno', doing: 'Futtatom:\nTOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789' })
+  const [panel] = farOf([agent(1, { state: 'working' })], [], [], true, about).panels
+  assert.equal(panel!.project, 'Haszno')
+  assert.match(panel!.doing!, /^Futtatom/)
+  assert.doesNotMatch(panel!.doing!, /ghp_|\n/)
+  assert.deepEqual(farOf([agent(1, { state: 'working' })], [], [], false, about).panels, [{ name: 'Claude Code', state: 'working' }])
+})
+
+test('the project of a folder is the nearest known one, else the name of the folder; never the home folder', () => {
+  const known = [{ name: 'Minden', path: '/home/x/p' }, { name: 'Haszno', path: '/home/x/p/haszno' }]
+  assert.deepEqual(['/home/x/p/haszno/.worktrees/a', '/home/x/p/hasznoapp', '/home/x/egyeb', '/home/x', '/home/x/', '/', undefined].map((f) => projectOf(f, known, '/home/x')), ['Haszno', 'Minden', 'egyeb', undefined, undefined, undefined, undefined])
 })
 
 test('with too many panels those at rest give way', () => {

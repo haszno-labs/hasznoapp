@@ -1,11 +1,14 @@
 // The computer's other agents as the owner's phone shows them: which panels work, and what they ask. Only while the owner's
-// switch lets the phone lead the computer; names and words only with the second one. No folder, panel id or path goes out.
+// switch lets the phone lead the computer; names, the project's name and words only with the second one. No path or panel id goes out.
 import { createHash } from 'node:crypto'
+import path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent } from './machine'
 
-export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle' }
+export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
+/** What is known of an agent beside its title; told only with the second switch. */
+export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
 export interface FarQuestion { id: string; name: string; kind: BlueWaiting['kind']; text: string | null }
 export interface Far { panels: FarPanel[]; questions: FarQuestion[] }
@@ -26,12 +29,25 @@ export function questionId(w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string
 const nameOf = (a: MachineAgent, words: boolean): string =>
   (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
 
+const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
+
+/** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */
+export function projectOf(folder: string | undefined, known: readonly { name: string; path: string }[], home: string): string | undefined {
+  if (!folder || `${home}/`.startsWith(`${folder.replace(/\/+$/, '')}/`)) return undefined
+  const near = known.filter((p) => folder === p.path || folder.startsWith(`${p.path}/`)).sort((a, b) => b.path.length - a.path.length)[0]
+  return near?.name ?? path.basename(folder)
+}
+
 /** questions: those that go to the owner now. waiting: everything that stands on a screen. */
-export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWaiting[], questions: readonly BlueWaiting[], words: boolean): Far {
+export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWaiting[], questions: readonly BlueWaiting[], words: boolean, about: About = () => ({})): Far {
   const asking = new Set(waiting.map((w) => w.id))
   const stateOf = (a: MachineAgent): FarPanel['state'] => asking.has(a.id) || a.state === 'question' || a.state === 'permission' ? 'waiting' : a.state === 'working' || a.state === 'running' ? 'working' : 'idle'
   // A worker that is done is no panel any more.
-  const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a) => ({ name: nameOf(a, words), state: stateOf(a) }))
+  const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a): FarPanel => {
+    const known = words ? about(a) : {}
+    const project = told(known.project, 80), doing = told(known.doing, 160)
+    return { name: nameOf(a, words), state: stateOf(a), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+  })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
   return {

@@ -18,7 +18,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
-import { createStanding, farOf, questionId, REPLY, type Far } from './far'
+import { createStanding, farOf, projectOf, questionId, REPLY, type Far } from './far'
 import { createLimits, systemFreeMemory, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
@@ -2379,11 +2379,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // ── …and the panels, on the phone ───────────────────────────────────────
 
   /** The ones BLUE can find too: see list_machine. */
-  let seenProjects: { at: number; names: string[] } | null = null
+  let seenProjects: { at: number; names: string[]; all: { name: string; path: string }[] } | null = null
   async function projectNames(): Promise<string[]> {
     if (!seenProjects || now() - seenProjects.at > PROJECTS_MS) {
       const known = await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? []
-      seenProjects = { at: now(), names: [...new Set(known.filter((p) => short(p.path, 500) === p.path).map((p) => hideSecrets(short(oneLine(p.name), 80))).filter(Boolean))].slice(0, 50) }
+      seenProjects = { at: now(), all: known, names: [...new Set(known.filter((p) => short(p.path, 500) === p.path).map((p) => hideSecrets(short(oneLine(p.name), 80))).filter(Boolean))].slice(0, 50) }
     }
     return seenProjects.names
   }
@@ -2399,7 +2399,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // What BLUE answers by itself goes to the owner only when it has left it to them.
       const left = new Set(answers.open().map((o) => o.id))
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
-      seenFar = { at: now(), words, far: farOf(agents, waiting, mine, words) }
+      // Their last words are read in the background; one of the next looks has them.
+      if (words) { watch.refresh(agents.map((a) => a.id)); await projectNames() }
+      const known = seenProjects?.all ?? []
+      seenFar = { at: now(), words, far: farOf(agents, waiting, mine, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) })) }
       return seenFar.far
     } catch (err) {
       main.log('blue: panels for the phone', err)
@@ -2602,7 +2605,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const others = mine && fromAfar() ? await far() : null
       // Names like those of the panels: with the second switch only.
       const projects = mine && phoneWords() ? await projectNames() : []
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
     },
     shops: shopsOf,
     picture(key, id) {
