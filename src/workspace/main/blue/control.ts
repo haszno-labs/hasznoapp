@@ -24,6 +24,9 @@ export interface ControlHandlers {
   phone(): string
   /** 'on' only asks: the yes comes from the owner's phone. Any program of this user can call it. */
   setPhone(to: 'on' | 'off'): Promise<string>
+  /** The same for the terminals. */
+  terminal(): string
+  setTerminal(to: 'on' | 'off'): Promise<string>
 }
 
 const BODY_MAX = 64_000
@@ -83,8 +86,10 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
         return send(200, 'BLUE csapata leállt. Az elmentett vázlatok megmaradtak.')
       }
       if (req.method === 'GET' && url.pathname === '/phone') return send(200, handlers.phone())
+      if (req.method === 'GET' && url.pathname === '/terminal') return send(200, handlers.terminal())
       const to = url.searchParams.get('to')
       if (req.method === 'POST' && url.pathname === '/phone' && (to === 'on' || to === 'off')) return send(200, await handlers.setPhone(to))
+      if (req.method === 'POST' && url.pathname === '/terminal' && (to === 'on' || to === 'off')) return send(200, await handlers.setTerminal(to))
       send(404, 'Ismeretlen kérés.')
     })().catch((err: unknown) => {
       log('blue: control', err)

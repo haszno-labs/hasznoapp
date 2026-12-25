@@ -2566,30 +2566,47 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     phone: (): string => {
       const on = (yes: boolean): string => yes ? 'be' : 'ki'
       return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(switches().lead)}`, `A telefonon BLUE válaszai is olvashatók: ${on(switches().words)}`,
-        ...(grantNow() ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n')
+        ...(grantNow()?.what === 'phone' ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n')
     },
     async setPhone(to: 'on' | 'off'): Promise<string> {
       await ready
       if (to === 'off') {
-        grant = null
+        if (grant?.what === 'phone') grant = null
         await setPhoneLead(false)
         return 'Kikapcsolva: a telefon nem irányíthatja a gépet.'
       }
-      if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
-      if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
-      const key = activeAccount()
-      if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
-      if (switches().words) return 'Már mindkettő be van kapcsolva.'
-      if (now() < noGrantUntil) throw new UserError('Nemrég nemet mondtál erre. Próbáld újra később, vagy kapcsold be az appban.')
-      if (!grantNow()) {
-        // Each new one can bring a notification: a loop of off and on must not ring the phone.
-        if (now() < nextGrantAt) throw new UserError('Az előbb már kérted. Próbáld újra egy perc múlva.')
-        nextGrantAt = now() + 60_000
-        grant = { id: randomUUID(), account: key, at: now() }
+      if (saved.machine && switches().words) return 'Már mindkettő be van kapcsolva.'
+      return askGrant('phone')
+    },
+    terminal: (): string => [`Terminált is használhat: ${mayUseTerminal() ? 'be' : 'ki'}`, ...(grantNow()?.what === 'terminal' ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n'),
+    async setTerminal(to: 'on' | 'off'): Promise<string> {
+      await ready
+      if (to === 'off') {
+        if (grant?.what === 'terminal') grant = null
+        setTerminal(false)
+        return 'Kikapcsolva: BLUE nem látja a terminálokat, és nem kérhet parancsot.'
       }
-      phone.poke()
-      return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
+      if (mayUseTerminal()) return 'Már be van kapcsolva.'
+      return askGrant('terminal')
     }
+  }
+  /** Any program of this user can ask for a switch: the yes comes from the owner's phone. */
+  function askGrant(what: 'phone' | 'terminal'): string {
+    if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
+    if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
+    const key = activeAccount()
+    if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
+    const waits = grantNow()
+    if (waits && waits.what !== what) throw new UserError('Egy másik kapcsoló már jóváhagyásra vár a telefonodon. Előbb arra válaszolj.')
+    if (now() < noGrantUntil) throw new UserError('Nemrég nemet mondtál erre. Próbáld újra később, vagy kapcsold be az appban.')
+    if (!waits) {
+      // Each new one can bring a notification: a loop of off and on must not ring the phone.
+      if (now() < nextGrantAt) throw new UserError('Az előbb már kérted. Próbáld újra egy perc múlva.')
+      nextGrantAt = now() + 60_000
+      grant = { id: randomUUID(), account: key, at: now(), what }
+    }
+    phone.poke()
+    return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
   }
   let switching: Promise<void> = ready
   let appointing: Promise<void> = Promise.resolve()
@@ -2791,21 +2808,21 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!saved.machineAnswers) dropAnswers()
     changed()
   })
-  main.handle('blue.machineTerminal', async (on): Promise<void> => {
-    await ready
-    saved = { ...saved, machineTerminal: on === true && saved.machine }
+  function setTerminal(on: boolean): void {
+    saved = { ...saved, machineTerminal: on && saved.machine }
     // A yes to a card from before must not run anything any more.
     if (!saved.machineTerminal) dropAsks((a) => a.kind === 'machine' && a.action === 'command')
     changed()
-  })
+  }
+  main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
   main.handle('blue.goals', async (text): Promise<void> => {
     await ready
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
   })
   // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
-  /** Asked with `blue phone on`: both switches, once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
-  let grant: { id: string; account: string; at: number } | null = null
+  /** Asked with `blue phone on` (both phone switches) or `blue terminal on`; it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
+  let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal' } | null = null
   let noGrantUntil = 0, nextGrantAt = 0
   /** As the settings show them, with or without a run. */
   const switches = (): { lead: boolean; words: boolean } => {
@@ -2814,7 +2831,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return { lead, words: lead && saved.machinePhoneWords === key }
   }
   const grantNow = (): typeof grant => grant && now() - grant.at < GRANT_MS && saved.machine && saved.phone && grant.account === activeAccount() ? grant : null
-  const grantAsk = (id: string): PhoneAsk => ({
+  const grantAsk = ({ id, what }: NonNullable<typeof grant>): PhoneAsk => what === 'terminal' ? {
+    id, title: 'BLUE használhassa a terminált?', risk: 'high',
+    why: 'Valaki a gépeden futtatta ezt: blue terminal on. Csak akkor mondj igent, ha te kérted.',
+    details: [
+      { label: 'Terminált is használhat', value: 'BLUE látja a sima terminálablakaidat, és parancsot futtathat a gépeden, a te jogaiddal. Minden egyes parancsot előbb te olvasol el és hagysz jóvá.' },
+      { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue terminal off' }
+    ]
+  } : ({
     id, title: 'A telefonod irányíthassa a gépedet?', risk: 'high',
     why: 'Valaki a gépeden futtatta ezt: blue phone on. Csak akkor mondj igent, ha te kérted.',
     details: [
@@ -2828,6 +2852,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     grant = null
     if (!asked) throw new UserError(GONE)
     if (!yes) { noGrantUntil = now() + GRANT_MS; return }
+    if (asked.what === 'terminal') {
+      setTerminal(true)
+      main.notify('BLUE', 'BLUE mostantól terminált is használhat. Minden parancs előtt kérdez. Kikapcsolás: BLUE beállításai.')
+      return
+    }
     await setPhoneLead(true)
     await setPhoneWords(true)
     main.notify('BLUE', 'A telefonod mostantól irányíthatja a gépet. Kikapcsolás: BLUE beállításai.')
@@ -2988,7 +3017,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const projects = mine && words ? names : []
       const shown = mine ? [...[...starts.values()].flatMap((s) => startForPhone(s) ?? []), ...asks.flatMap((a) => phoneAsk(a) ?? [])] : []
       const wish = grantNow()
-      const granting = wish?.account === account(key) ? [grantAsk(wish.id)] : []
+      const granting = wish?.account === account(key) ? [grantAsk(wish)] : []
       const pulls = mine && words ? ownPulls() : []
       const r = mine ? saved.run : null
       const since = teamClock((r?.agents ?? []).map((a) => ({ id: memberId(r!.id, a.id), busy: r!.state === 'running' && ['working', 'waiting', 'blocked'].includes(a.state) })))
