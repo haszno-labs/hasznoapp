@@ -153,7 +153,8 @@ export interface BlueDeps {
 
 /** The user's environment without keys, and without a tmux that happens to surround this app. */
 export function teamEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
+  // GIT_CONFIG_KEY_n goes with the keys; the count and the values left alone make every git call fail, and a value may be a secret.
+  return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password|^GIT_CONFIG_(?:COUNT|VALUE_|PARAMETERS)/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
 }
 
 /** What a worker needs beside the owner's own programs. */

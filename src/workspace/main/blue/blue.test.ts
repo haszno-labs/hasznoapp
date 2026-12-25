@@ -59,6 +59,8 @@ test('text that reaches a terminal or a tmux border is harmless', () => {
   assert.equal(cleanName('Fő#{oldal}  #(rm) "x"'), 'Fő oldal rm x')
   assert.ok(launchScript({ claude: "/a b/cla'ude", dir: '/d', name: 'BLUE' }).includes(`exec '/a b/cla'\\''ude' --tools ''`))
   assert.deepEqual(Object.keys(teamEnv({ PATH: '/bin', HASZNO_API_TOKEN: 'x', MY_SECRET: 'x', TMUX: 'x', CLAUDECODE: '1' })).sort(), ['COLORTERM', 'PATH', 'TERM', 'TERM_PROGRAM'])
+  // A count without its keys makes every git call fail, so all of it stays behind together.
+  assert.deepEqual(Object.keys(teamEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: 'x', GIT_CONFIG_PARAMETERS: "'a.b=x'", GIT_EDITOR: 'vi' })).filter((k) => k.startsWith('GIT')), ['GIT_EDITOR'])
 })
 
 test('a damaged state file is an empty state', () => {
