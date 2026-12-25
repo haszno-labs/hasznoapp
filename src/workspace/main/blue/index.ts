@@ -1,6 +1,6 @@
 // BLUE: the owner gives one goal, BLUE opens tmux panels with workers and leads them through the Haszno website editor.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
@@ -284,15 +284,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, keys }
   }
   const blueRuns = (): boolean => !!run()?.agents.some((a) => a.id === BLUE_ID && a.state !== 'stopped')
-  /** Types a message into a panel; what the agent did before it no longer counts as its answer. */
-  async function tell(id: string, text: string): Promise<void> {
+  /** The panel of an agent that can take a message now; throws when it cannot. */
+  async function openPane(id: string): Promise<string> {
     const agent = run()?.agents.find((a) => a.id === id)
     if (!agent?.pane || agent.state === 'stopped' || !panels) throw new UserError('Ez az ügynök már nem fut.')
     // The Enter after the words would answer a question that stands there, or one that is about to come.
     if (!goalGiven(id)) await lookAtStart(agent)
     if (starts.has(id)) throw new UserError(`${agent.name} még nem indult el: előbb a gépnél kell megoldani, amit a Claude Code kér.`)
     if (!goalGiven(id)) throw new UserError(`${agent.name} épp indul. Próbáld újra egy perc múlva.`)
-    await panels.type(agent.pane, noFiles(text))
+    return agent.pane
+  }
+  /** Types a message into a panel; what the agent did before it no longer counts as its answer. */
+  async function tell(id: string, text: string): Promise<void> {
+    const pane = await openPane(id)
+    await panels!.type(pane, noFiles(text))
     Object.assign(liveOf(id), { toldAt: Date.now(), reported: false, nudged: false })
     patchAgent(id, { state: 'working' })
   }
@@ -314,6 +319,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const l = liveOf(id)
     const activity = l.given ? null : activityOf(id)?.activity
     return l.given ||= activity === 'working' || activity === 'done'
+  }
+  /** The folder is the owner's home folder, or one around it. */
+  const holdsHome = (folder: string | null): boolean => {
+    const f = folder?.trim().replace(/\/+$/, '')
+    return f === '~' || (f !== undefined && `${homedir()}/`.startsWith(`${f}/`))
   }
   const startText = (t: string): string => hideSecrets(visible(cleanText(t, 4000))).slice(-1500)
   function startOver(id: string): void {
@@ -341,11 +351,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const still = run()?.agents.find((x) => x.id === a.id)
     if (screen === null || l.begun || live.get(a.id) !== l || still?.pane !== a.pane || still.state === 'stopped') return
     const ask = startAsk(screen, given)
-    if (ask) return notStarted(a, { kind: ask.kind, text: startText(ask.text), ...(ask.kind === 'trust' ? { folder: ask.folder && startText(ask.folder), home: ask.home } : {}) })
+    if (ask) return notStarted(a, { kind: ask.kind, text: startText(ask.text), ...(ask.kind === 'trust' ? { folder: ask.folder && startText(ask.folder), home: ask.home || holdsHome(ask.folder) } : {}) })
     const known = starts.get(a.id)
     if (!given && known && known.kind !== 'none') {
-      // Answered in the panel. What the hooks wrote about the question says nothing about the goal.
-      rmSync(path.join(dirOf(run()!.id, a.id), 'activity'), { force: true })
+      // Answered in the panel. What the hooks wrote about the question says nothing about the goal,
+      // unless the goal has arrived since the look above.
+      if (!goalGiven(a.id)) rmSync(path.join(dirOf(run()!.id, a.id), 'activity'), { force: true })
       return startOver(a.id)
     }
     // Its hooks run and nothing is asked: Claude Code is there.
@@ -361,12 +372,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Claude Code's trust question gets its yes: only the very question the owner has read, and Enter only while "Yes" is marked. */
   async function trustStart(start: BlueStart, pane: string): Promise<void> {
     const read = async (): Promise<ReturnType<typeof startAsk>> => startAsk(await panels!.read(pane, 40), false)
-    for (let left = 10; ; left--) {
+    // Where the mark stood at the last key. The screen may be drawn late: no second key until the mark has moved.
+    let pressed: number | null = null
+    for (let left = 25; ; left--) {
       const ask = await read()
       if (starts.get(start.agent) !== start || ask?.kind !== 'trust' || startText(ask.text) !== start.text) throw new UserError('Ez a kérdés már nincs a képernyőn. Nézd meg a panelt.')
       if (ask.steps === 0) break
       if (!left) throw new UserError('Nem sikerült válaszolni a kérdésre. Nyisd meg a panelt, és válaszolj ott.')
-      await panels!.press(pane, ask.steps > 0 ? 'Down' : 'Up')
+      if (ask.steps !== pressed) {
+        await panels!.press(pane, ask.steps > 0 ? 'Down' : 'Up')
+        pressed = ask.steps
+      }
       await wait(200)
     }
     // From here on a sign of life is one from after the yes.
@@ -380,13 +396,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // The look at the panels goes on: it finds the goal delivered, the next question, or no sign of life.
     if (starts.get(start.agent) === start) startOver(start.agent)
   }
-  /** The same agent once more, with the same goal, in a new panel. */
+  /** The same agent once more, with the same goal, in a new panel. BLUE also gets what it was told since the goal. */
   async function retryStart(a: BlueAgent): Promise<void> {
     const dir = dirOf(open().id, a.id)
-    const [system, task] = ['system.txt', 'task.txt'].map((f) => readFileSync(path.join(dir, f), 'utf8'))
+    // The first task is kept: after one retry task.txt holds the later messages too, and each must be there once.
+    if (!existsSync(path.join(dir, 'first.txt'))) copyFileSync(path.join(dir, 'task.txt'), path.join(dir, 'first.txt'))
+    const [system, first] = ['system.txt', 'first.txt'].map((f) => readFileSync(path.join(dir, f), 'utf8'))
     rmSync(path.join(dir, 'activity'), { force: true })
     // BLUE that has not begun has no workers yet, so the whole session may go.
     const lead = a.id === BLUE_ID
+    // The first message to BLUE is the goal itself.
+    const later = lead ? open().messages.filter((m) => m.to === BLUE_ID && m.kind === 'message').slice(1) : []
+    const task = [first, ...later.map((m) => signed(m.from, m.text))].join('\n\n')
     if (lead) { starting = true; cancelled = false }
     starts.delete(a.id)
     // Off the list first: a panel that closes now is not a team member that has left.
@@ -1851,6 +1872,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       changed()
     }
   }
+  /** A message to BLUE, with whose words it holds. */
+  const signed = (from: string, text: string): string => from === 'owner' || from === 'phone' ? fromOwner(text) : fromOther(text)
   const stop = async (): Promise<void> => {
     if (starting) cancelled = true
     if (saved.run) await end()
@@ -1860,6 +1883,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
     if (open().survey) throw new UserError('BLUE most csak átnézi a webshopot, semmit nem változtat. Ha végzett, indíts új feladatot.')
+    // A message that cannot go now changes nothing in the run.
+    await openPane(BLUE_ID)
     if (from === 'owner') for (const u of ownerAddresses(text)) ownerSaid.add(u)
     // Before BLUE reads it: from here on this run asks at the computer.
     if (from !== 'owner' && from !== 'phone') patch({ readElse: true })
@@ -1868,7 +1893,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       patch({ phone: true })
       if (!saveNow()) throw new UserError('A gép nem tudta feljegyezni, hogy telefonról írtál, ezért az üzenet nem ment el BLUE-nak.')
     }
-    await tell(BLUE_ID, from === 'owner' || from === 'phone' ? fromOwner(text) : fromOther(text))
+    await tell(BLUE_ID, signed(from, text))
     note(from === 'phone' ? 'owner' : from, BLUE_ID, text)
     if (run()?.state === 'finished') patch({ state: 'running', summary: null })
   }
@@ -2259,6 +2284,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     answering = true
     try {
       if (what === 'trust' && start.kind === 'trust' && a.pane) await trustStart(start, a.pane)
+      // The goal may have arrived since the last look: then it is at work, and nothing is to be started anew.
+      else if (what === 'retry' && start.kind === 'none' && goalGiven(a.id)) startOver(a.id)
       else if (what === 'retry' && start.kind !== 'trust') await retryStart(a)
       else if (what === 'stop') {
         await stopWorker(a)

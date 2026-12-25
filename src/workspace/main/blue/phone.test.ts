@@ -475,8 +475,10 @@ test('from the phone only drafts; after a phone message the computer is asked ab
     assert.deepEqual([sentLines(), (await state()).asks.length], [1, 1])
     await call('blue.stop')
     await call('blue.start', 'Munka', 'bolt')
+    await rpc('tools/call', { name: 'list_agents', arguments: {} }) // a sign that the goal has arrived
     waiting = [{ id: B, kind: 'say', text: 'Hogy állsz?', shop: null }]
     await until(async () => waiting.length === 0)
+    assert.deepEqual(synced.flatMap((s) => (JSON.parse(s) as Sent['body']).acks).find((a) => a.id === B), { id: B, ok: true })
     assert.equal((await state()).run!.phone, true)
     const screen = await rpc('tools/call', { name: 'read_machine', arguments: { id: 'fcc:w1' } }) as ToolResult
     assert.match(screen.content[0]!.text!, /^Refused: the owner has written from the phone/)

@@ -53,7 +53,7 @@ test('neither a suggestion nor a recap is part of the question', () => {
 test('a trust question at the start is read with its folder, in every wording, and with the way to its yes', () => {
   const home = ' Trust this repository and your home folder?\n /home/deadpool\n Opened from /home/deadpool/.config/Haszno/blue/work\n Files here can run code without asking. Learn more\n ❯ No, exit\n   Yes, I trust this repository and my home folder\n enter to confirm · esc to cancel'
   assert.deepEqual(startAsk(home, false), { kind: 'trust', folder: '/home/deadpool', home: true, steps: 1,
-    text: 'Trust this repository and your home folder?\n/home/deadpool\nOpened from /home/deadpool/.config/Haszno/blue/work\nFiles here can run code without asking. Learn more' })
+    text: 'Trust this repository and your home folder?\n/home/deadpool\nOpened from /home/deadpool/.config/Haszno/blue/work\nFiles here can run code without asking. Learn more\nYes, I trust this repository and my home folder' })
   const read = (s: string): unknown[] => { const a = startAsk(s, false); return a?.kind === 'trust' ? [a.folder, a.home, a.steps] : [a?.kind] }
   assert.deepEqual(read(' Trust this repository?\n ~/blue/work\n ❯ No, exit\n   Yes, I trust this folder and its repository\n enter to confirm'), ['~/blue/work', false, 1])
   assert.deepEqual(read('╭────────────╮\n│ Do you trust the files in this folder? │\n│ /home/a/b │\n│ ❯ 1. Yes, proceed │\n│   2. No, exit │\n╰────────────╯'), ['/home/a/b', false, 0])

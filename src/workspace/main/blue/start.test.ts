@@ -1,6 +1,6 @@
 // BLUE's own start: Claude Code asks something first, or shows no sign of life. tmux is the stand-in of the rig.
 import assert from 'node:assert/strict'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueStart } from '../../types'
@@ -39,6 +39,63 @@ test('a trust question at BLUE\'s start waits for the owner\'s click, and nothin
   await until(t, async () => await lead(r) === 'working')
   assert.deepEqual((await r.state()).starts, [])
   await assert.rejects(r.call('blue.startAnswer', start.id, 'trust'), /már nem érvényes/)
+}))
+
+test('a phone message that is refused at the start leaves the run as it was', { skip }, (t) => rig(t, false, async (r) => {
+  r.screen(NO, YES)
+  await again(r)
+  const start = await card(t, r)
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.acks.length > 0)
+  assert.equal(r.phone.acks[0]!.ok, false)
+  assert.match(r.phone.acks[0]!.error!, /még nem indult el/)
+  const { run } = await r.state()
+  assert.deepEqual([run!.phone, run!.readElse, run!.messages.length, r.told()], [undefined, false, 1, ''])
+
+  // Once the goal has arrived the message goes, and the run is one of the phone.
+  await r.call('blue.startAnswer', start.id, 'trust')
+  await until(t, async () => await lead(r) === 'working')
+  r.knobs.inbox.push({ id: id(12), kind: 'say', text: 'Haladj', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
+  assert.equal(r.phone.acks.find((a) => a.id === id(12))!.ok, true)
+  assert.equal((await r.state()).run!.phone, true)
+}))
+
+test('a screen that is drawn late gets one Down, and Enter only once "Yes" is marked', { skip }, (t) => rig(t, false, async (r) => {
+  r.screen(NO, YES)
+  writeFileSync(path.join(r.box, 'late'), '')
+  await again(r)
+  await r.call('blue.startAnswer', (await card(t, r)).id, 'trust')
+  assert.deepEqual(r.keys(), ['Down', 'Enter'])
+}))
+
+test('a question about the home folder is told as such also when its words do not say so', { skip }, (t) => rig(t, false, async (r) => {
+  r.screen(` Trust this repository?\n ${r.box}\n ❯ No, exit\n   Yes, I trust this folder and its repository\n enter to confirm\n`) // HOME of the rig
+  await again(r)
+  const start = await card(t, r)
+  assert.deepEqual([start.folder, start.home], [r.box, true])
+  assert.match(start.text, /Yes, I trust this folder and its repository$/)
+}))
+
+test('what the owner wrote after the goal goes along when BLUE is tried again, in order and once', { skip }, (t) => rig(t, false, async (r) => {
+  const task = async (): Promise<string> => readFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'task.txt'), 'utf8')
+  const goal = await task()
+  const retry = async (): Promise<void> => {
+    r.screen("  ⎿  You've hit your session limit · resets 3pm\n")
+    const start = await card(t, r)
+    assert.equal(start.kind, 'limit')
+    r.screen(null)
+    await r.call('blue.startAnswer', start.id, 'retry')
+  }
+  await r.call('blue.say', 'A láblécet is')
+  await r.call('blue.say', 'Meg a fejlécet')
+  await retry()
+  const both = `${goal}\n\n[Üzenet a tulajdonostól] A láblécet is\n\n[Üzenet a tulajdonostól] Meg a fejlécet`
+  assert.equal(await task(), both)
+  await r.call('blue.say', 'És a színeket')
+  await retry()
+  assert.equal(await task(), `${both}\n\n[Üzenet a tulajdonostól] És a színeket`)
+  assert.equal((await r.state()).run!.messages.length, 4)
 }))
 
 test('the yes is for the question the owner has read, not for another one', { skip }, (t) => rig(t, false, async (r) => {

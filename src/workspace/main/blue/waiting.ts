@@ -90,7 +90,8 @@ export function startAsk(screen: string, given: boolean): StartAsk | null {
     const marked = choices.findIndex((c) => c.marked), yes = choices.findIndex((c) => ACCEPTS.test(c.text))
     // The marked choice is the last such sign on the screen: further up it is a question that was answered.
     if (marked >= 0 && yes >= 0 && lastWhere(below, (l) => /^[❯›]/.test(l)) === choices[marked].i) {
-      const text = lines.slice(at, at + 1 + choices[0].i).filter((l) => !RULE.test(l)).join('\n')
+      // With the yes itself: the owner reads what they agree to, and another wording is another question.
+      const text = [...lines.slice(at, at + 1 + choices[0].i).filter((l) => !RULE.test(l)), choices[yes].text].join('\n')
       return { kind: 'trust', text, folder: /^(?:~|\/).*/m.exec(text)?.[0] ?? null, home: /home\s+folder/i.test(text), steps: yes - marked }
     }
   }

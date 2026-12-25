@@ -71,7 +71,8 @@ case "$*" in
   *send-keys*)
     for last; do :; done
     echo "$last" >> '${box}/keys'
-    if [ "$last" = Down ]; then mv '${box}/screen.down' '${box}/screen'
+    if [ "$last" = Down ] && [ -f '${box}/late' ]; then (sleep 0.7; mv '${box}/screen.down' '${box}/screen') >/dev/null 2>&1 &
+    elif [ "$last" = Down ]; then mv '${box}/screen.down' '${box}/screen'
     elif grep -q '❯ *Yes' '${box}/screen' 2>/dev/null; then rm '${box}/screen'; printf working > "$(cat '${box}/dir')/activity"; fi ;;
   *display-message*) echo 0 ;;
   *load-buffer*) cat >> '${told}'; echo >> '${told}' ;;
