@@ -13,7 +13,7 @@ export function moodOf(state: BlueState): Mood {
   if (run.state !== 'running') return 'rest'
   const blue = run.agents.find((a) => a.id === 'blue')
   if (blue?.state === 'waiting') return 'waiting'
-  if (run.agents.some((a) => a.id !== 'blue' && a.state === 'working')) return 'working'
+  if (run.workflow?.state === 'running' || run.agents.some((a) => a.id !== 'blue' && a.state === 'working')) return 'working'
   return blue?.state === 'working' || run.ideas?.state === 'running' ? 'thinking' : 'rest'
 }
 

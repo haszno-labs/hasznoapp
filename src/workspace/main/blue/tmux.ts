@@ -1,6 +1,7 @@
 // The team's panels: one tmux session on our own server (`tmux -L haszno-blue`), so the owner can also attach from any terminal.
 import { spawn } from 'node:child_process'
 import { layoutFor, parsePanes, TMUX_SOCKET } from './logic'
+import { inputText, standing } from './machine'
 
 const SESSION = 'blue'
 const TIMEOUT = 5000
@@ -59,8 +60,20 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
   async function leaveScrollback(pane: string): Promise<void> {
     for (let i = 0; i < 3 && (await run(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0'; i++) await run(['send-keys', '-X', '-t', pane, 'cancel'])
   }
-  // One paste at a time: two messages must not run into each other in the same input line.
-  let typing: Promise<unknown> = Promise.resolve()
+  // One paste at a time in a panel: two messages must not run into each other in the same input line. The others need not wait.
+  const typing = new Map<string, Promise<unknown>>()
+  function inTurn(pane: string, work: () => Promise<void>): Promise<void> {
+    const job = (typing.get(pane) ?? Promise.resolve()).then(work)
+    const over = job.catch(() => undefined).then(() => { if (typing.get(pane) === over) typing.delete(pane) })
+    typing.set(pane, over)
+    return job
+  }
+  const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+  /** The text in the panel's input line; null when no line can be recognised there. */
+  const inputOf = async (pane: string): Promise<string | null> => {
+    const screen = await run(['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')
+    return inputText('claude', screen) ?? inputText('codex', screen)
+  }
   let buffers = 0
 
   return {
@@ -76,28 +89,27 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       return pane
     },
     list,
-    type(pane, text) {
-      const work = typing.then(async () => {
-        const buffer = `haszno-${++buffers}`
-        await run(['load-buffer', '-b', buffer, '-'], text)
-        await leaveScrollback(pane)
-        await run(['paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane])
-        // The program needs a moment to take the paste in; an Enter inside it would only be a line break.
-        await new Promise((r) => setTimeout(r, 250))
-        await leaveScrollback(pane)
-        await run(['send-keys', '-t', pane, 'Enter'])
-      })
-      typing = work.catch(() => undefined)
-      return work
-    },
-    press(pane, key) {
-      const work = typing.then(async () => {
-        await leaveScrollback(pane)
-        await run(['send-keys', '-t', pane, key])
-      })
-      typing = work.catch(() => undefined)
-      return work
-    },
+    type: (pane, text) => inTurn(pane, async () => {
+      const buffer = `haszno-${++buffers}`
+      await run(['load-buffer', '-b', buffer, '-'], text)
+      await leaveScrollback(pane)
+      await run(['paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane])
+      // The program needs a moment to take the paste in; an Enter inside it would only be a line break. Two looks in a row that
+      // see the text are enough; where no input line can be recognised it gets a fixed time, and a busy computer gets longer.
+      const began = Date.now()
+      for (let seen = 0; seen < 2 && Date.now() - began < 1000;) {
+        await pause(40)
+        const typed = await inputOf(pane)
+        if (typed === null && Date.now() - began >= 250) break
+        seen = standing(typed ?? '', text) !== 'none' ? seen + 1 : 0
+      }
+      await leaveScrollback(pane)
+      await run(['send-keys', '-t', pane, 'Enter'])
+    }),
+    press: (pane, key) => inTurn(pane, async () => {
+      await leaveScrollback(pane)
+      await run(['send-keys', '-t', pane, key])
+    }),
     read: async (pane, lines) => (await run(['capture-pane', '-p', '-J', '-S', `-${lines}`, '-t', pane])).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-lines).join('\n'),
     async show(pane, zoom) {
       const zoomed = (await run(['display-message', '-p', '-t', pane, '#{window_zoomed_flag}'])).trim() === '1'
