@@ -237,19 +237,25 @@ const NAMED = String.raw`(?:token|secret|password|passwd|passphrase|jelsz[oó]|j
 const IS = String.raw`\s*(?:[:=]{1,3}>?)\s*(?:[*_]{1,3}\s+)?`
 /** The rest of a command, also where it goes on in an indented line. */
 const ON = String.raw`(?:[^\n]|\n(?=[ \t]{2}))`
+/** A word that is only looked for: grep "password:" file. */
+const SOUGHT = String.raw`(?!${['"', "'"].map((q) => String.raw`(?<=\b(?:grep|rg)\b[^|;&\n"'\`]{0,60}${q})\w{1,30}[:=]${q}(?=[\s;|&)]|$)`).join('|')})`
+/** A value that only names where the secret is kept: "$DB_PASSWORD". Strict, for a password may begin with that sign too. */
+const ELSEWHERE = /^\\{0,8}["']?\$(?:[A-Z0-9_]{0,60}(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|KEY)|\{[A-Z0-9_]{0,60}(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|KEY)\})\\{0,8}["']?[;,)]{0,3}$/
 const SECRETS = [
-  String.raw`(${NAMED}(?:[\\"'*]{1,8}\]?)?${IS})${VALUE}`,
+  String.raw`(${SOUGHT}${NAMED}(?:[\\"'*]{1,8}\]?)?${IS})${VALUE}`,
   // Only with a quoted text: "3 pass: …" is what tests say, and after a name in backquotes it is often explained.
-  String.raw`((?:${NAMED}|\b(?:pass|pwd))(?:[\\"'\`*]{1,8}\]?)?${IS})(?=\\{0,8}["'\`])${VALUE}`,
-  // As an option of a command, but not in a sentence about the option.
-  String.raw`(--(?:[\w-]{0,40}-)?(?:token|secret|password|passwd|passphrase|pass|(?:api|access|secret|private)-?key)(?: |[ \t]*\\\n\s*|\\{0,8}["'\`]\s*,\s*))(?![-\s<>|&;)(]|(?:flag|option|opci|kapcsol|param|is|to|or|and|in|for|if|with|when|from|és|vagy|a|az|nélkül)(?![\w-]))${VALUE}`,
+  String.raw`(${SOUGHT}(?:${NAMED}|\b(?:pass|pwd))(?:[\\"'\`*]{1,8}\]?)?${IS})(?=\\{0,8}["'\`])${VALUE}`,
+  // As an option of a command, but not in a sentence about the option, nor one that says there is none.
+  String.raw`(--(?!no-)(?:[\w-]{0,40}-)?(?:token|secret|password|passwd|passphrase|pass|(?:api|access|secret|private)-?key)(?: |[ \t]*\\\n\s*|\\{0,8}["'\`]\s*,\s*))(?![-\s<>|&;)(]|(?:flag|option|opci|kapcsol|param|is|to|or|and|in|for|if|with|when|from|és|vagy|a|az|nélkül)(?![\w-]))${VALUE}`,
   String.raw`(\b(?:Bearer|Basic)\s+)\S+`
 ].map((r) => new RegExp(r, 'gi'))
+/** The words of a command up to its option. Where the command stands once more it begins anew: so each place is looked at once. */
+const upTo = (start: string, stop: string, most: number): string => String.raw`${start}(?:(?!${stop}${start})${ON}){0,${most}}?`
 const COMMANDS = [
-  String.raw`(\bcurl\b${ON}{0,500}?\s(?:-[a-zA-Z]{0,6}[uU]\s*|--(?:proxy-)?user[\s=]+))${VALUE}`,
-  String.raw`(\b(?:mysql|mariadb)[\w-]*(?![\w./-])(?:(?![|;&])${ON}){0,300}?\s-p)(?!\d+:\d)${VALUE}`,
-  String.raw`(\b(?:sshpass|mongo\w*|(?:docker|podman|helm)(?:\s+registry)?\s+login)\b(?:(?![|;&])${ON}){0,300}?\s-p\s*)${VALUE}`,
-  String.raw`(\bredis-cli\b(?:(?![|;&])${ON}){0,300}?\s-a\s*)${VALUE}`
+  String.raw`(${upTo(String.raw`\bcurl\b`, '', 500)}\s(?:-[a-zA-Z]{0,6}[uU]\s*|--(?:proxy-)?user[\s=]+))${VALUE}`,
+  String.raw`(${upTo(String.raw`\b(?:mysql|mariadb)[\w-]{0,40}(?![\w./-])`, '[|;&]|', 300)}\s-p)(?!\d+:\d)${VALUE}`,
+  String.raw`(${upTo(String.raw`\b(?:sshpass|mongo\w{0,40}|(?:docker|podman|helm)(?:\s+registry)?\s+login)\b`, '[|;&]|', 300)}\s-p\s*)${VALUE}`,
+  String.raw`(${upTo(String.raw`\bredis-cli\b`, '[|;&]|', 300)}\s-a\s*)${VALUE}`
 ].map((r) => new RegExp(r, 'g'))
 /** Before a line of a key: its number, or the sign of a difference or a frame. */
 const MARGIN = String.raw`[^\w\n]{0,12}(?:\d{1,6}[^\w\n]{1,3})?`
@@ -260,13 +266,17 @@ const LONG_LINE = new RegExp(String.raw`^(${MARGIN})([A-Za-z0-9+/]{40,}={0,2})(?
 function headless(t: string): string {
   if (!/-----END [^-\n]{0,40}PRIVATE KEY/.test(t)) return t
   const lines = t.split('\n')
+  /** From here up it was looked already: what is hidden looks like a line of a key itself. */
+  let done = -1
   for (let i = 0; i < lines.length; i++) {
     const last = /-----END [^-\n]{0,40}PRIVATE KEY(?: BLOCK)?-{0,5}/.exec(lines[i])
     if (!last) continue
     let from = last.index
     while (from > 0 && /[\w+/=\\]/.test(lines[i][from - 1])) from--
     lines[i] = lines[i].slice(0, from) + HIDDEN + lines[i].slice(last.index + last[0].length)
-    if (from === last.index) for (let up = i - 1; up >= 0 && KEY_LINE.test(lines[up]); up--) lines[up] = HIDDEN
+    if (from !== last.index) continue
+    for (let up = i - 1; up > done && KEY_LINE.test(lines[up]); up--) lines[up] = HIDDEN
+    done = i
   }
   return lines.join('\n')
 }
@@ -276,23 +286,26 @@ function headless(t: string): string {
 export function hideSecrets(t: string): string {
   // The whole key first: its beginning may stand after a name.
   let out = headless(t.replace(/-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END [^-]*-----|$)/g, HIDDEN)).replace(LONG_LINE, (all, margin: string, key: string) => /\d/.test(key) && /[a-z]/.test(key) && /[A-Z]/.test(key) ? margin + HIDDEN : all)
-  for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, `$1${HIDDEN}`)
+  for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, (all: string, before: string) => ELSEWHERE.test(all.slice(before.length)) ? all : before + HIDDEN)
   out = out.replace(/(:\/\/)[^\s/@]+@/g, `$1${HIDDEN}@`)
   // The commit a merge is tied to is no key, and the owner has to see which one it is.
   return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all, flag: string | undefined, run: string) => !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) ? all : `${flag ?? ''}${HIDDEN}`)
 }
 
+/** So much before the end of a line says whether the next one goes on with a key. */
+const BEFORE = 1000
 /** The same for a screen: a program that breaks its lines at the edge also breaks a key, and neither half looks like one. */
 export function hideOnScreen(screen: string): string {
   const lines = screen.split('\n').map((l) => l.trimEnd()), edge = Math.max(30, lines.reduce((most, l) => Math.max(most, l.length), 0) - 12)
   const bare = (line: string): string => line.replace(/\s*[│|]$/, '')
   for (let i = 0; i < lines.length - 1; i++) {
-    let whole = bare(lines[i]), last = whole
-    while (i + 1 < lines.length && last.length >= edge && /[\w+/.~=-]$/.test(whole)) {
+    let whole = bare(lines[i]), last = whole, end = whole.slice(-BEFORE)
+    while (i + 1 < lines.length && last.length >= edge && /[\w+/.~=-]$/.test(end)) {
       const [, margin, more, rest] = /^([\s│|⎿]*)([\w+/.~=-]*)(.*)$/.exec(lines[i + 1])!
       // Another NAME=value is a line of its own.
-      if (!more || /^\w+=./.test(more) || hideSecrets(whole + more) === hideSecrets(whole) + hideSecrets(more)) break
+      if (!more || /^\w+=./.test(more) || hideSecrets(end + more) === hideSecrets(end) + hideSecrets(more)) break
       whole += more
+      end = (end + more).slice(-BEFORE)
       if (rest.replace(/[\s│|]+$/, '')) { lines[i + 1] = margin + rest; last = '' } else last = bare(lines.splice(i + 1, 1)[0])
       lines[i] = whole
     }

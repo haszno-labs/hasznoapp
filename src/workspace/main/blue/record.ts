@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { open, readdir, readFile, readlink, stat, type FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
-import { fitChat, ITEMS_MAX, screenChat, type Chat, type ChatItem } from './chat'
+import { cleanFirst, fitChat, ITEMS_MAX, screenChat, type Chat, type ChatItem } from './chat'
 import { isObject } from './logic'
 import type { MachineAgent } from './machine'
 import { accountsDir } from './programs'
@@ -22,6 +22,8 @@ const AHEAD = 256 * 1024
 const BORN_MS = 10_000
 /** Where a session's record was found is believed so long: it can go on in another folder. */
 const FOUND_MS = 60_000
+/** So long the app's other work waits for the reading of a record, as far as one line and one item allow. */
+const HOLD_MS = 40
 /** The phone looks at a few chats at most. */
 const KEPT = 4
 /** What Codex calls its records. */
@@ -60,6 +62,18 @@ async function bytes(f: FileHandle, from: number, length: number): Promise<Buffe
 }
 /** Some lines of a record, and the byte the first one begins at. */
 interface Part { lines: string[]; at: number }
+/** Asked between two pieces of work: lets the app do its other work when this one has held it up for long enough. */
+function breather(): () => Promise<void> | null {
+  let since = performance.now()
+  return () => performance.now() - since < HOLD_MS ? null : new Promise((done) => setImmediate(() => { since = performance.now(); done() }))
+}
+/** all: none of the old items is let go. */
+async function feed(talk: Talk, { lines, at }: Part, all = false): Promise<void> {
+  const pause = breather()
+  for (const line of lines) { at = talk.add([line], at, all); await pause() }
+}
+/** Options of Codex that take the next word; that one is no subcommand. */
+const TAKES = /^(?:-[cmpsaCi]|--(?:config|model|profile|sandbox|ask-for-approval|cd|add-dir|image|enable|disable|remote|remote-auth-token-env|local-provider))$/
 
 /** The mark no longer fits: another conversation, or a record written anew. */
 const NO_WAY_BACK: Chat = { source: 'record', items: [], more: true }
@@ -80,6 +94,14 @@ export function createRecords(deps: RecordDeps): Records {
   const { home, now = Date.now, proc = process.platform === 'linux' ? '/proc' : null, born = bornBy } = deps
   const found = new Map<string, { at: number; file: string }>()
   const kept = new Map<string, Reading>()
+  const turns = new Map<string, Promise<unknown>>()
+  /** What was read of a panel is one state: two that ask at the same time read it one after the other. */
+  function inTurn<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const mine = (turns.get(id) ?? Promise.resolve()).then(work, work), over = (): void => { if (turns.get(id) === mine) turns.delete(id) }
+    turns.set(id, mine)
+    mine.then(over, over)
+    return mine
+  }
 
   async function children(pid: number): Promise<number[]> {
     const threads = await readdir(`${proc}/${pid}/task`).catch((): string[] => [])
@@ -88,8 +110,10 @@ export function createRecords(deps: RecordDeps): Records {
   }
   /** A script around the real program: the owner's, or npm's. What the program itself has started is none, whatever that runs. */
   async function isWrapper(pid: number, by: RegExp, name: RegExp): Promise<boolean> {
-    const [first = '', second = ''] = (await readFile(`${proc}/${pid}/cmdline`, 'utf8')).split('\0').map((a) => path.basename(a))
-    return by.test(first) && name.test(second)
+    const [first = '', ...rest] = (await readFile(`${proc}/${pid}/cmdline`, 'utf8')).split('\0'), at = rest.findIndex((a) => !a.startsWith('-'))
+    // Its own options may stand before the script (#!/bin/bash -e), but none by which it runs a text instead.
+    const aText = /^(?:node|bun)$/.test(path.basename(first)) ? /^(?:-[ep]|--(?:eval|print))/ : /^-\w*c/
+    return by.test(path.basename(first)) && at >= 0 && name.test(path.basename(rest[at]!)) && !rest.slice(0, at).some((a) => aText.test(a))
   }
 
   // ── Claude Code ───────────────────────────────────────────────────────────
@@ -153,7 +177,11 @@ export function createRecords(deps: RecordDeps): Records {
     try { return /"source":\s*\{\s*"sub_?agent"/i.test((await bytes(f, 0, 256 * 1024)).toString('utf8').split('\n', 1)[0] ?? '') } finally { await f.close() }
   }
   /** Since about 0.160 Codex runs a server that holds the conversations of every panel: what that has open says nothing about one of them. */
-  const isServer = async (pid: number): Promise<boolean> => (await readFile(`${proc}/${pid}/cmdline`, 'utf8')).split('\0').some((a) => /^(?:app|mcp)-server$/.test(a))
+  async function isServer(pid: number): Promise<boolean> {
+    const all = (await readFile(`${proc}/${pid}/cmdline`, 'utf8')).split('\0'), rest = all.slice(all.findIndex((a) => /^codex(?:\.m?js)?$/.test(path.basename(a))) + 1)
+    // The first word that is neither an option nor belongs to one. An option nobody knows here is taken for one without a word: better the screen than another's words.
+    return /^(?:app|mcp)-server$/.test(rest.find((a, i) => !a.startsWith('-') && !TAKES.test(rest[i - 1] ?? '')) ?? '')
+  }
   /** The one the process holds open itself; a panel whose conversation is in the server shows its screen. BLUE opens its own without the server. */
   async function codexRecord(pid: number, deep = 0): Promise<string | null> {
     if (proc && await isServer(pid)) return null
@@ -180,7 +208,7 @@ export function createRecords(deps: RecordDeps): Records {
       if (!parts.length) end = at + first + used
       parts.unshift({ lines, at: at + first })
       const some = talk()
-      some.add(lines, at + first)
+      await feed(some, { lines, at: at + first })
       items += some.items().length
       rest = piece.subarray(0, first)
     }
@@ -192,14 +220,14 @@ export function createRecords(deps: RecordDeps): Records {
   async function talkOf(a: MachineAgent, parts: readonly Part[], from: number, start: (opened?: boolean) => Talk, since: () => Promise<number | null>): Promise<Talk> {
     // A conversation from before this process was taken up again: its first words are not BLUE's.
     const talk = start(a.own === true && !from && !(writtenAt(parts[0]?.lines) < (await since() ?? 0) - BORN_MS))
-    // One after another, with the app's other work in between.
-    for (const { lines, at } of parts) { talk.add(lines, at); await new Promise((done) => setImmediate(done)) }
+    for (const part of parts) await feed(talk, part)
     return talk
   }
   /** As many as fit, with the mark for those before them. began: where the reading did, for when there is nothing to show. */
   async function marked(a: MachineAgent, f: FileHandle, file: string, talk: Talk, all: ChatItem[], more: boolean, began = 0): Promise<Chat> {
     // Codex notes most words twice, one line after the other. The reading may have begun between the two: the first comes with what is before.
     const items = more && a.kind === 'codex' && all.length > 1 ? all.slice(1) : all
+    await cleanFirst(items, breather())
     const chat = fitChat('record', items, more), at = (i: ChatItem): number => talk.at(i.id)!
     if (!chat.more) return chat
     let shown = chat.items
@@ -223,8 +251,9 @@ export function createRecords(deps: RecordDeps): Records {
       if (from && began >= end) return NO_WAY_BACK
       const talk = await talkOf(a, parts, from, start, since)
       // How the tools ended stands after them.
-      talk.add(linesOf(await bytes(f, end, AHEAD)).lines, end)
-      const items = talk.items().filter((i) => talk.at(i.id)! < end)
+      await feed(talk, { lines: linesOf(await bytes(f, end, AHEAD)).lines, at: end }, true)
+      // What still waits in the queue there stands on the page where it was taken in, or on the newest one.
+      const items = talk.settled().filter((i) => talk.at(i.id)! < end)
         .map((i): ChatItem => i.kind === 'tool' && i.state === 'working' && end + AHEAD < size ? { ...i, state: 'done' } : i)
       return await marked(a, f, file, talk, items, from > 0, began)
     } finally { await f.close() }
@@ -240,7 +269,7 @@ export function createRecords(deps: RecordDeps): Records {
         const { tie } = known, grown = await bytes(f, known.end - tie.length, size - known.end + tie.length)
         if (grown.subarray(0, tie.length).equals(tie)) {
           const { lines, used } = linesOf(grown.subarray(tie.length))
-          known.talk.add(lines, known.end)
+          await feed(known.talk, { lines, at: known.end })
           known.end += used
         } else known = undefined
       }
@@ -265,7 +294,7 @@ export function createRecords(deps: RecordDeps): Records {
   }
   return {
     async chat(a) {
-      const chat = await look(a, (file, since) => fromRecord(a, file, since))
+      const chat = await inTurn(a.id, () => look(a, (file, since) => fromRecord(a, file, since)))
       return chat && chat.items.length ? chat : screenChat(await deps.read(a.id))
     },
     older: async (a, mark) => await look(a, (file, since) => before(a, file, since, mark)) ?? NO_WAY_BACK

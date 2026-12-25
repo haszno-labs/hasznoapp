@@ -9,6 +9,8 @@ test('the calls of a program are read as they stand there, whichever way it is w
   assert.deepEqual(callsOf("await tools.update_plan({plan: [{step: 'Megnézem', status: 'in_progress'}, {step: 'Átírom'}]})"), [{ tool: 'update_plan', input: { plan: [{ step: 'Megnézem', status: 'in_progress' }, { step: 'Átírom' }] } }])
   // What only the running program knows is left out; a text that is put together stays as it is written.
   assert.deepEqual(callsOf('const cmd = "pwd"; tools.exec_command({cmd, workdir: "/", n: f(1, 2), ...rest}); tools.exec_command({ cmd: "cd " + dir, tty: false })'), [{ tool: 'exec_command', input: { workdir: '/' } }, { tool: 'exec_command', input: { cmd: '"cd " + dir', tty: false } }])
+  // Texts that are added to one another, or a list of words that is put together, are one text.
+  assert.deepEqual(callsOf('tools.a({ x: "ab" + \'cd\' + `ef`, y: ["mysql", "-p" + "x", dir].join(" ") }); tools.b("a" + "b"); tools.c({ x: "ab" + "cd" + dir })'), [{ tool: 'a', input: { x: 'abcdef', y: 'mysql -px …' } }, { tool: 'b', input: 'ab' }, { tool: 'c', input: { x: '"abcd" + dir' } }])
   assert.deepEqual(callsOf('text("tools.exec_command({})"); /* tools.b({}) */ mytools.c({}); tools.d'), [])
   assert.deepEqual(callsOf('tools.a(await tools.b({ x: 1 }))').map((c) => c.tool), ['a', 'b'])
   assert.equal(Object.getPrototypeOf((callsOf('tools.a({ __proto__: { x: 1 } })')[0]!.input)), Object.prototype)

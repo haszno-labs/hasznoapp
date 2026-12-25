@@ -2,8 +2,8 @@
 // few that go out; here only what cannot be judged once it is taken apart is hidden. A line this file does not know is left out.
 // A text here may be megabytes long and hostile, in the app's main process: no pattern may look at the same place again and again.
 import { createHash } from 'node:crypto'
-import { TEXT_MAX, wholeWords, type ChatItem, type ChatTool } from './chat'
-import { callsOf, type Call } from './codex-calls'
+import { same, TEXT_MAX, wholeWords, type ChatItem, type ChatTool } from './chat'
+import { callsOf, joined, type Call } from './codex-calls'
 import { MESSAGE, REPLY, short } from './far'
 import { isObject } from './logic'
 import { hideSecrets } from './machine'
@@ -14,7 +14,12 @@ const BLUE_SAYS = '[BLUE üzenete] '
 const str = (v: unknown): string => typeof v === 'string' ? v : ''
 const list = (v: unknown): unknown[] => Array.isArray(v) ? v : []
 const json = (line: string): Record<string, unknown> | null => { try { const v: unknown = JSON.parse(line); return isObject(v) ? v : null } catch { return null } }
-const idOf = (raw: unknown, otherwise: string): string => typeof raw === 'string' && /^[\w-]{1,64}$/.test(raw) ? raw : createHash('sha256').update(otherwise).digest('hex').slice(0, 32)
+const hash = (t: string): string => createHash('sha256').update(t).digest('hex').slice(0, 32)
+/** A line may be megabytes long and have thousands of parts: it is hashed once for all of them. */
+let hashed = { line: '', as: '' }
+const hashOf = (line: string): string => { if (hashed.line !== line) hashed = { line, as: hash(line) }; return hashed.as }
+/** The program's own id, or one made of the line and what of it this is. */
+const idOf = (raw: unknown, line: string, part = ''): string => typeof raw === 'string' && /^[\w-]{1,64}$/.test(raw) ? raw : hash(`${hashOf(line)}${part}`)
 /** Other years are written with a sign, and the server refuses the whole chat for it. */
 const timeOf = (v: unknown): { at?: string } => { const t = typeof v === 'string' ? new Date(v) : null; return t && t.getUTCFullYear() >= 0 && t.getUTCFullYear() <= 9999 ? { at: t.toISOString() } : {} }
 /** So much of one text is looked at; what goes out is far shorter. */
@@ -51,12 +56,22 @@ function typed(raw: string): string {
   return BY_PROGRAM.test(t) ? '' : t.replace(/<\/?pasted_content\b[^<>\n]{0,300}>\n?/g, '').trim()
 }
 type Said = { kind: 'owner' | 'blue'; text: string }
+/** More than the parts of any message, and the fields of anything a tool is asked. */
+const PARTS_MAX = 2000
+const fields = (input: Record<string, unknown>): [string, unknown][] => Object.keys(input).slice(0, PARTS_MAX).map((k) => [k, input[k]])
+/** More messages than any that waited together; the rest of such a text belongs to the last one. */
+const SAID_MAX = 100
 /** Who said it: BLUE and the phone type into the same line as the owner, with a beginning of their own. Several that waited arrive as one text. */
-const saidBy = (text: string): Said[] => text.split(/\n(?=A tulajdonos (?:válasza|üzenete) telefonról: |\[BLUE üzenete\] )/).flatMap((part): Said[] => {
+const saidBy = (text: string): Said[] => {
+  const parts = front(text).split(/\n(?=A tulajdonos (?:válasza|üzenete) telefonról: |\[BLUE üzenete\] )/)
+  if (parts.length > SAID_MAX) parts.push(parts.splice(SAID_MAX - 1).join('\n'))
+  return parts.flatMap(saidIn)
+}
+const saidIn = (part: string): Said[] => {
   const from = [MESSAGE, REPLY, BLUE_SAYS].find((p) => part.startsWith(p)) ?? ''
   const rest = part.slice(from.length).trim()
   return rest ? [{ kind: from === BLUE_SAYS ? 'blue' : 'owner', text: rest }] : []
-})
+}
 /** The first words in a panel BLUE has opened are its task: they were typed without that beginning. After /clear the command stands first. */
 function firstByBlue(items: ChatItem[]): boolean {
   const first = items.find((i) => i.kind === 'owner' || i.kind === 'blue')
@@ -76,8 +91,8 @@ function changed(before: string, after: string): { added: string[]; removed: str
   return { removed: a.slice(from, a.length - end), added: b.slice(from, b.length - end) }
 }
 /** An edit as its lines show it. The lines both texts share may be what says that the others are a key: it is hidden before they go. */
-function edited(before: string, after: string): Required<Pick<ChatTool, 'input' | 'added' | 'removed'>> {
-  const whole = (t: string): string => t.length > LONG ? t.slice(0, t.lastIndexOf('\n', LONG) + 1) : t
+function edited(before: string, after: string, most = LONG): Required<Pick<ChatTool, 'input' | 'added' | 'removed'>> {
+  const whole = (t: string): string => t.length > most ? t.slice(0, t.lastIndexOf('\n', most) + 1) : t
   const c = changed(before, after), shown = changed(hideSecrets(whole(before)), hideSecrets(whole(after)))
   const input = [...shown.removed.map((l) => `-${l}`), ...shown.added.map((l) => `+${l}`)].join('\n')
   return { input: input || (c.added.length + c.removed.length ? '[elrejtve]' : ''), added: c.added.length, removed: c.removed.length }
@@ -116,11 +131,11 @@ const isSecret = (name: string): boolean => { const t = `${name.slice(-200)}: "x
 const path = (t: string): string => t.includes(' ') && /^~?\/[^"\n]*$/.test(t) ? short(`"${t}"`).slice(1, -1) : t
 /** The rest of what went in, one to a line. */
 const others = (input: Record<string, unknown>, ...known: string[]): string =>
-  Object.entries(input).filter(([k, v]) => !known.includes(k) && v !== undefined && v !== null && v !== '').slice(0, 50)
+  fields(input).filter(([k, v]) => !known.includes(k) && v !== undefined && v !== null && v !== '').slice(0, 50)
     .map(([k, v]) => `${k}: ${isSecret(k) ? '[elrejtve]' : typeof v === 'string' ? path(v) : JSON.stringify(v)}`).join('\n')
 /** The first short text that is nothing to hide, by its name either: a title stands without the name. */
 const titleOf = (input: Record<string, unknown>): string => {
-  for (const [k, v] of Object.entries(input).slice(0, 20)) if (typeof v === 'string' && v.trim() && v.length <= 200 && !isSecret(k) && hideSecrets(v) === v && hideSecrets(`${k}: ${v}`) === `${k}: ${v}`) return path(v)
+  for (const [k, v] of fields(input).slice(0, 20)) if (typeof v === 'string' && v.trim() && v.length <= 200 && !isSecret(k) && hideSecrets(v) === v && hideSecrets(`${k}: ${v}`) === `${k}: ${v}`) return path(v)
   return ''
 }
 
@@ -154,8 +169,22 @@ function answered(answers: Record<string, unknown>): string {
   return all.length === 1 ? all[0]![1] : all.map(([q, a]) => `${q}\n${a}`).join('\n')
 }
 
-/** What a tool of either program was asked, as its line in the chat says it. */
-function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' | 'added' | 'removed'> {
+/** Keys a program waits for that are nobody's secret, and signs that are no letters. */
+const KEYS = /^(?:y|n|yes|no|q|enter|igen|nem|quit|exit|\d{1,3})$/i
+// eslint-disable-next-line no-control-regex
+const SIGNS = /^(?:\x1b[[O]?[\d;]{0,8}[A-Za-z~]|[\x00-\x20\x7f])*$/
+/** The last words of a program that waits for a password or the like. */
+const ASKS = /password|passwd|passphrase|passcode|jelsz[oó]|jelmondat|\bpin\b|token|secret|\botp\b|\bcode\b|\bkód/i
+/** What Codex types into a program that runs. A password stands there bare, without a word that says so: it is told by what the
+ *  program said last, and by being one word. last: null when nobody knows what it had asked for. */
+function typedInto(chars: string, last: string | null): string {
+  const asks = last !== null && ASKS.test(last.trimEnd().split('\n').at(-1)!)
+  return front(chars).split('\n').map((l) => SIGNS.test(l) || (!asks && (KEYS.test(l.trim()) || (last !== null && /\S\s+\S/.test(l)))) ? l : '[elrejtve]').join('\n')
+}
+
+/** What a tool of either program was asked, as its line in the chat says it. last: what the program it types into had said. */
+function asked(name: string, given: unknown, last: string | null = null): Pick<ChatTool, 'title' | 'input' | 'added' | 'removed'> {
+  if (/(?:^|_)write_stdin$/.test(name)) return { title: '', input: isObject(given) ? others({ ...given, ...(given.chars ? { chars: typedInto(str(given.chars), last) } : {}) }) : '' }
   if (typeof given === 'string') {
     if (name !== 'apply_patch') return { title: rows(front(given))[0] ?? '', input: given }
     return { ...changes(filesOf(given)), ...patched(given) }
@@ -169,7 +198,9 @@ function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' |
   const file = str(i.file_path) || str(i.notebook_path)
   if (name === 'Edit') return { title: lastPart(file), ...edited(str(i.old_string), str(i.new_string)) }
   if (name === 'MultiEdit') {
-    const all = list(i.edits).filter(isObject).slice(0, 200).map((e) => edited(str(e.old_string), str(e.new_string)))
+    // As much is looked at as of one edit; of the others only the lines are counted.
+    let left = LONG
+    const all = list(i.edits).filter(isObject).slice(0, 200).map((e) => { const [a, b] = [str(e.old_string), str(e.new_string)], most = Math.max(0, left); left -= a.length + b.length; return edited(a, b, most) })
     return { title: lastPart(file), input: all.map((e) => e.input).join('\n'), added: all.reduce((n, e) => n + e.added, 0), removed: all.reduce((n, e) => n + e.removed, 0) }
   }
   if (name === 'Write') return { title: lastPart(file), input: str(i.content), added: rows(str(i.content)).length, removed: 0 }
@@ -195,6 +226,8 @@ function createTools(items: ChatItem[]) {
   const known = new Map<string, (ChatItem & ChatTool) | null>()
   const gone = new WeakSet<ChatItem>()
   const placed: [string, string][] = []
+  /** Steps without an end as they are shown: the same object as long as nothing changes, for it is cleaned only once (chat.ts). */
+  const closed = new WeakMap<ChatItem, { was: ChatItem; item: ChatItem & ChatTool }>()
   /** What goes on in the background, over the turns. */
   const behind = new Map<string, { item: ChatItem & ChatTool; task: string }>()
   let turn = 0
@@ -222,7 +255,7 @@ function createTools(items: ChatItem[]) {
   return {
     next: (): void => { turn++ },
     /** The step of this call, if there is one. */
-    get: (raw: unknown): (ChatItem & ChatTool) | undefined => known.get(idOf(raw, '')) ?? undefined,
+    get: (raw: unknown): (ChatItem & ChatTool) | undefined => known.get(str(raw)) ?? undefined,
     /** A step that has its end already. where: before this item, else at the end. by: it belongs to this one, and stands where that began. */
     add(item: ChatItem & ChatTool, where = items.length, by?: ChatItem): void { known.set(item.id, item); items.splice(where, 0, item); if (by) placed.push([item.id, by.id]) },
     placed,
@@ -233,11 +266,12 @@ function createTools(items: ChatItem[]) {
     /** This item is not to be seen, or is again. */
     hide: (item: ChatItem, yes = true): void => { if (yes) gone.add(item); else gone.delete(item) },
     forget: (old: readonly ChatItem[]): void => { for (const i of old) if (known.has(i.id)) known.set(i.id, null) },
-    begin(raw: unknown, line: string, at: { at?: string }, tool: string, input: unknown): void {
-      const item: ChatItem & ChatTool = { id: idOf(raw, `${line}${tool}`), ...at, kind: 'tool', tool, state: 'working', ...asked(tool, input) }
+    begin(raw: unknown, line: string, at: { at?: string }, tool: string, input: unknown, last?: string | null, part = 0): void {
+      const id = idOf(raw, line, `${tool}${part}`)
       // The same line twice in a file is one step.
-      if (known.has(item.id)) return
-      known.set(item.id, item)
+      if (known.has(id)) return
+      const item: ChatItem & ChatTool = { id, ...at, kind: 'tool', tool, state: 'working', ...asked(tool, input, last) }
+      known.set(id, item)
       item.input &&= front(item.input)
       items.push(item)
       if (typeof raw === 'string') open.set(raw, { item, turn, given: input })
@@ -275,16 +309,18 @@ function createTools(items: ChatItem[]) {
       return items.filter((i) => !gone.has(i) && !seen.has(i.id) && seen.add(i.id)).map((i) => {
         const o = left.get(i)
         if (!o || i.kind !== 'tool') return i
-        if (o.aside) return { ...i, state: 'done' }
-        const { added: _added, removed: _removed, ...rest } = i
-        return { ...rest, state: 'failed' }
+        const last = closed.get(i), state = o.aside ? 'done' : 'failed'
+        if (last?.item.state === state && same(last.was, i)) return last.item
+        const { added: _added, removed: _removed, ...rest } = i, item = { ...(o.aside ? i : rest), state } as ChatItem & ChatTool
+        closed.set(i, { was: { ...i }, item })
+        return item
       })
     }
   }
 }
 
 /** A record that is read on from where it was left. */
-export interface Talk { /** from: the byte of the file the first of these lines begins at. */ add(lines: readonly string[], from: number): void; /** Oldest first. */ items(): ChatItem[]; /** Where the line of an item begins. */ at(id: string): number | undefined }
+export interface Talk { /** from: the byte of the file the first of these lines begins at; the next one's comes back. all: none of the old items is let go. */ add(lines: readonly string[], from: number, all?: boolean): number; /** Oldest first. */ items(): ChatItem[]; /** Without those that wait in the program's queue. */ settled(): ChatItem[]; /** Where the line of an item begins. */ at(id: string): number | undefined }
 /** Far more than a chat shows. */
 const KEPT = 1000
 /** opened: the lines begin with the record's first one, in a panel BLUE has opened. */
@@ -293,22 +329,25 @@ const talk = (start: (items: ChatItem[], tools: Tools, /** What is said, but not
   const starts = new Map<string, number>()
   let whole = opened
   return {
-    add(lines, from) {
+    add(lines, from, every) {
       for (const line of lines) {
-        read(line)
+        // Whatever may be wrong with a line, it is no reason to lose the others.
+        try { read(line) } catch { /* it is left out */ }
         for (const [id, by] of tools.placed.splice(0)) starts.set(id, starts.get(by) ?? from)
         // The new ones stand at the end; a line may also take back some before them.
         for (const all of [items, waiting]) for (let i = all.length - 1; i >= 0 && !starts.has(all[i]!.id); i--) starts.set(all[i]!.id, from)
         from += Buffer.byteLength(line) + 1
         // Looked at after every line: the first message may be taken back later, and the next one is the owner's.
         if (whole) whole = !firstByBlue(items)
-        if (items.length <= 2 * KEPT) continue
+        if (every || items.length <= 2 * KEPT) continue
         const old = items.splice(0, items.length - KEPT)
         tools.forget(old)
         for (const { id } of old) starts.delete(id)
       }
+      return from
     },
     items: () => [...tools.shown(), ...waiting],
+    settled: tools.shown,
     at: (id) => starts.get(id)
   }
 }
@@ -331,7 +370,7 @@ const LINES_BACK = 5000
 export const claudeTalk = talk((items, tools, waiting) => {
   /** The messages in the program's queue; what waits there without being anybody's words has no items. */
   let queue: { text: string; items: ChatItem[] }[] = []
-  const inQueue = (now: typeof queue): void => { queue = now; waiting.splice(0, waiting.length, ...now.flatMap((q) => q.items)) }
+  const inQueue = (now: typeof queue): void => { queue = now; waiting.length = 0; for (const q of now) waiting.push(...q.items) }
   const without = (q: (typeof queue)[number] | undefined): void => { if (q) inQueue(queue.filter((x) => x !== q)) }
 
   /** The last item before each line's end. A line names the one it goes on from: after /rewind that is an earlier one. */
@@ -365,15 +404,15 @@ export const claudeTalk = talk((items, tools, waiting) => {
     if (d.isMeta || d.isCompactSummary) { passed(uuid, str(d.parentUuid)); return }
     const at = timeOf(d.timestamp)
     let part = 0
-    const id = (): string => { const n = part++; return idOf(uuid ? n ? `${uuid}-${n}` : uuid : null, `${line}${n}`) }
-    const saying = (...texts: string[]): ChatItem[] => saidBy(texts.map(typed).filter(Boolean).join('\n\n')).map((s) => ({ id: id(), ...at, ...s }))
-    const say = (...texts: string[]): void => { items.push(...saying(...texts)) }
+    const id = (): string => { const n = part++; return idOf(uuid ? n ? `${uuid}-${n}` : uuid : null, line, `${n}`) }
+    const saying = (texts: readonly string[]): ChatItem[] => saidBy(texts.slice(0, SAID_MAX).map(typed).filter(Boolean).join('\n\n')).map((s) => ({ id: id(), ...at, ...s }))
+    const say = (...texts: string[]): void => { items.push(...saying(texts)) }
     /** How something in the background has ended. */
     const ended = (t: string): void => { const status = within(t, 'status'); if (status) tools.endBehind(within(t, 'tool-use-id'), status !== 'completed', within(t, 'result', true)) }
 
     if (d.type === 'queue-operation') {
       const text = textOf(d.content)
-      if (d.operation === 'enqueue') inQueue([...queue, { text, items: saying(text) }].slice(-50))
+      if (d.operation === 'enqueue') inQueue([...queue, { text, items: saying([text]) }].slice(-50))
       else if (d.operation === 'popAll') inQueue([])
       // Without its words it is the first one of the owner's: they go before what the program tells itself.
       else if (d.operation === 'dequeue' || d.operation === 'remove') without(text ? queue.find((q) => q.text === text) : queue.find((q) => q.items.length) ?? queue[0])
@@ -391,7 +430,7 @@ export const claudeTalk = talk((items, tools, waiting) => {
     } else if (d.type === 'system') say(str(d.content))
     else {
       const content = isObject(d.message) ? d.message.content : null
-      const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : list(content).filter(isObject)
+      const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : list(content).slice(0, PARTS_MAX).filter(isObject)
       if (d.type === 'user') {
         // The program loads a skill in the owner's place too: that belongs to a tool.
         const words = d.sourceToolUseID || !byPerson(d.origin) ? [] : blocks.filter((b) => b.type === 'text').map((b) => str(b.text))
@@ -413,7 +452,7 @@ export const claudeTalk = talk((items, tools, waiting) => {
           for (const b of blocks) if (b.type === 'text' && NOTE.test(str(b.text))) ended(str(b.text))
         }
         // Once for a turn, though the program may write it for each step it has stopped.
-        if (halt) { if (!stopped) items.push({ id: id(), ...at, kind: 'owner', text: words[0]!.trim() }) } else say(...words)
+        if (halt) { if (!stopped) items.push({ id: id(), ...at, kind: 'owner', text: words[0]!.trim() }) } else items.push(...saying(words))
         stopped = halt || (stopped && !!results.length)
         if (typeof d.userFeedback === 'string') say(d.userFeedback)
         if (!results.length && !words.length && blocks.some((b) => b.type === 'image')) say('[kép]')
@@ -427,12 +466,12 @@ export const claudeTalk = talk((items, tools, waiting) => {
         }
         if (words.length) queue.filter((q) => q.items.length && words.some((w) => w.includes(q.text))).forEach(without)
       } else if (d.type === 'assistant') {
-        for (const b of blocks) {
+        for (const [n, b] of blocks.entries()) {
           const type = str(b.type)
           if (type === 'text') { if (str(b.text).trim() && !(isObject(d.message) && d.message.model === '<synthetic>' && b.text === 'No response requested.')) items.push({ id: id(), ...at, kind: 'agent', text: front(str(b.text)) }) }
           else if (/tool_use$/.test(type)) {
             if (b.name === 'ExitPlanMode' && isObject(b.input) && str(b.input.plan).trim()) items.push({ id: id(), ...at, kind: 'agent', text: front(str(b.input.plan)) })
-            tools.begin(b.id, line, at, str(b.name), b.input)
+            tools.begin(b.id, line, at, str(b.name), b.input, null, n)
           } else if (/tool_result$/.test(type)) tools.end(b.tool_use_id, b.is_error === true, textOf(b.content))
         }
       }
@@ -501,7 +540,7 @@ export const codexTalk = talk((items, tools) => {
     said.push({ kind, from, text: plain, twin: false })
     if (said.length > 100) said.splice(0, 50)
     const parts: { kind: ChatItem['kind'] & ('owner' | 'blue' | 'agent'); text: string }[] = kind === 'agent' ? [{ kind, text: front(text) }] : saidBy(text)
-    parts.forEach((p, n) => items.push({ id: idOf(null, `${line}${n}`), ...at, ...p }))
+    parts.forEach((p, n) => items.push({ id: idOf(null, line, `${n}`), ...at, ...p }))
     if (kind === 'owner') { stopped = false; if (!turns) tools.next() }
   }
   /** What the owner wrote; a picture without words is only named. */
@@ -522,6 +561,10 @@ export const codexTalk = talk((items, tools) => {
     if (!session) { for (const [n, i] of behind) if (i === item) behind.delete(n); item.state = failed ? 'failed' : 'done' }
     return true
   }
+  /** What each of them said last, by its number, and the calls that typed into one: whether it asks for a password. */
+  const lastWords = new Map<string, string>(), typing = new Map<string, string>()
+  const keep = (all: Map<string, string>, key: string, v: string): void => { all.delete(key); all.set(key, v); if (all.size > 100) all.delete(all.keys().next().value!) }
+  const saidLast = (session: string | undefined, text: string): void => { if (session && text.trim()) keep(lastWords, session, text.slice(-500)) }
   const programs: Program[] = [], running = new Map<string, Program>()
   /** The item of a program shows what is left of it. */
   const show = (p: Program, calls: readonly Call[]): void => {
@@ -532,11 +575,13 @@ export const codexTalk = talk((items, tools) => {
     Object.assign(p.item, { tool: known ? first.tool : 'exec', title: known && more.length ? `${title} (+${more.length})`.trim() : title, input: front(input ?? ''), ...(added === undefined ? {} : { added, removed }) })
   }
   const begin = (raw: unknown, js: string, line: string, at: { at?: string }): void => {
-    const own = front(js).replace(/^\s*\/\/ *@exec:[^\n]*\n/, '')
+    const code = front(js).replace(/^\s*\/\/ *@exec:[^\n]*\n/, '')
+    // What it types into another program may be a password, and it may stand anywhere in the text.
+    const whole = joined(code), own = whole.includes('write_stdin') ? '' : whole
     tools.begin(raw, line, at, 'exec', own)
     const item = tools.get(raw)
     if (!item || item !== items.at(-1)) return
-    const left = callsOf(own).filter((c) => !isLook(c.tool, c.input)).map((c) => ({ ...c, key: keyOf(c.tool, c.input) }))
+    const left = callsOf(code).filter((c) => !isLook(c.tool, c.input)).map((c) => ({ ...c, key: keyOf(c.tool, c.input) }))
     const p: Program = { raw, js: own, item, left, from: Date.parse(at.at ?? '') || 0, to: Infinity, steps: 0 }
     show(p, left)
     running.set(str(raw), p)
@@ -629,13 +674,19 @@ export const codexTalk = talk((items, tools) => {
         const looksAt = !space && isObject(input) && isLook(name, input) ? behind.get(String(input.session_id)) : undefined
         if (waits) running.set(str(p.call_id), waits)
         else if (looksAt) looks.set(str(p.call_id), looksAt)
-        else if (space || !isLook(name, input)) tools.begin(p.call_id, line, at, space ? `${space}${/_$/.test(space) || name.startsWith('_') ? '' : '__'}${name}` : name, input)
+        else if (space || !isLook(name, input)) {
+          const session = !space && name === 'write_stdin' && isObject(input) ? String(input.session_id) : undefined
+          tools.begin(p.call_id, line, at, space ? `${space}${/_$/.test(space) || name.startsWith('_') ? '' : '__'}${name}` : name, input, session === undefined ? null : lastWords.get(session) ?? null)
+          if (session !== undefined) keep(typing, str(p.call_id), session)
+        }
       } else if (type === 'custom_tool_call' && p.name === 'exec') begin(p.call_id, str(p.input), line, at)
       else if (type === 'custom_tool_call') tools.begin(p.call_id, line, at, str(p.name), str(p.input))
       else if (type === 'local_shell_call') tools.begin(p.call_id, line, at, 'shell', p.action)
       else if (type === 'web_search_call' && isObject(p.action)) items.push({ id: idOf(null, line), ...at, kind: 'tool', tool: 'web_search', title: str(p.action.query) || str(p.action.url), state: 'done' })
       else if ((type === 'function_call_output' || type === 'custom_tool_call_output') && !back(p.call_id, p.output, p.name, at)) {
         const out = outcome(p.output)
+        saidLast(out.session ?? typing.get(str(p.call_id)), out.text)
+        typing.delete(str(p.call_id))
         if (looked(p.call_id, out)) return
         tools.end(p.call_id, out.failed, out.text)
         const item = out.session ? tools.get(p.call_id) : undefined
