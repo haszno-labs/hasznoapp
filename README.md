@@ -86,6 +86,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - BLUE látja azokat a tmux-paneleket, amelyekben Claude Code vagy Codex fut, és a futó `fcc-worker` munkásokat, ha van ilyen a gépen.
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
+  Az elküldést ellenőrzi: akkor számít elküldöttnek, ha a szöveg eltűnt a Claude Code beviteli sorából. Ha ez nem látszik, azt mondja, hogy nem biztos benne, és nem küldi újra magától. Az egyik panel nem várat egy másikat.
+  Ha a sor foglalt (épp írsz, görgetsz, vagy kérdés van nyitva), és az ügynököt olyan cue indította, amelyik ismeri a `cue msg` parancsot, az üzenet a **cue postaládáján** át megy, gépelés nélkül: a pihenő
+  ügynök azonnal megkapja, a dolgozó a következő lépésénél, a félbehagyott szöveged pedig megmarad. A Claude Code az ilyen üzenetről jelzi az ügynöknek, hogy nem a felhasználójától jött, ezért a te saját üzeneteid mindig a beviteli sorba mennek.
+  Enélkül BLUE eleinte másodpercenként, később tíz másodpercenként próbálja újra, legfeljebb tíz percig.
 - **Terminált is használhat** (külön kapcsoló az **Egész gép** alatt, alapból ki): BLUE látja a sima terminálablakaidat a tmuxban és az appban, és ha a feladathoz kell, parancsot futtat a gépeden.
   Minden egyes parancsot előbb te olvasol el és hagysz jóvá, a **Kérdezés nélkül irányíthat** mellett is; ha BLUE telefonról is irányíthatja a gépet, a telefonon is megteheted. Pontosan a kiírt parancs fut le, egyszer, a te jogaiddal,
   külön „BLUE parancs” tmux-ablakban; a te ablakaidba BLUE nem ír. Ha a parancs jelszót vagy választ kér, azt te írod be abban az ablakban. BLUE megkapja, hogyan ért véget, és az utolsó sorait (a kulcsnak látszó részek nélkül).
@@ -99,6 +103,12 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - Ha van a gépen gx, BLUE megnézi, **mi fut és mi vár**: a szabad memóriát, a helyi és a szerveres ellenőrzések sorát, és hogy egy repóban mi áll beolvasztásra. Csak olvassa ezeket.
 - Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
   üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.
+- **Gazdátlan böngészőfelületek (Linuxon):** BLUE 10 percenként megnézi, maradt-e nyitva az ego-browserben olyan felület, amelynek az ügynöke már nem fut, és legalább 10 perce senki nem nyúlt hozzá.
+  Listát kapsz róluk: név, domain és oldalcím, mióta áll, és miért tűnik gazdátlannak. Csak az záródik be, amit kijelölsz, és bezárás előtt BLUE újra megnézi; ha közben valaki használatba vette, nyitva marad.
+  A belépett, belépésre váró, félig kitöltött, átvett vagy megállított lap jelölést kap, és nincs előre kijelölve; ha ez nem állapítható meg, azt is kiírja. Aminek a gazdája nem biztos, azt nem ajánlja bezárásra.
+  Ilyen minden felület, amelyet a megnyitása után egy másik futás is használt: az ego-browser csak a megnyitóját jegyzi fel, az utolsó használóját nem.
+  Ha nemet mondasz, egy napig nem kérdezi újra. A telefonon felületenként egy kártya jön, egyszerre legfeljebb három, és csak ha a gép irányítása és BLUE válaszai is engedélyezve vannak a telefonra.
+  A bezárások naplója: `blue/closed-spaces.jsonl` az app adatmappájában. (Az ego-browsernek ettől független saját szabálya is van: a 30 perce nem használt ügynökfelületeket magától zárja.)
 - BLUE magától is szól: a **Nézd át** gombbal (vagy ha kéred, minden reggel) átnézi a webshopot, semmin nem változtat, és javaslatokat tesz. Csak az indul el, amire rábólintasz. Ilyenkor a gép többi részét nem látja.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
   előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.

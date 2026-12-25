@@ -1,7 +1,7 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { OwnPull } from './repo'
-import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { Chat } from './chat'
 import { createChatSender, wantedBefore, wantedChats } from './chat-send'
@@ -77,6 +77,8 @@ export interface PhoneState {
   app?: PhoneApp
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
+  /** A workflow on the computer. title null, and the names only numbered: the words stay there. id: also for its stop. */
+  workflow?: Omit<BlueWorkflow, 'title' | 'phases' | 'mark'> & { title: string | null; phases: { title: string | null; agents: { name: string; state: BlueWorkflow['phases'][number]['agents'][number]['state']; free: boolean; startedAt?: string; endedAt?: string; said?: string }[] }[] }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -192,9 +194,11 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     messages,
     ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
+    ...(r?.workflow ? { workflow: { id: r.workflow.id, title: words ? out(r.workflow.title, 80) : null, state: r.workflow.state, startedAt: r.workflow.startedAt, endedAt: r.workflow.endedAt, phases: r.workflow.phases.map((p) => ({ title: words ? out(p.title, 60) : null,
+      agents: p.agents.map((a, i) => ({ name: words ? out(a.name, 80) : `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...(words && a.said ? { said: out(a.said, 600) } : {}) })) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_command|list_work|remove_work)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|remove_work)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),
@@ -217,6 +221,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   if (state.pulls && tooBig()) delete state.pulls
   if (state.chats && tooBig()) delete state.chats
   if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
+  if (state.workflow && tooBig()) state.workflow = { ...state.workflow, phases: state.workflow.phases.map((p) => ({ ...p, agents: p.agents.map(({ said: _said, ...a }) => a) })) }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -323,7 +328,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   const videos = new Set<string>()
   let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity, handsUntil = -Infinity
   /** The same for the pull requests alone, and for the pieces of work: a title or name the server refuses must not cost the rest. */
-  let pullsUntil = -Infinity, workUntil = -Infinity, appUntil = -Infinity
+  let pullsUntil = -Infinity, workUntil = -Infinity, appUntil = -Infinity, flowUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   const chats = createChatSender({ now: deps.now, log: deps.log })
@@ -381,7 +386,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     missed.clear()
     noPicturesUntil = -Infinity
     workUntil = -Infinity; pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
-    appUntil = -Infinity
+    appUntil = -Infinity; flowUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -520,6 +525,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     urgent = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
+    if (deps.now() < flowUntil) delete state.workflow
     if (deps.now() < workUntil) delete state.work
     if (deps.now() < pullsUntil) delete state.pulls
     if (deps.now() < appUntil) delete state.app
@@ -582,6 +588,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (status === 400) chatsUntil = -Infinity
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
+    if (status === 400 && state.workflow) { flowUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.app) { appUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.work) { workUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
