@@ -102,10 +102,14 @@ test('„Jó” answers no ask and allows nothing; when the agent is gone, BLUE 
   assert.equal(before.length, 1)
   assert.equal((await r.tool('offer_try', { ...LIVE, agent: 'tmux:default:%1' })).isError, undefined)
   await until(t, () => r.phone.state?.tries?.length === 1)
+  await r.tool('tell_owner', { text: 'Próbáld ki.', prompts: ['Nézd meg telefonon is'] })
+  assert.deepEqual((await r.state()).run!.prompts, ['Nézd meg telefonon is'])
   r.knobs.agents = []
   tap(r, 21, 'good')
   await until(t, () => !!acked(r, 21))
   assert.equal(acked(r, 21)!.ok, true)
+  // The next message was offered before the owner's word.
+  assert.equal((await r.state()).run!.prompts, undefined)
   // It came while BLUE was at work: the run does not end over it.
   assert.match(JSON.stringify(await r.tool('finish_run', { summary: 'Kész' })), /Új kosár/)
   assert.match(r.told(), /\[Haszno app\] A tulajdonos a telefonján válaszolt egy kész munkára \(készítette, a saját nevén: Agent 1\).*„Új kosár”\. Jó\. \(Haszno app: ez csak visszajelzés/)

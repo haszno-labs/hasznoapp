@@ -7,7 +7,10 @@ import { CHAT_MAX, fitChat, ITEMS_MAX, screenChat, TEXT_MAX, words, type Chat, t
 import { MESSAGE, REPLY } from './far'
 import type { MachineAgent } from './machine'
 import { createRecords } from './record'
-import { claudeItems, codexItems } from './record-parse'
+import { claudeItems, codexItems, codexTalk } from './record-parse'
+
+/** The processor time of this test in ms: a clock would also count what else the computer is busy with. */
+const worked = (): number => { const { user, system } = process.cpuUsage(); return Math.round((user + system) / 1000) }
 
 const KEY = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
 const AT = '2026-12-25T10:00:00.000Z'
@@ -103,15 +106,15 @@ test('a hostile record of Codex is no burden: programs, notes and patches of any
     'commands in the background': many(400, (i) => [item('function_call', { name: 'exec_command', call_id: `c${i}`, arguments: '{"cmd":"a"}' }), item('function_call_output', { call_id: `c${i}`, output: `Process running with session ID ${i}\nOutput:\n` })].join('\n')).flatMap((l) => l.split('\n'))
   }
   for (const [name, lines] of Object.entries(records)) {
-    const began = Date.now(), items = fitChat('record', codexItems(lines)).items
+    const began = worked(), items = fitChat('record', codexItems(lines)).items
     assert.ok(items.length > 0 && items.length <= ITEMS_MAX, name)
-    assert.ok(Date.now() - began < 6000, `${name}: ${Date.now() - began} ms`)
+    assert.ok(worked() - began < 6000, `${name}: ${worked() - began} ms`)
   }
   // Each stands alone in a program too.
   for (const t of ['tools.a(', 'tools.exec_command({cmd:"', '"\\"', '`${', '*** Update File: a\n@@\n+b\n', '{', '/*']) {
-    const began = Date.now()
+    const began = worked()
     fitChat('record', codexItems([program('p', t.repeat(500_000 / t.length)), program('q', `tools.apply_patch("${t.repeat(500_000 / t.length)}")`)]))
-    assert.ok(Date.now() - began < 4000, `${t}: ${Date.now() - began} ms`)
+    assert.ok(worked() - began < 4000, `${t}: ${worked() - began} ms`)
   }
 })
 
@@ -209,15 +212,68 @@ test('a time the server would not take is left out, not the item', () => {
 test('a hostile record is no burden for either parser: each text is looked at once', () => {
   const long = (t: string): string => t.repeat(500_000 / t.length)
   for (const t of ['<system-reminder ', '<system-reminder>', '</system-reminder ', '<system-reminder></system-reminder ', '<pasted_content ', '<image ', '<oai-mem-citation>', '<command-name>/x</command-name><command-args>', '\n', '/', 'a-token-', '"/a ', '\n[kép]', 'Output:', '*** Update File: a\n']) {
-    const text = long(t), began = Date.now()
+    const text = long(t), began = worked()
     const both = [
       claudeItems([user(text), use('t', 'Bash', { command: text }), result('t', text), use('e', 'Edit', { file_path: text, old_string: text, new_string: `${text}x` }), use('m', 'mcp__a__b', { [text.slice(0, 5000)]: text, ...Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, t])) }), queued(text), agent(text)]),
       codexItems([message('user', text), message('assistant', text), event('user_message', { message: text }), rollout('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'c', input: text }), rollout('response_item', { type: 'function_call', name: 'x', call_id: 'd', arguments: text }), rollout('response_item', { type: 'function_call_output', call_id: 'd', output: text })])
     ]
     for (const items of both) fitChat('record', items)
     // One of these texts alone took ten seconds when a pattern began anew at every place.
-    assert.ok(Date.now() - began < 4000, `${JSON.stringify(t)}: ${Date.now() - began} ms`)
+    assert.ok(worked() - began < 4000, `${JSON.stringify(t)}: ${worked() - began} ms`)
   }
+})
+
+test('one line of megabytes is no burden, however many parts it has, and none can end the reading', () => {
+  const ends = '-----END PRIVATE KEY-----\n', deep = `${'['.repeat(200_000)}${']'.repeat(200_000)}`, blue = '[BLUE üzenete] a\n'.repeat(60_000 / 17)
+  for (const [name, read] of Object.entries({
+    // 28, 14 and 12 seconds.
+    'one edit of many places': () => claudeItems([use('t', 'MultiEdit', { file_path: '/a/b', edits: Array.from({ length: 30 }, () => ({ old_string: ends.repeat(2500), new_string: `${ends.repeat(2500)}x` })) })]),
+    'changed files': () => codexItems(Array.from({ length: 16 }, (_, i) => event('item_completed', { item: { type: 'FileChange', id: `f${i}`, status: 'completed', changes: { '/a/b': { type: 'update', unified_diff: `@@\n${`+${ends}`.repeat(2400)}` } } }, started_at_ms: 1 }))),
+    'messages that wait': () => claudeItems(Array.from({ length: 60 }, () => line({ type: 'queue-operation', operation: 'enqueue', content: blue }))),
+    'a text of many messages': () => claudeItems([user(blue.repeat(30))]), 'a message of many texts': () => claudeItems([user(Array.from({ length: 160_000 }, () => ({ type: 'text', text: 'a' })))]),
+    'fields within fields': () => claudeItems([`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d","name":"x","input":{"a":${deep}}}]}}`, user('utána')])
+  })) {
+    const began = worked()
+    let items: ChatItem[] = []
+    assert.doesNotThrow(() => { items = fitChat('record', read()).items }, name)
+    assert.ok(items.length > 0, name)
+    assert.ok(worked() - began < 5000, `${name}: ${worked() - began} ms`)
+  }
+})
+
+test('a step without an end stays the same item from look to look, so that it is cleaned only once', () => {
+  const talk = codexTalk()
+  talk.add([item('function_call', { name: 'x', call_id: 'a', arguments: '{"a":"b"}' }), event('task_started'), event('user_message', { message: 'más' })], 0)
+  const [first] = talk.items()
+  assert.equal(first!.kind === 'tool' && first!.state, 'failed')
+  assert.equal(talk.items()[0], first)
+  talk.add([item('function_call_output', { call_id: 'a', output: 'mégis' })], 500)
+  assert.deepEqual(talk.items()[0], { ...first, state: 'done', output: 'mégis' })
+})
+
+test('Codex: what is typed into a running program is shown only when it can be no password', () => {
+  const call = (id: string, name: string, args: object): string => item('function_call', { name, call_id: id, arguments: JSON.stringify(args) }), out = (id: string, text: string): string => item('function_call_output', { call_id: id, output: `Chunk ID: 22b43c\nWall time: 1.0015 seconds\nProcess running with session ID 5\nOriginal token count: 2\nOutput:\n${text}` })
+  const typed = (chars: string, ...before: string[]): string => {
+    const i = codexItems([...before, call('w', 'write_stdin', { session_id: 5, chars })]).at(-1)!
+    assert.ok(i.kind === 'tool' && i.tool === 'write_stdin' && i.title === '')
+    return i.input ?? ''
+  }
+  const says = (text: string): string[] => [call('c', 'exec_command', { cmd: 'x' }), out('c', text)]
+  for (const chars of ['Titok-1', 'Titok-1\n', 'jo lo titok', '4821\n', 'y\nTitok-1\n']) assert.doesNotMatch(typed(chars), /itok|4821/, chars)
+  for (const chars of ['y\n', 'n', 'yes\n', 'q', '12\n']) assert.ok(typed(chars).includes(chars.trim()), chars)
+  // What it had said last says whether it asks.
+  assert.ok(typed('npm run build\n', ...says('$ ')).includes('npm run build'))
+  for (const ask of ['[sudo] password for x: ', 'Enter passphrase for key: ', 'Jelszó: ', 'PIN: ', 'a\nToken:\n']) for (const chars of ['kék titok alma\n', '482\n', 'y\n']) assert.ok(typed(chars, ...says(ask)).includes('[elrejtve]'), ask + chars)
+  // Also when it has asked only after something was typed, and a look in between brought nothing.
+  assert.doesNotMatch(typed('kék titok\n', ...says('$ '), call('s', 'write_stdin', { session_id: 5, chars: 'sudo ls -l\n' }), out('s', 'Password: '), call('l', 'write_stdin', { session_id: 5, chars: '' }), out('l', '')), /titok/)
+  // From a program: neither its own text nor the step shows it.
+  for (const code of ['tools.write_stdin({session_id:5, chars:"Titok-1\\n"})', 'const t = "Titok-1"; await tools.write_stdin({session_id: 5, chars: t})', 'await tools["write_" + "stdin"]({session_id:5, chars:"Titok-1"})', 'tools.write_stdin({session_id:5, chars:"Tit" + "ok-1"})', 'tools.write_stdin({session_id:5, chars:"kék titok"})'])
+    assert.doesNotMatch(JSON.stringify(codexItems([item('custom_tool_call', { name: 'exec', call_id: 'p', input: code }), item('custom_tool_call_output', { call_id: 'p', output: 'Script completed\nOutput:\n' })])), /itok|ok-1/, code)
+})
+
+test('Codex: a key in two halves, or a password in a list of words, is hidden in a program too', () => {
+  for (const code of [`const k = "${KEY.slice(0, 9)}" + "${KEY.slice(9)}"; f(k)`, `tools.exec_command({cmd: "echo ${KEY.slice(0, 20)}" +\n '${KEY.slice(20)}'})`, `tools.exec_command({cmd: "echo ${KEY.slice(0, 20)}" + "${KEY.slice(20)} " + dir})`, 'tools.exec_command({cmd: ["mysql", "-u", "x", "-p" + "wxyz01234"].join(" ")})'])
+    assert.doesNotMatch(JSON.stringify(fitChat('record', codexItems([item('custom_tool_call', { name: 'exec', call_id: 'p', input: code }), item('custom_tool_call_output', { call_id: 'p', output: 'Script completed\nOutput:\n' })]))), /uvwxyz0|wxyz01234/, code)
 })
 
 test('texts are cut between characters and with a sign, a cut code block is closed, and a long text without spaces is no burden', () => {
@@ -226,9 +282,9 @@ test('texts are cut between characters and with a sign, a cut code block is clos
   assert.ok(long.endsWith('…\n```'))
   assert.doesNotMatch(long, /[\ud800-\udfff]/u)
   assert.equal(words('a\x1b[31mb\x1b[0m\u0000\r\nc\ud800', 100), 'ab \nc\ufffd')
-  const began = Date.now()
+  const began = worked()
   for (const t of ['a-', 'a.', 'token', '/a', 'aB3/', '\x1b[']) assert.ok(words(t.repeat(500_000), 8000).length <= 8000)
-  assert.ok(Date.now() - began < 1000)
+  assert.ok(worked() - began < 1000)
 })
 
 test('a chat keeps the limits: the words of the oldest tools go first, then the oldest items', () => {
@@ -368,9 +424,11 @@ within('the settings folder of the process counts, a script around the program i
   b.process(3, { cmd: ['/bin/bash', '/home/x/bin/claude'], children: [4] }); b.process(4)
   b.session(4, S2)
   assert.deepEqual(said((await b.records.chat(panel(3))).items), ['owner: alap'])
+  b.process(8, { cmd: ['/bin/bash', '-e', '/home/x/bin/claude'], children: [4] })
+  assert.deepEqual(said((await b.records.chat(panel(8))).items), ['owner: alap'])
   // A Claude Code of its own that this one has started is another conversation.
-  b.process(5, { children: [4] }); b.process(7, { cmd: ['bash', '-c', 'claude -p x'], children: [4] })
-  for (const pid of [5, 7]) assert.equal((await b.records.chat(panel(pid))).source, 'screen')
+  b.process(5, { children: [4] }); b.process(7, { cmd: ['bash', '-c', 'claude -p x'], children: [4] }); b.process(9, { cmd: ['bash', '-ec', 'claude', 'claude'], children: [4] }); b.process(10, { cmd: ['node', '--eval', 'claude'], children: [4] })
+  for (const pid of [5, 7, 9, 10]) assert.equal((await b.records.chat(panel(pid))).source, 'screen')
   b.process(6, { begun: 99 }); b.session(6, S2)
   assert.equal((await b.records.chat(panel(6))).source, 'screen')
   // Where processes tell nothing of themselves, the accounts' folders are looked through; the newest note counts.
@@ -521,6 +579,40 @@ within('a page passes over a long stretch with nothing in it, and a line with se
   assert.deepEqual((await back(b, panel(1), torn)).items.map((i) => i.id), claudeItems(three).map((i) => i.id))
 })
 
+within('what waits in the queue where a page ends stands there once: on the page where it was taken in', async (b) => {
+  b.process(1); b.session(1, S1)
+  const op = (operation: string, content?: string): string => line({ type: 'queue-operation', operation, ...(content === undefined ? {} : { content }) })
+  // Each waits longer than what is read ahead of a page.
+  const all = Array.from({ length: 24 }, (_, i) => [user(`${i}`), op('enqueue', `vár ${i}`), ...Array.from({ length: 30 }, (_, k) => [agent(`${i}/${k}`), ...k % 3 ? [] : noise(1).slice(0, 5)]).flat(), op('dequeue'), queued(`vár ${i}`)]).flat()
+  b.record(S1, all)
+  const { items } = await back(b, panel(1), await b.records.chat(panel(1)))
+  assert.deepEqual(said(items), said(claudeItems(all)))
+})
+
+within('of very short lines none is lost on the way back', async (b) => {
+  const all = Array.from({ length: 5000 }, (_, i) => rollout('event_msg', { type: 'agent_message', message: `${i}` }))
+  b.process(1, { cmd: ['codex'], files: [b.put(path.join(b.home, '.codex/sessions/2026/12/25/rollout-a.jsonl'), `${all.join('\n')}\n`)] })
+  const a = panel(1, { kind: 'codex' }), { items } = await back(b, a, await b.records.chat(a))
+  assert.deepEqual([items.length, new Set(items.map((i) => i.id)).size, items[0]!.kind === 'agent' && items[0]!.text], [5000, 5000, '0'])
+})
+
+within('a record made to be slow does not hold up the app\'s other work, and two looks at once read it once', async (b) => {
+  b.process(1); b.session(1, S1)
+  const bad = '-----END PRIVATE KEY-----\n'.repeat(2400), lines = Array.from({ length: 60 }, (_, i) => use(`t${i}`, 'Edit', { file_path: '/a/b', old_string: bad, new_string: `${bad}${i}` }))
+  const file = b.record(S1, lines)
+  let longest = 0, last = performance.now()
+  const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now() }, 5)
+  try {
+    const looks = [b.records.chat(panel(1)), b.records.chat(panel(1))]
+    appendFileSync(file, `${user('közben')}\n`)
+    for (const { items } of [...await Promise.all(looks), await b.records.chat(panel(1))]) assert.equal(new Set(items.map((i) => i.id)).size, items.length)
+    const { items } = await b.records.chat(panel(1))
+    assert.deepEqual([items.length, said(items).at(-1)], [61, 'owner: közben'])
+  } finally { clearInterval(beat) }
+  // About 50 ms; more than a minute before. Plenty of room for a busy computer.
+  assert.ok(longest < 1500, `${longest} ms`)
+})
+
 within('a mark leads nowhere in another conversation, in a record written anew, or made up', async (b) => {
   b.process(1); b.process(2); b.session(1, S1); b.session(2, S2)
   const lines = Array.from({ length: 300 }, (_, i) => user(`${i}`))
@@ -594,5 +686,8 @@ within('Codex: the record its real program holds open, not a helper\'s; two that
   // The server all panels share: whichever way it is reached, what it holds may be another panel's.
   b.process(11, { cmd: ['/x/codex', '-c', 'a=b', 'app-server', '--listen', 'unix://'], files: [other] })
   b.process(12, { cmd: ['bash', '/home/x/bin/codex'], children: [11] }); b.process(13, { cmd: ['/x/codex'], children: [11] })
-  for (const pid of [4, 5, 6, 10, 11, 12, 13]) assert.deepEqual(await codex(pid), ['screen: a képernyő'], String(pid))
+  // Only its first word says that it is one.
+  b.process(14, { cmd: ['node', '/x/codex.js', '--remote', 'unix://x', 'mcp-server'], files: [other] })
+  for (const [i, words] of [['-C', 'mcp-server'], ['--cd=mcp-server'], ['-m', 'x', 'javítsd', 'app-server']].entries()) { b.process(20 + i, { cmd: ['/x/codex', ...words], files: [other] }); assert.deepEqual(await codex(20 + i), ['owner: más'], words.join(' ')) }
+  for (const pid of [4, 5, 6, 10, 11, 12, 13, 14]) assert.deepEqual(await codex(pid), ['screen: a képernyő'], String(pid))
 })
