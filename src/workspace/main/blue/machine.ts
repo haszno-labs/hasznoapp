@@ -58,8 +58,8 @@ export interface Machine extends Shells {
   stopWorker(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** The open choice of a panel that stands before a prompt: its text and options, or null. */
   prompt(id: string): Promise<{ text: string; options: { key: string; label: string }[] } | null>
-  /** Presses the key of one option, only while exactly the same prompt is still on the screen. */
-  choose(id: string, key: string, text: string): Promise<void>
+  /** Presses the key of one option, only while exactly the same prompt is still on the screen. `still` as for interrupt. */
+  choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** Closes a panel BLUE itself opened; any other one is refused. */
   close(id: string): Promise<void>
 }
@@ -468,13 +468,14 @@ export function createMachine(deps: MachineDeps): Machine {
     async prompt(id) {
       return (await find(id)).kind === 'worker' ? null : promptOf(id)
     },
-    choose: (id, key, text) => inTurn(async () => {
-      await findPanel(id)
+    choose: (id, key, text, still = () => true) => inTurn(async () => {
+      const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
       const now = await promptOf(id)
       if (!now || now.text !== text) throw new Error('That question is not on the screen any more. Look again.')
       if (!now.options.some((o) => o.key === key)) throw new Error('There is no such option in this question.')
+      if (!still(agent)) throw new Error(STOPPED)
       // The one digit, never Enter.
       await tmux(server, ['send-keys', '-t', pane, '-l', key])
     }),
