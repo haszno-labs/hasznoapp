@@ -2,7 +2,7 @@
 // switch lets the phone lead the computer; names, the project's name and words only with the second one. No path or panel id goes out.
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import type { BlueWaiting } from '../../types'
+import type { BlueWaiting, BlueWork, BlueWorkPull } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent } from './machine'
 
@@ -38,6 +38,10 @@ export const taskId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>): string => 
 export const choiceId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>, text: string): string => idOf(['choice', taskId(a), text])
 /** …and of a member of BLUE's own team. */
 export const memberId = (run: string, agent: string): string => idOf(['member', run, agent])
+/** Of a piece of work: the same as long as the app knows its tree, whatever branch is checked out there. */
+export const workId = (tree: { path: string; branch: string }): string => idOf(['work', tree.path, tree.branch])
+/** Of a project the owner may start work in; it does not leave the computer. */
+export const projectId = (folder: string): string => idOf(['project', folder])
 function idOf(what: unknown[]): string {
   const h = createHash('sha256').update(JSON.stringify(what)).digest('hex')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
@@ -80,6 +84,25 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
       return a ? [{ id: questionId(w), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
     }).slice(0, QUESTIONS_MAX)
   }
+}
+
+/** A piece of work as the phone lists it. project: a name, never the folder. agent: the id in panels of the one open in it. */
+export interface FarWork { id: string; name: string; project: string; branch: string; state: BlueWork['state']; agent?: string; madeAt?: string; added: number; removed: number; files: number; pull?: BlueWorkPull }
+export const WORK_MAX = 30
+/** What the server takes as a repository and a number. */
+const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
+const NUMBER_MAX = 99_999_999
+/** Only with the words. panels: what the phone is shown of the agents at the same time. */
+export function workOf(list: readonly { work: BlueWork; agent: MachineAgent | null; tree: { root: string } }[], panels: readonly FarPanel[], known: readonly { name: string; path: string }[]): FarWork[] {
+  return list.slice(0, WORK_MAX).map(({ work: w, agent, tree }): FarWork => {
+    const panel = agent && panels.find((p) => p.id === taskId(agent))
+    return {
+      id: w.id, name: told(w.name, 80) || 'Munka', project: told(known.find((p) => p.path === tree.root)?.name ?? w.repo, 80), branch: told(w.branch, 120),
+      // The same agent never looks different in the two lists.
+      state: panel?.state ?? w.state, ...(panel ? { agent: panel.id } : {}), ...(w.madeAt ? { madeAt: w.madeAt } : {}),
+      added: w.added, removed: w.removed, files: w.files, ...(w.pull && REPO.test(w.pull.repo) && w.pull.number <= NUMBER_MAX ? { pull: w.pull } : {})
+    }
+  })
 }
 
 /** Longer than this between two looks, and what happened meanwhile is not known. */
