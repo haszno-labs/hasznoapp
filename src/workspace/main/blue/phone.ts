@@ -1,7 +1,7 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { OwnPull } from './repo'
-import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
@@ -70,6 +70,8 @@ export interface PhoneState {
   takesPictures?: true
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
+  /** A workflow on the computer. title null, and the names only numbered: the words stay there. id: also for its stop. */
+  workflow?: Omit<BlueWorkflow, 'title' | 'phases'> & { title: string | null; phases: { title: string | null; agents: { name: string; state: BlueWorkflow['phases'][number]['agents'][number]['state']; free: boolean; startedAt?: string; endedAt?: string; said?: string }[] }[] }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -183,9 +185,11 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     messages,
     ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
+    ...(r?.workflow ? { workflow: { ...r.workflow, title: kept ? null : out(r.workflow.title, 80), phases: r.workflow.phases.map((p) => ({ title: kept ? null : out(p.title, 60),
+      agents: p.agents.map((a, i) => ({ name: kept ? `${i + 1}. ügynök` : out(a.name, 80), state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...(words && a.said ? { said: out(a.said, 600) } : {}) })) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_command)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),
@@ -207,6 +211,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   if (state.pulls && tooBig()) delete state.pulls
   if (state.chats && tooBig()) delete state.chats
   if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
+  if (state.workflow && tooBig()) state.workflow = { ...state.workflow, phases: state.workflow.phases.map((p) => ({ ...p, agents: p.agents.map(({ said: _said, ...a }) => a) })) }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -306,6 +311,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity, handsUntil = -Infinity
   /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
   let pullsUntil = -Infinity
+  let flowUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -357,7 +363,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
-    pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
+    pullsUntil = -Infinity; flowUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -496,6 +502,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     urgent = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
+    if (deps.now() < flowUntil) delete state.workflow
     if (deps.now() < pullsUntil) delete state.pulls
     if (deps.now() < Math.max(handsUntil, untimedUntil, leanUntil, plainUntil)) {
       state.panels &&= state.panels.map(({ takes: _takes, ...p }) => p)
@@ -548,6 +555,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     }
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
+    if (status === 400 && state.workflow) { flowUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.panels?.some((p) => p.takes) || state.questions?.some((q) => q.options))) { handsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
