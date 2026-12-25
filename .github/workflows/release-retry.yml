@@ -1,0 +1,24 @@
+name: Release retry
+
+# Elakadt vagy elbukott kiadás: csak az elbukott részek indulnak újra, legfeljebb kétszer. Így egy GitHub-gép hibája
+# (0.8.3: a macOS-gép elakadt) nem hagy piszkozatban egy kész verziót.
+on:
+  workflow_run:
+    workflows: [Release, Release macOS]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh run rerun "$RUN" --failed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}

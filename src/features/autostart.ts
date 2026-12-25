@@ -32,7 +32,7 @@ function apply(ctx: AppContext, enabled: boolean): void {
   }
 }
 
-export function installAutostart(ctx: AppContext): { dispose: () => void } {
+export function installAutostart(ctx: AppContext): { refresh: () => void; dispose: () => void } {
   let last = ctx.settings.get().launchAtLogin
   apply(ctx, last)
   const off = ctx.settings.onChange((s) => {
@@ -40,5 +40,6 @@ export function installAutostart(ctx: AppContext): { dispose: () => void } {
     last = s.launchAtLogin
     apply(ctx, last)
   })
-  return { dispose: off }
+  // refresh: an update renamed the AppImage; the old name would no longer start at login.
+  return { refresh: () => apply(ctx, ctx.settings.get().launchAtLogin), dispose: off }
 }

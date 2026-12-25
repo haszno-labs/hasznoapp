@@ -137,7 +137,7 @@ interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: bool
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(): boolean; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -2446,6 +2446,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   return {
     ready,
+    /** A run is going on: the app must not restart now. */
+    busy: (): boolean => starting || run()?.state === 'running',
     dispose() {
       if (!disposed) saveNow()
       disposed = true
