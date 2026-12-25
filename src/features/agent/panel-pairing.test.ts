@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import type { AppContext } from '../context'
 import type { installAgentPanel as InstallAgentPanel } from './panel'
@@ -11,7 +14,10 @@ const pairUrl = appOrigin + '/app/asztali-app'
 const pairLink = 'haszno://pair?code=AHJKMNPZ29'
 const token: PairResult = { token: 'fixture-only', scope: 'read', expiresAt: null, shopName: 'Test' }
 
-function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[], refused?: (text: string) => void) => Promise<PairResult | null>, session: AgentSession | null = null, stored: PairResult | null = null) {
+const userData = mkdtempSync(join(tmpdir(), 'haszno-panel-'))
+test.after(() => rmSync(userData, { recursive: true, force: true }))
+
+function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scopes?: readonly string[], refused?: (text: string) => void) => Promise<PairResult | null>, session: AgentSession | null = null, stored: PairResult | null = null, dropSession = () => {}) {
   const page = Object.assign(new EventEmitter(), {
     url: initialUrl, getURL() { return this.url }, isLoadingMainFrame: () => initiallyLoading,
     isDestroyed: () => false, focus() {}, enableDeviceEmulation() {}, disableDeviceEmulation() {}, send() {}
@@ -32,7 +38,7 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
   const panelPath = require.resolve('./panel')
   const original = require.cache[electronPath]
   const originalPanel = require.cache[panelPath]
-  require.cache[electronPath] = { exports: { ipcMain: ipc, WebContentsView: View } } as NodeModule
+  require.cache[electronPath] = { exports: { app: { getPath: () => userData }, ipcMain: ipc, WebContentsView: View } } as NodeModule
   delete require.cache[panelPath]
   let installAgentPanel: typeof InstallAgentPanel
   try {
@@ -59,13 +65,14 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
     tokens: { get: () => (withheld ? null : saved), set: (result) => { saved = result }, clear: () => { saved = null } },
     pairUrl, autoPair: autoPair ?? (async () => null), getSession: () => session, ensureSession: async () => session, effectiveScope: () => saved?.scope ?? null,
     adsInfo: async () => ({ state: 'no-cli' }), adsSummary: () => null, sessionStale: () => false,
-    startExecuteSession() {}, adapter: async () => ({ found: !!autoPair, installHint: '', loginHint: '' })
+    startExecuteSession: dropSession, adapter: async () => ({ found: !!autoPair, installHint: '', loginHint: '' })
   })
 
   return {
     panel, page, nav, visits, viewPage, getSaved: () => saved,
     appearance: (dark: boolean, sender: unknown = page) => ipc.emit('haszno:appearance', { sender }, dark),
     lock: () => { withheld = true },
+    act: (...args: unknown[]) => ipc.emit('agent-panel:action', { sender: viewPage }, ...args),
     allow: (id: string) => ipc.emit('agent-panel:action', { sender: viewPage }, 'permission', id, true),
     retry: () => ipc.emit('agent-panel:action', { sender: viewPage }, 'open-pairing')
   }
@@ -412,4 +419,75 @@ test('an approval card left open when the app is locked can only be refused', as
   f.lock()
   f.allow('2')
   assert.deepEqual(answers, [['1', true], ['2', false]])
+})
+
+test('an earlier conversation is opened again, only for its own account', async (t) => {
+  let listener: (event: AgentEvent) => void = () => undefined
+  const started: (string | undefined)[] = []
+  const prompts: unknown[][] = []
+  const forgotten: string[] = []
+  let next = 1
+  let gone = ''
+  const session = {
+    state: 'idle' as string, id: undefined as string | undefined,
+    onEvent: (cb: typeof listener) => { listener = cb; return () => undefined },
+    async start(resume?: string) {
+      started.push(resume)
+      session.state = 'ready'
+      session.id = resume && resume !== gone ? resume : 'chat-' + next++
+    },
+    async prompt(...args: unknown[]) { prompts.push(args) },
+    async forget(id: string) { forgotten.push(id) }
+  }
+  let me = 7
+  const f = fixture(appOrigin + '/app', false, async () => ({ ...token, scope: 'write' }), session as unknown as AgentSession, null, () => { session.state = 'idle' })
+  Object.assign(f.page, { session: { fetch: async () => Response.json({ id: me }) } })
+  t.after(() => f.panel.dispose())
+  type Seen = { chats: { id: string; title: string }[]; chat: string | null; notice: { text: string } | null }
+  let seen: Seen | undefined
+  f.viewPage.on('agent-panel:state', (state: Seen) => { seen = state })
+  f.viewPage.emit('did-finish-load')
+  f.panel.open()
+  await settle()
+  f.act('send', 'Mi a helyzet?', [{ name: 'a.txt', text: 'alma' }])
+  f.act('send', 'rossz', [{ name: 'a.txt' }])
+  await settle()
+  assert.deepEqual(prompts, [['Mi a helyzet?', '', [{ name: 'a.txt', text: 'alma' }]]])
+
+  f.act('chat-new')
+  await settle()
+  assert.deepEqual(seen?.chats.map(({ id, title }) => [id, title]), [['chat-1', 'Mi a helyzet?']])
+  assert.equal(seen?.chat, null)
+  f.act('chat-open', 'stranger')
+  f.act('chat-open', 'chat-1')
+  await settle()
+  assert.deepEqual(started, [undefined, undefined, 'chat-1'])
+  assert.equal(seen?.chat, 'chat-1')
+
+  f.act('chat-new')
+  await settle()
+  gone = 'chat-1'
+  f.act('chat-open', 'chat-1')
+  await settle()
+  assert.match(seen?.notice?.text ?? '', /nem sikerült megnyitni/)
+  assert.equal(seen?.chat, null)
+
+  me = 8
+  session.state = 'idle'
+  f.panel.accountChanged()
+  assert.deepEqual(seen?.chats, [])
+  await settle()
+  assert.deepEqual(seen?.chats, [])
+  f.act('chat-open', 'chat-1')
+  await settle()
+  assert.equal(started.at(-1), undefined)
+
+  me = 7
+  session.state = 'idle'
+  f.panel.accountChanged()
+  await settle()
+  assert.equal(seen?.chats.length, 1)
+  f.act('chat-delete', 'chat-1')
+  await settle()
+  assert.deepEqual([seen?.chats, forgotten], [[], ['chat-1']])
 })

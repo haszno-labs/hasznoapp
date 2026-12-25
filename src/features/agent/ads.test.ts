@@ -271,7 +271,7 @@ test('scheduler: disabled does nothing and forgets the baseline; overlapping che
 function fakeSession(script: (emit: (e: AgentEvent) => void, session: FakeSession) => void, startState: 'ready' | 'needs-login' = 'ready'): FakeSession {
   const listeners: ((e: AgentEvent) => void)[] = []
   const session: FakeSession = {
-    state: 'idle', prompts: [], denied: [], disposed: false,
+    state: 'idle', id: undefined, prompts: [], denied: [], disposed: false, async forget() {},
     onEvent: (l) => { listeners.push(l); return () => {} },
     async start() { session.state = startState; for (const l of listeners) l({ type: 'status', state: startState }) },
     async prompt(text) { session.prompts.push(text); script((e) => listeners.forEach((l) => l(e)), session) },

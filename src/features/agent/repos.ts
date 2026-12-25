@@ -39,6 +39,7 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
   let round = 0
   let loading: Promise<void> | null = null
   let told = false
+  let conversation = 0
 
   async function call(path: string, body?: unknown): Promise<Answer> {
     const response = await sessionFetch(new URL('/api/shop/code-repos/my' + path, appOrigin).href, {
@@ -156,6 +157,19 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
       view = { ...view, risk: null }
       changed()
     },
+    attached: (): number[] => view.attached,
+    /** Another conversation: the repositories that were attached to it, as far as they are still linked. */
+    async restore(ids: number[]): Promise<void> {
+      const mine = ++conversation
+      told = false
+      view = { ...view, attached: [] }
+      changed()
+      if (!ids.length) return
+      if (!view.linked.length) await load()
+      if (mine !== conversation) return
+      view = { ...view, attached: view.linked.filter((repo) => ids.includes(repo.id)).map((repo) => repo.id) }
+      changed()
+    },
     /** For the message being sent. Once a repository was named, taking all of them off is said too. */
     context(): string {
       const attached = view.linked.filter((repo) => view.attached.includes(repo.id))
@@ -165,6 +179,7 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
     },
     reset(): void {
       round++
+      conversation++
       loading = null
       told = false
       view = emptyRepos()
