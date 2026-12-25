@@ -55,6 +55,11 @@ export function pageOf(url: string | undefined): string {
   const u = URL.parse(url ?? '')
   return !u || u.href === 'about:blank' ? 'üres lap' : /^https?:$/.test(u.protocol) ? u.host : u.protocol === 'file:' ? 'fájl a gépen' : 'belső lap'
 }
+/** A yes closes every tab, so every domain is told. */
+export function pagesOf(urls: readonly string[]): string {
+  const all = [...new Set((urls.length ? urls : [undefined]).map(pageOf))]
+  return all.slice(0, 3).join(', ') + (all.length > 3 ? ` és még ${all.length - 3}` : '')
+}
 /** Why the owner should look twice. Any of them, and it is not chosen from the start. */
 export function marksOf(s: Pick<Space, 'ownership' | 'paused' | 'looks'>): string[] {
   const looks = s.looks.filter((l) => l !== null)
@@ -121,7 +126,7 @@ export function createTidy(deps: TidyDeps): Tidy {
   let turn: Promise<unknown> = Promise.resolve()
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => { const job = turn.then(work); turn = job.catch(() => undefined); return job }
 
-  const about = (s: Space): { name: string; page: string } => ({ name: words(s.name, 80) || `${s.id}. felület`, page: pageOf(s.urls[0]) })
+  const about = (s: Space): { name: string; page: string } => ({ name: words(s.name, 80) || `${s.id}. felület`, page: pagesOf(s.urls) })
   /** Throws when it cannot be written: then nothing is closed. */
   const write = (line: object): void => { mkdirSync(deps.dir, { recursive: true, mode: 0o700 }); appendFileSync(logFile, `${JSON.stringify(line)}\n`, { mode: 0o600 }) }
 
@@ -137,8 +142,8 @@ export function createTidy(deps: TidyDeps): Tidy {
     found = rested.filter(({ space, verdict }) => verdict.state === 'orphan' && deps.now() - (no.get(keyOf(space)) ?? -Infinity) >= NO_MS).map(({ space, verdict }) => {
       const same = old.find((f) => keyOf(f.space) === keyOf(space) && f.space.touchedAt === space.touchedAt)
       const item = { ...about(space), title: words(space.title, 120), tabs: space.urls.length, since: new Date(space.touchedAt).toISOString(), why: verdict.why, marks: marksOf(space) }
-      // A card says yes to what stood on it: with other facts it is another card.
-      const kept = same && JSON.stringify({ ...same.item, id: '' }) === JSON.stringify({ id: '', ...item }) && String(same.space.urls) === String(space.urls)
+      // A card says yes to what stood on it: with other facts it is another card. A title may count unread letters, so it does not matter.
+      const kept = same && JSON.stringify({ ...same.item, id: '', title: '' }) === JSON.stringify({ id: '', ...item, title: '' }) && String(same.space.urls) === String(space.urls)
       return { item: { id: kept ? same.item.id : randomUUID(), ...item }, space }
     })
     unknown = rested.flatMap(({ space, verdict }) => verdict.state === 'unknown' ? [{ ...about(space), why: verdict.why }] : [])
@@ -171,7 +176,10 @@ export function createTidy(deps: TidyDeps): Tidy {
           if (end === 'closed') {
             done.closed.push(item.name)
             try { write({ at: new Date(deps.now()).toISOString(), what: 'closed', ...line }) } catch (err) { deps.log('blue: log of closed spaces', err) }
-          } else done.kept.push({ name: item.name, why: why || KEPT[end] })
+          } else {
+            done.kept.push({ name: item.name, why: why || KEPT[end] })
+            try { write({ at: new Date(deps.now()).toISOString(), what: end === 'gone' ? 'gone' : 'kept', ...line }) } catch (err) { deps.log('blue: log of closed spaces', err) }
+          }
           // One that did not close is proposed again only by a new look at it.
           found = found.filter((f) => f.item.id !== item.id)
         }
@@ -211,17 +219,18 @@ export function restText(ms: number): string {
 /** Runs in the page, in a world of its own. It answers with yes and no only: nothing that stands in a field comes out. */
 export function lookAtPage(): PageLook {
   const seen = (el: Element): boolean => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(el).visibility !== 'hidden' }
+  const tag = (el: Element): string => el.tagName.toLowerCase()
   const all: Element[] = []
   let hidden = false
   const walk = (root: Document | ShadowRoot): void => {
     for (const el of Array.from(root.querySelectorAll('*'))) {
       all.push(el)
       if (el.shadowRoot) walk(el.shadowRoot)
-      if (el instanceof HTMLIFrameElement && seen(el)) { if (el.contentDocument) walk(el.contentDocument); else hidden = true }
+      // Not instanceof: a frame in a frame is of another window.
+      if (tag(el) === 'iframe' && seen(el)) { const inner = (el as HTMLIFrameElement).contentDocument; if (inner) walk(inner); else hidden = true }
     }
   }
   walk(document)
-  const tag = (el: Element): string => el.tagName.toLowerCase()
   const password = all.some((el) => tag(el) === 'input' && (el as HTMLInputElement).type === 'password' && seen(el))
   // A framework keeps the typed text as the default too, so any text in a field counts.
   const filled = all.some((el) => {
@@ -267,7 +276,7 @@ const read = async (looks) => {
   for (const s of taskSpaces) {
     const ids = [s.activeTargetId, ...(s.targetIds ?? []).filter((id) => id !== s.activeTargetId)].filter((id) => live.has(id))
     const urls = ids.map((id) => live.get(id).url)
-    out.push({ id: s.id, name: s.name, createdAt: s.createdAt, touchedAt: s.touchedAt ?? s.createdAt, ownership: s.ownership, paused: s.pausedBy === 'team', session: s.session ?? null, pane: s.pane ?? null,
+    out.push({ id: s.id, name: s.name, createdAt: s.createdAt, touchedAt: s.touchedAt ?? s.createdAt, ownership: s.ownership, paused: s.pausedBy === 'team', session: s.session ?? null, pane: s.pane ?? null, reused: s.reusedByAnotherInvocation === true,
       running: (s.runPids ?? []).some((p) => alive(Number(p))), title: ids.length ? live.get(ids[0]).title : '', urls,
       looks: looks && looks(s) ? await Promise.all(ids.map((id, i) => i < ${TABS_MAX} ? lookAt(id, urls[i]) : null)) : [] })
   }
@@ -279,12 +288,12 @@ export const listScript = (rested: number): string => `${READ}
 say(await read((s) => (s.touchedAt ?? s.createdAt ?? 0) <= ${JSON.stringify(rested)}))
 `
 /** What must be the same at the yes and at the closing. */
-const mark = (s: Space): object => ({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], urls: s.urls })
-const lookMark = (s: Space): object => s.looks.map((l) => l && [l.password, l.filled])
+const mark = (s: Space): object => ({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, urls: s.urls })
+const lookMark = (s: Space): object => s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces])
 export const closeScript = (s: Space): string => `${READ}
 const want = ${JSON.stringify({ id: s.id, mark: JSON.stringify(mark(s)), looks: JSON.stringify(lookMark(s)) })}
-const mark = (s) => JSON.stringify({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], urls: s.urls })
-const looks = (s) => JSON.stringify(s.looks.map((l) => l && [l.password, l.filled]))
+const mark = (s) => JSON.stringify({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, urls: s.urls })
+const looks = (s) => JSON.stringify(s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces]))
 const find = async (look) => (await read((s) => look && s.id === want.id)).find((s) => s.id === want.id)
 const fits = (s) => !s.running && mark(s) === want.mark
 const seen = await find(true)
@@ -316,6 +325,6 @@ export function parseList(stdout: string): Space[] {
     if (!isObject(s) || typeof s.id !== 'number' || typeof s.createdAt !== 'number' || typeof s.touchedAt !== 'number' || !Array.isArray(s.urls) || !Array.isArray(s.looks)) return []
     const pane: PaneRef | null = isObject(s.pane) && typeof s.pane.id === 'string' && typeof s.pane.socket === 'string' ? { id: s.pane.id, socket: s.pane.socket } : null
     const looks = s.looks.map((l): PageLook | null => isObject(l) ? { password: l.password === true, filled: l.filled === true, signOut: l.signOut === true, traces: l.traces !== false, hidden: l.hidden !== false } : null)
-    return [{ id: s.id, name: String(s.name ?? ''), createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: String(s.ownership ?? ''), paused: s.paused === true, running: s.running === true, session: typeof s.session === 'string' && s.session ? s.session : null, pane, title: String(s.title ?? ''), urls: s.urls.map(String), looks }]
+    return [{ id: s.id, name: String(s.name ?? ''), createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: String(s.ownership ?? ''), paused: s.paused === true, running: s.running === true, session: typeof s.session === 'string' && s.session ? s.session : null, pane, reused: s.reused !== false, title: String(s.title ?? ''), urls: s.urls.map(String), looks }]
   })
 }

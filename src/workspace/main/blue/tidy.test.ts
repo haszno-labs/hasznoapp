@@ -6,12 +6,12 @@ import { test, type TestContext } from 'node:test'
 import { phoneDetails } from './phone'
 import { rig, settle, skip, until } from './rig.test'
 import type { Verdict } from './space-owner'
-import { awaited, closeScript, createTidy, listScript, marksOf, NO_MS, pageOf, parseClosed, parseList, PHONE_MAX, REST_MS, type Closed, type PageLook, type Space, type Tidy } from './tidy'
+import { awaited, closeScript, createTidy, listScript, marksOf, NO_MS, pageOf, pagesOf, parseClosed, parseList, PHONE_MAX, REST_MS, type Closed, type PageLook, type Space, type Tidy } from './tidy'
 
 const NOW = Date.parse('2026-12-25T12:00:00Z')
 const clean: PageLook = { password: false, filled: false, signOut: false, traces: false, hidden: false }
 const space = (id: number, more: Partial<Space> = {}): Space => ({ id, name: `munka ${id}`, createdAt: NOW - 5 * 3_600_000, touchedAt: NOW - 3 * 3_600_000, ownership: 'agent', paused: false, running: false,
-  session: 's', pane: { id: `%${id}`, socket: '/tmp/x' }, title: `Oldal ${id}`, urls: [`https://bolt${id}.hu/kosar?token=titkos`], looks: [clean], ...more })
+  session: 's', pane: { id: `%${id}`, socket: '/tmp/x' }, reused: false, title: `Oldal ${id}`, urls: [`https://bolt${id}.hu/kosar?token=titkos`], looks: [clean], ...more })
 const ORPHAN: Verdict = { state: 'orphan', why: 'Az ügynök panelje bezárult.' }
 
 function setUp(t: TestContext) {
@@ -93,6 +93,9 @@ test('a yes to a card that has changed closes nothing', async (t) => {
   const old = tidy.view()!.items[0]!.id
   await tidy.look()
   assert.equal(tidy.view()!.items[0]!.id, old, 'the same facts are the same card')
+  k.spaces = [space(1, { title: '(3) Oldal 1' })]
+  await tidy.look()
+  assert.deepEqual([tidy.view()!.items[0]!.id, tidy.view()!.items[0]!.title], [old, '(3) Oldal 1'], 'a title may count')
   k.spaces = [space(1, { urls: ['https://bolt1.hu/masik'] })]
   await tidy.look()
   assert.notEqual(tidy.view()!.items[0]!.id, old)
@@ -135,6 +138,12 @@ test('what the owner should look at twice is marked; what cannot be told says so
 
 test('of an address only the domain is told', () => {
   assert.deepEqual(['https://a.hu:8443/x/y?code=1#z', 'https://nev:jelszo@a.hu/', 'about:blank', undefined, 'file:///home/x/titok.html', 'chrome://settings'].map(pageOf), ['a.hu:8443', 'a.hu', 'üres lap', 'üres lap', 'fájl a gépen', 'belső lap'])
+})
+
+test('every domain that would close is told', () => {
+  assert.equal(pagesOf(['https://a.hu/1?x=1', 'https://a.hu/2', 'https://b.hu/']), 'a.hu, b.hu')
+  assert.equal(pagesOf(['a', 'b', 'c', 'd', 'e'].map((x) => `https://${x}.hu/`)), 'a.hu, b.hu, c.hu és még 2')
+  assert.equal(pagesOf([]), 'üres lap')
 })
 
 test('the phone gets whole cards, a few at a time, the plain ones first', async (t) => {
@@ -185,7 +194,7 @@ test('the closing script closes exactly the unchanged space', async () => {
   const end = async (spaces: Record<string, unknown>[], during?: () => void): Promise<[Closed, number[]]> => { const r = await runScript(closeScript(want!), spaces, during); return [parseClosed(r.out), r.closed] }
   assert.deepEqual(await end([raw(1), raw(2)]), ['closed', [1]])
   assert.deepEqual(await end([raw(2)]), ['gone', []])
-  for (const more of [{ touchedAt: 2001 }, { createdAt: 1001 }, { ownership: 'user' }, { session: 'z' }, { pane: { id: '%2', socket: '/tmp/x' } }, { url: 'https://a.hu/masik' }, { runPids: [process.pid] }]) assert.deepEqual(await end([raw(1, more)]), ['used', []], JSON.stringify(more))
+  for (const more of [{ touchedAt: 2001 }, { createdAt: 1001 }, { ownership: 'user' }, { session: 'z' }, { reusedByAnotherInvocation: true }, { pane: { id: '%2', socket: '/tmp/x' } }, { url: 'https://a.hu/masik' }, { runPids: [process.pid] }]) assert.deepEqual(await end([raw(1, more)]), ['used', []], JSON.stringify(more))
   // Its agent comes back while the page is looked into.
   const mine = raw(1)
   assert.deepEqual(await end([mine], () => { mine.touchedAt = 5000 }), ['used', []])

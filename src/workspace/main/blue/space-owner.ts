@@ -17,12 +17,15 @@ export interface Proc {
   /** The agent sessions its environment names. */
   sessions: readonly string[]
   pane: PaneRef | null
+  /** Claude Code's own note of its session, not one it may have inherited. */
+  noted?: true
   /** Its environment cannot be read. */
   blind?: true
 }
 /** gone: tmux says so. startedAt: of the panel's first program; null when it was not seen. */
 export type PaneLook = 'gone' | 'unknown' | { startedAt: number | null }
-export interface Opened { session: string | null; pane: PaneRef | null; createdAt: number }
+/** The browser writes down who opened a space, and only that a later run used it (`reused`), not whose run that was. */
+export interface Opened { session: string | null; pane: PaneRef | null; createdAt: number; reused: boolean }
 export interface Verdict { state: 'orphan' | 'alive' | 'unknown'; /** For the owner. */ why: string }
 
 /** The kernel counts in hundredths from its start, whose own time is a whole second: near the line a program counts as the older one. */
@@ -59,14 +62,19 @@ export function judge(space: Opened, procs: readonly Proc[] | null, look: PaneLo
     if (there.some(isAgent)) return alive('A paneljében még ugyanaz az ügynök fut.')
     if (there.some((p) => p.kind !== 'shell')) return unknown('A paneljéből még fut egy program.')
   }
+  // Its first agent is gone, but another may have worked in it since.
+  if (space.reused) return unknown('Később is használták, és a böngésző nem jegyzi fel, melyik ügynök.')
   if (!pane) return unknown('Nem tmux-panelből nyitották, és a munkamenete nem látszik.')
-  if (session) {
-    // One that began later may have taken the session up again.
-    const known = new Set(procs.flatMap((p) => { const l = p.sessions.length ? leader(p) : undefined; return l ? [l.pid] : [] }))
-    const program = /^[0-9a-f]{8}-[0-9a-f]{4}-([47])/i.exec(session)?.[1]
-    const may = (p: Proc): boolean => isAgent(p) && !older(p) && !(program === '4' && p.kind === 'codex') && !(program === '7' && p.kind === 'claude')
-    if (procs.some((p) => may(p) && !known.has(p.pid))) return unknown('Fut egy újabb ügynök, amelyről nem látszik, hogy ezt a munkamenetet folytatja-e.')
-  }
+  // One that began later may have taken the session up again. Only a Claude Code says which one it has, in its note or to its
+  // children; what stands in an agent's own environment may be inherited, and a Codex names its thread nowhere.
+  const known = new Set(procs.flatMap((p) => {
+    if (p.noted) return [p.pid]
+    const l = !isAgent(p) && p.sessions.length ? leader(p) : undefined
+    return l?.kind === 'claude' ? [l.pid] : []
+  }))
+  const program = session && /^[0-9a-f]{8}-[0-9a-f]{4}-([47])/i.exec(session)?.[1]
+  const may = (p: Proc): boolean => isAgent(p) && !older(p) && !(program === '4' && p.kind === 'codex') && !(program === '7' && p.kind === 'claude')
+  if (procs.some((p) => may(p) && !(session && known.has(p.pid)))) return unknown('Fut egy újabb ügynök, amelyről nem látszik, hogy ezt a munkamenetet folytatja-e.')
   if (look === 'unknown') return unknown('A tmux nem válaszolt, ezért nem látszik, megvan-e a panelje.')
   if (look === 'gone') return { state: 'orphan', why: session ? 'Az ügynök panelje bezárult, és a munkamenete sem fut.' : 'Az ügynök panelje bezárult.' }
   if (look.startedAt === null) return unknown('Nem látszik, mióta van meg a panelje.')
@@ -100,12 +108,13 @@ export function parseProc(o: { pid: number; stat: string; args: string; env: str
     pane: /^%\d+$/.test(id) && socket.startsWith('/') ? { id, socket } : null, ...(o.env === null ? { blind: true as const } : {}) }
 }
 
-/** Everything of this user that runs; null where /proc does not say it. */
+/** Everything of this user that runs; null where /proc does not say it, or not all of it. */
 export async function readProcs(root = '/proc'): Promise<Proc[] | null> {
   if (process.platform !== 'linux') return null
   const bootAt = Number(/^btime (\d+)$/m.exec(await readFile(`${root}/stat`, 'utf8').catch(() => ''))?.[1]) * 1000
   if (!bootAt) return null
   const me = process.getuid?.()
+  const ended = (err: unknown): boolean => /^(?:ENOENT|ESRCH)$/.test(String((err as NodeJS.ErrnoException).code))
   const all = await Promise.all((await readdir(root)).filter((n) => /^\d+$/.test(n)).map(async (n): Promise<Proc[]> => {
     const dir = `${root}/${n}`
     try {
@@ -116,11 +125,11 @@ export async function readProcs(root = '/proc'): Promise<Proc[] | null> {
       if (!p) return []
       // Claude Code writes its own session down here; its children name it too, but it does not always have one.
       const home = p.kind === 'claude' && env !== null ? /(?:^|\0)CLAUDE_CONFIG_DIR=([^\0]+)/.exec(env)?.[1] ?? path.join(homedir(), '.claude') : null
-      const noted = home && await readFile(path.join(home, 'sessions', `${n}.json`), 'utf8').then((t) => (JSON.parse(t) as { sessionId?: unknown }).sessionId, () => null)
-      return [typeof noted === 'string' && !p.sessions.includes(noted) ? { ...p, sessions: [...p.sessions, noted] } : p]
-    } catch { return [] } // ended meanwhile
-  }))
-  return all.flat()
+      const noted = home && await readFile(path.join(home, 'sessions', `${n}.json`), 'utf8').then((t) => (JSON.parse(t) as { sessionId?: unknown }).sessionId).catch(() => null)
+      return [typeof noted === 'string' ? { ...p, noted: true, sessions: [...new Set([...p.sessions, noted])] } : p]
+    } catch (err) { if (ended(err)) return []; throw err }
+  })).catch(() => null)
+  return all?.flat() ?? null
 }
 
 /** The panels of one tmux server. */

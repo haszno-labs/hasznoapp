@@ -5,7 +5,7 @@ import { judge, lookAtPane, parseProc, readProcs, type Opened, type Proc } from 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222'
 const T = 1_800_000_000_000, MIN = 60_000
 const pane = { id: '%7', socket: '/tmp/tmux-1000/default' }
-const space: Opened = { session: A, pane, createdAt: T }
+const space: Opened = { session: A, pane, createdAt: T, reused: false }
 const proc = (pid: number, more: Partial<Proc> = {}): Proc => ({ pid, parent: 1, startedAt: T - 60 * MIN, kind: 'other', sessions: [], pane: null, ...more })
 /** An agent in a panel, and one of its helpers that names its session. */
 const agent = (pid: number, session: string | null, more: Partial<Proc> = {}): Proc[] =>
@@ -42,15 +42,22 @@ test('tmux gave the same number out again: the new agent there is not its owner'
   const v = judge(space, newcomer, again)
   assert.equal(v.state, 'orphan')
   assert.match(v.why, /másik panel kapta meg/)
-  assert.equal(state(newcomer, again, { ...space, session: null }), 'orphan')
+  assert.equal(state(newcomer, again, { ...space, session: null }), 'unknown', 'nothing says it is not the same agent again')
   // …but when it has taken the old session up, it is.
   assert.equal(state(agent(10, A, { startedAt: T + 11 * MIN }), again), 'alive')
   // The same number on another tmux server says nothing of this one.
   assert.equal(state(agent(10, B, { pane: { ...pane, socket: '/tmp/tmux-1000/other' } }), 'gone'), 'orphan')
 })
 
+test('another agent may have worked in it since: unknown, whoever opened it', () => {
+  const reused = { ...space, reused: true }
+  assert.equal(state([], 'gone', reused), 'unknown')
+  assert.equal(state([shell], there, reused), 'unknown')
+  assert.equal(state(agent(10, A), 'gone', reused), 'alive')
+})
+
 test('whatever stays open is unknown, never left behind', () => {
-  const none = { session: null, pane: null, createdAt: T }
+  const none = { session: null, pane: null, createdAt: T, reused: false }
   assert.equal(state([], 'gone', none), 'unknown')
   assert.equal(state(null, 'gone'), 'unknown')
   assert.equal(state([], 'unknown'), 'unknown')
@@ -64,6 +71,11 @@ test('whatever stays open is unknown, never left behind', () => {
   // A newer Claude Code that does not say its session may be the same one again; a Codex cannot be.
   assert.equal(state([shell, ...agent(10, null, { startedAt: T + MIN })], there), 'unknown')
   assert.equal(state([shell, ...agent(10, null, { startedAt: T + MIN, kind: 'codex' })], there), 'orphan')
+  // A Codex thread taken up again: what its environment names it may have inherited, and so may a Claude Code.
+  const thread = { ...space, session: '33333333-3333-7333-8333-333333333333' }
+  assert.equal(state(agent(10, B, { kind: 'codex', pane: null, sessions: [B], startedAt: T + MIN }), 'gone', thread), 'unknown')
+  assert.equal(state([proc(10, { kind: 'claude', sessions: [B], startedAt: T + MIN })], 'gone'), 'unknown')
+  assert.equal(state([proc(10, { kind: 'claude', sessions: [B], noted: true, startedAt: T + MIN })], 'gone'), 'orphan')
   // Near the line it counts as the older one.
   assert.equal(state([shell, ...agent(10, B, { startedAt: T + 2000 })], there), 'alive')
 })
