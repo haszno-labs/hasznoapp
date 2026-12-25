@@ -302,11 +302,11 @@ test('a message to a busy panel is tried again until it goes', { skip }, (t) => 
   r.knobs.busy = 2
   assert.match((await r.tool('message_machine', { ...ONE, text: 'Folytasd' })).content[0]!.text!, /^Queued/)
   assert.equal(r.did('send').length, 1)
-  await tick(t, 14_999)
+  await tick(t, 999)
   assert.equal(r.did('send').length, 1)
   await tick(t, 1)
   assert.equal(r.did('send').length, 2)
-  await tick(t, 15_000)
+  await tick(t, 1000)
   assert.equal(r.did('send').length, 3)
   await tick(t, 60_000)
   assert.equal(r.did('send').length, 3)
@@ -317,10 +317,36 @@ test('after ten minutes of a busy panel BLUE is told it was not delivered', { sk
   mockClock(t)
   r.knobs.busy = Infinity
   await r.tool('message_machine', { ...ONE, text: 'Folytasd' })
-  for (let i = 0; i < 40; i++) await tick(t, 15_000)
+  // 1, 1, 2, 2, 3, 5 and 6 seconds, then every ten.
+  for (const s of [1, 1, 2, 2, 3, 5, 6, ...Array<number>(57).fill(10)]) await tick(t, s * 1000)
+  assert.equal(r.told().includes('nem ment el'), false)
+  await tick(t, 10_000)
   await until(t, () => r.told().includes('nem ment el'), 250)
   await tick(t, 60_000)
-  assert.equal(r.did('send').length, 41)
+  assert.equal(r.did('send').length, 66)
+}))
+
+test('a message that went through cue is not sent again, and BLUE knows which way it went', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  r.knobs.mail = true
+  assert.match((await r.tool('message_machine', { ...ONE, text: 'Folytasd' })).content[0]!.text!, /^Sent through cue/)
+  await tick(t, 60_000)
+  assert.equal(r.did('send').length, 1)
+  assert.equal(r.told().includes('nem ment el'), false)
+}))
+
+test('after the owner\'s yes the message goes through cue too', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.mail = true
+  await r.tool('message_machine', { ...ONE, text: 'Folytasd' })
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.told().includes('a cue-n át ment el'))
+}))
+
+test('the owner\'s own words are only ever typed', { skip }, (t) => rig(t, true, async (r) => {
+  r.knobs.mail = true
+  assert.equal(await r.call('blue.machineSay', ONE.id, 'Folytasd'), 'sent')
+  r.knobs.busy = 1
+  assert.equal(await r.call('blue.machineSay', ONE.id, 'Folytasd'), 'queued')
 }))
 
 test('a followed agent that stops is told once, a panel that is gone too', { skip }, (t) => rig(t, false, async (r) => {

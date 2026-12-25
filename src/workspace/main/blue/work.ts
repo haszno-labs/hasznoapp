@@ -12,7 +12,7 @@ import { createSafeGit } from './collide'
 import { projectId, workId } from './far'
 import type { MayStart } from './limits'
 import { cleanName, cleanText, oneLine, visible } from './logic'
-import { PanelLeft, type Machine, type MachineAgent } from './machine'
+import { notSure, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { namesPlace } from './outward'
 import type { createTrees, MadeTree, Removed } from './tree'
 
@@ -393,6 +393,7 @@ export function createWork(deps: WorkDeps): {
     if (err instanceof UserError) return err
     const why = err instanceof Error ? err.message : ''
     if (err instanceof PanelLeft && why.includes('asks a question')) return new UserError('A panel megnyílt, de az ügynök előbb kérdez valamit, például hogy megbízol-e a mappában. Válaszolj neki a paneljében, aztán küldd el neki a feladatot.')
+    if (notSure(err)) return new UserError('A panel megnyílt, de nem látom, hogy az ügynök megkapta-e a feladatot. Nézd meg a panelt a terminálodban, mielőtt újra elküldöd.')
     if (err instanceof PanelLeft) return new UserError('A panel megnyílt, de a feladat nem jutott el az ügynökhöz. Nézd meg a panelt a terminálodban.')
     if (why.startsWith('No tmux')) return new UserError('Nem fut tmux a gépeden. Indítsd el, és próbáld újra.')
     if (why.includes('memory')) return new UserError('Kevés a szabad memória a gépeden, ezért most nem indul új ügynök.')

@@ -89,6 +89,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - BLUE látja azokat a tmux-paneleket, amelyekben Claude Code vagy Codex fut, és a futó `fcc-worker` munkásokat, ha van ilyen a gépen.
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
+  Az elküldést ellenőrzi: akkor számít elküldöttnek, ha a szöveg eltűnt a Claude Code beviteli sorából. Ha ez nem látszik, azt mondja, hogy nem biztos benne, és nem küldi újra magától. Az egyik panel nem várat egy másikat.
+  Ha a sor foglalt (épp írsz, görgetsz, vagy kérdés van nyitva), és az ügynököt olyan cue indította, amelyik ismeri a `cue msg` parancsot, az üzenet a **cue postaládáján** át megy, gépelés nélkül: a pihenő
+  ügynök azonnal megkapja, a dolgozó a következő lépésénél, a félbehagyott szöveged pedig megmarad. A Claude Code az ilyen üzenetről jelzi az ügynöknek, hogy nem a felhasználójától jött, ezért a te saját üzeneteid mindig a beviteli sorba mennek.
+  Enélkül BLUE eleinte másodpercenként, később tíz másodpercenként próbálja újra, legfeljebb tíz percig.
 - **Terminált is használhat** (külön kapcsoló az **Egész gép** alatt, alapból ki): BLUE látja a sima terminálablakaidat a tmuxban és az appban, és ha a feladathoz kell, parancsot futtat a gépeden.
   Minden egyes parancsot előbb te olvasol el és hagysz jóvá, a **Kérdezés nélkül irányíthat** mellett is; ha BLUE telefonról is irányíthatja a gépet, a telefonon is megteheted. Pontosan a kiírt parancs fut le, egyszer, a te jogaiddal,
   külön „BLUE parancs” tmux-ablakban; a te ablakaidba BLUE nem ír. Ha a parancs jelszót vagy választ kér, azt te írod be abban az ablakban. BLUE megkapja, hogyan ért véget, és az utolsó sorait (a kulcsnak látszó részek nélkül).

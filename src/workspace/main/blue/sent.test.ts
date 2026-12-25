@@ -54,7 +54,8 @@ for (const [why, words, open] of [
     assert.match(error!, words)
     assert.doesNotMatch(error!, /TITOK/)
     assert.deepEqual([(await r.state()).asks.map((a) => a.id), r.did('send').length], [open ? [id] : [], 1])
-    if (why === 'left' || why === 'unsure') assert.match(r.told(), /ezért ne küldd újra/)
+    if (why === 'left') assert.match(r.told(), /ezért ne küldd újra/)
+    if (why === 'unsure') assert.match(r.told(), /Nem biztos, hogy az üzenet megérkezett .*mielőtt újra küldöd/)
     if (open) {
       assert.match(r.told(), /nyitva maradt a tulajdonosnál/)
       await until(t, () => r.phone.state?.asks.some((a) => a.id === id) === true)
