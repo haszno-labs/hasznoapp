@@ -3,6 +3,8 @@
 import type { OwnPull } from './repo'
 import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
+import type { Chat } from './chat'
+import { createChatSender, wantedChats } from './chat-send'
 import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
@@ -240,6 +242,8 @@ export interface PhoneDeps {
   shops(key: string): Promise<BlueShop[]>
   /** A picture the phone may have at this very moment (JPEG, base64), or null. */
   picture(key: string, id: string): { data: string; caption: string; video?: boolean } | null
+  /** The conversation of a panel (its id in panels) that the phone may read at this very moment, or null. */
+  chat?(key: string, id: string): Promise<Chat | null>
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
   /** The Hungarian words for the phone about a command that failed. */
@@ -293,6 +297,9 @@ export function createPhone(deps: PhoneDeps): Phone {
   let pullsUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
+  const chats = createChatSender({ now: deps.now, log: deps.log })
+  /** For a server that knows no chats of the panels yet. */
+  let chatsUntil = -Infinity
   /** One request at a time, and one command at a time. */
   let net: Promise<void> = Promise.resolve(), work: Promise<void> = Promise.resolve()
 
@@ -326,6 +333,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     // One still on its way must not arrive for a key or a link that is no more.
     dropUploads.abort()
     dropUploads = new AbortController()
+    chats.forget()
+    chatsUntil = -Infinity
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
@@ -430,6 +439,10 @@ export function createPhone(deps: PhoneDeps): Phone {
     }
     if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats; delete state.ideas }
     if (deps.now() < leanUntil) { delete state.chats; delete state.ideas; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
+    if (deps.now() < Math.max(chatsUntil, handsUntil, untimedUntil, leanUntil, plainUntil)) {
+      state.panels &&= state.panels.map(({ chat: _chat, ...p }) => p)
+      state.questions &&= state.questions.map(({ agent: _agent, ...q }) => q)
+    }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -468,6 +481,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       show('other')
       return BACKOFF_MAX
     }
+    if (status === 400 && (state.panels?.some((p) => p.chat) || state.questions?.some((q) => q.agent))) { chatsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
@@ -483,6 +497,16 @@ export function createPhone(deps: PhoneDeps): Phone {
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
     show('connected')
     sendPictures(view.messages.flatMap((m) => m.picture ?? []), token)
+    // Only what the phone was offered with this very state.
+    chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), {
+      same: current,
+      read: async (id) => await deps.chat?.(token, id) ?? null,
+      send: async (agent, chat, signal) => (await deps.fetch(url('/api/blue/device/chat'), {
+        method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ device: deps.memory.device(), agent, chat })
+      })).status
+    })
     for (const raw of (body.commands as unknown[]).slice(0, COMMANDS_MAX)) {
       const c = parseCommand(raw)
       if (c) take(c, token, askedAt)
@@ -588,6 +612,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       dead = true
       clear()
       dropUploads.abort()
+      chats.forget()
     }
   }
 }

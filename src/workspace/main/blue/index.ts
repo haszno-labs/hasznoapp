@@ -13,6 +13,7 @@ import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, 
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
+import type { Chat } from './chat'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
@@ -38,6 +39,7 @@ import { createPlan, Unsettled } from './plan'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
+import { createRecords } from './record'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, type Panels } from './tmux'
@@ -2723,6 +2725,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const choices = new Map<string, Choice>()
       if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id).catch(() => null); if (c) choices.set(w.id, c) }))
       const known = seenProjects?.all ?? []
+      seenAgents = { at: now(), list: agents }
       const seen = farOf(agents, waiting, mine, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
       const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
       seenFar = { at: now(), words, picks: mayPick, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
@@ -2792,6 +2795,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       throw new UserError(err instanceof PanelBusy ? BUSY_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
+  }
+  let seenAgents: { at: number; list: MachineAgent[] } = { at: -Infinity, list: [] }
+  const records = createRecords({ home: homedir(), read: async (id) => (await machine()).read(id) })
+  /** The conversation of one panel, for the owner's phone: with the switches a message to it needs, asked again once it was read. */
+  async function chatThere(key: string, id: string): Promise<Chat | null> {
+    const may = (): boolean => access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
+    if (!may()) return null
+    // The sync before this has just looked at the panels.
+    const a = (now() - seenAgents.at < FAR_MS ? seenAgents.list : await (await machine()).list()).find((x) => x.kind !== 'worker' && taskId(x) === id)
+    if (!a || !may()) return null
+    const chat = await records.chat(a)
+    return may() ? chat : null
   }
   /** The owner's stop button beside one agent on the phone. A panel gets one Escape and stays open; an fcc-worker and a member of the team end. */
   async function haltOne(id: string, alive: () => boolean): Promise<void> {
@@ -2887,7 +2902,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     why: 'Valaki a gépeden futtatta ezt: blue phone on. Csak akkor mondj igent, ha te kérted.',
     details: [
       { label: 'Telefonról is irányíthatja a gépet', value: 'BLUE a telefonos üzeneted után is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást és leállítást te hagysz jóvá.' },
-      { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott.' },
+      { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott. A gép többi ügynökének beszélgetését is megnyithatod ott: amit írtál nekik, amit válaszoltak, és a lépéseiket.' },
       { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue phone off' }
     ]
   })
@@ -3090,6 +3105,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const jpeg = r && caption !== null ? pictures.read(r.id, id, m?.video) : null
       return jpeg && caption !== null ? { data: jpeg.toString('base64'), caption, ...(m?.video ? { video: true } : {}) } : null
     },
+    chat: chatThere,
     async command(c: PhoneCommand, alive) {
       await ready
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
