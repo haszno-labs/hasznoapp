@@ -4,11 +4,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import type { BlueRun, BlueState, WorkspaceMainContext } from '../../types'
+import type { BlueMessage, BlueRun, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
-import { parseSaved, type PhoneHandled } from './logic'
-import { createPhone, fitState, parseCommand, KEPT_HERE, phoneDetails, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
+import { BLUE_ID, parseSaved, type PhoneHandled } from './logic'
+import { createPhone, fitState, parseCommand, KEPT_HERE, phoneDetails, phoneView, type PhoneView, PICTURE_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
 
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const DEVICE = '00000000-0000-4000-8000-0000000000dd'
@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -845,4 +845,38 @@ test('the earlier tasks go to the phone: the newest first, only the owner\'s own
   const chats = (words: boolean): unknown => phoneView({ run: null, past: list, words, status: 'none', approvals: 0 }).chats?.map((c) => [c.title, c.state, c.summary])
   assert.deepEqual(chats(false), [['Feladat 5', 'finished', null], ['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', null], ['Feladat 1', 'finished', 'Kész 1']])
   assert.deepEqual(chats(true), [['Feladat 5', 'finished', 'Kész 5'], ['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', 'Kész 3'], ['Feladat 1', 'finished', 'Kész 1']])
+})
+
+test('the owner\'s file is named by its id, never sent up, and takes no place of a picture', async () => {
+  const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const file = (n: number): BlueMessage => ({ at: '2026-12-25T10:00:00Z', from: 'owner', to: BLUE_ID, kind: 'message', text: `fájl ${n}`, file: { id: id(n), name: 'a.csv', kind: 'csv', size: 3 } })
+  const picture = (n: number): BlueMessage => ({ at: '2026-12-25T10:00:00Z', from: BLUE_ID, to: 'owner', kind: 'message', text: `kép ${n}`, picture: id(n) })
+  const view = (messages: BlueMessage[]): PhoneView => phoneView({ run: { id: '1', goal: 'x', createdAt: '2026-12-25T10:00:00Z', state: 'running', shop: null, summary: null, agents: [], messages, survey: false, shopOnly: false, sawMachine: false, draft: null }, status: 'running', approvals: 0 })
+  const ids = (messages: BlueMessage[]): string[] => view(messages).messages.flatMap((m) => m.picture ?? [])
+  const pictures = [1, 2, 3, 4, 5, 6].map(picture)
+  const files = [11, 12, 13, 14, 15, 16, 17].map(file)
+  // Six places for each, the newest first.
+  assert.deepEqual(ids([picture(0), ...pictures, ...files]), [1, 2, 3, 4, 5, 6, 12, 13, 14, 15, 16, 17].map(id))
+  // A server that takes files gets them all, though it does not know pairsAgain; one that does not know the field takes six ids in all.
+  for (const [n, takes, last] of [[6, true, [12, 13, 14, 15, 16, 17]], [6, false, []], [4, false, [16, 17]], [0, false, [12, 13, 14, 15, 16, 17]]] as const) {
+    const t = rig()
+    t.takesFiles = true
+    t.messages = view([...pictures.slice(0, n), ...files]).messages
+    t.respond = (s) => s.url.endsWith('/picture') ? new Response(null, { status: 204 })
+      : s.body.state && (s.body.state.pairsAgain || (!takes && s.body.state.takesFiles) || s.body.state.messages.filter((m) => m.picture).length > (takes ? 12 : 6)) ? new Response('{}', { status: 400 }) : answer()
+    await t.on()
+    await t.pass(12_000)
+    assert.deepEqual([t.phone.status().link, t.sent.flatMap((s) => s.body.state ?? []).at(-1)!.messages.flatMap((m) => m.picture ?? [])], ['connected', [...pictures.slice(0, n).map((m) => m.picture), ...last.map(id)]])
+  }
+  // As after a restart: nothing has been sent up yet.
+  const t = rig()
+  t.messages = view([picture(1), file(11)]).messages
+  t.respond = (s) => s.url.endsWith('/picture') ? new Response(null, { status: 204 }) : answer()
+  await t.on()
+  await t.pass(6000)
+  assert.deepEqual(t.sent.filter((s) => s.url.endsWith('/picture')).map((s) => (s.body as unknown as { id: string }).id), [id(1)])
+  const states = t.sent.flatMap((s) => s.body.state ?? [])
+  assert.deepEqual(states[0]!.messages.map((m) => m.picture), [undefined, id(11)])
+  assert.deepEqual(states.at(-1)!.messages.map((m) => m.picture), [id(1), id(11)])
+  assert.ok(states.every((s) => s.messages.every((m) => !('file' in m))))
 })

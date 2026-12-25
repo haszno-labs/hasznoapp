@@ -151,20 +151,20 @@ test('each older server gets all it knows: the newest fields go first, in any mi
         return state && fieldsOf(state).some((f) => refuses.includes(f)) ? new Response('{}', { status: 400 }) : new Response(JSON.stringify({ commands: [], pollSeconds: 3 }))
       }) as typeof fetch,
       view: async () => ({ ...phoneView({ run: { ...newRun(), ideas: { topic: 'x', state: 'done', startedAt: at, endedAt: at, thinkers: [], choosing: 'done', list: [] }, agents: [...newRun().agents, { id: 'w', name: 'Panni', page: 'home', state: 'working', pane: null }], prompts: ['Tovább'], pulls: [{ repo: 'a/b', number: 1, title: 'x', state: 'open', additions: 1, deletions: 1, files: 1 }] }, status: 'running', approvals: 0, pulls: true, steps: [],
-        member: () => ({ id: uuid(3), since: at, account: 'claude4' }), past: [{ ...newRun(), id: '0', ownWords: true }] }), permissions: { free: true, accounts: false, machine: true, words: false }, pulls: [{ repo: 'a/b', number: 2, title: 'y', added: 1, removed: 0, draft: false, checks: 'passed' as const }], done: [ended(1)], questions: [{ id: uuid(5), name: 'x', kind: 'permission' as const, text: 'Mehet?', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }], projects: ['bolt'], takesPictures: true as const,
+        member: () => ({ id: uuid(3), since: at, account: 'claude4' }), past: [{ ...newRun(), id: '0', ownWords: true }] }), permissions: { free: true, accounts: false, machine: true, words: false }, pulls: [{ repo: 'a/b', number: 2, title: 'y', added: 1, removed: 0, draft: false, checks: 'passed' as const }], done: [ended(1)], questions: [{ id: uuid(5), name: 'x', kind: 'permission' as const, text: 'Mehet?', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }], projects: ['bolt'], takesPictures: true as const, takesFiles: true as const,
         panels: [{ id: uuid(4), name: 'x', state: 'working' as const, kind: 'claude' as const, own: true as const, stops: true as const, takes: true as const, since: at, account: 'claude4', project: 'bolt', doing: 'x' }] }),
       shops: async () => [], picture: () => null, command: async () => undefined, explain: String,
       memory: { device: () => 'd', find: () => undefined, answered: () => [], remember: () => true }, changed: () => undefined, log: () => undefined
     })
     await phone.set(true)
-    for (let i = 0; i < 28; i++) { waits.shift()?.(); now += 3000; for (let j = 0; j < 100; j++) await new Promise((done) => setImmediate(done)) }
+    for (let i = 0; i < 44; i++) { waits.shift()?.(); now += 3000; for (let j = 0; j < 100; j++) await new Promise((done) => setImmediate(done)) }
     const { link } = phone.status()
     phone.dispose()
     return { states, link }
   }
-  const PAIRS = ['pairsAgain'], older = [IDEAS, IDS, LEAN, OLD]
-  // Of the first four a server may lack any; it has the older ones only when it has all before them.
-  const free = [PAIRS, OURS, HANDS, PULLS]
+  const PAIRS = ['pairsAgain'], FILES = ['takesFiles'], older = [IDEAS, IDS, LEAN, OLD]
+  // Of the first five a server may lack any; it has the older ones only when it has all before them.
+  const free = [PAIRS, FILES, OURS, HANDS, PULLS]
   const servers = [...Array.from({ length: 2 ** free.length }, (_, bits) => free.filter((_g, i) => bits & 1 << i)), ...older.map((_, i) => [...free, ...older.slice(0, i + 1)])]
   for (const refuses of servers) {
     const { states, link } = await run(refuses.flat())

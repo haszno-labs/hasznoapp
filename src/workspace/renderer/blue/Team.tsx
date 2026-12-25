@@ -1,6 +1,6 @@
 // A running team: tabs over one column (the conversation, what changed, the tmux panels), the asks and the composer under it.
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ExternalLink, Square } from 'lucide-react'
+import { ArrowLeft, ExternalLink, FileText, Square } from 'lucide-react'
 import type { BlueMessage, BlueRun, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
@@ -103,6 +103,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 return <div key={i} className="flex flex-col gap-4">
                   {turn.ask && <Bubble meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
                   {turn.ask?.picture && <div className="ml-auto w-full max-w-[85%] sm:max-w-xs"><Shot runId={run.id} id={turn.ask.picture} caption="A képed" /></div>}
+                  {turn.ask?.file && <p className="ml-auto flex max-w-[85%] items-center gap-2 text-sm text-muted-foreground"><FileText aria-hidden className="size-4 shrink-0" /><span className="min-w-0 truncate">{turn.ask.file.name}</span></p>}
                   <article aria-label="BLUE válasza" className="flex flex-col gap-2">
                     <Status run={run} steps={turn.steps} label={last ? now : 'Kész'} mood={last ? mood : null} />
                     {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}{m.picture ? <Shot runId={run.id} id={m.picture} caption={m.text} video={m.video} /> : <Answer>{m.text}</Answer>}</div>)}
