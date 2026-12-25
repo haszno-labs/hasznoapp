@@ -87,6 +87,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
 - Ha van a gépen cue, minden Claude Code-nál látja a **cue-profilt és a Claude-fiókot**, az újat pedig a mappa profiljával indítja, menü nélkül. Kérésedre más profillal vagy fiókkal is; ez rajta van a jóváhagyó kártyán.
+- **Több Claude-fiók ([authmux](https://github.com/opencue/authmux)):** ha több fiókkal is be vagy jelentkezve (pl. `claude4`, `claude5`), BLUE látja őket, és azt is, melyik keretéből mennyi fogyott el.
+  Új ügynököt vagy egy terv lépését bármelyikkel elindíthatja: ha megnevezed, vagy ha az alapértelmezett fiók kerete fogytán van. A fiók neve rajta van a kártyán, és mindig te hagyod jóvá.
+  A már nyitott panel a saját fiókjával megy tovább. A számokat a Claude Code állapotsora küldi a Hasznónak (a haszno.com telepítője állítja be), az app onnan olvassa; ha nincs adat, a fiók attól még használható.
+  Belépni, fiókot hozzáadni vagy törölni BLUE nem tud: ezt te teszed meg a terminálban (`authmux parallel --login <név> --fresh --require-distinct`).
 - Ha van a gépen gx, BLUE megnézi, **mi fut és mi vár**: a szabad memóriát, a helyi és a szerveres ellenőrzések sorát, és hogy egy repóban mi áll beolvasztásra. Csak olvassa ezeket.
 - Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
   üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.
@@ -129,6 +133,8 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   Látod a többi ügynök nevét és azt a kérdésüket is, amely legalább egy perce áll, és válaszolni is tudsz rá: a válaszod annak az ügynöknek a beviteli
   sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. Engedélykérésre a telefonról nem lehet válaszolni. A **+** gombbal projektet is
   választhatsz: a telefon csak a projektek nevét kapja meg, a mappájukat nem.
+- **Terminálból:** `blue phone` kiírja a két kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
+  bejelentkezve, egy jóváhagyó kártyán tudod, a parancs maga semmit nem kapcsol be. Ha egy ügynököd a bejelentkezett böngésződet is használja, elvileg ott ő is megnyomhatja az Igent.
 - **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
   **A telefonon BLUE válaszai is olvashatók** kapcsolóval, a legutóbbi 12 lépésnél, rövidítve (a gép többi ügynökének képernyőjét és a nekik írt üzenetet így sem); ami kulcsnak vagy jelszónak látszik, azt az app kitakarja.
 - **Git és pull requestek:** BLUE megnézheti egy projekt gitjét és PR-jeit, és beolvaszthat egyet, de csak a te jóváhagyásod után. A kártya a

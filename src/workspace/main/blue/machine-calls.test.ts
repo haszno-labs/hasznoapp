@@ -1,10 +1,11 @@
 // BLUE leading the computer's agents: what waits for the owner's yes, what is tried again and followed, what is dropped.
 // The agents and tmux are stand-ins: nothing here touches a real panel.
+import { request } from 'node:http'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { BlueState } from '../../types'
+import type { BlueState, ProviderUsage } from '../../types'
 import { agent, CHOICE, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const START = { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki\u202e a hibát' }
@@ -526,8 +527,8 @@ test('a run started from the phone without a webshop reaches the computer too, o
 
 test('BLUE sees how gx and cue stand, and the owner sees a chosen profile, account and work tree before the yes', { skip }, (t) => rig(t, false, async (r) => {
   const rigged = async (args = {}): Promise<unknown> => JSON.parse((await r.tool('rig_machine', args)).content[0]!.text!)
-  assert.deepEqual(await rigged(), { gx: { waitingInAll: 0 } })
-  assert.deepEqual(await rigged({ folder: '~/blue', profiles: true }), { gx: { waitingInAll: 0 }, profile: 'core', profiles: ['core', 'haszno-dev'] })
+  assert.deepEqual(await rigged(), { gx: { waitingInAll: 0 }, accounts: [] })
+  assert.deepEqual(await rigged({ folder: '~/blue', profiles: true }), { gx: { waitingInAll: 0 }, profile: 'core', accounts: [], profiles: ['core', 'haszno-dev'] })
   for (const folder of ['/usr', '~/nincs', '~']) assert.equal((await r.tool('rig_machine', { folder })).isError, true)
 
   assert.equal((await r.tool('start_machine', { ...START, profile: 'nincs' })).isError, true)
@@ -546,6 +547,66 @@ test('another profile or account always waits for the owner, also when BLUE may 
   await r.tool('start_machine', { ...START, account: 'claude4' })
   assert.equal((await r.state()).asks.length, 1)
   assert.equal(r.calls.length, 0)
+}))
+
+const claudePlan = (usedPct: number): ProviderUsage => ({ provider: 'claude', state: 'ok', plan: null, windows: [{ label: '5 óra', usedPct, resetsAt: null }], measuredAt: null })
+test('BLUE sees what each Claude account has left, and one that is used up does not hold back another', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.plans = [claudePlan(100)]
+  r.knobs.accountUse = { claude4: 10 }
+  const said = async (name: string, args = {}): Promise<string> => (await r.tool(name, args)).content[0]!.text!
+  const { defaultAccount, accounts } = JSON.parse(await said('rig_machine'))
+  assert.deepEqual([defaultAccount.windows[0].usedPct, accounts[0].name, accounts[0].windows[0].usedPct], [100, 'claude4', 10])
+  assert.match(await said('agent_advice', { kind: 'hard' }), /account "claude4"/)
+  const full = await r.tool('start_machine', START)
+  assert.equal(full.isError, true)
+  assert.match(full.content[0]!.text!, /used up.*"claude4" has 90% left/)
+  assert.equal((await r.tool('start_machine', { ...START, account: 'claude4' })).isError, undefined)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.did('open').length === 1)
+  assert.equal((r.did('open')[0]![1] as { account?: string }).account, 'claude4')
+}))
+
+test('a step of a plan runs on the account the owner has seen on the card', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  r.knobs.plans = [claudePlan(100)]
+  r.knobs.accountUse = { claude4: 10 }
+  const [one, two] = STEPS
+  const propose = async (...steps: unknown[]): Promise<boolean> => (await r.tool('propose_plan', { title: 'Cél', steps })).isError === true
+  assert.equal(await propose({ ...one, account: 'claude9' }, two), true)
+  assert.equal(await propose(one, { ...two, account: 'claude4' }), true)
+  assert.equal(await propose({ name: 'Egy', agent: ONE.id, task: 'x', account: 'claude4' }, two), true)
+  assert.equal(await propose({ ...one, account: 'claude4' }, two), false)
+  const ask = (await r.asks())[0]!
+  assert.deepEqual(ask.steps!.map((s) => s.account), ['claude4', undefined])
+  await r.call('blue.answer', ask.id, true)
+  await until(t, () => r.did('open').length === 2, 250)
+  assert.deepEqual(r.did('open').map((c) => (c[1] as { account?: string }).account), ['claude4', undefined])
+}))
+
+test('a step whose account is used up does not hold back a step on another one', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  r.knobs.accountUse = { claude4: 10 }
+  const [one, , three] = STEPS
+  const steps = [one, { ...three, account: 'claude4' }]
+  r.knobs.plans = [claudePlan(100)]
+  const early = await r.tool('propose_plan', { title: 'Cél', steps })
+  assert.equal(early.isError, true)
+  assert.match(early.content[0]!.text!, /^Egy: .*used up.*"claude4" has 90% left/)
+  r.knobs.plans = [claudePlan(50)]
+  assert.equal((await r.tool('propose_plan', { title: 'Cél', steps })).isError, undefined)
+  r.knobs.plans = [claudePlan(100)]
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.did('open').length === 1, 250)
+  assert.equal((r.did('open')[0]![1] as { account?: string }).account, 'claude4')
+  assert.equal((await states(r))![0], 'waiting')
+  r.knobs.plans = [claudePlan(50)]
+  await until(t, () => r.did('open').length === 2, 250)
+}))
+
+test('the card names the account of a panel that is open already', { skip }, (t) => rig(t, true, async (r) => {
+  r.knobs.agents = [agent(1, { state: 'idle', folder: '/tmp/bolt-a', account: 'claude4' })]
+  assert.equal((await r.tool('propose_plan', { title: 'Cél', steps: [{ name: 'Egy', agent: ONE.id, task: 'x', account: '' }, STEPS[1]] })).isError, undefined)
+  assert.deepEqual((await r.asks())[0]!.steps!.map((s) => s.account), ['claude4', undefined])
 }))
 
 test('the words BLUE ends its turn with come into the chat, once, and not beside the same words', { skip }, (t) => rig(t, false, async (r) => {
@@ -568,4 +629,61 @@ test('the words BLUE ends its turn with come into the chat, once, and not beside
   end('Kész vagyok.')
   await until(t, async () => (await said()).length === 4)
   assert.deepEqual(await said(), ['Két ügynök dolgozik.', 'Megnézem.', 'Kész vagyok.', 'Kész vagyok.'])
+}))
+
+const terminal = (r: Rig, method: string, at: string): Promise<{ code: number; text: string }> => new Promise((resolve, reject) => {
+  request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: at, method }, (res) => {
+    let text = ''
+    res.setEncoding('utf8').on('data', (d: string) => { text += d }).on('end', () => resolve({ code: res.statusCode!, text }))
+  }).on('error', reject).end()
+})
+
+/** The app asks the phone's server every two seconds, and an answer goes back with the turn after. */
+async function heard(done: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (await done()) return
+    await new Promise((next) => setTimeout(next, 100))
+  }
+  assert.fail('did not happen')
+}
+
+test('`blue phone on` switches nothing on until the owner says yes on the phone; off works at once', { skip }, (t) => rig(t, false, async (r) => {
+  await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400) // no phone is linked
+  await phoned(t, r)
+  const on = async (): Promise<boolean[]> => { const s = await r.state(); return [s.machinePhone, s.machinePhoneWords] }
+  const wanted = async (): Promise<string> => {
+    assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 200)
+    await heard(() => r.phone.state!.asks.length === 1)
+    return r.phone.state!.asks[0]!.id
+  }
+  const first = await wanted()
+  assert.equal(r.phone.state!.asks[0]!.risk, 'high')
+  assert.deepEqual(await on(), [false, false])
+  // Asked again it is the same one.
+  await terminal(r, 'POST', '/phone?to=on')
+  r.knobs.inbox.push({ ...answer(31, first), text: 'no' })
+  await heard(() => r.phone.state!.asks.length === 0)
+  assert.deepEqual(await on(), [false, false])
+  assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400) // not again right after a no
+  r.knobs.skew += 11 * 60_000
+  // One that has run out is no yes any more.
+  const late = await wanted()
+  r.knobs.skew += 11 * 60_000
+  r.knobs.inbox.push(answer(32, late))
+  await heard(() => r.phone.acks.some((a) => a.id === id(32)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(32))!.ok, await on()], [false, [false, false]])
+  await heard(() => r.phone.state!.asks.length === 0)
+  // On its own line: the inbox is another list after the wait.
+  const again = await wanted()
+  r.knobs.inbox.push(answer(33, again))
+  await heard(() => r.phone.acks.some((a) => a.id === id(33)))
+  assert.equal(r.phone.acks.find((a) => a.id === id(33))!.error, undefined)
+  await heard(async () => (await on()).every(Boolean))
+  assert.match((await terminal(r, 'GET', '/phone')).text, /irányíthatja a gépet: be\n.*olvashatók: be/)
+  await r.call('blue.stop')
+  assert.match((await terminal(r, 'GET', '/phone')).text, /irányíthatja a gépet: be\n.*olvashatók: be/)
+  assert.equal((await terminal(r, 'POST', '/phone?to=off')).code, 200)
+  assert.deepEqual(await on(), [false, false])
+  await r.call('blue.phone', false)
 }))

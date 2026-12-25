@@ -8,7 +8,7 @@ import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, visible } from './logic'
-import { claudeWords, createPrograms, setupOfProcess, type Setup } from './programs'
+import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { wants } from './waiting'
 
 export interface MachineAgent {
@@ -261,6 +261,15 @@ export function createMachine(deps: MachineDeps): Machine {
     return found
   }
   const split = (id: string): { server: string; pane: string } => { const [, server, pane] = id.split(':'); return { server, pane } }
+  /** The settings folder a new window of the session would get for Claude Code; '' for none. */
+  async function inherited(server: string, session: string): Promise<string> {
+    for (const at of [['-t', `${session}:`], ['-g']]) {
+      const line = (await tmux(server, ['show-environment', ...at, 'CLAUDE_CONFIG_DIR']).catch(() => '')).trim()
+      if (line === '-CLAUDE_CONFIG_DIR') return ''
+      if (line.startsWith('CLAUDE_CONFIG_DIR=')) return line.slice('CLAUDE_CONFIG_DIR='.length)
+    }
+    return ''
+  }
   const capture = (server: string, pane: string): Promise<string> => tmux(server, ['capture-pane', '-p', '-J', '-S', '-60', '-t', pane])
   /** The screen says more than the title: a question, a permission, or work under way. */
   async function withState(a: MachineAgent): Promise<MachineAgent> {
@@ -393,8 +402,10 @@ export function createMachine(deps: MachineDeps): Machine {
         if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw new Error('Less than 2 GB of memory is available on this computer; no new agent now.')
         if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`)
         const shell = command(kind, [...words, ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
+        // A tmux started from a session of another account hands that account on. BLUE was asked for the default one.
+        const clean = kind === 'claude' && !account && setupOf(await inherited(server, session)).account ? ['/usr/bin/env', '-u', 'CLAUDE_CONFIG_DIR'] : []
         // tmux expands # in the folder, so it is doubled. -d: the owner's view stays where it is.
-        const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), shell.file, ...shell.args])
+        const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), ...clean, shell.file, ...shell.args])
         const pane = out.trim()
         if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
         await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
