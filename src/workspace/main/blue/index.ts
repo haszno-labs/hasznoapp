@@ -13,12 +13,13 @@ import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, 
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, createGh, type CheckMark, type Checked } from './check'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
+import type { Chat } from './chat'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
-import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, QUESTIONS_MAX, workOf, type Choice, type FarWork } from './far'
+import { createClock, createRest, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, QUESTIONS_MAX, workOf, type Choice, type FarWork } from './far'
 import { judge, lookAtPane, readProcs, type Verdict } from './space-owner'
 import { createTidy, REST_MS, type Space } from './tidy'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
@@ -42,6 +43,7 @@ import { createPlan, Unsettled } from './plan'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
+import { createRecords } from './record'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, type Panels } from './tmux'
@@ -282,6 +284,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let saving: Promise<void> = Promise.resolve()
   let changes = 0, stored = 0
   const toJson = (): string => JSON.stringify({ version: 1, freeAll: true, ...saved })
+  /** The second switch for the phone, with a run or without. */
+  const wordsOn = (): boolean => saved.machine && saved.machinePhoneWords !== null && saved.machinePhoneWords === saved.machinePhone
+  let wordsWere = wordsOn()
   function changed(): void {
     changes++
     saving = saving.then(async () => {
@@ -294,7 +299,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       stored = upTo
     }).catch((err) => main.log('blue: save', err))
     show()
-    phone?.poke()
+    if (wordsWere && !wordsOn()) phone?.withdraw()
+    else phone?.poke()
+    wordsWere = wordsOn()
   }
   function show(): void {
     void state().then((s) => {
@@ -2975,7 +2982,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return now() - seenPulls.okAt < PULLS_GOOD_MS ? seenPulls.list : []
   }
   const standing = createStanding(now, () => phone?.watched() === true)
-  const panelClock = createClock(now), teamClock = createClock(now)
+  const panelClock = createClock(now), panelRest = createRest(now), teamClock = createClock(now)
   /** The blocked commands the owner answered "Ne fusson le" on the phone: the panel, its questionId and its choiceId. */
   const leftBlocked = new Map<string, { asked: string; choice: string }>()
   let seenFar: { at: number; words: boolean; picks: boolean; far: Far; agents: MachineAgent[] } | null = null
@@ -3004,7 +3011,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const known = [...all, ...(words ? await trees.list() : []).map((t) => ({ path: t.path, name: all.find((p) => p.path === t.root)?.name ?? path.basename(t.root) }))]
       // The agents of a workflow stand in its own picture.
       const seen = farOf(agents.filter((a) => !flows.owns(a.id)), waiting, open, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
-      const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
+      const busy = seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })), work = panelClock(busy), rest = panelRest(busy)
+      const since = (id: string): string | undefined => work(id) ?? rest(id)
       seenFar = { at: now(), words, picks: mayPick, agents, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
       return seenFar.far
     } catch (err) {
@@ -3082,6 +3090,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       throw new UserError(err instanceof PanelBusy ? BUSY_THERE : notSure(err) ? NOT_SURE_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
+  }
+  const records = createRecords({ home: homedir(), read: async (id) => (await machine()).read(id) })
+  /** The conversation of one panel, for the owner's phone: with the switches a message to it needs, asked again once it was read. */
+  async function chatThere(key: string, id: string, before?: string): Promise<Chat | null> {
+    const may = (): boolean => access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
+    if (!may()) return null
+    // The sync before this has just looked at the panels.
+    const a = (seenFar && now() - seenFar.at < FAR_MS ? seenFar.agents : await (await machine()).list()).find((x) => x.kind !== 'worker' && taskId(x) === id)
+    if (!a || !may()) return null
+    const chat = before === undefined ? await records.chat(a) : await records.older(a, before)
+    return may() ? chat : null
   }
   /** The owner's stop button beside one agent on the phone. A panel gets one Escape and stays open; an fcc-worker and a member of the team end. */
   async function haltOne(id: string, alive: () => boolean): Promise<void> {
@@ -3182,7 +3201,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     why: 'Valaki a gépeden futtatta ezt: blue phone on. Csak akkor mondj igent, ha te kérted.',
     details: [
       { label: 'Telefonról is irányíthatja a gépet', value: 'BLUE a telefonos üzeneted után is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást és leállítást te hagysz jóvá.' },
-      { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott.' },
+      { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott. A gép többi ügynökének beszélgetését is megnyithatod ott: amit írtál nekik, amit válaszoltak, és a lépéseiket.' },
       { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue phone off' }
     ]
   })
@@ -3423,6 +3442,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const jpeg = r && caption !== null ? pictures.read(r.id, id, m?.video) : null
       return jpeg && caption !== null ? { data: jpeg.toString('base64'), caption, ...(m?.video ? { video: true } : {}) } : null
     },
+    chat: chatThere,
     async command(c: PhoneCommand, alive) {
       await ready
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')

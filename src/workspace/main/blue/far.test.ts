@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { homedir } from 'node:os'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
-import { CHOICE_MAX, choiceId, createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
+import { CHOICE_MAX, choiceId, createClock, createRest, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
 import type { MachineAgent } from './machine'
 
 const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `✳ Ablak ${n}`, where: `a:0.${n} titkos-mappa`, folder: '/home/x/titkos-mappa', state: 'idle', ...more })
@@ -11,8 +12,9 @@ test('a panel goes out as a name and a state; folder, place and panel id stay', 
   const agents = [agent(1, { state: 'working' }), agent(2), agent(3, { state: 'permission' }), agent(4, { kind: 'worker', state: 'running', title: 'fordítás' }), agent(5, { kind: 'worker', state: 'done' })]
   const far = farOf(agents, [asks(2)], [asks(2)], true)
   const claude = (n: number) => ({ id: taskId(agent(n)), kind: 'claude' })
-  assert.deepEqual(far.panels, [{ name: 'Ablak 1', state: 'working', ...claude(1), stops: true, takes: true }, { name: 'Ablak 2', state: 'waiting', ...claude(2) }, { name: 'Ablak 3', state: 'waiting', ...claude(3) }, { name: 'fordítás', state: 'working', id: taskId(agent(4, { kind: 'worker' })), kind: 'worker', stops: true }])
-  assert.deepEqual(far.questions, [{ id: questionId(asks(2)), name: 'Ablak 2', kind: 'question', text: 'Kék legyen?' }])
+  // Its conversation may be opened while it waits too; a worker has none.
+  assert.deepEqual(far.panels, [{ name: 'Ablak 1', state: 'working', ...claude(1), stops: true, takes: true, chat: true }, { name: 'Ablak 2', state: 'waiting', ...claude(2), chat: true }, { name: 'Ablak 3', state: 'waiting', ...claude(3), chat: true }, { name: 'fordítás', state: 'working', id: taskId(agent(4, { kind: 'worker' })), kind: 'worker', stops: true }])
+  assert.deepEqual(far.questions, [{ id: questionId(asks(2)), agent: far.panels[1]!.id, name: 'Ablak 2', kind: 'question', text: 'Kék legyen?' }])
   assert.doesNotMatch(JSON.stringify(far), /titkos|tmux|%\d/)
 })
 
@@ -20,7 +22,7 @@ test('an open choice goes out whole with its options, or not as a choice at all'
   const open = { text: 'Fusson?\n1. Igen\n2. Nem', options: [{ key: '1', label: 'Igen' }, { key: '2', label: 'Nem' }] }
   const asked = [asks(1, { kind: 'permission' })]
   const far = (text = open.text, words = true) => farOf([agent(1)], asked, asked, words, undefined, new Map([[asked[0]!.id, { ...open, text }]])).questions[0]!
-  assert.deepEqual(far(), { id: choiceId(agent(1), open.text), name: 'Ablak 1', kind: 'permission', text: open.text, options: open.options })
+  assert.deepEqual(far(), { id: choiceId(agent(1), open.text), agent: taskId(agent(1)), name: 'Ablak 1', kind: 'permission', text: open.text, options: open.options })
   assert.notEqual(far().id, far(`${open.text}!`).id)
   assert.notEqual(choiceId(agent(1), open.text), choiceId(agent(1, { pid: 7 }), open.text))
   for (const no of [far('x'.repeat(CHOICE_MAX + 1)), far('Fusson?\nrm -rf \u200dbuild'), far(open.text, false)]) assert.deepEqual([no.id, no.options], [questionId(asked[0]!), undefined])
@@ -95,6 +97,19 @@ test('the time runs from when an agent was seen to begin; what ran before the fi
   assert.deepEqual(look('a', 'b'), [undefined, undefined])
 })
 
+test('the time of a rest runs from the end of the work; one that has not worked yet, or rested at the first look, has none', () => {
+  let now = Date.parse('2026-12-25T10:00:00.000Z')
+  const clock = createRest(() => now)
+  const look = (a: boolean, b?: boolean) => { const since = clock([{ id: 'a', busy: a }, ...(b === undefined ? [] : [{ id: 'b', busy: b }])]); return [since('a'), since('b')] }
+  assert.deepEqual(look(false), [undefined, undefined])
+  now += 20_000
+  assert.deepEqual(look(true, false), [undefined, undefined])
+  now += 20_000
+  assert.deepEqual(look(false, true), ['2026-12-25T10:00:40.000Z', undefined])
+  now += 20_000
+  assert.deepEqual(look(false, false), ['2026-12-25T10:00:40.000Z', '2026-12-25T10:01:00.000Z'])
+})
+
 test('another agent in the same panel has another id, so an old stop button does not reach it', () => {
   assert.notEqual(taskId(agent(1, { pid: 10 })), taskId(agent(1, { pid: 11 })))
 })
@@ -103,5 +118,14 @@ test('no folder of the computer goes out in a last line, and a web address stays
   for (const [line, told] of [
     ['cwd:/home/x/ugyfelek/titkos-kft', 'cwd:…/titkos-kft'], ['at file:///home/x/ugyfelek/a.js:3', 'at …/a.js:3'], ['Read(~/munka/titok/b.ts)', 'Read(…/b.ts)'],
     ['error in /home/x/a.ts:1:2', 'error in …/a.ts:1:2'], ['nézd: https://haszno.com/app/blue és api/src/blue', 'nézd: https://haszno.com/app/blue és api/src/blue'], ['http://localhost:5173/a/b', 'http://localhost:5173/a/b'],
+    // After a line break inside JSON or an option, with two strokes, in another program's address, and in quotes with spaces.
+    ['{"file":"a\\n/home/x/ugyfel-kft/b.pdf"}', '{"file":"a\\n…/b.pdf"}'], ['gcc -I/home/x/ugyfel-kft/inc -L~/ugyfel-kft/lib', 'gcc -I…/inc -L…/lib'], ['//home/x/ugyfel-kft/a', '…/a'], ['vscode://file/home/x/ugyfel-kft/a.ts:3', '…/a.ts:3'],
+    ['ls "/home/x/Ügyfelek Kft/2026 számla/a.pdf" b', 'ls "…/a.pdf" b'], ['ls /home/x/Ügyfelek\\ Kft/a.pdf', 'ls …/a.pdf'], ['cat $HOME/ugyfel-kft/a', 'cat …/a'],
+    // The home folder's name is somebody's name.
+    ['cd /home/x && ls /Users/x/', 'cd ~ && ls ~/'], ['A /home/x. Kész', 'A ~. Kész'],
+    ['postgres://[elrejtve]@db/x/y wss://a.hu/b/c //cdn.a.hu/b/c.js // src/a/b', 'postgres://[elrejtve]@db/x/y wss://a.hu/b/c //cdn.a.hu/b/c.js // src/a/b'], ['--- a/src/x.ts </div></section>', '--- a/src/x.ts </div></section>']
   ] as const) assert.equal(short(line), told)
+  // …and this computer's own goes out nowhere, unless it says nothing (/root).
+  const home = homedir()
+  if (/^\/[^/]+\/./.test(home)) assert.equal(short(`${home} http://localhost${home}/a ${home.replace(/[^A-Za-z0-9]/g, '-')}-bolt ${home}bolt/a`), '~ http://localhost~/a ~-bolt …/a')
 })
