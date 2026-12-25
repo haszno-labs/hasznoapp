@@ -169,10 +169,11 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       const items = add(card, 'ul', 'detail')
       for (const risk of risks) add(items, 'li', '', risk)
       const actions = add(card, 'div', 'actions')
-      const yes = add(actions, 'button', '', 'Értem, kapcsolom')
-      yes.onclick = () => bridge.repoLink(fullName, true)
-      add(actions, 'button', 'secondary', 'Mégse').onclick = () => bridge.repoRiskClose()
-      if (inside || waiting) yes.focus()
+      add(actions, 'button', '', 'Értem, kapcsolom').onclick = () => bridge.repoLink(fullName, true)
+      const no = add(actions, 'button', 'secondary', 'Mégse')
+      no.onclick = () => bridge.repoRiskClose()
+      // Never on the accepting one: a second Enter must not accept what was not read yet.
+      if (inside || waiting) no.focus()
       return
     }
     if (repos.phase === 'no-github') {

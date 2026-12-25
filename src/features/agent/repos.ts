@@ -99,14 +99,16 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
     }
   }
 
+  function load(): Promise<void> {
+    // A list read during a linking could miss the new repository.
+    if (view.linking) return Promise.resolve()
+    const task = loading ??= read(round).finally(() => { if (loading === task) loading = null })
+    return task
+  }
+
   return {
     view: (): ReposView => view,
-    load(): Promise<void> {
-      // A list read during a linking could miss the new repository.
-      if (view.linking) return Promise.resolve()
-      const task = loading ??= read(round).finally(() => { if (loading === task) loading = null })
-      return task
-    },
+    load,
     toggle(id: number): void {
       if (!view.linked.some((repo) => repo.id === id)) return
       view = { ...view, attached: view.attached.includes(id) ? view.attached.filter((one) => one !== id) : [...view.attached, id] }
@@ -145,8 +147,8 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
       changed()
       if (!next.message) return
       // It may be linked after all (a lost answer, or done on the page): the list tells.
-      await read(mine)
-      if (mine !== round || !view.available.some((repo) => repo.fullName === fullName)) return
+      await load()
+      if (mine !== round || view.linking || !view.available.some((repo) => repo.fullName === fullName)) return
       view = { ...view, message: next.message }
       changed()
     },

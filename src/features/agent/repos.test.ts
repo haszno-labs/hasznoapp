@@ -130,6 +130,23 @@ test('a refused linking says why and leaves the repository in the list', async (
   assert.equal(repos.view().linking, null)
 })
 
+test('a second try during the reload after a failed one is not overwritten', async () => {
+  let tries = 0
+  const { sessionFetch } = server({ ...lists, 'POST ': () => ++tries === 1
+    ? Response.json({ error: 'Most nem megy.' }, { status: 502 })
+    : Response.json(repo(2, 'me/app'), { status: 201 }) })
+  let second: Promise<void> | undefined
+  const repos = createRepos(origin, sessionFetch, () => {
+    if (tries === 1 && !repos.view().linking) second ??= Promise.resolve().then(() => repos.link('me/app'))
+  })
+  await repos.load()
+  await repos.link('me/app')
+  await second
+  assert.equal(tries, 2)
+  assert.deepEqual(repos.view().linked.map(({ id }) => id), [1, 2])
+  assert.equal(repos.view().message, '')
+})
+
 test('an answer that arrives after an account switch is dropped', async () => {
   let answer!: (value: Response) => void
   const { sessionFetch } = server({ ...lists, 'GET ': () => new Promise<Response>((resolve) => { answer = resolve }) })
