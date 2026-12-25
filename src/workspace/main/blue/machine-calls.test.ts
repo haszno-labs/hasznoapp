@@ -828,4 +828,7 @@ test('a run at rest does not hold back the new version; work and an open ask do'
   await r.tool('interrupt_machine', ONE)
   assert.equal((await r.asks()).length, 1)
   assert.deepEqual([r.busy(), r.busy(true)], [true, true])
+  // The open ask lives in this app only, also once the run has ended.
+  await r.tool('finish_run', { summary: 'Kész.' })
+  if ((await r.asks()).length) assert.equal(r.busy(true), true)
 }))

@@ -3156,10 +3156,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
      *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
     busy: (asked = false): boolean => {
       const r = run()
-      if (starting || ownerRetries.size > 0) return true
+      // These live in this app's memory only, also after the run has ended.
+      if (starting || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || planOpen || phone?.busy()) return true
       if (r?.state !== 'running') return false
       if (r.agents.find((a) => a.id === BLUE_ID)?.state === 'working' || activeWorkers(r).some((a) => a.state === 'working') || r.ideas?.state === 'running') return true
-      if (asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || planOpen) return true
       // What the agents of this run began with is known to this app only: BLUE may still check or merge their work.
       const quiet = marks.size > 0 || agentTrees.size > 0 ? QUIET_WORK_MS : QUIET_MS
       return !asked && now() - Date.parse(r.messages.at(-1)?.at ?? r.createdAt) < quiet

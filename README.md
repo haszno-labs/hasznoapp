@@ -123,7 +123,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
   Ezért a gépnek és az appnak bekapcsolva kell maradnia, és módosítási jogú Haszno-kulcs kell (a bolt tulajdonosáé).
-- **Ami a haszno.com-on át megy:** a te üzeneteid, a legutóbbi tíz feladatod első sora és összefoglalója (a gépnél beírtaké is; ha BLUE közben a gépedet is nézte, az összefoglaló csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval), BLUE neked írt válaszai és összefoglalója, az összegyűjtött ötletek (ha BLUE a gépen is dolgozott, csak az, hogy hol tart), a mentett vázlatok listája, az ügynökök neve és állapota,
+- **Ami a haszno.com-on át megy:** az app verziója, a te üzeneteid, a legutóbbi tíz feladatod első sora és összefoglalója (a gépnél beírtaké is; ha BLUE közben a gépedet is nézte, az összefoglaló csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval), BLUE neked írt válaszai és összefoglalója, az összegyűjtött ötletek (ha BLUE a gépen is dolgozott, csak az, hogy hol tart), a mentett vázlatok listája, az ügynökök neve és állapota,
   a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
   lista és a javaslatok nem; ha BLUE az ügynökök kérdéseire is válaszol, a rád hagyott kérdések száma igen, a szövegük csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
   Ettől a kapcsolótól függetlenül az app a Haszno-kulcsoddal elküldi BLUE azon eszközeinek a nevét, amelyek visszautasítást kaptak vagy hibára futottak (és hogy BLUE vagy egy munkása hívta-e), valamint azt,
@@ -178,7 +178,7 @@ A panel jelzi, ha valami hiányzik („bekötve / nincs beállítva / frissítsd
 Az app indításkor és utána 10 percenként megnézi, van-e új verzió. Windowson és Linux AppImage-ben **kattintás nélkül**
 letölti és telepíti: újraindul, ha legalább 1 perce a tálcán van, vagy ha 10 perce senki nem nyúlt a géphez. A nyitott
 munkaterület az újraindulás után újra megnyílik. Nem indul újra, amíg BLUE, a csapata, egy általa követett ügynök vagy egy
-terminál dolgozik, kérés vár a válaszodra, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
+terminál dolgozik, a munkaterületen használt parancssor vagy el nem küldött szöveg van nyitva, kérés vár a válaszodra, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
 a nyitott oldalon; ilyenkor kilépéskor települ, vagy azonnal az **Újraindítás** gombra. Ha BLUE feladata nyitva van, de épp
 pihen, az nem akadály: az utolsó üzenete után 2 perccel (ha a csapata munkáját még átnézheti, 30 perccel) mehet, és
 az újraindulás után ugyanott folytatja. Kikapcsolható: **Beállítások → Automatikus frissítés**; ekkor a **Frissítés** gombra vár.

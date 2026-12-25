@@ -334,6 +334,7 @@ let updateCard: ReturnType<typeof CreateUpdateCard> | null = null
 
 function handleUpdateStatus(status: UpdateStatus): void {
   lastUpdateStatus = status
+  if (status.state === 'not-available' || status.state === 'error') autoRestart?.forget()
   if (status.state === 'downloading' && !status.quiet) {
     win?.setProgressBar(Math.max(0, Math.min(1, status.percent / 100)))
   } else {
@@ -779,7 +780,7 @@ function installFeatures(): void {
           const s = lastUpdateStatus
           const next = s && (s.state === 'available' || s.state === 'downloading' || s.state === 'downloaded') ? s : null
           // A .deb asks for the computer's password, and macOS opens the installer in the browser.
-          const here = next?.state === 'available' && next.manual === true || next?.state === 'downloaded' && !['AppImage', 'nsis'].includes(next.packageType)
+          const here = next !== null && next !== undefined && process.platform !== 'win32' && !(process.platform === 'linux' && process.env.APPIMAGE)
           return { version: app.getVersion(), asked: autoRestart?.asked() ?? false, ...(next?.version ? { next: next.version } : {}), ...(here ? { here: true as const } : {}) }
         },
         update: async () => {

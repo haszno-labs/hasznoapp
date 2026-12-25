@@ -6,6 +6,7 @@ import { markValid, mayRestart } from './auto-restart-logic'
 
 const CHECK_MS = 60_000
 const markFile = (userData: string): string => path.join(userData, 'restart-hidden')
+const triedFile = (userData: string): string => path.join(userData, 'restart-tried')
 const workspaceFile = (userData: string): string => path.join(userData, 'restart-workspace')
 /** This long the owner's „Frissítés most” from the phone holds. */
 const ASKED_MS = 2 * 60 * 60_000
@@ -47,9 +48,11 @@ const hasDraft = (wc: WebContents): Promise<boolean> => ask(wc, "[...document.qu
 export function installAutoRestart(
   ctx: AppContext, userData: string,
   deps: { /** The version that waits for a restart. */ ready(): string | null; /** asked: only what a restart would really cut off counts. */ busy(asked: boolean): boolean; ignoreWindow(): BrowserWindow | null; workspace(): BrowserWindow | null; restart(): void }
-): { /** The owner wants the new version: as soon as nothing works, without waiting for a quiet hour. */ ask(): void; asked(): boolean; dispose(): void } {
+): { /** The owner wants the new version: as soon as nothing works, without waiting for a quiet hour. */ ask(): void; asked(): boolean; /** There is nothing newer, or it cannot be had: the wish is over. */ forget(): void; dispose(): void } {
   let hiddenSince: number | null = null
+  // Kept over the restart: an install that brings the old version back is not tried over and over.
   let tried: string | null = null
+  try { tried = fs.readFileSync(triedFile(userData), 'utf8') } catch { /* none yet */ }
   let downloads = 0
   let askedAt = -Infinity
   const asked = (): boolean => Date.now() - askedAt < ASKED_MS
@@ -114,6 +117,7 @@ export function installAutoRestart(
       if (w.isDestroyed() || !allowed(w, version)) return
       // Once per version: whatever stops the restart, the next quit installs it.
       tried = version
+      try { if (version) fs.writeFileSync(triedFile(userData), version) } catch { /* only this run knows it */ }
       if (!w.isVisible() && !w.isMinimized()) {
         try { fs.writeFileSync(markFile(userData), String(Date.now())) } catch { /* it comes back on screen */ }
       }
@@ -144,6 +148,7 @@ export function installAutoRestart(
       setTimeout(check, 5000).unref?.()
     },
     asked,
+    forget: () => { askedAt = -Infinity },
     dispose: () => {
       clearInterval(timer)
       session.defaultSession.removeListener('will-download', onDownload)

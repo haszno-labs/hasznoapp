@@ -261,6 +261,8 @@ export interface Phone {
   set(on: boolean): Promise<void>
   /** Something the phone shows may have changed. */
   poke(): void
+  /** A command of the phone is being carried out, or waits for its turn. */
+  busy(): boolean
   /** The app is closing: nothing more starts, the link stays. */
   dispose(): void
 }
@@ -544,6 +546,7 @@ export function createPhone(deps: PhoneDeps): Phone {
 
   return {
     status: () => ({ link, note }),
+    busy: () => running !== null || queued.size > 0,
     set(next) {
       if (dead) return Promise.resolve()
       if (next) {
