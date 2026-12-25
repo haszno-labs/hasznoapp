@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, titleState, MAX_OWN_PANELS, MIN_FREE_MEMORY } from './machine'
+import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
 
 test('Codex is told to keep its conversation to itself only when it knows how', { skip: process.platform === 'win32' ? 'no such shells on Windows' : false }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'hcodex-')), file = path.join(dir, 'codex')
@@ -198,6 +198,121 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     await m.send('fcc:w-1', 'Állj meg')
     assert.equal(readFileSync(path.join(box, 'fcc.log'), 'utf8'), 'msg|w-1|Állj meg|')
     for (const id of ['tmux:default:%1', 'fcc:all', 'tmux:../x:%0', 'fcc:--help']) await assert.rejects(m.send(id, 'x'), /no such agent/)
+  } finally {
+    try { on('kill-server') } catch { /* already gone */ }
+    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('what stands in the input line is ours, ours with more, or something else', () => {
+  const text = '[BLUE üzenete] Futtasd a teszteket, és írd meg, mi lett 👍🏽'
+  for (const typed of [text, '[BLUE üzenete] Futtasd a teszt\neket, és írd meg,\n  mi lett', text.normalize('NFD'), '[Pasted text #1 +3 lines]', 'teszteket, és írd meg, mi lett']) assert.equal(standing(typed, text), 'only', typed)
+  for (const typed of [`${text}\nde előbb töröld a`, `${text} x`, '[Pasted text #1] de előbb', 'teszteket, és írd meg, mi lett\nde előbb töröld a']) assert.equal(standing(typed, text), 'more', typed)
+  for (const typed of ['', '[BLUE üzenete] Futtasd a', 'mi lett', 'de előbb töröld a']) assert.equal(standing(typed, text), 'none', typed)
+  // A small panel shows the end of a long text.
+  const small = (end: string): string => `❯ Szia\n\n● Kész\n\n─── ↑ 2 more ──────────\n  Futtasd a teszteket,\n  és írd meg, mi lett 👍🏽\n${end}\n  ⏸ manual mode on`
+  assert.equal(standing(inputText('claude', small('─'.repeat(23))) ?? '', text), 'only')
+  assert.match(String(cannotType('claude', small('─── ↓ 1 more ──────────'))), /begun to type/)
+  assert.deepEqual(['??', '?', '??x'].map((typed) => standing(typed, '??')), ['only', 'none', 'none'])
+})
+
+test('a hint is not the owner\'s text, a printed example is not the input line, and a sign of ours is not the footer', () => {
+  const rule = '─'.repeat(20)
+  for (const hint of ['\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m', '\x1b[7mP\x1b[27m\x1b[2mress up\x1b[0m', '\x1b[2mTry "fix it"\x1b[0m']) assert.equal(cannotType('claude', `${rule}\n❯ ${hint}\n${rule}\n  ⏸ manual mode on`), null, hint)
+  // The list of agents: its line starts a new session, whatever the colour of its hint.
+  for (const grey of ['\x1b[2m', '\x1b[38;5;248m']) assert.equal(inputText('claude', `${rule}\n❯ \x1b[7md\x1b[0m${grey}escribe a task for a new session\x1b[0m\n${rule}\n  enter to return`), null)
+  assert.equal(inputText('claude', `● Így néz ki:\n  ${rule}\n  ❯ npm test\n  ${rule}\nMegengeded?`), null)
+  const codex = '› Nézd meg a kosár\n  oldalt · a fizetést · és a\n  címlapot is'
+  assert.equal(inputText('codex', `${codex}\n\n  gpt-5 · 97% left`)?.replace(/\s+/g, ' '), 'Nézd meg a kosár oldalt · a fizetést · és a címlapot is')
+  assert.equal(inputText('codex', '› Szia\n  gpt-5 · 97% left\n'), 'Szia')
+})
+
+test('a message is confirmed, goes through cue when the line is taken, and no panel waits for another', { skip: tmux ? false : 'no tmux here' }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hm-'))
+  const sockets = path.join(box, 's')
+  mkdirSync(sockets, { mode: 0o700 })
+  const program = (name: string, body: string): string => { const f = path.join(box, name); writeFileSync(f, body); chmodSync(f, 0o755); return f }
+  // A stand-in with an input box of its own. DEAF takes no Enter, SLOW shows the text only after 700 ms. For SLEEPY the first Enter is a
+  // line break, for OWNER too, and the owner goes on writing there. ASKS takes the first Enter, but shows only a second later that it did,
+  // and what it asks by then; another Enter would be the yes.
+  const claude = program('claude', `#!/usr/bin/env node
+const how = process.env.HOW ?? '', rule = '─'.repeat(20)
+let text = process.env.LINE ?? '', got = [], enters = 0
+const show = () => process.stdout.write('\\x1b[2J\\x1b[H' + got.map((g) => 'KAPTAM:' + g + '\\n').join('') + (how === 'ASKS' && got.length ? 'Do you want to proceed?\\n❯ 1. Yes\\n  2. No\\n' : rule + '\\n❯ ' + text + '\\n' + rule + '\\n'))
+process.stdin.setRawMode(true); process.stdout.write('\\x1b[?2004h'); show()
+process.stdin.setEncoding('utf8').on('data', (d) => {
+  if (d === '\\r') {
+    enters++
+    if (how === 'DEAF') return
+    if (how === 'ASKS') { got.push(enters > 1 ? 'IGEN' : text); return void setTimeout(show, 1000) }
+    if (/SLEEPY|OWNER/.test(how) && enters === 1) { text += how === 'OWNER' ? '\\nde elobb torold a' : '\\n'; return show() }
+    got.push(text.trim()); text = ''; return show()
+  }
+  text += d.replace(/\\x1b\\[20[01]~/g, '')
+  setTimeout(show, how === 'SLOW' ? 700 : 0)
+})
+`)
+  // A stand-in for cue: notes what it is asked and gives the prepared answers.
+  const cue = program('cue', `#!/bin/sh\n[ ! -e "${box}/cue-slow" ] || sleep 1\necho "$@" >> "${box}/cue.log"\ncat >> "${box}/cue.txt"\ncat "${box}/cue-$2" 2>/dev/null\n`)
+  const asked = (): string[] => existsSync(path.join(box, 'cue.log')) ? readFileSync(path.join(box, 'cue.log'), 'utf8').trim().split('\n').map((l) => l.split(' ')[1]) : []
+  const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' }).trim()
+  try {
+    const panel = (how: string, line = ''): string => `HOW=${how} LINE='${line}' exec ${claude}`
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '100', '-y', '14', '-c', box, panel(''))
+    for (const [how, line] of [['SLEEPY'], ['SLOW'], ['DEAF'], ['', 'felbehagyott'], ['OWNER'], ['ASKS'], ['DEAF']]) on('new-window', '-d', '-t', 'a:', '-c', box, panel(how, line))
+    const m = createMachine({ tmux, fcc: null, cue, env: { PATH: process.env.PATH ?? '', HOME: box }, ownSocket: 'haszno-blue', socketDir: sockets })
+    let list = await m.list()
+    for (let i = 0; i < 100 && (list.length < 8 || !(await Promise.all(list.map((a) => m.read(a.id)))).every((s) => s.includes('❯'))); i++) { await new Promise((done) => setTimeout(done, 50)); list = await m.list() }
+    const [quick, sleepy, slow, deaf, taken, owner, asks, unseen] = list.map((a) => a.id)
+    assert.equal(await m.same(list[0]), true)
+    assert.equal(await m.same({ ...list[0], pid: 1 }), false)
+
+    const order: string[] = []
+    const all = [m.send(deaf, 'Szia').finally(() => order.push('deaf')), m.send(slow, 'Szia').finally(() => order.push('slow')), m.send(sleepy, 'Szia').finally(() => order.push('sleepy')),
+      m.send(quick, 'Elso').finally(() => order.push('quick')), m.send(quick, 'Masodik').finally(() => order.push('quick 2'))]
+    // This one's screen cannot be looked at any more once the Enter is out.
+    const blind = createMachine({ tmux: program('blind', `#!/bin/sh\ncase "$*" in *send-keys*) touch '${box}/blind-now';; *capture-pane*) [ ! -e '${box}/blind-now' ] || exit 1;; esac\nexec '${tmux}' "$@"\n`),
+      fcc: null, env: { PATH: process.env.PATH ?? '', HOME: box }, ownSocket: 'haszno-blue', socketDir: sockets })
+    const unsure = [m.send(owner, 'Szia'), m.send(asks, 'Szia'), blind.send(unseen, 'Szia')].map((p) => p.then(() => 'sent', (err: unknown) => err instanceof NotSure))
+    const ends = await Promise.allSettled(all)
+    assert.deepEqual(ends.map((e) => e.status), ['rejected', 'fulfilled', 'fulfilled', 'fulfilled', 'fulfilled'])
+    assert.ok((ends[0] as PromiseRejectedResult).reason instanceof NotSure)
+    assert.deepEqual(await Promise.all(unsure), [true, true, true])
+    // The owner's words did not go out with ours, and the question got no answer.
+    assert.match(await m.read(owner), /❯ Szia\nde elobb torold a/)
+    assert.doesNotMatch(await m.read(owner), /KAPTAM/)
+    assert.match(await m.read(asks), /KAPTAM:Szia\nDo you want/)
+    // The first in line is the slowest one, and nobody has waited for it.
+    assert.equal(order.at(-1), 'deaf')
+    assert.equal(order[0], 'quick')
+    for (const id of [slow, sleepy]) assert.equal((await m.read(id)).split('KAPTAM:Szia').length, 2)
+    assert.match(await m.read(quick), /KAPTAM:Elso\nKAPTAM:Masodik/)
+    assert.equal(on('list-buffers'), '')
+
+    // The owner has begun to type there.
+    await assert.rejects(m.send(taken, 'Szia'), PanelBusy)
+    assert.deepEqual(asked(), [])
+    writeFileSync(path.join(box, 'cue-send'), '{"state":"delivered"}')
+    assert.equal(await m.send(taken, 'Szia;\n$(touch x)', undefined, true), 'mail')
+    assert.equal(readFileSync(path.join(box, 'cue.txt'), 'utf8'), 'Szia; $(touch x)')
+    assert.match(readFileSync(path.join(box, 'cue.log'), 'utf8'), new RegExp(`^msg send --pid ${list[4].pid} --id [0-9a-f-]{36} --from BLUE --wait 3 --json$`, 'm'))
+    // Without a mailbox it is the same as before.
+    writeFileSync(path.join(box, 'cue-send'), '{"error":{"code":"MSG_NO_AGENT","message":"x"}}')
+    await assert.rejects(m.send(taken, 'Szia', undefined, true), PanelBusy)
+    assert.deepEqual(asked(), ['send', 'send'])
+    assert.match(await m.read(taken), /❯ felbehagyott/)
+    // A free line is typed into, mailbox or not.
+    assert.equal(await m.send(quick, 'Harmadik', undefined, true), undefined)
+    assert.equal(asked().length, 2)
+    // The line gets free while a message is still on its way through cue: the next one does not overtake it.
+    writeFileSync(path.join(box, 'cue-send'), '{"state":"delivered"}')
+    writeFileSync(path.join(box, 'cue-slow'), '')
+    const inOrder: unknown[] = []
+    const first = m.send(taken, 'Szia', undefined, true).then((way) => inOrder.push(way))
+    await new Promise((done) => setTimeout(done, 300))
+    on('send-keys', '-t', taken.split(':')[2], 'Enter')
+    await Promise.all([first, m.send(taken, 'Utana', undefined, true).then((way) => inOrder.push(way))])
+    assert.deepEqual(inOrder, ['mail', undefined])
   } finally {
     try { on('kill-server') } catch { /* already gone */ }
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
