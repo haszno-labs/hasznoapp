@@ -55,13 +55,13 @@ export function pageOf(url: string | undefined): string {
   const u = URL.parse(url ?? '')
   return !u || u.href === 'about:blank' ? 'üres lap' : /^https?:$/.test(u.protocol) ? u.host : u.protocol === 'file:' ? 'fájl a gépen' : 'belső lap'
 }
-/** A yes closes every tab, so every domain is told. */
+/** A yes closes every tab, so the domains of all are told; with more than three the space gets a mark too. */
 export function pagesOf(urls: readonly string[]): string {
   const all = [...new Set((urls.length ? urls : [undefined]).map(pageOf))]
   return all.slice(0, 3).join(', ') + (all.length > 3 ? ` és még ${all.length - 3}` : '')
 }
 /** Why the owner should look twice. Any of them, and it is not chosen from the start. */
-export function marksOf(s: Pick<Space, 'ownership' | 'paused' | 'looks'>): string[] {
+export function marksOf(s: Pick<Space, 'ownership' | 'paused' | 'looks' | 'urls'>): string[] {
   const looks = s.looks.filter((l) => l !== null)
   const blind = looks.length < s.looks.length || looks.some((l) => l.hidden)
   const marks: string[] = []
@@ -72,6 +72,7 @@ export function marksOf(s: Pick<Space, 'ownership' | 'paused' | 'looks'>): strin
   else if (blind || looks.some((l) => l.traces)) marks.push('Nem tudni, be vagy-e lépve')
   if (looks.some((l) => l.filled)) marks.push('Félig kitöltött űrlap')
   else if (blind) marks.push('Nem tudni, van-e rajta félkész űrlap')
+  if (new Set(s.urls.map(pageOf)).size > 3) marks.push('Sok különböző oldal van nyitva benne')
   return marks
 }
 const KEPT: Record<Exclude<Closed, 'closed'>, string> = {
@@ -255,7 +256,6 @@ const say = (r) => console.log(${JSON.stringify(LINE)} + JSON.stringify(r))
 const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))])
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 const lookAt = async (targetId, url) => {
-  if (url === 'about:blank') return { password: false, filled: false, signOut: false, traces: false, hidden: false }
   let session
   try {
     return await within((async () => {
@@ -264,6 +264,7 @@ const lookAt = async (targetId, url) => {
       const { executionContextId } = await cdp('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'haszno-tidy' }, session)
       const { result, exceptionDetails } = await cdp('Runtime.evaluate', { contextId: executionContextId, returnByValue: true, expression: ${JSON.stringify(`(${lookAtPage})()`)} }, session)
       if (exceptionDetails || !result?.value) return null
+      if (url === 'about:blank') return { ...result.value, traces: false }
       const { cookies } = await cdp('Network.getCookies', { urls: [url] }, session)
       return { ...result.value, traces: result.value.traces || cookies.length > 0 }
     })(), 5000)
@@ -275,7 +276,8 @@ const read = async (looks) => {
   const out = []
   for (const s of taskSpaces) {
     const ids = [s.activeTargetId, ...(s.targetIds ?? []).filter((id) => id !== s.activeTargetId)].filter((id) => live.has(id))
-    const urls = ids.map((id) => live.get(id).url)
+    // A page can be an address of megabytes.
+    const urls = ids.map((id) => live.get(id).url).map((u) => u.length > 2000 ? u.slice(0, 2000) + '#' + u.length : u)
     out.push({ id: s.id, name: s.name, createdAt: s.createdAt, touchedAt: s.touchedAt ?? s.createdAt, ownership: s.ownership, paused: s.pausedBy === 'team', session: s.session ?? null, pane: s.pane ?? null, reused: s.reusedByAnotherInvocation === true,
       running: (s.runPids ?? []).some((p) => alive(Number(p))), title: ids.length ? live.get(ids[0]).title : '', urls,
       looks: looks && looks(s) ? await Promise.all(ids.map((id, i) => i < ${TABS_MAX} ? lookAt(id, urls[i]) : null)) : [] })
@@ -289,11 +291,11 @@ say(await read((s) => (s.touchedAt ?? s.createdAt ?? 0) <= ${JSON.stringify(rest
 `
 /** What must be the same at the yes and at the closing. */
 const mark = (s: Space): object => ({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, urls: s.urls })
-const lookMark = (s: Space): object => s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces])
+const lookMark = (s: Space): object => s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces, l.hidden])
 export const closeScript = (s: Space): string => `${READ}
 const want = ${JSON.stringify({ id: s.id, mark: JSON.stringify(mark(s)), looks: JSON.stringify(lookMark(s)) })}
 const mark = (s) => JSON.stringify({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, urls: s.urls })
-const looks = (s) => JSON.stringify(s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces]))
+const looks = (s) => JSON.stringify(s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces, l.hidden]))
 const find = async (look) => (await read((s) => look && s.id === want.id)).find((s) => s.id === want.id)
 const fits = (s) => !s.running && mark(s) === want.mark
 const seen = await find(true)

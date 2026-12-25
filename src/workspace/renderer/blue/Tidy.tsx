@@ -8,10 +8,12 @@ import { Btn, type OnError } from './parts'
 
 export function Tidy({ tidy, onError }: { tidy: BlueTidy; onError: OnError }) {
   const { items, unknown, result } = tidy
+  /** One that arrives later is not chosen: it could slip in right before the click. */
+  const [first] = useState(() => new Set(items.map((x) => x.id)))
   /** What the owner has clicked; the rest stands as proposed: chosen only without a mark. */
   const [clicked, setClicked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
-  const chosen = (x: BlueTidyItem): boolean => clicked[x.id] ?? x.marks.length === 0
+  const chosen = (x: BlueTidyItem): boolean => clicked[x.id] ?? (first.has(x.id) && x.marks.length === 0)
   const ids = items.filter(chosen).map((x) => x.id)
   const act = (work: Promise<void>): void => { setBusy(true); void work.catch(onError).finally(() => setBusy(false)) }
 

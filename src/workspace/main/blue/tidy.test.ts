@@ -132,6 +132,7 @@ test('what the owner should look at twice is marked; what cannot be told says so
   assert.deepEqual(marks({ looks: [clean, { ...clean, signOut: true, filled: true, traces: true }] }), ['Be vagy lépve', 'Félig kitöltött űrlap'])
   assert.deepEqual(marks({ looks: [{ ...clean, traces: true }] }), ['Nem tudni, be vagy-e lépve'])
   assert.deepEqual(marks({ looks: [null] }), ['Nem tudni, be vagy-e lépve', 'Nem tudni, van-e rajta félkész űrlap'])
+  assert.deepEqual(marks({ urls: ['a', 'b', 'c', 'd'].map((x) => `https://${x}.hu/`) }), ['Sok különböző oldal van nyitva benne'])
   assert.deepEqual(marks({ ownership: 'agentDelegatedToUser' }), ['Te vetted át, vagy neked maradt nyitva'])
   assert.deepEqual(marks({ ownership: 'agentDelegatedToUser', paused: true }), ['Meg van állítva'])
 })
