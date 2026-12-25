@@ -33,6 +33,18 @@ test('a message counts as sent only when Claude Code has it, and never goes twic
   assert.match(String((await mailed(says(WAITING), says(error('MSG_FAILED'), 1))).way), /not known/)
 })
 
+test('stopped while it waits there, the message is called back', { skip: process.platform === 'win32' }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hmail-'))
+  try {
+    const cue = path.join(box, 'cue'), log = path.join(box, 'log'), began = Date.now()
+    writeFileSync(cue, `#!/bin/sh\necho "$2" >> '${log}'\ncase "$2" in send) exec sleep 5;; esac\n${says(CANCELLED)}\n`)
+    chmodSync(cue, 0o755)
+    assert.equal(await createMail(cue, { PATH: process.env.PATH ?? '' })(42, 'Szia', () => Date.now() - began < 300), false)
+    assert.ok(Date.now() - began < 3000)
+    assert.equal(readFileSync(log, 'utf8'), 'send\ncancel\n')
+  } finally { rmSync(box, { recursive: true, force: true }) }
+})
+
 test('without a mailbox, or with an older cue, the message has not gone', { skip: process.platform === 'win32' }, async () => {
   for (const no of [says(error('MSG_NO_AGENT'), 1), says(error('MSG_NOT_READY'), 1), 'echo "Unknown command: msg" >&2; exit 1']) assert.deepEqual(await mailed(no).then((r) => [r.way, r.asked]), [false, ['send']])
   // Cut off before it had said anything: asked about by the id it was given.

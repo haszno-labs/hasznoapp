@@ -89,8 +89,11 @@ export class NotTaken extends Error {}
 
 /** open() throws this for every failure after the new panel was opened: its agent may still run there. */
 export class PanelLeft extends Error {
-  constructor(message: string, readonly id: string) { super(message) }
+  /** `unsure`: its agent may have the task all the same. */
+  constructor(message: string, readonly id: string, readonly unsure = false) { super(message) }
 }
+/** Nobody can say whether the words arrived; anything else that send() and open() throw means they did not. */
+export const notSure = (err: unknown): boolean => err instanceof NotSure || (err instanceof PanelLeft && err.unsure)
 
 /** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
  *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */
@@ -154,9 +157,10 @@ export function parseWorkers(status: string): MachineAgent[] {
 // eslint-disable-next-line no-control-regex
 const plain = (s: string): string => s.replace(/\x1b\[[0-9;:]*m/g, '')
 const INPUT = { claude: /^\s*[│|]?\s*❯/, codex: /^\s*[│|]?\s*›/ }
-const RULE = /^\s*[─━╭╰]{8}/
+/** From the first column on: what an agent shows, such as another box, is indented. */
+const RULE = /^[─━╭╰]{8}/
 /** The rule of a box that is longer than its place: so many rows are not shown. */
-const MORE = /^\s*[─━]{2,} [↑↓] (\d+) more [─━]/
+const MORE = /^[─━]{2,} [↑↓] (\d+) more [─━]/
 
 /** The rows of the input box of Claude Code or Codex that are shown, and how many are not; null when the box is not on the screen. Suggestions are not text. */
 function inputBox(kind: 'claude' | 'codex', screen: string): { shown: string[]; hidden: number } | null {
@@ -176,11 +180,11 @@ function inputBox(kind: 'claude' | 'codex', screen: string): { shown: string[]; 
     while (end < text.length && !RULE.test(text[end]) && !MORE.test(text[end])) end++
     if (end >= text.length) return null
     hidden = more(text[at - 1]) + more(text[end])
-  } else while (end < text.length && text[end].trim() && !/^\s{0,2}\S.*·/.test(text[end])) end++
+  } else while (end < text.length && text[end].trim() && !(/^\s{0,2}\S.*·/.test(text[end]) && !text.slice(end + 1).some((l) => l.trim()))) end++
   const shown = lines.slice(at, end).map((l) => plain(l
     // A suggestion is dim; its first letter is under the inverted cursor.
     // eslint-disable-next-line no-control-regex
-    .replace(/\x1b\[(?:0;)?7m[^\x1b]*\x1b\[(?:0|27)?m(?=\x1b\[(?:0;)?2m)/g, '')
+    .replace(/\x1b\[(?:0;)?7m(?:\x1b\[[0-9;:]*m)*[^\x1b]*(?:\x1b\[(?:0|27)?m)?(?=\x1b\[(?:0;)?2m)/g, '')
     // eslint-disable-next-line no-control-regex
     .replace(/\x1b\[(?:0;)?2m[^\x1b]*/g, '')))
   return { shown, hidden }
@@ -416,30 +420,28 @@ export function createMachine(deps: MachineDeps): Machine {
   async function send(id: string, text: string, alive: () => boolean = () => true, byMail = false): Promise<void | 'mail'> {
     // One line: whatever else goes wrong, there is no second line to be run. No control characters: an Escape is a key.
     const message = noFiles(visible(text).replace(/\s*\n\s*/g, ' '))
-    let pid: number | undefined
-    try {
-      return await inPanel(id, async () => {
-        if (!alive()) throw new Error(STOPPED)
-        const agent = await find(id)
-        if (agent.kind === 'worker') {
-          if (agent.state !== 'running') throw new Error('This worker is not running.')
-          await run(deps.fcc!, ['msg', id.slice(4), message])
-          return
-        }
-        if (agent.kind === 'claude') pid = agent.pid
-        await type({ ...agent, kind: agent.kind }, message, alive)
-      })
-    } catch (err) {
-      // Both are thrown before anything was typed.
-      if (!byMail || !mail || pid === undefined || !(err instanceof PanelBusy || err instanceof PanelAsks)) throw err
-      const to = pid
-      // In a turn of its own: the owner's stop and answers for this panel do not wait for it.
-      return inTurnOf(`${dir} ${id} mail`, async () => {
-        if (!alive()) throw new Error(STOPPED)
-        if (!await mail(to, message)) throw err
-        return 'mail' as const
-      })
-    }
+    // One message after another, so that they arrive in their order. What the owner does in the panel waits only while one is typed.
+    return inTurnOf(`${dir} ${id} send`, async () => {
+      let pid: number | undefined
+      try {
+        return await inPanel(id, async () => {
+          if (!alive()) throw new Error(STOPPED)
+          const agent = await find(id)
+          if (agent.kind === 'worker') {
+            if (agent.state !== 'running') throw new Error('This worker is not running.')
+            await run(deps.fcc!, ['msg', id.slice(4), message])
+            return
+          }
+          if (agent.kind === 'claude') pid = agent.pid
+          await type({ ...agent, kind: agent.kind }, message, alive)
+        })
+      } catch (err) {
+        // Both are thrown before anything was typed.
+        if (!byMail || !mail || pid === undefined || !(err instanceof PanelBusy || err instanceof PanelAsks)) throw err
+        if (alive() && await mail(pid, message, alive)) return 'mail'
+        throw alive() ? err : new Error(STOPPED)
+      }
+    })
   }
   /** Into the input line, and off with it. For Claude Code it is done only when the line is seen without it; the sign of Codex's
    *  line stands before what was sent too, so there nothing is certain after the Enter. */
@@ -479,10 +481,11 @@ export function createMachine(deps: MachineDeps): Machine {
     for (let gone = 0, again = false; gone < 2;) {
       if (Date.now() >= late) throw new NotSure('It is not known whether the agent has the message: it was typed and the Enter was pressed, but it still stands in the input line, or that line is not visible. Read its panel before you send it again.')
       await pause(LOOK / 2)
-      const now = await screen().catch(() => '')
+      const now = await screen().catch(() => null)
+      if (now === null) { gone = 0; continue }
       const typed = inputText(kind, now)
-      // Only a line that can be seen says that the text has left it.
-      gone = typed !== null && standing(typed, message) === 'none' ? gone + 1 : 0
+      // Only a line that can be seen says that the text has left it; but a command such as /status, from the owner, opens something in its place.
+      gone = (typed === null ? message.startsWith('/') : standing(typed, message) === 'none') ? gone + 1 : 0
       // An Enter that came too soon after the text was a line break: it is there to be seen, and only then the text gets another one.
       // A screen that did not change means nothing: the agent may have taken the first one, and a question may open under the second.
       if (!again && rowsOf(kind, now) > rows) {
@@ -605,7 +608,7 @@ export function createMachine(deps: MachineDeps): Machine {
               await send(id, message, alive)
               break
             } catch (err) {
-              if (err instanceof NotSure) throw new PanelLeft(`${err.message} The panel stays open as ${id}.`, id)
+              if (err instanceof NotSure) throw new PanelLeft(`${err.message} The panel stays open as ${id}.`, id, true)
               if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
             }
           }

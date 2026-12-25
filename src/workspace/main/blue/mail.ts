@@ -12,12 +12,13 @@ const TIMEOUT = 8000
 export class NotSure extends Error {}
 
 /** True: the agent's Claude Code has it. False: it has not, and will not get it either, so it may be sent another way. */
-export type Mail = (pid: number, text: string) => Promise<boolean>
+export type Mail = (pid: number, text: string, alive?: () => boolean) => Promise<boolean>
 
 export function createMail(cue: string, env: Record<string, string>): Mail {
   /** cue's answer; 'none' when this cue cannot do it, null when it is not known what became of the call. */
-  const ask = (args: string[], input = ''): Promise<{ state?: unknown; error?: unknown } | 'none' | null> => new Promise((resolve) => {
+  const ask = (args: string[], input = '', alive = (): boolean => true): Promise<{ state?: unknown; error?: unknown } | 'none' | null> => new Promise((resolve) => {
     const child = execFile(cue, ['msg', ...args, '--json'], { env, timeout: TIMEOUT, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => {
+      clearInterval(watch)
       try {
         const said: unknown = JSON.parse(out)
         if (isObject(said)) return resolve(said)
@@ -26,13 +27,15 @@ export function createMail(cue: string, env: Record<string, string>): Mail {
       const code: unknown = err?.code
       resolve(!err?.killed && ((typeof code === 'number' && code < 128) || code === 'ENOENT' || code === 'EACCES') ? 'none' : null)
     })
+    // Stopped meanwhile: it is called back at once.
+    const watch = setInterval(() => { if (!alive()) child.kill() }, 100)
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(input)
   })
-  return async (pid, text) => {
+  return async (pid, text, alive) => {
     // The id is ours, so that it can be asked about even when the first call was cut off.
     const id = randomUUID()
-    const sent = await ask(['send', '--pid', String(pid), '--id', id, '--from', 'BLUE', '--wait', String(WAIT)], text)
+    const sent = await ask(['send', '--pid', String(pid), '--id', id, '--from', 'BLUE', '--wait', String(WAIT)], text, alive)
     if (sent === 'none' || (sent && sent.error)) return false
     if (sent?.state === 'delivered') return true
     // Not taken yet. Called back, or it would arrive twice: this way and by the next try.

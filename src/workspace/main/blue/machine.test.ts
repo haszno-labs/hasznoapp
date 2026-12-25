@@ -155,6 +155,15 @@ test('what stands in the input line is ours, ours with more, or something else',
   assert.deepEqual(['??', '?', '??x'].map((typed) => standing(typed, '??')), ['only', 'none', 'none'])
 })
 
+test('a hint is not the owner\'s text, a printed example is not the input line, and a sign of ours is not the footer', () => {
+  const rule = '─'.repeat(20)
+  for (const hint of ['\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m', '\x1b[7mP\x1b[27m\x1b[2mress up\x1b[0m', '\x1b[2mTry "fix it"\x1b[0m']) assert.equal(cannotType('claude', `${rule}\n❯ ${hint}\n${rule}\n  ⏸ manual mode on`), null, hint)
+  assert.equal(inputText('claude', `● Így néz ki:\n  ${rule}\n  ❯ npm test\n  ${rule}\nMegengeded?`), null)
+  const codex = '› Nézd meg a kosár\n  oldalt · a fizetést · és a\n  címlapot is'
+  assert.equal(inputText('codex', `${codex}\n\n  gpt-5 · 97% left`)?.replace(/\s+/g, ' '), 'Nézd meg a kosár oldalt · a fizetést · és a címlapot is')
+  assert.equal(inputText('codex', '› Szia\n  gpt-5 · 97% left\n'), 'Szia')
+})
+
 test('a message is confirmed, goes through cue when the line is taken, and no panel waits for another', { skip: tmux ? false : 'no tmux here' }, async () => {
   const box = mkdtempSync(path.join(tmpdir(), 'hm-'))
   const sockets = path.join(box, 's')
@@ -181,7 +190,7 @@ process.stdin.setEncoding('utf8').on('data', (d) => {
 })
 `)
   // A stand-in for cue: notes what it is asked and gives the prepared answers.
-  const cue = program('cue', `#!/bin/sh\necho "$@" >> "${box}/cue.log"\ncat >> "${box}/cue.txt"\ncat "${box}/cue-$2" 2>/dev/null\n`)
+  const cue = program('cue', `#!/bin/sh\n[ ! -e "${box}/cue-slow" ] || sleep 1\necho "$@" >> "${box}/cue.log"\ncat >> "${box}/cue.txt"\ncat "${box}/cue-$2" 2>/dev/null\n`)
   const asked = (): string[] => existsSync(path.join(box, 'cue.log')) ? readFileSync(path.join(box, 'cue.log'), 'utf8').trim().split('\n').map((l) => l.split(' ')[1]) : []
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' }).trim()
   try {
@@ -232,6 +241,15 @@ process.stdin.setEncoding('utf8').on('data', (d) => {
     // A free line is typed into, mailbox or not.
     assert.equal(await m.send(quick, 'Harmadik', undefined, true), undefined)
     assert.equal(asked().length, 2)
+    // The line gets free while a message is still on its way through cue: the next one does not overtake it.
+    writeFileSync(path.join(box, 'cue-send'), '{"state":"delivered"}')
+    writeFileSync(path.join(box, 'cue-slow'), '')
+    const inOrder: unknown[] = []
+    const first = m.send(taken, 'Szia', undefined, true).then((way) => inOrder.push(way))
+    await new Promise((done) => setTimeout(done, 300))
+    on('send-keys', '-t', taken.split(':')[2], 'Enter')
+    await Promise.all([first, m.send(taken, 'Utana', undefined, true).then((way) => inOrder.push(way))])
+    assert.deepEqual(inOrder, ['mail', undefined])
   } finally {
     try { on('kill-server') } catch { /* already gone */ }
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
