@@ -51,13 +51,14 @@ export function words(text: string, max: number, end = 0): string {
 const lines = (n: number | undefined): number | undefined => n === undefined || !Number.isFinite(n) ? undefined : Math.min(LINES_MAX, Math.max(0, Math.trunc(n)))
 /** The names of tools are the program's, not anybody's words; anything else is treated as such. */
 const toolName = (t: string): string => /^[\w.:-]{1,80}$/.test(t) ? t : oneLine(words(t, TEXT_MAX.tool)).trim() || '?'
-/** An item changes only as a step ends, or as the first words turn out to be BLUE's: most of a chat was cleaned at the last look. */
-const cleaned = new WeakMap<ChatItem, { as: string; item: ChatItem | null }>()
+/** Most of a chat was cleaned at the last look and is the same still. A step may have got its end since, or other words with the end it had. */
+const cleaned = new WeakMap<ChatItem, { was: ChatItem; item: ChatItem | null }>()
+const same = (a: object, b: object): boolean => { const [x, y] = [Object.entries(a), new Map(Object.entries(b))]; return x.length === y.size && x.every(([k, v]) => y.get(k) === v) }
 function clean(raw: ChatItem): ChatItem | null {
-  const as = raw.kind === 'tool' ? raw.state : raw.kind, known = cleaned.get(raw)
-  if (known?.as === as) return known.item
+  const known = cleaned.get(raw)
+  if (known && same(known.was, raw)) return known.item
   const item = cleanOne(raw)
-  cleaned.set(raw, { as, item })
+  cleaned.set(raw, { was: { ...raw }, item })
   return item
 }
 function cleanOne(item: ChatItem): ChatItem | null {
