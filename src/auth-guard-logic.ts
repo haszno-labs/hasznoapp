@@ -38,6 +38,32 @@ export function firstPageUrl(signedIn: boolean | null, deepLink: string | null, 
   return deepLink ?? appUrl
 }
 
+/**
+ * The start may open a page before the sign-in check has answered. It stays behind the splash until the answer keeps it
+ * (null) or names another page, and that one has arrived.
+ */
+export function createFirstPage(early: string | null) {
+  let instead: string | null = null
+  let decided = false
+  let loaded = false
+  return {
+    answer(url: string | null): void {
+      if (url) instead = url
+      else decided = true
+    },
+    navigated(url: string): void {
+      loaded = false
+      // The early page can still arrive after its replacement was asked for.
+      if (instead && (url !== early || instead === early)) decided = true
+    },
+    finished(): void { loaded = true },
+    /** The page to show is open. */
+    decided: (): boolean => decided,
+    /** … and has loaded. */
+    ready: (): boolean => decided && loaded
+  }
+}
+
 /** Ignore fragment changes, but never redirect a newer destination using an older auth check. */
 export function signInForCurrentPage(origin: string, checked: URL, currentHref: string): string | null {
   const current = currentHref ? URL.parse(currentHref) : checked
