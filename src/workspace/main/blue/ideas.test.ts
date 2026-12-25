@@ -19,6 +19,7 @@ test('what BLUE asks for is checked', () => {
 test('an answer is read with words around it, without doubles and never longer than shown', () => {
   assert.deepEqual(readIdeas(`Tessék:\n\`\`\`json\n${JSON.stringify([idea('Egy'), idea('egy'), { why: 'x' }, 'y', idea('Kettő')])}\n\`\`\``, 30).map((x) => x.title), ['Egy', 'Kettő'])
   assert.equal(readIdeas(JSON.stringify([idea('a'.repeat(500))]), 30)[0]!.title.length, 120)
+  assert.equal(readIdeas(`Íme [8 ötlet]: ${JSON.stringify([idea('Egy [1]')])} [1] megjegyzés [2]`, 30).length, 1)
   assert.deepEqual([readIdeas('nem tudom', 30), readIdeas('{"title":"x"}', 30)], [[], []])
 })
 
@@ -73,4 +74,21 @@ test('BLUE gathers ideas, is told when they are ready, reads them, and the phone
     await until(t, () => r.told().split('Az ötletlista kész').length === i + 1)
   }
   assert.equal((await r.tool('gather_ideas', ASK)).isError, true)
+}))
+
+test('while they think BLUE is at work, and a stop ends it without a word', { skip }, (t) => rig(t, true, async (r) => {
+  let go = (): void => undefined
+  const wait = new Promise<void>((done) => { go = done })
+  r.knobs.thinking = wait
+  r.knobs.thought = JSON.stringify([idea('Késő')])
+  assert.equal((await r.tool('gather_ideas', ASK)).isError, undefined)
+  await until(t, async () => (await r.state()).run?.ideas?.thinkers.every((x) => x.state === 'working') === true)
+  assert.equal((await r.tool('gather_ideas', ASK)).isError, true)
+  assert.equal((await r.tool('finish_run', { summary: 'Kész.' })).isError, true)
+  await r.call('blue.stop')
+  go()
+  await new Promise((done) => setTimeout(done, 50))
+  const past = (await r.state()).past[0]!
+  assert.deepEqual([past.ideas!.state, past.ideas!.list], ['failed', []])
+  assert.doesNotMatch(r.told(), /ötletlista kész/)
 }))

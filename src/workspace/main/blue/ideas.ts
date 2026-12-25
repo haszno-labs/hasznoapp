@@ -39,9 +39,12 @@ export const choosePrompt = (a: IdeasAsk, found: { angle: string; ideas: Idea[] 
 
 /** The array in an answer, also when there are words around it. */
 export function readIdeas(answer: string, max: number): Idea[] {
-  const from = answer.indexOf('['), to = answer.lastIndexOf(']')
+  const from = answer.search(/\[\s*\{/)
   let list: unknown
-  try { list = JSON.parse(answer.slice(from, to + 1)) } catch { return [] }
+  // Words after it may hold a bracket too: the longest piece that can be read.
+  for (let to = answer.lastIndexOf(']'), tries = 0; from >= 0 && to > from && tries < 50; to = answer.lastIndexOf(']', to - 1), tries++) {
+    try { list = JSON.parse(answer.slice(from, to + 1)); break } catch { /* a shorter one */ }
+  }
   const seen = new Set<string>()
   return (Array.isArray(list) ? list as unknown[] : []).flatMap((v): Idea[] => {
     const title = isObject(v) ? line(v.title, 120) : '', key = title.toLocaleLowerCase('hu')

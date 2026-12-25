@@ -20,7 +20,7 @@ import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
 import { createStanding, farOf, questionId, REPLY, type Far } from './far'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
-import { createLimits, systemFreeMemory, type Program } from './limits'
+import { createLimits, RUNNING_MAX, systemFreeMemory, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
@@ -189,6 +189,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let strange = 0
   /** Ideas are being gathered; and how often in this run. */
   let thinkingUp: AbortController | null = null, ideaRounds = 0
+  /** How many think now, and until when their memory may not be taken yet. */
+  let thinkers = 0, thinkersNew = 0
+  /** The owner stopped the team, or BLUE is gone: nobody would read the list. */
+  function stopIdeas(): void {
+    thinkingUp?.abort()
+    thinkingUp = null
+    thinkers = 0
+    const ideas = saved.run?.ideas
+    if (ideas?.state === 'running') patch({ ideas: cutOff(ideas, new Date(now()).toISOString()) })
+  }
   /** Agents outside the team that wait for the owner, as last looked; for the small window. */
   let outside = 0
   /** Why no new agent could start, and when that was so. */
@@ -1135,20 +1145,21 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   // ── Room for more ───────────────────────────────────────────────────────
 
+  async function atWork(): Promise<number> {
+    const team = run() ? activeWorkers(run()!).length : 0
+    // Only what BLUE itself started: the owner's panels and fcc workers do not hold it back.
+    return thinkers + team + (saved.machine ? (await (await machine()).list()).filter((a) => a.own && a.kind !== 'worker' && (OPEN_STATES.has(a.state) || a.state === 'unknown')).length : 0)
+  }
   const limits = createLimits({
     usage: () => deps.usage?.() ?? [],
-    async running() {
-      const team = run() ? activeWorkers(run()!).length : 0
-      // Only what BLUE itself started: the owner's panels and fcc workers do not hold it back.
-      return team + (saved.machine ? (await (await machine()).list()).filter((a) => a.own && a.kind !== 'worker' && (OPEN_STATES.has(a.state) || a.state === 'unknown')).length : 0)
-    },
+    running: atWork,
     hasWorker: async () => !!await deps.find('fcc-worker'),
     freeMemory: deps.freeMemory,
     now: () => new Date(now())
   })
   const limitNow = (): string | null => held && now() - held.at < LIMIT_SHOWN_MS ? held.reason : null
   async function roomFor(program: Program, pending = 0, open = false): Promise<{ ok: boolean; told: string }> {
-    const room = await limits.mayStart(program, pending, open)
+    const room = await limits.mayStart(program, pending + (now() < thinkersNew ? thinkers : 0), open)
     const before = limitNow()
     held = room.ok ? null : { reason: room.reason, at: now() }
     if (limitNow() !== before) show()
@@ -1596,13 +1607,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const ask = ideasAsk(args)
         if (typeof ask === 'string') return refused(ask)
         // As many at once as the computer and the plan have room for; the others wait for their turn.
-        let atOnce = ask.angles.length
+        const busy = await atWork().catch(() => 0)
+        let atOnce = Math.max(0, Math.min(ask.angles.length, RUNNING_MAX - busy))
         while (atOnce && !(await limits.mayStart('claude', atOnce - 1)).ok) atOnce--
         if (!atOnce) { const room = await roomFor('claude'); if (!room.ok) return refused(room.told); atOnce = 1 }
         if (thinkingUp || run()?.id !== r.id) return refused('Ideas are being gathered already.')
         const job = thinkingUp = new AbortController()
         ideaRounds++
-        void gatherIdeas({ think: (system, prompt, signal) => think(prompt, { system, signal, ms: IDEAS_MS }), show: (ideas) => patch({ ideas }), now, log: main.log }, ask, atOnce, job.signal)
+        thinkers = atOnce
+        thinkersNew = now() + 15_000
+        void gatherIdeas({ think: (system, prompt, signal) => think(prompt, { system, signal, ms: IDEAS_MS }), show: (ideas) => {
+          if (ideas.choosing !== 'waiting') thinkers = ideas.choosing === 'working' ? 1 : 0
+          patch({ ideas })
+        }, now, log: main.log }, ask, atOnce, job.signal)
           .then(async (end) => {
             if (thinkingUp === job) thinkingUp = null
             if (!end) return
@@ -1982,6 +1999,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           if (silent) notStarted(a, { kind: 'none', text: startText(lastLines(shown)) })
           forgetKey(a.id)
           patchAgent(a.id, { state: 'stopped' })
+          if (a.id === BLUE_ID) stopIdeas()
           if (a.id !== BLUE_ID && !liveOf(a.id).reported) await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'A panel bezárult jelentés nélkül.')).catch(() => undefined)
           continue
         }
@@ -2023,13 +2041,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dropLater()
     if (ticker) clearInterval(ticker)
     ticker = null
+    stopIdeas()
     await panels?.end()
     gate?.close()
     gate = null
     upstream = null
     terminal = null
-    thinkingUp?.abort()
-    thinkingUp = null
     ideaRounds = 0
     const r = saved.run
     if (r) {
@@ -2339,7 +2356,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (starting) return { state: 'running', shop: r?.shop ?? null, summary: null, agents: r?.agents ?? [], lastToOwner: null }
       const lead = r?.agents.find((a) => a.id === BLUE_ID)
       const last = r?.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null
-      const busy = lead?.state === 'working' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
+      const busy = lead?.state === 'working' || r?.ideas?.state === 'running' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
       const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && last) ? 'waiting' : 'running'
       // What BLUE read about customers and orders is for the owner, not for whichever agent asks.
       if (r?.sawShopData) return { state, shop: r.shop, summary: null, agents: r.agents, lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
@@ -2839,6 +2856,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dispose() {
       if (!disposed) saveNow()
       disposed = true
+      // Saved as running: the next start tells BLUE that it was cut off.
       thinkingUp?.abort()
       dropLater()
       dropOwnerSays()
