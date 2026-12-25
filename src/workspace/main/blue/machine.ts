@@ -45,6 +45,8 @@ export interface MachineDeps {
 export interface Prompt { text: string; options: { key: string; label: string }[]; /** Auto mode's own question: its options are the app's (RUN_ONCE, LEAVE_IT). */ blocked?: true }
 export interface Machine extends Shells {
   list(): Promise<MachineAgent[]>
+  /** The folder every open panel stands in, whatever runs there. Throws when that is not known for certain, where list() just has fewer. */
+  folders(): Promise<string[]>
   read(id: string): Promise<string>
   /** What the agents in the panels want from the owner. */
   waiting(): Promise<BlueWaiting[]>
@@ -52,7 +54,7 @@ export interface Machine extends Shells {
   show(id: string): Promise<void>
   send(id: string, text: string, alive?: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
   interrupt(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** Stops an fcc-worker that runs or waits for its turn; what it has done so far stays. Only the owner's own button leads here. */
@@ -349,6 +351,24 @@ export function createMachine(deps: MachineDeps): Machine {
     }))
     return lists.flat()
   }
+  async function folders(): Promise<string[]> {
+    const sockets = ((): string[] => {
+      try { return readdirSync(dir) } catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err }
+    })().filter((n) => n !== deps.ownSocket)
+    if (sockets.length && !deps.tmux) throw new Error('tmux is running, but it was not found.')
+    return (await Promise.all(sockets.map(async (server) => {
+      const out = await tmux(server, ['list-panes', '-a', '-F', ['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP)]).catch((err: unknown) => {
+        // A socket without a server is left behind after a restart: nobody is there.
+        if (/no server running|\((?:No such file or directory|Connection refused)\)/.test(err instanceof Error ? err.message : '')) return ''
+        throw err
+      })
+      return out.split('\n').flatMap((line) => {
+        const [dead, folder = ''] = tmuxFields(line)
+        if (dead === '0' && !folder) throw new Error('The folder of a panel is not known.')
+        return dead === '0' ? [folder] : []
+      })
+    }))).flat()
+  }
   async function workers(): Promise<MachineAgent[]> {
     if (!deps.fcc) return []
     const all = parseWorkers(await run(deps.fcc, ['status']))
@@ -463,6 +483,7 @@ export function createMachine(deps: MachineDeps): Machine {
   return {
     ...createShells({ env: deps.env, tmux: deps.tmux ? tmux : null, program: deps.tmux, socket: (server) => path.join(dir, server), servers, ownersSession, inTurn, hide: hideSecrets }),
     list: async () => (await Promise.all([panels().then((all) => Promise.all(all.map(withState))).catch(() => []), workers().catch(() => [])])).flat(),
+    folders,
     async read(id) {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
@@ -488,7 +509,7 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-pane', '-t', pane])
     },
     send,
-    async open({ kind, folder, name, task, from, profile, account }, alive = () => true) {
+    async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
@@ -510,7 +531,7 @@ export function createMachine(deps: MachineDeps): Machine {
         const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), ...clean, shell.file, ...shell.args])
         const pane = out.trim()
         if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
-        await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
+        if (!owners) await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
           .catch(() => { throw new PanelLeft('The new panel could not be marked as BLUE\'s; the task was not given.', `tmux:${server}:${pane}`) })
         return { server, pane }
       })
@@ -547,7 +568,7 @@ export function createMachine(deps: MachineDeps): Machine {
         throw err instanceof PanelLeft ? err : new PanelLeft(err instanceof Error ? err.message : 'Starting failed.', id)
       }
       // The task is given: a look that fails now is no failed start.
-      return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', own: true }))
+      return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', ...(owners ? {} : { own: true as const }) }))
     },
     interrupt: (id, still = () => true) => inTurn(async () => {
       const agent = await findPanel(id)

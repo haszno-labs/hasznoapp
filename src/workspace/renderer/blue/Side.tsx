@@ -1,6 +1,6 @@
 // BLUE's sidebar: a new conversation, the team, what waits, earlier runs and the settings. Narrow windows get icons that open it.
 import { useState, type ReactNode } from 'react'
-import { BookOpen, CalendarClock, History, Inbox, Monitor, Plus, Settings as Gear, Users, X } from 'lucide-react'
+import { BookOpen, CalendarClock, FolderGit2, History, Inbox, Monitor, Plus, Settings as Gear, Users, X } from 'lucide-react'
 import type { BlueState, BlueWaiting } from '../../types'
 import { Modal, cx } from '../shell/ui'
 import { AgentRow } from './Agents'
@@ -16,6 +16,9 @@ interface Props {
   screen: Screen
   waiting: BlueWaiting[]
   onMachine: () => void
+  onWork: () => void
+  /** Work sessions with an agent at work. */
+  working: number
   onTimeline: () => void
   onKnowledge: () => void
   onCurrent: () => void
@@ -34,9 +37,9 @@ export function Side(props: Props) {
   const away = <A extends unknown[]>(fn: (...a: A) => void) => (...a: A): void => { setOpen(false); fn(...a) }
   const proposed = state.memories.filter((m) => m.state === 'proposed').length
   const team = state.run?.agents.filter((a) => a.state !== 'stopped').length ?? 0
-  const rail = (label: string, icon: ReactNode, onClick: () => void, count = 0, active = false): ReactNode =>
+  const rail = (label: string, icon: ReactNode, onClick: () => void, count = 0, active = false, tone = 'bg-claude text-background'): ReactNode =>
     <span className="relative"><IconBtn label={count ? `${label} (${count})` : label} onClick={onClick} active={active} aria-current={active ? 'page' : undefined}>{icon}</IconBtn>
-      {count > 0 && <span aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 min-w-4 rounded-full bg-claude px-1 text-center text-2xs leading-4 font-semibold text-background">{count}</span>}</span>
+      {count > 0 && <span aria-hidden className={cx('pointer-events-none absolute top-0.5 right-0.5 min-w-4 rounded-full px-1 text-center text-2xs leading-4 font-semibold', tone)}>{count}</span>}</span>
 
   return <>
     <aside aria-label="BLUE menü" className="hidden w-[270px] shrink-0 flex-col border-r border-border lg:flex">
@@ -46,6 +49,7 @@ export function Side(props: Props) {
       <IconBtn label="BLUE menü megnyitása" onClick={() => setOpen(true)}><BlueMark className="size-6! text-foreground" /></IconBtn>
       {rail('Új beszélgetés', <Plus />, props.onNew)}
       {rail('Gépem', <Monitor />, props.onMachine, waiting.length, props.screen === 'machine')}
+      {rail('Munkamenetek', <FolderGit2 />, props.onWork, props.working, props.screen === 'work', cx(props.screen === 'work' ? 'bg-background' : 'bg-accent', 'text-foreground'))}
       {rail('Idővonal', <CalendarClock />, props.onTimeline, 0, props.screen === 'timeline')}
       {rail('Tudástár', <BookOpen />, props.onKnowledge, proposed, props.screen === 'knowledge')}
       {state.run && rail('Csapat', <Users />, () => setOpen(true), team)}
@@ -55,14 +59,14 @@ export function Side(props: Props) {
     </nav>
     {open && <Modal label="BLUE menü" onClose={() => setOpen(false)} className="m-0! h-dvh max-h-dvh! w-[min(290px,86vw)] rounded-none!">
       <div className="flex h-full flex-col">
-        <Full {...props} onNew={away(props.onNew)} onMachine={away(props.onMachine)} onTimeline={away(props.onTimeline)} onKnowledge={away(props.onKnowledge)} onCurrent={away(props.onCurrent)} onPast={away(props.onPast)} onShow={away(props.onShow)} onSettings={away(props.onSettings)}
+        <Full {...props} onNew={away(props.onNew)} onMachine={away(props.onMachine)} onWork={away(props.onWork)} onTimeline={away(props.onTimeline)} onKnowledge={away(props.onKnowledge)} onCurrent={away(props.onCurrent)} onPast={away(props.onPast)} onShow={away(props.onShow)} onSettings={away(props.onSettings)}
           close={<IconBtn label="Menü bezárása" onClick={() => setOpen(false)}><X /></IconBtn>} />
       </div>
     </Modal>}
   </>
 }
 
-function Full({ state, pastId, onNew, screen, onMachine, onTimeline, onKnowledge, onCurrent, onPast, onShow, onSettings, onError, waiting, close }: Props & { close?: ReactNode }) {
+function Full({ state, pastId, onNew, screen, onMachine, onWork, working, onTimeline, onKnowledge, onCurrent, onPast, onShow, onSettings, onError, waiting, close }: Props & { close?: ReactNode }) {
   const run = state.run
   const proposed = state.memories.filter((m) => m.state === 'proposed').length
   const talk = screen === 'talk'
@@ -79,6 +83,8 @@ function Full({ state, pastId, onNew, screen, onMachine, onTimeline, onKnowledge
       <button type="button" onClick={onNew} className={row}><Plus aria-hidden />Új beszélgetés</button>
       <button type="button" onClick={onMachine} aria-current={screen === 'machine' ? 'page' : undefined} className={cx(row, screen === 'machine' && 'bg-secondary')}><Monitor aria-hidden /><span className="min-w-0 flex-1">Gépem</span>
         {waiting.length > 0 && <span className="min-w-5 rounded-full bg-claude px-1.5 text-center text-2xs leading-5 font-semibold text-background">{waiting.length}<span className="sr-only"> ügynök vár rád</span></span>}</button>
+      <button type="button" onClick={onWork} aria-current={screen === 'work' ? 'page' : undefined} className={cx(row, screen === 'work' && 'bg-secondary')}><FolderGit2 aria-hidden /><span className="min-w-0 flex-1">Munkamenetek</span>
+        {working > 0 && <span className="min-w-5 rounded-full bg-accent px-1.5 text-center text-2xs leading-5 font-semibold">{working}<span className="sr-only"> dolgozik</span></span>}</button>
       <button type="button" onClick={onTimeline} aria-current={screen === 'timeline' ? 'page' : undefined} className={cx(row, screen === 'timeline' && 'bg-secondary')}><CalendarClock aria-hidden />Idővonal</button>
       <button type="button" onClick={onKnowledge} aria-current={screen === 'knowledge' ? 'page' : undefined} className={cx(row, screen === 'knowledge' && 'bg-secondary')}><BookOpen aria-hidden /><span className="min-w-0 flex-1">Tudástár</span>
         {proposed > 0 && <span className="min-w-5 rounded-full bg-identity px-1.5 text-center text-2xs leading-5 font-semibold text-foreground">{proposed}<span className="sr-only"> jegyzet vár rád</span></span>}</button>

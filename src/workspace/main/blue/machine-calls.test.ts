@@ -701,7 +701,7 @@ test('a panel\'s own conversation goes to the phone while its chat is open there
   assert.equal(r.phone.chats.length, 2)
   // Nobody has the page open, so the next sync is a minute away: the server hears of the switch at once all the same.
   r.phone.wanted = undefined
-  r.phone.poll = 60
+  r.knobs.poll = 60
   await r.call('blue.machinePhoneWords', true)
   await until(t, () => r.phone.state?.panels?.every((p) => p.chat) === true)
   for (let i = 0; i < 5; i++) await settle()

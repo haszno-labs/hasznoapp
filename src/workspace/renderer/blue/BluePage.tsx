@@ -14,9 +14,10 @@ import { Start } from './Start'
 import { Team, type Tab } from './Team'
 import { Timeline } from './Timeline'
 import { MicShown } from './Voice'
+import { Work, useWork } from './Work'
 
 const PANELS_KEY = 'blue.panels'
-export type Screen = 'talk' | 'machine' | 'timeline' | 'knowledge'
+export type Screen = 'talk' | 'machine' | 'work' | 'timeline' | 'knowledge'
 const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
 export function BluePage() {
@@ -41,6 +42,7 @@ export function BluePage() {
   const [busy, setBusy] = useState(false)
   const fail = (err: unknown): void => setError(errorText(err))
   const waiting = useWaiting(state?.machine ?? false)
+  const work = useWork(state?.machine ?? false, screen === 'work')
 
   useEffect(() => {
     const load = (): void => void api.blue.state().then(setState, fail)
@@ -96,7 +98,7 @@ export function BluePage() {
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      screen={screen} onMachine={() => setScreen('machine')} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
+      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
       onCurrent={openCurrent} onPast={openPast}
       onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}
@@ -106,6 +108,7 @@ export function BluePage() {
       {screen === 'timeline' && state && <Timeline state={state} query={query} setQuery={setQuery} onCurrent={openCurrent} onPast={openPast} onSettings={() => setSettings(true)} />}
       {screen === 'knowledge' && state && <Knowledge state={state} shops={shops} onSettings={() => setSettings(true)} onError={fail} />}
       {screen === 'machine' && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
+      {screen === 'work' && state && <Work state={state} work={work} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
       {/* Only hidden under the other screens: what was typed or read there stays. */}
       <MicShown.Provider value={screen === 'talk'}><div className={screen === 'talk' ? 'contents' : 'hidden'}>
       {!state ? !error && <div role="status" className={cx(COLUMN, 'pt-[12vh]')}><span className="sr-only">BLUE betöltése…</span><div className="flex flex-col items-center gap-4"><Skeleton className="size-20 rounded-full" /><Skeleton className="h-7 w-64 max-w-full" /><Skeleton className="h-36 w-full rounded-[30px]" /></div></div>
