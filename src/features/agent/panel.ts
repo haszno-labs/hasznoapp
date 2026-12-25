@@ -1,14 +1,18 @@
-import { clipboard, ipcMain, WebContentsView } from 'electron'
+import { app, clipboard, ipcMain, WebContentsView } from 'electron'
 import { hostname } from 'node:os'
 import * as path from 'node:path'
+import { readAccount } from '../accounts-logic'
 import type { AppContext } from '../context'
+import { redact } from '../diagnostics-logic'
+import { parseFiles } from './attachments'
+import { chatTitle, createChats, type Chat } from './chats'
 import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
 import { createPkce, exchangePairCode, isPairingPage, pairingPageUrl, parsePairLink } from './pairing'
 import { createRepos } from './repos'
 import type { createTokenStore } from './token-store'
 import { adsActionPrompt, adsStatusView, EXECUTE_PROPOSALS_PROMPT, type AdsInfo } from './ads-logic'
 import type { WeeklySummary } from './ads-weekly-store'
-import type { AdapterInfo, AgentEvent, AgentScope, AgentSession, AgentState, PairResult } from './types'
+import type { AdapterInfo, AgentEvent, AgentFile, AgentScope, AgentSession, AgentState, PairResult } from './types'
 
 interface AgentPanelDeps {
   getSession(): AgentSession | null
@@ -21,7 +25,7 @@ interface AgentPanelDeps {
   /** Google Ads availability (local haszno CLI); `fresh` forces a re-detect. */
   adsInfo(fresh: boolean): Promise<AdsInfo>
   adsSummary(): WeeklySummary | null
-  /** Drop the current session so the proposals run in a fresh conversation (scope stays the paired token's). */
+  /** Drop the current session so the next one is another conversation (scope stays the paired token's). */
   startExecuteSession(): void
   /** Scope the next/current session uses: always the paired token's scope. */
   effectiveScope(): AgentScope | null
@@ -62,8 +66,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   const pageView = win.contentView.children.find((child) => child instanceof WebContentsView && child.webContents === page)
   const state: AgentPanelState = {
     status: { type: 'status', state: 'idle' }, scope: null, command: '', notice: null, conversation: 0, open: false, dark: false,
-    ads: null, summary: null, repos: null
+    ads: null, summary: null, repos: null, chats: [], chat: null, person: 0
   }
+  const chats = createChats(path.join(app.getPath('userData'), 'agent-chats.json'), ctx.log)
   const repos = createRepos(ctx.appOrigin, ((url: string, init: RequestInit) => page.session.fetch(url, init)) as typeof fetch, () => publish())
   const queued: AgentEvent[] = []
   const permissions = new Set<string>()
@@ -74,6 +79,10 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   let refreshTask: Promise<void> | null = null
   let pairing = false
   let account = 0
+  /** The signed-in account's id: its chats are listed. */
+  let owner: number | null = null
+  /** The conversation in the panel, from its first message on. */
+  let chat: Chat | null = null
   /** The approval page was opened to replace a read-only key. */
   let upgrading = false
   /** A write key was already asked for this account since the start. */
@@ -109,6 +118,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (!ready || disposed || wc.isDestroyed()) return
     state.summary = deps.adsSummary()
     state.repos = repos.view()
+    // Nothing of it while the app is locked or signed out.
+    state.chats = owner !== null && deps.tokens.get() ? chats.list(owner).map(({ id, title, at }) => ({ id, title, at })) : []
+    state.chat = chat?.id ?? null
     wc.send('agent-panel:state', state)
     delete state.prefill
     delete state.summaryOpen
@@ -144,13 +156,29 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     const stored = deps.tokens.get()
     const next = stored?.token ?? null
     if (next !== credential) {
-      if (credential !== null) state.conversation++
+      if (credential !== null) {
+        state.conversation++
+        state.person++
+      }
       queued.length = 0
       bind(null)
       credential = next
     }
     state.scope = stored ? deps.effectiveScope() ?? stored.scope : null
     return stored !== null
+  }
+
+  async function loadOwner(): Promise<void> {
+    if (owner !== null) return
+    const mine = account
+    const me = await (async () => {
+      const response = await page.session.fetch(`${ctx.appOrigin}/api/auth/me`, {
+        headers: { Accept: 'application/json' }, credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(8000)
+      })
+      return readAccount(response.status, await response.json())
+    })().catch(() => null)
+    // Without it the chat works, only the earlier ones are not listed.
+    if (me && mine === account) owner = me.id
   }
 
   async function loadAds(): Promise<void> {
@@ -270,7 +298,8 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   async function loadAgent(): Promise<void> {
-    await loadAds()
+    const mine = account
+    await Promise.all([loadAds(), loadOwner()])
     if (disposed) return
     await raiseKey()
     if (disposed) return
@@ -280,17 +309,32 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       !(bound.state === 'ready' && deps.sessionStale())) {
       return publish()
     }
+    // A stopped or replaced agent goes on with the same conversation.
+    const back = chat?.id
     bind(null)
+    if (back) {
+      state.conversation++
+      queued.length = 0
+      // Only a new session replays it.
+      if (deps.getSession()?.state !== 'busy') deps.startExecuteSession()
+    }
     setStatus('starting')
     try {
       info = await deps.adapter()
-      if (disposed) return
+      // The conversation to go on with belongs to the account before: the next refresh starts afresh.
+      if (disposed || mine !== account) return
       if (!info.found) return setStatus('missing-adapter')
       const session = await deps.ensureSession()
-      if (disposed) return
+      if (disposed || mine !== account) return
       if (!session) return setStatus(syncToken() ? 'error' : 'not-paired')
       bind(session)
-      if (session.state === 'idle') await session.start()
+      if (session.state === 'idle') await session.start(back)
+      if (back && !disposed && bound === session && chat?.id === back && session.state === 'ready' && session.id !== back) {
+        chat = null
+        state.conversation++
+        state.notice = { text: 'Ezt a beszélgetést nem sikerült megnyitni, ezért újat kezdtem.', error: true }
+        publish()
+      }
       if (!disposed && state.status.state !== session.state) setStatus(session.state)
     } catch {
       if (!disposed && state.status.state === 'starting') setStatus('error')
@@ -298,7 +342,12 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   function refresh(): Promise<void> {
-    refreshTask ??= loadAgent().finally(() => { refreshTask = null })
+    const mine = account
+    refreshTask ??= loadAgent().finally(() => {
+      refreshTask = null
+      // It stopped because the account was switched: the open panel still needs its agent.
+      if (mine !== account && state.open && !disposed) void refresh()
+    })
     return refreshTask
   }
 
@@ -340,13 +389,40 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     if (!summary || state.ads?.state !== 'ready' || state.status.state !== 'ready' || !syncToken()) return
     // Executing proposals needs a write pairing; a read-only pairing never gets write tools.
     if (deps.tokens.get()?.scope !== 'write') return
+    if (!(await openChat(null)) || !bound || bound.state !== 'ready') return
+    await prompt(EXECUTE_PROPOSALS_PROMPT(summary.text))
+  }
+
+  /** An earlier conversation, or a new one. */
+  async function openChat(next: Chat | null): Promise<boolean> {
+    const allowed = (): boolean => !disposed && state.status.state === 'ready' && !prompting && syncToken()
+    const mine = account
+    if (allowed()) await refreshTask
+    if (!allowed() || mine !== account) {
+      // Locked meanwhile, for one: nothing of the conversation stays on the screen.
+      publish()
+      return false
+    }
     deps.startExecuteSession()
+    chat = next
+    state.notice = null
     state.conversation++
     queued.length = 0
     bind(null)
+    setStatus('starting')
+    void repos.restore(next?.repos ?? [])
     await refresh()
-    if (disposed || !bound || bound.state !== 'ready') return
-    await prompt(EXECUTE_PROPOSALS_PROMPT(summary.text))
+    return !disposed && mine === account
+  }
+
+  async function deleteChat(id: string): Promise<void> {
+    if (owner === null || state.status.state !== 'ready' || !deps.tokens.get()) return
+    const mine = owner
+    // The open one is closed first.
+    if (chat?.id === id && !(await openChat(null))) return
+    chats.remove(mine, id)
+    publish()
+    await bound?.forget(id).catch((error: unknown) => ctx.log('A beszélgetést a Claude Code nem törölte.', error))
   }
 
   function toggle(): void {
@@ -457,7 +533,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     }
   }
 
-  async function prompt(text: string, context = ''): Promise<void> {
+  async function prompt(text: string, context = '', files: AgentFile[] = []): Promise<void> {
     if (!bound || prompting === bound || deps.getSession() !== bound || bound.state !== 'ready') return
     const session = bound
     if (!syncToken() || bound !== session) {
@@ -465,8 +541,12 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       return
     }
     prompting = session
+    if (owner !== null && session.id) {
+      chat = { id: session.id, title: chat?.title ?? chatTitle(redact(credential ? text.replaceAll(credential, '') : text)), at: Date.now(), repos: repos.attached() }
+      chats.put(owner, chat)
+    }
     try {
-      await session.prompt(text, context)
+      await session.prompt(text, context, files)
     } catch {
       if (disposed || bound !== session) return
       state.notice = { text: 'Nem sikerült elküldeni az üzenetet. Próbáld újra.', error: true }
@@ -488,7 +568,16 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       if (text) void prompt(text)
     }
     else if (name === 'ads-execute') void executeProposals()
-    else if (name === 'send' && typeof value === 'string' && value.trim()) void prompt(value.trim(), repos.context())
+    else if (name === 'send' && typeof value === 'string' && value.trim()) {
+      const files = parseFiles(allow)
+      if (files) void prompt(value.trim(), repos.context(), files)
+    }
+    else if (name === 'chat-new') void openChat(null)
+    else if (name === 'chat-open' && owner !== null) {
+      const next = chats.list(owner).find(({ id }) => id === value)
+      if (next && next.id !== chat?.id) void openChat(next)
+    }
+    else if (name === 'chat-delete' && typeof value === 'string') void deleteChat(value)
     else if (name === 'repo-page') {
       close()
       ctx.navigate(new URL('/app/kod-repok', ctx.appOrigin).href)
@@ -573,6 +662,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     askedWrite = false
     state.notice = null
     repos.reset()
+    state.person++
+    owner = null
+    chat = null
     publish()
     if (state.open) void (refreshTask ?? Promise.resolve()).then(() => refresh())
     else syncToken()

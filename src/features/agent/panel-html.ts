@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { AdsStatusView } from './ads-logic'
 import type { WeeklySummary } from './ads-weekly-store'
 import type { ReposView } from './repos'
-import type { AgentEvent, AgentScope } from './types'
+import type { AgentEvent, AgentFile, AgentScope } from './types'
 
 export interface AgentPanelState {
   status: Extract<AgentEvent, { type: 'status' }>
@@ -19,13 +19,21 @@ export interface AgentPanelState {
   summary: WeeklySummary | null
   /** GitHub repositories: linked, still to link, attached to the conversation. */
   repos: ReposView | null
+  /** Earlier conversations of this account, the newest first, and the one that is open. */
+  chats: { id: string; title: string; at: number }[]
+  chat: string | null
+  /** Changes when somebody else may be at the app: what was typed is dropped. */
+  person: number
   /** Transient: open the summary section (set when the notification was clicked). */
   summaryOpen?: boolean
   prefill?: string
 }
 
 interface AgentPanelBridge {
-  send(text: string): void
+  send(text: string, files: AgentFile[]): void
+  chatNew(): void
+  chatOpen(id: string): void
+  chatDelete(id: string): void
   cancel(): void
   permission(id: string, allow: boolean): void
   copy(text: string): void
@@ -94,6 +102,18 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   const repoFind = document.querySelector<HTMLInputElement>('#repoFind')!
   const repoList = document.querySelector<HTMLElement>('#repoList')!
   const repoSay = document.querySelector<HTMLElement>('#repoSay')!
+  const chatNew = document.querySelector<HTMLButtonElement>('#chatNew')!
+  const chatList = document.querySelector<HTMLButtonElement>('#chatList')!
+  const chatSheet = document.querySelector<HTMLElement>('#chatSheet')!
+  const chatRows = document.querySelector<HTMLElement>('#chatRows')!
+  const recent = document.querySelector<HTMLElement>('#recent')!
+  const fileAdd = document.querySelector<HTMLButtonElement>('#fileAdd')!
+  const filePick = document.querySelector<HTMLInputElement>('#filePick')!
+  const fileChips = document.querySelector<HTMLElement>('#fileChips')!
+  const fileSay = document.querySelector<HTMLElement>('#fileSay')!
+  let files: AgentFile[] = []
+  /** Files still being read: the message waits for them. */
+  let reading = 0
   const toolRows = new Map<string, HTMLElement>()
   const permissions = new Map<string, HTMLElement>()
   let answer: { node: HTMLElement; text: string; shown: number } | null = null
@@ -102,7 +122,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   let current: AgentPanelState | undefined
 
   function refreshSend(): void {
-    send.disabled = current?.status.state !== 'ready' || !input.value.trim()
+    send.disabled = current?.status.state !== 'ready' || reading > 0 || (!input.value.trim() && !files.length)
   }
 
   function add<K extends keyof HTMLElementTagNameMap>(
@@ -113,6 +133,136 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     node.textContent = text
     parent.append(node)
     return node
+  }
+
+  let drawnChats = ''
+  function showChats(open: boolean): void {
+    chatSheet.hidden = !open
+    chatList.setAttribute('aria-expanded', String(open))
+    drawnChats = ''
+    if (open) {
+      drawChats()
+      ;(chatRows.querySelector<HTMLElement>('button') ?? chatSheet).focus()
+    } else chatList.focus()
+  }
+
+  function drawChats(): void {
+    if (!current) return
+    const { chats, chat, status: { state: phase } } = current
+    const now = JSON.stringify([chats, chat, phase === 'ready', chatSheet.hidden])
+    if (now === drawnChats) return
+    drawnChats = now
+    const free = phase === 'ready'
+    const day = (at: number): string => {
+      const date = new Date(at)
+      return date.toDateString() === new Date().toDateString()
+        ? date.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })
+        : date.toLocaleDateString('hu-HU', { month: 'short', day: 'numeric' })
+    }
+    const row = (parent: HTMLElement, { id, title, at }: { id: string; title: string; at: number }): HTMLElement => {
+      const line = add(parent, 'div', 'chat-row')
+      const button = add(line, 'button', 'chat-open')
+      button.type = 'button'
+      button.title = title
+      button.disabled = !free
+      if (id === chat) button.setAttribute('aria-current', 'true')
+      add(button, 'span', '', title)
+      add(button, 'em', '', id === chat ? 'Most nyitva' : day(at))
+      button.onclick = () => {
+        if (!chatSheet.hidden) showChats(false)
+        if (id !== chat) bridge.chatOpen(id)
+        input.focus()
+      }
+      return line
+    }
+    recent.replaceChildren()
+    const last = chats.filter(({ id }) => id !== chat).slice(0, 3)
+    if (last.length) add(recent, 'h3', '', 'Legutóbbi beszélgetések')
+    for (const one of last) row(recent, one)
+    if (chatSheet.hidden) return
+    chatRows.replaceChildren()
+    if (!chats.length) add(chatRows, 'p', 'detail', 'Itt lesznek a korábbi beszélgetéseid.')
+    for (const one of chats) {
+      const line = row(chatRows, one)
+      const drop = add(line, 'button', 'secondary close', '×')
+      drop.disabled = !free
+      drop.setAttribute('aria-label', 'Törlés: ' + one.title)
+      drop.onclick = () => {
+        line.replaceChildren()
+        add(line, 'span', 'chat-ask', 'Végleg törlöd?')
+        const no = add(line, 'button', 'secondary', 'Mégse')
+        no.onclick = () => { drawnChats = ''; drawChats(); chatSheet.focus() }
+        add(line, 'button', '', 'Törlöm').onclick = () => { bridge.chatDelete(one.id); chatSheet.focus() }
+        no.focus()
+      }
+    }
+  }
+
+  const TEXT_FILE = /\.(?:txt|csv|tsv|md|json|xml|html?|css|m?[jt]sx?|liquid|php|py|sql|ya?ml|log)$/i
+  /** A picture is redrawn, at most 2000 pixels wide or high, which also drops where it was taken. */
+  async function readFile(file: File): Promise<{ file: AgentFile; picture?: HTMLCanvasElement } | string> {
+    if (!file.type.startsWith('image/')) {
+      if (!file.type.startsWith('text/') && !TEXT_FILE.test(file.name)) return file.name + ': képet és szöveges fájlt tudok fogadni.'
+      const text = file.size > 800_000 ? null : await file.text()
+      return text === null || text.length > 200_000 ? file.name + ': túl nagy, legfeljebb 200 ezer karakter lehet.' : { file: { name: file.name, text } }
+    }
+    const bitmap = await createImageBitmap(file)
+    const picture = document.createElement('canvas')
+    const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height))
+    picture.width = Math.max(1, Math.round(bitmap.width * scale))
+    picture.height = Math.max(1, Math.round(bitmap.height * scale))
+    const context = picture.getContext('2d')!
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, picture.width, picture.height)
+    context.drawImage(bitmap, 0, 0, picture.width, picture.height)
+    bitmap.close()
+    return { file: { name: file.name || 'Kép', mime: 'image/jpeg', data: picture.toDataURL('image/jpeg', 0.88).split(',')[1] }, picture }
+  }
+
+  function clearFiles(): void {
+    files = []
+    fileChips.replaceChildren()
+    fileSay.textContent = ''
+    person = current?.person
+  }
+
+  let person: number | undefined
+  async function addFiles(list: File[]): Promise<void> {
+    fileSay.textContent = ''
+    for (const one of list) {
+      const mine = person
+      reading++
+      refreshSend()
+      const result = await readFile(one).catch(() => (one.name || 'Kép') + ': ezt a fájlt nem tudom megnyitni.')
+      reading--
+      refreshSend()
+      if (mine !== person) return
+      if (typeof result === 'string') {
+        fileSay.textContent = result
+        continue
+      }
+      if (files.length >= 5) {
+        fileSay.textContent = 'Egy üzenethez legfeljebb 5 fájlt csatolhatsz.'
+        break
+      }
+      const { file, picture } = result
+      files.push(file)
+      const chip = add(fileChips, 'button', 'repo-chip')
+      chip.type = 'button'
+      chip.title = file.name
+      chip.setAttribute('aria-label', file.name + ' levétele')
+      if (picture) chip.append(picture)
+      add(chip, 'span', '', file.name)
+      add(chip, 'i', '', '×')
+      chip.onclick = () => {
+        files = files.filter((other) => other !== file)
+        chip.remove()
+        refreshSend()
+        input.focus()
+      }
+    }
+    refreshSend()
+    input.focus()
   }
 
   function showRepos(open: boolean): void {
@@ -323,7 +473,10 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       case 'text': {
         if (event.role === 'user') {
           endText()
-          add(messages, 'div', 'user', event.text)
+          // A replayed message brings its files after its text.
+          const last = messages.lastElementChild
+          const bubble = !event.text && last instanceof HTMLElement && last.matches('.user') ? last : add(messages, 'div', 'user', event.text)
+          for (const name of event.files ?? []) add(bubble, 'span', 'sent-file', name)
           break
         }
         thought = null
@@ -401,9 +554,12 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       closePermissions()
       stopWorking()
       startedAt = 0
-      input.value = ''
     }
     current = state
+    if (person !== state.person) {
+      if (person !== undefined) input.value = ''
+      clearFiles()
+    }
     panel.classList.toggle('open', state.open)
     panel.classList.toggle('ready', state.status.state === 'ready')
     document.documentElement.classList.toggle('dark', state.dark)
@@ -443,6 +599,11 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       focus.focus()
     }
     const live = phase === 'ready' || phase === 'busy'
+    chatNew.hidden = chatList.hidden = !live
+    chatNew.disabled = phase !== 'ready' || !messages.childElementCount
+    if (!live && phase !== 'starting' || opening) chatSheet.hidden = true
+    chatList.setAttribute('aria-expanded', String(!chatSheet.hidden))
+    drawChats()
     repoBar.hidden = !live || !state.repos
     if (repoBar.hidden || opening) repoSheet.hidden = true
     repoOpen.setAttribute('aria-expanded', String(!repoSheet.hidden))
@@ -476,6 +637,32 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   execute.onclick = () => bridge.adsExecute()
   stop.onclick = cancel
   copy.onclick = () => { if (current?.command) bridge.copy(current.command) }
+  chatNew.onclick = () => { bridge.chatNew(); input.focus() }
+  chatList.onclick = () => showChats(chatSheet.hidden)
+  panel.querySelector<HTMLButtonElement>('#chatClose')!.onclick = () => showChats(false)
+  fileAdd.onclick = () => filePick.click()
+  filePick.onchange = () => {
+    void addFiles(Array.from(filePick.files ?? []))
+    filePick.value = ''
+  }
+  input.onpaste = (event) => {
+    const pasted = Array.from(event.clipboardData?.files ?? [])
+    // A copied table brings its picture too: the text is what was meant.
+    if (!pasted.length || event.clipboardData?.getData('text/plain')) return
+    event.preventDefault()
+    void addFiles(pasted)
+  }
+  document.ondragover = (event) => {
+    event.preventDefault()
+    panel.classList.toggle('drop', event.dataTransfer?.types.includes('Files') === true)
+  }
+  document.ondragleave = (event) => { if (!event.relatedTarget) panel.classList.remove('drop') }
+  document.ondrop = (event) => {
+    event.preventDefault()
+    panel.classList.remove('drop')
+    const dropped = Array.from(event.dataTransfer?.files ?? [])
+    if (dropped.length) void addFiles(dropped)
+  }
   repoOpen.onclick = () => showRepos(repoSheet.hidden)
   panel.querySelector<HTMLButtonElement>('#repoClose')!.onclick = () => showRepos(false)
   panel.querySelector<HTMLButtonElement>('#repoManage')!.onclick = () => bridge.repoPage()
@@ -494,12 +681,14 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   form.onsubmit = (event) => {
     event.preventDefault()
     if (send.disabled) return
-    bridge.send(input.value.trim())
+    bridge.send(input.value.trim() || 'Nézd meg, amit csatoltam.', files)
     input.value = ''
+    clearFiles()
     refreshSend()
   }
   document.onkeydown = (event) => {
     if (event.key !== 'Escape') return
+    if (!chatSheet.hidden) return showChats(false)
     if (!repoSheet.hidden) return showRepos(false)
     if (current?.status.state === 'busy' && !stopping) cancel()
     else bridge.close()
@@ -513,7 +702,7 @@ const style = `
 :root.dark{color-scheme:dark;color:#f5f4ee;--accent:#0e815b;--border:#403e3a;--muted:#b0aea3;
 --bg:#1f1e1d;--soft:#33322f;--soft-hover:#403e3a;--soft-ink:#f5f4ee;--tint:#19362d;--tint-ink:#4cc79e;--bubble:#2d2c2a;--code:#33322f;--field:#262624;--focus:#4cc79e;--bad:#f0a091;--ok:#4cc79e;--claude:#d97757;--shine:#f7d0bf}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;overflow:hidden}
-.panel{height:100vh;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border);border-radius:14px 0 0 14px;overflow:hidden}
+.panel{position:relative;height:100vh;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border);border-radius:14px 0 0 14px;overflow:hidden}
 .panel.open{animation:slide-in .2s ease-out both}@keyframes slide-in{from{transform:translateX(100%)}to{transform:none}}
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important}}
 header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
@@ -559,7 +748,7 @@ form{display:flex;gap:8px;align-items:flex-end;padding:6px;border:1px solid var(
 textarea{flex:1;min-width:0;resize:none;max-height:30vh;border:0;padding:6px 8px;font:inherit;color:inherit;background:transparent}textarea:focus-visible{outline:0}textarea::placeholder{color:var(--muted)}
 #send{min-height:36px;padding:0 14px;border-radius:12px}
 #repoBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px}#repoChips{display:contents}
-#repoOpen,.repo-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:4px 11px;border-radius:16px;font-size:13px}#repoOpen svg{flex:none}
+#repoOpen,.repo-chip{min-width:0;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:4px 11px;border-radius:16px;font-size:13px}#repoOpen svg{flex:none}
 .repo-chip{background:var(--tint);color:var(--tint-ink)}.repo-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.repo-chip i{font-style:normal;font-size:16px;line-height:1}
 #repoSheet:focus{outline:0}#repoSheet{display:flex;flex-direction:column;gap:8px;max-height:56vh;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--field);box-shadow:0 14px 34px -18px rgba(12,36,22,.45);animation:sheet-in .18s ease-out both}@keyframes sheet-in{from{opacity:0;transform:translateY(10px)}}
 .sheet-head{display:flex;align-items:center;gap:8px}.sheet-head h2{margin:0 auto 0 0;font-size:15px}#repoManage{min-height:32px;padding:4px 10px;font-size:13px}
@@ -568,6 +757,14 @@ textarea{flex:1;min-width:0;resize:none;max-height:30vh;border:0;padding:6px 8px
 #repoList{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-height:0;overflow:auto;align-content:start;padding:2px}#repoList h3{margin:8px 0 2px;font-size:12px;font-weight:600;color:var(--muted)}#repoList h3:first-child{margin-top:0}#repoList ul{margin:6px 0 0;padding-left:18px}
 .repo-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border-radius:12px;background:transparent;color:inherit;text-align:left;font-weight:400}.repo-row:hover:enabled{background:var(--soft)}.repo-row[aria-pressed=true]{background:var(--tint);color:var(--tint-ink)}
 .repo-name{display:grid;flex:1;min-width:0;line-height:1.25}.repo-name>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.repo-name span{font-size:12px;color:var(--muted)}.repo-row em{flex:none;font-style:normal;font-size:13px;font-weight:600;color:var(--tint-ink)}
+.icon{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border-radius:50%}
+#chatSheet{position:absolute;z-index:2;top:58px;left:10px;right:10px;display:flex;flex-direction:column;gap:8px;max-height:70vh;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--field);box-shadow:0 18px 40px -18px rgba(12,36,22,.5);animation:drop-in .18s ease-out both}#chatSheet:focus{outline:0}@keyframes drop-in{from{opacity:0;transform:translateY(-8px)}}
+#chatRows{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-height:0;overflow:auto;padding:4px}
+.chat-row{display:flex;align-items:center;gap:6px;min-width:0}.chat-open{display:flex;flex:1;align-items:center;gap:10px;min-width:0;min-height:44px;padding:6px 10px;border-radius:12px;background:transparent;color:inherit;text-align:left;font-weight:500}.chat-open:hover:enabled{background:var(--soft)}.chat-open[aria-current]{background:var(--tint);color:var(--tint-ink)}
+.chat-open span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chat-open em{flex:none;font-style:normal;font-size:12px;font-weight:400;color:var(--muted)}.chat-ask{flex:1;padding-left:10px;font-weight:600}
+#recent{width:100%;margin-top:14px}#recent:empty{display:none}#recent h3{margin:0 0 4px 10px;font-size:12px;font-weight:600;color:var(--muted);text-align:left}
+#fileAdd{align-self:flex-end;width:36px;height:36px;background:transparent}#fileChips{display:flex;flex-wrap:wrap;gap:6px}#fileChips:empty,#fileSay:empty{display:none}#fileChips canvas{width:24px;height:24px;margin-left:-5px;border-radius:6px;object-fit:cover}#fileSay{font-size:13px;color:var(--bad)}
+.sent-file{display:table;margin-top:5px;padding:2px 9px;border-radius:10px;background:var(--soft);color:var(--soft-ink);font-size:12px}.panel.drop footer form{border-color:var(--focus);box-shadow:0 0 0 3px var(--tint)}
 small{font-size:12px;color:var(--muted);text-align:center}
 `
 
@@ -582,7 +779,11 @@ export const AGENT_PANEL_HTML = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; base-uri 'none'; form-action 'none'">
 <style>${style}</style></head>
 <body><main class="panel" aria-label="BLUE, a Haszno ügynöke">
-  <header><svg class="mark" aria-hidden="true" viewBox="106 104 301 301" fill="none"><defs><linearGradient id="blueRibbon" x1="150" y1="370" x2="340" y2="200" gradientUnits="userSpaceOnUse"><stop stop-color="#1d4ed8"/><stop offset=".5" stop-color="#2f7df6"/><stop offset="1" stop-color="#38d6f5"/></linearGradient><clipPath id="blueEdge"><path d="M134 100h260v310H134z"/></clipPath></defs><g id="blueMark"><path d="M134 114h36a35 35 0 0 1 35 35v43l-71 71z" fill="currentColor"/><path d="M344 290a70 70 0 0 1-140 0" stroke="currentColor" stroke-width="70"/><path d="M114 351 224.5 240.5A70 70 0 0 1 344 290" stroke="url(#blueRibbon)" stroke-width="70" clip-path="url(#blueEdge)"/></g></svg><h1>BLUE</h1><span id="scope" class="chip" hidden></span><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
+  <header><svg class="mark" aria-hidden="true" viewBox="106 104 301 301" fill="none"><defs><linearGradient id="blueRibbon" x1="150" y1="370" x2="340" y2="200" gradientUnits="userSpaceOnUse"><stop stop-color="#1d4ed8"/><stop offset=".5" stop-color="#2f7df6"/><stop offset="1" stop-color="#38d6f5"/></linearGradient><clipPath id="blueEdge"><path d="M134 100h260v310H134z"/></clipPath></defs><g id="blueMark"><path d="M134 114h36a35 35 0 0 1 35 35v43l-71 71z" fill="currentColor"/><path d="M344 290a70 70 0 0 1-140 0" stroke="currentColor" stroke-width="70"/><path d="M114 351 224.5 240.5A70 70 0 0 1 344 290" stroke="url(#blueRibbon)" stroke-width="70" clip-path="url(#blueEdge)"/></g></svg><h1>BLUE</h1><span id="scope" class="chip" hidden></span><button id="chatNew" class="secondary icon" aria-label="Új beszélgetés" title="Új beszélgetés" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="chatList" class="secondary icon" aria-label="Korábbi beszélgetések" title="Korábbi beszélgetések" aria-expanded="false" aria-controls="chatSheet" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
+  <section id="chatSheet" tabindex="-1" aria-label="Korábbi beszélgetések" hidden>
+    <div class="sheet-head"><h2>Beszélgetések</h2><button id="chatClose" class="secondary close" aria-label="Beszélgetések bezárása">×</button></div>
+    <div id="chatRows"></div>
+  </section>
   <div class="body">
     <p id="notice" role="status" hidden></p>
     <div id="setup" hidden><p id="status" role="status"></p><code id="command" hidden></code>
@@ -621,6 +822,7 @@ export const AGENT_PANEL_HTML = `<!doctype html>
         <button type="button" class="secondary" data-ask>Hogyan alakult a forgalmam az elmúlt 30 napban?</button>
         <button type="button" class="secondary" data-ask>Melyik terméken keresek a legkevesebbet?</button>
       </div>
+      <div id="recent"></div>
     </section>
     <div id="working" hidden><span id="star" aria-hidden="true"></span><span id="word" role="status"></span><span id="elapsed"></span></div>
   </div>
@@ -633,7 +835,8 @@ export const AGENT_PANEL_HTML = `<!doctype html>
       <div id="repoList"></div>
     </section>
     <div id="repoBar" hidden><span id="repoChips"></span><button id="repoOpen" class="secondary" aria-expanded="false" aria-controls="repoSheet"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 7.5v9M18 10.5c0 4-6 3-11 6.5"/></svg><span id="repoOpenText">Repó csatolása</span></button></div>
-    <form id="composer"><textarea id="prompt" rows="2" aria-label="Üzenet" placeholder="Írj egy üzenetet…"></textarea><button id="send" disabled>Küldés</button></form>
+    <div id="fileChips"></div><p id="fileSay" role="status"></p>
+    <form id="composer"><input id="filePick" type="file" multiple hidden accept="image/*,text/*,.csv,.tsv,.md,.json,.xml,.html,.css,.js,.ts,.tsx,.jsx,.liquid,.php,.py,.sql,.yml,.yaml,.log"><button id="fileAdd" type="button" class="secondary icon" aria-label="Kép vagy fájl csatolása" title="Kép vagy fájl csatolása"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11-8.6 8.6a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 0 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.9l7.9-7.8"/></svg></button><textarea id="prompt" rows="2" aria-label="Üzenet" placeholder="Írj egy üzenetet…"></textarea><button id="send" disabled>Küldés</button></form>
     <small>A saját Claude-előfizetésedet használja.</small>
   </footer>
 </main><script>${script}</script></body></html>`

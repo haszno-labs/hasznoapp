@@ -18,7 +18,7 @@ export type AgentState =
 
 export type AgentEvent =
   | { type: 'status'; state: AgentState; message?: string }
-  | { type: 'text'; role: 'agent' | 'user'; text: string } // agent text arrives as streamed chunks; append them
+  | { type: 'text'; role: 'agent' | 'user'; text: string; files?: string[] } // agent text arrives as streamed chunks; append them; `files`: names attached by the owner
   | { type: 'thought'; text: string } // optional reasoning chunks; the UI may collapse them
   | { type: 'tool'; id: string; title: string; status: 'pending' | 'running' | 'done' | 'failed'; input?: string; detail?: string }
   | { type: 'permission'; id: string; title: string; detail?: string } // answer with respondPermission(id, allow)
@@ -57,11 +57,19 @@ export interface AgentSessionOptions {
   log: (msg: string, err?: unknown) => void
 }
 
+/** Attached by the owner: a picture (base64) or a text file. */
+export type AgentFile = { name: string; mime: 'image/jpeg'; data: string } | { name: string; text: string }
+
 export interface AgentSession {
   readonly state: AgentState
-  start(): Promise<void>
+  /** The conversation's id in Claude Code, once it is ready. */
+  readonly id: string | undefined
+  /** `resume`: the id of an earlier conversation, replayed as events. When it cannot be opened, a new one starts (see `id`). */
+  start(resume?: string): Promise<void>
   /** `context` goes to the agent with the message but is not shown as the owner's words. */
-  prompt(text: string, context?: string): Promise<void>
+  prompt(text: string, context?: string, files?: AgentFile[]): Promise<void>
+  /** Deletes an earlier conversation from this computer. */
+  forget(id: string): Promise<void>
   cancel(): void
   respondPermission(id: string, allow: boolean): void
   onEvent(listener: (e: AgentEvent) => void): () => void
