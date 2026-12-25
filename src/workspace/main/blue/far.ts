@@ -95,12 +95,18 @@ export const WORK_MAX = 30
 /** What the server takes as a repository and a number. */
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 const NUMBER_MAX = 99_999_999
+/** A branch has slashes of its own, so each part is judged alone. The app makes its own ones of the name, so they go with that. */
+function branchOf(w: BlueWork, named: boolean): string {
+  if (!named && w.branch.startsWith('blue/')) return 'blue/…'
+  return told(w.branch.split('/').map((part) => outwardName(part, 120) ?? '…').join('/'), 120)
+}
 /** Only with the words. panels: what the phone is shown of the agents at the same time. */
 export function workOf(list: readonly { work: BlueWork; agent: MachineAgent | null; tree: { root: string } }[], panels: readonly FarPanel[], known: readonly { name: string; path: string }[]): FarWork[] {
   return list.slice(0, WORK_MAX).map(({ work: w, agent, tree }): FarWork => {
     const panel = agent && panels.find((p) => p.id === taskId(agent))
+    const name = outwardName(w.name, 80)
     return {
-      id: w.id, name: told(w.name, 80) || 'Munka', project: told(known.find((p) => p.path === tree.root)?.name ?? w.repo, 80), branch: told(w.branch, 120),
+      id: w.id, name: name ?? 'Munka', project: outwardName(known.find((p) => p.path === tree.root)?.name, 80) ?? outwardName(w.repo, 80) ?? 'Projekt', branch: branchOf(w, name !== null),
       // The same agent never looks different in the two lists.
       state: panel?.state ?? w.state, ...(panel ? { agent: panel.id } : {}), ...(w.madeAt ? { madeAt: w.madeAt } : {}),
       added: w.added, removed: w.removed, files: w.files, ...(w.pull && REPO.test(w.pull.repo) && w.pull.number <= NUMBER_MAX ? { pull: w.pull } : {})

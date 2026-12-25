@@ -13,6 +13,7 @@ import { projectId, workId } from './far'
 import type { MayStart } from './limits'
 import { cleanName, cleanText, oneLine, visible } from './logic'
 import { PanelLeft, type Machine, type MachineAgent } from './machine'
+import { namesPlace } from './outward'
 import type { createTrees, MadeTree, Removed } from './tree'
 
 const AT_ONCE = 4
@@ -119,10 +120,10 @@ async function linesOf(file: string): Promise<number> {
   } catch { return 0 } finally { await from.close().catch(() => undefined) }
 }
 
-/** The first words of the task. */
+/** The first words of the task, without paths and addresses: the name goes to the phone, and the branch is made of it. */
 export function workName(task: string): string {
   let name = ''
-  for (const word of task.normalize('NFC').slice(0, 300).replace(/[^\p{L}\p{N} _-]/gu, ' ').split(/\s+/).filter(Boolean)) {
+  for (const word of task.normalize('NFC').slice(0, 300).split(/\s+/).filter((w) => !namesPlace(w)).join(' ').replace(/[^\p{L}\p{N} _-]/gu, ' ').split(/\s+/).filter(Boolean)) {
     if (name && name.length + 1 + word.length > 30) break
     name = name ? `${name} ${word}` : word
   }

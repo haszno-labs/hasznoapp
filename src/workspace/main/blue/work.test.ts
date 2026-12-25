@@ -505,7 +505,22 @@ test('what BLUE and the phone hear of it', { skip }, sandbox(async ({ repo, tree
   assert.equal(workOf(Array.from({ length: 40 }, () => list[0]!), panels, []).length, 30)
 }))
 
+test('no path and no address of a piece of work goes to the phone', () => {
+  const work = { id: 'x', name: 'Kosár', repo: 'bolt', branch: 'blue/kosar-a1b2c3', path: '/home/teszt/bolt-blue-kosar', madeAt: null, state: 'closed' as const, agent: null, looked: true, added: 0, removed: 0, files: 0, uncommitted: 0, pull: null }
+  const sent = (more: Partial<typeof work>, project = 'A boltom'): string[] => {
+    const [w] = workOf([{ work: { ...work, ...more }, agent: null, tree: { root: '/home/teszt/bolt' } }], [], [{ name: project, path: '/home/teszt/bolt' }])
+    return [w!.name, w!.project, w!.branch]
+  }
+  assert.deepEqual(sent({}), ['Kosár', 'A boltom', 'blue/kosar-a1b2c3'])
+  // The app's own branch is made of the name; the owner's own branches keep their slashes.
+  assert.deepEqual(sent({ name: 'Levél: anna@pelda.hu', branch: 'blue/level-anna-pelda-hu-a1b2c3' }), ['Munka', 'A boltom', 'blue/…'])
+  assert.deepEqual(sent({ name: '/home/teszt/titok', branch: 'feature/kosar/gomb' }), ['Munka', 'A boltom', 'feature/kosar/gomb'])
+  assert.deepEqual(sent({ branch: 'anna@pelda.hu/javitas' }, 'anna@pelda.hu'), ['Kosár', 'bolt', '…/javitas'])
+  assert.deepEqual(sent({ repo: 'teszt@gep' }, '~/ugyfelek/bolt'), ['Kosár', 'Projekt', 'blue/kosar-a1b2c3'])
+})
+
 test('a name is the first whole words of the task', () => {
+  assert.equal(workName('Írj neki: anna@pelda.hu, a /home/teszt/titok/a.txt alapján'), 'Írj neki a alapján')
   assert.equal(workName('Javítsd ki a kosár gombját mobilon'), 'Javítsd ki a kosár gombját')
   assert.equal(workName('  „Főoldal”: új cím!\nmajd más'), 'Főoldal új cím majd más')
   assert.equal(workName('a'.repeat(50)), 'a'.repeat(30))
