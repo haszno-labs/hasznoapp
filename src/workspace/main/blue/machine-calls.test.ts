@@ -531,6 +531,9 @@ test('with both switches the phone sees the panels and their question, and its a
   await until(t, () => r.phone.state?.panels?.length === 2)
   assert.deepEqual(r.phone.state!.panels!.map(({ name, state, kind, stops }) => [name, state, kind, stops]), [['Agent 1', 'working', 'claude', true], ['Agent 2', 'waiting', 'claude', undefined]])
   assert.deepEqual(r.phone.state!.projects, ['opus-5.6'])
+  // GitHub is asked beside the link: the list comes with a later state.
+  await until(t, () => r.phone.state?.pulls !== undefined)
+  assert.deepEqual(r.phone.state!.pulls, [{ repo: 'haszno-labs/bolt', number: 7, title: 'Kosár /home/teszt/trading/opus-5.6', added: 68, removed: 15, draft: true, checks: 'passed' }])
   assert.equal(r.phone.state!.questions?.length, 0)
   r.knobs.skew += 60_000
   await until(t, () => r.phone.state?.questions?.length === 1)

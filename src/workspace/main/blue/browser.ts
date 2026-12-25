@@ -2,12 +2,15 @@
 // real browser, and BLUE sees, pauses and messages the agents that work there.
 import { execFile } from 'node:child_process'
 import { hideSecrets } from './machine'
+import { PART_HEIGHT } from './look'
 import { LONGEST_MAX } from './pictures'
 
 export interface Finding { size: 'phone' | 'desktop'; problem: string; where: string }
+/** picture: the top of the page on a phone, as a JPEG in base64; null when the browser gave none. */
+export interface Checkup { found: Finding[]; picture: string | null }
 export interface BrowserSpace { id: number; name: string; ownership: string; title: string; url: string; pane: { id: string; socket: string } | null }
 export interface Browser {
-  check(url: string, version: number): Promise<Finding[]>
+  check(url: string, version: number): Promise<Checkup>
   spaces(): Promise<BrowserSpace[]>
   /** What a page shows now, as a JPEG in base64. Another agent's space only while that agent has it, never while the owner does. */
   picture(of: ShotOf): Promise<ScreenShot>
@@ -47,6 +50,7 @@ const task = await createTaskSpace('BLUE ellenőriz')
 try {
   const page = task.page('p1')
   const found = []
+  let picture = null
   for (const [size, width, height, mobile] of [['phone', 375, 812, true], ['desktop', 1280, 800, false]]) {
     if (size === 'phone') await page.goto('about:blank')
     await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
@@ -60,19 +64,26 @@ try {
       scrollTo(0, 0); await new Promise((done) => setTimeout(done, 700))
     })
     for (const f of await page.evaluate(${inspect.toString()})) found.push({ size, ...f })
-    if (size === 'desktop') console.log(${JSON.stringify(MARK)} + JSON.stringify({ found }))
+    // For the owner's eyes; the findings do not depend on it.
+    if (size === 'phone') picture = await page.evaluate(() => document.documentElement.scrollHeight)
+      .then((full) => new Promise((done, no) => { const late = setTimeout(no, 10000); page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(${PART_HEIGHT}, Math.max(full, height)), scale: 1 } }).then(done, no).finally(() => clearTimeout(late)) }))
+      .then((shot) => shot.data, () => null)
+    if (size === 'desktop') console.log(${JSON.stringify(MARK)} + JSON.stringify({ found, picture }))
   }
 } finally {
   await task.finish({ keep: [] })
 }
 `
 
-export function parseCheck(stdout: string): Finding[] {
+export function parseCheck(stdout: string): Checkup {
   const line = stdout.split('\n').find((l) => l.startsWith(MARK))
   if (!line) throw new Error('The browser gave no answer.')
-  const { error, found } = JSON.parse(line.slice(MARK.length)) as { error?: string; found?: unknown }
+  const { error, found, picture } = JSON.parse(line.slice(MARK.length)) as { error?: string; found?: unknown; picture?: unknown }
   if (error) throw new Error('The draft did not open in the agent browser. The owner must sign in there once: ego-browser connect haszno')
-  return (Array.isArray(found) ? found as Record<string, unknown>[] : []).slice(0, 60).map((f) => ({ size: f.size === 'phone' ? 'phone' : 'desktop', problem: String(f.problem).slice(0, 80), where: String(f.where).slice(0, 120) }))
+  return {
+    found: (Array.isArray(found) ? found as Record<string, unknown>[] : []).slice(0, 60).map((f) => ({ size: f.size === 'phone' ? 'phone' : 'desktop', problem: String(f.problem).slice(0, 80), where: String(f.where).slice(0, 120) })),
+    picture: typeof picture === 'string' && picture ? picture : null
+  }
 }
 
 /** From whose page: a space another agent works in, or an address opened in a space of BLUE's own. */
