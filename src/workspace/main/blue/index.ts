@@ -24,13 +24,14 @@ import {
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
-import { createMachine, hideSecrets, PanelBusy, type Machine, type MachineAgent } from './machine'
+import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
+import { createPrograms, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
@@ -96,7 +97,7 @@ interface Act { era: number; at: number; same: string; title: string; said: stri
 export interface BlueDeps {
   access: HasznoAccess
   /** Absolute path of a program, or null. Launchers that ask questions first (version-manager shims) are skipped. */
-  find(program: 'tmux' | 'claude' | 'fcc-worker' | 'ego-browser' | 'gh'): Promise<string | null>
+  find(program: 'tmux' | 'claude' | 'fcc-worker' | 'ego-browser' | 'gh' | 'gx' | 'cue'): Promise<string | null>
   attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
   isRunning(terminalId: string): boolean
   /** The script behind the `blue` command. */
@@ -111,6 +112,8 @@ export interface BlueDeps {
   socket?: string
   /** Stands in for the computer's agents in tests. */
   machine?: () => Machine
+  /** Stands in for gx and cue in tests. */
+  programs?: Programs
   /** Stands in for the Claude that thinks of an answer in tests. */
   think?: (prompt: string) => Promise<string>
   /** The plan usage the screen shows; without it the plans are unknown, which holds nothing back. */
@@ -479,11 +482,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function machine(): Promise<Machine> {
     if (!saved.machine) throw new UserError('The owner has not allowed BLUE to see the whole computer (switch on BLUE\'s page).')
     if (deps.machine) return deps.machine()
-    const [tmux, fcc] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker')])
+    const [tmux, fcc, cue] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker'), deps.find('cue')])
     // The same one while the programs are the same: it writes into panels one after another, never two at once.
-    const programs = `${tmux}\n${fcc}`
-    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, env: teamEnv(process.env), ownSocket: socket }) }
+    const programs = `${tmux}\n${fcc}\n${cue}`
+    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket }) }
     return made.machine
+  }
+  /** gx and cue, found again on each call too. */
+  async function programs(): Promise<Programs> {
+    if (deps.programs) return deps.programs
+    const [gx, cue] = await Promise.all([deps.find('gx'), deps.find('cue')])
+    return createPrograms({ gx, cue, env: teamEnv(process.env) })
   }
   async function browser(): Promise<Browser> {
     const ego = await deps.find('ego-browser')
@@ -588,6 +597,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     if (name === 'start_machine') return startMachine(m, args)
     if (name === 'propose_plan') return proposePlan(m, args)
+    if (name === 'rig_machine') {
+      const p = await programs()
+      // gx and cue run in it, so it is a real folder inside the owner's home.
+      let folder: string | undefined
+      if (args.folder !== undefined) {
+        try { folder = realpathSync(atHome(short(args.folder, 500))) } catch { return refused('There is no such folder.') }
+        if (!folder.startsWith(realpathSync(atHome('~/')) + path.sep) || !statSync(folder).isDirectory()) return refused('Give a folder inside the owner\'s home.')
+      }
+      const [state, profiles] = await Promise.all([p.state(folder), args.profiles === true ? p.profiles() : undefined])
+      return ok({ ...state, ...(profiles ? { profiles } : {}) })
+    }
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
     if (name === 'read_machine') return ok(await m.read(args.id))
     if (name === 'check_machine') return checkMachine(args.id)
@@ -704,29 +724,62 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const name = cleanName(args.name)
     const task = visible(cleanText(args.task, 4000))
     if ((kind !== 'claude' && kind !== 'codex') || !folder || !name || !task) return refused('kind (claude or codex), folder, name and task are required.')
+    const [profile, account] = [short(args.profile, 200) || undefined, short(args.account, 60) || undefined]
+    const ownTree = args.ownTree === true
     const began = era
+    if (profile || account) {
+      if (kind !== 'claude') return refused('A profile or an account can be chosen for claude only.')
+      try { await (await programs()).validate({ profile, account }) } catch (err) { return refused(err instanceof Error ? err.message : 'There is no such profile or account.') }
+    }
     const room = await roomFor(kind)
     if (!room.ok) return refused(room.told)
-    const { warning, told } = await crowd(m, [folder])
+    // A work tree of its own is shared with nobody.
+    const { warning, told } = ownTree ? { warning: '', told: '' } : await crowd(m, [folder])
     if (era !== began) throw new UserError(GONE)
     if (warning) heardOthers()
     const title = `Új ügynök indítása: ${name}`
     const why = 'BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.'
-    const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: folder }, { label: 'Feladat', value: task }]
+    const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : ''}` },
+      ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: 'Claude-fiók', value: account }] : []), { label: 'Feladat', value: task }]
+    const special = [...(ownTree ? ['saját munkafában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
-    `Új ügynök: ${name} (${kind}, ${folder}): ${task}`, async (m) => {
+    `Új ügynök: ${name} (${[kind, folder, ...special].join(', ')}): ${task}`, async (m) => {
       // The yes may have come much later.
       const still = await roomFor(kind)
       if (!still.ok) throw new UserError(still.told)
-      const mark = await (await checker()).mark(atHome(folder))
       if (era !== began) throw new UserError(GONE)
-      const a = await m.open({ kind, folder, name, task }, () => era === began)
+      let at = folder
+      if (ownTree) {
+        at = (await trees.create(atHome(folder), name).catch((err: unknown) => {
+          main.log('blue: tree', err)
+          throw new UserError('Its own work tree could not be made.')
+        })).path
+        if (era === began) note('app', 'owner', `Saját munkafa készült (${name}): ${at}`)
+      }
+      const mark = await (await checker()).mark(atHome(at))
+      if (era !== began) {
+        // Made just now, and no agent was opened in it.
+        if (ownTree) await trees.removeUntouched(at).catch((err: unknown) => main.log('blue: tree', err))
+        throw new UserError(GONE)
+      }
+      const a = await m.open({ kind, folder: at, name, task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(account ? { account } : {}) }, () => era === began)
+        .catch(async (err: unknown) => {
+          // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
+          if (ownTree && err instanceof PanelLeft) agentTrees.set(err.id, at)
+          else if (ownTree) {
+            const gone = await trees.removeUntouched(at).catch((e: unknown) => main.log('blue: tree', e))
+            if (gone && era === began) note('app', 'owner', `${gone.text} (${at})`)
+          }
+          throw err
+        })
       if (era === began) {
+        if (ownTree) agentTrees.set(a.id, at)
         marks.set(a.id, mark)
-        follow(a.id, `${name} (${folder})`, 2)
+        follow(a.id, `${name} (${at})`, 2)
       }
       return `Started "${name}", id ${a.id}. You will be told once when it stops working; do not poll.`
-    }, ruleAsk('start', kind, atHome(folder)), { title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details }), warning)
+    // A rule of the owner covers a plain start only.
+    }, special.length ? undefined : ruleAsk('start', kind, atHome(folder)), { title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details }, !!(profile || account)), warning)
   }
 
   // ── One goal, several agents, one yes ───────────────────────────────────
@@ -843,7 +896,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       throw new UserError(GONE)
     }
-    const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task }, alive)
+    const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}) }, alive)
     if (era !== began) return a.id
     if (s.ownTree) agentTrees.set(a.id, folder)
     crew.set(a.id, a)
@@ -932,10 +985,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // Two agents that answer each other would never stop.
   const tooMany = (): boolean => (run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX
   /** The same rule as for a message; an answer to another agent's prompt is asked always, it may let that one run a command. */
-  async function actOut(ask: Omit<BlueMachineAsk, 'id' | 'kind'>, said: string, go: Act['go'], rule?: RuleAsk, far?: Omit<PhoneAsk, 'id'>): Promise<ToolResult> {
+  async function actOut(ask: Omit<BlueMachineAsk, 'id' | 'kind'>, said: string, go: Act['go'], rule?: RuleAsk, far?: Omit<PhoneAsk, 'id'>, always = false): Promise<ToolResult> {
     if (tooMany()) return refused(TOO_MANY)
     const act: Act = { era, at: now(), same: JSON.stringify([ask.action, ask.details, ask.steps]), title: ask.title, said, go }
-    if (ask.action !== 'choose' && ask.action !== 'plan' && saved.machineFree && !run()?.phone && !run()?.sawShopData) return ok(await perform(act))
+    if (!always && ask.action !== 'choose' && ask.action !== 'plan' && saved.machineFree && !run()?.phone && !run()?.sawShopData) return ok(await perform(act))
     if (rule && ruled(rule)) return ok(await perform(act))
     if ([...acts.values()].some((x) => x.same === act.same)) return refused('The owner has this one already. End your turn and wait.')
     if (asks.filter((a) => a.kind === 'machine').length >= ASKS_MAX) return refused('The owner has not answered your earlier requests yet.')
@@ -1415,7 +1468,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         return ok('The owner sees the summary. End your turn.')
       }
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
-      case 'start_machine': case 'propose_plan': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine':
+      case 'start_machine': case 'propose_plan': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
         return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : machineCall(name, args))
       default: return null
     }

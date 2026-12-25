@@ -502,3 +502,27 @@ test('without the second switch the phone sees that a panel asks, not what, and 
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(23))!.ok, r.did('send').length], [false, 0])
   await r.call('blue.phone', false)
 }))
+
+test('BLUE sees how gx and cue stand, and the owner sees a chosen profile, account and work tree before the yes', { skip }, (t) => rig(t, false, async (r) => {
+  const rigged = async (args = {}): Promise<unknown> => JSON.parse((await r.tool('rig_machine', args)).content[0]!.text!)
+  assert.deepEqual(await rigged(), { gx: { waitingInAll: 0 } })
+  assert.deepEqual(await rigged({ folder: '~/blue', profiles: true }), { gx: { waitingInAll: 0 }, profile: 'core', profiles: ['core', 'haszno-dev'] })
+  for (const folder of ['/usr', '~/nincs', '~']) assert.equal((await r.tool('rig_machine', { folder })).isError, true)
+
+  assert.equal((await r.tool('start_machine', { ...START, profile: 'nincs' })).isError, true)
+  assert.equal((await r.tool('start_machine', { ...START, kind: 'codex', profile: 'core' })).isError, true)
+  await r.tool('start_machine', { ...START, profile: 'core', account: 'claude4', ownTree: true })
+  const ask = (await r.state()).asks[0]!
+  assert.ok(ask.kind === 'machine')
+  const said = Object.fromEntries(ask.details.map((d) => [d.label, d.value]))
+  assert.equal(said['Cue-profil'], 'core')
+  assert.equal(said['Claude-fiók'], 'claude4')
+  assert.match(said['Mappa']!, /saját munkafát kap/)
+  assert.equal(r.calls.length, 0)
+}))
+
+test('another profile or account always waits for the owner, also when BLUE may act freely', { skip }, (t) => rig(t, true, async (r) => {
+  await r.tool('start_machine', { ...START, account: 'claude4' })
+  assert.equal((await r.state()).asks.length, 1)
+  assert.equal(r.calls.length, 0)
+}))
