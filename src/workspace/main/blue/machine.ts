@@ -2,16 +2,19 @@
 // It looks, passes messages on, opens new panels and stops them. It answers a question only with the one key it was told,
 // and closes only what BLUE itself opened. No flag here skips a permission.
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { freemem, homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
+import { createMail, NotSure } from './mail'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
+import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
-import { BLOCKED_TOP, blockedBox, wants } from './waiting'
-import { as, because } from './sent'
+import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, mainPart, OUT_OF_SIGHT, TOP, wants } from './waiting'
+import { as, because, whyOf } from './sent'
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -53,7 +56,12 @@ export interface Machine extends Shells {
   waiting(): Promise<BlueWaiting[]>
   /** Brings an agent's panel to the front in the owner's own tmux. */
   show(id: string): Promise<void>
-  send(id: string, text: string, alive?: () => boolean): Promise<void>
+  /** The same agent still runs in that panel. Far quicker than list(): it looks at no screen and asks no fcc-worker. */
+  same(to: MachineAgent): Promise<boolean>
+  /** Types the text into the agent's input line and sends it. With `mail` a Claude Code whose input line is taken gets it through
+   *  cue's mailbox instead, when it has one ('mail'): at once, and what stands in the line stays. Not for the owner's own words:
+   *  Claude Code tells the agent that such a message is not from its user. */
+  send(id: string, text: string, alive?: () => boolean, mail?: boolean): Promise<void | 'mail'>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
   open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
@@ -74,13 +82,22 @@ export interface Machine extends Shells {
 /** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
 export class PanelBusy extends Error {}
 
+/** send() throws this while a question stands on the screen: the Enter would be its answer. */
+export class PanelAsks extends Error {}
+
+/** send() throws this when the message may have arrived or not: it must not go again by itself. */
+export { NotSure }
+
 /** choose() throws this when the keys went out, but the question did not go away or could not be looked at any more. */
 export class NotTaken extends Error {}
 
 /** open() throws this for every failure after the new panel was opened: its agent may still run there. */
 export class PanelLeft extends Error {
-  constructor(message: string, readonly id: string) { super(message) }
+  /** `unsure`: its agent may have the task all the same. */
+  constructor(message: string, readonly id: string, readonly unsure = false) { super(message) }
 }
+/** Nobody can say whether the words arrived; anything else that send() and open() throw means they did not. */
+export const notSure = (err: unknown): boolean => whyOf(err) === 'unsure' || (err instanceof PanelLeft && err.unsure)
 
 /** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
  *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */
@@ -88,10 +105,29 @@ export const MIN_FREE_MEMORY = 2 * 1024 ** 3
 export const MAX_OWN_PANELS = 8
 const OPEN_WAIT = 60_000
 const ANSWER_WAIT = 3000
+/** How often the screen is looked at while a text goes in; a look is one short tmux call. */
+const LOOK = 40
+/** This long the text may take to stand in the input line, and this long to leave it after the Enter. */
+const TYPE_WAIT = 2500, TAKE_WAIT = 5000
+/** Codex says nothing of whether an Enter came too soon, so it gets the text and then this pause. */
+const CODEX_WAIT = 400
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 /** Printed after the new panel's program has left; a shell stays, so that what it said can still be read. */
 const ENDED = '[haszno: program ended]'
 const STOPPED = 'Stopped before the task was given.'
 const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
+
+/**
+ * How Codex is started, as words for the owner's shell. Its newer versions keep the conversations of all panels in one
+ * server, where nobody can tell which is whose (record.ts); this one is to keep its own. A version that does not know the
+ * option refuses to start with it, so its help is asked first. Not by the setting `features.daemon_auto_start=false`: when
+ * the server already runs, Codex then stops to ask whether to restart it, under the owner's other panels.
+ */
+export function codexWords(shell: string): string[] {
+  const ask = "codex --help 2>/dev/null | sed -n '/^ *--no-daemon *$/{s/ //g;p;q;}'"
+  const name = path.basename(shell)
+  return ['codex', ...(name === 'fish' ? [`(${ask})`] : /^(?:ba|z|da|k)?sh$/.test(name) ? [`$(${ask})`] : [])]
+}
 
 const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(TMUX_SEP)
 
@@ -137,28 +173,50 @@ export function parseWorkers(status: string): MachineAgent[] {
 // eslint-disable-next-line no-control-regex
 const plain = (s: string): string => s.replace(/\x1b\[[0-9;:]*m/g, '')
 const INPUT = { claude: /^\s*[│|]?\s*❯/, codex: /^\s*[│|]?\s*›/ }
-const RULE = /^\s*[─━╭╰]{8}/
+/** From the first column on: what an agent shows, such as another box, is indented. */
+const RULE = /^[─━╭╰]{8}/
+/** The rule of a box that is longer than its place: so many rows are not shown. */
+const MORE = /^[─━]{2,} [↑↓] (\d+) more [─━]/
 
-/** The text in the input box of Claude Code or Codex, or null when the box is not on the screen. Suggestions are not text. */
-export function inputText(kind: 'claude' | 'codex', screen: string): string | null {
+// tmux joins what ends the cursor and what begins the dim part into one (0;2), and a colour may stand between the cursor and its letter.
+// eslint-disable-next-line no-control-regex
+const HINT_CURSOR = /\x1b\[(?:0;)?7m(?:\x1b\[[0-9;:]*m)*[^\x1b]*(?=(?:\x1b\[(?:0|27)?m)?\x1b\[(?:(?:0|27);)?2m)/g
+// eslint-disable-next-line no-control-regex
+const HINT_REST = /\x1b\[(?:(?:0|27);)?2m[^\x1b]*/g
+
+/** Claude Code's list of agents, one press of Left away: what is typed there starts a new session. */
+const NEW_SESSION = /^\s*❯\s*describe a task for a new session\s*$/i
+
+/** The rows of the input box of Claude Code or Codex that are shown, and how many are not; null when the box is not on the screen. Suggestions are not text. */
+function inputBox(kind: 'claude' | 'codex', screen: string): { shown: string[]; hidden: number } | null {
   const lines = screen.split('\n')
   const text = lines.map(plain)
-  const at = text.map((l) => INPUT[kind].test(l)).lastIndexOf(true)
+  const more = (l: string): number => Number(MORE.exec(l)?.[1] ?? 0)
+  const sign = text.map((l) => INPUT[kind].test(l)).lastIndexOf(true)
+  // A long text in a small panel: its beginning, and the sign with it, is above the box.
+  const cut = kind === 'claude' ? text.map((l) => /↑/.test(l) && MORE.test(l)).lastIndexOf(true) : -1
+  const at = cut > sign ? cut + 1 : sign
   if (at < 0) return null
   let end = at + 1
+  let hidden = 0
   if (kind === 'claude') {
     // Claude's box has a rule above and below. A shell prompt with the same sign has none.
-    if (at === 0 || !RULE.test(text[at - 1])) return null
-    while (end < text.length && !RULE.test(text[end])) end++
-    if (end === text.length) return null
-  } else while (end < text.length && text[end].trim() && !/^\s{0,2}\S.*·/.test(text[end])) end++
-  return lines.slice(at, end).map((l) => plain(l
-    // A suggestion is dim; its first letter is under the inverted cursor.
-    // eslint-disable-next-line no-control-regex
-    .replace(/\x1b\[(?:0;)?7m[^\x1b]*\x1b\[(?:0|27)?m(?=\x1b\[(?:0;)?2m)/g, '')
-    // eslint-disable-next-line no-control-regex
-    .replace(/\x1b\[(?:0;)?2m[^\x1b]*/g, ''))).join('\n').replace(INPUT[kind], '').replace(/[│|]\s*$/gm, '').trim()
+    if (at === 0 || NEW_SESSION.test(text[at]) || !(cut > sign || RULE.test(text[at - 1]))) return null
+    while (end < text.length && !RULE.test(text[end]) && !MORE.test(text[end])) end++
+    if (end >= text.length) return null
+    hidden = more(text[at - 1]) + more(text[end])
+  } else while (end < text.length && text[end].trim() && !RULE.test(text[end]) && !(/^\s{0,2}\S.*·/.test(text[end]) && !text.slice(end + 1).some((l) => l.trim()))) end++
+  // A suggestion is dim; its first letter is under the inverted cursor.
+  const shown = lines.slice(at, end).map((l) => plain(l.replace(HINT_CURSOR, '').replace(HINT_REST, '')))
+  return { shown, hidden }
 }
+const rowsOf = (kind: 'claude' | 'codex', screen: string): number => {
+  const box = inputBox(kind, screen)
+  return box ? box.shown.length + box.hidden : 0
+}
+/** The text in it, '' for none. */
+export const inputText = (kind: 'claude' | 'codex', screen: string): string | null =>
+  inputBox(kind, screen)?.shown.join('\n').replace(INPUT[kind], '').replace(/[│|]\s*$/gm, '').trim() ?? null
 
 /**
  * Why nothing may be typed into this screen now, or null. A question on the screen would take the Enter as its answer,
@@ -172,22 +230,115 @@ export function cannotType(kind: 'claude' | 'codex', screen: string): string | n
   return typed ? 'Its owner has begun to type there.' : null
 }
 
-/** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. */
-export const hideSecrets = (t: string): string => t
-  .replace(/\b((?:[\w-]*(?:token|secret|password|passwd|jelszó|api[_-]?key))["']?\s*[:=]\s*)\S+/gi, '$1[elrejtve]')
-  .replace(/-----BEGIN [^-]*PRIVATE KEY-----[^]*?(?:-----END [^-]*-----|$)/g, '[elrejtve]')
-  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[elrejtve]@')
-  .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[elrejtve]')
+const HIDDEN = '[elrejtve]'
+/** A key or password after its name: up to the next space, or a quoted one up to its closing quote (escaped ones are JSON in JSON). */
+const QUOTED = ['"', "'", '`'].map((q) => String.raw`\\{1,8}${q}[^${q}\n]{0,300}(?:${q}|(?=\n|$))|${q}(?:[^${q}\\\n]|\\.){0,300}(?:${q}|(?=\n|$))`).join('|')
+const VALUE = String.raw`(?:(?:${QUOTED})(?=[\s,;}\])]|\\n|$)|(?:${QUOTED})?\S+)`
+const NAMED = String.raw`(?:token|secret|password|passwd|passphrase|jelsz[oó]|jelmondat|api[_-]?(?:key|kulcs)|(?:access|secret|private|encryption|signing)[_-]?key|_pass|_pwd|pgpass)(?:[_-]?value)?`
+const IS = String.raw`\s*(?:[:=]{1,3}>?)\s*(?:[*_]{1,3}\s+)?`
+/** The rest of a command, also where it goes on in an indented line. */
+const ON = String.raw`(?:[^\n]|\n(?=[ \t]{2}))`
+const SECRETS = [
+  String.raw`(${NAMED}(?:[\\"'*]{1,8}\]?)?${IS})${VALUE}`,
+  // Only with a quoted text: "3 pass: …" is what tests say, and after a name in backquotes it is often explained.
+  String.raw`((?:${NAMED}|\b(?:pass|pwd))(?:[\\"'\`*]{1,8}\]?)?${IS})(?=\\{0,8}["'\`])${VALUE}`,
+  // As an option of a command, but not in a sentence about the option.
+  String.raw`(--(?:[\w-]{0,40}-)?(?:token|secret|password|passwd|passphrase|pass|(?:api|access|secret|private)-?key)(?: |[ \t]*\\\n\s*|\\{0,8}["'\`]\s*,\s*))(?![-\s<>|&;)(]|(?:flag|option|opci|kapcsol|param|is|to|or|and|in|for|if|with|when|from|és|vagy|a|az|nélkül)(?![\w-]))${VALUE}`,
+  String.raw`(\b(?:Bearer|Basic)\s+)\S+`
+].map((r) => new RegExp(r, 'gi'))
+const COMMANDS = [
+  String.raw`(\bcurl\b${ON}{0,500}?\s(?:-[a-zA-Z]{0,6}[uU]\s*|--(?:proxy-)?user[\s=]+))${VALUE}`,
+  String.raw`(\b(?:mysql|mariadb)[\w-]*(?![\w./-])(?:(?![|;&])${ON}){0,300}?\s-p)(?!\d+:\d)${VALUE}`,
+  String.raw`(\b(?:sshpass|mongo\w*|(?:docker|podman|helm)(?:\s+registry)?\s+login)\b(?:(?![|;&])${ON}){0,300}?\s-p\s*)${VALUE}`,
+  String.raw`(\bredis-cli\b(?:(?![|;&])${ON}){0,300}?\s-a\s*)${VALUE}`
+].map((r) => new RegExp(r, 'g'))
+/** Before a line of a key: its number, or the sign of a difference or a frame. */
+const MARGIN = String.raw`[^\w\n]{0,12}(?:\d{1,6}[^\w\n]{1,3})?`
+const KEY_LINE = new RegExp(String.raw`^${MARGIN}[A-Za-z0-9+/]{2,}={0,2}[^\w\n]{0,4}$`)
+const LONG_LINE = new RegExp(String.raw`^(${MARGIN})([A-Za-z0-9+/]{40,}={0,2})(?:\n${MARGIN}(?=[A-Za-z]*[\d+/=])[A-Za-z0-9+/]{4,39}={0,2})?(?=[^\w\n]{0,4}$)`, 'gm')
+
+/** The lines of a private key whose first one is not there (it has scrolled off): up from its last one, as far as they look like it. */
+function headless(t: string): string {
+  if (!/-----END [^-\n]{0,40}PRIVATE KEY/.test(t)) return t
+  const lines = t.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const last = /-----END [^-\n]{0,40}PRIVATE KEY(?: BLOCK)?-{0,5}/.exec(lines[i])
+    if (!last) continue
+    let from = last.index
+    while (from > 0 && /[\w+/=\\]/.test(lines[i][from - 1])) from--
+    lines[i] = lines[i].slice(0, from) + HIDDEN + lines[i].slice(last.index + last[0].length)
+    if (from === last.index) for (let up = i - 1; up >= 0 && KEY_LINE.test(lines[up]); up--) lines[up] = HIDDEN
+  }
+  return lines.join('\n')
+}
+
+/** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. Some callers
+ *  refuse a text of which this hides anything, so ordinary words must stay; and each step takes time by the length only. */
+export function hideSecrets(t: string): string {
+  // The whole key first: its beginning may stand after a name.
+  let out = headless(t.replace(/-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END [^-]*-----|$)/g, HIDDEN)).replace(LONG_LINE, (all, margin: string, key: string) => /\d/.test(key) && /[a-z]/.test(key) && /[A-Z]/.test(key) ? margin + HIDDEN : all)
+  for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, `$1${HIDDEN}`)
+  out = out.replace(/(:\/\/)[^\s/@]+@/g, `$1${HIDDEN}@`)
   // The commit a merge is tied to is no key, and the owner has to see which one it is.
-  .replace(/(--match-head-commit(?:=|\s+))?\b((?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,})\b/g, (all, flag: string | undefined, word: string) => flag && /^[0-9a-f]{40}$/.test(word) ? all : `${flag ?? ''}[elrejtve]`)
+  return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all, flag: string | undefined, run: string) => !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) ? all : `${flag ?? ''}${HIDDEN}`)
+}
+
+/** The same for a screen: a program that breaks its lines at the edge also breaks a key, and neither half looks like one. */
+export function hideOnScreen(screen: string): string {
+  const lines = screen.split('\n').map((l) => l.trimEnd()), edge = Math.max(30, lines.reduce((most, l) => Math.max(most, l.length), 0) - 12)
+  const bare = (line: string): string => line.replace(/\s*[│|]$/, '')
+  for (let i = 0; i < lines.length - 1; i++) {
+    let whole = bare(lines[i]), last = whole
+    while (i + 1 < lines.length && last.length >= edge && /[\w+/.~=-]$/.test(whole)) {
+      const [, margin, more, rest] = /^([\s│|⎿]*)([\w+/.~=-]*)(.*)$/.exec(lines[i + 1])!
+      // Another NAME=value is a line of its own.
+      if (!more || /^\w+=./.test(more) || hideSecrets(whole + more) === hideSecrets(whole) + hideSecrets(more)) break
+      whole += more
+      if (rest.replace(/[\s│|]+$/, '')) { lines[i + 1] = margin + rest; last = '' } else last = bare(lines.splice(i + 1, 1)[0])
+      lines[i] = whole
+    }
+  }
+  return hideSecrets(lines.join('\n'))
+}
+/** A panel's screen as others may read it: without the list beside the conversation, and without keys. Beside that list the
+ *  program breaks its lines further to the left than under it. */
+function shownOf(screen: string): string {
+  const all = screen.split('\n').map((l) => l.trimEnd()), main = mainPart(screen).split('\n')
+  const cut = main.length === all.length ? main.map((l, i) => l !== all[i]).lastIndexOf(true) + 1 : 0
+  return [main.slice(0, cut), main.slice(cut)].filter((part) => part.length).map((part) => hideOnScreen(part.join('\n'))).join('\n')
+}
 
 const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
 const OPTION = /^(\s*)([❯›]\s*)?(\d+)[.)]\s+(\S.*)$/
 const EDGE = /^\s*[╭╰]?[─━╌]{8,}[╮╯]?\s*$/
-/** The top of a dialog: a rule or a box that begins in the first column. What the dialog shows is always indented. */
-const TOP = /^(?:[─━]{20,}|╭[─━]{18,}╮?)\s*$/
 const HINT = /esc to|enter to|tab to|↑\/↓|ctrl\+|shift\+tab|press enter/i
+/** Choices that only open a line to write in: from the phone neither they nor the words could be given. */
+const TO_WRITE = /^(?:type something(?: else)?|tell claude what to change)\.?$/i
+/** The marked choice is such a line just now, or the owner writes beside their yes or no: a digit would be a letter there. */
+const writing = (keys: string, marked: string): boolean =>
+  !CODEX_KEYS.test(keys) && /enter to submit|ctrl\+g to edit/i.test(keys) || TO_WRITE.test(marked) || (/^\s*esc to cancel\s*$/i.test(keys) && !/^(?:yes|no)$/i.test(marked))
+
+/** How a message begins that the app has typed, from the phone or from BLUE; a long one stands there as one pasted line. */
+const BY_APP = /^(?:A tulajdonos (?:válasza|üzenete) telefonról: |\[BLUE üzenete\] |\[Pasted text #\d+\]$)/
+/** Claude Code's own work is over, only what it has started goes on: Escape does not reach that. */
+const HELPERS = /^\s*[✻✽✶✢·] Waiting for \d+ background\b/m
+
+/** The program cut something: not the whole command. Better one too many at the computer. */
+const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
+
+/**
+ * Where Codex's own question begins, or -1 when that is not certain. It draws no rule there, and a command stands under it as
+ * it is, so a line of the command may look just like the first one: with two of them nobody can tell which is the real one.
+ * Only the two kinds that were seen on real screens: one about edits shows them further up, others show who knows what.
+ * With something else and two empty rows above it, it has the place it needs; else Codex leaves out its last lines.
+ */
+function codexTop(raw: readonly string[], first: number): number {
+  const tops = raw.flatMap((l, i) => CODEX_TOP.test(l) ? [i] : []), [top, next] = tops
+  if (top === undefined || top < 3 || top >= first || raw[top - 1].trim() || raw[top - 2].trim() || !raw.slice(0, top).some((l) => l.trim())) return -1
+  if (tops.length === 1 && raw[top].trimEnd() === '  Would you like to run the following command?') return top
+  return tops.length === 2 && next === top + 1 && raw[top].trimEnd() === '  Field 1/1' && /^ {2}Allow the \S.* MCP server to run tool "/.test(raw[next]) ? top : -1
+}
 
 /** Can be shown to its owner as it is, with nothing left out. */
 const whole = (t: string, max: number): boolean => t.length < max && t === cleanText(t, max) && t === visible(t) && t === hideSecrets(t)
@@ -201,7 +352,8 @@ const whole = (t: string, max: number): boolean => t.length < max && t === clean
 export function parsePrompt(screen: string): Prompt | null {
   if (busy(screen)) return null
   // A box's left border becomes a space, so the columns stay. Only the drawn one: a plain | is a part of the command.
-  const raw = screen.split('\n')
+  const raw = mainPart(screen, true).split('\n')
+  if (raw.some((l) => OUT_OF_SIGHT.test(l))) return null
   const lines = raw.map((l) => l.replace(/^(\s*)│/, '$1 ').replace(/\s*│?\s*$/, ''))
   let end = lines.length
   while (end > 0 && (!lines[end - 1].trim() || EDGE.test(lines[end - 1]) || (HINT.test(lines[end - 1]) && !OPTION.test(lines[end - 1])))) end--
@@ -226,12 +378,19 @@ export function parsePrompt(screen: string): Prompt | null {
   if (found.some((o, i) => o.key !== String(i + 1) || /^\[.?\]/.test(o.label))) return null
   // A rule right above the marked first line is Claude's input box: the owner's own words, not a question.
   if (found[0].marked && EDGE.test(lines[first - 1] ?? '')) return null
+  const keys = lines.slice(end).filter((l) => l.trim() && !EDGE.test(l)).join(' ')
+  if (writing(keys, found.find((o) => o.marked)!.label)) return null
 
-  let start = first
-  while (start > 0 && !TOP.test(raw[start - 1])) start--
-  if (start === 0) return null
+  const codex = CODEX_KEYS.test(keys), known = codex && raw.some((l) => CODEX_TOP.test(l))
+  let start = known ? codexTop(raw, first) : first
+  if (!known) while (start > 0 && !TOP.test(raw[start - 1])) start--
+  if (start <= 0) return null
   const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
-  const options = found.map(({ key, label }) => ({ key, label }))
+  // Neither half of a key the program has broken into two lines looks like one.
+  const asked = ['─'.repeat(Math.max(...raw.map((l) => l.length))), ...lines.slice(start, end)].join('\n')
+  if (hideOnScreen(asked) !== asked) return null
+  if (codex && (CUT.test(above.join('\n')) || found.some((o) => o.label.includes('…')) || !/^(?:No|Cancel)\b/.test(found.at(-1)!.label))) return null
+  const options = found.filter((o) => !TO_WRITE.test(o.label)).map(({ key, label }) => ({ key, label }))
   const text = [...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n')
   return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
 }
@@ -239,8 +398,6 @@ export function parsePrompt(screen: string): Prompt | null {
 /** The two answers to what auto mode has blocked. The second presses nothing: the command stays blocked. */
 export const RUN_ONCE = '1', LEAVE_IT = '2'
 const BLOCKED_OPTIONS = [{ key: RUN_ONCE, label: 'Futtatás most, csak egyszer' }, { key: LEAVE_IT, label: 'Ne fusson le' }]
-/** Claude Code cut something: not the whole command. Better one too many at the computer. */
-const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
 /** The part of the keys line that belongs to Ctrl+X O says "once", and nothing wider: the owner can give the keys other meanings. */
 const onceKey = (keys: string): boolean => keys.split(/[·•,|]|\s{2,}/).some((k) => /ctrl\+x o\b/i.test(k) && k.match(/ctrl\+/gi)?.length === 1 && /\bonce\b/i.test(k) && !/always|session|project/i.test(k))
 
@@ -251,7 +408,7 @@ const onceKey = (keys: string): boolean => keys.split(/[·•,|]|\s{2,}/).some((
  */
 export function parseBlocked(screen: string): Prompt | null {
   if (busy(screen)) return null
-  const lines = screen.split('\n').map((l) => l.trimEnd()).filter(Boolean)
+  const lines = mainPart(screen, true).split('\n').filter(Boolean)
   const box = blockedBox(lines)
   // Two of them on one screen: an agent has written one that looks like it. The owner looks for themselves.
   if (!box || box.top < 0 || lines.filter((l) => /╭.*run anyway\?/i.test(l)).length !== 1) return null
@@ -262,8 +419,32 @@ export function parseBlocked(screen: string): Prompt | null {
   return body.length && !CUT.test(text) && whole(text, 4000) ? { text, options: BLOCKED_OPTIONS, blocked: true } : null
 }
 
-/** Everything that writes goes one after another, so two never run into each other: BLUE's window and the side chat too. */
-let sending: Promise<unknown> = Promise.resolve()
+/** What is compared: a terminal breaks lines where it likes, and draws some signs its own way. */
+const bare = (t: string): string => t.normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '') || t.replace(/\s/g, '')
+/** So much of the end of a text tells it from any other. */
+const TAIL = 20
+/**
+ * What the input line has of this text of ours: 'only' it and nothing else, so an Enter sends what we meant; 'more', when
+ * something stands there with it, such as words of the owner; or 'none'. A long text is only a mark there, or its end.
+ */
+export function standing(typed: string, text: string): 'only' | 'more' | 'none' {
+  const mark = /^\[Pasted[^\]]*\]/i.exec(typed)
+  if (mark) return mark[0] === typed ? 'only' : 'more'
+  const [there, ours] = [bare(typed), bare(text)]
+  if (!typed) return 'none'
+  if (there === ours || (there.length >= TAIL && ours.endsWith(there))) return 'only'
+  return there.startsWith(ours) || (ours.length >= TAIL && there.includes(ours.slice(-TAIL))) ? 'more' : 'none'
+}
+
+/** What writes into one panel goes one after another, so two never run into each other: BLUE's window and the side chat too.
+ *  Another panel does not wait for it. What opens windows has a turn of its own (''). */
+const turns = new Map<string, Promise<unknown>>()
+function inTurnOf<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const job = (turns.get(key) ?? Promise.resolve()).then(work)
+  const over = job.catch(() => undefined).then(() => { if (turns.get(key) === over) turns.delete(key) })
+  turns.set(key, over)
+  return job
+}
 
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {
@@ -336,7 +517,9 @@ export function createMachine(deps: MachineDeps): Machine {
   async function withState(a: MachineAgent): Promise<MachineAgent> {
     const { server, pane } = split(a.id)
     const screen = await capture(server, pane).catch(() => null)
-    return { ...a, state: screen === null ? 'unknown' : wants(screen)?.kind ?? (busy(screen) ? 'working' : a.state) }
+    if (screen === null) return { ...a, state: 'unknown' }
+    const state = wants(screen)?.kind ?? (busy(screen) ? 'working' : a.state)
+    return { ...a, state: state === 'idle' && a.kind === 'claude' && a.pid && await notedBusy(a.pid, deps.env.HOME || homedir()) ? 'working' : state }
   }
   /** For what only a panel can do. */
   async function findPanel(id: string): Promise<MachineAgent & { kind: 'claude' | 'codex' }> {
@@ -351,40 +534,88 @@ export function createMachine(deps: MachineDeps): Machine {
     return parsePrompt(screen) ?? (blocked ? parseBlocked(screen) : null)
   }
 
-  function inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const job = sending.then(work)
-    sending = job.catch(() => undefined)
-    return job
-  }
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => inTurnOf('', work)
+  /** `id` as the list has it, so one panel has one turn. */
+  const inPanel = <T>(id: string, work: () => Promise<T>): Promise<T> => inTurnOf(`${dir} ${id}`, work)
+  const mail = deps.cue ? createMail(deps.cue, deps.env) : null
 
-  const send = (id: string, text: string, alive: () => boolean = () => true): Promise<void> => inTurn(async () => {
-    if (!alive()) throw because('stopped', new Error(STOPPED))
-    const agent = await find(id).catch(as('unseen'))
+  async function send(id: string, text: string, alive: () => boolean = () => true, byMail = false): Promise<void | 'mail'> {
     // One line: whatever else goes wrong, there is no second line to be run. No control characters: an Escape is a key.
     const message = noFiles(visible(text).replace(/\s*\n\s*/g, ' '))
-    if (agent.kind === 'worker') {
-      if (agent.state !== 'running') throw because('gone', new Error('This worker is not running.'))
-      await run(deps.fcc!, ['msg', id.slice(4), message]).catch(as('unsure'))
-      return
-    }
-    const { kind } = agent
+    // One message after another, so that they arrive in their order. What the owner does in the panel waits only while one is typed.
+    return inTurnOf(`${dir} ${id} send`, async () => {
+      let pid: number | undefined
+      try {
+        return await inPanel(id, async () => {
+          if (!alive()) throw because('stopped', new Error(STOPPED))
+          const agent = await find(id).catch(as('unseen'))
+          if (agent.kind === 'worker') {
+            if (agent.state !== 'running') throw because('gone', new Error('This worker is not running.'))
+            await run(deps.fcc!, ['msg', id.slice(4), message]).catch(as('unsure'))
+            return
+          }
+          if (agent.kind === 'claude') pid = agent.pid
+          await type({ ...agent, kind: agent.kind }, message, alive)
+        })
+      } catch (err) {
+        // Both are thrown before anything was typed.
+        if (!byMail || !mail || pid === undefined || !(err instanceof PanelBusy || err instanceof PanelAsks)) throw err
+        if (alive() && await mail(pid, message, alive)) return 'mail'
+        throw alive() ? err : because('stopped', new Error(STOPPED))
+      }
+    })
+  }
+  /** Into the input line, and off with it. For Claude Code it is done only when the line is seen without it; the sign of Codex's
+   *  line stands before what was sent too, so there nothing is certain after the Enter. */
+  async function type({ id, kind, pid }: MachineAgent & { kind: 'claude' | 'codex' }, message: string, alive: () => boolean): Promise<void> {
     const { server, pane } = split(id)
     const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane])
-    if (await scrolling(server, pane).catch(as('unseen'))) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
-    const problem = cannotType(kind, await screen().catch(as('unseen')))
-    if (problem) throw problem === QUESTION ? because('question', new Error(problem)) : new PanelBusy(problem)
-    await tmux(server, ['load-buffer', '-b', 'haszno-blue', '-'], message).catch(as('unseen'))
-    await tmux(server, ['paste-buffer', '-d', '-p', '-r', '-b', 'haszno-blue', '-t', pane]).catch(as('unsure'))
-    await new Promise((done) => setTimeout(done, 400))
-    // Enter only while the same agent still has the terminal and our text stands in its input line.
-    const [still, now] = await Promise.all([find(id).catch(() => null), screen().catch(as('left'))])
-    const typed = inputText(kind, now)
-    const ours = typed !== null && (typed.replace(/\s/g, '').startsWith(message.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
-    // A permission asked in the meantime must not take the words for a yes.
-    if (still?.kind !== kind || !ours || wants(plain(now))?.kind === 'permission') throw because('left', new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.'))
-    if (!alive()) throw because('left', new Error(STOPPED))
-    await tmux(server, ['send-keys', '-t', pane, 'Enter']).catch(as('unsure'))
-  })
+    const [scrolled, before] = await Promise.all([scrolling(server, pane), screen()]).catch(as('unseen'))
+    if (scrolled) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
+    const problem = cannotType(kind, before)
+    if (problem) throw problem === QUESTION ? because('question', new PanelAsks(problem)) : new PanelBusy(problem)
+    const buffer = `haszno-blue-${randomUUID()}`
+    await tmux(server, ['load-buffer', '-b', buffer, '-', ';', 'paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane], message)
+      .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); throw because('left', err instanceof Error ? err : new Error(String(err))) })
+    // The program needs a moment to take the text in: it goes when two looks in a row see it, on a busy computer later.
+    const until = Date.now() + TYPE_WAIT
+    if (kind === 'codex') await pause(CODEX_WAIT - 2 * LOOK)
+    for (let seen = 0; seen < 2 && Date.now() < until;) {
+      await pause(LOOK)
+      seen = standing(inputText(kind, await screen().catch(as('left'))) ?? '', message) === 'only' ? seen + 1 : 0
+    }
+    /** Enter only while the same agent still has the terminal and nothing but our text stands in its input line, in more than so many
+     *  rows. The rows it had then, or null when it was not pressed. */
+    const enter = async (over = 0): Promise<number | null> => {
+      const [still, now] = await Promise.all([find(id).catch(() => null), screen().catch(as('left'))])
+      // A permission asked in the meantime must not take the words for a yes.
+      if (still?.kind !== kind || still.pid !== pid || standing(inputText(kind, now) ?? '', message) !== 'only' || wants(plain(now))?.kind === 'permission') return null
+      const rows = rowsOf(kind, now)
+      if (rows <= over) return null
+      if (!alive()) throw because('left', new Error(STOPPED))
+      await tmux(server, ['send-keys', '-t', pane, 'Enter']).catch(as('unsure'))
+      return rows
+    }
+    const rows = await enter()
+    if (rows === null) throw because('left', new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.'))
+    if (kind !== 'claude') return
+    const late = Date.now() + TAKE_WAIT
+    for (let gone = 0, again = false; gone < 2;) {
+      if (Date.now() >= late) throw new NotSure('It is not known whether the agent has the message: it was typed and the Enter was pressed, but it still stands in the input line, or that line is not visible. Read its panel before you send it again.')
+      await pause(LOOK / 2)
+      const now = await screen().catch(() => null)
+      if (now === null) { gone = 0; continue }
+      const typed = inputText(kind, now)
+      // Only a line that can be seen says that the text has left it; but a command such as /status, from the owner, opens something in its place.
+      gone = (typed === null ? message.startsWith('/') : standing(typed, message) === 'none') ? gone + 1 : 0
+      // An Enter that came too soon after the text was a line break: it is there to be seen, and only then the text gets another one.
+      // A screen that did not change means nothing: the agent may have taken the first one, and a question may open under the second.
+      if (!again && rowsOf(kind, now) > rows) {
+        again = true
+        await enter(rows)
+      }
+    }
+  }
 
   /** Where a new agent may work: a real folder inside the owner's home, and none of the hidden ones there (keys, settings). */
   function workFolder(folder: string): string {
@@ -429,13 +660,16 @@ export function createMachine(deps: MachineDeps): Machine {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
       const { server, pane } = split(id)
-      return hideSecrets((await capture(server, pane)).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-60).join('\n'))
+      return shownOf(await capture(server, pane)).split('\n').filter(Boolean).slice(-60).join('\n')
     },
     async waiting() {
       const found = await Promise.all((await panels()).map(async (a): Promise<BlueWaiting[]> => {
         const { server, pane } = split(a.id)
-        const w = wants(await capture(server, pane).catch(() => ''))
-        return w ? [{ id: a.id, title: a.title.replace(/^[^\p{L}\p{N}[]+/u, '') || 'Névtelen ablak', where: a.where, kind: w.kind, text: hideSecrets(cleanText(w.text, 900)) }] : []
+        const screen = await capture(server, pane).catch(() => ''), w = wants(screen)
+        if (!w) return []
+        // Hidden on the screen itself: once its lines are taken apart, a broken key is not known any more.
+        const hidden = wants(shownOf(screen)), text = hidden?.kind === w.kind ? hidden.text : hideOnScreen(w.text)
+        return [{ id: a.id, title: a.title.replace(/^[^\p{L}\p{N}[]+/u, '') || 'Névtelen ablak', where: a.where, kind: w.kind, text: hideSecrets(cleanText(text, 900)) }]
       }))
       // A permission holds up work that is under way, so it comes first.
       return found.flat().sort((a, b) => Number(b.kind === 'permission') - Number(a.kind === 'permission'))
@@ -449,6 +683,7 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
     },
+    same: async (to) => (await (to.kind === 'worker' ? workers() : panels())).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
     send,
     folder: workFolder,
     async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true) {
@@ -459,7 +694,7 @@ export function createMachine(deps: MachineDeps): Machine {
       if (profile || account) await programs.validate({ profile, account })
       const words = kind === 'claude'
         ? claudeWords(await programs.launchOf(from ? realpathSync(from.startsWith('~/') ? path.join(deps.env.HOME || homedir(), from.slice(2)) : from) : cwd, { profile, account }), !!deps.cue, deps.env)
-        : [kind]
+        : codexWords(deps.env.SHELL || (process.platform === 'darwin' ? 'zsh' : 'bash'))
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {
         if (!alive()) throw new Error(STOPPED)
@@ -481,7 +716,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => null)
       const failed = async (why: string): Promise<Error> => {
         const shown = plain(await screen() ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-15).join('\n')
-        return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideSecrets(cleanText(shown, 4000)).slice(-700)}`, id)
+        return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideOnScreen(cleanText(shown, 4000)).slice(-700)}`, id)
       }
       // A first sign of ! / # would be a command to the program, not words of a task.
       const message = /^\s*[!/#&]/.test(task) ? `Task: ${task}` : task
@@ -499,6 +734,7 @@ export function createMachine(deps: MachineDeps): Machine {
               await send(id, message, alive)
               break
             } catch (err) {
+              if (err instanceof NotSure) throw new PanelLeft(`${err.message} The panel stays open as ${id}.`, id, true)
               if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
             }
           }
@@ -512,15 +748,25 @@ export function createMachine(deps: MachineDeps): Machine {
       // The task is given: a look that fails now is no failed start.
       return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', ...(owners ? {} : { own: true as const }) }))
     },
-    interrupt: (id, still = () => true) => inTurn(async () => {
+    interrupt: (id, still = () => true) => inPanel(id, async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
       if ((await withState(agent)).state !== 'working') throw because('idle', new Error('It is not working right now; there is nothing to stop.'))
       if (!still(agent)) throw new Error(STOPPED)
+      const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')
+      const now = plain(await screen())
+      if (agent.kind === 'claude' && !busy(now) && HELPERS.test(mainPart(now).split('\n').filter((l) => l.trim()).slice(-12).join('\n'))) throw because('idle', new Error('It has finished; only a helper of its goes on in the background, and that can be stopped at the computer alone.'))
+      const typed = async (): Promise<string | null> => agent.kind === 'claude' ? inputText('claude', await screen()) : null
+      const empty = await typed() === ''
       await tmux(server, ['send-keys', '-t', pane, 'Escape']).catch(as('unsure'))
+      if (!empty) return
+      // Stopped before its first word, Claude Code puts the message back into its input line. What the app itself wrote there
+      // would pass for the owner's own text and keep out the next message. The key takes away one line at a time.
+      await new Promise((done) => setTimeout(done, 600))
+      if (BY_APP.test(await typed() ?? '')) await tmux(server, ['send-keys', '-t', pane, ...Array<string>(40).fill('C-u')]).catch(() => {})
     }),
-    stopWorker: (id, still = () => true) => inTurn(async () => {
+    stopWorker: (id, still = () => true) => inPanel(id, async () => {
       const agent = await find(id)
       if (agent.kind !== 'worker') throw new Error('That is a panel, not an fcc-worker.')
       if (agent.state !== 'running' && agent.state !== 'queued') throw new Error('This worker is not running.')
@@ -530,7 +776,7 @@ export function createMachine(deps: MachineDeps): Machine {
     async prompt(id, blocked = false) {
       return (await find(id)).kind === 'worker' ? null : promptOf(id, blocked)
     },
-    choose: (id, key, text, still = () => true, blocked = false) => inTurn(async () => {
+    choose: (id, key, text, still = () => true, blocked = false) => inPanel(id, async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
@@ -551,7 +797,7 @@ export function createMachine(deps: MachineDeps): Machine {
       // The one digit, never Enter.
       await tmux(server, ['send-keys', '-t', pane, '-l', key]).catch(as('unsure'))
     }),
-    close: (id) => inTurn(async () => {
+    close: (id) => inPanel(id, async () => {
       // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
       const { server, pane } = split(id)
       if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')

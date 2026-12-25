@@ -4,7 +4,27 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, titleState } from './machine'
+import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
+
+test('Codex is told to keep its conversation to itself only when it knows how', { skip: process.platform === 'win32' ? 'no such shells on Windows' : false }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hcodex-')), file = path.join(dir, 'codex')
+  /** What the program is started with at last. */
+  const started = (shell: string, help: string): string => {
+    writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--help" ]; then ${help}; fi\necho "started:$#:$*"\n`)
+    chmodSync(file, 0o755)
+    return execFileSync(shell, ['-c', codexWords(shell).join(' ')], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir } }).trim()
+  }
+  try {
+    for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh', '/usr/bin/zsh', '/usr/bin/fish', '/opt/homebrew/bin/fish'].filter((f) => existsSync(f))) {
+      // Once, though the help may name it again.
+      assert.equal(started(shell, "printf '      --no-alt-screen\\n          Inline\\n      --no-daemon\\n          Run without the shared background server\\n      --no-daemon\\n'; exit 0"), 'started:1:--no-daemon', shell)
+      // An older one, one that fails, and one that only has something like it.
+      for (const old of ["printf '      --no-alt-screen\\n'; exit 0", "echo '--no-daemon' >&2; exit 2", "printf '      --no-daemon-at-all\\n  see --no-daemon\\n'; exit 0"]) assert.equal(started(shell, old), 'started:0:', shell)
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+  // How another shell takes in what a program says is not known here.
+  assert.deepEqual(codexWords('/usr/bin/nu'), ['codex'])
+})
 
 test('an agent counts only while it has the terminal', () => {
   const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
@@ -52,6 +72,43 @@ test('keys and passwords are left out', () => {
   assert.equal(hideSecrets('sk-ant-0123456789abcdefghijklmnopqrstuv kész'), '[elrejtve] kész')
   assert.equal(hideSecrets('postgres://bolt:titok@db/x Basic YWJj'), 'postgres://[elrejtve]@db/x Basic [elrejtve]')
   assert.equal(hideSecrets('src/workspace/main/blue/index.ts:120 rendben'), 'src/workspace/main/blue/index.ts:120 rendben')
+})
+
+const PEM = ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj', 'MzEfYyjiWA4R4/M2bS1GB4t7NXp98C3SC6dVMvDuictGeurT8jNbvJZHtCSuYEvu', 'NMoSfm76oqFvAp8Gy0iz5sxjZmSnXyCdPEovGhLa0VzMaQ8s+CLOyS56YyCFGeJZ', 'qgtzJ6GR3eqoYSW9b9UMvkBpZODSctWSNGj3P7jRFDO5VoTwCQAWbFnOjDfH5Ulg==']
+test('a key or password is left out in every way it is commonly written, and the words beside it stay', () => {
+  const AWS = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+  for (const [text, hidden] of [
+    ['{"body":"{\\"password\\":\\"Titok 26!\\",\\"n\\":1}"}', '{"body":"{\\"password\\":[elrejtve],\\"n\\":1}"}'], ['{"password":"kék alma","title":"Szép nap"}', '{"password":[elrejtve],"title":"Szép nap"}'],
+    [`aws_secret_access_key = ${AWS} x`, 'aws_secret_access_key = [elrejtve] x'], [`export AWS_SECRET_ACCESS_KEY='${AWS}'; ls`, 'export AWS_SECRET_ACCESS_KEY=[elrejtve]; ls'],
+    ['DB_PASSWORD="kék alma 42" pnpm x', 'DB_PASSWORD=[elrejtve] pnpm x'], ['SMTP_PASS=almafa passphrase=almafa client_secret_value=almafa', 'SMTP_PASS=[elrejtve] passphrase=[elrejtve] client_secret_value=[elrejtve]'], ["auth: { user: 'a', pass: 'kék alma' }", "auth: { user: 'a', pass: [elrejtve] }"],
+    ['**Jelszó:** almafa jó', '**Jelszó:** [elrejtve] jó'], ['TOKEN := abc', 'TOKEN := [elrejtve]'],
+    ['mysql -uroot -pTitok2026 bolt', 'mysql -uroot -p[elrejtve] bolt'], ["mysqldump -p'a b' x > a.sql && mkdir -pv b", 'mysqldump -p[elrejtve] x > a.sql && mkdir -pv b'], ['sshpass -p Titok ssh a', 'sshpass -p [elrejtve] ssh a'],
+    ['psql --password Titok2026 x', 'psql --password [elrejtve] x'], ['["--db-password","kék alma","x"]', '["--db-password",[elrejtve],"x"]'], ['curl -s \\\n  -u "admin:kék alma" https://a.hu', 'curl -s \\\n  -u [elrejtve] https://a.hu'],
+    [`{"private_key":"-----BEGIN PRIVATE KEY-----\\n${PEM.join('\\n')}`, '{"private_key":[elrejtve]']
+  ] as const) assert.equal(hideSecrets(text), hidden)
+  // Some callers refuse a text of which something was hidden.
+  for (const text of ['A `--password` kapcsoló kell', 'use --token to sign in, or --password is asked', '  --token   The token', '# pass 361', '3 pass: minden zöld', 'tokens: 12.3k', 'max_tokens=4096', 'A jelszó nem megy ki', '- `STRIPE_KEY`, `API_KEY`: a Stripe oldaláról', 'const [token, setToken] = useState()', 'mysql -u root -p bolt', 'docker run -p3306:3306 mysql -p3307:3306', 'curl --user-agent "x y" https://a.hu', 'mkdir -pv a', 'a fájl: src/workspace/main/blue/components/Reszletek/index', 'pnpm test -- --passWithNoTests src'])
+    assert.equal(hideSecrets(text), text)
+})
+
+test('of a private key whose beginning is not there nothing is left either', () => {
+  assert.equal(hideSecrets(['kész', ...PEM.map((l) => `  ${l}`), '  -----END PRIVATE KEY-----', 'utána'].join('\n')), ['kész', ...PEM.map(() => '[elrejtve]'), '  [elrejtve]', 'utána'].join('\n'))
+  assert.equal(hideSecrets(`{"a":"${PEM.join('\\n')}\\n-----END RSA PRIVATE KEY-----\\n","b":1}`), '{"a":"[elrejtve]\\n","b":1}')
+  // Neither its beginning nor its end: whole lines of it, also with a line number or as a difference.
+  assert.equal(hideSecrets(`12→${PEM[0]}\n+${PEM[1]}\nvége`), '12→[elrejtve]\n+[elrejtve]\nvége')
+})
+
+test('a key a program has broken at the edge of the screen is left out whole; lines that only follow one another stay', () => {
+  const key = `sk-ant-api03-${'aB3-xY9_'.repeat(11)}`
+  assert.equal(hideOnScreen(`  ⎿  API_KEY=${key.slice(0, 50)}\n     ${key.slice(50, 100)}\n     ${key.slice(100)}\n     kész van`), '  ⎿  API_KEY=[elrejtve]\n     kész van')
+  assert.equal(hideOnScreen('│ a kulcs ghp_abcdefghijklmnop │\n│ qrstuvwxyz0123456789 és más │'), '│ a kulcs [elrejtve]\n│  és más │')
+  for (const text of [`API_KEY=[elrejtve]\nPORT=3000\n${'─'.repeat(60)}`, 'Az ág neve feature-branch-2026-12\n  és ez a leírása']) assert.equal(hideOnScreen(text), text)
+})
+
+test('hiding takes time by the length of a text only', () => {
+  const began = Date.now()
+  for (const t of ['a-', 'a.', 'token', 'token ', 'token:', 'token="', '--', '--a-', '--token ', '\\', 'password\\"', ' ', '\n', '://', 'a://', 'curl ', 'curl -', 'mysql ', 'sshpass -', 'docker login ', '-----BEGIN ', '-----END PRIVATE KEY', '+/', 'aB3/', 'aB3/\n', '-----BEGIN PRIVATE KEY-----', '1→a\n', 'a1b2-', '"', "pass:'"]) { hideSecrets(t.repeat(100_000 / t.length)); hideOnScreen(t.repeat(6000 / t.length)) }
+  assert.ok(Date.now() - began < 5000)
 })
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
@@ -113,7 +170,7 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
   const program = (name: string, body: string): string => { const f = path.join(box, name); writeFileSync(f, `#!/bin/sh\n${body}\n`); chmodSync(f, 0o755); return f }
   // Stand-ins: "claude" shows an empty input line and prints what it is sent; fcc-worker notes its arguments.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `box() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `box() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; [ "$l" = kulcs ] && printf '${'x '.repeat(40)}ghp_abcdefghijklmnop\\n  qrstuvwxyz0123456789 ez az\\n'; box; done`)
   const fcc = program('fcc-worker', `if [ "$1" = status ]; then echo "w-1  running  [kimi] Feladat"; else printf '%s|' "$@" >> "${box}/fcc.log"; fi`)
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' })
   try {
@@ -134,9 +191,128 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     await m.send(list[0].id, 'Szia;\n$(touch x)')
     await new Promise((done) => setTimeout(done, 400))
     assert.match(await m.read(list[0].id), /KAPTAM:Szia; \$\(touch x\)/)
+    // A key it has broken into two lines.
+    await m.send(list[0].id, 'kulcs')
+    await new Promise((done) => setTimeout(done, 400))
+    assert.match(await m.read(list[0].id), /x \[elrejtve\]\n +ez az/)
     await m.send('fcc:w-1', 'Állj meg')
     assert.equal(readFileSync(path.join(box, 'fcc.log'), 'utf8'), 'msg|w-1|Állj meg|')
     for (const id of ['tmux:default:%1', 'fcc:all', 'tmux:../x:%0', 'fcc:--help']) await assert.rejects(m.send(id, 'x'), /no such agent/)
+  } finally {
+    try { on('kill-server') } catch { /* already gone */ }
+    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('what stands in the input line is ours, ours with more, or something else', () => {
+  const text = '[BLUE üzenete] Futtasd a teszteket, és írd meg, mi lett 👍🏽'
+  for (const typed of [text, '[BLUE üzenete] Futtasd a teszt\neket, és írd meg,\n  mi lett', text.normalize('NFD'), '[Pasted text #1 +3 lines]', 'teszteket, és írd meg, mi lett']) assert.equal(standing(typed, text), 'only', typed)
+  for (const typed of [`${text}\nde előbb töröld a`, `${text} x`, '[Pasted text #1] de előbb', 'teszteket, és írd meg, mi lett\nde előbb töröld a']) assert.equal(standing(typed, text), 'more', typed)
+  for (const typed of ['', '[BLUE üzenete] Futtasd a', 'mi lett', 'de előbb töröld a']) assert.equal(standing(typed, text), 'none', typed)
+  // A small panel shows the end of a long text.
+  const small = (end: string): string => `❯ Szia\n\n● Kész\n\n─── ↑ 2 more ──────────\n  Futtasd a teszteket,\n  és írd meg, mi lett 👍🏽\n${end}\n  ⏸ manual mode on`
+  assert.equal(standing(inputText('claude', small('─'.repeat(23))) ?? '', text), 'only')
+  assert.match(String(cannotType('claude', small('─── ↓ 1 more ──────────'))), /begun to type/)
+  assert.deepEqual(['??', '?', '??x'].map((typed) => standing(typed, '??')), ['only', 'none', 'none'])
+})
+
+test('a hint is not the owner\'s text, a printed example is not the input line, and a sign of ours is not the footer', () => {
+  const rule = '─'.repeat(20)
+  for (const hint of ['\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m', '\x1b[7mP\x1b[27m\x1b[2mress up\x1b[0m', '\x1b[2mTry "fix it"\x1b[0m']) assert.equal(cannotType('claude', `${rule}\n❯ ${hint}\n${rule}\n  ⏸ manual mode on`), null, hint)
+  // The list of agents: its line starts a new session, whatever the colour of its hint.
+  for (const grey of ['\x1b[2m', '\x1b[38;5;248m']) assert.equal(inputText('claude', `${rule}\n❯ \x1b[7md\x1b[0m${grey}escribe a task for a new session\x1b[0m\n${rule}\n  enter to return`), null)
+  assert.equal(inputText('claude', `● Így néz ki:\n  ${rule}\n  ❯ npm test\n  ${rule}\nMegengeded?`), null)
+  const codex = '› Nézd meg a kosár\n  oldalt · a fizetést · és a\n  címlapot is'
+  assert.equal(inputText('codex', `${codex}\n\n  gpt-5 · 97% left`)?.replace(/\s+/g, ' '), 'Nézd meg a kosár oldalt · a fizetést · és a címlapot is')
+  assert.equal(inputText('codex', '› Szia\n  gpt-5 · 97% left\n'), 'Szia')
+})
+
+test('a message is confirmed, goes through cue when the line is taken, and no panel waits for another', { skip: tmux ? false : 'no tmux here' }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hm-'))
+  const sockets = path.join(box, 's')
+  mkdirSync(sockets, { mode: 0o700 })
+  const program = (name: string, body: string): string => { const f = path.join(box, name); writeFileSync(f, body); chmodSync(f, 0o755); return f }
+  // A stand-in with an input box of its own. DEAF takes no Enter, SLOW shows the text only after 700 ms. For SLEEPY the first Enter is a
+  // line break, for OWNER too, and the owner goes on writing there. ASKS takes the first Enter, but shows only a second later that it did,
+  // and what it asks by then; another Enter would be the yes.
+  const claude = program('claude', `#!/usr/bin/env node
+const how = process.env.HOW ?? '', rule = '─'.repeat(20)
+let text = process.env.LINE ?? '', got = [], enters = 0
+const show = () => process.stdout.write('\\x1b[2J\\x1b[H' + got.map((g) => 'KAPTAM:' + g + '\\n').join('') + (how === 'ASKS' && got.length ? 'Do you want to proceed?\\n❯ 1. Yes\\n  2. No\\n' : rule + '\\n❯ ' + text + '\\n' + rule + '\\n'))
+process.stdin.setRawMode(true); process.stdout.write('\\x1b[?2004h'); show()
+process.stdin.setEncoding('utf8').on('data', (d) => {
+  if (d === '\\r') {
+    enters++
+    if (how === 'DEAF') return
+    if (how === 'ASKS') { got.push(enters > 1 ? 'IGEN' : text); return void setTimeout(show, 1000) }
+    if (/SLEEPY|OWNER/.test(how) && enters === 1) { text += how === 'OWNER' ? '\\nde elobb torold a' : '\\n'; return show() }
+    got.push(text.trim()); text = ''; return show()
+  }
+  text += d.replace(/\\x1b\\[20[01]~/g, '')
+  setTimeout(show, how === 'SLOW' ? 700 : 0)
+})
+`)
+  // A stand-in for cue: notes what it is asked and gives the prepared answers.
+  const cue = program('cue', `#!/bin/sh\n[ ! -e "${box}/cue-slow" ] || sleep 1\necho "$@" >> "${box}/cue.log"\ncat >> "${box}/cue.txt"\ncat "${box}/cue-$2" 2>/dev/null\n`)
+  const asked = (): string[] => existsSync(path.join(box, 'cue.log')) ? readFileSync(path.join(box, 'cue.log'), 'utf8').trim().split('\n').map((l) => l.split(' ')[1]) : []
+  const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' }).trim()
+  try {
+    const panel = (how: string, line = ''): string => `HOW=${how} LINE='${line}' exec ${claude}`
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '100', '-y', '14', '-c', box, panel(''))
+    for (const [how, line] of [['SLEEPY'], ['SLOW'], ['DEAF'], ['', 'felbehagyott'], ['OWNER'], ['ASKS'], ['DEAF']]) on('new-window', '-d', '-t', 'a:', '-c', box, panel(how, line))
+    const m = createMachine({ tmux, fcc: null, cue, env: { PATH: process.env.PATH ?? '', HOME: box }, ownSocket: 'haszno-blue', socketDir: sockets })
+    let list = await m.list()
+    for (let i = 0; i < 100 && (list.length < 8 || !(await Promise.all(list.map((a) => m.read(a.id)))).every((s) => s.includes('❯'))); i++) { await new Promise((done) => setTimeout(done, 50)); list = await m.list() }
+    const [quick, sleepy, slow, deaf, taken, owner, asks, unseen] = list.map((a) => a.id)
+    assert.equal(await m.same(list[0]), true)
+    assert.equal(await m.same({ ...list[0], pid: 1 }), false)
+
+    const order: string[] = []
+    const all = [m.send(deaf, 'Szia').finally(() => order.push('deaf')), m.send(slow, 'Szia').finally(() => order.push('slow')), m.send(sleepy, 'Szia').finally(() => order.push('sleepy')),
+      m.send(quick, 'Elso').finally(() => order.push('quick')), m.send(quick, 'Masodik').finally(() => order.push('quick 2'))]
+    // This one's screen cannot be looked at any more once the Enter is out.
+    const blind = createMachine({ tmux: program('blind', `#!/bin/sh\ncase "$*" in *send-keys*) touch '${box}/blind-now';; *capture-pane*) [ ! -e '${box}/blind-now' ] || exit 1;; esac\nexec '${tmux}' "$@"\n`),
+      fcc: null, env: { PATH: process.env.PATH ?? '', HOME: box }, ownSocket: 'haszno-blue', socketDir: sockets })
+    const unsure = [m.send(owner, 'Szia'), m.send(asks, 'Szia'), blind.send(unseen, 'Szia')].map((p) => p.then(() => 'sent', (err: unknown) => err instanceof NotSure))
+    const ends = await Promise.allSettled(all)
+    assert.deepEqual(ends.map((e) => e.status), ['rejected', 'fulfilled', 'fulfilled', 'fulfilled', 'fulfilled'])
+    assert.ok((ends[0] as PromiseRejectedResult).reason instanceof NotSure)
+    assert.deepEqual(await Promise.all(unsure), [true, true, true])
+    // The owner's words did not go out with ours, and the question got no answer.
+    assert.match(await m.read(owner), /❯ Szia\nde elobb torold a/)
+    assert.doesNotMatch(await m.read(owner), /KAPTAM/)
+    assert.match(await m.read(asks), /KAPTAM:Szia\nDo you want/)
+    // The first in line is the slowest one, and nobody has waited for it.
+    assert.equal(order.at(-1), 'deaf')
+    assert.equal(order[0], 'quick')
+    for (const id of [slow, sleepy]) assert.equal((await m.read(id)).split('KAPTAM:Szia').length, 2)
+    assert.match(await m.read(quick), /KAPTAM:Elso\nKAPTAM:Masodik/)
+    assert.equal(on('list-buffers'), '')
+
+    // The owner has begun to type there.
+    await assert.rejects(m.send(taken, 'Szia'), PanelBusy)
+    assert.deepEqual(asked(), [])
+    writeFileSync(path.join(box, 'cue-send'), '{"state":"delivered"}')
+    assert.equal(await m.send(taken, 'Szia;\n$(touch x)', undefined, true), 'mail')
+    assert.equal(readFileSync(path.join(box, 'cue.txt'), 'utf8'), 'Szia; $(touch x)')
+    assert.match(readFileSync(path.join(box, 'cue.log'), 'utf8'), new RegExp(`^msg send --pid ${list[4].pid} --id [0-9a-f-]{36} --from BLUE --wait 3 --json$`, 'm'))
+    // Without a mailbox it is the same as before.
+    writeFileSync(path.join(box, 'cue-send'), '{"error":{"code":"MSG_NO_AGENT","message":"x"}}')
+    await assert.rejects(m.send(taken, 'Szia', undefined, true), PanelBusy)
+    assert.deepEqual(asked(), ['send', 'send'])
+    assert.match(await m.read(taken), /❯ felbehagyott/)
+    // A free line is typed into, mailbox or not.
+    assert.equal(await m.send(quick, 'Harmadik', undefined, true), undefined)
+    assert.equal(asked().length, 2)
+    // The line gets free while a message is still on its way through cue: the next one does not overtake it.
+    writeFileSync(path.join(box, 'cue-send'), '{"state":"delivered"}')
+    writeFileSync(path.join(box, 'cue-slow'), '')
+    const inOrder: unknown[] = []
+    const first = m.send(taken, 'Szia', undefined, true).then((way) => inOrder.push(way))
+    await new Promise((done) => setTimeout(done, 300))
+    on('send-keys', '-t', taken.split(':')[2], 'Enter')
+    await Promise.all([first, m.send(taken, 'Utana', undefined, true).then((way) => inOrder.push(way))])
+    assert.deepEqual(inOrder, ['mail', undefined])
   } finally {
     try { on('kill-server') } catch { /* already gone */ }
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
@@ -185,9 +361,9 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const folder = (name: string, screen?: string): string => { const f = path.join(box, name); mkdirSync(f, { recursive: true }); if (screen) writeFileSync(path.join(f, 'screen'), `${screen}\n`); return f }
   // The login shell of the test: the stand-in comes first on PATH, so no real Claude can be started.
   const shell = program('shell', `while [ "$1" = -l ] || [ "$1" = -i ]; do shift; done\nif [ "$1" = -c ]; then PATH="${box}:/usr/bin:/bin"; export PATH; exec /bin/sh -c "$2"; fi\nexec cat`)
-  // The stand-in: in a folder with a "screen" file it shows that and notes every key; with "exit" it refuses to start.
+  // The stand-in: in a folder with a "screen" file it shows that (after the first key what "after" holds) and notes every key; with "exit" it refuses to start.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; cat >> keys; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; if [ -f after ]; then dd bs=1 count=1 >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; cat >> keys; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
   const fcc = program('fcc-worker', `[ "$1" = status ] && echo "w-1  running  [kimi] Feladat"`)
   const env = { PATH: process.env.PATH ?? '', HOME: box, SHELL: shell }
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()
@@ -297,6 +473,33 @@ esac`)
     assert.equal(there, of(working.id)?.pid)
     await until(() => working.keys() !== '')
     assert.equal(working.keys(), '\x1b')
+    // Stopped before its first word, the program puts the message back: what the app wrote is taken out, the owner's own words stay.
+    for (const [name, words, more] of [['early', 'A tulajdonos üzenete telefonról: Szia', '\x15'.repeat(40)], ['early2', 'Az én szavaim', ''], ['early3', '[Pasted text #2]', '\x15'.repeat(40)]] as const) {
+      writeFileSync(path.join(folder(name), 'after'), `${rule}\n❯ ${words}\n${rule}\n`)
+      const early = await panel(name, `✻ Gondolkodik… (esc to interrupt)\n${rule}\n❯ \n${rule}`)
+      await m.interrupt(early.id)
+      if (more) await until(() => early.keys().length > 1)
+      assert.equal(early.keys(), `\x1b${more}`)
+      on('kill-pane', '-t', early.pane)
+    }
+    // A key the program has broken into two lines, in its question and beside the list of changed files: gone from what is told and read.
+    const question = ['─'.repeat(60), ' Bash command', ' Fetch with a made-up key', '╌'.repeat(60), ' │ curl "https://pelda.invalid/api/v2/termekek/lista/osszes', ' │ /kategoria/bogrek/oldal/elso?rendezes=ar&irany=novekvo&m', ' │ eret=nagy&szin=kek&token=ghp_KitalaltKulcs0123456789abcd', ' │ efghijklmnop&meg=1"', '╌'.repeat(60), ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' tab to amend · esc to cancel']
+    const beside = (rows: string[]): string => rows.map((l) => `${l.padEnd(60)}│ kosar.js`).join('\n')
+    for (const [name, screen, asks] of [['key', question.join('\n'), true], ['key2', beside(question), true], ['key3', `${beside(['● Kész.', ...question.slice(4, 8), '', '  Ezt futtassam?', ''])}\n${'─'.repeat(110)}\n❯ \n${'─'.repeat(110)}`, false]] as const) {
+      const keyed = await panel(name, screen)
+      const told = (await m.waiting()).find((w) => w.id === keyed.id)
+      assert.equal(told?.kind, asks ? 'permission' : 'question')
+      for (const t of [told!.text, await m.read(keyed.id)]) assert.doesNotMatch(t, /ghp_|Kitalalt|efghijklmnop|kosar/)
+      if (asks) assert.match(told!.text, /token=\[elrejtve\]\n&meg=1"\nDo you want to proceed\?$/)
+      assert.equal(await m.prompt(keyed.id), null)
+      on('kill-pane', '-t', keyed.pane)
+    }
+    // Only a helper goes on: the key would do nothing, and nobody may be told that it was stopped.
+    const helped = await panel('helped', `✻ Waiting for 1 background agent to finish\n${rule}\n❯ \n${rule}\n  ● main\n  ◯ general-purpose  Munka`)
+    on('select-pane', '-t', helped.pane, '-T', '⠂ Munka')
+    await assert.rejects(m.interrupt(helped.id), /only a helper/)
+    assert.equal(helped.keys(), '')
+    on('kill-pane', '-t', helped.pane)
     await assert.rejects(m.send(asking.id, 'x'), (err: unknown) => !(err instanceof PanelBusy))
     on('set-option', '-p', '-t', working.pane, '@haszno_blue', '1')
     await assert.rejects(m.close(working.id), /still working/)

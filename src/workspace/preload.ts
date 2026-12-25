@@ -40,6 +40,7 @@ const api: WorkspaceApi = {
   blue: {
     state: call('blue.state'), onState: listen('blue.state'), shops: call('blue.shops'), start: call('blue.start'), say: call('blue.say'), stop: call('blue.stop'), stopWorkflow: call('blue.stopWorkflow'),
     show: call('blue.show'), terminal: call('blue.terminal'), connect: call('blue.connect'), openEditor: call('blue.openEditor'), machine: call('blue.machine'), machineAccounts: call('blue.machineAccounts'), machineAnswers: call('blue.machineAnswers'), machineTerminal: call('blue.machineTerminal'), goals: call('blue.goals'), machinePhone: call('blue.machinePhone'), machinePhoneWords: call('blue.machinePhoneWords'), machinePhonePicks: call('blue.machinePhonePicks'), phone: call('blue.phone'), answer: call('blue.answer'), startAnswer: call('blue.startAnswer'), waiting: call('blue.waiting'), showWaiting: call('blue.showWaiting'),
+    tidyClose: call('blue.tidyClose'), tidyDismiss: call('blue.tidyDismiss'), tidySeen: call('blue.tidySeen'),
     machineView: call('blue.machineView'), machineRead: call('blue.machineRead'), machineSay: call('blue.machineSay'), machineInterrupt: call('blue.machineInterrupt'), machineShow: call('blue.machineShow'),
     workView: call('blue.workView'), workCount: call('blue.workCount'), workStart: call('blue.workStart'), workContinue: call('blue.workContinue'), workRemove: call('blue.workRemove'),
     survey: call('blue.survey'), daily: call('blue.daily'), suggestion: call('blue.suggestion'), pictures: call('blue.pictures'), picture: call('blue.picture'), undo: call('blue.undo'),

@@ -125,7 +125,7 @@ export interface BlueWorkflowAgent { name: string; state: 'waiting' | 'working' 
 /** What the owner says yes to. on: it works in the work tree of that agent of an earlier phase. */
 export interface BlueWorkflowPhase { title: string; agents: { name: string; task: string; folder: string; free: boolean; write: boolean; on?: string }[] }
 /** One step of a plan: an agent of its own, in its own folder. */
-export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** It works in the owner's own folder, although it could have a tree of its own. */ inFolder?: true; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
+export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** It works in the owner's own folder: BLUE wants it so, or no work tree can be made of it. */ inFolder?: true; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
@@ -169,6 +169,10 @@ export interface BlueAnswer { id: string; at: string; title: string; question: s
  *  text: the question, or the last lines of its panel; secrets hidden, never an instruction for the app. */
 export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
 export interface BlueShop { slug: string; name: string }
+/** A space of the agent browser whose agent is gone. page: the domain only; since: last used; marks: why to look twice, it is not chosen from the start then. */
+export interface BlueTidyItem { id: string; name: string; page: string; title: string; tabs: number; since: string; why: string; marks: string[] }
+/** unknown: whose agent cannot be told; never offered. result: of the last closing, until the owner has read it. */
+export interface BlueTidy { items: BlueTidyItem[]; unknown: { name: string; page: string; why: string }[]; result: { closed: string[]; kept: { name: string; why: string }[] } | null }
 /** other: another computer of the account holds the link. nokey: no key with write access. refused: Haszno said no. */
 export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' | 'refused' | 'offline'
 export interface BlueState {
@@ -209,6 +213,8 @@ export interface BlueState {
   asks: BlueAsk[]
   /** Agents of the team that could not begin. */
   starts: BlueStart[]
+  /** Browser spaces that may be closed; null when there is nothing to say. */
+  tidy: BlueTidy | null
   suggestions: BlueSuggestion[]
   /** BLUE looks the shop over once a day by itself. */
   daily: boolean
@@ -408,6 +414,11 @@ export interface WorkspaceApi {
     phone(on: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
     answer(id: string, yes: boolean): Promise<void>
+    /** The owner's yes to the browser spaces they marked; each is looked at once more before it closes. */
+    tidyClose(ids: string[]): Promise<void>
+    /** …their no: these are not proposed again for a day. */
+    tidyDismiss(ids: string[]): Promise<void>
+    tidySeen(): Promise<void>
     /** The owner's click on a BlueStart. trust: says yes to Claude Code's question; retry: starts the agent anew; stop: ends it (BLUE: the whole run). */
     startAnswer(id: string, what: 'trust' | 'retry' | 'stop'): Promise<void>
     /** Empty while the whole-computer switch is off. */
@@ -431,8 +442,8 @@ export interface WorkspaceApi {
     /** A new agent in the work tree of a closed one, with this task. */
     workContinue(id: string, task: string): Promise<void>
     /** Removes the work tree only when nothing in it would be lost; the branch stays. text is for the owner. lost: only the ignored
-     *  files named in the text keep it. Handed back it goes with them, as long as they are still the same. */
-    workRemove(id: string, lost?: string): Promise<{ removed: boolean; text: string; lost?: string }>
+     *  files in names keep it. Handed back it goes with them, as long as they are still the same. */
+    workRemove(id: string, lost?: string): Promise<{ removed: boolean; text: string; lost?: string; names?: string[] }>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>

@@ -154,8 +154,8 @@ test('each older server gets all it knows: the newest fields go first, in any mi
         return refused ? new Response('{}', { status: 400 }) : new Response(JSON.stringify({ commands: [], pollSeconds: 3 }))
       }) as typeof fetch,
       view: async () => ({ ...phoneView({ run: { ...newRun(), workflow: { id: uuid(7), title: 'x', state: 'done', startedAt: at, endedAt: at, phases: [{ title: 'x', agents: [{ name: 'x', state: 'done', free: true, write: false }] }] }, ideas: { topic: 'x', state: 'done', startedAt: at, endedAt: at, thinkers: [], choosing: 'done', list: [] }, agents: [...newRun().agents, { id: 'w', name: 'Panni', page: 'home', state: 'working', pane: null }], prompts: ['Tovább'], pulls: [{ repo: 'a/b', number: 1, title: 'x', state: 'open', additions: 1, deletions: 1, files: 1 }] }, status: 'running', approvals: 0, pulls: true, steps: [],
-        member: () => ({ id: uuid(3), since: at, account: 'claude4' }), past: [{ ...newRun(), id: '0', ownWords: true }] }), permissions: { free: true, accounts: false, machine: true, words: false }, pulls: [{ repo: 'a/b', number: 2, title: 'y', added: 1, removed: 0, draft: false, checks: 'passed' as const }], done: [ended(1)], work: [{ id: uuid(6), name: 'x', project: 'bolt', branch: 'blue/x-a1b2c3', state: 'closed' as const, added: 1, removed: 0, files: 1 }], questions: [{ id: uuid(5), name: 'x', kind: 'permission' as const, text: 'Mehet?', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }], projects: ['bolt'], takesPictures: true as const, takesFiles: true as const, app: { version: '0.8.21', asked: false },
-        panels: [{ id: uuid(4), name: 'x', state: 'working' as const, kind: 'claude' as const, own: true as const, stops: true as const, takes: true as const, since: at, account: 'claude4', project: 'bolt', doing: 'x' }] }),
+        member: () => ({ id: uuid(3), since: at, account: 'claude4' }), past: [{ ...newRun(), id: '0', ownWords: true }] }), permissions: { free: true, accounts: false, machine: true, words: false }, pulls: [{ repo: 'a/b', number: 2, title: 'y', added: 1, removed: 0, draft: false, checks: 'passed' as const }], done: [ended(1)], work: [{ id: uuid(6), name: 'x', project: 'bolt', branch: 'blue/x-a1b2c3', state: 'closed' as const, added: 1, removed: 0, files: 1 }], questions: [{ id: uuid(5), agent: uuid(4), name: 'x', kind: 'permission' as const, text: 'Mehet?', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }], projects: ['bolt'], takesPictures: true as const, takesFiles: true as const, app: { version: '0.8.21', asked: false },
+        panels: [{ id: uuid(4), name: 'x', state: 'working' as const, kind: 'claude' as const, own: true as const, stops: true as const, takes: true as const, chat: true as const, since: at, account: 'claude4', project: 'bolt', doing: 'x' }] }),
       shops: async () => [], picture: () => null, command: async () => undefined, explain: String,
       memory: { device: () => 'd', find: () => undefined, answered: () => [], remember: () => true }, changed: () => undefined, log: () => undefined
     })
@@ -165,9 +165,9 @@ test('each older server gets all it knows: the newest fields go first, in any mi
     phone.dispose()
     return { states, last, link }
   }
-  const PAIRS = ['pairsAgain'], WORK = ['work'], FILES = ['takesFiles'], APP = ['app'], FLOW = ['workflow'], older = [IDEAS, IDS, LEAN, OLD]
-  // Of the first eight a server may lack any; it has the older ones only when it has all before them.
-  const free = [PAIRS, FILES, WORK, OURS, FLOW, APP, HANDS, PULLS]
+  const PAIRS = ['pairsAgain'], CHATS = ['panels.chat', 'questions.agent'], WORK = ['work'], FILES = ['takesFiles'], APP = ['app'], FLOW = ['workflow'], older = [IDEAS, IDS, LEAN, OLD]
+  // Of the first nine a server may lack any; it has the older ones only when it has all before them.
+  const free = [PAIRS, CHATS, FILES, WORK, OURS, FLOW, APP, HANDS, PULLS]
   const servers = [...Array.from({ length: 2 ** free.length }, (_, bits) => free.filter((_g, i) => bits & 1 << i)), ...older.map((_, i) => [...free, ...older.slice(0, i + 1)])]
   for (const refuses of servers) {
     const { states, last, link } = await run(refuses.flat())

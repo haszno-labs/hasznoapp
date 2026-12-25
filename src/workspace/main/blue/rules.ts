@@ -23,7 +23,7 @@ export interface RuleAsk {
   phone?: boolean
   sawShopData?: boolean
 }
-export interface Rule { id: string; action: RuleAction; program: 'claude' | 'codex'; /** real path */ folder: string; ownTree?: true; at: string; used: number; /** When it ends by itself. */ until: string }
+export interface Rule { id: string; action: RuleAction; program: 'claude' | 'codex'; /** real path */ folder: string; /** start: always said, so that one of an older app, which did not, is told apart. */ ownTree?: boolean; at: string; used: number; /** When it ends by itself. */ until: string }
 
 export const YES_BEFORE_OFFER = 3
 export const RULE_DAYS = 30
@@ -40,12 +40,12 @@ interface Stored { rules: Omit<Rule, 'until'>[]; counts: Count[] }
 
 const isAction = (v: unknown): v is RuleAction => v === 'start' || v === 'message' || v === 'interrupt'
 const isProgram = (v: unknown): v is 'claude' | 'codex' => v === 'claude' || v === 'codex'
-const isTarget = (v: unknown): v is Record<string, unknown> & Target => isObject(v) && isAction(v.action) && isProgram(v.program) && typeof v.folder === 'string' && path.isAbsolute(v.folder) && (v.ownTree === undefined || v.ownTree === true)
+const isTarget = (v: unknown): v is Record<string, unknown> & Target => isObject(v) && isAction(v.action) && isProgram(v.program) && typeof v.folder === 'string' && path.isAbsolute(v.folder) && typeof v.ownTree === (v.action === 'start' ? 'boolean' : 'undefined')
 const isCounted = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 const isTime = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const near = (a: Target, b: Target): boolean => a.action === b.action && a.program === b.program && a.folder === b.folder
 const same = (a: Target, b: Target): boolean => near(a, b) && a.ownTree === b.ownTree
-const tree = (t: Pick<Rule, 'ownTree'>): Pick<Rule, 'ownTree'> => t.ownTree ? { ownTree: true } : {}
+const tree = (t: Pick<Rule, 'ownTree'>): Pick<Rule, 'ownTree'> => t.ownTree === undefined ? {} : { ownTree: t.ownTree }
 
 export interface Rules {
   /** The owner said yes to this. Returns the id to offer "ezt többé ne kérdezd" with, or null. */
@@ -74,7 +74,7 @@ export function createRules(deps: { dir: string; now?: () => Date; id?: () => st
     if (typeof ask.folder !== 'string' || !path.isAbsolute(ask.folder)) return null
     try {
       const folder = realpathSync.native(ask.folder)
-      return statSync(folder).isDirectory() ? { action, program, folder, ...(action === 'start' && ask.ownTree ? { ownTree: true as const } : {}) } : null
+      return statSync(folder).isDirectory() ? { action, program, folder, ...(action === 'start' ? { ownTree: ask.ownTree === true } : {}) } : null
     } catch { return null }
   }
 
