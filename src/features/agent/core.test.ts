@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { AcpConnection, adapterEnv, spawnAdapter } from './acp'
 import { detectAdapter } from './detect'
-import { createAgentSession, isReadTool } from './session'
+import { createAgentSession, isReadTool, seen } from './session'
 import type { AgentEvent, AgentScope } from './types'
 
 const token = 'haszno_test_BearerOnly_abc123'
@@ -152,6 +152,13 @@ readline.createInterface({ input: createReadStream(null, { fd: 0, autoClose: fal
         }, 20)
       } else if (text === 'write-turn') {
         send(permission('write', { toolCallId: 'write', name: 'mcp__haszno__haszno_webshop_publish' }))
+      } else if (text === 'long-write') {
+        const rawInput = { text: 'a'.repeat(5000) + '\u202e', last: 'látszik' }
+        send(change('tool_call', { toolCallId: 'write', name: 'mcp__haszno__haszno_webshop_publish', rawInput }))
+        send(permission('write', { toolCallId: 'write', rawInput }))
+      } else if (text === 'earlier-input') {
+        send(change('tool_call', { toolCallId: 'write', name: 'mcp__haszno__haszno_webshop_publish', rawInput: { last: 'látszik' } }))
+        send(permission('write', { toolCallId: 'write' }))
       } else if (text === 'write-key-read') {
         send(permission('key-read', { toolCallId: 'key-read', name: 'mcp__haszno__haszno_list_orders' }))
       } else if (text.startsWith('paid-')) {
@@ -310,6 +317,24 @@ test('write scope forwards a one-time rejection chosen by the user', posix, asyn
   assert.equal(session.state, 'ready')
   assert.equal(events.filter((e) => e.type === 'permission').length, 1)
   assert.ok(events.some((e) => e.type === 'turn-end' && e.stopReason === 'end_turn'))
+})
+
+for (const [turn, input] of [['long-write', { text: 'a'.repeat(5000) + '\u202e', last: 'látszik' }], ['earlier-input', { last: 'látszik' }]] as const) {
+  test(`the approval card shows every argument of the call (${turn})`, posix, async (t) => {
+    const { session, events } = await setupSession(t, 'write')
+    session.onEvent((event) => {
+      if (event.type === 'permission') session.respondPermission(event.id, false)
+    })
+    await session.prompt(turn)
+    const details = events.filter((e) => e.type === 'permission').map((e) => e.detail ?? 'null')
+    assert.deepEqual(details.map((d) => JSON.parse(d)), [input])
+    assert.ok(!details.join().includes('\u202e'))
+  })
+}
+
+test('the card writes out what hides words, and leaves emojis as they are', () => {
+  assert.equal(seen('a\u200db\u00ad\u061c\u3164\ufe01 x\ufe0f \u{e0041}'), 'a\\u200db\\u00ad\\u061c\\u3164\\ufe01 x\\ufe0f \\udb40\\udc41')
+  for (const text of ['Szép ❤️ nap 👩🏽‍💻 👨‍👩‍👧 ✔️ 1️⃣', 'árvíztűrő "idézet" – €']) assert.equal(seen(text), text)
 })
 
 test('the 41st distinct tool call cancels the turn and the next turn can run', posix, async (t) => {

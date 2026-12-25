@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createPageSignInGuard, createSignInCache, desktopUserAgent, firstPageUrl, isAuthPage, isSignedInAnswer, needsSignIn, readSignInResponse, signInForCurrentPage, signInUrl } from './auth-guard-logic'
+import { createFirstPage, createPageSignInGuard, createSignInCache, desktopUserAgent, firstPageUrl, isAuthPage, isSignedInAnswer, needsSignIn, readSignInResponse, signInForCurrentPage, signInUrl } from './auth-guard-logic'
 
 test('sign-in keeps the setup challenge through fragments and an empty initial URL, not a replaced route', () => {
   const origin = 'https://haszno.com'
@@ -125,6 +125,53 @@ test('first page: cold-start deep link opens directly when signed in, becomes ne
   assert.equal(firstPageUrl(false, link, O, app), O + '/belepes?next=%2Fapp%2Frendelesek%2F123%3Fstatus%3Duj')
   assert.equal(firstPageUrl(true, null, O, app), app)
   assert.equal(firstPageUrl(false, null, O, app), O + '/belepes?next=%2Fapp')
+})
+
+test('a page opened before the check has answered stays hidden until it is kept', () => {
+  const page = createFirstPage(O + '/app')
+  page.navigated(O + '/app')
+  page.finished()
+  assert.equal(page.ready(), false)
+  page.answer(null)
+  assert.equal(page.ready(), true)
+})
+
+test('a page opened early is never shown when the answer names another one', () => {
+  const page = createFirstPage(O + '/app')
+  page.answer(O + '/belepes?next=%2Fapp')
+  // The early page arrives and finishes after the sign-in page was asked for.
+  page.navigated(O + '/app')
+  page.finished()
+  assert.equal(page.decided(), false)
+  assert.equal(page.ready(), false)
+  page.navigated(O + '/belepes?next=%2Fapp')
+  assert.equal(page.ready(), false)
+  page.finished()
+  assert.equal(page.ready(), true)
+})
+
+test('the early address opened again after the answer is an ordinary page', () => {
+  const page = createFirstPage(O + '/app')
+  page.navigated(O + '/app')
+  page.answer(O + '/belepes?next=%2Fapp')
+  page.navigated(O + '/app')
+  assert.equal(page.decided(), true)
+})
+
+test('after the automatic sign-in the same address is loaded again before it is shown; without an early page any page counts', () => {
+  const again = createFirstPage(O + '/app')
+  again.navigated(O + '/app')
+  again.finished()
+  again.answer(O + '/app')
+  assert.equal(again.ready(), false)
+  again.navigated(O + '/app')
+  again.finished()
+  assert.equal(again.ready(), true)
+  const none = createFirstPage(null)
+  none.answer(O + '/app')
+  none.navigated('data:text/html,offline')
+  none.finished()
+  assert.equal(none.ready(), true)
 })
 
 test('deep link with shop path requires sign-in', () => {
