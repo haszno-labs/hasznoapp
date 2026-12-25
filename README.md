@@ -101,6 +101,8 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   leírt céljaid szerint. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
   és amiben nem biztos, értesítést kapsz a gépen, és ha a telefonos elérés be van kapcsolva, a telefonodon is. Minden válasza jelzi, hogy BLUE-tól jön, nem a te engedélyed. A legutóbbi 30 a **Gépem**
   oldalon olvasható. Egy ügynöknek 6 óránként legfeljebb 6, naponta összesen 60 választ ad.
+- **Ötletek több szemszögből:** ha ötleteket kérsz, BLUE előbb megnézi, amit tudni kell, aztán 3–6 Claude egyszerre gondolkodik, mindegyik más szemszögből, és egy további rakja sorba a legfeljebb 30 ötletet.
+  Élőben látod, ki hol tart; az **Ezt kérem** csak beírja az ötletet az üzenetmezőbe. A Claude-előfizetésedet használja, egy beszélgetésben legfeljebb háromszor.
 - A kész munkánál a **Mi változott?** gomb oldalanként megmutatja az előtte és utána képet, telefonon és asztalin, és egy kattintással visszavonható.
 - **Terv a nyitott paneleidnek:** BLUE egy nagyobb célt 2–6 lépésre bont, és a szabad, már nyitott Claude- és Codex-paneleknek üzenetben adja ki; új panelt csak akkor nyit, ha nincs megfelelő.
   Az egész tervet egyszer hagyod jóvá, minden feladat teljes szövegével. Ha az ügynökök megálltak, BLUE megnézi, megvan-e a cél, és ha nincs, tovább küldi őket.
@@ -117,7 +119,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
   Ezért a gépnek és az appnak bekapcsolva kell maradnia, és módosítási jogú Haszno-kulcs kell (a bolt tulajdonosáé).
-- **Ami a haszno.com-on át megy:** a te üzeneteid, BLUE neked írt válaszai és összefoglalója, a mentett vázlatok listája, az ügynökök neve és állapota,
+- **Ami a haszno.com-on át megy:** a te üzeneteid, BLUE neked írt válaszai és összefoglalója, az összegyűjtött ötletek (ha BLUE a gépen is dolgozott, csak az, hogy hol tart), a mentett vázlatok listája, az ügynökök neve és állapota,
   a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
   lista és a javaslatok nem; ha BLUE az ügynökök kérdéseire is válaszol, a rád hagyott kérdések száma igen, a szövegük csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
   Ettől a kapcsolótól függetlenül az app a Haszno-kulcsoddal elküldi BLUE azon eszközeinek a nevét, amelyek visszautasítást kaptak vagy hibára futottak (és hogy BLUE vagy egy munkása hívta-e), valamint azt,

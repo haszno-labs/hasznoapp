@@ -24,6 +24,7 @@ interface Props { state: BlueState; run: BlueRun; past: BlueRun | null; tab: Tab
 export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onAgent, onSettings, onError }: Props) {
   const [terminalId, setTerminalId] = useState<string | null>(null)
   const [text, setText] = useState('')
+  const box = useRef<HTMLTextAreaElement>(null)
   const [sending, setSending] = useState(false)
   const [undo, setUndo] = useState(false)
   const list = useRef<HTMLDivElement>(null)
@@ -114,7 +115,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 </div>
               })}
               {!talk.length && <Status run={run} steps={[]} label={now} mood={mood} />}
-              {run.ideas && <Ideas ideas={run.ideas} />}
+              {run.ideas && <Ideas key={run.ideas.startedAt} ideas={run.ideas} use={alive && !past ? (title) => { setText((now) => `${now.trimEnd()}${now.trim() && '\n'}Ezt az ötletet valósítsd meg: ${title}`); box.current?.focus() } : undefined} />}
               {run.plan && <Plan key={[run.plan.title, ...run.plan.steps.map((s) => s.name)].join('\n')} plan={run.plan} onAgent={onAgent} />}
             </div>
           </div>}
@@ -127,7 +128,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
       {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <Limit text={state.limit} />}
-      {!past && <Composer label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}
+      {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}
         placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
     </div>
   </>
