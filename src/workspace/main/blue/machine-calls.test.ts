@@ -575,14 +575,23 @@ const terminal = (r: Rig, method: string, at: string): Promise<{ code: number; t
   }).on('error', reject).end()
 })
 
+/** The app asks the phone's server every two seconds, and an answer goes back with the turn after. */
+async function heard(done: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (await done()) return
+    await new Promise((next) => setTimeout(next, 100))
+  }
+  assert.fail('did not happen')
+}
+
 test('`blue phone on` switches nothing on until the owner says yes on the phone; off works at once', { skip }, (t) => rig(t, false, async (r) => {
-  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
   assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400) // no phone is linked
   await phoned(t, r)
   const on = async (): Promise<boolean[]> => { const s = await r.state(); return [s.machinePhone, s.machinePhoneWords] }
   const wanted = async (): Promise<string> => {
     assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 200)
-    await until(t, () => r.phone.state!.asks.length === 1)
+    await heard(() => r.phone.state!.asks.length === 1)
     return r.phone.state!.asks[0]!.id
   }
   const first = await wanted()
@@ -591,8 +600,7 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   // Asked again it is the same one.
   await terminal(r, 'POST', '/phone?to=on')
   r.knobs.inbox.push({ ...answer(31, first), text: 'no' })
-  await new Promise((done) => setTimeout(done, 2200))
-  await until(t, () => r.phone.state!.asks.length === 0)
+  await heard(() => r.phone.state!.asks.length === 0)
   assert.deepEqual(await on(), [false, false])
   assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400) // not again right after a no
   r.knobs.skew += 11 * 60_000
@@ -600,15 +608,15 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   const late = await wanted()
   r.knobs.skew += 11 * 60_000
   r.knobs.inbox.push(answer(32, late))
-  await new Promise((done) => setTimeout(done, 2200))
-  await until(t, () => r.phone.acks.some((a) => a.id === id(32)))
+  await heard(() => r.phone.acks.some((a) => a.id === id(32)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(32))!.ok, await on()], [false, [false, false]])
-  await until(t, () => r.phone.state!.asks.length === 0)
-  r.knobs.inbox.push(answer(33, await wanted()))
-  await new Promise((done) => setTimeout(done, 2200)) // the phone's next turn
-  await until(t, () => r.phone.acks.some((a) => a.id === id(33)))
+  await heard(() => r.phone.state!.asks.length === 0)
+  // On its own line: the inbox is another list after the wait.
+  const again = await wanted()
+  r.knobs.inbox.push(answer(33, again))
+  await heard(() => r.phone.acks.some((a) => a.id === id(33)))
   assert.equal(r.phone.acks.find((a) => a.id === id(33))!.error, undefined)
-  await until(t, async () => (await on()).every(Boolean))
+  await heard(async () => (await on()).every(Boolean))
   assert.match((await terminal(r, 'GET', '/phone')).text, /irányíthatja a gépet: be\n.*olvashatók: be/)
   await r.call('blue.stop')
   assert.match((await terminal(r, 'GET', '/phone')).text, /irányíthatja a gépet: be\n.*olvashatók: be/)
