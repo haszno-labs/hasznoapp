@@ -233,6 +233,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   let plainUntil = -Infinity
+  /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
+  let pullsUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -358,7 +360,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.pulls }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects }
+    if (deps.now() < pullsUntil) delete state.pulls
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -398,7 +401,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.pulls)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

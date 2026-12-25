@@ -66,7 +66,7 @@ try {
     for (const f of await page.evaluate(${inspect.toString()})) found.push({ size, ...f })
     // For the owner's eyes; the findings do not depend on it.
     if (size === 'phone') picture = await page.evaluate(() => document.documentElement.scrollHeight)
-      .then((full) => page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(${PART_HEIGHT}, Math.max(full, height)), scale: 1 } }))
+      .then((full) => Promise.race([new Promise((_done, no) => setTimeout(no, 10000).unref()), page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(${PART_HEIGHT}, Math.max(full, height)), scale: 1 } })]))
       .then((shot) => shot.data, () => null)
     if (size === 'desktop') console.log(${JSON.stringify(MARK)} + JSON.stringify({ found, picture }))
   }

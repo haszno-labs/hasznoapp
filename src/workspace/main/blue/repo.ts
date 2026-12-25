@@ -143,7 +143,8 @@ export function createRepo(deps: GhDeps & { git: string }): {
     async own(folders) {
       if (!gh) return []
       const names = await Promise.all(folders.map(async (folder) => githubRepo(await git.run(await top(folder), ['config', '--get', 'remote.origin.url'], { ok: [1] }))).map((p) => p.catch(() => null)))
-      const list = [...new Set(names.flatMap((n) => n ?? []))].slice(0, OWN_REPOS_MAX)
+      // The owner's name as the server takes it: of github.com itself, not of a company's managed accounts.
+      const list = [...new Set(names.flatMap((n) => n && /^[A-Za-z0-9][A-Za-z0-9-]*\//.test(n) ? n : []))].slice(0, OWN_REPOS_MAX)
       const answers = await Promise.allSettled(list.map(async (repo) => {
         const found = parsed(await gh(['pr', 'list', `--repo=${repo}`, '--author=@me', '--state=open', `--limit=${OWN_PULLS_MAX}`, '--json', 'number,title,additions,deletions,isDraft,statusCheckRollup,updatedAt']))
         return (Array.isArray(found) ? found as Record<string, unknown>[] : []).flatMap((p) => {

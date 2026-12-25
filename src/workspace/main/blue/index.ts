@@ -53,6 +53,7 @@ const FAR_MS = 5000
 const PROJECTS_MS = 60_000
 /** How often GitHub is asked for the owner's open pull requests while the phone may see them. */
 const PULLS_MS = 120_000
+const PULLS_GOOD_MS = 15 * 60_000
 /** How long the phone may answer `blue phone on`, and how long it is not asked again after a no. */
 const GRANT_MS = 10 * 60_000
 /** The arguments of a tool call, one to a line. */
@@ -1551,7 +1552,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function keepNewest(): void {
     const r = open()
     const all = r.messages.flatMap((m) => m.picture ?? [])
-    // Checks come by themselves, so they must not push out what BLUE or the owner sent.
+    // Checks come by themselves, so only the last two are kept beside what BLUE or the owner sent.
     const old = new Set(r.messages.flatMap((m) => m.check && m.picture ? m.picture : []).slice(0, -CHECK_PICTURES_MAX))
     const kept = all.filter((id) => !old.has(id)).slice(-PICTURES_MAX)
     if (kept.length < all.length) patch({ messages: r.messages.map((m) => {
@@ -2475,19 +2476,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     return seenProjects.names
   }
-  let seenPulls: { at: number; list: OwnPull[] } = { at: 0, list: [] }
-  /** What is known now. GitHub is asked beside it: the phone's link never waits for it, and keeps the last list when it fails. */
+  let seenPulls: { at: number; okAt: number; list: OwnPull[] } = { at: 0, okAt: 0, list: [] }
+  /** What is known now. GitHub is asked beside it: the phone's link never waits for it, and keeps the last list for a while when it fails. */
   function ownPulls(): OwnPull[] {
     if (!seenPulls.at || now() - seenPulls.at > PULLS_MS) {
       seenPulls = { ...seenPulls, at: now() }
       void (async () => {
         const known = await deps.projects?.() ?? []
         const list = await (deps.ownPulls ?? (await repos()).own)(known.filter((p) => short(p.path, 500) === p.path).slice(0, 50).map((p) => p.path))
-        seenPulls = { ...seenPulls, list: list.map((p) => ({ ...p, title: hideSecrets(p.title) })) }
+        seenPulls = { ...seenPulls, list: list.map((p) => ({ ...p, title: short(hideSecrets(p.title), 200) })), okAt: now() }
         changed()
       })().catch((err) => main.log('blue: pull requests', err))
     }
-    return seenPulls.list
+    return now() - seenPulls.okAt < PULLS_GOOD_MS ? seenPulls.list : []
   }
   const standing = createStanding(now)
   let seenFar: { at: number; words: boolean; far: Far } | null = null
