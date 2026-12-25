@@ -22,8 +22,8 @@ export function firstScreen(state: BlueState, waiting: readonly BlueWaiting[]): 
 
 export const PROGRAM: Record<BlueRule['program'], string> = { claude: 'Claude Code', codex: 'Codex' }
 /** Exactly what is let through without a card: messages and stops only reach agents BLUE itself started. */
-export function ruleText({ action, program }: Pick<BlueRule, 'action' | 'program'>): string {
-  if (action === 'start') return `Új ${PROGRAM[program]} ügynök indítása`
+export function ruleText({ action, program, ownTree }: Pick<BlueRule, 'action' | 'program' | 'ownTree'>): string {
+  if (action === 'start') return `Új ${PROGRAM[program]} ügynök indítása ${ownTree ? 'saját munkafában' : 'közvetlenül a mappában'}`
   if (action === 'message') return `Üzenet egy BLUE által indított ${PROGRAM[program]} ügynöknek`
   return `Egy BLUE által indított ${PROGRAM[program]} ügynök megállítása`
 }

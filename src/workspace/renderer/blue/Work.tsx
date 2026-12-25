@@ -9,11 +9,13 @@ import { Flip } from './flip'
 import { clock } from './model'
 import { Btn, Composer, Flags, Skeleton, TopBar, type OnError } from './parts'
 import { usePoll } from './poll'
-import { arrange, branchOf, countOf, filesOf, linesOf, nameOf, pullUrl, pullWords, startedAt, uncommittedOf } from './workRows'
+import { arrange, branchOf, countOf, filesOf, leftOver, linesOf, nameOf, pullUrl, pullWords, quietOf, startedAt, uncommittedOf } from './workRows'
 
 interface Draft { project: string; kind: 'claude' | 'codex'; task: string }
 interface Works {
   view: BlueWorkView | null
+  /** In how many an agent is at work, for the sidebar. */
+  working: number
   error: string
   /** Looks again now, after a change. */
   again: () => Promise<void>
@@ -22,17 +24,20 @@ interface Works {
   tasks: RefObject<Record<string, string>>
 }
 
-/** The list for the screen and for the number in the sidebar, which can do with an older one. */
+/** The list for the screen. While that is not shown only the number for the sidebar is asked for: the list costs git's time. */
 export function useWork(on: boolean, shown: boolean): Works {
   const [view, setView] = useState<BlueWorkView | null>(null)
+  const [working, setWorking] = useState(0)
   const [error, setError] = useState('')
   const draft = useRef<Draft>({ project: '', kind: 'claude', task: '' })
   const tasks = useRef<Record<string, string>>({})
   const allowed = useRef(on)
   allowed.current = on
-  const again = usePoll(() => api.blue.workView().then((v) => { if (allowed.current) { setView(v); setError('') } }, (err) => { if (allowed.current) setError(errorText(err)) }), !on ? null : shown ? 5000 : 15_000)
-  useEffect(() => { if (!on) { setView(null); setError('') } }, [on])
-  return { view, error, again, draft, tasks }
+  const again = usePoll(() => api.blue.workView().then((v) => { if (allowed.current) { setView(v); setWorking(countOf(v.works, 'working')); setError('') } }, (err) => { if (allowed.current) setError(errorText(err)) }), on && shown ? 5000 : null)
+  // The screen says what is wrong; a number that cannot be had is no news.
+  usePoll(() => api.blue.workCount().then((n) => { if (allowed.current) setWorking(n) }, () => undefined), on && !shown ? 15_000 : null)
+  useEffect(() => { if (!on) { setView(null); setWorking(0); setError('') } }, [on])
+  return { view, working, error, again, draft, tasks }
 }
 
 export function Work({ state, work, onBack, onSettings, onError }: { state: BlueState; work: Works; onBack: () => void; onSettings: () => void; onError: OnError }) {
@@ -52,7 +57,6 @@ function Sessions({ work, onError }: { work: Works; onError: OnError }) {
   const { view, error, again } = work
   const [open, setOpen] = useState<string | null>(null)
   const [asking, setAsking] = useState<BlueWork | null>(null)
-  const [removing, setRemoving] = useState(false)
   /** Removed here; a look that began before still lists them. */
   const [gone, setGone] = useState<readonly string[]>([])
   /** What came of the last thing asked for: at the row with this id, or over the list. */
@@ -76,10 +80,7 @@ function Sessions({ work, onError }: { work: Works; onError: OnError }) {
   useEffect(() => { if (said && !said.id) heading.current?.focus() }, [said])
 
   const toggle = (id: string): void => { setOpen(open === id ? null : id); setSaid(null) }
-  const remove = async (w: BlueWork): Promise<void> => {
-    setRemoving(true)
-    const { removed, text } = await api.blue.workRemove(w.id).catch((err: unknown) => ({ removed: false, text: errorText(err) }))
-    setRemoving(false)
+  const asked = (w: BlueWork, removed: boolean, text: string): void => {
     setAsking(null)
     if (removed) setGone((ids) => [...ids, w.id])
     setSaid({ id: removed ? null : w.id, text })
@@ -109,14 +110,38 @@ function Sessions({ work, onError }: { work: Works; onError: OnError }) {
     </div>
     {/* Under the list, not over it: nothing moves when it comes or goes. */}
     {view && error && <p role="alert" className="shrink-0 border-t border-border bg-destructive/15 px-4 py-2 text-center text-destructive [overflow-wrap:anywhere]">{error} A lista ekkori: {clock(view.at)}.</p>}
-    {asking && <Modal label="Munkafa törlése" onClose={() => setAsking(null)} className="w-[min(420px,92vw)]"><div className="p-5">
-      <h2 className="text-base font-semibold">Törlöd a munkafát?</h2>
-      <p dir="auto" className="mt-2 line-clamp-2 font-medium [overflow-wrap:anywhere]">{nameOf(asking)}</p>
-      <p className="mt-1 text-muted-foreground">A mappája eltűnik a gépről, az ág megmarad. Ha olyan munka van benne, ami elveszne, nem törlöm.</p>
-      <div className="mt-5 flex flex-wrap justify-end gap-2"><Btn autoFocus onClick={() => setAsking(null)}>Mégse</Btn>
-        <Btn danger disabled={removing} onClick={() => void remove(asking)}>{removing ? 'Törlöm…' : 'Törlés'}</Btn></div>
-    </div></Modal>}
+    {asking && <Removing key={asking.id} work={asking} onClose={() => setAsking(null)} onDone={(removed, text) => asked(asking, removed, text)} />}
   </>
+}
+
+/** "Delete?", and when only ignored files keep it, a second question that names them: they go only with a yes of their own. */
+function Removing({ work, onClose, onDone }: { work: BlueWork; onClose: () => void; onDone: (removed: boolean, text: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [kept, setKept] = useState<{ text: string; lost: string } | null>(null)
+  // The second button comes where the first one was: a double click must not press it unread.
+  const [armed, setArmed] = useState(true)
+  const buttons = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!kept) return
+    buttons.current?.querySelector('button')?.focus()
+    const timer = window.setTimeout(() => setArmed(true), 700)
+    return () => window.clearTimeout(timer)
+  }, [kept])
+  const remove = async (): Promise<void> => {
+    setBusy(true)
+    const { removed, text, lost } = await api.blue.workRemove(work.id, kept?.lost).catch((err: unknown) => ({ removed: false, text: errorText(err), lost: undefined }))
+    setBusy(false)
+    if (removed || !lost) return onDone(removed, text)
+    setArmed(false)
+    setKept({ text, lost })
+  }
+  return <Modal label="Munkafa törlése" onClose={onClose} className="w-[min(420px,92vw)]"><div className="p-5">
+    <h2 className="text-base font-semibold">{kept ? 'Ezekkel együtt törlöd?' : 'Törlöd a munkafát?'}</h2>
+    <p dir="auto" className="mt-2 line-clamp-2 font-medium [overflow-wrap:anywhere]">{nameOf(work)}</p>
+    <p role="status" className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{kept ? `${kept.text} Ha a munkafával együtt törlöd őket, nem hozhatók vissza.` : 'A mappája eltűnik a gépről, az ág megmarad. Ha olyan munka van benne, ami elveszne, nem törlöm.'}</p>
+    <div ref={buttons} className="mt-5 flex flex-wrap justify-end gap-2"><Btn autoFocus onClick={onClose}>Mégse</Btn>
+      <Btn danger disabled={busy || !armed} onClick={() => void remove()}>{busy ? 'Törlöm…' : kept ? 'Törlés ezekkel együtt' : 'Törlés'}</Btn></div>
+  </div></Modal>
 }
 
 /** A new one: where, who, and what. */
@@ -140,7 +165,7 @@ function New({ view, draft, onStarted, onError }: { view: BlueWorkView | null; d
     setBusy(true)
     api.blue.workStart({ project, task, kind }).then(() => {
       // What was written since the press is the next one.
-      if (draft.current.task === task) set({ task: '' })
+      set({ task: leftOver(draft.current.task, task) })
       setDone(true)
       onStarted()
     }, onError).finally(() => setBusy(false))
@@ -207,13 +232,13 @@ function Details({ work: w, tasks, said, onRemove, onStarted, onClose, onError }
     if (!closed || busy || !text.trim()) return
     box.current?.focus()
     setBusy(true)
-    api.blue.workContinue(w.id, text).then(() => { setText(''); onStarted() }, onError).finally(() => setBusy(false))
+    api.blue.workContinue(w.id, text).then(() => { setText(leftOver(tasks.current[w.id] ?? '', text)); onStarted() }, onError).finally(() => setBusy(false))
   }
   const facts: [string, ReactNode][] = [
     ['Mappa', <span className="font-mono">{w.path}</span>],
     ['Ág', branchOf(w)],
     ['Elindítva', started],
-    ['Változás', lines ? <>{[filesOf(w), lines.added].filter(Boolean).join(', ')} {lines.removed}{uncommittedOf(w) && `, ${uncommittedOf(w)}`}</> : uncommittedOf(w) || 'még nincs']
+    ['Változás', lines ? <>{[filesOf(w), lines.added].filter(Boolean).join(', ')} {lines.removed}{uncommittedOf(w) && `, ${uncommittedOf(w)}`}</> : quietOf(w)]
   ]
   return <div id={`work-${w.id}`} role="group" aria-label="A munkamenet részletei" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }} className="flex flex-col gap-3 px-3 pt-1 pb-3">
     <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-xs">{facts.map(([label, value]) => value && <div key={label} className="contents">

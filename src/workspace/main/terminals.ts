@@ -1,6 +1,6 @@
 // Terminals of the workspace. Behaviour adapted from Orca (MIT): main/terminal, main/pty.
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { IPty } from 'node-pty'
@@ -101,6 +101,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   isRunning(id: string): boolean
   /** The plain terminals of the workspace, for BLUE to look at. */
   shells(): { id: string; title: string; folder: string; program: string; text: string }[]
+  /** Where every open terminal stands, an agent's too: the folder it was opened in and, as far as Linux tells, the one it is in now. */
+  folders(): string[]
   claudeUsage(): ProviderUsage | null
 } {
   const file = path.join(main.userDataDir, 'workspace-terminals.json')
@@ -310,6 +312,9 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
     attach: ({ cwd, ...attach }) => start({ worktreeId: ATTACHED, kind: 'shell', cwd, attach }),
     shells: () => [...all.values()].filter((t) => t.info.running && !t.info.agent && t.info.worktreeId !== ATTACHED)
       .map((t) => ({ id: t.info.id, title: t.info.title, folder: t.cwd, program: path.basename(t.pty.process), text: screenText(t.history) })),
+    folders: () => [...all.values()].filter((t) => t.info.running).flatMap((t) => {
+      try { return [t.cwd, readlinkSync(`/proc/${t.pty.pid}/cwd`)] } catch { return [t.cwd] }
+    }),
     isRunning: (id) => all.get(id)?.info.running ?? false,
     claudeUsage: () => usage,
     dispose: () => {

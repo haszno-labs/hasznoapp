@@ -45,6 +45,8 @@ export interface MachineDeps {
 export interface Prompt { text: string; options: { key: string; label: string }[]; /** Auto mode's own question: its options are the app's (RUN_ONCE, LEAVE_IT). */ blocked?: true }
 export interface Machine extends Shells {
   list(): Promise<MachineAgent[]>
+  /** The folder every open panel stands in, whatever runs there. Throws when that is not known for certain, where list() just has fewer. */
+  folders(): Promise<string[]>
   read(id: string): Promise<string>
   /** What the agents in the panels want from the owner. */
   waiting(): Promise<BlueWaiting[]>
@@ -287,6 +289,24 @@ export function createMachine(deps: MachineDeps): Machine {
     }))
     return lists.flat()
   }
+  async function folders(): Promise<string[]> {
+    const sockets = ((): string[] => {
+      try { return readdirSync(dir) } catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; throw err }
+    })().filter((n) => n !== deps.ownSocket)
+    if (sockets.length && !deps.tmux) throw new Error('tmux is running, but it was not found.')
+    return (await Promise.all(sockets.map(async (server) => {
+      const out = await tmux(server, ['list-panes', '-a', '-F', ['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP)]).catch((err: unknown) => {
+        // A socket without a server is left behind after a restart: nobody is there.
+        if (/no server running|\((?:No such file or directory|Connection refused)\)/.test(err instanceof Error ? err.message : '')) return ''
+        throw err
+      })
+      return out.split('\n').flatMap((line) => {
+        const [dead, folder = ''] = tmuxFields(line)
+        if (dead === '0' && !folder) throw new Error('The folder of a panel is not known.')
+        return dead === '0' ? [folder] : []
+      })
+    }))).flat()
+  }
   async function workers(): Promise<MachineAgent[]> {
     if (!deps.fcc) return []
     const all = parseWorkers(await run(deps.fcc, ['status']))
@@ -401,6 +421,7 @@ export function createMachine(deps: MachineDeps): Machine {
   return {
     ...createShells({ env: deps.env, tmux: deps.tmux ? tmux : null, program: deps.tmux, socket: (server) => path.join(dir, server), servers, ownersSession, inTurn, hide: hideSecrets }),
     list: async () => (await Promise.all([panels().then((all) => Promise.all(all.map(withState))).catch(() => []), workers().catch(() => [])])).flat(),
+    folders,
     async read(id) {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
