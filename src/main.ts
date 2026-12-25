@@ -325,7 +325,8 @@ function createWindow(deepLink: string | null = null): void {
     // From here on the guard watches what is shown.
     if (!first.decided()) {
       first.answer(null)
-      if (!wc.isDestroyed()) void guardPage(wc.getURL())
+      // A page still on its way is looked at when it arrives.
+      if (!wc.isDestroyed() && !wc.isLoadingMainFrame()) void guardPage(wc.getURL())
     }
     reveal('failsafe')
   }, 20_000).unref?.()
@@ -337,6 +338,9 @@ function createWindow(deepLink: string | null = null): void {
 
   // Network starts first; splash view + show() are set up while the requests are already in flight.
   // Éles-only desktop app: signed out → straight to the sign-in page, never into the public demo.
+  wc.on('did-start-navigation', (d) => {
+    if (d.isMainFrame && !d.isSameDocument) first.started(d.url)
+  })
   wc.on('did-navigate', (_e, u) => {
     first.navigated(u)
     void guardPage(u)

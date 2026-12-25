@@ -3,7 +3,9 @@
 import type { OwnPull } from './repo'
 import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
-import type { FarPanel, FarQuestion, FarWork } from './far'
+import type { Chat } from './chat'
+import { createChatSender, wantedBefore, wantedChats } from './chat-send'
+import { short, type FarPanel, type FarQuestion, type FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
 import { outwardName, withoutPlaces } from './outward'
@@ -35,6 +37,8 @@ const SOON_MS = 1000
 const WAIT_MS = 35_000
 /** A wait that ends sooner than this without news was not held: the next one is not sent at once. */
 const HELD_MS = 5000
+/** So often at most a chat or a page of it opened on the phone lifts the pause of a server that calls again and again. */
+const OPENED_MS = 2000
 /** How often a changed key is looked for while there is nothing to ask the server. */
 const KEY_MS = 5000
 const BACKOFF_MAX = 60_000
@@ -114,7 +118,7 @@ const cut = (text: string, max: number): string => text.slice(0, max).replace(/[
 // Hidden before it is cut: half a key no longer looks like one.
 const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, WHOLE)), max)
 /** What an agent of a workflow answered: often a list of files, so without where they lie. */
-const said = (text = ''): { said?: string } => { const words = out(text.split('\n').map(withoutPlaces).join('\n'), 600).trim(); return words ? { said: words } : {} }
+const said = (text = ''): { said?: string } => { const words = out(text.split('\n').map((l) => withoutPlaces(short(l))).join('\n'), 600).trim(); return words ? { said: words } : {} }
 /** Hiding takes long on a long text without spaces, and this runs in the main process. */
 const WHOLE = 8000
 /** What is kept of a step: hidden first, and without the last word of a cut text, which may be the beginning of a key. */
@@ -286,6 +290,8 @@ export interface PhoneDeps {
   shops(key: string): Promise<BlueShop[]>
   /** A picture the phone may have at this very moment (JPEG, base64), or null. */
   picture(key: string, id: string): { data: string; caption: string; video?: boolean } | null
+  /** The conversation of a panel (its id in panels) that the phone may read at this very moment, or null. before: the page before that mark of it. */
+  chat?(key: string, id: string, before?: string): Promise<Chat | null>
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
   /** The Hungarian words for the phone about a command that failed. */
@@ -307,6 +313,8 @@ export interface Phone {
   status(): { link: PhoneLink; note: string | null }
   /** The owner's switch. Turning off also removes the link at Haszno. */
   set(on: boolean): Promise<void>
+  /** The phone may see less than before: a chat on its way stops, and the server hears of it now, however rarely it is asked. It deletes the chats then. */
+  withdraw(): void
   /** Something the phone shows may have changed. */
   poke(): void
   /** A command of the phone is being carried out, or waits for its turn. */
@@ -319,6 +327,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ chat: _chat, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ agent: _agent, ...q }) => q) } : {}) }),
   ({ workflow: _workflow, ...s }) => s,
   ({ pairsAgain: _pairsAgain, ...s }) => s,
   ({ takesFiles: _takesFiles, ...s }) => s,
@@ -334,9 +343,9 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first eight came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first nine came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 8
+const FREE = 9
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -430,6 +439,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   let againAt = -Infinity, cancelAgain: (() => void) | null = null
   /** How often the server has called in a row without a new command, and how long it is not listened to for that. */
   let calls = 0, calmUntil = -Infinity
+  /** When a chat, or a page of it, opened on the phone last counted as a reason to call. */
+  let openedAt = -Infinity
   /** Handled ids whose answer the server has not got yet. */
   const due = new Set<string>()
   const queued = new Set<string>()
@@ -444,6 +455,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let sparing = createSparing(), sparedUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
+  const chats = createChatSender({ now: deps.now, log: deps.log })
   /** One request at a time, and one command at a time. */
   let net: Promise<void> = Promise.resolve(), work: Promise<void> = Promise.resolve()
 
@@ -491,6 +503,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // One still on its way must not arrive for a key or a link that is no more.
     dropUploads.abort()
     dropUploads = new AbortController()
+    chats.forget()
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
@@ -671,6 +684,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (status === 409 && isObject(body) && body.code === 'other_device') {
       fails = 0
       lastSent = null // the other computer's state stands there now
+      chats.forget()
       pollMs = POLL_MS
       show('other')
       return BACKOFF_MAX
@@ -698,6 +712,18 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (!wasOpen && pollMs <= ACTIVE_MS) againAt = -Infinity
     show('connected')
     sendPictures(view.messages.flatMap((m) => m.picture && !m.file ? m.picture : []), token)
+    // Only what the phone was offered with this very state.
+    const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), wantedBefore(body.older), {
+      same: current,
+      read: async (id, before) => await deps.chat?.(token, id, before) ?? null,
+      send: async (agent, chat, signal, before) => (await deps.fetch(url('/api/blue/device/chat'), {
+        method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ device: deps.memory.device(), agent, ...(before ? { before } : {}), chat })
+      })).status
+    })
+    // The server had called for it, as it does for a command. Not always believed: tabs that take each other's turn would make a loop.
+    if (opened && deps.now() - openedAt >= OPENED_MS) { openedAt = deps.now(); calls = 0; calmUntil = -Infinity }
     for (const raw of (body.commands as unknown[]).slice(0, COMMANDS_MAX)) {
       const c = parseCommand(raw)
       if (c && take(c, token, askedAt)) { calls = 0; calmUntil = -Infinity }
@@ -803,6 +829,10 @@ export function createPhone(deps: PhoneDeps): Phone {
       })
       return net
     },
+    withdraw() {
+      chats.forget()
+      hurry()
+    },
     poke,
     watched,
     dispose() {
@@ -810,6 +840,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       clear()
       unhold()
       dropUploads.abort()
+      chats.forget()
     }
   }
 }

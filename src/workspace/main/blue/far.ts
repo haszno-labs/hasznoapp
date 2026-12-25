@@ -1,6 +1,7 @@
 // The computer's other agents as the owner's phone shows them: which panels work, and what they ask. Only while the owner's
 // switch lets the phone lead the computer; names, the project's name and words only with the second one. No path or panel id goes out.
 import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import type { BlueWaiting, BlueWork, BlueWorkPull } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
@@ -8,12 +9,12 @@ import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 import { accountName, outwardName, withoutPlaces } from './outward'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
-  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true
+  /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
-export interface FarQuestion { id: string; name: string; kind: BlueWaiting['kind']; text: string | null; /** What may be chosen from the phone; text is the whole question then. */ options?: Choice['options'] }
+export interface FarQuestion { id: string; /** The panel that asks (taskId). */ agent?: string; name: string; kind: BlueWaiting['kind']; text: string | null; /** What may be chosen from the phone; text is the whole question then. */ options?: Choice['options'] }
 /** An open choice as machine.prompt() reads it: whole, or not at all. */
 export type Choice = Prompt
 export interface Far { panels: FarPanel[]; questions: FarQuestion[] }
@@ -54,6 +55,27 @@ const nameOf = (a: MachineAgent, words: boolean): string =>
   // The sign Claude Code puts before its title goes; a path or a name of the home folder keeps its beginning, so that it is seen as one.
   (words && outwardName(a.title.replace(/^[^\p{L}\p{N}[~/\\.]+/u, ''), 80)) || KIND[a.kind]
 
+/** The owner's home folder, where its name says something: /root does not. */
+const HOME = /^\/[^/]+\/.*[^/]/.exec(homedir())?.[0] ?? null
+/** …and as Claude Code names a project's folder (-home-x-project). */
+const HOMES = HOME ? [HOME, HOME.replace(/[^A-Za-z0-9]/g, '-')] : []
+/** A path that does not go on from a word: after an option (-I/x) and a line break inside JSON (\n/x) too. Of other addresses than the web's, those of a folder. */
+const PATHS = /https?:\/\/\S+|(?:(?<![\w/.])|(?<=\\[nrt])|(?<=(?<![\w-])-[A-Za-z]))(?:file:\/\/|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/"'`()<>]*(?=\/(?:home|Users|root|mnt|opt|srv|tmp|var|Volumes)\/))?(?:~\w{0,32}|\$HOME|\$\{HOME\})?(?!(?<=:)\/\/|\/\/[^\s/]*\.)(?:\/+(?:\\ |[^\s/"'`()<>])+){2,}/g
+/** The same in quotes, where a name may have spaces. */
+const QUOTED_PATHS = /(["'`])((?:file:\/\/)?(?:~|\$HOME|\$\{HOME\})?\/[^"'`<>\n]{1,1000})(?=\1)/g
+function lastOf(p: string): string {
+  const at = p.lastIndexOf('/') + 1, name = /^[\p{L}\p{N}_. -]*[\p{L}\p{N}_-]/u.exec(p.slice(at))?.[0] ?? ''
+  // The home folder's own name is a name of the owner's.
+  const home = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]*)?\/+(?:home|Users)\/+$/.test(p.slice(0, at)) || (HOME !== null && p.slice(0, at + name.length).endsWith(HOME))
+  return home ? `~${p.slice(at + name.length)}` : `…/${p.slice(at)}`
+}
+/** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. */
+export function short(text: string): string {
+  const out = text.replace(QUOTED_PATHS, (all, quote: string, p: string) => /\s/.test(p) && !/\s[~$]?\//.test(p) && p.indexOf('/') < p.replace(/\/+$/, '').lastIndexOf('/') ? quote + lastOf(p.replace(/\/+$/, '')) : all)
+    .replace(PATHS, (p) => p.startsWith('http') ? p : lastOf(p))
+  // Where it is left after the paths: in a web address, or in the name of another folder.
+  return HOMES.reduce((t, home) => t.split(home).reduce((all, rest) => all + (/^[\p{L}\p{N}_]/u.test(rest) ? home : '~') + rest), out)
+}
 /** The button is only for one that can be told from the next one in the same panel (taskId). */
 const canStop = (a: MachineAgent, state: FarPanel['state']): boolean => a.kind === 'worker' ? state === 'working' || a.state === 'queued' : state === 'working' && a.pid !== undefined
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
@@ -72,9 +94,9 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
   // A worker that is done is no panel any more.
   const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a): FarPanel => {
     const known = words ? about(a) : {}
-    const project = outwardName(known.project, 80), doing = told(withoutPlaces(oneLine(visible(cleanText(known.doing ?? '', 500)))), 160), account = words ? accountName(a.account) : null
+    const project = outwardName(known.project, 80), doing = told(withoutPlaces(short(oneLine(visible(cleanText(known.doing ?? '', 500))))), 160), account = words ? accountName(a.account) : null
     const state = stateOf(a)
-    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' ? { chat: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
@@ -83,8 +105,8 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
     questions: questions.flatMap((w): FarQuestion[] => {
       const a = agents.find((x) => x.id === w.id)
       const open = words ? choices.get(w.id) : undefined
-      if (a && open && showsWhole(open)) return [{ id: choiceId(a, open.text), name: nameOf(a, words), kind: w.kind, text: open.text, options: open.options }]
-      return a ? [{ id: questionId(w), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
+      if (a && open && showsWhole(open)) return [{ id: choiceId(a, open.text), agent: taskId(a), name: nameOf(a, words), kind: w.kind, text: open.text, options: open.options }]
+      return a ? [{ id: questionId(w), agent: taskId(a), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
     }).slice(0, QUESTIONS_MAX)
   }
 }
@@ -125,6 +147,17 @@ export function createClock(now: () => number): (list: readonly { id: string; bu
     looked = at
     since = new Map(list.filter((x) => x.busy).map((x) => [x.id, blind ? null : since.has(x.id) ? since.get(x.id)! : at]))
     return (id) => { const t = since.get(id); return t == null ? undefined : new Date(t).toISOString() }
+  }
+}
+
+/** Since when each is at rest after its work. What was at rest at the first look, or has not worked yet, has no time: it has nothing new to tell. */
+export function createRest(now: () => number): (list: readonly { id: string; busy: boolean }[]) => (id: string) => string | undefined {
+  /** null: at work. */
+  let rest = new Map<string, number | null>()
+  return (list) => {
+    const at = now()
+    rest = new Map(list.flatMap((x): [string, number | null][] => x.busy ? [[x.id, null]] : rest.has(x.id) ? [[x.id, rest.get(x.id) ?? at]] : []))
+    return (id) => { const t = rest.get(id); return t == null ? undefined : new Date(t).toISOString() }
   }
 }
 
