@@ -71,7 +71,9 @@ export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'r
 
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
-const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, max)), max)
+// Hidden before it is cut: half a key no longer looks like one.
+const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, WHOLE)), max)
+const WHOLE = 200_000
 
 /** Only what the phone can show whole, word for word, may be answered there; the rest waits at the computer. */
 export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
@@ -124,7 +126,8 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
     messages,
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
-      const told = words && i >= all.length - STEP_WORDS
+      // The words of the computer's other agents, and those to them, stay here with the second switch too.
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),

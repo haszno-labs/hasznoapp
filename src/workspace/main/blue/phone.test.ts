@@ -532,3 +532,16 @@ test('what went into a step and came out goes to the phone only with the second 
   assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
   assert.deepEqual([fitted.messages.length, fitted.steps!.length, fitted.steps![2]!.output], [30, 14, undefined])
 })
+
+test('a key or password that stands where a step is cut is hidden whole, and the words of other agents stay here', () => {
+  const team = { goal: 'x', messages: [], agents: [] } as unknown as BlueRun
+  const token = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789', link = 'postgres://user:S3cretPass@db.pelda.hu/x'
+  const at = '2026-12-25T10:00:00.000Z'
+  const steps = [token, link].flatMap((secret) => Array.from({ length: secret.length }, (_, i) => ({ at, from: 'blue', tool: 'use_haszno', state: 'done' as const, input: `${'x '.repeat(300 - 25)}${' '.repeat(50 - i)}${secret}`, output: `${'x '.repeat(750 - 25)}${' '.repeat(50 - i)}${secret}` })))
+  for (const step of steps) {
+    const said = JSON.stringify(phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: [step] }).steps)
+    assert.doesNotMatch(said, /ghp_|S3c|user:/)
+  }
+  const [other] = phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: [{ at, from: 'blue', tool: 'read_machine', state: 'done', input: 'id: x', output: 'képernyő' }] }).steps!
+  assert.deepEqual(other, { at, from: 'BLUE', tool: 'read_machine', state: 'done' })
+})
