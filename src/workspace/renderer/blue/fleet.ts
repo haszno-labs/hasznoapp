@@ -26,6 +26,7 @@ export const titleOf = (row: BlueMachineRow): string => row.title.replace(/^[^\p
 
 export const metaOf = (row: BlueMachineRow): string => [
   PROGRAM[row.kind],
+  row.account && `fiók: ${row.account}`,
   row.repo ? `${row.repo}${row.branch ? ` / ${row.branch}` : ''}` : row.where,
   row.changed > 0 && `${row.changed} módosított fájl`,
   row.own && 'BLUE nyitotta'

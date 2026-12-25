@@ -15,6 +15,7 @@ import { hideSecrets } from './hide'
 import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
 import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
+import { as, because, whyOf } from './sent'
 
 export { hideSecrets }
 
@@ -99,7 +100,7 @@ export class PanelLeft extends Error {
   constructor(message: string, readonly id: string, readonly unsure = false) { super(message) }
 }
 /** Nobody can say whether the words arrived; anything else that send() and open() throw means they did not. */
-export const notSure = (err: unknown): boolean => err instanceof NotSure || (err instanceof PanelLeft && err.unsure)
+export const notSure = (err: unknown): boolean => whyOf(err) === 'unsure' || err instanceof NotSure || (err instanceof PanelLeft && err.unsure)
 
 /** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
  *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */
@@ -468,7 +469,7 @@ export function createMachine(deps: MachineDeps): Machine {
   /** Only what is on the list right now, so an id can neither be made up nor carry an option or a path. */
   async function find(id: string): Promise<MachineAgent> {
     const found = (await (id.startsWith('fcc:') ? workers() : panels())).find((a) => a.id === id)
-    if (!found) throw new Error('There is no such agent on this computer now. Look at list_machine again.')
+    if (!found) throw because('gone', new Error('There is no such agent on this computer now. Look at list_machine again.'))
     return found
   }
   const split = (id: string): { server: string; pane: string } => { const [, server, pane] = id.split(':'); return { server, pane } }
@@ -516,11 +517,11 @@ export function createMachine(deps: MachineDeps): Machine {
       let pid: number | undefined
       try {
         return await inPanel(id, async () => {
-          if (!alive()) throw new Error(STOPPED)
-          const agent = await find(id)
+          if (!alive()) throw because('stopped', new Error(STOPPED))
+          const agent = await find(id).catch(as('unseen'))
           if (agent.kind === 'worker') {
-            if (agent.state !== 'running') throw new Error('This worker is not running.')
-            await run(deps.fcc!, ['msg', id.slice(4), message])
+            if (agent.state !== 'running') throw because('gone', new Error('This worker is not running.'))
+            await run(deps.fcc!, ['msg', id.slice(4), message]).catch(as('unsure'))
             return
           }
           if (agent.kind === 'claude') pid = agent.pid
@@ -529,8 +530,8 @@ export function createMachine(deps: MachineDeps): Machine {
       } catch (err) {
         // Both are thrown before anything was typed.
         if (!byMail || !mail || pid === undefined || !(err instanceof PanelBusy || err instanceof PanelAsks)) throw err
-        if (alive() && await mail(pid, message, alive)) return 'mail'
-        throw alive() ? err : new Error(STOPPED)
+        if (alive() && await mail(pid, message, alive).catch(as('unsure'))) return 'mail'
+        throw alive() ? err : because('stopped', new Error(STOPPED))
       }
     })
   }
@@ -539,40 +540,40 @@ export function createMachine(deps: MachineDeps): Machine {
   async function type({ id, kind, pid }: MachineAgent & { kind: 'claude' | 'codex' }, message: string, alive: () => boolean): Promise<void> {
     const { server, pane } = split(id)
     const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane])
-    const [scrolled, before] = await Promise.all([scrolling(server, pane), screen()])
+    const [scrolled, before] = await Promise.all([scrolling(server, pane), screen()]).catch(as('unseen'))
     if (scrolled) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
     const problem = cannotType(kind, before)
-    if (problem) throw problem === QUESTION ? new PanelAsks(problem) : new PanelBusy(problem)
+    if (problem) throw problem === QUESTION ? because('question', new PanelAsks(problem)) : new PanelBusy(problem)
     const buffer = `haszno-blue-${randomUUID()}`
     await tmux(server, ['load-buffer', '-b', buffer, '-', ';', 'paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane], message)
-      .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); throw err })
+      .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); throw because('left', err instanceof Error ? err : new Error(String(err))) })
     // The program needs a moment to take the text in: it goes when two looks in a row see it, on a busy computer later.
     const until = Date.now() + TYPE_WAIT
     if (kind === 'codex') await pause(CODEX_WAIT - 2 * LOOK)
     for (let seen = 0; seen < 2 && Date.now() < until;) {
       await pause(LOOK)
-      seen = standing(inputText(kind, await screen()) ?? '', message) === 'only' ? seen + 1 : 0
+      seen = standing(inputText(kind, await screen().catch(as('left'))) ?? '', message) === 'only' ? seen + 1 : 0
     }
     /** Enter only while the same agent still has the terminal and nothing but our text stands in its input line, in more than so many
      *  rows. The rows it had then, or null when it was not pressed. */
     const enter = async (over = 0): Promise<number | null> => {
-      const [still, now] = await Promise.all([find(id).catch(() => null), screen()])
+      const [still, now] = await Promise.all([find(id).catch(() => null), screen().catch(as('left'))])
       // A permission asked in the meantime must not take the words for a yes.
       if (still?.kind !== kind || still.pid !== pid || standing(inputText(kind, now) ?? '', message) !== 'only' || wants(plain(now))?.kind === 'permission') return null
       const rows = rowsOf(kind, now)
       if (rows <= over) return null
-      if (!alive()) throw new Error(STOPPED)
+      if (!alive()) throw because('left', new Error(STOPPED))
       const line = inOneLine(inputText(kind, now) ?? '')
       lastTyped.set(`${dir} ${id}`, { pid, line: PASTED.test(line) ? line : inOneLine(message), rows })
-      await tmux(server, ['send-keys', '-t', pane, 'Enter'])
+      await tmux(server, ['send-keys', '-t', pane, 'Enter']).catch(as('unsure'))
       return rows
     }
     const rows = await enter()
-    if (rows === null) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
+    if (rows === null) throw because('left', new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.'))
     if (kind !== 'claude') return
     const late = Date.now() + TAKE_WAIT
     for (let gone = 0, again = false; gone < 2;) {
-      if (Date.now() >= late) throw new NotSure('It is not known whether the agent has the message: it was typed and the Enter was pressed, but it still stands in the input line, or that line is not visible. Read its panel before you send it again.')
+      if (Date.now() >= late) throw because('unsure', new NotSure('It is not known whether the agent has the message: it was typed and the Enter was pressed, but it still stands in the input line, or that line is not visible. Read its panel before you send it again.'))
       await pause(LOOK / 2)
       const now = await screen().catch(() => null)
       if (now === null) { gone = 0; continue }
@@ -705,7 +706,7 @@ export function createMachine(deps: MachineDeps): Machine {
               await send(id, message, alive)
               break
             } catch (err) {
-              if (err instanceof NotSure) throw new PanelLeft(`${err.message} The panel stays open as ${id}.`, id, true)
+              if (notSure(err)) throw because('unsure', new PanelLeft(`${err instanceof Error ? err.message : 'It is not known whether the task arrived.'} The panel stays open as ${id}.`, id, true))
               if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
             }
           }
@@ -722,14 +723,14 @@ export function createMachine(deps: MachineDeps): Machine {
     interrupt: (id, still = () => true) => inPanel(id, async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
-      if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
-      if ((await withState(agent)).state !== 'working') throw new Error('It is not working right now; there is nothing to stop.')
+      if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
+      if ((await withState(agent)).state !== 'working') throw because('idle', new Error('It is not working right now; there is nothing to stop.'))
       if (!still(agent)) throw new Error(STOPPED)
       const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')
       const now = plain(await screen())
-      if (agent.kind === 'claude' && !busy(now) && HELPERS.test(mainPart(now).split('\n').filter((l) => l.trim()).slice(-12).join('\n'))) throw new Error('It has finished; only a helper of its goes on in the background, and that can be stopped at the computer alone.')
+      if (agent.kind === 'claude' && !busy(now) && HELPERS.test(mainPart(now).split('\n').filter((l) => l.trim()).slice(-12).join('\n'))) throw because('idle', new Error('It has finished; only a helper of its goes on in the background, and that can be stopped at the computer alone.'))
       const empty = agent.kind === 'claude' && inputText('claude', await screen()) === ''
-      await tmux(server, ['send-keys', '-t', pane, 'Escape'])
+      await tmux(server, ['send-keys', '-t', pane, 'Escape']).catch(as('unsure'))
       if (!empty) return
       // Stopped before its first word, Claude Code puts the message back into its input line. What the app itself typed there
       // would pass for the owner's own text and keep out the next message. Only that very text: with a letter of the owner's
@@ -755,14 +756,14 @@ export function createMachine(deps: MachineDeps): Machine {
     choose: (id, key, text, still = () => true, blocked = false) => inPanel(id, async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
-      if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
+      if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
       const now = await promptOf(id, agent.kind, blocked)
-      if (!now || now.text !== text || !!now.blocked !== blocked) throw new Error('That question is not on the screen any more. Look again.')
-      if (!now.options.some((o) => o.key === key)) throw new Error('There is no such option in this question.')
-      if (!still(agent)) throw new Error(STOPPED)
+      if (!now || now.text !== text || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
+      if (!now.options.some((o) => o.key === key)) throw because('changed', new Error('There is no such option in this question.'))
+      if (!still(agent)) throw because('stopped', new Error(STOPPED))
       if (now.blocked) {
         if (key !== RUN_ONCE) return
-        await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o'])
+        await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o']).catch(as('unsure'))
         const there = (): Promise<Prompt | null> => promptOf(id, agent.kind, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
         for (const until = Date.now() + ANSWER_WAIT; (await there())?.text === text;) {
           if (Date.now() >= until) throw new NotTaken('The question still stands there.')
@@ -771,14 +772,14 @@ export function createMachine(deps: MachineDeps): Machine {
         return
       }
       // The one digit, never Enter.
-      await tmux(server, ['send-keys', '-t', pane, '-l', key])
+      await tmux(server, ['send-keys', '-t', pane, '-l', key]).catch(as('unsure'))
     }),
     close: (id) => inPanel(id, async () => {
       // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
       const { server, pane } = split(id)
       if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')
       const agent = (await panels()).find((a) => a.id === id)
-      if (agent && (await withState(agent)).state === 'working') throw new Error('It is still working. Stop it with interrupt_machine first.')
+      if (agent && (await withState(agent)).state === 'working') throw because('works', new Error('It is still working. Stop it with interrupt_machine first.'))
       await tmux(server, ['kill-pane', '-t', pane])
     })
   }

@@ -419,7 +419,8 @@ test('the chats are not blamed for another field the server refuses, only when t
   t.chats = [A]
   t.sync = (s) => s?.pulls ? 400 : 200
   await t.on()
-  assert.deepEqual([t.syncs(), t.sent.filter((s) => s.state).at(-1)!.state!.panels![0]!.chat, t.ups()], [3, true, [[A, 'egy']]])
+  // The app leaves out the chats alone, then each of the other new fields (OLDER in phone.ts).
+  assert.deepEqual([t.syncs(), t.sent.filter((s) => s.state).at(-1)!.state!.panels![0]!.chat, t.ups()], [5, true, [[A, 'egy']]])
   t.words.set(A, 'más')
   await t.pass(30 * 60_000)
   assert.equal(t.ups().length, 2)
@@ -429,9 +430,9 @@ test('the chats are not blamed for another field the server refuses, only when t
   old.chats = [A]
   old.sync = (s) => s?.pulls || s?.panels?.some((p) => p.chat) ? 400 : 200
   await old.on()
-  assert.deepEqual([old.syncs(), old.sent.at(-1)!.state!.panels![0]!.chat], [4, undefined])
+  assert.deepEqual([old.syncs(), old.sent.at(-1)!.state!.panels![0]!.chat], [10, undefined])
   await old.pass(30 * 60_000)
-  assert.equal(old.sent.filter((s) => s.state).length, 4)
+  assert.equal(old.sent.filter((s) => s.state).length, 10)
   assert.deepEqual(old.ups(), [])
 })
 
@@ -440,5 +441,5 @@ test('an even older server gets neither the chats nor what it does not know othe
   t.questions = [{ id: B, agent: A, name: 'Ablak', kind: 'question', text: 'Kék?' }]
   t.sync = (s) => s && /"(?:chat|agent|takes|kind":"claude)"/.test(JSON.stringify([s.panels, s.questions])) ? 400 : 200
   await t.on()
-  assert.deepEqual([t.syncs(), t.sent.at(-1)!.state!.panels, t.sent.at(-1)!.state!.questions], [4, [{ name: 'Ablak', state: 'working' }, { name: 'Ablak', state: 'working' }], [{ id: B, name: 'Ablak', kind: 'question', text: 'Kék?' }]])
+  assert.deepEqual([t.syncs(), t.sent.at(-1)!.state!.panels, t.sent.at(-1)!.state!.questions], [6, [{ name: 'Ablak', state: 'working' }, { name: 'Ablak', state: 'working' }], [{ id: B, name: 'Ablak', kind: 'question', text: 'Kék?' }]])
 })

@@ -90,6 +90,9 @@ export interface Limits {
   /** pending: agents already allowed that may not have taken their memory yet (the earlier steps of a plan). */
   mayStart(program: Program, pending?: number, /** It is open already: only the limit of its plan counts. */ open?: boolean, /** claude only: whose plan it uses; without it the default account's. */ account?: string): Promise<MayStart>
   advice(kind: TaskKind): Promise<Advice>
+  /** The Claude account a new agent should start with, '' for the default one; only for an owner who lets BLUE use them all. account: the one that was named.
+   *  why: for the owner, when it is another one than that. The answer may be used up too, when none is better: mayStart() says so. */
+  pick(account?: string): Promise<{ account: string; why?: string }>
 }
 
 export function createLimits(deps: LimitsDeps): Limits {
@@ -105,6 +108,21 @@ export function createLimits(deps: LimitsDeps): Limits {
       const left = name === except ? null : planLeft(usage, now())
       return left && left.pct >= MIN_LEFT_PCT ? [{ name, left }] : []
     }).sort((a, b) => b.left.pct - a.left.pct)[0] ?? null
+  }
+
+  async function pick(account = ''): Promise<{ account: string; why?: string }> {
+    const at = now()
+    const own = planLeft((await figure(deps.usage))?.find((u) => u.provider === 'claude'), at) ?? planLeft(await figure(async () => deps.reported?.()) ?? undefined, at)
+    const others = (await figure(async () => deps.accounts?.()) ?? []).map((a) => ({ name: a.name, left: planLeft(a.usage, at) }))
+    const all = [{ name: '', left: own }, ...others]
+    const left = all.find((a) => a.name === account)?.left ?? null
+    // A named one is used as long as it has anything; the default one gives way early. Where nothing is known nobody can say that there is room.
+    if (account ? !left || left.pct >= MIN_LEFT_PCT : left && left.pct >= ACCOUNT_BELOW_PCT) return { account }
+    const best = all.flatMap((a) => a.name !== account && a.left ? [{ name: a.name, left: a.left }] : []).sort((a, b) => b.left.pct - a.left.pct)[0]
+    if (!best || best.left.pct < (left ? Math.max(MIN_LEFT_PCT, left.pct + 1) : ACCOUNT_BELOW_PCT)) return { account }
+    const of = (name: string): string => name ? `a(z) ${name} fiók` : 'az alapértelmezett fiók'
+    const state = !left ? 'kerete nem ismert' : left.pct < MIN_LEFT_PCT ? `kerete elfogyott (${left.label})` : `keretéből már csak ${Math.floor(left.pct)}% maradt (${left.label})`
+    return { account: best.name, why: `${of(account)} ${state}, ${of(best.name)} keretéből pedig ${Math.floor(best.left.pct)}% van meg` }
   }
 
   async function mayStart(program: Program, pending = 0, open = false, account = ''): Promise<MayStart> {
@@ -178,5 +196,5 @@ export function createLimits(deps: LimitsDeps): Limits {
     }
   }
 
-  return { mayStart, advice }
+  return { mayStart, advice, pick }
 }

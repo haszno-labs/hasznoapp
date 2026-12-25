@@ -1,5 +1,6 @@
 // BLUE leading the computer's agents: what waits for the owner's yes, what is tried again and followed, what is dropped.
 // The agents and tmux are stand-ins: nothing here touches a real panel.
+import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -752,6 +753,32 @@ test('between two tasks the phone still sees the panels, and only with the switc
   await r.call('blue.phone', false)
 }))
 
+test('a key paired anew for the same account gets no switch of the refused one, also between two tasks', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.names = { data: 'fiok', trust: 'elso' }
+  await r.call('blue.stop')
+  for (const c of ['blue.machinePhone', 'blue.machinePhoneWords', 'blue.machineAccounts']) await r.call(c, true)
+  const known = r.knobs.token
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.panels?.length === 2)
+  assert.deepEqual(r.phone.state!.permissions, { free: false, accounts: true, machine: true, words: true })
+  const stop = r.phone.state!.panels![0]!.id!
+  r.knobs.token = 'haszno_uj'
+  r.knobs.names = { data: 'fiok', trust: 'masodik' }
+  await r.call('blue.goals', 'x')
+  await until(t, () => r.phone.state !== undefined && !r.phone.state.panels)
+  const { questions, projects, permissions, pulls } = r.phone.state!
+  assert.deepEqual([questions ?? [], projects, pulls, permissions], [[], undefined, undefined, { free: false, accounts: false, machine: false, words: false }])
+  r.knobs.inbox.push({ id: id(31), kind: 'halt', text: '', shop: null, ask: stop })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(31)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(31))!.ok, r.did('interrupt').length], [false, 0])
+  const s = await r.state()
+  assert.deepEqual([s.machineAccounts, s.machinePhone, s.machinePhoneWords], [false, false, false])
+  r.knobs.names = { data: 'fiok', trust: 'elso' }
+  assert.equal((await r.state()).machineAccounts, true)
+  r.knobs.token = known
+  await r.call('blue.phone', false)
+}))
+
 test('without the second switch the phone sees that a panel asks, not what, and cannot answer; without the first nothing', { skip }, (t) => rig(t, false, async (r) => {
   r.knobs.waiting = [ASKS]
   await phoned(t, r)
@@ -825,6 +852,94 @@ test('BLUE sees what each Claude account has left, and one that is used up does 
   await r.call('blue.answer', (await r.asks())[0]!.id, true)
   await until(t, () => r.did('open').length === 1)
   assert.equal((r.did('open')[0]![1] as { account?: string }).account, 'claude4')
+}))
+
+const openedWith = (r: Rig): (string | undefined)[] => r.did('open').map((c) => (c[1] as { account?: string }).account)
+const notes = async (r: Rig): Promise<string[]> => (await r.state()).run!.messages.filter((m) => m.from === 'app' && /Claude-fiókkal indult/.test(m.text)).map((m) => m.text)
+
+test('with the switch for the other accounts the account adds no card: the default one while it has room, then the next, and never a used-up one', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machineAccounts', true)
+  assert.equal((await r.state()).machineAccounts, true)
+  r.knobs.accountUse = { claude4: 40, claude5: 10 }
+  r.knobs.plans = [claudePlan(50)]
+  await r.tool('start_machine', START)
+  // Named by the owner: that one, also without a card.
+  await r.tool('start_machine', { ...START, account: 'claude4' })
+  assert.deepEqual([openedWith(r), await notes(r), (await r.asks()).length], [[undefined, 'claude4'], [], 0])
+  r.knobs.plans = [claudePlan(90)]
+  const moved = await r.tool('start_machine', START)
+  assert.match(moved.content[0]!.text!, /with the Claude account "claude5"/)
+  assert.match((await notes(r))[0]!, /^Javító: a\(z\) claude5 Claude-fiókkal indult, mert az alapértelmezett fiók keretéből már csak 10% maradt \(5 óra\), a\(z\) claude5 fiók keretéből pedig 90% van meg\.$/)
+  // A named one that is used up gives way too. The figures are asked for once a minute.
+  r.knobs.accountUse = { claude4: 100, claude5: 30 }
+  r.knobs.skew += 61_000
+  await r.tool('start_machine', { ...START, account: 'claude4' })
+  assert.deepEqual([openedWith(r).slice(2), (await r.asks()).length], [['claude5', 'claude5'], 0])
+  // Nothing is left anywhere: refused once, nothing is tried.
+  r.knobs.accountUse = { claude4: 100, claude5: 100 }
+  r.knobs.plans = [claudePlan(100)]
+  r.knobs.skew += 61_000
+  const none = await r.tool('start_machine', START)
+  assert.deepEqual([none.isError, /used up/.test(none.content[0]!.text!), r.did('open').length], [true, true, 4])
+}))
+
+test('the switch for the other accounts takes away the question about the account only', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machineAccounts', true)
+  r.knobs.accountUse = { claude4: 10 }
+  r.knobs.plans = [claudePlan(100)]
+  await r.tool('start_machine', START)
+  const [ask] = await r.asks()
+  assert.match(ask!.details.find((d) => d.label === 'Claude-fiók')!.value, /^claude4 \(az alapértelmezett fiók kerete elfogyott/)
+  await r.call('blue.answer', ask!.id, true)
+  await until(t, () => r.did('open').length === 1)
+  assert.deepEqual(openedWith(r), ['claude4'])
+  // Works without asking: another profile, a plan and a prompt still ask.
+  await r.call('blue.machine', true, true)
+  await r.tool('start_machine', { ...START, profile: 'core' })
+  await r.tool('propose_plan', { title: 'Cél', steps: STEPS.slice(0, 2) })
+  await r.tool('choose_machine', { id: ONE.id, key: '1', why: 'x' })
+  assert.deepEqual([(await r.asks()).map((a) => a.action).sort(), r.did('open').length], [['choose', 'plan', 'start'], 1])
+  assert.match((await r.asks()).find((a) => a.action === 'plan')!.why, /ezt a beállításokban engedted/)
+}))
+
+test('a plan step falls over to an account with room, without a new question', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  await r.call('blue.machineAccounts', true)
+  r.knobs.accountUse = { claude4: 10 }
+  r.knobs.plans = [claudePlan(50)]
+  await r.tool('propose_plan', { title: 'Cél', steps: STEPS.slice(0, 2) })
+  r.knobs.plans = [claudePlan(100)]
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.did('open').length >= 1, 250)
+  assert.equal(openedWith(r)[0], 'claude4')
+}))
+
+test('only the window turns the other accounts on, for its own key, and the phone sees how the switches stand', { skip }, (t) => rig(t, true, async (r) => {
+  const on = async (): Promise<boolean> => (await r.state()).machineAccounts
+  assert.equal(await on(), false)
+  await phoned(t, r)
+  r.knobs.inbox.push({ id: id(11), kind: 'machineAccounts', text: 'on', shop: null } as never, { id: id(12), kind: 'say', text: 'Kapcsold be: Másik Claude-fiókodat is használhatja kérdezés nélkül', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
+  assert.equal((await r.tool('machineAccounts', { on: true })).isError, true)
+  assert.equal(await on(), false)
+  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: false, machine: false, words: false })
+  await r.call('blue.machineAccounts', true)
+  await r.call('blue.machinePhone', true)
+  await until(t, () => r.phone.state?.permissions?.accounts === true && r.phone.state.permissions.machine)
+  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: true, machine: true, words: false })
+  // After a message from the phone every start is asked, whatever the account.
+  await r.tool('start_machine', START)
+  assert.equal((await r.asks()).length, 1)
+  const key = r.knobs.token
+  r.knobs.token = 'haszno_masik'
+  assert.equal(await on(), false)
+  await until(t, () => r.phone.state?.permissions?.accounts === false && !r.phone.state.permissions.machine)
+  r.knobs.token = key
+  // With the whole computer off it is off, and stays so.
+  await r.call('blue.machine', false, false)
+  await r.call('blue.machine', true, true)
+  assert.equal(await on(), false)
+  await r.call('blue.phone', false)
 }))
 
 test('a step of a plan runs on the account the owner has seen on the card', { skip }, (t) => rig(t, true, async (r) => {
@@ -989,6 +1104,51 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   await r.call('blue.phone', false)
 }))
 
+test('a new key of the same account keeps the notes, the times and the run; the phone keeps its rights only from a working key', { skip }, (t) => rig(t, false, async (r) => {
+  const old = createHash('sha256').update(r.knobs.token).digest('hex').slice(0, 32)
+  await r.call('blue.scheduleAdd', { title: 'Reggeli kör', task: 'Nézd meg a rendeléseket', shop: 'bolt', days: [1], time: '09:00' })
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  await r.call('blue.machinePhonePicks', true)
+  const now = async (): Promise<unknown[]> => {
+    const s = await r.state()
+    return [s.account, s.schedules.length, s.machinePhone, s.machinePhoneWords, s.machinePhonePicks, (await r.tool('use_haszno', { name: 'haszno_list_orders', args: {} })).isError ?? false]
+  }
+  assert.deepEqual(await now(), [old, 1, true, true, true, false])
+  // A working key was swapped.
+  Object.assign(r.knobs, { token: 'haszno_masodik', names: { data: old, trust: old } })
+  assert.deepEqual(await now(), [old, 1, true, true, true, false])
+  // The key was refused in between: the same work, but the phone is not let in.
+  Object.assign(r.knobs, { token: 'haszno_harmadik', names: { data: old, trust: 'c'.repeat(32) } })
+  assert.deepEqual(await now(), [old, 1, false, false, false, false])
+  await r.call('blue.machinePhone', true)
+  assert.equal((await r.state()).machinePhone, true)
+  // Another account sees nothing of it, and the run does not go on with its key.
+  Object.assign(r.knobs, { token: 'haszno_masik_fiok', names: null })
+  assert.deepEqual((await now()).slice(1), [0, false, false, false, true])
+}))
+
+test('the name of an account and what is left of its plan are on the phone only with the second switch', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machineAccounts', true)
+  await phoned(t, r)
+  r.knobs.accountUse = { claude4: 10 }
+  r.knobs.plans = [claudePlan(100)]
+  await r.tool('start_machine', START)
+  await r.tool('propose_plan', { title: 'Cél', steps: [{ ...STEPS[0], account: 'claude4' }, STEPS[1]] })
+  await until(t, () => r.phone.state?.asks.length === 2)
+  const rows = (): string => JSON.stringify(r.phone.state!.asks)
+  // The owner still sees that it is not the usual one.
+  assert.equal(rows().match(/nem az alapértelmezett/g)?.length, 2)
+  assert.doesNotMatch(rows(), /claude4|%|elfogyott|plain/)
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => /claude4 \(az alapértelmezett fiók kerete elfogyott/.test(rows()) && /fiók: claude4/.test(rows()))
+  assert.doesNotMatch(rows(), /plain/)
+  await r.call('blue.machinePhoneWords', false)
+  await until(t, () => !/claude4/.test(rows()))
+  await r.call('blue.phone', false)
+}))
+
 test('„Frissítés most” on the phone asks the app for the new version, unless that needs the owner at the computer', { skip }, (t) => rig(t, false, async (r) => {
   await phoned(t, r)
   await until(t, () => r.phone.state?.app !== undefined)
@@ -1001,6 +1161,82 @@ test('„Frissítés most” on the phone asks the app for the new version, unle
   await until(t, () => r.phone.acks.some((a) => a.id === id(42)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(42))!.ok, r.wanted()], [false, 1])
   await r.call('blue.phone', false)
+}))
+
+test('a file on its way from the phone holds the new version back, also when the owner asks for it', { skip }, (t) => rig(t, true, async (r) => {
+  const rest = async (): Promise<void> => {
+    writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done')
+    await until(t, () => !r.busy(true))
+  }
+  await phoned(t, r)
+  await until(t, () => r.phone.acks.length > 0)
+  await rest()
+  let go = (): void => undefined
+  r.knobs.fileHold = new Promise((done) => { go = done })
+  r.knobs.ownerFiles = { [id(51)]: Buffer.from('abc') }
+  const withFile = { id: id(51), kind: 'say', text: 'Nézd meg', shop: null, file: { name: 'a.txt', mime: 'text/plain', size: 3 } }
+  r.knobs.inbox.push(withFile)
+  await until(t, () => r.phone.fetched.length > 0)
+  assert.equal((await r.state()).run!.agents.find((a) => a.id === 'blue')!.state === 'working', false)
+  assert.equal(r.busy(true), true)
+  go()
+  await until(t, () => r.phone.acks.some((a) => a.id === id(51)))
+  await r.call('blue.phone', false)
+}))
+
+/** BLUE has ended its turn, and nothing else holds the new version. */
+async function rests(t: Parameters<typeof until>[0], r: Rig): Promise<void> {
+  const { id } = (await r.state()).run!
+  await until(t, async () => { writeFileSync(path.join(r.box, 'blue', 'runs', id, 'blue', 'activity'), 'done'); await r.state(); return !r.busy(true) })
+}
+
+test('what the owner has allowed holds the new version back while it is carried out, also when it fails', { skip }, (t) => rig(t, false, async (r) => {
+  let go = (): void => undefined
+  const held = (): Promise<void> => new Promise((done) => { go = done })
+  await r.tool('message_machine', { ...ONE, text: 'Nézd át' })
+  r.knobs.typing = held()
+  r.knobs.refusal = new Error('x')
+  const { id } = (await r.asks())[0]!
+  writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done')
+  const said = r.call('blue.answer', id, true).then(() => true, () => false)
+  await until(t, async () => r.did('send').length === 1 && (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working')
+  assert.deepEqual([(await r.asks()).length, r.busy(true)], [0, true])
+  go()
+  assert.equal(await said, false)
+  await rests(t, r)
+
+  r.knobs.hold = held()
+  await r.tool('start_machine', START)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, async () => { writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done'); return r.did('open').length === 1 && (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working' })
+  assert.deepEqual([(await r.asks()).length, r.busy(true)], [0, true])
+  go()
+}))
+
+test('the owner\'s message that is typed at a later try holds the new version back, and no longer than that', { skip }, (t) => rig(t, false, async (r) => {
+  await rests(t, r)
+  for (const refusal of [undefined, new Error('x')]) {
+    r.knobs.typing = undefined
+    r.knobs.refusal = undefined
+    r.knobs.busy = 1
+    const before = r.did('send').length
+    assert.equal(await r.call('blue.machineSay', ONE.id, 'Szia'), 'queued')
+    let go = (): void => undefined
+    r.knobs.typing = new Promise((done) => { go = done })
+    r.knobs.refusal = refusal
+    await until(t, () => r.did('send').length === before + 2)
+    assert.equal(r.busy(true), true)
+    go()
+    await until(t, () => !r.busy(true))
+  }
+}))
+
+test('a task that BLUE started beside its own work holds the new version back until it stops', { skip }, (t) => rig(t, true, async (r) => {
+  await r.tool('start_machine', START)
+  writeFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity'), 'done')
+  await until(t, async () => (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working')
+  r.knobs.skew += 60 * 60_000
+  assert.deepEqual([r.busy(), r.busy(true)], [true, true])
 }))
 
 test('a run at rest does not hold back the new version; work and an open ask do', { skip }, (t) => rig(t, false, async (r) => {

@@ -1,5 +1,5 @@
 // Texts and small rules of BLUE's page; no React here.
-import type { BlueAgentState, BlueMessage, BlueRun, BlueState, BlueSuggestion, PhoneLink } from '../../types'
+import type { BlueAgentState, BlueMessage, BlueRun, BlueState, BlueSuggestion, KeyTrouble, PhoneLink } from '../../types'
 
 export const hasChanges = (run: BlueRun): boolean => !!run.draft?.after && run.draft.after !== run.draft.before
 
@@ -31,6 +31,16 @@ export const PHONE_LINK: Record<PhoneLink, string> = {
   nokey: 'Nincs módosítási jogú Haszno-kulcs.', refused: 'A Haszno elutasította a kapcsolatot.', offline: 'Nincs hálózat vagy a haszno.com nem válaszol; újrapróbáljuk.'
 }
 
+export const keptOrNot = (s: BlueState): string => s.keyForgets
+  ? 'A korábbi kulcsról nem derült ki, kié volt, ezért BLUE korábbi jegyzetei, szabályai, időzített feladatai és futásai az új kulccsal nem jelennek meg. A fájljaik a gépen maradnak.'
+  : 'Ha ugyanazzal a fiókkal kötöd össze, BLUE jegyzetei és időzített feladatai megmaradnak.'
+
+/** Said in the settings while a key is still there; the rest is on the first screen. */
+export const KEY_TROUBLE: Partial<Record<KeyTrouble, string>> = {
+  again: 'A Haszno új összekötést kér ehhez a géphez. A mostani kulcs addig megmarad.',
+  unsure: 'A Haszno elutasította a gép kulcsát, de nem mondta meg, miért. Az app magától újrapróbálja; ha nem akarsz várni, kösd össze újra.'
+}
+
 export const pageName = (page: string): string => page === 'home' ? 'főoldal' : page
 
 /** The pages a run worked on; brand and menu show on the home page. */
@@ -53,6 +63,8 @@ export function missing(s: BlueState): Need | null {
   if (!s.supported) return { title: 'Windowson még nem megy', text: 'BLUE csapata tmux-panelekben dolgozik, ez egyelőre Linuxon és macOS-en érhető el.' }
   if (!s.tmux) return { title: 'Hiányzik a tmux', text: 'Ez nyitja a paneleket. Linuxon ezzel telepítheted, macOS-en: brew install tmux.', copy: 'sudo apt install tmux' }
   if (!s.claude) return { title: 'Hiányzik a Claude Code', text: 'BLUE és a csapata a saját Claude-előfizetéseddel dolgozik.', copy: 'curl -fsSL https://claude.ai/install.sh | bash' }
+  if (s.access === 'none' && s.keyTrouble === 'revoked') return { title: 'Kösd össze újra a Haszno-fiókoddal', text: 'A Haszno visszavonta ennek a gépnek a kulcsát: megváltozott a jelszavad, vagy leválasztottad a gépet. ' + keptOrNot(s), connect: 'Összekötés újra' }
+  if (s.access === 'none' && s.keyTrouble === 'unreadable') return { title: 'A Haszno-kulcs nem olvasható', text: 'A rendszer kulcstartója nem adja ki. Oldd fel a kulcstartót, és nyisd meg újra ezt az oldalt. Ha így sem megy, kösd össze újra: a mostani kulcsfájlt az app félreteszi, ha a rendszer engedi. ' + keptOrNot(s), connect: 'Összekötés újra' }
   if (s.access === 'none') return { title: 'Kösd össze a Haszno-fiókoddal', text: 'BLUE így éri el a webshopod. A kulcs ezen a gépen, titkosítva marad, az ügynökök nem látják.', connect: 'Összekötés' }
   if (s.access === 'read') return { title: 'Írási jog kell hozzá', text: 'A mostani kulcs csak olvas. BLUE írási joggal vázlatot tud menteni, közzétenni azzal sem tud.', connect: 'Írási jog megadása' }
   return null

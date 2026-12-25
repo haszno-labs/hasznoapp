@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueMemory, BlueState } from './types'
+import { missing } from './renderer/blue/model'
 import { appendHeard, daysText, firstScreen, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
 const base: BlueState = {
-  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false, machineAnswers: false, machineTerminal: false, goals: '', answers: [], asks: [], starts: [], tidy: null,
+  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machineAccounts: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false, machineAnswers: false, machineTerminal: false, goals: '', answers: [], asks: [], starts: [], tidy: null,
   suggestions: [{ id: 's1', at: '2026-12-24T06:00:00Z', shop: null, page: null, title: 'Képek', why: 'Nagyok.', task: 'Kicsinyítsd.', sawMachine: false }],
   daily: false, phone: { on: false, link: 'off', note: null, address: '' }, attachCommand: '', memories: [], rules: [], offers: [], schedules: [], digest: null, limit: null, mini: false
 }
@@ -64,4 +65,13 @@ test('dictated text takes the focus only from nowhere or from its own form', () 
   assert.equal(mayTakeFocus('mic', 'body', form), true)
   assert.equal(mayTakeFocus('other field', 'body', form), false)
   assert.equal(mayTakeFocus('other field', 'body', null), false)
+})
+
+test('a refused key is told as such, and connecting again is offered', () => {
+  const none: BlueState = { ...base, supported: true, tmux: true, claude: true, access: 'none' }
+  assert.equal(missing(none)?.connect, 'Összekötés')
+  assert.deepEqual([missing({ ...none, keyTrouble: 'revoked' })?.connect, missing({ ...none, access: 'write', keyTrouble: 'again' })], ['Összekötés újra', null])
+  assert.match(missing({ ...none, keyTrouble: 'unreadable' })!.title, /nem olvasható/)
+  assert.match(missing({ ...none, keyTrouble: 'revoked' })!.text, /megmaradnak/)
+  assert.match(missing({ ...none, keyTrouble: 'revoked', keyForgets: true })!.text, /nem jelennek meg/)
 })

@@ -40,6 +40,7 @@ import type { AdsInfo } from './features/agent/ads-logic'
 import { installAgentPanel } from './features/agent/panel'
 import { pairFromSession, parsePairLink } from './features/agent/pairing'
 import { createAgentSession } from './features/agent/session'
+import { createKeyWatch, type KeyWatch } from './features/agent/key-watch'
 import { createTokenStore } from './features/agent/token-store'
 import type { Machine } from './workspace/main/blue/machine'
 import type { installWorkspace as InstallWorkspace } from './workspace/main/window'
@@ -473,6 +474,9 @@ let releaseWindow: { open(): void } | null = null
 let workspace: ReturnType<typeof InstallWorkspace> | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
 let agentKey: (() => PairResult | null) | null = null
+let keyWatch: KeyWatch | null = null
+let agentNames: ReturnType<typeof createTokenStore>['names'] | null = null
+const keyListeners = new Set<() => void>()
 /** BLUE's side panel or the weekly review is working. */
 let agentBusy: () => boolean = () => false
 let sessionSync: ReturnType<typeof installSessionSync> | null = null
@@ -487,6 +491,14 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   const withheld = () => signedOut.isSet() || locked.isSet()
   const tokens = createTokenStore(path.join(userData, 'agent-token.enc'), safeStorage, withheld)
   agentKey = tokens.get
+  agentNames = tokens.names
+  const watch = keyWatch = createKeyWatch({
+    origin: agentCtx.appOrigin, tokens,
+    changed: () => {
+      panel.keyChanged()
+      for (const l of [...keyListeners]) l()
+    }
+  })
   const cwd = path.join(userData, 'agent-workdir')
   let current: AgentSession | null = null
   let active: PairResult | null = null
@@ -518,6 +530,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   let currentScope: AgentScope | undefined
   const panel = installAgentPanel(agentCtx, {
     tokens,
+    key: watch,
     adsInfo,
     adsSummary: () => weeklyStore.get().summary,
     startExecuteSession: () => {
@@ -534,7 +547,9 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       const before = await accounts?.current()
       if (!before) return null
       const result = await pairFromSession(agentCtx.appOrigin, hostname(), ((url: string, init: RequestInit) => session.defaultSession.fetch(url, init)) as typeof fetch, scopes, undefined, refused)
-      return (await accounts?.current())?.id === before.id ? result : null
+      if ((await accounts?.current())?.id === before.id) return result
+      if (result) watch.discard(result.token)
+      return null
     },
     getSession: () => current,
     adapter: async () => (detected = await detectAdapter()),
@@ -814,6 +829,11 @@ function installFeatures(): void {
       workspace = installWorkspace(workspaceCtx, app.getPath('userData'), {
         origin: workspaceCtx.appOrigin,
         get: () => agentKey?.() ?? null,
+        fetch: (input, init) => (keyWatch?.fetch ?? fetch)(input, init),
+        trouble: () => keyWatch?.trouble() ?? null,
+        keeps: () => keyWatch?.keeps() ?? true,
+        names: (token) => agentNames?.(token) ?? null,
+        onTrouble: (listener) => { keyListeners.add(listener) },
         connect: async () => {
           const result = await agentPanel?.grantWrite()
           // The rest happens in the main window: the panel, or the approval page.

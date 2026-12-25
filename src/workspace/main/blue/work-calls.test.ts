@@ -485,6 +485,22 @@ test('the phone gets the pieces of work only while it may show words, without a 
   await r.call('blue.phone', false)
 }))
 
+test('a task that has ended in a work tree is listed under the project the tree was made from', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  const folder = repo(r)
+  await r.tool('start_machine', { ...START, folder })
+  // The owner's own agent works in that tree beside it.
+  const tree = path.join(home(r), 'bolt-blue-kosar')
+  r.knobs.agents = r.knobs.agents.map((a) => a.own ? { ...a, folder: tree } : a.id === agent(2).id ? { ...a, title: 'Sajat', folder: tree, state: 'working' } : a)
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.state?.panels?.some((p) => p.name === 'Sajat' && p.state === 'working') === true)
+  r.knobs.agents = r.knobs.agents.map((a) => a.title === 'Sajat' ? { ...a, state: 'idle' } : a)
+  await until(t, () => r.phone.state?.done?.some((d) => d.name === 'Sajat') === true)
+  assert.equal(r.phone.state!.done!.find((d) => d.name === 'Sajat')!.project, 'bolt')
+  await r.call('blue.phone', false)
+}))
+
 test('while nobody has the phone page open git is not asked for it', { skip }, (t) => rig(t, true, async (r) => {
   await r.call('blue.machinePhone', true)
   await r.call('blue.machinePhoneWords', true)

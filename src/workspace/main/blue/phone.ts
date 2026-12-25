@@ -1,15 +1,19 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { OwnPull } from './repo'
-import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { Chat } from './chat'
 import { createChatSender, wantedBefore, wantedChats } from './chat-send'
-import type { FarPanel, FarQuestion, FarWork } from './far'
+import { short, type FarPanel, type FarQuestion, type FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
+import { outwardName, withoutPlaces } from './outward'
 import type { Open } from './answers'
 import { CAPTION_MAX, PICTURES_MAX } from './pictures'
+import { parseOffer, type FileOffer } from './phone-file'
+import { PULLS_SENT } from './pulls'
+import type { DoneTask } from './tasks'
 import { verdictOf, type PhoneTry } from './tries'
 
 const TIMEOUT_MS = 15_000
@@ -59,7 +63,7 @@ export interface PhoneState {
   goal: string | null
   summary: string | null
   /** id, since and stops: of the team's members, not of BLUE itself (it has its own stop button). */
-  agents: { name: string; page: string | null; state: string; id?: string; since?: string; stops?: true }[]
+  agents: { name: string; page: string | null; state: string; id?: string; since?: string; stops?: true; /** The further Claude account it runs with. */ account?: string }[]
   /** The other agents of the computer and what they ask, while the owner lets the phone lead it (far.ts). */
   panels?: (Pick<FarPanel, 'name' | 'state'> & Partial<FarPanel>)[]
   questions?: FarQuestion[]
@@ -69,6 +73,14 @@ export interface PhoneState {
   projects?: string[]
   /** The owner's earlier tasks, newest first. summary null: none, or it stays at the computer. */
   chats?: { at: string; title: string; state: 'finished' | 'stopped'; summary: string | null }[]
+  /** The pull requests the run worked on, the newest last; the title only with the owner's second switch. */
+  runPulls?: (Omit<BluePull, 'title'> & { title: string | null })[]
+  /** What has ended on the owner's tasks, the newest first; what still works is in panels and agents. */
+  done?: DoneTask[]
+  /** Next messages BLUE offers: the phone puts one into the message box, the owner sends it. */
+  prompts?: string[]
+  /** The owner's switches at the computer as they hold for this key. To be read only: no command changes them. */
+  permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean }
   /** The owner's open pull requests on GitHub, for the list beside the chat. */
   pulls?: OwnPull[]
   /** Finished work the owner can try, newest last. */
@@ -77,6 +89,10 @@ export interface PhoneState {
   work?: FarWork[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
+  /** …and files (phone-file.ts). */
+  takesFiles?: true
+  /** This app can be paired anew after its key was refused (key-watch.ts): the phone may say so. */
+  pairsAgain?: true
   app?: PhoneApp
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
@@ -89,12 +105,14 @@ export interface PhoneState {
   asks: PhoneAsk[]
   shops: BlueShop[]
 }
+/** What the app makes of it, before the shops. file: `picture` names a file of the owner's, which the server has; the mark stays here. */
+export type PhoneView = Omit<PhoneState, 'shops' | 'messages'> & { messages: (PhoneState['messages'][number] & { file?: true })[] }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -102,6 +120,8 @@ const cut = (text: string, max: number): string => text.slice(0, max).replace(/[
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
 // Hidden before it is cut: half a key no longer looks like one.
 const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, WHOLE)), max)
+/** What an agent of a workflow answered: often a list of files, so without where they lie. */
+const said = (text = ''): { said?: string } => { const words = out(text.split('\n').map((l) => withoutPlaces(short(l))).join('\n'), 600).trim(); return words ? { said: words } : {} }
 /** Hiding takes long on a long text without spaces, and this runs in the main process. */
 const WHOLE = 8000
 /** What is kept of a step: hidden first, and without the last word of a cut text, which may be the beginning of a key. */
@@ -152,9 +172,9 @@ export const pictureCaption = (m: BlueMessage, words: boolean): string | null =>
 export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, azt csak a gépnél olvashatod.'
 
 /** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
- *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
-/** past: runs of this account that are over, oldest first. */
-export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
+ *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. pulls: the names of the repositories may go.
+ *  past: runs of this account that are over, oldest first. */
+export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; pulls?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string; account?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): PhoneView {
   const r = o.run
   const here = (o.asks ?? []).flatMap((a) => {
     const details = phoneDetails(a, r?.sawMachine === true)
@@ -165,9 +185,9 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
   // BLUE names its agents itself, so after it has worked on the computer the names and pages stay here too.
   const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : (!kept && out(r?.agents.find((a) => a.id === id)?.name, 80)) || 'Ügynök'
   const questions = (o.questions ?? []).slice(-10)
-  const asked = questions.map((q): PhoneState['messages'][number] => ({ at: q.at, from: 'Haszno app', kind: 'message',
+  const asked = questions.map((q): PhoneView['messages'][number] => ({ at: q.at, from: 'Haszno app', kind: 'message',
     text: words ? `${out(q.title, 120)} rád vár: ${out(q.why, 200)}\n${out(q.text, 900)}\nVálaszolni a gépnél tudsz.` : ASKS_HERE }))
-  const messages = [...(r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
+  const messages: PhoneView['messages'] = [...(r?.messages ?? []).flatMap((m): PhoneView['messages'] => {
     // The words of another agent never go from the conversation (only a question left to the owner does, see above), and neither do BLUE's words to one, or to its workers.
     if (m.from === 'machine' || m.to === 'machine') return []
     // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
@@ -176,10 +196,12 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     const text = m.local && !words ? KEPT_HERE : out(m.text, 2000)
     if (!from || !text) return []
     const goes = pictureCaption(m, words) !== null
-    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : {}) }]
+    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
   }), ...asked].slice(-MESSAGES_MAX)
   // The run keeps no more either; the server refuses a state with more.
-  for (const m of messages.filter((x) => x.picture).slice(0, -PICTURES_MAX)) delete m.picture
+  for (const m of messages.filter((x) => x.picture && !x.file).slice(0, -PICTURES_MAX)) delete m.picture
+  // The owner's files have six places of their own (see fewerFiles).
+  for (const m of messages.filter((x) => x.file).slice(0, -PICTURES_MAX)) { delete m.picture; delete m.file }
   // As with the run itself: only the owner's own words as a title, and no summary that stays at the computer.
   const chats = (o.past ?? []).filter((p) => p.ownWords && p.id !== r?.id).slice(-CHATS_MAX).reverse().flatMap((p) => {
     const title = oneLine(out(p.goal, 120)).trim()
@@ -197,14 +219,17 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     messages,
     ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
-    ...(r?.workflow ? { workflow: { id: r.workflow.id, title: words ? out(r.workflow.title, 80) : null, state: r.workflow.state, startedAt: r.workflow.startedAt, endedAt: r.workflow.endedAt, phases: r.workflow.phases.map((p) => ({ title: words ? out(p.title, 60) : null,
-      agents: p.agents.map((a, i) => ({ name: words ? out(a.name, 80) : `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...(words && a.said ? { said: out(a.said, 600) } : {}) })) })) } } : {}),
+    ...(r?.workflow ? { workflow: { id: r.workflow.id, title: words ? outwardName(r.workflow.title, 80) : null, state: r.workflow.state, startedAt: r.workflow.startedAt, endedAt: r.workflow.endedAt, phases: r.workflow.phases.map((p) => ({ title: words ? outwardName(p.title, 60) : null,
+      agents: p.agents.map((a, i) => ({ name: (words && outwardName(a.name, 80)) || `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...said(words ? a.said : undefined) })) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
       const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|remove_work)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),
+    ...(o.pulls && r?.pulls?.length ? { runPulls: r.pulls.slice(-PULLS_SENT).map((p) => ({ ...p, title: (words && out(p.title, 200)) || null })) } : {}),
+    // BLUE's own words: they stay here when its summary does. None lies ready while something waits for the owner's yes or answer.
+    ...(r?.prompts?.length && !kept && !o.approvals && !o.asks?.length && !o.questions?.length ? { prompts: r.prompts.slice(0, 3) } : {}),
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length + (o.questions?.length ?? 0),
     asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
@@ -224,7 +249,12 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   }
   if (state.steps && tooBig()) delete state.steps
   if (state.work && tooBig()) delete state.work
+  while (state.done?.length && tooBig()) state.done = state.done.slice(0, -1)
+  if (state.done && !state.done.length) delete state.done
   if (state.pulls && tooBig()) delete state.pulls
+  if (state.runPulls && tooBig()) delete state.runPulls
+  if (state.prompts && tooBig()) delete state.prompts
+  if (state.permissions && tooBig()) delete state.permissions
   if (state.chats && tooBig()) delete state.chats
   if (state.tries && tooBig()) delete state.tries
   if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
@@ -254,7 +284,7 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   const text = cleanText(v.text, 4000)
   if (v.kind === 'reply' || v.kind === 'tell') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: v.kind, text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
-  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
+  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
 }
 
 export interface PhoneDeps {
@@ -267,7 +297,7 @@ export interface PhoneDeps {
   now(): number
   /** Runs fn after ms; the answer cancels it. */
   later(fn: () => void, ms: number): () => void
-  view(key: string): Promise<Omit<PhoneState, 'shops'>>
+  view(key: string): Promise<PhoneView>
   shops(key: string): Promise<BlueShop[]>
   /** A picture the phone may have at this very moment (JPEG, base64), or null. */
   picture(key: string, id: string): { data: string; caption: string; video?: boolean } | null
@@ -308,6 +338,100 @@ export interface Phone {
   dispose(): void
 }
 
+/** What an older server may not know, the newest first: it refuses a state with any unknown field. */
+const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  ({ tries: _tries, ...s }) => s,
+  (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ chat: _chat, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ agent: _agent, ...q }) => q) } : {}) }),
+  ({ workflow: _workflow, ...s }) => s,
+  ({ pairsAgain: _pairsAgain, ...s }) => s,
+  ({ takesFiles: _takesFiles, ...s }) => s,
+  ({ work: _work, ...s }) => s,
+  ({ permissions: _permissions, runPulls: _runPulls, prompts: _prompts, done: _done, ...s }) => ({ ...s, agents: s.agents.map(({ account: _account, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ account: _account, ...p }) => p) } : {}) }),
+  ({ app: _app, ...s }) => s,
+  // An older server cuts off longer words, and its page cannot answer a choice.
+  (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ takes: _takes, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ options, ...q }) => options ? withoutOptions(q, 900) : q) } : {}) }),
+  ({ pulls: _pulls, ...s }) => s,
+  ({ ideas: _ideas, ...s }) => s,
+  (s) => ({ ...s, agents: s.agents.map(({ name, page, state }) => ({ name, page, state })),
+    ...(s.panels ? { panels: s.panels.map(({ name, state, project, doing }) => ({ name, state, ...(project ? { project } : {}), ...(doing ? { doing } : {}) })) } : {}) }),
+  ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
+  ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
+]
+/** The first ten came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+ *  only together with all before it. */
+const FREE = 10
+const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
+/** The groups that are in this state. */
+const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
+
+/** Finds out which groups a server refuses, in as many tries as there are groups, about twice: first each of the free ones is left out
+ *  alone, the newest first; then all of them, and those it takes come back one by one. Older groups go one after another. A group may
+ *  come up at any time during the search: it is left out too, and has its own try to come back. present: the groups in the whole state. */
+function createSparing(): { /** What is left out of the next state. */ out(): number[]; /** The next state has one more group than what the server took. */ adding(): boolean; /** false: there is nothing left to try. */ refused(present: readonly number[]): boolean; /** true: there is one more to try at once. */ taken(present: readonly number[]): boolean } {
+  let out: number[] = []
+  /** Of the last state it took. */
+  let known: number[] = []
+  /** base: left out before this search. singles: still to be left out alone; alone: have been. all: all are left out together. */
+  let search: { base: number[]; singles: number[]; alone: number[]; all: boolean; /** Not even that helped. */ end: boolean } | null = null
+  /** Left out together, so each may be known after all; the first of them is in the next state. */
+  let doubtful: number[] = [], trying: number | null = null
+  const addOne = (): boolean => {
+    for (;;) {
+      trying = doubtful.shift() ?? null
+      if (trying === null || !search) { search = null; return trying !== null }
+      const { base, alone, end } = search, left = out.filter((i) => i !== trying && !base.includes(i))
+      // With only that one left out, or none, it was refused already; all others have come back since.
+      if (end || left.length > 1 || (left.length === 1 && !alone.includes(left[0]!))) return true
+    }
+  }
+  return {
+    out: () => trying === null ? out : out.filter((i) => i !== trying),
+    adding: () => trying !== null,
+    refused(present) {
+      const more = present.filter((i) => !out.includes(i))
+      if (trying !== null) {
+        // One that came up meanwhile may be the reason: the same try again without it.
+        const late = more.filter((i) => !known.includes(i))
+        if (late.length) { out = [...out, ...late]; doubtful.push(...late) } else addOne()
+        return true
+      }
+      if (!search) {
+        doubtful = []
+        const free = more.filter((i) => i < FREE)
+        search = { base: out, singles: free.length > 1 ? free : [], alone: [], all: false, end: false }
+      }
+      const one = search.singles.shift()
+      if (one !== undefined) { search.alone.push(one); out = [...search.base, one]; return true }
+      search.all = true
+      const free = more.filter((i) => i < FREE), next = free.length ? free : more.slice(0, 1)
+      search.end = !next.length
+      out = [...out, ...next]
+      return !search.end
+    },
+    taken(present) {
+      if (trying !== null) out = out.filter((i) => i !== trying)
+      known = present.filter((i) => !out.includes(i))
+      if (trying !== null) return addOne()
+      if (search?.all) {
+        const { base, end } = search, left = out.filter((i) => !base.includes(i))
+        // After the end it was no group at all. A server that lacks an older one lacks all before it.
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : left
+      }
+      return addOne()
+    }
+  }
+}
+/** A server that takes no files takes six ids in all: the files get what the pictures leave, the newest first. */
+function fewerFiles(state: PhoneState, view: PhoneView): PhoneState {
+  if (state.takesFiles) return state
+  const files = view.messages.flatMap((m) => m.file && m.picture ? m.picture : []), pictures = view.messages.filter((m) => m.picture && !m.file).length
+  const gone = new Set(files.slice(0, Math.max(0, files.length - Math.max(0, PICTURES_MAX - pictures))))
+  return gone.size ? { ...state, messages: state.messages.map(({ picture, ...m }) => picture === undefined || gone.has(picture) ? m : { ...m, picture }) } : state
+}
+
+/** The longest wait after a 401. */
+const DENIED_MAX = 5 * 60_000
+
 export function createPhone(deps: PhoneDeps): Phone {
   let on = false, dead = false
   /** Goes up whenever what is under way must be forgotten: another key, or the switch turned off. */
@@ -317,6 +441,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   let lastSent: string | null = null, syncedAt = -Infinity
   let started = false
   let pollMs = POLL_MS, fails = 0, refused = false
+  /** A 401 may pass (key-watch.ts looks into it), so the sync tries again, ever more rarely; anything else waits for another key or the switch. */
+  let retryAt = Infinity, denied = 0
   /** dirty: something changed during the sync. urgent: the next one must not wait at all. */
   let inFlight = false, dirty = false, urgent = false, beganAt = -Infinity
   let cancel: (() => void) | null = null, dueAt = Infinity
@@ -339,16 +465,11 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   const videos = new Set<string>()
-  let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity, handsUntil = -Infinity
-  /** The same for the pull requests alone, and for the pieces of work: a title or name the server refuses must not cost the rest. */
-  let pullsUntil = -Infinity, workUntil = -Infinity, appUntil = -Infinity, flowUntil = -Infinity
-  /** …and for the cards of finished work. */
-  let triesUntil = -Infinity
+  /** What this server gets less of, and until when that holds. */
+  let sparing = createSparing(), sparedUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   const chats = createChatSender({ now: deps.now, log: deps.log })
-  /** For a server that knows no chats of the panels yet. */
-  let chatsUntil = -Infinity
   /** One request at a time, and one command at a time. */
   let net: Promise<void> = Promise.resolve(), work: Promise<void> = Promise.resolve()
 
@@ -390,18 +511,17 @@ export function createPhone(deps: PhoneDeps): Phone {
     pollMs = POLL_MS
     fails = 0
     refused = false
+    denied = 0
     shops = []
     shopsAt = -Infinity
     // One still on its way must not arrive for a key or a link that is no more.
     dropUploads.abort()
     dropUploads = new AbortController()
     chats.forget()
-    chatsUntil = -Infinity
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
-    triesUntil = -Infinity; workUntil = -Infinity; pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
-    appUntil = -Infinity; flowUntil = -Infinity
+    sparing = createSparing()
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -476,9 +596,9 @@ export function createPhone(deps: PhoneDeps): Phone {
   }
 
   /** A picture is named only once the server has it; one that will not get there is replaced by a line. */
-  const pictured = (view: Omit<PhoneState, 'shops'>): Omit<PhoneState, 'shops'> => ({ ...view, messages: view.messages.map((m) => {
+  const pictured = (view: PhoneView): Omit<PhoneState, 'shops'> => ({ ...view, messages: view.messages.map(({ file, ...m }) => {
     const { picture, ...rest } = m
-    if (picture === undefined || uploaded.has(picture)) return m
+    if (picture === undefined || file || uploaded.has(picture)) return m
     return deps.now() < noPicturesUntil || (missed.get(picture) ?? 0) >= PICTURE_TRIES ? { ...rest, text: `${rest.text}\n${videos.has(picture) ? VIDEO_HERE : PICTURE_HERE}` } : rest
   }), ...(view.tries ? { tries: view.tries.map(({ picture, ...card }) => picture !== undefined && uploaded.has(picture) ? { ...card, picture } : card) } : {}) })
   /** Beside the sync, so that a slow way up holds up no message and no stop. */
@@ -531,35 +651,18 @@ export function createPhone(deps: PhoneDeps): Phone {
     // The first key after the start changes nothing: the answers left from before stay due.
     if (token !== key) { if (key !== null) reset(); key = token }
     if (!token) { show('nokey'); return KEY_MS }
-    if (refused) return KEY_MS
+    if (refused && deps.now() < retryAt) return KEY_MS
     const mine = epoch
     const current = (): boolean => on && !dead && epoch === mine && deps.key() === token
-    if (link === 'off' || link === 'nokey' || link === 'refused') show('connecting')
+    if (link === 'off' || link === 'nokey' || (link === 'refused' && !refused)) show('connecting')
+    refused = false
     loadShops(token)
     dirty = false
     urgent = false
     const view = await deps.view(token)
-    const state = fitState(pictured(view), shops)
-    if (deps.now() < triesUntil) delete state.tries
-    if (deps.now() < flowUntil) delete state.workflow
-    if (deps.now() < workUntil) delete state.work
-    if (deps.now() < pullsUntil) delete state.pulls
-    if (deps.now() < appUntil) delete state.app
-    if (deps.now() < Math.max(handsUntil, untimedUntil, leanUntil, plainUntil)) {
-      state.panels &&= state.panels.map(({ takes: _takes, ...p }) => p)
-      // An older server cuts off longer words, and its page cannot answer a choice.
-      state.questions &&= state.questions.map(({ options, ...q }) => options ? withoutOptions(q, 900) : q)
-    }
-    if (deps.now() < Math.max(untimedUntil, leanUntil, plainUntil)) {
-      state.agents = state.agents.map(({ name, page, state }) => ({ name, page, state }))
-      if (state.panels) state.panels = state.panels.map(({ name, state, project, doing }) => ({ name, state, ...(project ? { project } : {}), ...(doing ? { doing } : {}) }))
-    }
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats; delete state.ideas }
-    if (deps.now() < leanUntil) { delete state.chats; delete state.ideas; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
-    if (deps.now() < Math.max(chatsUntil, handsUntil, untimedUntil, leanUntil, plainUntil)) {
-      state.panels &&= state.panels.map(({ chat: _chat, ...p }) => p)
-      state.questions &&= state.questions.map(({ agent: _agent, ...q }) => q)
-    }
+    const whole = fitState({ ...pictured(view), pairsAgain: true }, shops)
+    if (deps.now() >= sparedUntil) sparing = createSparing()
+    const state = fewerFiles(asOlder(whole, sparing.out()), view)
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -588,7 +691,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (!current()) return 0
     if (status === 401 || status === 403) {
       refused = true
-      show('refused', status === 401 ? 'A Haszno nem fogadta el a kulcsot. Csatlakoztasd újra az appot, vagy kapcsold ki és be.' : (isObject(body) && cleanText(body.error, 300)) || 'Ehhez a bolt tulajdonosának módosítási jogú kulcsa kell.')
+      retryAt = status === 401 ? deps.now() + Math.min(DENIED_MAX, 15_000 * 2 ** denied++) : Infinity
+      show('refused', status === 401 ? 'A Haszno most nem fogadta el a gép kulcsát. Az app magától újrapróbálja. Ha nem jön helyre, a gépen BLUE beállításaiban válaszd az „Összekötés újra” gombot.' : (isObject(body) && cleanText(body.error, 300)) || 'Ehhez a bolt tulajdonosának módosítási jogú kulcsa kell.')
       return KEY_MS
     }
     if (status === 409 && isObject(body) && body.code === 'other_device') {
@@ -600,29 +704,28 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
-    if (status === 400 && state.tries) { triesUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && state.workflow) { flowUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && (state.panels?.some((p) => p.chat) || state.questions?.some((q) => q.agent))) { chatsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    // Refused without them too: something else was the cause. Where it was both, they are refused once more.
-    if (status === 400) chatsUntil = -Infinity
-    if (status === 400 && state.app) { appUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && state.work) { workUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && (state.panels?.some((p) => p.takes) || state.questions?.some((q) => q.options))) { handsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && (state.chats || state.ideas || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    // An only slightly older one keeps the rest. A group that is not in this state changes nothing.
+    if (status === 400) {
+      const adding = sparing.adding()
+      if (sparing.refused(groupsIn(whole))) {
+        sparedUntil = deps.now() + NO_PICTURES_MS
+        // A refused addition leaves the server with what it took before.
+        if (!adding) lastSent = null
+        return 0
+      }
+    }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
+    denied = 0
     lastSent = json
     syncedAt = deps.now()
+    const oneMore = sparing.taken(groupsIn(whole))
     for (const a of acks) due.delete(a.id)
     const wasOpen = pollMs <= ACTIVE_MS
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
     if (!wasOpen && pollMs <= ACTIVE_MS) againAt = -Infinity
     show('connected')
-    sendPictures([...view.messages, ...deps.now() < triesUntil ? [] : view.tries ?? []].flatMap((m) => m.picture ?? []), token)
+    sendPictures([...view.messages.filter((m) => !m.file), ...state.tries ? view.tries ?? [] : []].flatMap((m) => m.picture ?? []), token)
     if (Array.isArray(body.refusedTries) && body.refusedTries.length) deps.refusedTries?.(body.refusedTries.filter((id): id is string => typeof id === 'string' && UUID.test(id)))
     // Only what the phone was offered with this very state.
     const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), wantedBefore(body.older), {
@@ -641,8 +744,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       if (c && take(c, token, askedAt)) { calls = 0; calmUntil = -Infinity }
     }
     // Else the sync that follows at once does it.
-    if (!urgent) hold()
-    return pollMs
+    if (!urgent && !oneMore) hold()
+    return oneMore ? 0 : pollMs
   }
 
   function tick(): void {

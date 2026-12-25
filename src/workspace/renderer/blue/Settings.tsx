@@ -5,8 +5,8 @@ import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
 import { SIZES, THEMES, look, setLook, type TextSize, type Theme } from './look'
-import { PHONE_LINK } from './model'
-import { CopyLine, IconBtn, Switch, type OnError } from './parts'
+import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
+import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
 
 export function Settings({ state, shop, onClose, onError }: { state: BlueState; shop: string | null; onClose: () => void; onError: OnError }) {
   return <Modal label="Beállítások" onClose={onClose} className="mt-[6vh]! w-[min(560px,94vw)]">
@@ -17,6 +17,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
       </header>
       <div className="min-h-0 divide-y divide-border overflow-y-auto px-5">
         {state.supported && <MachineSwitch state={state} onError={onError} />}
+        <Reconnect state={state} onError={onError} />
         {state.supported && <PhoneSwitch state={state} onError={onError} />}
         <label className="flex cursor-pointer items-start gap-4 py-4">
           <span className="min-w-0 flex-1"><span className="font-medium">Reggeli átnézés</span>
@@ -72,6 +73,14 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
       <Switch checked={state.machineFree} onChange={(e) => set(true, e.target.checked)} />
     </label>}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
+      <span className="min-w-0 flex-1"><span className="font-medium">Másik Claude-fiókodat is használhatja kérdezés nélkül</span>
+        <span className="mt-1 block text-muted-foreground">Ha az alapértelmezett Claude-fiókod kerete fogytán van, BLUE az új ügynököt egy másik fiókoddal indítja, amelyikkel ezen a gépen az authmuxban már be vagy jelentkezve. A fiók miatt nem kérdez, a beszélgetésben megírja, melyikre váltott és miért. Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik.</span>
+        <span className="mt-1 block">{state.machineFree
+          ? 'A „Kérdezés nélkül irányíthat” is be van kapcsolva, így az ügynök indítását sem kell jóváhagynod. Tervnél, más cue-profilnál, telefonos üzenet és bolti adat után továbbra is kérdez.'
+          : 'Az ügynök indítását így is te hagyod jóvá. Ha azt sem szeretnéd, kapcsold be fent a „Kérdezés nélkül irányíthat” kapcsolót is.'}</span></span>
+      <Switch checked={state.machineAccounts} disabled={!state.account} onChange={(e) => void api.blue.machineAccounts(e.target.checked).catch(onError)} />
+    </label>}
+    {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Válaszol az ügynökök kérdéseire</span>
         <span className="mt-1 block text-muted-foreground">Ha egy ügynököd kérdez, és egy percig nem felelsz neki, BLUE válaszol helyetted a céljaid szerint. Ami a te döntésed (pénz, kulcs, fiók, törlés, éles kiadás, ügyfélnek küldött üzenet, engedélykérés), vagy amiben nem biztos, arra nem felel: arról értesítést kapsz itt, és ha a telefonos elérés be van kapcsolva, a telefonodon is. Minden válaszát látod a „Gépem” oldalon. Csak akkor megy, ha fut az app, és a Claude-keretedből fogyaszt.</span></span>
       <Switch checked={state.machineAnswers} onChange={(e) => void api.blue.machineAnswers(e.target.checked).catch(onError)} />
@@ -84,12 +93,12 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
     </label>}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Telefonról is irányíthatja a gépet</span>
-        <span className="mt-1 block text-muted-foreground">Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is. A telefon a kért műveletet mutatja (a BLUE által írt szöveget és mappát), és azt, hány ügynök dolgozik, pihen vagy vár rád; a nevüket és a kérdésüket csak az alábbi kapcsolóval. Engedélykérésre csak a gépnél válaszolhatsz. Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.</span></span>
+        <span className="mt-1 block text-muted-foreground">Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is. A telefon a kért műveletet mutatja (a BLUE által írt szöveget és mappát), és azt, hány ügynök dolgozik, pihen vagy vár rád, melyik mióta fut és milyen programmal; amelyik épp dolgozik, azt onnan egyenként le is állíthatod. A nevüket és a kérdésüket csak az alábbi kapcsolóval. Engedélykérésre csak a gépnél válaszolhatsz. Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.</span></span>
       <Switch checked={state.machinePhone} disabled={!state.account} onChange={(e) => void api.blue.machinePhone(e.target.checked).catch(onError)} />
     </label>}
     {state.machine && <label className="mt-4 ml-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">A telefonon BLUE válaszai is olvashatók</span>
-        <span className="mt-1 block text-muted-foreground">Csak az előző kapcsolóval együtt működik. Bekapcsolva a telefonon is látod BLUE üzeneteit, összefoglalóját és az ügynökei nevét, miután a gépen dolgozott, és a böngészőről küldött képeit is, továbbá a gép többi ügynökének nevét, projektjét, a képernyőjük utolsó sorát (min dolgoznak) és a kérdéseiket, amelyekre onnan válaszolni is tudsz, és közvetlenül is írhatsz nekik. A legutóbbi lépéseknél azt is, mi ment be és mi jött ki, rövidítve. Ha a telefonon megnyitod egy ügynök beszélgetését, az átmegy a haszno.com-on: amit írtál neki, amit válaszolt, és a lépései a parancsokkal és a kimenetük elejével. A haszno.com ezt legkésőbb 48 órával az utolsó megnézés után törli, a kulcsnak vagy jelszónak látszó részeket pedig az app előtte kitakarja; amit nem ismer fel annak, az látszik. Így olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE a gépeden olvasott, például egy másik ügynök képernyőjéről. Kikapcsolva mindez a gépnél marad. A mostani Haszno-kulcshoz tartozik.</span></span>
+        <span className="mt-1 block text-muted-foreground">Csak az előző kapcsolóval együtt működik. Bekapcsolva a telefonon is látod BLUE üzeneteit, összefoglalóját és az ügynökei nevét, miután a gépen dolgozott, és a böngészőről küldött képeit is, továbbá a gép többi ügynökének nevét, projektjét, a képernyőjük utolsó sorát (min dolgoznak) és a kérdéseiket, amelyekre onnan válaszolni is tudsz, és közvetlenül is írhatsz nekik. A legutóbbi lépéseknél azt is, mi ment be és mi jött ki, rövidítve. Ha a telefonon megnyitod egy ügynök beszélgetését, az átmegy a haszno.com-on: amit írtál neki, amit válaszolt, és a lépései a parancsokkal és a kimenetük elejével. A haszno.com ezt legkésőbb 48 órával az utolsó megnézés után törli, a kulcsnak vagy jelszónak látszó részeket pedig az app előtte kitakarja; amit nem ismer fel annak, az látszik. Így olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE a gépeden olvasott, például egy másik ügynök képernyőjéről. A telefon ilyenkor ezeket is megkapja: a pull requestek tárolóját, címét, állapotát és a módosított sorok számát; a befejezett feladatok nevét és projektjét; annak a Claude-fióknak a nevét, amelyikkel egy ügynök fut (e-mail-címnél csak a @ előtti részt); és a BLUE által ajánlott üzeneteket. Kikapcsolva mindez a gépnél marad, miután BLUE a gépen dolgozott; előtte az ajánlott üzenetek és a bolti ügynökök neve enélkül is átmegy. A mostani Haszno-kulcshoz tartozik.</span></span>
       <Switch checked={state.machinePhoneWords} disabled={!state.account || !state.machinePhone} onChange={(e) => void api.blue.machinePhoneWords(e.target.checked).catch(onError)} />
     </label>}
     {state.machine && <label className="mt-4 ml-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
@@ -114,6 +123,18 @@ function Goals({ saved, onError }: { saved: string; onError: OnError }) {
       placeholder="Például: A webshop januárban induljon. Előbb a hibák, aztán az új funkciók. Az egyszerűbb megoldást válaszd."
       className="mt-2 w-full resize-y rounded-lg bg-background px-3 py-2 ring-1 ring-input placeholder:text-muted-foreground" />
   </label>
+}
+
+/** Also with the phone switched off: the other work needs the key too. */
+function Reconnect({ state, onError }: { state: BlueState; onError: OnError }) {
+  const [connecting, setConnecting] = useState(false)
+  if (!state.keyTrouble) return null
+  const connect = (): void => { setConnecting(true); void api.blue.connect().catch(onError).finally(() => setConnecting(false)) }
+  return <div className="py-4">
+    <span className="font-medium">Haszno-kapcsolat</span>
+    <p role="status" className="mt-1 text-muted-foreground">{KEY_TROUBLE[state.keyTrouble] ? `${KEY_TROUBLE[state.keyTrouble]} ${keptOrNot(state)}` : missing({ ...state, supported: true, tmux: true, claude: true })?.text}</p>
+    <Btn className="mt-3" disabled={connecting} onClick={connect}>{connecting ? 'Kérés folyamatban…' : 'Összekötés újra'}</Btn>
+  </div>
 }
 
 function PhoneSwitch({ state, onError }: { state: BlueState; onError: OnError }) {
