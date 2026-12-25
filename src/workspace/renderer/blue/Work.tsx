@@ -117,7 +117,7 @@ function Sessions({ work, onError }: { work: Works; onError: OnError }) {
 /** "Delete?", and when only ignored files keep it, a second question that names them: they go only with a yes of their own. */
 function Removing({ work, onClose, onDone }: { work: BlueWork; onClose: () => void; onDone: (removed: boolean, text: string) => void }) {
   const [busy, setBusy] = useState(false)
-  const [kept, setKept] = useState<{ text: string; lost: string } | null>(null)
+  const [kept, setKept] = useState<{ lost: string; names: string[] } | null>(null)
   // The second button comes where the first one was: a double click must not press it unread.
   const [armed, setArmed] = useState(true)
   const buttons = useRef<HTMLDivElement>(null)
@@ -129,16 +129,20 @@ function Removing({ work, onClose, onDone }: { work: BlueWork; onClose: () => vo
   }, [kept])
   const remove = async (): Promise<void> => {
     setBusy(true)
-    const { removed, text, lost } = await api.blue.workRemove(work.id, kept?.lost).catch((err: unknown) => ({ removed: false, text: errorText(err), lost: undefined }))
+    const { removed, text, lost, names = [] } = await api.blue.workRemove(work.id, kept?.lost).catch((err: unknown) => ({ removed: false, text: errorText(err), lost: undefined, names: undefined }))
     setBusy(false)
     if (removed || !lost) return onDone(removed, text)
     setArmed(false)
-    setKept({ text, lost })
+    setKept({ lost, names })
   }
   return <Modal label="Munkafa törlése" onClose={onClose} className="w-[min(420px,92vw)]"><div className="p-5">
     <h2 className="text-base font-semibold">{kept ? 'Ezekkel együtt törlöd?' : 'Törlöd a munkafát?'}</h2>
     <p dir="auto" className="mt-2 line-clamp-2 font-medium [overflow-wrap:anywhere]">{nameOf(work)}</p>
-    <p role="status" className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{kept ? `${kept.text} Ha a munkafával együtt törlöd őket, nem hozhatók vissza.` : 'A mappája eltűnik a gépről, az ág megmarad. Ha olyan munka van benne, ami elveszne, nem törlöm.'}</p>
+    <p role="status" className="mt-1 text-muted-foreground">{kept ? `Ezek csak ebben a munkafában vannak meg, mert a git nem követi őket${kept.names.length > 1 ? ` (összesen ${kept.names.length})` : ''}. Ha vele együtt törlöd őket, nem hozhatók vissza.` : 'A mappája eltűnik a gépről, az ág megmarad. Ha olyan munka van benne, ami elveszne, nem törlöm.'}</p>
+    {/* All that the yes covers; with the keyboard it scrolls too. */}
+    {kept && <ul key={kept.lost} tabIndex={0} aria-label="Ami vele együtt törlődne" className="mt-3 max-h-[28vh] overflow-y-auto rounded-lg border border-border px-3 py-2 font-mono text-xs [overflow-wrap:anywhere]">
+      {kept.names.map((name, i) => <li key={i} dir="auto" className="py-0.5">{name}</li>)}
+    </ul>}
     <div ref={buttons} className="mt-5 flex flex-wrap justify-end gap-2"><Btn autoFocus onClick={onClose}>Mégse</Btn>
       <Btn danger disabled={busy || !armed} onClick={() => void remove()}>{busy ? 'Törlöm…' : kept ? 'Törlés ezekkel együtt' : 'Törlés'}</Btn></div>
   </div></Modal>

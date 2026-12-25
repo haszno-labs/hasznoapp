@@ -134,13 +134,18 @@ test('where a new tree would not be like the folder, no agent is put apart, and 
   assert.deepEqual(await never(path.join(box, 'masik')), [false, 'submodules'])
 }))
 
-test('why git did not say how a folder stands is written down; a folder outside git is no news', { skip }, sandbox(async ({ box, repo, git, work, logged }) => {
+test('why git did not say how a folder stands is written down, and nothing is made of it; a folder outside git is no news', { skip }, sandbox(async ({ box, repo, file, git, work, logged }) => {
   mkdirSync(path.join(box, 'sima'))
   for (const folder of ['sima', 'nincs']) assert.equal(await work().stand(path.join(box, folder)), null)
   assert.equal(logged.length, 0)
   git(repo, 'config', 'hook.x.command', 'true')
-  assert.equal(await work().stand(repo), null)
+  const w = work()
+  assert.deepEqual(await w.stand(repo), { common: '', apart: false, never: 'unknown', dirty: false })
   assert.match(String(logged[0]), /unsafe git config/)
+  await assert.rejects(w.start({ project: (await w.view([])).projects[0]!.id, task: 'Feladat', kind: 'claude' }, computer().m, yes), /Most nem látszik/)
+  assert.equal(existsSync(file), false)
+  // Without git nothing is known to be a repository.
+  assert.equal(await work({ git: path.join(box, 'nincs-git') }).stand(repo), null)
 }))
 
 test('a home folder that is itself in git makes no tree of the whole home', { skip }, sandbox(async ({ box, git, work }) => {
@@ -249,6 +254,33 @@ test('what was read is kept for a while; a closed tree is looked at once more af
   more()
   skew += 21_000
   assert.equal(await files(there), 4)
+}))
+
+test('what an agent did in a closed tree between two looks is seen, and so is an old look when the owner opens the screen', { skip }, sandbox(async ({ repo, write, trees, work }) => {
+  const t = await trees.create(repo, 'Egy')
+  let skew = 0
+  const w = work({ now: () => Date.now() + skew })
+  const { m, agents } = computer()
+  const view = async (): Promise<number> => (await w.view(agents)).works[0]!.files
+  assert.equal(await view(), 0)
+  // It came and went while nobody looked.
+  await w.open(m, { kind: 'claude', folder: t.path, name: 'Egy', task: 'x' })
+  write(t.path, '1.txt')
+  agents.length = 0
+  skew += 5000
+  assert.equal(await view(), 1)
+  // One of the owner's own, which the app knows nothing of. While the screen stays open a closed tree is left alone…
+  write(t.path, '2.txt')
+  for (let n = 0; n < 24; n++) {
+    skew += 5000
+    assert.equal(await view(), 1)
+  }
+  // …and looked at when it is opened again.
+  skew += 20_000
+  assert.equal(await view(), 2)
+  write(t.path, '3.txt')
+  skew += 20_000
+  assert.equal(await view(), 2)
 }))
 
 test('the number at work asks git nothing', { skip }, sandbox(async ({ box, repo, trees, work }) => {
@@ -483,11 +515,12 @@ test('what the owner started BLUE does not remove, and what git ignores goes onl
   const { id } = x!.work
   assert.deepEqual([(await w.find(id, m))!.owners, forBlue(x!).startedBy], [true, 'owner'])
   const refused = await w.remove(id, m, yes, { blue: true })
-  assert.deepEqual([refused!.removed, refused!.line], [false, 'The work tree stays: the owner started it, so only they remove it.'])
+  assert.deepEqual([refused!.removed, refused!.line], [false, 'The work tree stays: BLUE did not start it, so only the owner removes it.'])
   write(x!.work.path, 'out/film.mp4')
   const kept = (await w.remove(id, m))!
   assert.deepEqual([kept.removed, typeof kept.lost], [false, 'string'])
   assert.match(kept.text, /csak itt vannak meg.*: out\/\.$/)
+  assert.deepEqual(kept.names, ['out/ (1 fájl)'])
   assert.equal((await w.remove(id, m, yes, { lost: kept.lost! }))!.removed, true)
   assert.equal((await trees.list()).length, 0)
 }))
