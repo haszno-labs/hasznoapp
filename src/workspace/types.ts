@@ -109,6 +109,22 @@ export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker
 /** Two agents on the same files; a and b are row ids. */
 export interface BlueCollision { a: string; b: string; kind: 'folder' | 'files'; repo: string; files: string[] }
 export interface BlueMachineView { at: string; rows: BlueMachineRow[]; collisions: BlueCollision[] }
+/** The pull request of a piece of work. */
+export interface BlueWorkPull { repo: string; number: number; state: 'open' | 'draft' | 'merged' | 'closed'; checks: 'passed' | 'failed' | 'pending' | 'no-checks' }
+/** One piece of work in a git work tree of its own ("Munkamenetek"): it stands apart from the owner's folder and from the
+ *  others, and stays when its agent is closed. Name, repository and branch are strangers' data. */
+export interface BlueWork {
+  /** A uuid, the same every time; says nothing of the path. */ id: string
+  name: string; repo: string; branch: string; path: string
+  /** null: made by an app that did not write it down. */ madeAt: string | null
+  /** closed: no agent is open in it. */ state: 'working' | 'waiting' | 'idle' | 'closed'
+  /** The agent open in it, as in BlueMachineRow.id. */ agent: string | null
+  /** Against the commit it began at, committed or not. */ added: number; removed: number; files: number
+  /** Files that are in no commit yet. */ uncommitted: number
+  pull: BlueWorkPull | null
+}
+/** projects: where the owner may start a new one; id goes back with workStart. */
+export interface BlueWorkView { at: string; works: BlueWork[]; projects: { id: string; name: string }[] }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
 export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
@@ -361,6 +377,14 @@ export interface WorkspaceApi {
     machineInterrupt(id: string): Promise<void>
     /** Brings the panel to the owner's terminal. */
     machineShow(id: string): Promise<void>
+    /** The pieces of work that have a work tree of their own, the newest first. This and the next three reject while the whole-computer switch is off. */
+    workView(): Promise<BlueWorkView>
+    /** The owner's own start: a new work tree of the project, and an agent in it with this task. */
+    workStart(o: { project: string; task: string; kind: 'claude' | 'codex' }): Promise<void>
+    /** A new agent in the work tree of a closed one, with this task. */
+    workContinue(id: string, task: string): Promise<void>
+    /** Removes the work tree only when nothing in it would be lost; the branch stays. text is for the owner. */
+    workRemove(id: string): Promise<{ removed: boolean; text: string }>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>
