@@ -927,7 +927,7 @@ test('what went into a step and came out goes to the phone only with the second 
   assert.doesNotMatch(JSON.stringify(told), new RegExp(secret))
   assert.deepEqual(told.steps!.map((s) => s.output?.length), [undefined, undefined, ...Array(12).fill(1500)])
   assert.match(told.steps!.at(-1)!.input!, /folder: ~\/haszno/)
-  for (const tool of ['list_machine', 'list_work', 'remove_work']) assert.doesNotMatch(JSON.stringify(phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: steps.map((s) => ({ ...s, tool })) })), /~\/haszno|áá/, tool)
+  for (const tool of ['list_machine', 'list_work', 'remove_work', 'offer_try']) assert.doesNotMatch(JSON.stringify(phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: steps.map((s) => ({ ...s, tool })) })), /~\/haszno|áá/, tool)
   const fitted = fitState({ ...told, messages: Array.from({ length: 30 }, () => ({ at: steps[0]!.at, from: 'BLUE', kind: 'message' as const, text: 'á'.repeat(900) })) }, [])
   assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
   assert.deepEqual([fitted.messages.length, fitted.steps!.length, fitted.steps![2]!.output], [30, 14, undefined])

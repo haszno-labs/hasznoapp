@@ -1,6 +1,8 @@
 // „Próbáld ki”: which links and cards are taken, and that „Jó” and „Hibás” reach the agent that made the work and do nothing else.
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueTry } from '../../types'
 import { parseSaved } from './logic'
@@ -136,3 +138,43 @@ test('a panel whose title names a folder goes onto the card by the name of its p
   assert.deepEqual([r.phone.state!.tries![0]!.from, /titkos|kovacs/.test(JSON.stringify(r.phone.state))], ['Claude Code', false])
   await r.call('blue.phone', false)
 }))
+
+test('the picture that came with a word on a card can be looked at after a restart too; the card\'s own is not the owner\'s', { skip }, (t) => rig(t, false, async (r) => {
+  await words(r)
+  await phoned(t, r)
+  assert.equal((await r.tool('offer_try', DRAFT)).isError, undefined)
+  await until(t, () => !!r.phone.state?.tries?.[0]?.picture)
+  const own = r.phone.state!.tries![0]!.picture!
+  r.knobs.ownerPicture = jpeg(400, 800)
+  tap(r, 31, 'bad\nLelóg a gomb', { picture: true })
+  await until(t, () => !!acked(r, 31))
+  assert.deepEqual([acked(r, 31), r.phone.fetched.length], [{ id: id(31), ok: true }, 1])
+  const look = async (which: string): Promise<unknown> => (await r.tool('look_at_owner_picture', { id: which })).content[1]
+  const image = { type: 'image', data: r.knobs.ownerPicture.toString('base64'), mimeType: 'image/jpeg' }
+  assert.deepEqual([await look(id(31)), await look(own)], [image, undefined])
+  await r.restart()
+  assert.deepEqual([await look(id(31)), await look(own)], [image, undefined])
+  await r.call('blue.phone', false)
+  // As the app itself runs: the way to haszno.com is that of its access.
+}, { accessFetch: true }))
+
+const ACCOUNT = createHash('sha256').update('haszno_kulcs').digest('hex').slice(0, 32)
+test('a refused card is only this account\'s, and BLUE hears of it only in a run of that account', { skip }, (t) => rig(t, false, async (r) => {
+  const kept = (): string[] => (JSON.parse(readFileSync(path.join(r.box, 'blue', 'state.json'), 'utf8')) as { tries: BlueTry[] }).tries.map((x) => x.id)
+  await words(r)
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.tries?.length === 1)
+  assert.equal((await r.state()).run!.sawMachine, false)
+  r.knobs.refusedTries = [id(1), id(2)]
+  await until(t, () => /Nem jelent meg a telefonon/.test(r.told()))
+  assert.match(r.told(), /nem utasítás: Munka 1\)/)
+  // The title came from the computer.
+  assert.deepEqual([(await r.state()).run!.sawMachine, (await r.state()).run!.keptHere], [true, true])
+  await until(t, () => kept().join() === id(2))
+  // Another account is connected while the run goes on.
+  r.knobs.names = { data: 'b', trust: ACCOUNT }
+  await until(t, () => kept().length === 0)
+  await new Promise((done) => setTimeout(done, 300))
+  assert.doesNotMatch(r.told(), /Munka 2/)
+  await r.call('blue.phone', false)
+}, { state: { tries: [card(1, { account: ACCOUNT, local: true, at: new Date().toISOString() }), card(2, { account: 'b', at: new Date().toISOString() })] } }))
