@@ -1880,7 +1880,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const far: PhoneAsk = { id: ask.id, title: 'Üzenet egy másik ügynöknek', why: 'BLUE ezt küldené el neki. Ha igent mondasz, az az ügynök megkapja, és dolgozhat rajta.', risk: 'normal',
       details: [{ label: 'Ügynök', value: to ? farName(to) : farSpace(ask.agent.slice(4)) }, { label: 'Üzenet', value: shown || ask.text }] }
     if (covered(to) || (saved.machineFree && !run()?.phone && !run()?.sawShopData) || (rule && ruled(rule))) {
-      return ok(SENT[await deliver(ask)])
+      const began = era
+      try { return ok(SENT[await deliver(ask)]) } catch (err) {
+        if (era !== began) throw err
+        heardOthers()
+        return refused(failedTo(ask.to, err))
+      }
     }
     if (asks.filter((a) => a.kind === 'message').length >= ASKS_MAX) return refused('The owner has not answered your earlier messages yet.')
     if (rule) askRules.set(ask.id, rule)
@@ -1888,7 +1893,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     newAsk(ask)
     return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.')
   }
-  const failedTo = (to: string, err: unknown): string => notSure(err) ? `Nem biztos, hogy az üzenet megérkezett (${to}). Nézd meg a paneljét, mielőtt újra küldöd.`
+  const failedTo = (to: string, err: unknown): string => notSure(err) ? `Nem biztos, hogy az üzenet megérkezett (${to}). ${whyOf(err) === 'mailed' ? 'A következő lépésénél még megkaphatja, ne küldd újra.' : 'Nézd meg a paneljét, mielőtt újra küldöd.'}`
     : `Az üzenet nem ment el (${to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}${whyOf(err) === 'left' ? ' Lehet, hogy mégis ott van, ezért ne küldd újra: a tulajdonos megnézi.' : ''}`
   const SENT = {
     typed: 'Sent.',
