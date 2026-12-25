@@ -64,8 +64,9 @@ export function formatFt(value: unknown): string | undefined {
 }
 const bareFt = (value: unknown) => formatFt(value)?.replace(/ Ft$/, '')
 
+/** On one line: a line break in a value would look like a line of the card. */
 const text = (value: unknown): string | undefined =>
-  typeof value === 'string' && value ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined
+  typeof value === 'string' && value ? value.replace(/\s+/g, ' ') : typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined
 
 /** What a dry-run of a write tool returned, remembered so the approval card can show old → new. */
 export interface DryRun { tool: string; input: Record<string, unknown>; output: Record<string, unknown> }
@@ -120,9 +121,9 @@ export function describeAdsApproval(tool: string, input: Record<string, unknown>
       break
     }
     case 'ads_negative_keywords_add': {
-      const keywords = Array.isArray(i.keywords) ? i.keywords.filter((k): k is string => typeof k === 'string') : []
+      const keywords: unknown[] = Array.isArray(i.keywords) ? i.keywords : [i.keywords]
       title = `Kizáró kulcsszavak hozzáadása${campaignPart}`
-      lines.push(`Egyezés: ${text(i.match) ?? 'phrase'}`, `Kulcsszavak (${keywords.length}): ${keywords.join(', ')}`)
+      lines.push(`Egyezés: ${text(i.match) ?? 'phrase'}`, `Kulcsszavak (${keywords.length}): ${keywords.map((k) => JSON.stringify(k)).join(', ')}`)
       break
     }
     case 'ads_sync_spend':

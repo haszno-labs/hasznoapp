@@ -110,7 +110,7 @@ export interface BlueWorkflowAgent { name: string; state: 'waiting' | 'working' 
 /** What the owner says yes to. on: it works in the work tree of that agent of an earlier phase. */
 export interface BlueWorkflowPhase { title: string; agents: { name: string; task: string; folder: string; free: boolean; write: boolean; on?: string }[] }
 /** One step of a plan: an agent of its own, in its own folder. */
-export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** It works in the owner's own folder, although it could have a tree of its own. */ inFolder?: true; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
+export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** It works in the owner's own folder: BLUE wants it so, or no work tree can be made of it. */ inFolder?: true; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
@@ -409,8 +409,8 @@ export interface WorkspaceApi {
     /** A new agent in the work tree of a closed one, with this task. */
     workContinue(id: string, task: string): Promise<void>
     /** Removes the work tree only when nothing in it would be lost; the branch stays. text is for the owner. lost: only the ignored
-     *  files named in the text keep it. Handed back it goes with them, as long as they are still the same. */
-    workRemove(id: string, lost?: string): Promise<{ removed: boolean; text: string; lost?: string }>
+     *  files in names keep it. Handed back it goes with them, as long as they are still the same. */
+    workRemove(id: string, lost?: string): Promise<{ removed: boolean; text: string; lost?: string; names?: string[] }>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>

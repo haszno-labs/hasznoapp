@@ -3,6 +3,7 @@
 import { short } from './far'
 import { oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
+import { hideMore, homeless } from './secrets'
 
 export type ChatItem = { /** The same between two readings. */ id: string; at?: string } & (
   | { kind: 'owner' | 'blue' | 'agent' | 'screen'; text: string }
@@ -31,7 +32,7 @@ export function wholeWords(t: string): string {
   const after = (...signs: string[]): number => Math.max(...signs.map((c) => t.lastIndexOf(c))) + 1
   return t.slice(0, after(' ', '\n') || after('"', "'", ',', ';', '{', '}'))
 }
-const hidden = (t: string): string => short(hideSecrets(t.replace(RUN, (r) => /\d/.test(r) && /[a-z]/i.test(r) ? '[elrejtve]' : `${r.slice(0, 100)}…`))).trimEnd()
+const hidden = (t: string): string => short(homeless(hideSecrets(hideMore(t.replace(RUN, (r) => /\d/.test(r) && /[a-z]/i.test(r) ? '[elrejtve]' : `${r.slice(0, 100)}…`))))).trimEnd()
 /** A text as it may leave: no control characters, no key, no folder. Lines and Markdown stay; one that was cut ends with a sign.
  *  end: so much of its end is kept too, with the sign between the two. */
 export function words(text: string, max: number, end = 0): string {
@@ -100,9 +101,9 @@ export function fitChat(source: Chat['source'], raw: readonly ChatItem[], more =
   return { source, items: items.slice(gone), ...(more || from > 0 || gone ? { more: true as const } : {}) }
 }
 
-/** What stands on the panel's screen, its end. Its keys were hidden when it was read. */
+/** What stands on the panel's screen, its end. */
 export function screenChat(screen: string): Chat {
-  const text = short(plain(screen)).replace(/^(?: *\n)+/, '').trimEnd()
+  const text = short(homeless(hideMore(plain(screen)))).replace(/^(?: *\n)+/, '').trimEnd()
   const end = text.length > TEXT_MAX.screen ? text.slice(-TEXT_MAX.screen).replace(/^[^\n]*\n/, '').replace(/^[\udc00-\udfff]/, '') : text
   return { source: 'screen', items: end.trim() ? [{ id: 'screen', kind: 'screen', text: end }] : [] }
 }

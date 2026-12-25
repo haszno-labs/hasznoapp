@@ -179,7 +179,7 @@ const MORE = /^[─━]{2,} [↑↓] (\d+) more [─━]/
 
 // tmux joins what ends the cursor and what begins the dim part into one (0;2), and a colour may stand between the cursor and its letter.
 // eslint-disable-next-line no-control-regex
-const HINT_CURSOR = /\x1b\[(?:0;)?7m(?:\x1b\[[0-9;:]*m)*[^\x1b]*(?=\x1b\[(?:0|27)?m\x1b\[(?:0;)?2m|\x1b\[(?:0|27);2m)/g
+const HINT_CURSOR = /\x1b\[(?:0;)?7m(?:\x1b\[[0-9;:]*m)*[^\x1b]*(?=(?:\x1b\[(?:0|27)?m)?\x1b\[(?:(?:0|27);)?2m)/g
 // eslint-disable-next-line no-control-regex
 const HINT_REST = /\x1b\[(?:(?:0|27);)?2m[^\x1b]*/g
 
