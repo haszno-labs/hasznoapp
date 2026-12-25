@@ -17,6 +17,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
+import { createStanding, farOf, questionId, REPLY, type Far } from './far'
 import { createLimits, systemFreeMemory, type Program } from './limits'
 import {
   activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
@@ -43,6 +44,8 @@ const TOOLS_MS = 7000
 const GONE = 'Ez a kérés már nem érvényes.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
+/** How long the panels shown on the phone are good. */
+const FAR_MS = 5000
 /** How often BLUE looks for questions of the other agents, and how long it may think about one. */
 const ANSWERS_MS = 15_000
 const THINK_MS = 120_000
@@ -2098,6 +2101,41 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed,
     log: main.log
   })
+  // ── …and the panels, on the phone ───────────────────────────────────────
+
+  const standing = createStanding(now)
+  let seenFar: { at: number; words: boolean; far: Far } | null = null
+  /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
+  async function far(): Promise<Far | null> {
+    const words = phoneWords()
+    if (seenFar && seenFar.words === words && now() - seenFar.at < FAR_MS) return seenFar.far
+    try {
+      const m = await machine()
+      const [agents, waiting] = await Promise.all([m.list(), m.waiting()])
+      // What BLUE answers by itself goes to the owner only when it has left it to them.
+      const left = new Set(answers.open().map((o) => o.id))
+      const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
+      seenFar = { at: now(), words, far: farOf(agents, waiting, mine, words) }
+      return seenFar.far
+    } catch (err) {
+      main.log('blue: panels for the phone', err)
+      return null
+    }
+  }
+  /** The owner's own words, from the phone, to the agent that asked. Into its input line only: never as the key of a prompt. */
+  async function replyTo(id: string, text: string, alive: () => boolean): Promise<void> {
+    const may = (): boolean => alive() && fromAfar() && phoneWords()
+    if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról válaszolj az ügynököknek.')
+    const m = await machine()
+    const w = (await m.waiting()).find((x) => x.kind === 'question' && questionId(x) === id)
+    if (!w) throw new UserError('Ez a kérdés már nem vár válaszra.')
+    try { await m.send(w.id, REPLY + text, may) } catch (err) {
+      main.log('blue: phone reply', err)
+      throw new UserError(err instanceof PanelBusy ? 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.' : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+    }
+    seenFar = null
+  }
+
   /** One question, one answer: a Claude without tools, that sees nothing but the prompt. */
   async function think(prompt: string): Promise<string> {
     if (deps.think) return deps.think(prompt)
@@ -2262,7 +2300,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
       const shown = mine ? asks.flatMap((a) => phoneAsk(a) ?? []) : []
-      return phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, questions: mine || !saved.account ? answers.open() : [] })
+      const others = mine && fromAfar() ? await far() : null
+      return { ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -2288,6 +2327,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           throw new UserError(`Nem sikerült: ${shown.title}. Nézd meg a gépnél.`)
         })
       }
+      if (c.kind === 'reply') return replyTo(c.ask!, c.text, alive)
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
       if (c.kind === 'stop') return stop()

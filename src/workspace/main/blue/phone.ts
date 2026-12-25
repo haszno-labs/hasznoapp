@@ -2,6 +2,7 @@
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
+import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
 import type { Open } from './answers'
@@ -13,7 +14,7 @@ const PICTURE_MS = 60_000
 const PICTURE_TRIES = 3
 /** Between two tries of a picture that did not get up. */
 const PICTURE_WAIT_MS = 30_000
-/** A server that knew no pictures is asked again after this. */
+/** A server that knew no pictures, or no panels, is asked again after this. */
 const NO_PICTURES_MS = 60 * 60_000
 const STATE_MAX = 64 * 1024
 const MESSAGES_MAX = 40
@@ -39,6 +40,9 @@ export interface PhoneState {
   goal: string | null
   summary: string | null
   agents: { name: string; page: string | null; state: string }[]
+  /** The other agents of the computer and what they ask, while the owner lets the phone lead it (far.ts). */
+  panels?: FarPanel[]
+  questions?: FarQuestion[]
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -48,8 +52,8 @@ export interface PhoneState {
 }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
-/** answer: text is 'yes' or 'no', ask is what is answered. */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer'; text: string; shop: string | null; ask?: string }
+/** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. */
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply'; text: string; shop: string | null; ask?: string }
 
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
@@ -123,10 +127,11 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
   const text = cleanText(v.text, 4000)
+  if (v.kind === 'reply') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'reply', text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
   return { id: v.id, kind: 'say', text, shop: v.shop === null ? null : v.shop.toLowerCase() }
 }
@@ -187,11 +192,12 @@ export function createPhone(deps: PhoneDeps): Phone {
   const due = new Set<string>()
   const queued = new Set<string>()
   let running: string | null = null
-  /** A stop overtakes what was asked before it and has not started. */
+  /** A stop overtakes what BLUE was asked before it and has not started. */
   let stops = 0
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
+  let plainUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -230,6 +236,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
+    plainUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -316,6 +323,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -354,6 +362,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       show('other')
       return BACKOFF_MAX
     }
+    // An older server refuses a field it does not know: the rest must still get there.
+    if (status === 400 && (state.panels || state.questions)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json
@@ -400,7 +410,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }

@@ -160,7 +160,7 @@ test('the screen of an agent goes in as data', () => {
 })
 
 test('the phone hears that an agent waits, and its words only with the owner\'s switch', () => {
-  const questions = [{ at: '2026-12-25T10:00:00.000Z', title: 'Bolt', text: 'Mehet élesbe?', why: 'Te döntesz.' }]
+  const questions = [{ id: 'tmux:default:%1', at: '2026-12-25T10:00:00.000Z', title: 'Bolt', text: 'Mehet élesbe?', why: 'Te döntesz.' }]
   const closed = phoneView({ run: null, status: 'none', approvals: 0, questions })
   assert.deepEqual([closed.approvals, closed.messages.map((m) => m.text)], [1, [ASKS_HERE]])
   const open = phoneView({ run: null, words: true, status: 'none', approvals: 1, questions })
