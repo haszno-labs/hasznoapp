@@ -1,5 +1,6 @@
 // „Rád várnak”: an agent before a sign-in page only the owner can pass. One message, no secrets, and it goes away.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -238,6 +239,20 @@ test('without the owner\'s switches the phone hears only that someone waits', ()
   const some = loginQuestion(w, { lead: true, words: false })
   assert.equal(some.options!.length, 3)
   assert.doesNotMatch(JSON.stringify(some), /pelda\.hu|Cím|Titkos/)
+  assert.equal(loginQuestion(w, { lead: true, words: true }).name, 'Titkos ablak')
+})
+
+test('a panel whose title names a folder or somebody goes by the name of its program, also one kept from before', async (t) => {
+  for (const title of ['kovacs@gep: ~/ugyfelek/titkos-bank', '~/ugyfelek/titkos-bank', '✳ /home/kovacs/bolt', 'C:\\Users\\kovacs']) {
+    const { w, logins, mark } = setUp(t)
+    w.agents = [agent(1, { pid: 1, title })]
+    await logins.wait(1, 'login')
+    w.at += 60_000
+    const [q] = logins.questions('fiok', LEAD)
+    assert.deepEqual([q!.name, /titkos|kovacs/.test(JSON.stringify([q, mark()]))], ['Claude Code', false], title)
+    const kept = { id: 'x', space: 1, name: 'munka', since: '2026-12-25T10:00:00Z', until: '2026-12-26T10:00:00Z', what: 'login' as const, host: 'pelda.hu', title: '', agent: { id: 'a', kind: 'codex' as const, title }, account: 'fiok' }
+    assert.equal(loginQuestion(kept, LEAD).name, 'Codex', title)
+  }
 })
 
 test('from the command to the phone and back, as in the app', { skip }, (t) => rig(t, true, async (r) => {
@@ -273,4 +288,31 @@ test('from the command to the phone and back, as in the app', { skip }, (t) => r
   await blue('POST', '/login?space=1&what=login')
   await r.call('blue.machine', false, false)
   assert.deepEqual((JSON.parse(readFileSync(path.join(r.box, 'blue', 'login-waits.json'), 'utf8')) as { waits: unknown[] }).waits, [])
+}))
+
+test('after a refused key the phone hears nothing of the page until the owner switches it on again, and then can answer', { skip }, (t) => rig(t, false, async (r) => {
+  const old = createHash('sha256').update(r.knobs.token).digest('hex').slice(0, 32)
+  const socket = path.join(r.box, 'blue', 'control.sock')
+  const blue = (where: string): Promise<number> => new Promise((resolve, reject) => {
+    const req = request({ socketPath: socket, method: 'POST', path: where }, (res) => { res.resume().on('end', () => resolve(res.statusCode!)) })
+    req.on('error', reject)
+    req.end()
+  })
+  writeFileSync(path.join(r.box, 'spaces.json'), JSON.stringify({ boss: 'BLUE', spaces: [space(1)] }))
+  r.knobs.ego = true
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  await r.call('blue.phone', true)
+  await until(t, async () => { try { return await blue('/login?space=1&what=login&from=default:1') === 200 } catch { return false } })
+  r.knobs.skew += 60_000
+  const asked = (): NonNullable<NonNullable<typeof r.phone.state>['questions']>[number] | undefined => r.phone.state?.questions?.[0]
+  await until(t, () => /pelda\.hu/.test(asked()?.text ?? ''))
+  // The same account with another key, after the first one was refused: its data is there, its rights are not.
+  Object.assign(r.knobs, { token: 'haszno_masodik', names: { data: old, trust: 'c'.repeat(32) } })
+  await until(t, () => r.phone.state?.permissions?.machine === false && asked() !== undefined)
+  assert.deepEqual([asked()!.text, asked()!.options, asked()!.name], [null, undefined, 'Claude Code'])
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => /pelda\.hu/.test(asked()?.text ?? '') && asked()!.options?.length === 3)
+  await r.call('blue.phone', false)
 }))

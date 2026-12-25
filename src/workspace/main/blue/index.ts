@@ -3744,8 +3744,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const own = words ? ownPulls() : []
       const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesFiles: true, ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
       // Also between two tasks, and before the other questions: nobody but the owner can help here.
-      const leads = saved.machine && saved.machinePhone === account(key)
-      const signIns = saved.machine ? logins.questions(account(key), { lead: leads, words: leads && saved.machinePhoneWords === account(key), watched: phone?.watched() === true }) : []
+      const signIns = saved.machine ? logins.questions(account(key), { lead, words: read, watched: phone?.watched() === true }) : []
       if (signIns.length) delete state.prompts
       return signIns.length ? { ...state, questions: [...signIns, ...state.questions ?? []].slice(0, QUESTIONS_MAX) } : state
     },
