@@ -1,4 +1,5 @@
 // BLUE: the owner gives one goal, BLUE opens tmux panels with workers and leads them through the Haszno website editor.
+import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -8,6 +9,7 @@ import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, Blue
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
+import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
 import { createCollide, createSafeGit, type Places } from './collide'
@@ -15,7 +17,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
-import { createLimits, type Program } from './limits'
+import { createLimits, systemFreeMemory, type Program } from './limits'
 import {
   activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
@@ -41,6 +43,9 @@ const TOOLS_MS = 7000
 const GONE = 'Ez a kérés már nem érvényes.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
+/** How often BLUE looks for questions of the other agents, and how long it may think about one. */
+const ANSWERS_MS = 15_000
+const THINK_MS = 120_000
 /** How often the followed agents are looked at. */
 const FOLLOW_MS = 10_000
 /** A message to a busy panel is tried this often, this many times: ten minutes. */
@@ -102,6 +107,8 @@ export interface BlueDeps {
   socket?: string
   /** Stands in for the computer's agents in tests. */
   machine?: () => Machine
+  /** Stands in for the Claude that thinks of an answer in tests. */
+  think?: (prompt: string) => Promise<string>
   /** The plan usage the screen shows; without it the plans are unknown, which holds nothing back. */
   usage?: () => Promise<ProviderUsage[]>
   /** Bytes; stands in for the computer's figure in tests. */
@@ -243,7 +250,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), mini: deps.extra?.state().mini ?? false,
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, machineAnswers: saved.machine && saved.machineAnswers, goals: saved.goals, answers: saved.answers, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -999,6 +1006,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     watch.clear()
     stopFollower()
   }
+  /** When the running BLUE was told that an agent has stopped: it may answer it by itself. */
+  const heard = new Map<string, number>()
   async function checkFollowed(): Promise<void> {
     if (following) return
     following = true
@@ -1058,6 +1067,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
   }
   async function reportStop(m: Machine, id: string, label: string, a: MachineAgent | undefined, began: number, check = ''): Promise<void> {
+    heard.set(id, now())
     const found = check ? ` ${check}` : ''
     // After a message from the phone nothing of the computer's screens reaches BLUE.
     if (run()?.phone && !fromAfar()) return toldByApp(`Egy követett ügynök megállt. A telefonos üzenet óta a gépet nem láthatod.${found}`)
@@ -2045,9 +2055,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   if (saved.machine) void applySwitch().catch(() => undefined)
   main.handle('blue.machine', async (on, free): Promise<void> => {
     await ready
-    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null }
+    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null }
     if (!saved.machine) {
       outside = 0
+      dropAnswers()
       dropAsks((a) => a.kind !== 'haszno')
       dropLater()
       dropOwnerSays()
@@ -2062,6 +2073,71 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       changed()
     }))
     await applySwitch()
+  })
+
+  // ── The questions of the other agents ───────────────────────────────────
+
+  const answers = createAnswers<MachineAgent>({
+    now,
+    on: () => !disposed && saved.machine && saved.machineAnswers,
+    waiting: async () => (await machine()).waiting(),
+    async about(id) {
+      const m = await machine()
+      const agent = (await m.list()).find((a) => a.id === id)
+      return agent ? { agent, screen: await m.read(id) } : null
+    },
+    followed: (id) => blueRuns() && (followed.has(id) || now() - (heard.get(id) ?? -Infinity) < FOLLOWED_MS || asks.some((a) => a.kind === 'message' && a.agent === id)),
+    async room() {
+      const free = await (deps.freeMemory ?? systemFreeMemory)()
+      return free !== null && free < WORKER_MB * 1024 ** 2 ? 'Kevés a szabad memória, ezért BLUE nem tudott válaszolni.' : null
+    },
+    decide(w, screen) {
+      const key = activeAccount()
+      return think(noFiles(answerPrompt({ goals: saved.goals, notes: key ? keeper.memory.remind(key, `${w.title} ${w.text} ${saved.goals}`, null) : '', title: w.title, question: w.text, screen })))
+    },
+    async send(agent, text, alive) {
+      const m = await machine()
+      await sameAgent(m, agent)
+      await m.send(agent.id, `[BLUE üzenete] ${text}`, alive)
+    },
+    record(a) { saved = { ...saved, answers: [...saved.answers, { ...a, title: a.title.slice(0, 200) }].slice(-ANSWERS_KEPT) } },
+    tellOwner: (w, why) => main.notify('Egy ügynök rád vár', `${short(w.title, 80)}: ${why}`.slice(0, 200)),
+    changed,
+    log: main.log
+  })
+  /** One question, one answer: a Claude without tools, that sees nothing but the prompt. */
+  async function think(prompt: string): Promise<string> {
+    if (deps.think) return deps.think(prompt)
+    const claude = await deps.find('claude')
+    if (!claude) throw new Error('no claude')
+    mkdirSync(work, { recursive: true, mode: 0o700 })
+    const env = teamEnv(process.env)
+    return new Promise((resolve, reject) => {
+      const child = execFile(claude, ['-p', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', ANSWER_SYSTEM],
+        { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: THINK_MS, signal: thinking.signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => err ? reject(new Error(`claude: ${err.code ?? err.signal ?? 'failed'}`)) : resolve(out))
+      child.stdin?.on('error', () => undefined)
+      child.stdin?.end(prompt)
+    })
+  }
+  let thinking = new AbortController()
+  function dropAnswers(): void {
+    answers.clear()
+    thinking.abort()
+    thinking = new AbortController()
+  }
+  const answersTimer = setInterval(() => void answers.look(), ANSWERS_MS)
+  answersTimer.unref()
+  // Only the window calls these two: BLUE can neither switch itself on nor write its own goals.
+  main.handle('blue.machineAnswers', async (on): Promise<void> => {
+    await ready
+    saved = { ...saved, machineAnswers: on === true && saved.machine }
+    if (!saved.machineAnswers) dropAnswers()
+    changed()
+  })
+  main.handle('blue.goals', async (text): Promise<void> => {
+    await ready
+    saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
+    changed()
   })
   // Only the window calls this: no tool of BLUE, no command of the phone and no `blue` command leads here.
   main.handle('blue.machinePhone', async (on): Promise<void> => {
@@ -2193,7 +2269,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
       const shown = mine ? asks.flatMap((a) => phoneAsk(a) ?? []) : []
-      return phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown })
+      return phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, questions: mine || !saved.account ? answers.open() : [] })
     },
     shops: shopsOf,
     picture(key, id) {
@@ -2331,6 +2407,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       dropOwnerSays()
       phone?.dispose()
       clearInterval(daily)
+      clearInterval(answersTimer)
+      dropAnswers()
       if (ticker) clearInterval(ticker)
       gate?.close()
       control?.close()

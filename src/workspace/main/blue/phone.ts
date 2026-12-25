@@ -4,6 +4,7 @@ import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '.
 import type { ControlStatus } from './control'
 import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
+import type { Open } from './answers'
 import { CAPTION_MAX, PICTURES_MAX } from './pictures'
 
 const TIMEOUT_MS = 15_000
@@ -68,16 +69,23 @@ export const PICTURE_HERE = 'Kép is van hozzá, azt a gépnél nézheted meg.'
 export const pictureCaption = (m: BlueMessage, words: boolean): string | null =>
   !m.picture || (m.screen && !words) ? null : m.local && !words ? '' : out(m.text, CAPTION_MAX)
 
-/** run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
-export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[] }): Omit<PhoneState, 'shops'> {
+/** Stands for another agent's question while its words stay on the computer. */
+export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, azt csak a gépnél olvashatod.'
+
+/** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
+ *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
+export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
   const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
   const words = o.words === true
   const kept = r?.keptHere === true && !words
   // BLUE names its agents itself, so after it has worked on the computer the names and pages stay here too.
   const nameOf = (id: string): string => id === BLUE_ID ? 'BLUE' : (!kept && out(r?.agents.find((a) => a.id === id)?.name, 80)) || 'Ügynök'
-  const messages = (r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
-    // The words of another agent of the computer never leave it, and neither do BLUE's words to one, or to its workers.
+  const questions = (o.questions ?? []).slice(-10)
+  const asked = questions.map((q): PhoneState['messages'][number] => ({ at: q.at, from: 'Haszno app', kind: 'message',
+    text: words ? `${out(q.title, 120)} rád vár: ${out(q.why, 200)}\n${out(q.text, 900)}\nVálaszolni a gépnél tudsz.` : ASKS_HERE }))
+  const messages = [...(r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
+    // The words of another agent never go from the conversation (only a question left to the owner does, see above), and neither do BLUE's words to one, or to its workers.
     if (m.from === 'machine' || m.to === 'machine') return []
     // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
     if (!r?.ownWords && m.from === 'owner' && m.text === r?.goal) return []
@@ -86,7 +94,7 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     if (!from || !text) return []
     const goes = pictureCaption(m, words) !== null
     return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : {}) }]
-  }).slice(-MESSAGES_MAX)
+  }), ...asked].slice(-MESSAGES_MAX)
   // The run keeps no more either; the server refuses a state with more.
   for (const m of messages.filter((x) => x.picture).slice(0, -PICTURES_MAX)) delete m.picture
   return {
@@ -97,7 +105,7 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
     messages,
-    approvals: o.approvals + (o.asks?.length ?? 0) - here.length,
+    approvals: o.approvals + (o.asks?.length ?? 0) - here.length + (o.questions?.length ?? 0),
     asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
 }
