@@ -249,13 +249,20 @@ test('a program that does not end, or says nothing, holds nothing up', { skip },
   await bench(async ({ box, flows, state, stuck }) => {
     writeFileSync(path.join(box, 'blind'), '')
     assert.equal((await ended(flows, { ...LONG, phases: [FLOW.phases[0]] })).state, 'failed')
+    // The program has waited for its agents: none is left, though nothing tells what they did.
+    assert.deepEqual([stuck.length, flows.ends()], [0, false])
+  })
+  await bench(async ({ box, flows, state, stuck }) => {
+    const end = ended(flows, { ...LONG, phases: [LONG.phases[0], FLOW.phases[1]] })
+    await until(t, atWork(state))
+    const id = state().phases[0]!.agents[0]!.worker!
+    writeFileSync(path.join(box, 'blind'), '')
+    process.kill(Number(lines(box, 'pid')[0]), 'SIGKILL')
     // Nobody knows whether its agents have ended: that is said, and none gets other work until it is known.
-    assert.equal(stuck.length, 1)
-    const id = `fcc:1225-101010-${state().mark}-1-1-7`
-    assert.equal(flows.owns(id), true)
+    assert.deepEqual([(await end).state, stuck.length, flows.owns(id), flows.ends()], ['failed', 1, true, true])
     rmSync(path.join(box, 'blind'))
     await until(t, () => !flows.owns(id))
-    assert.equal(stuck.length, 1)
+    assert.deepEqual([stuck.length, flows.ends(), lines(box, `state-${id.slice(4)}`)], [1, false, ['stopped']])
   })
   await bench(async ({ box, flows, state, clock }) => {
     const end = ended(flows, LONG)
@@ -303,6 +310,38 @@ test('the work trees stay until its agents have surely ended, and then all untou
   await until(t, () => tidied.length === 2)
   assert.deepEqual([tidied, trees.map((x) => flows.holds(x)), flows.owns(id), state().phases[0]!.agents.map((a) => a.tree)], [trees, [false, false], false, [undefined, undefined]])
 }))
+
+test('nobody starts beside agents that took too long and do not stop', { skip }, async (t) => {
+  const phases = [{ title: 'Írás', agents: [one('Gyors', { write: true }), one('Lassú', { write: true, task: 'VAR' })] }, { title: 'Ellenőrzés', agents: [one('Olvasó', { on: 'Gyors' })] }]
+  await bench(async ({ box, flows, state, tidied, stuck, clock }) => {
+    const end = ended(flows, { title: 'Javítás', phases })
+    await until(t, () => (state() as BlueWorkflow | undefined)?.phases[0]!.agents.map((a) => a.state).join() === 'done,working')
+    writeFileSync(path.join(box, 'deaf'), '')
+    clock.skew = PHASE_MS + 1000
+    const w = await end
+    assert.deepEqual([w.state, w.phases.map((p) => p.agents.map((a) => a.state)), stuck.length, tidied], ['failed', [['done', 'failed'], ['skipped']], 1, []])
+    assert.equal(lines(box, 'tasks').length, 2)
+    rmSync(path.join(box, 'deaf'))
+    await until(t, () => tidied.length === 2)
+    assert.equal(flows.ends(), false)
+  })
+  // The owner's stop while that is going on: told once, and everything is tidied once.
+  await bench(async ({ box, flows, state, tidied, stuck, clock }) => {
+    await flows.start(workflowAsk({ title: 'Javítás', phases }, real) as WorkflowAsk, () => undefined)
+    await until(t, () => (state() as BlueWorkflow | undefined)?.phases[0]!.agents.map((a) => a.state).join() === 'done,working')
+    writeFileSync(path.join(box, 'deaf'), '')
+    clock.skew = PHASE_MS + 1000
+    await until(t, () => lines(box, 'calls').some((l) => l.startsWith('stop ')))
+    flows.stop()
+    await until(t, () => stuck.length > 0)
+    for (let i = 0; i < 5; i++) await settle()
+    assert.deepEqual([stuck.length, tidied], [1, []])
+    rmSync(path.join(box, 'deaf'))
+    await until(t, () => tidied.length > 0)
+    for (let i = 0; i < 5; i++) await settle()
+    assert.equal(tidied.length, 2)
+  })
+})
 
 test('it works in the folder of the tree that was asked for; a path the program cannot read, or a full disk, starts nothing', { skip }, async () => {
   await bench(async ({ box, flows, tidied }) => {
@@ -499,6 +538,27 @@ test('after a restart of the app its agents are ended, and BLUE hears of it', { 
   await until(t, () => /a munkafolyamat félbeszakadt/.test(r.told()))
 }))
 
+async function blueRests(t: TestContext, r: Rig): Promise<void> {
+  const { id } = (await r.state()).run!
+  await until(t, async () => { writeFileSync(path.join(r.box, 'blue', 'runs', id, 'blue', 'activity'), 'done'); return (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working' })
+}
+test('a stop that was of no use goes on after a restart, and an update waits for it', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.fcc = program(r.box)
+  await r.tool('run_workflow', waiting)
+  await r.call('blue.answer', (await asked(r)).id, true)
+  await until(t, async () => (await r.state()).run!.workflow?.phases[0]!.agents[0]!.state === 'working')
+  const state = (): string => lines(r.box, readdirSync(r.box).find((f) => f.startsWith('state-'))!)[0]!
+  writeFileSync(path.join(r.box, 'deaf'), '')
+  await r.tool('stop_workflow')
+  await until(t, () => r.notices.includes('Nem állt le minden ügynök'))
+  await blueRests(t, r)
+  assert.deepEqual([r.busy(true), state()], [true, 'running'])
+  await r.restart()
+  assert.equal(state(), 'running')
+  rmSync(path.join(r.box, 'deaf'))
+  await until(t, () => state() === 'stopped')
+}))
+
 test('BLUE gives its agents nothing the owner has not seen, and is told when a stop was of no use', { skip }, (t) => rig(t, true, async (r) => {
   r.knobs.fcc = program(r.box)
   await r.tool('run_workflow', waiting)
@@ -521,11 +581,10 @@ test('a new version of the app waits for the workflow, also when BLUE rests and 
   await r.tool('run_workflow', waiting)
   await r.call('blue.answer', (await asked(r)).id, true)
   await until(t, async () => (await r.state()).run!.workflow?.phases[0]!.agents[0]!.state === 'working')
-  const { id } = (await r.state()).run!
-  await until(t, async () => { writeFileSync(path.join(r.box, 'blue', 'runs', id, 'blue', 'activity'), 'done'); return (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working' })
+  await blueRests(t, r)
   assert.equal(r.busy(true), true)
   await r.tool('stop_workflow')
-  assert.equal(r.busy(true), false)
+  await until(t, () => !r.busy(true))
 }))
 
 test('without the switch for the computer the phone neither sees a workflow nor stops it', { skip }, (t) => rig(t, false, async (r) => {

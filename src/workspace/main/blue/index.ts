@@ -2499,6 +2499,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           restorePlan()
           restoreIdeas()
           if (flows.stop()) void toldByApp('Az app újraindult, a munkafolyamat félbeszakadt, a még futó ügynökeit leállítottam. Mondd el a tulajdonosnak, és ha még kell, kérd újra.')
+          else flows.again()
           return
         } catch (err) {
           if (disposed) return // the app is closing: the team goes on
@@ -3502,7 +3503,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     busy: (asked = false): boolean => {
       const r = run()
       // These live in this app's memory only, also after the run has ended.
-      if (starting || flowRuns() || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || awaited.size > 0 || planOpen || grantNow() || phone?.busy()) return true
+      if (starting || flowRuns() || flows.ends() || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || awaited.size > 0 || planOpen || grantNow() || phone?.busy()) return true
       if (r?.state !== 'running') return false
       if (r.agents.find((a) => a.id === BLUE_ID)?.state === 'working' || activeWorkers(r).some((a) => a.state === 'working') || r.ideas?.state === 'running') return true
       // What the agents of this run began with is known to this app only: BLUE may still check or merge their work.
