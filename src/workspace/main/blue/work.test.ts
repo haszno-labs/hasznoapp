@@ -446,6 +446,19 @@ test('an earlier piece of work goes on with a new agent, only while nobody is in
   assert.equal(opened.length, 1)
 }))
 
+test('a tree in which an agent of a workflow works is not taken away, though no panel stands in it', { skip }, sandbox(async ({ repo, trees, work }) => {
+  const t = await trees.create(repo, 'Rajzó', undefined, 'claude')
+  let works = true
+  const w = work({ inUse: (tree) => works && tree === t.path })
+  const { m } = computer()
+  const id = (await w.list([]))[0]!.work.id
+  assert.equal((await w.find(id, m))!.busy, true)
+  assert.equal((await w.remove(id, m))!.removed, false)
+  works = false
+  assert.equal((await w.find(id, m))!.busy, false)
+  assert.equal((await w.remove(id, m))!.removed, true)
+}))
+
 test('a tree is removed only when nothing in it would be lost', { skip }, sandbox(async ({ repo, write, commit, trees, work }) => {
   const t = await trees.create(repo, 'Kosár')
   const w = work()

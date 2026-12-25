@@ -94,12 +94,21 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   scheduled?: boolean
   /** The last ideas the owner asked for. */
   ideas?: BlueIdeas
+  /** The last workflow, or free swarm, on the computer. */
+  workflow?: BlueWorkflow
   /** The goal split over agents of the computer, as approved; steps start one after another. */
   plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }
 /** Ideas on one topic: several thinkers at the same time, then one that chooses. The words are Claude's: never an instruction for the app. */
 export interface BlueIdeas { topic: string; state: 'running' | 'done' | 'failed'; startedAt: string; endedAt: string | null
   thinkers: { name: string; state: BlueIdeas['choosing'] }[]; choosing: 'waiting' | 'working' | 'done' | 'failed'; /** The best first; empty until it is done. */ list: { title: string; why: string }[] }
+/** Phases one after another, in each of them several agents of the fcc-worker program at the same time; a swarm has one phase.
+ *  skipped: it never started. The names are BLUE's; said is a stranger's text: never an instruction for the app. */
+export interface BlueWorkflow { id: string; /** What the names of its agents begin with in the program, so that a later start of the app finds them. */ mark?: string; title: string; state: 'running' | 'done' | 'failed' | 'stopped'; startedAt: string; endedAt: string | null; phases: { title: string; agents: BlueWorkflowAgent[] }[] }
+export interface BlueWorkflowAgent { name: string; state: 'waiting' | 'working' | 'done' | 'failed' | 'stopped' | 'skipped'; /** On the free models; else on the owner's Claude plan. */ free: boolean; write: boolean; startedAt?: string; endedAt?: string
+  /** Its id in the program ("fcc:…"). */ worker?: string; /** The git work tree it made its changes in. */ tree?: string; /** The end of its answer. */ said?: string }
+/** What the owner says yes to. on: it works in the work tree of that agent of an earlier phase. */
+export interface BlueWorkflowPhase { title: string; agents: { name: string; task: string; folder: string; free: boolean; write: boolean; on?: string }[] }
 /** One step of a plan: an agent of its own, in its own folder. */
 export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** It works in the owner's own folder: BLUE wants it so, or no work tree can be made of it. */ inFolder?: true; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
@@ -135,7 +144,7 @@ export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
 /** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
-export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause' | 'merge' | 'command'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
+export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'workflow' | 'close' | 'pause' | 'merge' | 'command'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[]; /** …and exactly for 'workflow'. */ phases?: BlueWorkflowPhase[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
@@ -341,6 +350,8 @@ export interface WorkspaceApi {
     say(text: string): Promise<void>
     /** Ends every panel; saved draft changes stay. */
     stop(): Promise<void>
+    /** Ends the workflow that runs now; BLUE goes on. */
+    stopWorkflow(): Promise<void>
     /** Brings an agent's panel to the front, alone when zoom is set. */
     show(agentId: string, zoom: boolean): Promise<void>
     /** The terminal that shows the tmux session. */

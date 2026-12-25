@@ -81,6 +81,8 @@ export interface WorkDeps {
   /** The owner's projects in the app: a new piece of work starts in one of these only. */
   projects(): Promise<{ name: string; path: string }[]>
   room(program: 'claude' | 'codex'): Promise<MayStart>
+  /** An agent without a panel works in this tree: one of a workflow. */
+  inUse?(tree: string): boolean
   /** The folders of the app's own terminals. */
   terminals(): string[]
   /** Something nobody waited for is known now, or stands differently. */
@@ -428,7 +430,7 @@ export function createWork(deps: WorkDeps): {
 
   const treeOf = async (id: unknown): Promise<MadeTree | undefined> => (await deps.trees.list()).find((t) => workId(t) === id)
   /** An agent is on its way into it, or the tree is on its way out. */
-  const taken = (t: MadeTree): boolean => held.has(t.path) || leaving.has(t.path)
+  const taken = (t: MadeTree): boolean => held.has(t.path) || leaving.has(t.path) || !!deps.inUse?.(t.path)
 
   return {
     stand,
