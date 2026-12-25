@@ -1,17 +1,22 @@
 // Browser spaces whose agent is gone: the owner marks what may be closed. Nothing is closed without the button.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AppWindow, TriangleAlert } from 'lucide-react'
 import type { BlueTidy, BlueTidyItem } from '../../types'
 import { api } from '../api'
 import { ageOf } from './tidyText'
 import { Btn, type OnError } from './parts'
 
+/** The list leaves the screen while an ask is up, and the owner's marks must still stand when it is back. */
+let left: { first: Set<string>; clicked: Record<string, boolean> } | null = null
+
 export function Tidy({ tidy, onError }: { tidy: BlueTidy; onError: OnError }) {
   const { items, unknown, result } = tidy
   /** One that arrives later is not chosen: it could slip in right before the click. */
-  const [first] = useState(() => new Set(items.map((x) => x.id)))
+  const [before] = useState(() => left && items.some((x) => left!.first.has(x.id) || x.id in left!.clicked) ? left : { first: new Set(items.map((x) => x.id)), clicked: {} })
+  const { first } = before
   /** What the owner has clicked; the rest stands as proposed: chosen only without a mark. */
-  const [clicked, setClicked] = useState<Record<string, boolean>>({})
+  const [clicked, setClicked] = useState(before.clicked)
+  useEffect(() => { left = { first, clicked } }, [first, clicked])
   const [busy, setBusy] = useState(false)
   const chosen = (x: BlueTidyItem): boolean => clicked[x.id] ?? (first.has(x.id) && x.marks.length === 0)
   const ids = items.filter(chosen).map((x) => x.id)

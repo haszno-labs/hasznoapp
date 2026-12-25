@@ -19,7 +19,7 @@ import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolC
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
 import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, workOf, type Choice, type FarWork } from './far'
-import { judge, lookAtPane, readProcs, type Verdict } from './space-owner'
+import { judgeSpace, lookAtPane, readProcs, type Verdict } from './space-owner'
 import { createTidy, REST_MS, type Space } from './tidy'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
@@ -655,7 +655,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     spaces: async () => (await browser()).tidyList(now() - REST_MS),
     owners: deps.spaceOwners ?? (async (spaces) => {
       const [procs, tmux] = await Promise.all([readProcs(), deps.find('tmux')])
-      return Promise.all(spaces.map(async (s) => judge(s, procs, s.pane ? await lookAtPane(tmux, s.pane, procs) : 'unknown')))
+      return Promise.all(spaces.map((s) => judgeSpace(s, procs, (pane) => lookAtPane(tmux, pane, procs))))
     }),
     close: async (space) => (await browser()).tidyClose(space)
   })

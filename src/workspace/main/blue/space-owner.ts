@@ -24,8 +24,10 @@ export interface Proc {
 }
 /** gone: tmux says so. startedAt: of the panel's first program; null when it was not seen. */
 export type PaneLook = 'gone' | 'unknown' | { startedAt: number | null }
-/** The browser writes down who opened a space, and only that a later run used it (`reused`), not whose run that was. */
+/** An older browser writes down who opened a space, and only that a later run used it (`reused`), not whose run that was. */
 export interface Opened { session: string | null; pane: PaneRef | null; createdAt: number; reused: boolean }
+/** One who worked in it, and when last. */
+export interface User { session: string | null; pane: PaneRef | null; at: number }
 export interface Verdict { state: 'orphan' | 'alive' | 'unknown'; /** For the owner. */ why: string }
 
 /** The kernel counts in hundredths from its start, whose own time is a whole second: near the line a program counts as the older one. */
@@ -80,6 +82,13 @@ export function judge(space: Opened, procs: readonly Proc[] | null, look: PaneLo
   if (look.startedAt === null) return unknown('Nem látszik, mióta van meg a panelje.')
   if (look.startedAt > createdAt + SLACK_MS) return { state: 'orphan', why: 'Az ügynök panelje bezárult. A számát azóta egy másik panel kapta meg.' }
   return { state: 'orphan', why: session ? 'Az ügynök kilépett, a munkamenete nem fut. A panelje még megvan.' : 'Az ügynök kilépett. A panelje még megvan.' }
+}
+
+/** A newer browser lists everyone who worked in the space: it is left behind only when each of them surely is gone. */
+export async function judgeSpace(space: Opened & { users: readonly User[] | null }, procs: readonly Proc[] | null, look: (pane: PaneRef) => Promise<PaneLook>): Promise<Verdict> {
+  const each = space.users?.length ? space.users.map((u): Opened => ({ session: u.session, pane: u.pane, createdAt: u.at, reused: false })) : [space]
+  const said = await Promise.all(each.map(async (o) => judge(o, procs, o.pane ? await look(o.pane) : 'unknown')))
+  return said.find((v) => v.state === 'alive') ?? said.find((v) => v.state === 'unknown') ?? said.at(-1)!
 }
 
 const SESSION = /^(?:EGO_BROWSER_SESSION_ID|CLAUDE_CODE_SESSION_ID|CODEX_SESSION_ID|CODEX_THREAD_ID|OMX_SESSION_ID)=(.+)$/

@@ -11,7 +11,7 @@ import { awaited, closeScript, createTidy, listScript, marksOf, NO_MS, pageOf, p
 const NOW = Date.parse('2026-12-25T12:00:00Z')
 const clean: PageLook = { password: false, filled: false, signOut: false, traces: false, hidden: false }
 const space = (id: number, more: Partial<Space> = {}): Space => ({ id, name: `munka ${id}`, createdAt: NOW - 5 * 3_600_000, touchedAt: NOW - 3 * 3_600_000, ownership: 'agent', paused: false, running: false,
-  session: 's', pane: { id: `%${id}`, socket: '/tmp/x' }, reused: false, title: `Oldal ${id}`, urls: [`https://bolt${id}.hu/kosar?token=titkos`], looks: [clean], ...more })
+  session: 's', pane: { id: `%${id}`, socket: '/tmp/x' }, reused: false, users: null, title: `Oldal ${id}`, urls: [`https://bolt${id}.hu/kosar?token=titkos`], looks: [clean], ...more })
 const ORPHAN: Verdict = { state: 'orphan', why: 'Az ügynök panelje bezárult.' }
 
 function setUp(t: TestContext) {
@@ -190,12 +190,19 @@ test('the browser script lists without using a space, and does not look into one
   assert.doesNotMatch(listScript(3000) + closeScript(one!), /useTaskSpace|claimTaskSpace|takeOver|createTaskSpace|Input\./)
 })
 
+test('the users of a space are read, or nobody is named', async () => {
+  const users = [{ session: 's', pane: { id: '%1', socket: '/tmp/x' }, at: 1000 }, { session: null, pane: null, at: 2000 }]
+  const list = async (v: unknown): Promise<unknown> => parseList((await runScript(listScript(3000), [raw(1, { users: v })])).out)[0]!.users
+  assert.deepEqual(await list(users), users)
+  assert.deepEqual([await list(undefined), await list([]), await list([...users, 'x']), await list([{ session: 's' }])], [null, null, null, null])
+})
+
 test('the closing script closes exactly the unchanged space', async () => {
   const [want] = parseList((await runScript(listScript(3000), [raw(1)])).out)
   const end = async (spaces: Record<string, unknown>[], during?: () => void): Promise<[Closed, number[]]> => { const r = await runScript(closeScript(want!), spaces, during); return [parseClosed(r.out), r.closed] }
   assert.deepEqual(await end([raw(1), raw(2)]), ['closed', [1]])
   assert.deepEqual(await end([raw(2)]), ['gone', []])
-  for (const more of [{ touchedAt: 2001 }, { createdAt: 1001 }, { ownership: 'user' }, { session: 'z' }, { reusedByAnotherInvocation: true }, { pane: { id: '%2', socket: '/tmp/x' } }, { url: 'https://a.hu/masik' }, { runPids: [process.pid] }]) assert.deepEqual(await end([raw(1, more)]), ['used', []], JSON.stringify(more))
+  for (const more of [{ touchedAt: 2001 }, { createdAt: 1001 }, { ownership: 'user' }, { session: 'z' }, { reusedByAnotherInvocation: true }, { users: [{ session: 'z', pane: null, at: 1500 }] }, { pane: { id: '%2', socket: '/tmp/x' } }, { url: 'https://a.hu/masik' }, { runPids: [process.pid] }]) assert.deepEqual(await end([raw(1, more)]), ['used', []], JSON.stringify(more))
   // Its agent comes back while the page is looked into.
   const mine = raw(1)
   assert.deepEqual(await end([mine], () => { mine.touchedAt = 5000 }), ['used', []])
