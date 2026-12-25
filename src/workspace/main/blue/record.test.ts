@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -127,6 +127,53 @@ test('no key and no folder goes out, also where a text is cut, and Markdown keep
   assert.doesNotMatch(words(`${'"a",'.repeat(700)}"${KEY}${'b'.repeat(9000)}"`, 600), /ghp/)
 })
 
+test('a title is no password, whichever way a tool got it, and a key that stands across a cut is hidden before it', () => {
+  const calls = [{ password: 'Titok-2026!' }, { pass: 'Titok-2026!', user: 'bolt' }, { auth: { password: 'Titok 2026!' }, n: 1 }, { api_key: 're_12345_abc', to: 'x' }, { note: `kulcs ${KEY}`, query: 'ár' }]
+  const claude = claudeItems(calls.flatMap((input, i) => [use(`m${i}`, 'mcp__x__y', input)])), codex = codexItems(calls.map((input, i) => rollout('response_item', { type: 'function_call', name: 'y', call_id: `c${i}`, arguments: JSON.stringify(input) })))
+  for (const items of [claude, codex]) {
+    assert.deepEqual(items.map((i) => i.kind === 'tool' && i.title), ['', 'bolt', '', 'x', 'ár'])
+    assert.doesNotMatch(JSON.stringify(fitChat('record', items)), /Titok|re_1|ghp/)
+  }
+  for (let at = 150; at < 210; at++) assert.doesNotMatch(JSON.stringify(fitChat('record', codexItems([rollout('response_item', { type: 'custom_tool_call', name: 'js', call_id: 'c', input: `${'x '.repeat(at / 2)}${KEY} kész` })]))), /ghp/)
+})
+
+test('an edit within a key or a password shows neither, though what says so did not change', () => {
+  const body = (c: string): string => [`MII${c}vQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cK`, `${c}zEfYyjiWA4R4/M2bS1GB4t7NXp98C3SC6dVMvDuictGeurT8jNbvJZHtCSuYEvu`, `${c}mfK==`].join('\n')
+  const pem = (c: string): string => `-----BEGIN PRIVATE KEY-----\n${body(c)}\n-----END PRIVATE KEY-----`
+  const items = claudeItems([
+    use('e1', 'Edit', { file_path: '/home/x/id_rsa', old_string: pem('A'), new_string: pem('B') }), use('e2', 'Edit', { file_path: 'a.yml', old_string: 'password:\n  regi-Jelszo1', new_string: 'password:\n  uj-Jelszo2' }),
+    use('e3', 'MultiEdit', { file_path: 'a.yml', edits: [{ old_string: pem('A'), new_string: pem('B') }, { old_string: 'a\nb', new_string: 'a\nc' }] }), use('e4', 'Edit', { file_path: 'a', old_string: body('A'), new_string: body('B') })
+  ])
+  const shown = JSON.stringify(fitChat('record', items))
+  assert.doesNotMatch(shown, /Jelszo|MII|zEfY|mfK/)
+  assert.deepEqual(items.map((i) => i.kind === 'tool' && [i.input, i.added, i.removed]).slice(0, 3), [['[elrejtve]', 3, 3], ['[elrejtve]', 1, 1], ['[elrejtve]\n-b\n+c', 4, 4]])
+})
+
+test('a path with spaces, or the home folder itself, keeps no name of a folder', () => {
+  const [item] = fitChat('record', claudeItems([use('t', 'mcp__fs__list', { path: '/home/x/Ügyfelek Kft/2026 számla/a b.pdf', cwd: '/home/x', body: { note: 'egy\n/home/x/ugyfel-kft/a.pdf' } })])).items
+  assert.deepEqual(bare([item!]), [{ kind: 'tool', tool: 'mcp__fs__list', title: '…/a b.pdf', state: 'working', input: 'path: …/a b.pdf\ncwd: ~\nbody: {"note":"egy\\n…/a.pdf"}' }])
+  assert.equal(claudeItems([use('r', 'Read', { file_path: '/home/x' })]).map((i) => i.kind === 'tool' && i.title)[0], '~')
+})
+
+test('a time the server would not take is left out, not the item', () => {
+  for (const timestamp of ['+012026-12-25T10:00:00Z', '-000001-01-01T00:00:00Z', 'tegnap', 5, null]) assert.deepEqual(Object.keys(claudeItems([user('x', { timestamp })])[0]!), ['id', 'kind', 'text'], String(timestamp))
+  assert.equal(claudeItems([user('x', { timestamp: '2026-12-25T10:00:00+01:00' })])[0]!.at, '2026-12-25T09:00:00.000Z')
+})
+
+test('a hostile record is no burden for either parser: each text is looked at once', () => {
+  const long = (t: string): string => t.repeat(500_000 / t.length)
+  for (const t of ['<system-reminder ', '<system-reminder>', '</system-reminder ', '<system-reminder></system-reminder ', '<pasted_content ', '<image ', '<oai-mem-citation>', '<command-name>/x</command-name><command-args>', '\n', '/', 'a-token-', '"/a ', '\n[kép]', 'Output:', '*** Update File: a\n']) {
+    const text = long(t), began = Date.now()
+    const both = [
+      claudeItems([user(text), use('t', 'Bash', { command: text }), result('t', text), use('e', 'Edit', { file_path: text, old_string: text, new_string: `${text}x` }), use('m', 'mcp__a__b', { [text.slice(0, 5000)]: text, ...Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, t])) }), queued(text), agent(text)]),
+      codexItems([message('user', text), message('assistant', text), event('user_message', { message: text }), rollout('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'c', input: text }), rollout('response_item', { type: 'function_call', name: 'x', call_id: 'd', arguments: text }), rollout('response_item', { type: 'function_call_output', call_id: 'd', output: text })])
+    ]
+    for (const items of both) fitChat('record', items)
+    // One of these texts alone took ten seconds when a pattern began anew at every place.
+    assert.ok(Date.now() - began < 4000, `${JSON.stringify(t)}: ${Date.now() - began} ms`)
+  }
+})
+
 test('texts are cut between characters and with a sign, a cut code block is closed, and a long text without spaces is no burden', () => {
   const long = words(`\`\`\`ts\n${'😀 '.repeat(9000)}`, 8000)
   assert.ok(long.length <= 8000)
@@ -169,13 +216,15 @@ function box() {
   const put = (file: string, text: string): string => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); return file }
   const seen: string[] = []
   let now = 0
-  const make = (system: string | null = proc) => createRecords({ home, proc: system, now: () => now, read: async (id) => { seen.push(id); return 'a képernyő' } })
+  /** When each process began, where a session's note does not tell. */
+  const born = new Map<number, number>()
+  const make = (system: string | null = proc) => createRecords({ home, proc: system, now: () => now, born: async (pid) => born.get(pid) ?? null, read: async (id) => { seen.push(id); return 'a képernyő' } })
   return {
-    root, home, seen, make, put, records: make(), later: (ms: number): void => { now += ms },
-    process(pid: number, o: { env?: string[]; comm?: string; children?: number[]; files?: string[]; begun?: number } = {}): void {
+    root, home, seen, born, make, put, records: make(), later: (ms: number): void => { now += ms },
+    process(pid: number, o: { env?: string[]; /** Its command line. */ cmd?: string[]; children?: number[]; files?: string[]; begun?: number } = {}): void {
       const dir = path.join(proc, String(pid))
       put(path.join(dir, 'environ'), ['A=1', ...o.env ?? []].join('\0'))
-      put(path.join(dir, 'comm'), `${o.comm ?? 'claude'}\n`)
+      put(path.join(dir, 'cmdline'), `${(o.cmd ?? ['claude']).join('\0')}\0`)
       put(path.join(dir, 'stat'), `${pid} (a (b) c) S ${Array.from({ length: 18 }, () => 0).join(' ')} ${o.begun ?? 77} 0 0`)
       put(path.join(dir, 'task', String(pid), 'children'), `${(o.children ?? []).join(' ')} `)
       mkdirSync(path.join(dir, 'fd'), { recursive: true })
@@ -209,17 +258,50 @@ within('the settings folder of the process counts, a script around the program i
   b.session(1, S1, {}, own); b.record(S1, [user('fiók')], '-p', own)
   b.session(1, S2); b.record(S2, [user('alap')])
   assert.deepEqual(said((await b.records.chat(panel(1))).items), ['owner: fiók'])
-  b.process(3, { comm: 'bash', children: [4] }); b.process(4)
+  b.process(3, { cmd: ['/bin/bash', '/home/x/bin/claude'], children: [4] }); b.process(4)
   b.session(4, S2)
   assert.deepEqual(said((await b.records.chat(panel(3))).items), ['owner: alap'])
   // A Claude Code of its own that this one has started is another conversation.
-  b.process(5, { children: [4] })
-  assert.equal((await b.records.chat(panel(5))).source, 'screen')
+  b.process(5, { children: [4] }); b.process(7, { cmd: ['bash', '-c', 'claude -p x'], children: [4] })
+  for (const pid of [5, 7]) assert.equal((await b.records.chat(panel(pid))).source, 'screen')
   b.process(6, { begun: 99 }); b.session(6, S2)
   assert.equal((await b.records.chat(panel(6))).source, 'screen')
   // Where processes tell nothing of themselves, the accounts' folders are looked through; the newest note counts.
-  b.session(1, S1, { startedAt: 5 }, own)
+  b.born.set(1, 1_000_000)
+  b.session(1, S1, { startedAt: 1_002_000 }, own); b.session(1, S2, { startedAt: 1_001_000 })
   assert.deepEqual(said((await b.make(null).chat(panel(1))).items), ['owner: fiók'])
+})
+
+within('a note that does not say which process wrote it counts only when it is no older than the process', async (b) => {
+  b.process(1); b.record(S1, [user('egyes')])
+  const shown = async (system?: null): Promise<string> => (await b.make(system).chat(panel(1))).source
+  for (const system of [undefined, null]) {
+    b.session(1, S1, { procStart: undefined, startedAt: 5_000_000 })
+    // Nobody can say when it began; it began long after the note; a little before it, as it should.
+    b.born.delete(1)
+    assert.equal(await shown(system), 'screen')
+    b.born.set(1, 9_000_000)
+    assert.equal(await shown(system), 'screen')
+    b.born.set(1, 4_998_000)
+    assert.equal(await shown(system), 'record')
+    b.session(1, S1, { procStart: undefined })
+    assert.equal(await shown(system), 'screen')
+  }
+  // The system itself says it of a real process.
+  const mine = createRecords({ home: b.home, proc: null, read: async () => 'a képernyő' })
+  b.session(process.pid, S1, { startedAt: Date.now() })
+  assert.equal((await mine.chat(panel(process.pid))).source, 'record')
+  b.session(process.pid, S1, { startedAt: Date.now() - 24 * 3_600_000 })
+  assert.equal((await mine.chat(panel(process.pid))).source, 'screen')
+})
+
+within('in a panel BLUE opened, a conversation from before is taken up again: its first words are not BLUE\'s', async (b) => {
+  b.process(1); b.record(S1, [user('feladat')])
+  const first = async (): Promise<string[]> => said((await b.make().chat(panel(1, { own: true }))).items)
+  b.session(1, S1, { startedAt: Date.parse(AT) - 2000 })
+  assert.deepEqual(await first(), ['blue: feladat'])
+  b.session(1, S1, { startedAt: Date.parse(AT) + 3_600_000 })
+  assert.deepEqual(await first(), ['owner: feladat'])
 })
 
 within('without a record that is certainly its own, the screen is all there is', async (b) => {
@@ -229,11 +311,14 @@ within('without a record that is certainly its own, the screen is all there is',
   for (const a of [panel(1), panel(2), panel(3), panel(undefined), panel(9), panel(1, { kind: 'codex' })]) assert.deepEqual(await b.records.chat(a), { source: 'screen', items: [{ id: 'screen', kind: 'screen', text: 'a képernyő' }] })
 })
 
-within('only the end of a long record is read, and nothing of one that has not changed', async (b) => {
+/** Lines nobody sees, so many megabytes of them. */
+const noise = (mb: number): string[] => Array.from({ length: mb * 100 }, () => line({ type: 'attachment', attachment: { type: 'x', data: 'x'.repeat(10_400) } }))
+
+within('a long record is read back from its end until there is enough of it, and nothing of one that has not changed', async (b) => {
   b.process(1); b.session(1, S1)
-  const file = b.record(S1, [user('eleje'), ...Array.from({ length: 300 }, () => line({ type: 'attachment', attachment: { type: 'x', data: 'x'.repeat(10_000) } })), user('ékezetes vége')])
+  const file = b.record(S1, [user('eleje'), ...noise(3), user('ékezetes vége')])
   const first = await b.records.chat(panel(1))
-  assert.deepEqual([said(first.items), first.more], [['owner: ékezetes vége'], true])
+  assert.deepEqual([said(first.items), first.more], [['owner: eleje', 'owner: ékezetes vége'], undefined])
   assert.equal(await b.records.chat(panel(1)), first)
   // The same size and time: it is not opened again, whatever stands there now.
   const s = statSync(file)
@@ -246,6 +331,40 @@ within('only the end of a long record is read, and nothing of one that has not c
   assert.deepEqual((await b.records.chat(panel(1))).items.map((i) => i.id), ['u-1'])
   b.record(S1, [user('egy', { uuid: 'u-1' }), user('kettő', { uuid: 'u-2' })])
   assert.deepEqual((await b.records.chat(panel(1))).items.map((i) => i.id), ['u-1', 'u-2'])
+})
+
+within('there is an end to reading back, a line that is too long costs only itself, and enough items are enough', async (b) => {
+  const picture = (mb: number): string => result('t', [{ type: 'image', source: { data: 'A'.repeat(mb * 1024 * 1024) } }])
+  const shown = async (lines: string[]): Promise<[string[], boolean | undefined]> => { b.record(S1, lines); const { items, more } = await b.make().chat(panel(1)); return [said(items), more] }
+  b.process(1); b.session(1, S1)
+  assert.deepEqual(await shown([user('messze'), ...noise(17), user('vége')]), [['owner: vége'], true])
+  // In the middle, and as the last one.
+  assert.deepEqual(await shown([user('egy'), picture(6), user('kettő'), picture(2), user('három')]), [['owner: egy', 'owner: kettő', 'owner: három'], undefined])
+  assert.deepEqual(await shown([user('egy'), user('kettő'), picture(6)]), [['owner: egy', 'owner: kettő'], undefined])
+  const [many, more] = await shown([user('messze'), ...noise(4), ...Array.from({ length: 250 }, (_, i) => user(`${i}`))])
+  assert.deepEqual([many.length, many[0], more], [ITEMS_MAX, 'owner: 50', true])
+})
+
+within('of a record that has grown only what is new is read; one that was written anew is read again', async (b) => {
+  b.process(1); b.session(1, S1)
+  const file = b.record(S1, [user('egy'), use('t', 'Bash', { command: 'ls' }), use('u', 'Bash', { command: 'sleep 9' })])
+  const shown = async (): Promise<string[]> => said((await b.records.chat(panel(1))).items)
+  assert.deepEqual(await shown(), ['owner: egy', 'tool: Bash ls working', 'tool: Bash sleep 9 working'])
+  // What was read is not looked at again: were it, these words would show.
+  const text = readFileSync(file, 'utf8')
+  writeFileSync(file, text.replace('egy', 'EGY'))
+  appendFileSync(file, `${result('t', 'a.ts')}\n${user('kettő')}\n{"type":"us`)
+  assert.deepEqual(await shown(), ['owner: egy', 'tool: Bash ls done', 'tool: Bash sleep 9 failed', 'owner: kettő'])
+  // The answer of a step from an earlier turn, and the line that was still being written.
+  truncateSync(file, statSync(file).size - 11)
+  appendFileSync(file, `${result('u', '')}\n${user('három')}`)
+  assert.deepEqual(await shown(), ['owner: egy', 'tool: Bash ls done', 'tool: Bash sleep 9 done', 'owner: kettő', 'owner: három'])
+  appendFileSync(file, `\n${agent('Kész.')}\n`)
+  assert.deepEqual((await shown()).slice(-2), ['owner: három', 'agent: Kész.'])
+  b.record(S1, [user('egészen más'), ...Array.from({ length: 9 }, (_, i) => user(`${i} ${'x'.repeat(500)}`))])
+  assert.equal((await shown())[0], 'owner: egészen más')
+  b.record(S1, [user('rövid')])
+  assert.deepEqual(await shown(), ['owner: rövid'])
 })
 
 within('a record that goes on in another folder is found there', async (b) => {
@@ -262,8 +381,14 @@ within('Codex: the record its real program holds open, not a helper\'s; two that
   const file = (name: string, ...lines: string[]): string => b.put(path.join(b.home, '.codex/sessions/2026/12/25', `rollout-${name}.jsonl`), lines.join('\n'))
   const meta = (source: unknown): string => rollout('session_meta', { id: 'x', source })
   const main = file('a', meta('cli'), event('user_message', { message: 'fő' })), helper = file('b', meta({ subagent: { thread_spawn: {} } }), event('user_message', { message: 'segéd' })), other = file('c', meta('cli'), event('user_message', { message: 'más' }))
-  b.process(1, { comm: 'node', children: [2] }); b.process(2, { comm: 'codex', files: [main, helper], children: [3] }); b.process(3, { comm: 'codex', files: [other] })
-  assert.deepEqual(said((await b.records.chat(panel(1, { kind: 'codex' }))).items), ['owner: fő'])
-  b.process(4, { comm: 'codex', files: [main, other] })
-  assert.equal((await b.records.chat(panel(4, { kind: 'codex' }))).source, 'screen')
+  const codex = async (pid: number): Promise<string[]> => said((await b.records.chat(panel(pid, { kind: 'codex' }))).items)
+  b.process(1, { cmd: ['node', '/usr/lib/node_modules/.bin/codex'], children: [2] }); b.process(2, { cmd: ['/x/codex'], files: [main, helper], children: [3] }); b.process(3, { cmd: ['codex', 'exec'], files: [other] })
+  b.process(8, { cmd: ['bash', '/home/x/bin/codex'], children: [9, 1] }); b.process(9, { cmd: ['sleep', '9'] })
+  for (const pid of [1, 2, 8]) assert.deepEqual(await codex(pid), ['owner: fő'])
+  b.process(4, { cmd: ['codex'], files: [main, other] })
+  // One that holds only a helper's, and one that has none yet and runs another in a shell.
+  b.process(5, { cmd: ['codex'], files: [helper] })
+  b.process(6, { cmd: ['codex'], children: [7] }); b.process(7, { cmd: ['bash', '-lc', 'codex exec x'], children: [3] })
+  b.process(10, { cmd: ['node', '/x/codex.js'], children: [6, 7] })
+  for (const pid of [4, 5, 6, 10]) assert.deepEqual(await codex(pid), ['screen: a képernyő'], String(pid))
 })

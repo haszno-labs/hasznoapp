@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { homedir } from 'node:os'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
 import { CHOICE_MAX, choiceId, createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short } from './far'
@@ -93,5 +94,14 @@ test('no folder of the computer goes out in a last line, and a web address stays
   for (const [line, told] of [
     ['cwd:/home/x/ugyfelek/titkos-kft', 'cwd:…/titkos-kft'], ['at file:///home/x/ugyfelek/a.js:3', 'at …/a.js:3'], ['Read(~/munka/titok/b.ts)', 'Read(…/b.ts)'],
     ['error in /home/x/a.ts:1:2', 'error in …/a.ts:1:2'], ['nézd: https://haszno.com/app/blue és api/src/blue', 'nézd: https://haszno.com/app/blue és api/src/blue'], ['http://localhost:5173/a/b', 'http://localhost:5173/a/b'],
+    // After a line break inside JSON or an option, with two strokes, in another program's address, and in quotes with spaces.
+    ['{"file":"a\\n/home/x/ugyfel-kft/b.pdf"}', '{"file":"a\\n…/b.pdf"}'], ['gcc -I/home/x/ugyfel-kft/inc -L~/ugyfel-kft/lib', 'gcc -I…/inc -L…/lib'], ['//home/x/ugyfel-kft/a', '…/a'], ['vscode://file/home/x/ugyfel-kft/a.ts:3', '…/a.ts:3'],
+    ['ls "/home/x/Ügyfelek Kft/2026 számla/a.pdf" b', 'ls "…/a.pdf" b'], ['ls /home/x/Ügyfelek\\ Kft/a.pdf', 'ls …/a.pdf'], ['cat $HOME/ugyfel-kft/a', 'cat …/a'],
+    // The home folder's name is somebody's name.
+    ['cd /home/x && ls /Users/x/', 'cd ~ && ls ~/'], ['A /home/x. Kész', 'A ~. Kész'],
+    ['postgres://[elrejtve]@db/x/y wss://a.hu/b/c //cdn.a.hu/b/c.js // src/a/b', 'postgres://[elrejtve]@db/x/y wss://a.hu/b/c //cdn.a.hu/b/c.js // src/a/b'], ['--- a/src/x.ts </div></section>', '--- a/src/x.ts </div></section>']
   ] as const) assert.equal(short(line), told)
+  // …and this computer's own goes out nowhere, unless it says nothing (/root).
+  const home = homedir()
+  if (/^\/[^/]+\/./.test(home)) assert.equal(short(`${home} http://localhost${home}/a ${home.replace(/[^A-Za-z0-9]/g, '-')}-bolt ${home}bolt/a`), '~ http://localhost~/a ~-bolt …/a')
 })

@@ -9,6 +9,8 @@ const WANTED_MAX = 3
 const FORGET_MS = 60_000
 /** What the server refuses for what it is goes up again after this, unless it has changed. */
 const REFUSED_MS = 60_000
+/** Too many in this minute, a fault of the server or no network: nothing goes up for so long, twice as long each time, up to the second. */
+const REST_MS = 5000, REST_MAX = 30_000
 /** A server that knew no chats is asked again after this. */
 const NONE_MS = 60 * 60_000
 
@@ -25,14 +27,18 @@ export interface ChatLook {
 }
 
 export function createChatSender(deps: { now(): number; log(message: string, err?: unknown): void }) {
-  let wanted: string[] = [], askedAt = -Infinity, busy = false, noneUntil = -Infinity
+  let wanted: string[] = [], askedAt = -Infinity, busy = false, noneUntil = -Infinity, faults = 0, restUntil = -Infinity
   /** What the server has for certain, by panel. It deletes a chat when it likes: one it may have deleted must not stand here. */
   const sent = new Map<string, string>()
   const refused = new Map<string, { body: string; at: number }>()
   let stop = new AbortController()
+  /** The one on its way. */
+  let going: string | null = null
 
   async function round(ids: readonly string[], look: ChatLook, signal: AbortSignal): Promise<void> {
     const over = (): boolean => signal.aborted || !look.same()
+    const rest = (): void => { restUntil = deps.now() + Math.min(REST_MAX, REST_MS * 2 ** Math.min(faults++, 5)) }
+    let fault = false
     for (const id of ids) {
       if (!wanted.includes(id)) continue
       const chat = await look.read(id).catch((err) => { deps.log('blue: phone chat', err); return null })
@@ -40,16 +46,19 @@ export function createChatSender(deps: { now(): number; log(message: string, err
       if (!chat) continue
       const body = JSON.stringify(chat), no = refused.get(id)
       if (sent.get(id) === body || (no?.body === body && deps.now() - no.at < REFUSED_MS)) continue
-      const status = await look.send(id, chat, signal).catch((err) => { if (!signal.aborted) deps.log('blue: phone chat', err); return 0 })
+      going = id
+      const status = await look.send(id, chat, signal).catch((err) => { if (!signal.aborted) deps.log('blue: phone chat', err); return 0 }).finally(() => { going = null })
       if (over()) return
-      if (status === 204) { sent.set(id, body); continue }
+      if (status === 204) { sent.set(id, body); faults = 0; continue }
       sent.delete(id)
       if (status === 404) { noneUntil = deps.now() + NONE_MS; return } // an older server
       if (status === 400 || status === 413) refused.set(id, { body, at: deps.now() })
       // Nobody looks at this one any more (409), or a fault of the server: the next sync says whether it is still wanted.
       // Too many in this minute, or no network: that goes for the others too.
-      else if (status === 429 || !status) return
+      else if (status === 429 || !status) return rest()
+      else if (status !== 409) fault = true
     }
+    if (fault) rest()
   }
 
   return {
@@ -58,13 +67,16 @@ export function createChatSender(deps: { now(): number; log(message: string, err
       const at = deps.now()
       if (at - askedAt > FORGET_MS) sent.clear()
       askedAt = at
+      // The owner has just opened one: they look at it now.
+      if (ids.some((id) => !wanted.includes(id))) { faults = 0; restUntil = -Infinity }
       wanted = ids
       for (const kept of [sent, refused]) for (const id of kept.keys()) if (!ids.includes(id)) kept.delete(id)
-      if (busy || !ids.length || at < noneUntil) return
+      if (going !== null && !ids.includes(going)) { stop.abort(); stop = new AbortController() }
+      if (busy || !ids.length || at < noneUntil || at < restUntil) return
       busy = true
       void round(ids, look, stop.signal).catch((err) => deps.log('blue: phone chat', err)).finally(() => { busy = false })
     },
-    /** Another key, or the switch turned off: nothing on its way may arrive. */
+    /** Another key, or a switch turned off: nothing on its way may arrive. */
     forget(): void {
       stop.abort()
       stop = new AbortController()
@@ -72,6 +84,8 @@ export function createChatSender(deps: { now(): number; log(message: string, err
       sent.clear()
       refused.clear()
       noneUntil = -Infinity
+      faults = 0
+      restUntil = -Infinity
     }
   }
 }

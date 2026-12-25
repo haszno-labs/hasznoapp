@@ -639,7 +639,7 @@ test('the owner writes from the phone to a panel that asks nothing, also between
 test('a panel\'s own conversation goes to the phone while its chat is open there, and never without the second switch', { skip }, (t) => rig(t, false, async (r) => {
   const put = (file: string, text: string): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text) }
   const session = '11111111-1111-4111-8111-111111111111'
-  put(path.join(r.box, '.claude/sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: session }))
+  put(path.join(r.box, '.claude/sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: session, startedAt: Date.now() }))
   put(path.join(r.box, '.claude/projects/-x', `${session}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u-1', message: { role: 'user', content: 'A tulajdonos üzenete telefonról: Kész?' } }))
   r.knobs.agents = [agent(1, { pid: process.pid }), agent(2)]
   const [one, two] = r.knobs.agents.map(taskId) as [string, string]
@@ -669,6 +669,14 @@ test('a panel\'s own conversation goes to the phone while its chat is open there
   r.phone.wanted = [one, two]
   for (let i = 0; i < 5; i++) await settle()
   assert.equal(r.phone.chats.length, 2)
+  // Nobody has the page open, so the next sync is a minute away: the server hears of the switch at once all the same.
+  r.phone.wanted = undefined
+  r.phone.poll = 60
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => r.phone.state?.panels?.every((p) => p.chat) === true)
+  for (let i = 0; i < 5; i++) await settle()
+  await r.call('blue.machinePhoneWords', false)
+  await until(t, () => r.phone.state?.panels?.every((p) => !p.chat) === true)
   await r.call('blue.phone', false)
 }))
 

@@ -16,7 +16,7 @@ function rig() {
   let timers: { at: number; fn: () => void }[] = []
   const sent: Sent[] = [], read: string[] = []
   const t = {
-    key: 'k1', chats: undefined as unknown, words: new Map<string, string>([[A, 'egy'], [B, 'kettő']]), panels: [panel(A), panel(B)] as NonNullable<PhoneState['panels']>, questions: [] as NonNullable<PhoneState['questions']>,
+    key: 'k1', poll: 3, pulls: undefined as PhoneState['pulls'], chats: undefined as unknown, words: new Map<string, string>([[A, 'egy'], [B, 'kettő']]), panels: [panel(A), panel(B)] as NonNullable<PhoneState['panels']>, questions: [] as NonNullable<PhoneState['questions']>,
     reading: (async () => undefined) as (id: string) => Promise<unknown>, status: (async () => 204) as (s: Sent) => Promise<number>, sync: ((_s: PhoneState | undefined) => 200) as (s: PhoneState | undefined) => number,
     sent, read, ups: (): [string, string][] => sent.flatMap((s) => s.chat ? [[s.chat.agent, (s.chat.chat.items[0] as { text: string }).text] as [string, string]] : []), syncs: (): number => sent.filter((s) => !s.chat).length
   }
@@ -27,10 +27,10 @@ function rig() {
       const s: Sent = { key: (init.headers as Record<string, string>).authorization!.slice(7), signal: init.signal!, ...(url.endsWith('/api/blue/device/chat') ? { chat: body! } : { state: body?.state }) }
       sent.push(s)
       if (s.chat) return new Response(null, { status: await t.status(s) })
-      return new Response(JSON.stringify({ commands: [], pollSeconds: 3, ...(t.chats === undefined ? {} : { chats: t.chats }) }), { status: t.sync(s.state) })
+      return new Response(JSON.stringify({ commands: [], pollSeconds: t.poll, ...(t.chats === undefined ? {} : { chats: t.chats }) }), { status: t.sync(s.state) })
     }) as typeof fetch,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: 'cél', summary: null, agents: [], messages: [], approvals: 0, asks: [], panels: t.panels, questions: t.questions }),
+    view: async () => ({ status: 'running', shop: null, goal: 'cél', summary: null, agents: [], messages: [], approvals: 0, asks: [], panels: t.panels, questions: t.questions, ...(t.pulls ? { pulls: t.pulls } : {}) }),
     picture: () => null, shops: async () => [], command: async () => undefined, explain: () => '',
     chat: async (_key, id) => { read.push(id); await t.reading(id); const text = t.words.get(id); return text === undefined ? null : chat(text) },
     memory: { device: () => DEVICE, find: () => undefined, answered: () => [], remember: () => true }, changed: () => undefined, log: () => undefined
@@ -48,7 +48,7 @@ function rig() {
     now = end
     await settle()
   }
-  return Object.assign(t, { phone, pass, /** The computer sleeps: no timer runs. */ sleep: (ms: number): void => { now += ms }, on: async (): Promise<void> => { await phone.set(true); await pass(0) } })
+  return Object.assign(t, { phone, pass, /** Until the clock says so. */ until: (at: number): Promise<void> => pass(at - now), /** The computer sleeps: no timer runs. */ sleep: (ms: number): void => { now += ms }, on: async (): Promise<void> => { await phone.set(true); await pass(0) } })
 }
 
 test('a chat goes up only while it is wanted, and only when it is different from the last time', async () => {
@@ -118,22 +118,39 @@ test('an older server is not asked again for an hour; one nobody looks at any mo
   assert.equal(t.ups().length, before + 1)
 })
 
-test('too many in a minute, a fault of the server or no network means the next sync, never sooner, and the link stays', async () => {
-  for (const [status, perSync] of [[429, 1], [0, 1], [503, 2], [500, 2]] as const) {
+test('after too many in a minute, a fault of the server or no network the next one waits, longer each time, and the link stays', async () => {
+  for (const [status, perRound] of [[429, 1], [0, 1], [503, 2], [500, 2]] as const) {
     const t = rig()
     t.chats = [A, B]
     t.status = async () => { if (!status) throw new Error('nincs hálózat'); return status }
     await t.on()
-    await t.pass(2900)
-    assert.equal(t.ups().length, perSync, String(status))
-    await t.pass(100 + 4 * 3000)
-    assert.deepEqual([t.ups().length, t.syncs(), t.phone.status()], [6 * perSync, 6, { link: 'connected', note: null }], String(status))
+    // It waits 5, 10, 20 and from then on 30 seconds, and goes with the sync after that.
+    for (const [at, rounds] of [[3000, 1], [6000, 2], [15_000, 2], [18_000, 3], [36_000, 3], [39_000, 4], [66_000, 4], [69_000, 5], [99_000, 6]] as const) {
+      await t.until(at)
+      assert.equal(t.ups().length, rounds * perRound, `${status} ${at}`)
+    }
+    assert.deepEqual([t.syncs(), t.phone.status()], [34, { link: 'connected', note: null }])
     t.status = async () => 204
-    await t.pass(3000)
-    assert.deepEqual(t.ups().slice(-2), [[A, 'egy'], [B, 'kettő']])
-    await t.pass(3000)
-    assert.equal(t.ups().length, 6 * perSync + 2)
+    await t.until(129_000)
+    assert.deepEqual(t.ups().slice(6 * perRound), [[A, 'egy'], [B, 'kettő']])
+    // It went well: the next fault waits only a little again.
+    t.status = async () => 503
+    t.words.set(A, 'más')
+    await t.until(132_000)
+    await t.until(138_000)
+    assert.equal(t.ups().length, 6 * perRound + 4)
   }
+  // One the owner has just opened does not wait for that.
+  const t = rig()
+  t.chats = [A]
+  t.status = async () => 503
+  await t.on()
+  await t.until(20_000)
+  const before = t.ups().length
+  t.status = async () => 204
+  t.chats = [B]
+  await t.until(21_000)
+  assert.deepEqual(t.ups().slice(before), [[B, 'kettő']])
 })
 
 test('what the server may have deleted goes up again, though it did not change', async () => {
@@ -147,7 +164,7 @@ test('what the server may have deleted goes up again, though it did not change',
     await t.pass(3000)
     t.status = async () => 204
     t.words.set(A, 'egy')
-    await t.pass(3000)
+    await t.pass(6000)
     assert.deepEqual(t.ups().map(([, text]) => text), ['egy', 'más', 'egy'], String(status))
   }
   // Missing from one answer of the sync.
@@ -214,6 +231,43 @@ test('switched off, closed, or with another key while a chat is read or on its w
   }
 })
 
+test('when the owner takes the words back, a chat on its way stops and the server hears of it at once, also when it is rarely asked', async () => {
+  const t = rig()
+  t.status = (s) => new Promise((_done, fail) => { s.signal.addEventListener('abort', () => fail(new Error('aborted'))) })
+  t.chats = [A]
+  t.poll = 60
+  await t.on()
+  const up = t.sent.find((s) => s.chat)!
+  assert.equal(up.signal.aborted, false)
+  t.panels = [{ ...panel(A), chat: undefined }]
+  t.phone.withdraw()
+  await t.pass(0)
+  assert.deepEqual([up.signal.aborted, t.syncs(), t.sent.at(-1)!.state!.panels![0]!.chat], [true, 2, undefined])
+  // One the server does not want any more, or the last state did not offer, stops with that sync too.
+  t.panels = [panel(A), panel(B)]
+  t.poll = 3
+  await t.pass(60_000)
+  const next = t.sent.filter((s) => s.chat).at(-1)!
+  assert.deepEqual([next === up, next.signal.aborted], [false, false])
+  t.chats = [B]
+  t.status = async () => 204
+  await t.pass(6000)
+  assert.deepEqual([next.signal.aborted, t.ups().at(-1)], [true, [B, 'kettő']])
+  // While a sync is under way that still says the old thing: another follows it at once.
+  const u = rig()
+  u.poll = 60
+  await u.on()
+  u.sync = () => { u.sync = () => 200; u.panels = [{ ...panel(A), chat: undefined }]; u.phone.withdraw(); return 200 }
+  await u.pass(60_000)
+  assert.deepEqual([u.syncs(), u.sent.at(-1)!.state!.panels!.map((p) => p.chat)], [3, [undefined]])
+  // Switched off altogether nothing starts because of it.
+  await u.phone.set(false)
+  const before = u.sent.length
+  u.phone.withdraw()
+  await u.pass(120_000)
+  assert.equal(u.sent.length, before)
+})
+
 test('with a new key the same chat goes up again, under that key', async () => {
   const t = rig()
   t.chats = [A]
@@ -238,6 +292,28 @@ test('a server that does not know the chats yet loses only these two fields, for
   await t.pass(31 * 60_000)
   assert.deepEqual(t.ups(), [[A, 'egy']])
   assert.equal(t.sent.filter((s) => s.state).at(-1)!.state!.questions![0]!.agent, A)
+})
+
+test('the chats are not blamed for another field the server refuses, only when they are refused themselves too', async () => {
+  const t = rig()
+  t.pulls = [{ title: 'rossz' }] as unknown as PhoneState['pulls']
+  t.chats = [A]
+  t.sync = (s) => s?.pulls ? 400 : 200
+  await t.on()
+  assert.deepEqual([t.syncs(), t.sent.filter((s) => s.state).at(-1)!.state!.panels![0]!.chat, t.ups()], [3, true, [[A, 'egy']]])
+  t.words.set(A, 'más')
+  await t.pass(30 * 60_000)
+  assert.equal(t.ups().length, 2)
+  // A server that knows neither.
+  const old = rig()
+  old.pulls = t.pulls
+  old.chats = [A]
+  old.sync = (s) => s?.pulls || s?.panels?.some((p) => p.chat) ? 400 : 200
+  await old.on()
+  assert.deepEqual([old.syncs(), old.sent.at(-1)!.state!.panels![0]!.chat], [4, undefined])
+  await old.pass(30 * 60_000)
+  assert.equal(old.sent.filter((s) => s.state).length, 4)
+  assert.deepEqual(old.ups(), [])
 })
 
 test('an even older server gets neither the chats nor what it does not know otherwise', async () => {

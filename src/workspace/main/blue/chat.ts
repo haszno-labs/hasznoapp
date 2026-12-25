@@ -25,11 +25,8 @@ const COLOURS = /\x1b(?:\[[0-9;:?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)/g
 const plain = (t: string): string => visible(t.replace(COLOURS, '').replace(/\r\n?/g, '\n').replace(/\t/g, '  ')).replace(/[\ud800-\udfff]/gu, '\ufffd')
 /** Without the word it was cut in: half a key no longer looks like one. */
 function wholeWords(t: string): string {
-  let end = t.length
-  while (end > 0 && !/\s/.test(t[end - 1]!)) end--
-  if (end) return t.slice(0, end)
-  for (end = t.length; end > 0 && !/["',;{}]/.test(t[end - 1]!);) end--
-  return t.slice(0, end)
+  const after = (...signs: string[]): number => Math.max(...signs.map((c) => t.lastIndexOf(c))) + 1
+  return t.slice(0, after(' ', '\n') || after('"', "'", ',', ';', '{', '}'))
 }
 /** A text as it may leave: no control characters, no key, no folder. Lines and Markdown stay; one that was cut ends with a sign. */
 export function words(text: string, max: number): string {
@@ -47,7 +44,16 @@ export function words(text: string, max: number): string {
 const lines = (n: number | undefined): number | undefined => n === undefined || !Number.isFinite(n) ? undefined : Math.min(LINES_MAX, Math.max(0, Math.trunc(n)))
 /** The names of tools are the program's, not anybody's words; anything else is treated as such. */
 const toolName = (t: string): string => /^[\w.:-]{1,80}$/.test(t) ? t : oneLine(words(t, TEXT_MAX.tool)).trim() || '?'
-function clean(item: ChatItem): ChatItem | null {
+/** An item changes only as a step ends, or as the first words turn out to be BLUE's: most of a chat was cleaned at the last look. */
+const cleaned = new WeakMap<ChatItem, { as: string; item: ChatItem | null }>()
+function clean(raw: ChatItem): ChatItem | null {
+  const as = raw.kind === 'tool' ? raw.state : raw.kind, known = cleaned.get(raw)
+  if (known?.as === as) return known.item
+  const item = cleanOne(raw)
+  cleaned.set(raw, { as, item })
+  return item
+}
+function cleanOne(item: ChatItem): ChatItem | null {
   const head = { id: item.id, ...(item.at ? { at: item.at } : {}) }
   if (item.kind !== 'tool') {
     const text = words(item.text, TEXT_MAX[item.kind])

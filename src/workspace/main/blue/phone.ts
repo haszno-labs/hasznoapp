@@ -265,6 +265,8 @@ export interface Phone {
   status(): { link: PhoneLink; note: string | null }
   /** The owner's switch. Turning off also removes the link at Haszno. */
   set(on: boolean): Promise<void>
+  /** The phone may see less than before: a chat on its way stops, and the server hears of it now, however rarely it is asked. It deletes the chats then. */
+  withdraw(): void
   /** Something the phone shows may have changed. */
   poke(): void
   /** The app is closing: nothing more starts, the link stays. */
@@ -482,6 +484,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     if (status === 400 && (state.panels?.some((p) => p.chat) || state.questions?.some((q) => q.agent))) { chatsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    // Refused without them too: something else was the cause. Where it was both, they are refused once more.
+    if (status === 400) chatsUntil = -Infinity
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
@@ -606,6 +610,11 @@ export function createPhone(deps: PhoneDeps): Phone {
         if (!on) show('off', 'A haszno.com-on most nem sikerült törölni a kapcsolatot. A gép már nem fogad üzenetet, a várakozók 5 percen belül lejárnak.')
       })
       return net
+    },
+    withdraw() {
+      chats.forget()
+      // After the request under way, which may still say the old thing.
+      void net.then(() => { if (on && !dead && link === 'connected') schedule(0) })
     },
     poke,
     dispose() {

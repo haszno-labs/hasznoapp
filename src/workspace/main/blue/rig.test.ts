@@ -99,7 +99,7 @@ esac
   const knobs: { /** What comes out of the filming; none: it is not possible here. */ film?: Buffer; shells: Shell[]; /** How the next command ends; null: it runs on. */ exit: number | null; /** What haszno.com has of the owner's picture. */ ownerPicture?: Buffer; /** What the agents ask, and what BLUE thinks of it. */ waiting: BlueWaiting[]; thought: string; /** Holds every thought back. */ thinking?: Promise<void>; agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** The plan usage the app itself knows. */ plans: ProviderUsage[]; /** What Haszno has of the Claude accounts: name and used %. */ accountUse: Record<string, number>; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string; picture?: true }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
     { shells: [], exit: 0, waiting: [], thought: '', agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', screen: 'első sor\nKész: három fájl', free: null, plans: [], accountUse: {}, skew: o.at ? o.at.getTime() - Date.now() : 0, token: 'haszno_kulcs', inbox: [], ego: false, pictureStatus: 204, shop: async () => undefined }
   /** What the phone's side got: the last state sent, and the answers to its commands. */
-  const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[]; fetched: string[]; chats: { agent: string; chat: Chat }[]; /** The panels whose chat is open there. */ wanted?: string[] } = { acks: [], pictures: [], fetched: [], chats: [] }
+  const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[]; fetched: string[]; chats: { agent: string; chat: Chat }[]; /** The panels whose chat is open there. */ wanted?: string[]; /** Seconds until the next sync. */ poll?: number } = { acks: [], pictures: [], fetched: [], chats: [] }
   /** What went to Haszno's diagnostics, and with which key. */
   const reports: { token: string; events: readonly unknown[] }[] = []
   const notices: string[] = []
@@ -193,7 +193,7 @@ esac
       phone.acks.push(...acks)
       if (acks.length) commanded = true
       knobs.inbox = knobs.inbox.filter((c) => !acks.some((a) => a.id === c.id))
-      return new Response(JSON.stringify({ commands: [...(commanded ? [] : [{ id: '00000000-0000-4000-8000-00000000000a', kind: 'say', text: 'Hogy állsz?', shop: null }]), ...knobs.inbox], pollSeconds: 2, ...(phone.wanted ? { chats: phone.wanted } : {}) }), { status: 200 })
+      return new Response(JSON.stringify({ commands: [...(commanded ? [] : [{ id: '00000000-0000-4000-8000-00000000000a', kind: 'say', text: 'Hogy állsz?', shop: null }]), ...knobs.inbox], pollSeconds: phone.poll ?? 2, ...(phone.wanted ? { chats: phone.wanted } : {}) }), { status: 200 })
     }) as typeof fetch
   })
   const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T

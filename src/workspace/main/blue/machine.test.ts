@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, PanelLeft, parsePrompt, parseWorkers, titleState } from './machine'
+import { agentsByProcess, cannotType, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, PanelLeft, parsePrompt, parseWorkers, titleState } from './machine'
 
 test('an agent counts only while it has the terminal', () => {
   const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
@@ -54,6 +54,43 @@ test('keys and passwords are left out', () => {
   assert.equal(hideSecrets('src/workspace/main/blue/index.ts:120 rendben'), 'src/workspace/main/blue/index.ts:120 rendben')
 })
 
+const PEM = ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj', 'MzEfYyjiWA4R4/M2bS1GB4t7NXp98C3SC6dVMvDuictGeurT8jNbvJZHtCSuYEvu', 'NMoSfm76oqFvAp8Gy0iz5sxjZmSnXyCdPEovGhLa0VzMaQ8s+CLOyS56YyCFGeJZ', 'qgtzJ6GR3eqoYSW9b9UMvkBpZODSctWSNGj3P7jRFDO5VoTwCQAWbFnOjDfH5Ulg==']
+test('a key or password is left out in every way it is commonly written, and the words beside it stay', () => {
+  const AWS = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+  for (const [text, hidden] of [
+    ['{"body":"{\\"password\\":\\"Titok 26!\\",\\"n\\":1}"}', '{"body":"{\\"password\\":[elrejtve],\\"n\\":1}"}'], ['{"password":"kék alma","title":"Szép nap"}', '{"password":[elrejtve],"title":"Szép nap"}'],
+    [`aws_secret_access_key = ${AWS} x`, 'aws_secret_access_key = [elrejtve] x'], [`export AWS_SECRET_ACCESS_KEY='${AWS}'; ls`, 'export AWS_SECRET_ACCESS_KEY=[elrejtve]; ls'],
+    ['DB_PASSWORD="kék alma 42" pnpm x', 'DB_PASSWORD=[elrejtve] pnpm x'], ['SMTP_PASS=almafa passphrase=almafa client_secret_value=almafa', 'SMTP_PASS=[elrejtve] passphrase=[elrejtve] client_secret_value=[elrejtve]'], ["auth: { user: 'a', pass: 'kék alma' }", "auth: { user: 'a', pass: [elrejtve] }"],
+    ['**Jelszó:** almafa jó', '**Jelszó:** [elrejtve] jó'], ['TOKEN := abc', 'TOKEN := [elrejtve]'],
+    ['mysql -uroot -pTitok2026 bolt', 'mysql -uroot -p[elrejtve] bolt'], ["mysqldump -p'a b' x > a.sql && mkdir -pv b", 'mysqldump -p[elrejtve] x > a.sql && mkdir -pv b'], ['sshpass -p Titok ssh a', 'sshpass -p [elrejtve] ssh a'],
+    ['psql --password Titok2026 x', 'psql --password [elrejtve] x'], ['["--db-password","kék alma","x"]', '["--db-password",[elrejtve],"x"]'], ['curl -s \\\n  -u "admin:kék alma" https://a.hu', 'curl -s \\\n  -u [elrejtve] https://a.hu'],
+    [`{"private_key":"-----BEGIN PRIVATE KEY-----\\n${PEM.join('\\n')}`, '{"private_key":[elrejtve]']
+  ] as const) assert.equal(hideSecrets(text), hidden)
+  // Some callers refuse a text of which something was hidden.
+  for (const text of ['A `--password` kapcsoló kell', 'use --token to sign in, or --password is asked', '  --token   The token', '# pass 361', '3 pass: minden zöld', 'tokens: 12.3k', 'max_tokens=4096', 'A jelszó nem megy ki', '- `STRIPE_KEY`, `API_KEY`: a Stripe oldaláról', 'const [token, setToken] = useState()', 'mysql -u root -p bolt', 'docker run -p3306:3306 mysql -p3307:3306', 'curl --user-agent "x y" https://a.hu', 'mkdir -pv a', 'a fájl: src/workspace/main/blue/components/Reszletek/index', 'pnpm test -- --passWithNoTests src'])
+    assert.equal(hideSecrets(text), text)
+})
+
+test('of a private key whose beginning is not there nothing is left either', () => {
+  assert.equal(hideSecrets(['kész', ...PEM.map((l) => `  ${l}`), '  -----END PRIVATE KEY-----', 'utána'].join('\n')), ['kész', ...PEM.map(() => '[elrejtve]'), '  [elrejtve]', 'utána'].join('\n'))
+  assert.equal(hideSecrets(`{"a":"${PEM.join('\\n')}\\n-----END RSA PRIVATE KEY-----\\n","b":1}`), '{"a":"[elrejtve]\\n","b":1}')
+  // Neither its beginning nor its end: whole lines of it, also with a line number or as a difference.
+  assert.equal(hideSecrets(`12→${PEM[0]}\n+${PEM[1]}\nvége`), '12→[elrejtve]\n+[elrejtve]\nvége')
+})
+
+test('a key a program has broken at the edge of the screen is left out whole; lines that only follow one another stay', () => {
+  const key = `sk-ant-api03-${'aB3-xY9_'.repeat(11)}`
+  assert.equal(hideOnScreen(`  ⎿  API_KEY=${key.slice(0, 50)}\n     ${key.slice(50, 100)}\n     ${key.slice(100)}\n     kész van`), '  ⎿  API_KEY=[elrejtve]\n     kész van')
+  assert.equal(hideOnScreen('│ a kulcs ghp_abcdefghijklmnop │\n│ qrstuvwxyz0123456789 és más │'), '│ a kulcs [elrejtve]\n│  és más │')
+  for (const text of [`API_KEY=[elrejtve]\nPORT=3000\n${'─'.repeat(60)}`, 'Az ág neve feature-branch-2026-12\n  és ez a leírása']) assert.equal(hideOnScreen(text), text)
+})
+
+test('hiding takes time by the length of a text only', () => {
+  const began = Date.now()
+  for (const t of ['a-', 'a.', 'token', 'token ', 'token:', 'token="', '--', '--a-', '--token ', '\\', 'password\\"', ' ', '\n', '://', 'a://', 'curl ', 'curl -', 'mysql ', 'sshpass -', 'docker login ', '-----BEGIN ', '-----END PRIVATE KEY', '+/', 'aB3/', 'aB3/\n', '-----BEGIN PRIVATE KEY-----', '1→a\n', 'a1b2-', '"', "pass:'"]) { hideSecrets(t.repeat(100_000 / t.length)); hideOnScreen(t.repeat(6000 / t.length)) }
+  assert.ok(Date.now() - began < 5000)
+})
+
 const PROMPT = `╭${BOX}\n│ Bash command\n│   rm -rf build\n│ Do you want to proceed?\n│ ❯ 1. Yes\n│   2. No, and tell Claude\n│      what to do (esc)\n╰${BOX}`
 
 test('only a sure numbered choice at the end of the screen is a prompt', () => {
@@ -79,7 +116,7 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
   const program = (name: string, body: string): string => { const f = path.join(box, name); writeFileSync(f, `#!/bin/sh\n${body}\n`); chmodSync(f, 0o755); return f }
   // Stand-ins: "claude" shows an empty input line and prints what it is sent; fcc-worker notes its arguments.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `box() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `box() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; [ "$l" = kulcs ] && printf '${'x '.repeat(40)}ghp_abcdefghijklmnop\\n  qrstuvwxyz0123456789 ez az\\n'; box; done`)
   const fcc = program('fcc-worker', `if [ "$1" = status ]; then echo "w-1  running  [kimi] Feladat"; else printf '%s|' "$@" >> "${box}/fcc.log"; fi`)
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' })
   try {
@@ -100,6 +137,10 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
     await m.send(list[0].id, 'Szia;\n$(touch x)')
     await new Promise((done) => setTimeout(done, 400))
     assert.match(await m.read(list[0].id), /KAPTAM:Szia; \$\(touch x\)/)
+    // A key it has broken into two lines.
+    await m.send(list[0].id, 'kulcs')
+    await new Promise((done) => setTimeout(done, 400))
+    assert.match(await m.read(list[0].id), /x \[elrejtve\]\n +ez az/)
     await m.send('fcc:w-1', 'Állj meg')
     assert.equal(readFileSync(path.join(box, 'fcc.log'), 'utf8'), 'msg|w-1|Állj meg|')
     for (const id of ['tmux:default:%1', 'fcc:all', 'tmux:../x:%0', 'fcc:--help']) await assert.rejects(m.send(id, 'x'), /no such agent/)

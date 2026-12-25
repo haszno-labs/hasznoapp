@@ -250,6 +250,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let saving: Promise<void> = Promise.resolve()
   let changes = 0, stored = 0
   const toJson = (): string => JSON.stringify({ version: 1, freeAll: true, ...saved })
+  /** The second switch for the phone, with a run or without. */
+  const wordsOn = (): boolean => saved.machine && saved.machinePhoneWords !== null && saved.machinePhoneWords === saved.machinePhone
+  let wordsWere = wordsOn()
   function changed(): void {
     changes++
     saving = saving.then(async () => {
@@ -262,7 +265,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       stored = upTo
     }).catch((err) => main.log('blue: save', err))
     show()
-    phone?.poke()
+    if (wordsWere && !wordsOn()) phone?.withdraw()
+    else phone?.poke()
+    wordsWere = wordsOn()
   }
   function show(): void {
     void state().then((s) => {

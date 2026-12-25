@@ -160,13 +160,75 @@ export function cannotType(kind: 'claude' | 'codex', screen: string): string | n
   return typed ? 'Its owner has begun to type there.' : null
 }
 
-/** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. */
-export const hideSecrets = (t: string): string => t
-  .replace(/\b((?:[\w-]*(?:token|secret|password|passwd|jelszó|api[_-]?key))["']?\s*[:=]\s*)\S+/gi, '$1[elrejtve]')
-  .replace(/-----BEGIN [^-]*PRIVATE KEY-----[^]*?(?:-----END [^-]*-----|$)/g, '[elrejtve]')
-  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[elrejtve]@')
-  .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[elrejtve]')
-  .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, '[elrejtve]')
+const HIDDEN = '[elrejtve]'
+/** A key or password after its name: up to the next space, or a quoted one up to its closing quote (escaped ones are JSON in JSON). */
+const QUOTED = ['"', "'", '`'].map((q) => String.raw`\\{1,8}${q}[^${q}\n]{0,300}(?:${q}|(?=\n|$))|${q}(?:[^${q}\\\n]|\\.){0,300}(?:${q}|(?=\n|$))`).join('|')
+const VALUE = String.raw`(?:(?:${QUOTED})(?=[\s,;}\])]|\\n|$)|(?:${QUOTED})?\S+)`
+const NAMED = String.raw`(?:token|secret|password|passwd|passphrase|jelsz[oó]|jelmondat|api[_-]?(?:key|kulcs)|(?:access|secret|private|encryption|signing)[_-]?key|_pass|_pwd|pgpass)(?:[_-]?value)?`
+const IS = String.raw`\s*(?:[:=]{1,3}>?)\s*(?:[*_]{1,3}\s+)?`
+/** The rest of a command, also where it goes on in an indented line. */
+const ON = String.raw`(?:[^\n]|\n(?=[ \t]{2}))`
+const SECRETS = [
+  String.raw`(${NAMED}(?:[\\"'*]{1,8}\]?)?${IS})${VALUE}`,
+  // Only with a quoted text: "3 pass: …" is what tests say, and after a name in backquotes it is often explained.
+  String.raw`((?:${NAMED}|\b(?:pass|pwd))(?:[\\"'\`*]{1,8}\]?)?${IS})(?=\\{0,8}["'\`])${VALUE}`,
+  // As an option of a command, but not in a sentence about the option.
+  String.raw`(--(?:[\w-]{0,40}-)?(?:token|secret|password|passwd|passphrase|pass|(?:api|access|secret|private)-?key)(?: |[ \t]*\\\n\s*|\\{0,8}["'\`]\s*,\s*))(?![-\s<>|&;)(]|(?:flag|option|opci|kapcsol|param|is|to|or|and|in|for|if|with|when|from|és|vagy|a|az|nélkül)(?![\w-]))${VALUE}`,
+  String.raw`(\b(?:Bearer|Basic)\s+)\S+`
+].map((r) => new RegExp(r, 'gi'))
+const COMMANDS = [
+  String.raw`(\bcurl\b${ON}{0,500}?\s(?:-[a-zA-Z]{0,6}[uU]\s*|--(?:proxy-)?user[\s=]+))${VALUE}`,
+  String.raw`(\b(?:mysql|mariadb)[\w-]*(?![\w./-])(?:(?![|;&])${ON}){0,300}?\s-p)(?!\d+:\d)${VALUE}`,
+  String.raw`(\b(?:sshpass|mongo\w*|(?:docker|podman|helm)(?:\s+registry)?\s+login)\b(?:(?![|;&])${ON}){0,300}?\s-p\s*)${VALUE}`,
+  String.raw`(\bredis-cli\b(?:(?![|;&])${ON}){0,300}?\s-a\s*)${VALUE}`
+].map((r) => new RegExp(r, 'g'))
+/** Before a line of a key: its number, or the sign of a difference or a frame. */
+const MARGIN = String.raw`[^\w\n]{0,12}(?:\d{1,6}[^\w\n]{1,3})?`
+const KEY_LINE = new RegExp(String.raw`^${MARGIN}[A-Za-z0-9+/]{2,}={0,2}[^\w\n]{0,4}$`)
+const LONG_LINE = new RegExp(String.raw`^(${MARGIN})([A-Za-z0-9+/]{40,}={0,2})(?:\n${MARGIN}(?=[A-Za-z]*[\d+/=])[A-Za-z0-9+/]{4,39}={0,2})?(?=[^\w\n]{0,4}$)`, 'gm')
+
+/** The lines of a private key whose first one is not there (it has scrolled off): up from its last one, as far as they look like it. */
+function headless(t: string): string {
+  if (!/-----END [^-\n]{0,40}PRIVATE KEY/.test(t)) return t
+  const lines = t.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const last = /-----END [^-\n]{0,40}PRIVATE KEY(?: BLOCK)?-{0,5}/.exec(lines[i])
+    if (!last) continue
+    let from = last.index
+    while (from > 0 && /[\w+/=\\]/.test(lines[i][from - 1])) from--
+    lines[i] = lines[i].slice(0, from) + HIDDEN + lines[i].slice(last.index + last[0].length)
+    if (from === last.index) for (let up = i - 1; up >= 0 && KEY_LINE.test(lines[up]); up--) lines[up] = HIDDEN
+  }
+  return lines.join('\n')
+}
+
+/** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. Some callers
+ *  refuse a text of which this hides anything, so ordinary words must stay; and each step takes time by the length only. */
+export function hideSecrets(t: string): string {
+  // The whole key first: its beginning may stand after a name.
+  let out = headless(t.replace(/-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END [^-]*-----|$)/g, HIDDEN)).replace(LONG_LINE, (all, margin: string, key: string) => /\d/.test(key) && /[a-z]/.test(key) && /[A-Z]/.test(key) ? margin + HIDDEN : all)
+  for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, `$1${HIDDEN}`)
+  out = out.replace(/(:\/\/)[^\s/@]+@/g, `$1${HIDDEN}@`)
+  return out.replace(/\w[\w-]{30,}\w/g, (run) => /\d/.test(run) && /[A-Za-z]/.test(run) ? HIDDEN : run)
+}
+
+/** The same for a screen: a program that breaks its lines at the edge also breaks a key, and neither half looks like one. */
+export function hideOnScreen(screen: string): string {
+  const lines = screen.split('\n').map((l) => l.trimEnd()), edge = Math.max(30, lines.reduce((most, l) => Math.max(most, l.length), 0) - 12)
+  const bare = (line: string): string => line.replace(/\s*[│|]$/, '')
+  for (let i = 0; i < lines.length - 1; i++) {
+    let whole = bare(lines[i]), last = whole
+    while (i + 1 < lines.length && last.length >= edge && /[\w+/.~=-]$/.test(whole)) {
+      const [, margin, more, rest] = /^([\s│|⎿]*)([\w+/.~=-]*)(.*)$/.exec(lines[i + 1])!
+      // Another NAME=value is a line of its own.
+      if (!more || /^\w+=./.test(more) || hideSecrets(whole + more) === hideSecrets(whole) + hideSecrets(more)) break
+      whole += more
+      if (rest.replace(/[\s│|]+$/, '')) { lines[i + 1] = margin + rest; last = '' } else last = bare(lines.splice(i + 1, 1)[0])
+      lines[i] = whole
+    }
+  }
+  return hideSecrets(lines.join('\n'))
+}
 
 const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
@@ -368,7 +430,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
       const { server, pane } = split(id)
-      return hideSecrets((await capture(server, pane)).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-60).join('\n'))
+      return hideOnScreen((await capture(server, pane)).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-60).join('\n'))
     },
     async waiting() {
       const found = await Promise.all((await panels()).map(async (a): Promise<BlueWaiting[]> => {
