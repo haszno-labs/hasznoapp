@@ -67,3 +67,39 @@ export function wants(screen: string): Wants | null {
   while (first > 0 && asked - first < 3 && !/[.!?:]$/.test(said[first - 1]) && !/^\s*[●•\-\d]/.test(said[first])) first--
   return { kind: 'question', text: tidy(said.slice(first)) }
 }
+
+/** What stands on Claude Code's screen instead of its first work. trust: it asks about a folder; steps: how many lines down (or up) from the marked choice "Yes" is. */
+export type StartAsk = { kind: 'trust'; text: string; folder: string | null; home: boolean; steps: number } | { kind: 'login' | 'limit' | 'question'; text: string }
+
+const TRUST = /^(?:trust (?:this|the)\b|do you trust\b|accessing workspace\b)/i
+const YES_NO = /^([❯›]\s*)?(?:\d+[.)]\s*)?((?:Yes|No),.*)$/
+/** Only the plain yes to the folder: a wider one ("trust every listed worktree") is not the app's to give. */
+const ACCEPTS = /^yes, (?:proceed|i trust)\b/i
+const LOGIN = /^(?:select login method|how do you want to sign in|paste code here|not logged in|please run \/login|login expired)/i
+const LIMIT = /^(?:you[’']ve hit your\b.*\blimit|(?:\w+ )?(?:usage|session|weekly) limit reached|you[’']re out of\b.*\busage|your organization is out of usage)/i
+
+/** given: the goal has reached Claude Code. Then only what it says itself counts (its lines carry a sign), not words of the goal. */
+export function startAsk(screen: string, given: boolean): StartAsk | null {
+  const raw = screen.split('\n').filter((l) => l.trim()).slice(-24)
+  if (raw.slice(-8).some((l) => /esc to interrupt/.test(l))) return null
+  const lines = raw.map((l) => l.replace(/^[\s│|]+|[\s│|]+$/g, ''))
+  if (!given) {
+    const at = lastWhere(lines, (l) => TRUST.test(l))
+    const below = at < 0 ? [] : lines.slice(at + 1)
+    const choices = below.flatMap((l, i) => { const m = YES_NO.exec(l); return m ? [{ i, marked: !!m[1], text: m[2] }] : [] })
+    const marked = choices.findIndex((c) => c.marked), yes = choices.findIndex((c) => ACCEPTS.test(c.text))
+    // The marked choice is the last such sign on the screen: further up it is a question that was answered.
+    if (marked >= 0 && yes >= 0 && lastWhere(below, (l) => /^[❯›]/.test(l)) === choices[marked].i) {
+      // With the yes itself: the owner reads what they agree to, and another wording is another question.
+      const text = [...lines.slice(at, at + 1 + choices[0].i).filter((l) => !RULE.test(l)), choices[yes].text].join('\n')
+      return { kind: 'trust', text, folder: /^(?:~|\/).*/m.exec(text)?.[0] ?? null, home: /home\s+folder/i.test(text), steps: yes - marked }
+    }
+  }
+  const said = lines.filter((l) => !given || /^[⎿●⏺]/.test(l)).map((l) => l.replace(/^[^\p{L}]+/u, ''))
+  for (const [kind, is] of [['login', LOGIN], ['limit', LIMIT]] as const) {
+    const line = said.filter((l) => is.test(l)).at(-1)
+    if (line) return { kind, text: line }
+  }
+  const other = given ? null : wants(screen)
+  return other?.kind === 'permission' ? { kind: 'question', text: other.text } : null
+}

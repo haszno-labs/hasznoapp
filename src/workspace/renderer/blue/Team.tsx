@@ -14,6 +14,7 @@ import { Btn, Composer, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } 
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot } from './Shot'
+import { StartCard } from './StartCard'
 
 export type Tab = 'chat' | 'changes' | 'panels'
 
@@ -27,6 +28,9 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const list = useRef<HTMLDivElement>(null)
   const blue = run.agents.find((a) => a.id === 'blue')
   const alive = !!blue && blue.state !== 'stopped'
+  /** BLUE itself could not begin. */
+  const unborn = state.starts.find((s) => s.agent === 'blue')
+  const start = unborn ?? state.starts[0]
   const finished = run.state === 'finished'
   const changed = hasChanges(run)
   const tab: Tab = wanted === 'changes' && !changed ? 'chat' : wanted
@@ -48,10 +52,10 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
     return () => { off(); window.clearTimeout(timer) }
   }, [panels, terminalId, alive]) // eslint-disable-line react-hooks/exhaustive-deps
   const count = run.messages.length
-  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id])
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id, start?.id])
 
   const send = (): void => {
-    if (!text.trim() || sending || !alive) return
+    if (!text.trim() || sending || !alive || unborn) return
     setSending(true)
     api.blue.say(text).then(() => setText(''), onError).finally(() => setSending(false))
   }
@@ -60,7 +64,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const messages = finished && run.summary ? run.messages.filter((m) => !(m.from === 'blue' && m.to === 'owner' && !m.picture && m.text === run.summary)) : run.messages
   const goalShown = messages.some((m) => m.from === 'owner' && m.text === run.goal)
   const talk = turns(messages)
-  const now = !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
+  const now = unborn ? unborn.kind === 'none' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
     : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
       : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' ? 'Dolgozik…' : 'Várakozik'
   const mood = alive ? moodOf(state) : 'rest'
@@ -114,13 +118,14 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
 
     {/* Under every tab, and never remounted by one: an ask stays in sight, and what was read of it stays read. */}
     <div className={cx(COLUMN, 'flex min-h-0 flex-col gap-2 pt-1 pb-4')}>
+      {!past && start && <StartCard key={start.id} start={start} onError={onError} onPanel={() => { openTab('panels'); void api.blue.show(start.agent, true).catch(onError) }} />}
       <Asks asks={state.asks} onError={onError} />
       {/* Never on top of an ask. */}
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
-      {!alive && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
+      {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <Limit text={state.limit} />}
-      {!past && <Composer label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive} blocked={sending || !alive || !text.trim()} rows={1}
-        placeholder={alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
+      {!past && <Composer label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}
+        placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
     </div>
   </>
 }
