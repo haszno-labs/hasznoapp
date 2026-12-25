@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BrowserSpace } from './browser'
+import { taskId } from './far'
 import { createLogins, hostOf, LOGIN_MS, loginQuestion, pageTitle, plainTitle, RENEW_MS, TAKEN_LOOKS, type LoginDeps } from './login'
 import { NotSure, PanelBusy, type MachineAgent } from './machine'
 import { agent, rig, skip, until } from './rig.test'
@@ -238,6 +239,9 @@ test('without the owner\'s switches the phone hears only that someone waits', ()
   const some = loginQuestion(w, { lead: true, words: false })
   assert.equal(some.options!.length, 3)
   assert.doesNotMatch(JSON.stringify(some), /pelda\.hu|Cím|Titkos/)
+  // The phone finds the panel by the same id as in the list of panels: a name can be another's too.
+  assert.equal(some.agent, taskId(w.agent))
+  assert.equal('agent' in loginQuestion({ ...w, agent: null }, { lead: true, words: true }), false)
 })
 
 test('from the command to the phone and back, as in the app', { skip }, (t) => rig(t, true, async (r) => {
