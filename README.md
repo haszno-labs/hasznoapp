@@ -99,6 +99,11 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - Ha van a gépen gx, BLUE megnézi, **mi fut és mi vár**: a szabad memóriát, a helyi és a szerveres ellenőrzések sorát, és hogy egy repóban mi áll beolvasztásra. Csak olvassa ezeket.
 - Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
   üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.
+- **Gazdátlan böngészőfelületek (Linuxon):** BLUE 10 percenként megnézi, maradt-e nyitva az ego-browserben olyan felület, amelynek az ügynöke már nem fut, és legalább 10 perce senki nem nyúlt hozzá.
+  Listát kapsz róluk: név, domain és oldalcím, mióta áll, és miért tűnik gazdátlannak. Csak az záródik be, amit kijelölsz, és bezárás előtt BLUE újra megnézi; ha közben valaki használatba vette, nyitva marad.
+  A belépett, belépésre váró, félig kitöltött, átvett vagy megállított lap jelölést kap, és nincs előre kijelölve; ha ez nem állapítható meg, azt is kiírja. Aminek a gazdája nem biztos, azt nem ajánlja bezárásra.
+  Ha nemet mondasz, egy napig nem kérdezi újra. A telefonon felületenként egy kártya jön, egyszerre legfeljebb három, és csak ha a gép irányítása és BLUE válaszai is engedélyezve vannak a telefonra.
+  A bezárások naplója: `blue/closed-spaces.jsonl` az app adatmappájában. (Az ego-browsernek ettől független saját szabálya is van: a 30 perce nem használt ügynökfelületeket magától zárja.)
 - BLUE magától is szól: a **Nézd át** gombbal (vagy ha kéred, minden reggel) átnézi a webshopot, semmin nem változtat, és javaslatokat tesz. Csak az indul el, amire rábólintasz. Ilyenkor a gép többi részét nem látja.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
   előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.

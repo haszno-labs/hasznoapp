@@ -221,6 +221,7 @@ export const MACHINE_TOOLS: readonly ToolDef[] = [
   tool('follow_machine', 'Be told once, with its last lines, when this agent stops working. Then you need not poll.', { id: text('The id from list_machine.') }),
   tool('list_browser', "What every agent is doing in the owner's agent browser: page, state, and the terminal panel it belongs to."),
   tool('message_browser', 'Leave a note for the agent of a browser space, shown on its page with your icon. It reads it with its next browser step. The owner may have to approve it first.', { id: { type: 'integer', description: 'The id from list_browser.' }, text: text('The note, in the owner\'s language.') }),
+  tool('tidy_browser', 'Look for spaces of the agent browser that no agent comes back to. You get only the numbers: the owner sees the list, marks what may be closed and decides. Use it when they ask to tidy up the browser; you cannot close any yourself.'),
   tool('pause_browser', "Take a browser space from its agent when it does harm or goes the wrong way; the page stays open. pause: false gives it back. Tell the owner why.", { id: { type: 'integer', description: 'The id from list_browser.' }, pause: { type: 'boolean' } })
 ]
 export const MACHINE_MESSAGES_MAX = 30

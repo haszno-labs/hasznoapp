@@ -12,6 +12,7 @@ import { firstScreen } from './notes'
 import { EXAMPLES, missing, type Area } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, CopyLine, Flags, Limit, TopBar, type OnError } from './parts'
+import { Tidy } from './Tidy'
 
 const AREA_ICON: Record<Area, LucideIcon> = { Weboldal: Globe, Rendelések: ShoppingBag, Árak: Tag, Vásárlók: Users, Statisztika: ChartColumn }
 
@@ -74,6 +75,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           {/* Always there: the focus and the announcement need it after the last answer too. */}
           <div className={!state.asks.length && state.offers.length ? 'mt-6' : undefined}><Offers offers={state.asks.length ? [] : state.offers} onError={onError} /></div>
         </div>
+        {!state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}
         {known ? <>
           {parts.length > 0 && <Digest state={state} parts={parts} onCurrent={onCurrent} onPast={onPast} onAgent={onAgent} onKnowledge={onKnowledge} onError={onError} />}
           {(items.length > 0 || more.length > 0) && <Today items={items} more={more} state={state} waiting={waiting} disabled={!!need || working} onMachine={onMachine} onPast={onPast} onSettings={onSettings} onError={onError} />}
