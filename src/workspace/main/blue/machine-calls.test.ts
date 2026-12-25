@@ -469,7 +469,7 @@ test('with both switches the phone sees the panels and their question, and its a
   await phoned(t, r)
   await until(t, () => r.phone.state?.panels?.length === 2)
   assert.deepEqual(r.phone.state!.panels, [{ name: 'Agent 1', state: 'working' }, { name: 'Agent 2', state: 'waiting' }])
-  assert.deepEqual(r.phone.state!.questions, [])
+  assert.equal(r.phone.state!.questions?.length, 0)
   r.knobs.skew += 60_000
   await until(t, () => r.phone.state?.questions?.length === 1)
   const [q] = r.phone.state!.questions!
@@ -490,7 +490,7 @@ test('without the second switch the phone sees that a panel asks, not what, and 
   r.knobs.waiting = [ASKS]
   await phoned(t, r)
   await until(t, () => r.phone.state !== undefined)
-  assert.deepEqual([r.phone.state!.panels, r.phone.state!.questions], [undefined, undefined])
+  assert.doesNotMatch(JSON.stringify(r.phone.state), /"(?:panels|questions)"/)
   await r.call('blue.machinePhone', true)
   await until(t, () => r.phone.state?.panels?.length === 2)
   r.knobs.skew += 60_000

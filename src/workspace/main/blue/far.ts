@@ -24,7 +24,7 @@ export function questionId(w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string
 }
 
 const nameOf = (a: MachineAgent, words: boolean): string =>
-  (words && hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80))))).slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
+  (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
 
 /** questions: those that go to the owner now. waiting: everything that stands on a screen. */
 export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWaiting[], questions: readonly BlueWaiting[], words: boolean): Far {
