@@ -15,14 +15,20 @@ function rig() {
   let now = 0
   let timers: { at: number; fn: () => void }[] = []
   const sent: Sent[] = [], read: string[] = []
+  /** The waits the server holds: they carry nothing and are no sync. */
+  const held: { at: number; end: (body: unknown) => void }[] = []
   const t = {
     key: 'k1', poll: 3, pulls: undefined as PhoneState['pulls'], chats: undefined as unknown, words: new Map<string, string>([[A, 'egy'], [B, 'kettő']]), panels: [panel(A), panel(B)] as NonNullable<PhoneState['panels']>, questions: [] as NonNullable<PhoneState['questions']>,
     reading: (async () => undefined) as (id: string) => Promise<unknown>, status: (async () => 204) as (s: Sent) => Promise<number>, sync: ((_s: PhoneState | undefined) => 200) as (s: PhoneState | undefined) => number,
-    sent, read, ups: (): [string, string][] => sent.flatMap((s) => s.chat ? [[s.chat.agent, (s.chat.chat.items[0] as { text: string }).text] as [string, string]] : []), syncs: (): number => sent.filter((s) => !s.chat).length
+    sent, read, held, now: () => now, /** The owner opens these on the phone: the server calls the computer. */ opens: async (...ids: string[]): Promise<void> => { t.chats = ids; held.at(-1)!.end({ now: true }); await pass(0) }, ups: (): [string, string][] => sent.flatMap((s) => s.chat ? [[s.chat.agent, (s.chat.chat.items[0] as { text: string }).text] as [string, string]] : []), syncs: (): number => sent.filter((s) => !s.chat).length
   }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép', key: () => t.key, now: () => now,
     fetch: (async (url: string, init: RequestInit) => {
+      if (url.endsWith('/api/blue/device/wait')) return new Promise<Response>((done, fail) => {
+        init.signal!.addEventListener('abort', () => fail(init.signal!.reason as Error))
+        held.push({ at: now, end: (body) => done(Response.json(body)) })
+      })
       const body = init.body ? JSON.parse(init.body as string) as { state?: PhoneState } & NonNullable<Sent['chat']> : undefined
       const s: Sent = { key: (init.headers as Record<string, string>).authorization!.slice(7), signal: init.signal!, ...(url.endsWith('/api/blue/device/chat') ? { chat: body! } : { state: body?.state }) }
       sent.push(s)
@@ -84,6 +90,53 @@ test('only ids of panels the phone was offered are read, at most three', async (
   t.chats = 'x'
   await t.pass(3000)
   assert.deepEqual(t.read, [A])
+})
+
+test('a chat opened on the phone goes up as soon as the server calls, also the fifth one after another', async () => {
+  const t = rig()
+  await t.on()
+  await t.pass(10_000)
+  for (const [i, id] of [A, B, A, B, A].entries()) {
+    const at = t.now()
+    await t.opens(id)
+    assert.deepEqual([t.ups().length, t.ups().at(-1)![0], t.now()], [i + 1, id, at])
+    // The next call is waited for from now on, with no pause.
+    assert.equal(t.held.at(-1)!.at, at, String(i))
+    await t.pass(2500)
+  }
+  // Tabs that take each other's turn, as fast as the network: the pauses hold.
+  const before = t.syncs(), since = t.now()
+  for (let i = 0; i < 300; i++) {
+    const last = t.held.length
+    await t.opens(i % 2 ? A : B)
+    if (t.held.length === last) await t.pass(200)
+  }
+  const [syncs, seconds] = [t.syncs() - before, (t.now() - since) / 1000]
+  assert.ok(seconds > 30 && syncs < 1.5 * seconds, `${syncs} in ${seconds} s`)
+})
+
+test('one opened while another is on its way follows it at once', async () => {
+  const t = rig()
+  let finish!: (status: number) => void
+  t.status = () => new Promise((done) => { finish = done })
+  await t.on()
+  await t.opens(A)
+  await t.opens(B, A)
+  assert.deepEqual(t.ups().map(([id]) => id), [A])
+  t.status = async () => 204
+  finish(503)
+  await t.pass(0)
+  assert.deepEqual(t.ups().map(([id]) => id), [A, B, A])
+  // Not when the owner has taken the words back meanwhile.
+  const u = rig()
+  u.status = (s) => new Promise((_done, fail) => { s.signal.addEventListener('abort', () => fail(new Error('aborted'))) })
+  await u.on()
+  await u.opens(A)
+  await u.opens(B, A)
+  u.panels = u.panels.map((p) => ({ ...p, chat: undefined }))
+  u.phone.withdraw()
+  await u.pass(0)
+  assert.deepEqual([u.ups().length, u.read], [1, [A]])
 })
 
 test('a slow chat holds up no sync, and there is one at a time', async () => {

@@ -94,7 +94,7 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
     </label>}
     {state.machine && <label className="mt-4 ml-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Telefonról engedélyt is adhatok</span>
-        <span className="mt-1 block text-muted-foreground">Csak az előző két kapcsolóval együtt működik. Ha a gép egyik ügynöke engedélyt kér (például egy parancs futtatására vagy törlésre), a telefonodon elolvasod a teljes kérdést, és ott választasz a válaszai közül. Ami nem fér ki egészben, vagy kulcsnak látszó szöveg van benne, arra csak a gépnél válaszolhatsz. Figyelem: aki a telefonodon be van lépve a Haszno-fiókodba, az is adhat így engedélyt. A mostani Haszno-kulcshoz tartozik.</span></span>
+        <span className="mt-1 block text-muted-foreground">Csak az előző két kapcsolóval együtt működik. Ha a gép egyik ügynöke engedélyt kér (például egy parancs futtatására vagy törlésre), a telefonodon elolvasod a teljes kérdést, és ott választasz a válaszai közül. Amit a Claude Code auto módja állított meg, azt onnan egyszer futtathatod, vagy megállítva hagyhatod. Ami nem fér ki egészben, vagy kulcsnak látszó szöveg van benne, arra csak a gépnél válaszolhatsz. Figyelem: aki a telefonodon be van lépve a Haszno-fiókodba, az is adhat így engedélyt. A mostani Haszno-kulcshoz tartozik.</span></span>
       <Switch checked={state.machinePhonePicks} disabled={!state.account || !state.machinePhoneWords} onChange={(e) => void api.blue.machinePhonePicks(e.target.checked).catch(onError)} />
     </label>}
   </div>

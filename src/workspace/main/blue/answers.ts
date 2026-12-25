@@ -3,6 +3,7 @@
 // stranger's text: it can ask, but nothing it says widens what may be answered, and the answer goes to that agent alone.
 import { randomUUID } from 'node:crypto'
 import type { BlueAnswer, BlueWaiting } from '../../types'
+import { WATCHED_MS } from './far'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import { hideSecrets, PanelBusy } from './machine'
 import { fold } from './memory'
@@ -99,7 +100,7 @@ interface Entry<Agent> { key: string; w: BlueWaiting; since: number; missed: num
 /** One question for the owner, as the phone may hear of it. */
 export interface Open { /** The panel. */ id: string; at: string; title: string; text: string; why: string }
 
-export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promise<void>; open(): Open[]; clear(): void } {
+export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { /** seen: what waits, just read while the owner has the phone page open. What is theirs in any case goes to them at once then; nothing is thought about or sent. */ look(seen?: BlueWaiting[]): Promise<void>; open(): Open[]; clear(): void } {
   const entries = new Map<string, Entry<Agent>>()
   /** When BLUE thought of an answer, by agent; also one that was never given, for each takes from the owner's plan. */
   let given: { id: string; at: number }[] = []
@@ -169,9 +170,9 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
     await send(e)
   }
 
-  async function round(): Promise<void> {
+  async function round(seen?: BlueWaiting[]): Promise<void> {
     const began = era
-    const list = await deps.waiting()
+    const list = seen ?? await deps.waiting()
     if (era !== began) return
     const at = deps.now()
     const before = openOnes().length
@@ -182,16 +183,18 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
       else { old.missed = 0; old.w = w }
     }
     const here = new Set(list.map((w) => w.id))
-    for (const [id, e] of entries) if (!here.has(id) && (++e.missed >= GONE_LOOKS || e.state === 'new' || e.state === 'sending')) entries.delete(id)
+    for (const [id, e] of entries) if (!seen && !here.has(id) && (++e.missed >= GONE_LOOKS || e.state === 'new' || e.state === 'sending')) entries.delete(id)
     shown = here
     if (openOnes().length !== before) deps.changed()
     const asking = [...entries.values()].filter((e) => here.has(e.w.id))
+    const settled = seen ? WATCHED_MS : SETTLE_MS
     // First what needs no thinking: the owner must not wait for BLUE to be done with another agent.
     for (const e of asking) {
       if (e.state === 'answered' && at - e.at >= FOLLOWED_MS) toOwner(e, 'BLUE válaszolt neki, de még mindig ugyanezt kérdezi.')
-      else if (e.state === 'new' && at - e.since >= SETTLE_MS && e.w.kind === 'permission') toOwner(e, 'Engedélyt kér, ezt csak te adhatod meg.')
-      else if (e.state === 'new' && at - e.since >= SETTLE_MS && ownersOwn(e.w.text)) toOwner(e, 'Olyat kérdez, amiről csak te dönthetsz.')
+      else if (e.state === 'new' && at - e.since >= settled && e.w.kind === 'permission') toOwner(e, 'Engedélyt kér, ezt csak te adhatod meg.')
+      else if (e.state === 'new' && at - e.since >= settled && ownersOwn(e.w.text)) toOwner(e, 'Olyat kérdez, amiről csak te dönthetsz.')
     }
+    if (seen) return
     for (const e of asking) {
       if (era !== began || !deps.on()) return
       if (e.state === 'sending') await send(e)
@@ -200,10 +203,10 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
   }
 
   return {
-    async look() {
+    async look(seen) {
       if (looking || !deps.on()) return
       looking = true
-      try { await round() } catch (err) { deps.log('blue: questions of the agents', err) } finally { looking = false }
+      try { await round(seen) } catch (err) { deps.log('blue: questions of the agents', err) } finally { looking = false }
     },
     open: () => openOnes().map((e) => ({ id: e.w.id, at: new Date(e.at).toISOString(), title: e.w.title, text: e.w.text, why: e.why })),
     clear() {

@@ -34,6 +34,8 @@ export function createChatSender(deps: { now(): number; log(message: string, err
   let stop = new AbortController()
   /** The one on its way. */
   let going: string | null = null
+  /** One was opened during a round: what is wanted by now goes up right after it. */
+  let next: { ids: string[]; look: ChatLook } | null = null
 
   async function round(ids: readonly string[], look: ChatLook, signal: AbortSignal): Promise<void> {
     const over = (): boolean => signal.aborted || !look.same()
@@ -61,25 +63,37 @@ export function createChatSender(deps: { now(): number; log(message: string, err
     if (fault) rest()
   }
 
+  function start(ids: string[], look: ChatLook): void {
+    busy = true
+    void round(ids, look, stop.signal).catch((err) => deps.log('blue: phone chat', err)).finally(() => {
+      busy = false
+      const then = next
+      next = null
+      if (then && deps.now() >= noneUntil && then.look.same()) start(then.ids, then.look)
+    })
+  }
+
   return {
-    /** After every sync that went well, also when nothing is wanted. One round at a time, so what fails is tried again no sooner than with the next sync. */
-    want(ids: string[], look: ChatLook): void {
+    /** After every sync that went well, also when nothing is wanted. One round at a time, so what fails is tried again no sooner than with the next sync.
+     *  True: the owner has just opened one. */
+    want(ids: string[], look: ChatLook): boolean {
       const at = deps.now()
       if (at - askedAt > FORGET_MS) sent.clear()
       askedAt = at
-      // The owner has just opened one: they look at it now.
-      if (ids.some((id) => !wanted.includes(id))) { faults = 0; restUntil = -Infinity }
+      // They look at it now.
+      const opened = ids.some((id) => !wanted.includes(id))
+      if (opened) { faults = 0; restUntil = -Infinity }
       wanted = ids
       for (const kept of [sent, refused]) for (const id of kept.keys()) if (!ids.includes(id)) kept.delete(id)
       if (going !== null && !ids.includes(going)) { stop.abort(); stop = new AbortController() }
-      if (busy || !ids.length || at < noneUntil || at < restUntil) return
-      busy = true
-      void round(ids, look, stop.signal).catch((err) => deps.log('blue: phone chat', err)).finally(() => { busy = false })
+      if (busy) { if (opened || next) next = { ids, look } } else if (ids.length && at >= noneUntil && at >= restUntil) start(ids, look)
+      return opened
     },
     /** Another key, or a switch turned off: nothing on its way may arrive. */
     forget(): void {
       stop.abort()
       stop = new AbortController()
+      next = null
       wanted = []
       sent.clear()
       refused.clear()

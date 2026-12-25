@@ -123,6 +123,8 @@ A kapcsoló a **BLUE csapata** oldalon van, az **Egész gép** kapcsolótól kü
 oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot.
 
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
+  Közben egy kérést nyitva tart, amelyre a haszno.com azonnal válaszol, ha írtál; ebben a kérésben és a válaszában nincs üzenet, csak annyi, hogy van-e mit lekérni.
+  Amíg a telefonos oldal nyitva van, egy ügynök kérdése is pár másodperc után megjelenik rajta, egyébként egy perc után. Ha BLUE az ügynökök kérdéseire is válaszol, ez arra igaz, amiről mindenképp te döntesz.
   Ezért a gépnek és az appnak bekapcsolva kell maradnia, és módosítási jogú Haszno-kulcs kell (a bolt tulajdonosáé).
 - **Ami a haszno.com-on át megy:** a te üzeneteid, a legutóbbi tíz feladatod első sora és összefoglalója (a gépnél beírtaké is; ha BLUE közben a gépedet is nézte, az összefoglaló csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval), BLUE neked írt válaszai és összefoglalója, az összegyűjtött ötletek (ha BLUE a gépen is dolgozott, csak az, hogy hol tart), a mentett vázlatok listája, az ügynökök neve és állapota,
   a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
@@ -145,6 +147,8 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **Telefonról engedélyt is adhatok** (az előző kettő alatt, csak azokkal együtt, alapból ki, ugyanahhoz a kulcshoz kötve; csak az appban kapcsolható be, a `blue phone on` nem nyúl hozzá).
   Bekapcsolva a telefon a többi ügynök számozott engedélykéréseit egészben mutatja, és te választasz a válaszok közül, akkor is, ha BLUE épp nem dolgozik. Az app csak a kiválasztott számot nyomja le, Entert nem, és csak akkor,
   ha pontosan ugyanaz a kérdés áll még ott. Ami 2000 karakternél hosszabb, vagy kulcsnak látszó szöveg van benne, a gépnél vár.
+  Ha a Claude Code auto módja állított meg egy parancsot („Run anyway?”), a telefonon két válasz van: **Futtatás most, csak egyszer** (Ctrl+X O, csak ha a doboz is ezt a billentyűt írja ki), vagy **Ne fusson le**
+  (az app semmit nem nyom le, a parancs megállítva marad). Tágabb engedélyt a telefonról nem adhatsz, és BLUE maga ilyenre nem válaszolhat. Ha a parancs nem látszik egészben, a gépnél vár.
 - **Terminálból:** `blue phone` kiírja a három kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
   bejelentkezve, egy jóváhagyó kártyán tudod, a parancs maga semmit nem kapcsol be. Ha egy ügynököd a bejelentkezett böngésződet is használja, elvileg ott ő is megnyomhatja az Igent.
 - **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
