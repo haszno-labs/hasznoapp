@@ -50,6 +50,9 @@ const START_MS = 90_000
 /** How long the panels shown on the phone are good. */
 const FAR_MS = 5000
 const PROJECTS_MS = 60_000
+/** The arguments of a tool call, one to a line. */
+const stepInput = (args: unknown): string => isObject(args)
+  ? Object.entries(args).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n').slice(0, 4000) : ''
 /** How often BLUE looks for questions of the other agents, and how long it may think about one. */
 const ANSWERS_MS = 15_000
 const THINK_MS = 120_000
@@ -1896,7 +1899,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const whose = run()?.account ?? saved.account
         const who = id === BLUE_ID ? 'blue' : 'worker'
         // An agent can call any name, and a made-up one could hold anything.
-        const step: PhoneStep = { at: new Date().toISOString(), from: id, tool: isKnownTool(name) ? name : 'unknown', state: 'working' }
+        const step: PhoneStep = { at: new Date().toISOString(), from: id, tool: isKnownTool(name) ? name : 'unknown', state: 'working', input: stepInput(args) }
         steps = [...steps, step].slice(-STEPS_MAX)
         phone?.poke()
         const ended = (state: PhoneStep['state']): void => { step.state = state; phone?.poke() }
@@ -1906,6 +1909,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           const own = await teamCall(agent, name, typeof args === 'object' && args !== null ? args as Record<string, unknown> : {})
           const result = own ?? await hasznoCall(agent, name, args)
           if (result.isError) reporter.note(whose, { kind: 'refused', target: name, who })
+          step.output = result.content.flatMap((c) => c.text ?? []).join('\n').slice(0, 4000)
           ended(result.isError ? 'refused' : 'done')
           return result
         } catch (err) {

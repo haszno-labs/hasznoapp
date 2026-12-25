@@ -518,3 +518,17 @@ test('the phone gets the steps of the team by name and tool only; a kept run hid
   assert.equal(phoneView({ run: { ...team, keptHere: true }, status: 'running', approvals: 0, steps }).steps![1]!.from, 'Ügynök')
   assert.equal(phoneView({ run: null, status: 'none', approvals: 0, steps }).steps, undefined)
 })
+
+test('what went into a step and came out goes to the phone only with the second switch, cut and without keys', () => {
+  const team = { goal: 'x', messages: [], agents: [] } as unknown as BlueRun
+  const secret = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789'
+  const steps = Array.from({ length: 14 }, (_, i) => ({ at: `2026-12-25T10:00:${String(i).padStart(2, '0')}.000Z`, from: 'blue', tool: 'git_folder', state: 'done' as const, input: `folder: ~/haszno\ntoken: ${secret}`, output: 'á'.repeat(4000) }))
+  assert.doesNotMatch(JSON.stringify(phoneView({ run: team, status: 'running', approvals: 0, steps })), /~\/haszno|áá/)
+  const told = phoneView({ run: team, words: true, status: 'running', approvals: 0, steps })
+  assert.doesNotMatch(JSON.stringify(told), new RegExp(secret))
+  assert.deepEqual(told.steps!.map((s) => s.output?.length), [undefined, undefined, ...Array(12).fill(1500)])
+  assert.match(told.steps!.at(-1)!.input!, /folder: ~\/haszno/)
+  const fitted = fitState({ ...told, messages: Array.from({ length: 30 }, () => ({ at: steps[0]!.at, from: 'BLUE', kind: 'message' as const, text: 'á'.repeat(900) })) }, [])
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
+  assert.deepEqual([fitted.messages.length, fitted.steps!.length, fitted.steps![2]!.output], [30, 14, undefined])
+})
