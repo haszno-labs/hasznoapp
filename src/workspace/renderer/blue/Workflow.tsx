@@ -29,10 +29,10 @@ export function Workflow({ workflow: w, onStop }: { workflow: BlueWorkflow; onSt
       {running && onStop && <Btn quiet className={cx('-mt-1.5 -mr-1', sure && 'text-destructive!')} onClick={() => { if (sure) onStop(); setSure(!sure) }}>{sure ? 'Biztosan leállítod?' : 'Leállítás'}</Btn>}
     </header>
     <div aria-hidden className="mt-3 flex gap-1 px-1">{w.phases.map((p, i) => <span key={i} className="h-1 overflow-hidden rounded-full bg-input" style={{ flexGrow: p.agents.length }}>
-      <span className={cx('block h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none', phaseState(p) === 'failed' ? 'bg-destructive' : 'bg-claude')} style={{ width: `${100 * p.agents.filter((a) => a.state !== 'waiting' && a.state !== 'working' && a.state !== 'skipped').length / p.agents.length}%` }} />
+      <span className={cx('block h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none', phaseState(p, w.state) === 'failed' ? 'bg-destructive' : 'bg-claude')} style={{ width: `${100 * p.agents.filter((a) => a.state !== 'waiting' && a.state !== 'working' && a.state !== 'skipped').length / p.agents.length}%` }} />
     </span>)}</div>
     <ol className="mt-3">{w.phases.map((p, i) => {
-      const state = phaseState(p)
+      const state = phaseState(p, w.state)
       return <li key={i} className="relative pl-9 not-last:pb-3">
         {i < w.phases.length - 1 && <span aria-hidden className={cx('absolute top-6 bottom-0 left-[13px] w-0.5', state === 'done' ? 'bg-claude' : 'bg-input')} />}
         <Node state={state} n={i + 1} />

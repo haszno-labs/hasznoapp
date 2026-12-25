@@ -4,10 +4,12 @@ import type { BlueWorkflow } from '../../types'
 export type PhaseState = 'waiting' | 'working' | 'done' | 'failed'
 type Phase = BlueWorkflow['phases'][number]
 
-/** One that is done is enough for the next phase to go on. One that was only stopped has not failed. */
-export function phaseState({ agents }: Phase): PhaseState {
+/** One that is done is enough for the next phase to go on. One that was only stopped has not failed,
+ *  and the one the stop of the whole fell in is not done either. */
+export function phaseState({ agents }: Phase, flow: BlueWorkflow['state']): PhaseState {
   if (agents.some((a) => a.state === 'working') || (agents.some((a) => a.state === 'waiting') && agents.some((a) => a.state !== 'waiting' && a.state !== 'skipped'))) return 'working'
   if (agents.every((a) => a.state === 'waiting' || a.state === 'skipped')) return 'waiting'
+  if (flow === 'stopped' && agents.some((a) => a.state === 'stopped' || a.state === 'skipped')) return 'waiting'
   return agents.some((a) => a.state === 'done') ? 'done' : agents.some((a) => a.state === 'failed') ? 'failed' : 'waiting'
 }
 

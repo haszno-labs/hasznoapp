@@ -7,7 +7,12 @@ const phase = (...states: BlueWorkflowAgent['state'][]): BlueWorkflow['phases'][
 const flow = (state: BlueWorkflow['state'], ...phases: BlueWorkflow['phases']): BlueWorkflow => ({ id: 'x', title: 'T', state, startedAt: '2026-12-25T10:00:00.000Z', endedAt: null, phases })
 
 test('how a phase stands', () => {
-  assert.deepEqual([phase('waiting', 'waiting'), phase('working', 'done'), phase('done', 'waiting'), phase('done', 'failed'), phase('failed', 'stopped'), phase('skipped', 'skipped')].map(phaseState), ['waiting', 'working', 'working', 'done', 'failed', 'waiting'])
+  assert.deepEqual([phase('waiting', 'waiting'), phase('working', 'done'), phase('done', 'waiting'), phase('done', 'failed'), phase('failed', 'stopped'), phase('skipped', 'skipped')].map((p) => phaseState(p, 'running')), ['waiting', 'working', 'working', 'done', 'failed', 'waiting'])
+})
+test('the phase in which the stop fell is neither done nor failed', () => {
+  assert.deepEqual([phase('done', 'done'), phase('done', 'stopped'), phase('failed', 'stopped'), phase('done', 'failed')].map((p) => phaseState(p, 'stopped')), ['done', 'waiting', 'waiting', 'done'])
+  // One that was stopped alone does not hold the others up.
+  assert.equal(phaseState(phase('done', 'stopped'), 'running'), 'done')
 })
 test('the line under the title', () => {
   assert.equal(flowLine(flow('running', phase('done', 'done'), phase('working', 'waiting'))), '2/2. fázis · 2/4 ügynök kész')
