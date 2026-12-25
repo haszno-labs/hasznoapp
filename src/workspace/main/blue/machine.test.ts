@@ -26,6 +26,8 @@ test('only an empty input box takes a message', () => {
   for (const free of [claude('\x1b[39m❯\u00a0'), claude('❯ \x1b[7m \x1b[27m'), claude('❯ \x1b[7mT\x1b[27m\x1b[2mry "fix the tests"\x1b[22m')]) assert.equal(cannotType('claude', free), null)
   assert.equal(cannotType('codex', '• Kész.\n\n› \x1b[2mAsk Codex to do anything\x1b[0m\n\n  gpt · 80% left'), null)
   for (const busy of [claude('❯ félbehagyott mon'), claude('❯ a\x1b[7m \x1b[27m'), claude('❯ \x1b[7ma\x1b[27m'), claude('❯ ', '  második sor\n')]) assert.match(cannotType('claude', busy)!, /begun to type/)
+  // Auto mode's own question leaves the input box on the screen.
+  assert.match(cannotType('claude', claude('❯ ').replace(/^/, '● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x\n'))!, /question/)
   assert.match(cannotType('claude', 'Do you want to proceed?\n❯ 1. Yes\n  2. No')!, /question/)
   assert.match(cannotType('claude', `Futtassam? (y/n)\n${claude('❯ ')}`)!, /question/)
 })

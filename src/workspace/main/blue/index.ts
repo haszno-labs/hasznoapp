@@ -20,14 +20,14 @@ import { historyForBlue, searchRuns } from './history'
 import { createStanding, farOf, questionId, REPLY, type Far } from './far'
 import { createLimits, systemFreeMemory, type Program } from './limits'
 import {
-  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
+  activeWorkers, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
-import { createPhone, fitsPhone, phoneView, pictureCaption, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
+import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
@@ -168,6 +168,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const live = new Map<string, Live>()
   /** By agent. Not saved: the next look at the panels finds it again. */
   const starts = new Map<string, BlueStart>()
+  /** The tool calls of the run, for the phone; gone with the app. */
+  let steps: PhoneStep[] = []
   /** The owner's click on one is being carried out. */
   let answering = false
   let phone: Phone | null = null
@@ -1712,15 +1714,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         // Whose work this is, before the call: by its end another run, of another account, may be there.
         const whose = run()?.account ?? saved.account
         const who = id === BLUE_ID ? 'blue' : 'worker'
+        // An agent can call any name, and a made-up one could hold anything.
+        const step: PhoneStep = { at: new Date().toISOString(), from: id, tool: isKnownTool(name) ? name : 'unknown', state: 'working' }
+        steps = [...steps, step].slice(-STEPS_MAX)
+        phone?.poke()
+        const ended = (state: PhoneStep['state']): void => { step.state = state; phone?.poke() }
         // Before the answer exists: from here on BLUE has seen what others wrote.
         if (id === BLUE_ID && !OWN_RESULTS.has(name)) heardOthers()
         try {
           const own = await teamCall(agent, name, typeof args === 'object' && args !== null ? args as Record<string, unknown> : {})
           const result = own ?? await hasznoCall(agent, name, args)
           if (result.isError) reporter.note(whose, { kind: 'refused', target: name, who })
+          ended(result.isError ? 'refused' : 'done')
           return result
         } catch (err) {
           reporter.note(whose, { kind: 'failed', target: name, who })
+          ended('failed')
           // An error can hold what stands on another agent's screen.
           if (id === BLUE_ID) heardOthers()
           throw err
@@ -1815,6 +1824,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     pictures.keepRuns(saved.past.map((x) => x.id))
     live.clear()
     starts.clear()
+    steps = []
     held = null
     changed()
   }
@@ -2202,8 +2212,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról válaszolj az ügynököknek.')
     const m = await machine()
     const w = (await m.waiting()).find((x) => x.kind === 'question' && questionId(x) === id)
-    if (!w) throw new UserError('Ez a kérdés már nem vár válaszra.')
-    try { await m.send(w.id, REPLY + text, may) } catch (err) {
+    const agent = w && (await m.list()).find((a) => a.id === w.id)
+    if (!w || !agent) throw new UserError('Ez a kérdés már nem vár válaszra.')
+    try {
+      await sameAgent(m, agent)
+      await m.send(w.id, REPLY + text, may)
+    } catch (err) {
       main.log('blue: phone reply', err)
       throw new UserError(err instanceof PanelBusy ? 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.' : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
@@ -2375,7 +2389,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const mine = saved.account === account(key)
       const shown = mine ? asks.flatMap((a) => phoneAsk(a) ?? []) : []
       const others = mine && fromAfar() ? await far() : null
-      return { takesPictures: true, ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
+      return { takesPictures: true, ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -2409,7 +2423,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.picture) {
         if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
         const id = c.id.toLowerCase()
-        photo = { id, jpeg: await fetchOwnerPicture({ fetch: deps.fetch ?? fetch, origin: access.origin, token: key, id, smaller: deps.eyes?.smaller, log: main.log }) }
+        photo = { id, jpeg: await fetchOwnerPicture({ fetch: deps.fetch ?? fetch, origin: access.origin, token: key, id, smaller: deps.eyes?.smaller, alive, log: main.log }) }
         // The key or a stop may have changed while it came down.
         if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       }

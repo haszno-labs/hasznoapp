@@ -34,6 +34,10 @@ const GONE_MS = 60_000
 const LATE_MS = 5 * 60_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** One tool call of the team: who, which tool and how it ended. Never its arguments or its answer. */
+export interface PhoneStep { at: string; from: string; tool: string; state: 'working' | 'done' | 'refused' | 'failed' }
+export const STEPS_MAX = 40
+
 export interface PhoneState {
   status: ControlStatus['state'] | 'starting'
   shop: string | null
@@ -43,6 +47,8 @@ export interface PhoneState {
   /** The other agents of the computer and what they ask, while the owner lets the phone lead it (far.ts). */
   panels?: FarPanel[]
   questions?: FarQuestion[]
+  /** What the team has done in this run, oldest first. */
+  steps?: PhoneStep[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
@@ -80,7 +86,7 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
 
 /** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
  *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
-export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[] }): Omit<PhoneState, 'shops'> {
+export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
   const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
   const words = o.words === true
@@ -111,6 +117,7 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
     messages,
+    ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map((s) => ({ ...s, from: nameOf(s.from) })) } : {}),
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length + (o.questions?.length ?? 0),
     asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
@@ -120,6 +127,8 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
 export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
   const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
   const tooBig = (): boolean => Buffer.byteLength(JSON.stringify(state)) > STATE_MAX
+  // The steps first: they say the least.
+  if (state.steps && tooBig()) delete state.steps
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -325,7 +334,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -365,7 +374,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && (state.panels || state.questions || state.takesPictures)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

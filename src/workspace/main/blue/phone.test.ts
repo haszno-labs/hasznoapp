@@ -510,3 +510,11 @@ test('from the phone only drafts; after a phone message the computer is asked ab
     rmSync(box, { recursive: true, force: true })
   }
 })
+
+test('the phone gets the steps of the team by name and tool only; a kept run hides the names', () => {
+  const steps = [{ at: '2026-12-25T10:00:00.000Z', from: 'blue', tool: 'start_agent', state: 'done' as const }, { at: '2026-12-25T10:01:00.000Z', from: 'w1', tool: 'haszno_webshop_page_batch', state: 'working' as const }]
+  const team = { goal: 'x', messages: [], agents: [{ id: 'w1', name: 'Panni', page: null, state: 'working', pane: null }] } as unknown as BlueRun
+  assert.deepEqual(phoneView({ run: team, status: 'running', approvals: 0, steps }).steps, [{ ...steps[0], from: 'BLUE' }, { ...steps[1], from: 'Panni' }])
+  assert.equal(phoneView({ run: { ...team, keptHere: true }, status: 'running', approvals: 0, steps }).steps![1]!.from, 'Ügynök')
+  assert.equal(phoneView({ run: null, status: 'none', approvals: 0, steps }).steps, undefined)
+})
