@@ -10,7 +10,7 @@ import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { createShells, type Shells } from './shells'
-import { BLOCKED_TOP, blockedBox, wants } from './waiting'
+import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, mainPart, OUT_OF_SIGHT, TOP, wants } from './waiting'
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -136,6 +136,12 @@ const plain = (s: string): string => s.replace(/\x1b\[[0-9;:]*m/g, '')
 const INPUT = { claude: /^\s*[│|]?\s*❯/, codex: /^\s*[│|]?\s*›/ }
 const RULE = /^\s*[─━╭╰]{8}/
 
+// tmux joins what ends the cursor and what begins the dim part into one (0;2), and a colour may stand between the cursor and its letter.
+// eslint-disable-next-line no-control-regex
+const HINT_CURSOR = /\x1b\[(?:0;)?7m(?:\x1b\[[0-9;:]*m)*[^\x1b]*(?=\x1b\[(?:0|27)?m\x1b\[(?:0;)?2m|\x1b\[(?:0|27);2m)/g
+// eslint-disable-next-line no-control-regex
+const HINT_REST = /\x1b\[(?:(?:0|27);)?2m[^\x1b]*/g
+
 /** The text in the input box of Claude Code or Codex, or null when the box is not on the screen. Suggestions are not text. */
 export function inputText(kind: 'claude' | 'codex', screen: string): string | null {
   const lines = screen.split('\n')
@@ -148,13 +154,9 @@ export function inputText(kind: 'claude' | 'codex', screen: string): string | nu
     if (at === 0 || !RULE.test(text[at - 1])) return null
     while (end < text.length && !RULE.test(text[end])) end++
     if (end === text.length) return null
-  } else while (end < text.length && text[end].trim() && !/^\s{0,2}\S.*·/.test(text[end])) end++
-  return lines.slice(at, end).map((l) => plain(l
-    // A suggestion is dim; its first letter is under the inverted cursor.
-    // eslint-disable-next-line no-control-regex
-    .replace(/\x1b\[(?:0;)?7m[^\x1b]*\x1b\[(?:0|27)?m(?=\x1b\[(?:0;)?2m)/g, '')
-    // eslint-disable-next-line no-control-regex
-    .replace(/\x1b\[(?:0;)?2m[^\x1b]*/g, ''))).join('\n').replace(INPUT[kind], '').replace(/[│|]\s*$/gm, '').trim()
+  } else while (end < text.length && text[end].trim() && !RULE.test(text[end]) && !/^\s{0,2}\S.*·/.test(text[end])) end++
+  // A suggestion is dim; its first letter is under the inverted cursor.
+  return lines.slice(at, end).map((l) => plain(l.replace(HINT_CURSOR, '').replace(HINT_REST, ''))).join('\n').replace(INPUT[kind], '').replace(/[│|]\s*$/gm, '').trim()
 }
 
 /**
@@ -244,9 +246,28 @@ const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.tri
 
 const OPTION = /^(\s*)([❯›]\s*)?(\d+)[.)]\s+(\S.*)$/
 const EDGE = /^\s*[╭╰]?[─━╌]{8,}[╮╯]?\s*$/
-/** The top of a dialog: a rule or a box that begins in the first column. What the dialog shows is always indented. */
-const TOP = /^(?:[─━]{20,}|╭[─━]{18,}╮?)\s*$/
 const HINT = /esc to|enter to|tab to|↑\/↓|ctrl\+|shift\+tab|press enter/i
+/** Choices that only open a line to write in: from the phone neither they nor the words could be given. */
+const TO_WRITE = /^(?:type something(?: else)?|tell claude what to change)\.?$/i
+/** The marked choice is such a line just now, or the owner writes beside their yes or no: a digit would be a letter there. */
+const writing = (keys: string, marked: string): boolean =>
+  !CODEX_KEYS.test(keys) && /enter to submit|ctrl\+g to edit/i.test(keys) || TO_WRITE.test(marked) || (/^\s*esc to cancel\s*$/i.test(keys) && !/^(?:yes|no)$/i.test(marked))
+
+/** The program cut something: not the whole command. Better one too many at the computer. */
+const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
+
+/**
+ * Where Codex's own question begins, or -1 when that is not certain. It draws no rule there, and a command stands under it as
+ * it is, so a line of the command may look just like the first one: with two of them nobody can tell which is the real one.
+ * Only the two kinds that were seen on real screens: one about edits shows them further up, others show who knows what.
+ * With something else and two empty rows above it, it has the place it needs; else Codex leaves out its last lines.
+ */
+function codexTop(raw: readonly string[], first: number): number {
+  const tops = raw.flatMap((l, i) => CODEX_TOP.test(l) ? [i] : []), [top, next] = tops
+  if (top === undefined || top < 3 || top >= first || raw[top - 1].trim() || raw[top - 2].trim() || !raw.slice(0, top).some((l) => l.trim())) return -1
+  if (tops.length === 1 && raw[top].trimEnd() === '  Would you like to run the following command?') return top
+  return tops.length === 2 && next === top + 1 && raw[top].trimEnd() === '  Field 1/1' && /^ {2}Allow the \S.* MCP server to run tool "/.test(raw[next]) ? top : -1
+}
 
 /** Can be shown to its owner as it is, with nothing left out. */
 const whole = (t: string, max: number): boolean => t.length < max && t === cleanText(t, max) && t === visible(t) && t === hideSecrets(t)
@@ -260,7 +281,8 @@ const whole = (t: string, max: number): boolean => t.length < max && t === clean
 export function parsePrompt(screen: string): Prompt | null {
   if (busy(screen)) return null
   // A box's left border becomes a space, so the columns stay. Only the drawn one: a plain | is a part of the command.
-  const raw = screen.split('\n')
+  const raw = mainPart(screen, true).split('\n')
+  if (raw.some((l) => OUT_OF_SIGHT.test(l))) return null
   const lines = raw.map((l) => l.replace(/^(\s*)│/, '$1 ').replace(/\s*│?\s*$/, ''))
   let end = lines.length
   while (end > 0 && (!lines[end - 1].trim() || EDGE.test(lines[end - 1]) || (HINT.test(lines[end - 1]) && !OPTION.test(lines[end - 1])))) end--
@@ -285,12 +307,16 @@ export function parsePrompt(screen: string): Prompt | null {
   if (found.some((o, i) => o.key !== String(i + 1) || /^\[.?\]/.test(o.label))) return null
   // A rule right above the marked first line is Claude's input box: the owner's own words, not a question.
   if (found[0].marked && EDGE.test(lines[first - 1] ?? '')) return null
+  const keys = lines.slice(end).filter((l) => l.trim() && !EDGE.test(l)).join(' ')
+  if (writing(keys, found.find((o) => o.marked)!.label)) return null
 
-  let start = first
-  while (start > 0 && !TOP.test(raw[start - 1])) start--
-  if (start === 0) return null
+  const codex = CODEX_KEYS.test(keys), known = codex && raw.some((l) => CODEX_TOP.test(l))
+  let start = known ? codexTop(raw, first) : first
+  if (!known) while (start > 0 && !TOP.test(raw[start - 1])) start--
+  if (start <= 0) return null
   const above = lines.slice(start, first).filter((l) => l.trim() && !EDGE.test(l)).map((l) => l.trim())
-  const options = found.map(({ key, label }) => ({ key, label }))
+  if (codex && (CUT.test(above.join('\n')) || found.some((o) => o.label.includes('…')) || !/^(?:No|Cancel)\b/.test(found.at(-1)!.label))) return null
+  const options = found.filter((o) => !TO_WRITE.test(o.label)).map(({ key, label }) => ({ key, label }))
   const text = [...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n')
   return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
 }
@@ -298,8 +324,6 @@ export function parsePrompt(screen: string): Prompt | null {
 /** The two answers to what auto mode has blocked. The second presses nothing: the command stays blocked. */
 export const RUN_ONCE = '1', LEAVE_IT = '2'
 const BLOCKED_OPTIONS = [{ key: RUN_ONCE, label: 'Futtatás most, csak egyszer' }, { key: LEAVE_IT, label: 'Ne fusson le' }]
-/** Claude Code cut something: not the whole command. Better one too many at the computer. */
-const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
 /** The part of the keys line that belongs to Ctrl+X O says "once", and nothing wider: the owner can give the keys other meanings. */
 const onceKey = (keys: string): boolean => keys.split(/[·•,|]|\s{2,}/).some((k) => /ctrl\+x o\b/i.test(k) && k.match(/ctrl\+/gi)?.length === 1 && /\bonce\b/i.test(k) && !/always|session|project/i.test(k))
 
@@ -310,7 +334,7 @@ const onceKey = (keys: string): boolean => keys.split(/[·•,|]|\s{2,}/).some((
  */
 export function parseBlocked(screen: string): Prompt | null {
   if (busy(screen)) return null
-  const lines = screen.split('\n').map((l) => l.trimEnd()).filter(Boolean)
+  const lines = mainPart(screen, true).split('\n').filter(Boolean)
   const box = blockedBox(lines)
   // Two of them on one screen: an agent has written one that looks like it. The owner looks for themselves.
   if (!box || box.top < 0 || lines.filter((l) => /╭.*run anyway\?/i.test(l)).length !== 1) return null
@@ -488,7 +512,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
       const { server, pane } = split(id)
-      return hideOnScreen((await capture(server, pane)).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-60).join('\n'))
+      return hideOnScreen(mainPart(await capture(server, pane)).split('\n').filter(Boolean).slice(-60).join('\n'))
     },
     async waiting() {
       const found = await Promise.all((await panels()).map(async (a): Promise<BlueWaiting[]> => {

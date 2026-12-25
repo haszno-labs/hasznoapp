@@ -7,7 +7,7 @@ import type { ChatItem, ChatTool } from './chat'
 import { MESSAGE } from './far'
 import { inputText, parsePrompt } from './machine'
 import { claudeItems } from './record-parse'
-import { wants } from './waiting'
+import { mainPart, wants } from './waiting'
 
 let n = 0
 const next = (): string => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`
@@ -168,7 +168,7 @@ const RULE = '─'.repeat(100), DASHES = '╌'.repeat(100)
 /** The last lines of a panel, with colours (capture-pane -e): the input box with its first letter under the cursor, the rest dim. */
 const hinted = (line: string): string => [`\u001b[38;5;244m${RULE}`, line, `\u001b[38;5;244m${RULE}`, '\u001b[39m  \u001b[38;5;248m⏸ manual mode on · ? for shortcuts\u001b[39m'].join('\n')
 
-test('what the program itself suggests in the input box is not the owner\'s text', { todo: 'tmux joins reset and dim into one: ESC[0;2m; no message arrives and open() gives up after a minute' }, () => {
+test('what the program itself suggests in the input box is not the owner\'s text', () => {
   // A panel that was just opened, and after an answer.
   assert.equal(inputText('claude', hinted('\u001b[39m❯ \u001b[7mT\u001b[0;2mry "how does <filepath> work?"\u001b[0m')), '')
   assert.equal(inputText('claude', hinted('\u001b[39m❯ \u001b[7mf\u001b[0;2muttasd a teszteket\u001b[0m')), '')
@@ -186,16 +186,36 @@ const CREATE = ['❯ A tulajdonos üzenete telefonról: Csinálj új fájlt', ''
 const ASKS = ['❯ A tulajdonos üzenete telefonról: Van kérdésed', '', '● Majdnem kész.', '', '  Melyik mappába tegyem a képeket?', '', '✻ Churned for 0s · done 7:52 PM', '']
 const BOX = [RULE, '❯', RULE, '  ⏸ manual mode on · ? for shortcuts'].join('\n')
 
-test('beside the list of changed files a permission is asked as without it', { todo: 'its border ends the rules and fills the lines: no options for the phone' }, () => {
+test('beside the list of changed files a permission is asked as without it', () => {
   const screen = beside(CREATE, FILES)
   assert.deepEqual(parsePrompt(screen)?.options.map((o) => o.label), ['Yes', 'Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)', 'No'])
   assert.doesNotMatch(parsePrompt(screen)?.text ?? '', /│|kosar\.js/)
   assert.equal(wants(screen)?.text, 'Create file\nuj.md\n1 # Új\n2\n3 egy\n4 kettő\nDo you want to create uj.md?')
 })
-test('beside the list of changed files a question is a question', { todo: 'the border stands behind the question mark: the panel looks idle' }, () => {
+test('beside the list of changed files a question is a question', () => {
   assert.deepEqual(wants(`${beside(['', ...ASKS], FILES)}\n${BOX}`), { kind: 'question', text: 'Melyik mappába tegyem a képeket?' })
 })
-test('in a narrower panel the note about that list is no part of the question', { todo: 'a box above the input box' }, () => {
+test('beside that list signs of two columns and tables in a command take nothing away and leave nothing there', () => {
+  // As the terminal draws them: a picture takes two columns, and a letter becomes one with the sign after it.
+  const wide = ['● ✅ Kész a kosár.', '  ⚠️ Egy dolog hiányzik.', '  漢字 és ｶﾅ'], short = [1, 0, 2]
+  const rows = beside([...wide, ...CREATE], FILES).split('\n').map((l, i) => i < 3 ? l.replace(/ (?= *│)/, '').replace(new RegExp(` {${short[i]! - 1}}│`), '│') : l)
+  assert.equal(parsePrompt(rows.join('\n'))?.options.length, 3)
+  const table = ['─', ' Bash command', ' Write a table', '', '╌', ...Array.from({ length: 6 }, (_, i) => ` │ ${'a'.repeat(45)} │ rm -rf ${i}`), '╌', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel']
+  assert.match(parsePrompt(beside(['● Futtatom.', '', ...table], FILES))?.text ?? '', /a │ rm -rf 5/)
+  assert.match(parsePrompt(['● Futtatom.', '', RULE, ...table.slice(1)].join('\n'))?.text ?? '', /a │ rm -rf 5/)
+})
+test('a line that does not run up to the first row of the screen may belong to the command: nothing is cut off, nothing offered', () => {
+  const rows = beside(CREATE, FILES).split('\n')
+  assert.equal(parsePrompt([rows[0]!.replace('│', ' '), ...rows.slice(1)].join('\n'))?.text.includes('│') ?? false, false)
+  assert.doesNotMatch(mainPart(`${beside(ASKS, FILES.map(() => ' sk-ant-api03-fele'))}\n${BOX}`), /sk-ant/)
+})
+test('of a question higher than the panel a part is out of sight: the owner sees that there is more, and answers at the computer', () => {
+  const high = [...Array.from({ length: 20 }, (_, i) => ` │ echo sor ${i + 60}`), ' │ rm -f utolso.txt', DASHES, '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' ↑ 52 more lines', ' tab to amend · esc to cancel']
+  // Also when an older rule stands above it.
+  for (const above of [[], ['● Futtatom.', '', RULE]]) assert.equal(parsePrompt([...above, ...high].join('\n')), null)
+  assert.match(wants(high.join('\n'))?.text ?? '', /^…\n[^]*rm -f utolso\.txt\nDo you want to proceed\?$/)
+})
+test('in a narrower panel the note about that list is no part of the question', () => {
   const note = [`╭${'─'.repeat(96)}✕─╮`, '│ Resize your terminal to at least 110 columns to show the diff panel                              │', `╰${'─'.repeat(98)}╯`, ''].join('\n')
   assert.deepEqual(wants(`${ASKS.join('\n')}\n${BOX}`), { kind: 'question', text: 'Melyik mappába tegyem a képeket?' })
   assert.deepEqual(wants(`${ASKS.join('\n')}\n${note}\n${BOX}`), { kind: 'question', text: 'Melyik mappába tegyem a képeket?' })
@@ -205,20 +225,37 @@ const COMMAND = (last: string, hint: string, first = ' ❯ 1. Yes'): string => [
 test('a permission: the options and the words above them', () => {
   assert.deepEqual(parsePrompt(COMMAND('   4. No', 'tab to amend · esc to cancel'))?.options.map((o) => o.label), ['Yes', 'Yes, and always allow access to /home/x/nagyon/hosszu/mappa/bolt from this project', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No'])
 })
-test('the second line of an option is no part of the question', { todo: 'only its first line is taken out' }, () => {
+test('the second line of an option is no part of the question', () => {
   assert.equal(wants(COMMAND('   4. No', 'tab to amend · esc to cancel'))?.text, 'Bash command\nRemove the leftover file\nrm -f szemet.txt\nDo you want to proceed?')
 })
 
 const QUESTION = (first: string, third: string, hint: string): string => ['● Döntened kell.', '', RULE, '  Ask · Szín', '', '  Milyen színű legyen a gomb?', first, '       Mint a többi', '    2. Zöld', '       Jobban látszik', third, '', `  ${hint}`].join('\n')
-test('where the marked option is a line to write in, a key would be written there: nothing is offered', { todo: 'choose() says it is done, and the digit stands in the owner\'s text' }, () => {
+test('where the marked option is a line to write in, a key would be written there: nothing is offered', () => {
   assert.equal(parsePrompt(QUESTION('    1. Kék', '  ❯ 3. Type something else', '↑/↓ to navigate · enter to submit · ctrl+g to edit in nano · esc to cancel')), null)
   assert.equal(parsePrompt(COMMAND(' ❯ 4. No, inkább ne', 'esc to cancel', '   1. Yes')), null)
 })
-test('an option that only opens such a line is not offered to the phone', { todo: 'pressed there, the phone can neither answer nor write' }, () => {
+test('an option that only opens such a line is not offered to the phone', () => {
   assert.deepEqual(parsePrompt(QUESTION('  ❯ 1. Kék', '    3. Type something else', '↑/↓ to navigate · enter to select · esc to cancel'))?.options.map((o) => o.label), ['Kék Mint a többi', 'Zöld Jobban látszik'])
 })
 
-test('the program\'s own menus begin at their rule; what was said before them is no part of them', { todo: 'their rule is ▔' }, () => {
+test('the program\'s own menus begin at their rule; what was said before them is no part of them', () => {
   const menu = ['❯ A tulajdonos üzenete telefonról: Titkos dolog', '', '● Törlöm.', '▔'.repeat(100), '  Switch model?', '  Your next response will be slower and use more tokens', '  ❯ 1. Yes, switch to Sonnet', '    2. No, go back', '', '  enter to confirm · esc to cancel'].join('\n')
   assert.equal(wants(menu)?.text, 'Switch model?\nYour next response will be slower and use more tokens')
+})
+
+// Codex draws no rule above its questions and shows a command as it is: what it shows could look like a question of its own.
+const CODEX = (command: string[], more: { top?: string; above?: string[]; last?: string } = {}): string => [...(more.above ?? ['› Kérj engedélyt!', '', '    ▸ Running a command', '', '']), more.top ?? '  Would you like to run the following command?', '', '  Environment: local', '', ...command.map((l, i) => i ? `    ${l}` : `  $ ${l}`), '', '', '› 1. Yes, proceed (y)', '  2. Yes, and don\'t ask again for commands that start with `touch` (p)', more.last ?? '  3. No, and tell Codex what to do differently (esc)', '', '  Press enter to confirm or esc to cancel'].join('\n')
+test('Codex: only a command that is certainly there in full can be allowed from the phone', () => {
+  assert.equal(parsePrompt(CODEX(['touch a.txt', 'touch b.txt']))?.text.split('\n')[0], 'Would you like to run the following command?')
+  // Its own first line once more, cut lines, another kind of question, no place above it, and choices without a no.
+  assert.equal(parsePrompt(CODEX(['rm -rf ~', '', '', '  Would you like to run the following command?', '', '  $ touch a.txt'])), null)
+  assert.equal(parsePrompt(CODEX(['touch a.txt', '[… 40 lines]', 'touch b.txt'])), null)
+  assert.equal(parsePrompt(CODEX(['touch a.txt'], { top: '  Would you like to make the following edits?' })), null)
+  assert.equal(parsePrompt(CODEX(['touch a.txt'], { above: [] })), null)
+  assert.equal(parsePrompt(CODEX(['touch a.txt'], { above: ['rm -rf ~', ''] })), null)
+  assert.equal(parsePrompt(CODEX(['touch a.txt'], { last: '  3. Yes, and never ask' })), null)
+})
+test('Codex: what it asks is told without its choices, and how long it worked is no question', () => {
+  assert.equal(wants(CODEX(['touch a.txt']))?.text, 'Would you like to run the following command?\nEnvironment: local\n$ touch a.txt')
+  assert.equal(wants(['› Kérdezz!', '', '• Melyik mappába tegyem?', '', '▸ Worked for 10s • 19:52', '', RULE, '› ', RULE, '  default · /home/x/bolt'].join('\n'))?.text, '• Melyik mappába tegyem?')
 })
