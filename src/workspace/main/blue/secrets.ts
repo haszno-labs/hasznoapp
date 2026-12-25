@@ -10,14 +10,14 @@ const VALUE = String.raw`(?:(\\+["'\x60])(?:(?!\N)[^\n])*|(["'\x60])(?:\\.|(?!\M
 /** The name (group 1), then the value. */
 const behind = (name: string, flags: string): [RegExp, number] => [new RegExp(`(${name})${VALUE.replace('\\N', '\\2').replace('\\M', '\\3')}`, flags), 2]
 const KEYED = String.raw`(?:api|app|access|secret|private|encryption|encrypt|signing|sign|master|auth|session|service|client|account|deploy|license|webhook|shared|admin)[_-]?key(?:[_-]?id)?`
-const NAMES = String.raw`(?:secret[\w-]*|passw(?:or)?d[\w-]*|passphrase|passcode|jelsz[óo][\w-]*|pwd|credentials?|token(?:[_-]?(?:v?\d+|value|hash|key))?|${KEYED})\d*`
+const NAMES = String.raw`(?:(?:secret|passw(?:or)?d|jelsz[óo])[\w-]{0,30}|(?:passphrase|passcode|pwd|credentials?|token(?:[_-]?(?:v\d|value|hash|key))?|${KEYED})[_-]?\d{0,4})`
 /** `pass` alone also stands in the count of tests, and in other words. */
-const PASS = String.raw`(?:(?<![A-Za-z])pass|(?<=[a-z\d])Pass|(?<![A-Z])PASS)\d*`
+const PASS = String.raw`(?:(?<![A-Za-z])pass|(?<=[a-z\d])Pass|(?<![A-Z])PASS)\d{0,4}`
 
 const RULES: [RegExp, number][] = [
   behind(NAMES + IS, 'gi'),
   behind(`${PASS}${IS}(?!\\d{1,4}[,;)]?(?:\\s|$))`, 'g'),
-  behind(String.raw`[A-Z\d]_(?:KEY|SALT|PIN|OTP|CREDS)\d*${IS}`, 'g'),
+  behind(String.raw`[A-Z\d]_(?:KEY|SALT|PIN|OTP|CREDS)\d{0,4}${IS}`, 'g'),
   behind(String.raw`--?(?:\w{1,20}-){0,3}(?:${NAMES}|pass|auth)(?:=|\s+)(?!-)`, 'gi'),
   // Programs whose -p or -a is a password.
   behind(String.raw`\b(?:sshpass|mysql\w{0,10}|mariadb\w{0,10}|mongo\w{0,10}|(?:docker|podman|helm registry) login|7z\w?|zip|unzip)\b[^\n|;&]{0,300}?\s-[pP]\s*`, 'g'),
