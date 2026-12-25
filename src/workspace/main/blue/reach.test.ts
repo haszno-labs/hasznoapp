@@ -417,7 +417,7 @@ test('a change runs once, frozen, after the owner\'s yes, on the computer or the
     await call('blue.phone', false)
 
     // What the phone cannot show whole is only counted there, and cannot be answered from it.
-    await use('haszno_ship_order', { note: 'a'.repeat(501) })
+    await use('haszno_ship_order', { ['n'.repeat(61)]: 'a' })
     const long = (await asks())[0].id
     await call('blue.phone', true)
     await until(() => got.seen?.approvals === 1)

@@ -126,7 +126,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, és BLUE a gép többi részét már nem láthatja, és böngészőt sem állíthat meg vagy indíthat újra.
 - **Telefonról is irányíthatja a gépet** (külön kapcsoló az **Egész gép** alatt, alapból ki; csak az appban állítható, és ahhoz a Haszno-kulcshoz
   tartozik, amellyel bekapcsoltad). Bekapcsolva a telefonos üzenet után is látja és vezetheti a többi ügynököt. Minden változtatást te hagysz jóvá, a
-  telefonon is; egy másik ügynök engedélykérése, és ami nem fér ki egészben, a gépnél vár. A telefon a kért műveletet mutatja, és azt, hány ügynök
+  telefonon is, a hosszú feladatokat több sorban, egészben; ha egy ügynök nem indul el, vagy megkérdezi, megbízol-e a mappában, arra is ott válaszolhatsz. BLUE válasza egy másik ügynök kérdésére csak a következő kapcsolóval hagyható jóvá a telefonon. Ami így sem fér ki (kb. 10 000 karakter felett), vagy kulcsnak látszó szöveg van benne, a gépnél vár, és BLUE közben a többi munkával halad. A telefon a kért műveletet mutatja, és azt, hány ügynök
   dolgozik, pihen vagy vár rád (név és szöveg nélkül); a képernyőjüket nem, és miután BLUE a gépen dolgozott, a válaszai és az összefoglalója csak a gépnél olvashatók.
 - **A telefonon BLUE válaszai is olvashatók** (az előző kapcsoló alatt, csak azzal együtt, alapból ki, ugyanahhoz a kulcshoz kötve). Bekapcsolva ezek
   a telefonon is látszanak, így a haszno.com-on át olyan szöveg is kikerülhet, amit BLUE a gépeden olvasott.
