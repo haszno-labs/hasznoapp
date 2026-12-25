@@ -7,7 +7,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueMessage } from '../../types'
 import { BLUE_TEAM_TOOLS, WORKER_TEAM_TOOLS } from './logic'
-import { PICTURE_HERE } from './phone'
+import { KEPT_HERE, PICTURE_HERE } from './phone'
 import { BYTES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX } from './pictures'
 import { closedPage } from './reach'
 import { jpeg, rig, skip, until, type Rig } from './rig.test'
@@ -181,7 +181,8 @@ test('to the phone: a draft always, the browser only while the second switch is 
   // The first switch alone is not enough.
   await r.call('blue.machinePhone', true)
   await r.tool('tell_owner', { text: 'Jel' })
-  await until(t, () => r.phone.state!.messages.some((m) => m.text === 'Jel'))
+  // BLUE had read the browser before the phone message: its words stay here too.
+  await until(t, () => r.phone.state!.messages.at(-1)?.text === KEPT_HERE)
   assert.deepEqual([onPhone(screen!), r.phone.pictures.length], [false, 1])
   await r.call('blue.machinePhoneWords', true)
   await until(t, () => onPhone(screen!))
