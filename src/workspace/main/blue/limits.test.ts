@@ -68,3 +68,11 @@ test('each Claude account has a plan of its own', async () => {
   // While the default one has enough, no other is proposed.
   assert.equal((await limits({ usage: () => [use('claude', 60)], accounts }).advice('hard')).account, undefined)
 })
+
+test('what Haszno knows of the default account helps a proposal and never holds an agent back', async () => {
+  const l = limits({ usage: () => [use('claude', null, null, 'unavailable')], reported: async () => use('claude', 100), accounts: async () => [{ name: 'claude4', usage: use('claude', 30) }] })
+  assert.equal((await l.advice('hard')).account, 'claude4')
+  assert.equal((await l.mayStart('claude')).ok, true)
+  assert.equal((await limits({ usage: () => [use('claude', 100)] }).mayStart('claude')).plan, true)
+  assert.equal((await limits({ freeMemory: () => 0 }).mayStart('claude')).plan, undefined)
+})

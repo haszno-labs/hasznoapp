@@ -19,7 +19,7 @@ import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolC
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
 import { createStanding, farOf, questionId, REPLY, type Far } from './far'
-import { createLimits, systemFreeMemory, type Program } from './limits'
+import { createLimits, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
@@ -32,7 +32,7 @@ import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
-import { createAccountUsage } from './accounts'
+import { createAccountUsage, withUsage } from './accounts'
 import { createPrograms, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
@@ -186,7 +186,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Agents outside the team that wait for the owner, as last looked; for the small window. */
   let outside = 0
   /** Why no new agent could start, and when that was so. */
-  let held: { reason: string; at: number } | null = null
+  /** plan: whose plan it is about; without it the whole computer has no room. */
+  let held: { reason: string; at: number; plan?: string } | null = null
 
   const run = (): BlueRun | null => saved.run
   const open = (): BlueRun => {
@@ -851,7 +852,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (rest.agent !== undefined) {
         to = there.find((a) => a.id === rest.agent)
         if (!to || !isFree(to)) return refused('agent must be the id of an idle Claude Code or Codex panel. Look at list_machine again.')
-        if (rest.account !== undefined) return refused('An agent that is open already keeps its account: leave out account, or leave out agent for a new panel.')
+        if (short(rest.account, 60)) return refused('An agent that is open already keeps its account: leave out account, or leave out agent for a new panel.')
         if (rest.ownTree === true) return refused('An agent that is open already works in the folder it is in: leave out ownTree, or leave out agent for a new panel.')
         if (steps.some((x) => x.agent === to!.id)) return refused('Two steps name the same agent. Put them into one task, or give one of them to another agent.')
         if (!to.folder) return refused('The folder of that agent is not known.')
@@ -859,6 +860,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         folder = to.folder
       }
       if ((program !== 'claude' && program !== 'codex') || !name || !folder || !task) return refused('Every step needs name and task, and either agent, or program (claude or codex) and folder.')
+      // An open panel keeps its own; the card names it.
       const account = short(rest.account, 60) || undefined
       if (account) {
         if (program !== 'claude') return refused('An account can be chosen for claude only.')
@@ -866,9 +868,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       const after = rest.after ?? []
       if (!Array.isArray(after) || !after.every((n): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < steps.length)) return refused('after holds indexes (from 0) of earlier steps only.')
-      steps.push({ name, program, ...(account ? { account } : {}), folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
+      steps.push({ name, program, ...(to?.account ?? account ? { account: to?.account ?? account } : {}), folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
       if (to) targets.set(steps.at(-1)!, to)
     }
+    // What would start at once must have something left. A later step may find its plan renewed by then.
+    for (const s of steps.filter((x) => !x.after)) {
+      const room = await limits.mayStart(s.program, 0, true, s.account)
+      if (room.plan) return refused(`${s.name}: ${room.told}${room.elsewhere ? ` ${room.elsewhere}` : ''}`)
+    }
+    // Only Linux lets the app see which account an open Claude Code runs with.
+    const unseen = process.platform !== 'linux' && [...targets.values()].some((a) => a.kind === 'claude' && !a.account) && (await programs()).accounts().length > 0
     if (era !== began) throw new UserError(GONE)
     if (targets.size) heardOthers()
     // A step with a work tree of its own shares none.
@@ -891,12 +900,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return what.length ? [` ${s.name}: ${what.join('; ')}.`] : []
     }).join('')
     const late = steps.some((s) => s.after) ? ' A későbbi indításokra az igened legfeljebb 12 órán át szól, és telefonos üzenet vagy bolti adat után újra megkérdezlek.' : ''
+    const blind = unseen ? ' A már nyitott Claude-panelekről nem látszik, melyik Claude-fiókkal futnak.' : ''
     const heading = `Terv ${steps.length} ügynökkel: ${title}`
     const fresh = steps.length - targets.size
     const why = !targets.size ? 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
       : `BLUE ${targets.size} szabad, már nyitott paneledben futó ügynöknek üzenetben adná ki a feladatát${fresh ? `, és ${fresh} új panelt nyitna a tmuxodban` : ''}. Ami azokban a beszélgetésekben eddig volt, az megmarad.`
-    return warned(await actOut({ action: 'plan', title: heading, why: `${why}${notes}${late}${told}${covers}`, risk: 'normal', details: [], steps },
-      `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}, ${s.folder}`).join('; ')})`, () => {
+    return warned(await actOut({ action: 'plan', title: heading, why: `${why}${notes}${blind}${late}${told}${covers}`, risk: 'normal', details: [], steps },
+      `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}${s.account ? `, fiók: ${s.account}` : ''}, ${s.folder}`).join('; ')})`, () => {
         for (const [s, to] of targets) targetOf.set(s, to)
         return runPlan(title, steps)
       }, undefined,
@@ -1142,17 +1152,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!Array.isArray(known) || !known.length) return {}
     const [usage, own] = await Promise.all([usageOf(), Promise.resolve(deps.usage?.() ?? []).catch((): ProviderUsage[] => [])])
     const left = (u: ProviderUsage | undefined): Record<string, unknown> => u?.windows.length ? { windows: u.windows, measuredAt: u.measuredAt } : { windows: 'not known' }
-    return { defaultAccount: left(own.find((u) => u.provider === 'claude')), accounts: known.map((a: Account) => ({ ...a, ...left(usage.get(a.name)) })) }
+    const main = own.find((u) => u.provider === 'claude')
+    return { defaultAccount: left(main?.windows.length ? main : usage.get('default')), accounts: withUsage(known as Account[], usage).map(({ usage: u, ...a }) => ({ ...a, ...left(u) })) }
   }
   const limits = createLimits({
     usage: () => deps.usage?.() ?? [],
     async accounts() {
       // They are of use to the agents of the computer only.
-      const names = mayLeaveShop() ? (await programs()).accounts() : []
-      if (!names.length) return []
-      const usage = await usageOf()
-      return names.map((name) => ({ name, usage: usage.get(name) }))
+      const known = mayLeaveShop() ? await (await programs()).accountFacts() : []
+      return known.length ? withUsage(known, await usageOf()) : []
     },
+    // Who has one account only needs no question to Haszno.
+    reported: async () => mayLeaveShop() && (await programs()).accounts().length ? (await usageOf()).get('default') : undefined,
     async running() {
       const team = run() ? activeWorkers(run()!).length : 0
       // Only what BLUE itself started: the owner's panels and fcc workers do not hold it back.
@@ -1163,10 +1174,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     now: () => new Date(now())
   })
   const limitNow = (): string | null => held && now() - held.at < LIMIT_SHOWN_MS ? held.reason : null
-  async function roomFor(program: Program, pending = 0, open = false, account?: string): Promise<{ ok: boolean; told: string; elsewhere?: string }> {
+  async function roomFor(program: Program, pending = 0, open = false, account?: string): Promise<MayStart> {
     const room = await limits.mayStart(program, pending, open, account)
     const before = limitNow()
-    held = room.ok ? null : { reason: room.reason, at: now() }
+    const plan = `${program}:${account ?? ''}`
+    // Room on one plan says nothing of another one.
+    if (!room.ok) held = { reason: room.reason, at: now(), ...(room.plan ? { plan } : {}) }
+    else if (!held?.plan || held.plan === plan) held = null
     if (limitNow() !== before) show()
     return room
   }

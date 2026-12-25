@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createAccountUsage, parseAccountUsage } from './accounts'
+import { createAccountUsage, parseAccountUsage, withUsage } from './accounts'
 
 const row = (account: string, more = {}) => ({ provider: 'claude', account, keyName: 'x', fiveHour: { usedPct: 100, resetsAt: '2026-12-25T12:00:00.000Z' }, weekly: null, reportedAt: '2026-12-25T10:00:00.000Z', ...more })
 
@@ -29,4 +29,10 @@ test('asked once a minute, again for another key, and a failure is only unknown'
   token = null
   assert.equal((await get()).size, 0)
   assert.equal(asked.length, 3)
+})
+
+test('two names of one login have one plan, by the newest report', () => {
+  const usage = parseAccountUsage({ usage: [row('claude4'), row('claude5', { fiveHour: { usedPct: 30, resetsAt: null }, reportedAt: '2026-12-25T08:00:00.000Z' }), row('claude6', { fiveHour: { usedPct: 5, resetsAt: null } })] })
+  const all = withUsage([{ name: 'claude4' }, { name: 'claude5', sameLoginAs: 'claude4' }, { name: 'claude6' }, { name: 'claude7' }], usage)
+  assert.deepEqual(all.map((a) => a.usage?.windows[0]!.usedPct), [100, 100, 5, undefined])
 })

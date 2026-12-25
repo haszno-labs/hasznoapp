@@ -579,6 +579,32 @@ test('a step of a plan runs on the account the owner has seen on the card', { sk
   assert.deepEqual(r.did('open').map((c) => (c[1] as { account?: string }).account), ['claude4', undefined])
 }))
 
+test('a step whose account is used up does not hold back a step on another one', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  r.knobs.accountUse = { claude4: 10 }
+  const [one, , three] = STEPS
+  const steps = [one, { ...three, account: 'claude4' }]
+  r.knobs.plans = [claudePlan(100)]
+  const early = await r.tool('propose_plan', { title: 'Cél', steps })
+  assert.equal(early.isError, true)
+  assert.match(early.content[0]!.text!, /^Egy: .*used up.*"claude4" has 90% left/)
+  r.knobs.plans = [claudePlan(50)]
+  assert.equal((await r.tool('propose_plan', { title: 'Cél', steps })).isError, undefined)
+  r.knobs.plans = [claudePlan(100)]
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.did('open').length === 1, 250)
+  assert.equal((r.did('open')[0]![1] as { account?: string }).account, 'claude4')
+  assert.equal((await states(r))![0], 'waiting')
+  r.knobs.plans = [claudePlan(50)]
+  await until(t, () => r.did('open').length === 2, 250)
+}))
+
+test('the card names the account of a panel that is open already', { skip }, (t) => rig(t, true, async (r) => {
+  r.knobs.agents = [agent(1, { state: 'idle', folder: '/tmp/bolt-a', account: 'claude4' })]
+  assert.equal((await r.tool('propose_plan', { title: 'Cél', steps: [{ name: 'Egy', agent: ONE.id, task: 'x', account: '' }, STEPS[1]] })).isError, undefined)
+  assert.deepEqual((await r.asks())[0]!.steps!.map((s) => s.account), ['claude4', undefined])
+}))
+
 test('the words BLUE ends its turn with come into the chat, once, and not beside the same words', { skip }, (t) => rig(t, false, async (r) => {
   const said = async (): Promise<string[]> => (await r.state()).run!.messages.filter((m) => m.from === 'blue' && m.to === 'owner').map((m) => m.text)
   const dir = path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue')

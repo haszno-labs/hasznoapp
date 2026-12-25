@@ -8,7 +8,7 @@ import type { ProviderUsage, UsageProvider } from '../../types'
 export type Program = 'claude' | 'codex' | 'worker'
 /** hard: needs judgement. mechanical: simple, repetitive, easy to check. */
 export type TaskKind = 'hard' | 'mechanical'
-export interface MayStart { ok: boolean; /** For the owner. */ reason: string; /** For BLUE. */ told: string; /** For BLUE, when the plan is used up: another Claude account that has room. */ elsewhere?: string }
+export interface MayStart { ok: boolean; /** Only the plan is used up: an agent on another plan may still start. */ plan?: true; /** For the owner. */ reason: string; /** For BLUE. */ told: string; /** For BLUE, when the plan is used up: another Claude account that has room. */ elsewhere?: string }
 export interface Advice { program: Program; /** Another Claude account than the default one. */ account?: string; /** For the owner. */ reason: string; /** For BLUE. */ told: string }
 
 export const AGENT_BYTES = 700 * 1024 ** 2
@@ -73,6 +73,9 @@ const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1)
 export interface LimitsDeps {
   /** The same list the screen gets from 'usage.get'. */
   usage(): ProviderUsage[] | Promise<ProviderUsage[]>
+  /** What Haszno knows of the default Claude account. It goes by the name "default" on every computer of the owner, so it may be
+   *  about another login: good for a proposal, never for a no. */
+  reported?(): Promise<ProviderUsage | undefined>
   /** The further Claude accounts that are signed in on this computer; usage undefined: not known. */
   accounts?(): Promise<{ name: string; usage?: ProviderUsage }[]>
   /** Agents BLUE itself started that are at work or open now; the owner's own do not count. */
@@ -122,8 +125,8 @@ export function createLimits(deps: LimitsDeps): Limits {
       if (left && left.pct < MIN_LEFT_PCT) {
         const other = program === 'claude' ? await roomiest(account) : null
         const whose = account ? ` (${account} fiók)` : ''
-        const refusal = no(`A ${NAMES[program]}-előfizetés${whose} kerete elfogyott (${left.label})${resetText(left.resetsAt)}.`,
-          `The ${NAMES[program]} plan${account ? ` of the account "${account}"` : ''} is used up (${left.label} window${left.resetsAt ? `, resets at ${left.resetsAt}` : ''}). Use another program or wait.`)
+        const refusal: MayStart = { plan: true, ...no(`A ${NAMES[program]}-előfizetés${whose} kerete elfogyott (${left.label})${resetText(left.resetsAt)}.`,
+          `The ${NAMES[program]} plan${account ? ` of the account "${account}"` : ''} is used up (${left.label} window${left.resetsAt ? `, resets at ${left.resetsAt}` : ''}). Use another program or wait.`) }
         return other ? { ...refusal, elsewhere: other.name ? `The Claude account "${other.name}" has ${Math.floor(other.left.pct)}% left: give it as account.` : `The default Claude account has ${Math.floor(other.left.pct)}% left: leave out account.` } : refusal
       }
     }
@@ -141,6 +144,8 @@ export function createLimits(deps: LimitsDeps): Limits {
       const u = usage.find((x) => x.provider === p)
       return u?.state === 'not-installed' || u?.state === 'signed-out' ? [] : [{ p, left: planLeft(u, at) }]
     })
+    const own = there.find((t) => t.p === 'claude')
+    if (own && !own.left) own.left = planLeft(await figure(async () => deps.reported?.()) ?? undefined, at)
     // An unknown account is not proposed: it would cost the owner a yes for nothing.
     const main = there.find((t) => t.p === 'claude')
     if (!main || (main.left?.pct ?? 50) < ACCOUNT_BELOW_PCT) {

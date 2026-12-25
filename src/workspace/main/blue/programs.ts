@@ -9,6 +9,7 @@ import { hideSecrets } from './machine'
 
 /** cue and gx start node, on a busy computer that alone takes seconds. */
 const TIMEOUT_MS = 25_000
+const FACTS_FRESH_MS = 60_000
 const ROWS_MAX = 10
 /** One profile or several joined with +; it goes into a command line, so nothing else. */
 const PROFILE = /^[a-z0-9][\w.-]*(\+[a-z0-9][\w.-]*)*$/i
@@ -26,6 +27,8 @@ export interface Programs {
   launchOf(folder: string, setup: Setup): Promise<Launch>
   profiles(): Promise<string[]>
   accounts(): string[]
+  /** The same with what authmux knows of them. Kept for a minute: authmux starts node. */
+  accountFacts(): Promise<Account[]>
   /** The queues of gx, and with a folder its profile and its queue of merges. */
   state(folder?: string): Promise<Record<string, unknown>>
   /** Throws, with words for BLUE, when there is no such profile or account. */
@@ -128,11 +131,13 @@ export function createPrograms(deps: ProgramsDeps): Programs {
     const dir = accountsDir(env)
     try { return readdirSync(dir).filter((n) => ACCOUNT.test(n) && existsSync(path.join(dir, n, '.credentials.json'))).sort() } catch { return [] }
   }
-  /** The same with what authmux knows of them; without authmux only the names. */
+  let listed: { at: number; answer: Promise<unknown> } | null = null
+  /** Without authmux only the names. */
   async function accountFacts(): Promise<Account[]> {
     const names = accounts()
     if (!names.length || !deps.authmux) return names.map((name) => ({ name }))
-    const all = await json(deps.authmux, ['parallel', '--list', '--json'])
+    if (!listed || Date.now() - listed.at >= FACTS_FRESH_MS) listed = { at: Date.now(), answer: json(deps.authmux, ['parallel', '--list', '--json']) }
+    const all = await listed.answer
     const data = isObject(all) && isObject(all.data) && Array.isArray(all.data.profiles) ? all.data.profiles.filter(isObject) : []
     return names.map((name) => {
       const known = data.find((p) => p.name === name)
@@ -141,7 +146,7 @@ export function createPrograms(deps: ProgramsDeps): Programs {
     })
   }
   return {
-    profileOf, profiles, accounts,
+    profileOf, profiles, accounts, accountFacts,
     async launchOf(folder, { profile, account }) {
       return { profile: profile ?? await profileOf(folder) ?? undefined, account, off: switchedOff(folder) }
     },

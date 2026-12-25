@@ -3,6 +3,7 @@
 // No Claude login is read. What cannot be had is unknown, and unknown holds nothing back.
 import type { ProviderUsage, UsageWindow } from '../../types'
 import { isObject } from './logic'
+import type { Account } from './programs'
 
 const FRESH_MS = 60_000
 const TIMEOUT_MS = 5000
@@ -26,6 +27,16 @@ export function parseAccountUsage(body: unknown): Map<string, ProviderUsage> {
     out.set(u.account, { provider: 'claude', state: windows.some((w) => w.usedPct >= 100) ? 'limited' : 'ok', plan: null, windows, measuredAt: typeof u.reportedAt === 'string' ? u.reportedAt : null })
   }
   return out
+}
+
+const measured = (u: ProviderUsage | undefined): number => Date.parse(u?.measuredAt ?? '') || 0
+/** Two names of one Claude login have one plan: the newest report of either counts for both. */
+export function withUsage(accounts: readonly Account[], usage: ReadonlyMap<string, ProviderUsage>): (Account & { usage?: ProviderUsage })[] {
+  const login = (a: Account): string => a.sameLoginAs ?? a.name
+  return accounts.map((a) => ({
+    ...a,
+    usage: accounts.filter((b) => login(b) === login(a)).map((b) => usage.get(b.name)).reduce((x, y) => y && (!x || measured(y) > measured(x)) ? y : x, undefined)
+  }))
 }
 
 export function createAccountUsage(deps: AccountsDeps): () => Promise<Map<string, ProviderUsage>> {
