@@ -11,6 +11,8 @@ const CHROME = /^\s*(?:[✻✽✶✢·]\s|⎿|※|⏵⏵|\d+ (?:shells?|tasks?) 
 /** After the answer: what the panel says about tools and background work. */
 const AFTER = /^\s*(?:[✻✽✶✢·※∷]\s|(?:[●•]\s*)?(?:Background command|Agent "|MCP task|Running scheduled task|\w+\(.*))/
 const CHOICE = /^\s*[│|]?\s*(?:[❯›]\s*)?\d+[.)]\s/
+/** A choice that only opens a line to write in. */
+const TO_WRITE = /^\s*[│|]?\s*(?:[❯›]\s*)?\d+[.)]\s+(?:\[.?\]\s*)?(?:type something(?: else)?|tell claude what to change)\.?\s*$/i
 const CHOSEN = /^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/
 const ASKS = /\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/i
 
@@ -136,7 +138,7 @@ export function wants(screen: string): Wants | null {
     const codex = CODEX_KEYS.test(lines.at(-1)!)
     while (start > 0 && at - start < 24 && !/^\s*╭/.test(lines[start]) && !/^\s*[─━▔]{8}/.test(lines[start - 1]) && !(codex && CODEX_TOP.test(lines[start]) && !CODEX_TOP.test(lines[start - 1]))) start--
     const more = lines.slice(at).some((l) => OUT_OF_SIGHT.test(l)) ? '…\n' : ''
-    const text = more + tidy(lines.slice(start, ruled && at < box ? box - 1 : undefined).filter(withoutYesNo()).filter((l) => !OUT_OF_SIGHT.test(l) && !/^\s*[✻✽✶✢]\s/.test(l) && !/esc to|tab to amend|ctrl\+|space toggle|shift\+tab/i.test(l)))
+    const text = more + tidy(lines.slice(start, ruled && at < box ? box - 1 : undefined).filter(withoutYesNo()).filter((l) => !OUT_OF_SIGHT.test(l) && !TO_WRITE.test(l) && !/^\s*[✻✽✶✢]\s/.test(l) && !/esc to|tab to amend|ctrl\+|space toggle|shift\+tab/i.test(l)).map((l) => CHOSEN.test(l) ? l.replace(/[❯›]/, ' ') : l))
     return { kind: 'permission', text: text || 'Engedélyt kér.' }
   }
 

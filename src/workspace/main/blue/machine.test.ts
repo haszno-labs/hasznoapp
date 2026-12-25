@@ -226,9 +226,9 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const folder = (name: string, screen?: string): string => { const f = path.join(box, name); mkdirSync(f, { recursive: true }); if (screen) writeFileSync(path.join(f, 'screen'), `${screen}\n`); return f }
   // The login shell of the test: the stand-in comes first on PATH, so no real Claude can be started.
   const shell = program('shell', `while [ "$1" = -l ] || [ "$1" = -i ]; do shift; done\nif [ "$1" = -c ]; then PATH="${box}:/usr/bin:/bin"; export PATH; exec /bin/sh -c "$2"; fi\nexec cat`)
-  // The stand-in: in a folder with a "screen" file it shows that and notes every key; with "exit" it refuses to start.
+  // The stand-in: in a folder with a "screen" file it shows that (after the first key what "after" holds) and notes every key; with "exit" it refuses to start.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; cat >> keys; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; if [ -f after ]; then dd bs=1 count=1 >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; cat >> keys; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
   const fcc = program('fcc-worker', `[ "$1" = status ] && echo "w-1  running  [kimi] Feladat"`)
   const env = { PATH: process.env.PATH ?? '', HOME: box, SHELL: shell }
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()
@@ -338,6 +338,15 @@ esac`)
     assert.equal(there, of(working.id)?.pid)
     await until(() => working.keys() !== '')
     assert.equal(working.keys(), '\x1b')
+    // Stopped before its first word, the program puts the message back: what the app wrote is taken out, the owner's own words stay.
+    for (const [name, words, more] of [['early', 'A tulajdonos üzenete telefonról: Szia', '\x15'.repeat(40)], ['early2', 'Az én szavaim', '']] as const) {
+      writeFileSync(path.join(folder(name), 'after'), `${rule}\n❯ ${words}\n${rule}\n`)
+      const early = await panel(name, `✻ Gondolkodik… (esc to interrupt)\n${rule}\n❯ \n${rule}`)
+      await m.interrupt(early.id)
+      if (more) await until(() => early.keys().length > 1)
+      assert.equal(early.keys(), `\x1b${more}`)
+      on('kill-pane', '-t', early.pane)
+    }
     await assert.rejects(m.send(asking.id, 'x'), (err: unknown) => !(err instanceof PanelBusy))
     on('set-option', '-p', '-t', working.pane, '@haszno_blue', '1')
     await assert.rejects(m.close(working.id), /still working/)

@@ -253,6 +253,9 @@ const TO_WRITE = /^(?:type something(?: else)?|tell claude what to change)\.?$/i
 const writing = (keys: string, marked: string): boolean =>
   !CODEX_KEYS.test(keys) && /enter to submit|ctrl\+g to edit/i.test(keys) || TO_WRITE.test(marked) || (/^\s*esc to cancel\s*$/i.test(keys) && !/^(?:yes|no)$/i.test(marked))
 
+/** How a message begins that the app has typed: from the phone or from BLUE. */
+const BY_APP = /^(?:A tulajdonos (?:válasza|üzenete) telefonról: |\[BLUE üzenete\] )/
+
 /** The program cut something: not the whole command. Better one too many at the computer. */
 const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
 
@@ -600,7 +603,14 @@ export function createMachine(deps: MachineDeps): Machine {
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
       if ((await withState(agent)).state !== 'working') throw new Error('It is not working right now; there is nothing to stop.')
       if (!still(agent)) throw new Error(STOPPED)
+      const typed = async (): Promise<string | null> => agent.kind === 'claude' ? inputText('claude', await tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')) : null
+      const empty = await typed() === ''
       await tmux(server, ['send-keys', '-t', pane, 'Escape'])
+      if (!empty) return
+      // Stopped before its first word, Claude Code puts the message back into its input line. What the app itself wrote there
+      // would pass for the owner's own text and keep out the next message. The key takes away one line at a time.
+      await new Promise((done) => setTimeout(done, 600))
+      if (BY_APP.test(await typed() ?? '')) await tmux(server, ['send-keys', '-t', pane, ...Array<string>(40).fill('C-u')]).catch(() => {})
     }),
     stopWorker: (id, still = () => true) => inTurn(async () => {
       const agent = await find(id)
