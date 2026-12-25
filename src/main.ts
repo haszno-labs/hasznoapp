@@ -416,9 +416,9 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   // The computer's tmux agents for the side chat. The same one while the programs are: it writes into panels one after another.
   let machine: { programs: string; made: Machine } | null = null
   const computerAgents = async (): Promise<Machine> => {
-    const [tmux, fcc] = await Promise.all([findProgram('tmux'), findProgram('fcc-worker')])
-    const programs = `${tmux}\n${fcc}`
-    if (machine?.programs !== programs) machine = { programs, made: createMachine({ tmux, fcc, env: teamEnv(process.env), ownSocket: TMUX_SOCKET }) }
+    const [tmux, fcc, cue] = await Promise.all([findProgram('tmux'), findProgram('fcc-worker'), findProgram('cue')])
+    const programs = `${tmux}\n${fcc}\n${cue}`
+    if (machine?.programs !== programs) machine = { programs, made: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: TMUX_SOCKET }) }
     return machine.made
   }
   let currentAds: string | undefined

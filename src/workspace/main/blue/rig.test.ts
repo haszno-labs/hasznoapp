@@ -132,7 +132,11 @@ esac
   }
   let commanded = false
   const blue = installBlue(main, {
-    socket: `haszno-test-${process.pid}`, machine: () => machine, freeMemory: () => knobs.free, now: () => Date.now() + knobs.skew,
+    socket: `haszno-test-${process.pid}`, machine: () => machine, programs: {
+      profileOf: async () => 'core', launchOf: async (_folder, setup) => setup, profiles: async () => ['core', 'haszno-dev'], accounts: () => ['claude4'],
+      state: async (folder) => ({ gx: { waitingInAll: 0 }, ...(folder ? { profile: 'core' } : {}) }),
+      validate: async ({ profile }) => { if (profile && profile !== 'core') throw new Error('There is no such cue profile.') }
+    }, freeMemory: () => knobs.free, now: () => Date.now() + knobs.skew,
     access: { origin: 'https://haszno.test', get: () => ({ token: knobs.token, scope: 'write' }), connect: async () => null, openEditor: () => undefined },
     think: async (prompt) => { thoughts.push(prompt); return knobs.thought },
     find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? '/bin/true' : p === 'ego-browser' && knobs.ego ? ego : null, command, isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
