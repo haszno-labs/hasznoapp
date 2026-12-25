@@ -142,7 +142,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **Telefonról engedélyt is adhatok** (az előző kettő alatt, csak azokkal együtt, alapból ki, ugyanahhoz a kulcshoz kötve; csak az appban kapcsolható be, a `blue phone on` nem nyúl hozzá).
   Bekapcsolva a telefon a többi ügynök számozott engedélykéréseit egészben mutatja, és te választasz a válaszok közül, akkor is, ha BLUE épp nem dolgozik. Az app csak a kiválasztott számot nyomja le, Entert nem, és csak akkor,
   ha pontosan ugyanaz a kérdés áll még ott. Ami 2000 karakternél hosszabb, vagy kulcsnak látszó szöveg van benne, a gépnél vár.
-- **Terminálból:** `blue phone` kiírja a két kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
+- **Terminálból:** `blue phone` kiírja a három kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
   bejelentkezve, egy jóváhagyó kártyán tudod, a parancs maga semmit nem kapcsol be. Ha egy ügynököd a bejelentkezett böngésződet is használja, elvileg ott ő is megnyomhatja az Igent.
 - **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
   **A telefonon BLUE válaszai is olvashatók** kapcsolóval, a legutóbbi 12 lépésnél, rövidítve (a gép többi ügynökének képernyőjét és a nekik írt üzenetet így sem); ami kulcsnak vagy jelszónak látszik, azt az app kitakarja.
