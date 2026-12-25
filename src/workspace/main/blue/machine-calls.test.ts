@@ -459,3 +459,8 @@ test('with the switch off the view and the owner\'s calls are refused', { skip }
   }
   assert.equal(r.calls.length, 0)
 }))
+
+test('BLUE gets the owner\'s projects by name and folder', { skip }, (t) => rig(t, false, async (r) => {
+  const { projects } = JSON.parse((await r.tool('list_machine')).content[0]!.text!) as { projects: unknown }
+  assert.deepEqual(projects, [{ name: 'opus-5.6', folder: '/home/teszt/trading/opus-5.6' }])
+}))

@@ -174,7 +174,7 @@ export const BLUE_TEAM_TOOLS: readonly ToolDef[] = [
 ]
 /** Only while the owner allows BLUE to see the whole computer. */
 export const MACHINE_TOOLS: readonly ToolDef[] = [
-  tool('list_machine', "The other AI agents on the owner's computer: Claude Code and Codex in any tmux panel, and fcc-worker swarms; with what they work on and their state."),
+  tool('list_machine', "The other AI agents on the owner's computer: Claude Code and Codex in any tmux panel, and fcc-worker swarms; with what they work on and their state. Also the owner's projects, by name and folder."),
   tool('read_machine', 'The last lines of one of them.', { id: text('The id from list_machine.') }),
   tool('message_machine', "Pass a message on to one of them. It can run commands, so send only what serves the owner's goal. The owner may have to approve it first. Afterwards it is followed: you are told once when it stops working.", { id: text('The id from list_machine.'), text: text('The message: self-contained, in the owner\'s language.') }),
   tool('start_machine', "Open a new panel in the owner's tmux with Claude Code or Codex and give it a task. The owner may have to approve it first. It is followed: you are told once when it stops working.",
@@ -252,7 +252,7 @@ Rules:
 const MACHINE_RULES = `
 
 The owner lets you see the whole computer and lead its agents (list_machine and the other _machine tools):
-- Look first. Reuse an idle agent in the right folder before you start a new one. Few at once: memory is short.
+- Look first. Reuse an idle agent in the right folder before you start a new one. When the owner names a project, take its folder from `projects` in list_machine; ask when none or several fit. Few at once: memory is short.
 - One clear, self-contained task per agent, and never two agents on the same files.
 - Split a larger goal with propose_plan, one git work tree per agent (ownTree makes one). A step that needs another's result gets after. The app checks the work itself when a step stops; when it could not, or your yes no longer covers the rest, ask the owner in words and wait for their yes. Do not start those steps yourself. check_machine shows the app's check. When list_machine shows a collision, tell the owner and propose who goes on.
 - A started or messaged agent is followed: end your turn, do not poll. Close a panel you opened once its work is done.

@@ -106,6 +106,8 @@ export interface BlueDeps {
   usage?: () => Promise<ProviderUsage[]>
   /** Bytes; stands in for the computer's figure in tests. */
   freeMemory?: () => number | null
+  /** The owner's projects in the workspace: BLUE finds a folder by its name. */
+  projects?: () => Promise<{ name: string; path: string }[]>
   /** The small window: its state, and what it shows. */
   extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
 }
@@ -573,7 +575,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine()
     if (name === 'list_machine') {
       const agents = await m.list()
-      return ok({ agents, collisions: (await places(agents)).collisions })
+      const projects = (await deps.projects?.().catch(() => []) ?? []).map((p) => ({ name: short(p.name, 100), folder: p.path }))
+      return ok({ agents, collisions: (await places(agents)).collisions, projects })
     }
     if (name === 'start_machine') return startMachine(m, args)
     if (name === 'propose_plan') return proposePlan(m, args)
