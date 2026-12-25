@@ -195,6 +195,15 @@ test('switched off while a request is under way: nothing is delivered, and the l
   assert.deepEqual([t.sent.length, t.phone.status().link], [3, 'off'])
 })
 
+test('a server that knows the panels but not what they work on keeps the panels', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working', project: 'haszno', doing: 'Tesztel.' }]
+  t.respond = (s) => s.body.state?.panels?.some((p) => p.project) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual(t.sent.at(-1)!.body.state!.panels, [{ name: 'Ablak', state: 'working' }])
+})
+
 test('an older server that refuses the panels still gets the rest', async () => {
   const t = rig()
   t.panels = [{ name: 'Ablak', state: 'working' }]
@@ -574,8 +583,8 @@ test('a long ask goes to the phone whole, in rows the server takes; a key in it 
 
 test('the earlier tasks go to the phone: the newest first, only the owner\'s own words, and no summary that stays here', () => {
   const past = (n: number, more: Partial<BlueRun> = {}): BlueRun => ({ id: `r${n}`, goal: `Feladat ${n}`, createdAt: `2026-12-2${n}T10:00:00.000Z`, state: 'finished', shop: null, summary: `Kész ${n}`, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null, ownWords: true, ...more })
-  const list = [past(1), past(2, { ownWords: false }), past(3, { keptHere: true }), past(4, { state: 'stopped', summary: null })]
+  const list = [past(1), past(2, { ownWords: false }), past(3, { keptHere: true }), past(4, { state: 'stopped', summary: null }), past(5, { sawMachine: true })]
   const chats = (words: boolean): unknown => phoneView({ run: null, past: list, words, status: 'none', approvals: 0 }).chats?.map((c) => [c.title, c.state, c.summary])
-  assert.deepEqual(chats(false), [['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', null], ['Feladat 1', 'finished', 'Kész 1']])
-  assert.deepEqual(chats(true), [['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', 'Kész 3'], ['Feladat 1', 'finished', 'Kész 1']])
+  assert.deepEqual(chats(false), [['Feladat 5', 'finished', null], ['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', null], ['Feladat 1', 'finished', 'Kész 1']])
+  assert.deepEqual(chats(true), [['Feladat 5', 'finished', 'Kész 5'], ['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', 'Kész 3'], ['Feladat 1', 'finished', 'Kész 1']])
 })

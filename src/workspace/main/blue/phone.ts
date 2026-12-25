@@ -157,7 +157,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
   // As with the run itself: only the owner's own words as a title, and no summary that stays at the computer.
   const chats = (o.past ?? []).filter((p) => p.ownWords && p.id !== r?.id).slice(-CHATS_MAX).reverse().flatMap((p) => {
     const title = oneLine(out(p.goal, 120)).trim()
-    return title ? [{ at: p.createdAt, title, state: p.state === 'finished' ? 'finished' as const : 'stopped' as const, summary: p.keptHere && !words ? null : out(p.summary ?? '', 600) || null }] : []
+    return title ? [{ at: p.createdAt, title, state: p.state === 'finished' ? 'finished' as const : 'stopped' as const, summary: (p.keptHere || p.sawMachine) && !words ? null : out(p.summary ?? '', 600) || null }] : []
   })
   return {
     ...(chats.length ? { chats } : {}),
@@ -269,7 +269,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
-  let plainUntil = -Infinity
+  let leanUntil = -Infinity, plainUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -396,6 +396,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
     if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats }
+    if (deps.now() < leanUntil) { delete state.chats; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -435,6 +436,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
+    // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
+    if (status === 400 && (state.chats || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0

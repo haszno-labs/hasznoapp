@@ -2390,8 +2390,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const standing = createStanding(now)
   let seenFar: { at: number; words: boolean; far: Far } | null = null
   /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
-  async function far(): Promise<Far | null> {
-    const words = phoneWords()
+  async function far(words: boolean): Promise<Far | null> {
     if (seenFar && seenFar.words === words && now() - seenFar.at < FAR_MS) return seenFar.far
     try {
       const m = await machine()
@@ -2400,7 +2399,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const left = new Set(answers.open().map((o) => o.id))
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
       // Their last words are read in the background; one of the next looks has them.
-      if (words) { watch.refresh(agents.map((a) => a.id)); await projectNames() }
+      if (words) { watch.refresh(agents.filter((a) => a.kind !== 'worker' || a.state === 'running').map((a) => a.id)); await projectNames() }
       const known = seenProjects?.all ?? []
       seenFar = { at: now(), words, far: farOf(agents, waiting, mine, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) })) }
       return seenFar.far
@@ -2603,10 +2602,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
       const shown = mine ? [...[...starts.values()].flatMap((s) => startForPhone(s) ?? []), ...asks.flatMap((a) => phoneAsk(a) ?? [])] : []
-      const others = mine && fromAfar() ? await far() : null
+      // Between two tasks the list of the panels stays; what they ask can be answered only while BLUE has one.
+      const idle = !saved.account && saved.machine && saved.machinePhone === account(key)
+      const words = mine ? phoneWords() : idle && saved.machinePhoneWords === saved.machinePhone
+      const seen = (mine && fromAfar()) || idle ? await far(words) : null
+      const others = mine ? seen : null
       // Names like those of the panels: with the second switch only.
       const projects = mine && phoneWords() ? await projectNames() : []
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels })) }
     },
     shops: shopsOf,
     picture(key, id) {

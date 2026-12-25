@@ -29,6 +29,8 @@ export function questionId(w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string
 const nameOf = (a: MachineAgent, words: boolean): string =>
   (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
 
+/** A path in a screen's line keeps only its last part. */
+const short = (text: string): string => text.replace(/(?<![\w:/.])~?(?:\/[^\s/"'`()]+){2,}/g, (p) => `…/${p.slice(p.lastIndexOf('/') + 1)}`)
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
 
 /** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */
@@ -45,7 +47,7 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
   // A worker that is done is no panel any more.
   const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a): FarPanel => {
     const known = words ? about(a) : {}
-    const project = told(known.project, 80), doing = told(known.doing, 160)
+    const project = told(known.project, 80), doing = told(short(known.doing ?? ''), 160)
     return { name: nameOf(a, words), state: stateOf(a), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
   })
   // Too many for the phone: those at rest give way.

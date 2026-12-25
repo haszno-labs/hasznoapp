@@ -487,6 +487,20 @@ test('with both switches the phone sees the panels and their question, and its a
   await r.call('blue.phone', false)
 }))
 
+test('between two tasks the phone still sees the panels, and only with the switch', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  await phoned(t, r)
+  await r.call('blue.stop')
+  r.knobs.skew += 60_000
+  await until(t, () => r.phone.state?.status === 'none' || r.phone.state?.status === 'stopped')
+  await until(t, () => r.phone.state?.panels?.length === 2)
+  assert.equal(r.phone.state!.panels![0]!.name, 'Agent 1')
+  await r.call('blue.machinePhone', false)
+  await until(t, () => r.phone.state !== undefined && !r.phone.state.panels)
+  await r.call('blue.phone', false)
+}))
+
 test('without the second switch the phone sees that a panel asks, not what, and cannot answer; without the first nothing', { skip }, (t) => rig(t, false, async (r) => {
   r.knobs.waiting = [ASKS]
   await phoned(t, r)

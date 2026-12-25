@@ -29,6 +29,12 @@ test('what a panel works on goes out only with the second switch: the project by
   assert.deepEqual(farOf([agent(1, { state: 'working' })], [], [], false, about).panels, [{ name: 'Claude Code', state: 'working' }])
 })
 
+test('no path goes out in the last line of a panel', () => {
+  const line = (doing: string) => farOf([agent(1)], [], [], true, () => ({ doing })).panels[0]!.doing
+  assert.equal(line('Read(/home/x/ugyfelek/lista.csv) és ~/p/b.ts'), 'Read(…/lista.csv) és …/b.ts')
+  assert.equal(line('https://haszno.com/app/blue 3/4 kész'), 'https://haszno.com/app/blue 3/4 kész')
+})
+
 test('the project of a folder is the nearest known one, else the name of the folder; never the home folder', () => {
   const known = [{ name: 'Minden', path: '/home/x/p' }, { name: 'Haszno', path: '/home/x/p/haszno' }]
   assert.deepEqual(['/home/x/p/haszno/.worktrees/a', '/home/x/p/hasznoapp', '/home/x/egyeb', '/home/x', '/home/x/', '/', undefined].map((f) => projectOf(f, known, '/home/x')), ['Haszno', 'Minden', 'egyeb', undefined, undefined, undefined, undefined])
