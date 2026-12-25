@@ -207,6 +207,9 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
   }
 }
 
+/** A choice that cannot be sent as one. What is no permission would get a box for free words instead, and beside a sign-in nobody may be asked to type. */
+const withoutOptions = (q: Omit<FarQuestion, 'options'>, max: number): FarQuestion => ({ ...q, text: q.kind === 'question' ? null : q.text && cut(q.text, max) })
+
 /** The server takes 64 KB; the oldest messages give way. */
 export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
   const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
@@ -228,7 +231,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   state.asks = [...state.asks]
   while (state.asks.length && tooBig()) { state.asks.pop(); state.approvals++ }
   // Too big, the server takes nothing, and not even a stop would get here. These can be answered at the computer as well.
-  for (let i = (state.questions?.length ?? 0) - 1; i >= 0 && tooBig(); i--) state.questions = state.questions!.map(({ options, ...q }, j) => j === i ? { ...q, text: q.text && cut(q.text, 300) } : options ? { ...q, options } : q)
+  for (let i = (state.questions?.length ?? 0) - 1; i >= 0 && tooBig(); i--) state.questions = state.questions!.map(({ options, ...q }, j) => j === i ? options ? withoutOptions(q, 300) : { ...q, text: q.text && cut(q.text, 300) } : options ? { ...q, options } : q)
   if (state.panels && tooBig()) state.panels = state.panels.map(({ project: _project, doing: _doing, ...p }) => p)
   return state
 }
@@ -532,7 +535,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (deps.now() < Math.max(handsUntil, untimedUntil, leanUntil, plainUntil)) {
       state.panels &&= state.panels.map(({ takes: _takes, ...p }) => p)
       // An older server cuts off longer words, and its page cannot answer a choice.
-      state.questions &&= state.questions.map(({ options, ...q }) => options ? { ...q, text: q.text && cut(q.text, 900) } : q)
+      state.questions &&= state.questions.map(({ options, ...q }) => options ? withoutOptions(q, 900) : q)
     }
     if (deps.now() < Math.max(untimedUntil, leanUntil, plainUntil)) {
       state.agents = state.agents.map(({ name, page, state }) => ({ name, page, state }))
@@ -583,12 +586,12 @@ export function createPhone(deps: PhoneDeps): Phone {
       show('other')
       return BACKOFF_MAX
     }
-    if (status === 400 && (state.panels?.some((p) => p.chat) || state.questions?.some((q) => q.agent))) { chatsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    // Refused without them too: something else was the cause. Where it was both, they are refused once more.
-    if (status === 400) chatsUntil = -Infinity
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
     if (status === 400 && state.workflow) { flowUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels?.some((p) => p.chat) || state.questions?.some((q) => q.agent))) { chatsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    // Refused without them too: something else was the cause. Where it was both, they are refused once more.
+    if (status === 400) chatsUntil = -Infinity
     if (status === 400 && state.app) { appUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.work) { workUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }

@@ -640,7 +640,9 @@ test('what auto mode has blocked is run once or left from the phone; left, it is
   assert.match((await r.tool('prompt_machine', { id: WANTS.id })).content[0]!.text!, /[Nn]o /)
   assert.equal((await r.tool('choose_machine', { id: WANTS.id, key: '1', why: 'Mehet.' })).isError, true)
   // Only what the server takes: nothing says how it is answered.
-  assert.deepEqual(q, { id: q!.id, agent: r.phone.state!.panels!.find((p) => p.name === q!.name)!.id, name: q!.name, kind: 'permission', text: BLOCKED.text, options: BLOCKED.options })
+  const asks = r.phone.state!.panels!.find((p) => p.name === q!.name)!.id
+  assert.ok(asks)
+  assert.deepEqual(q, { id: q!.id, agent: asks, name: q!.name, kind: 'permission', text: BLOCKED.text, options: BLOCKED.options })
   r.knobs.inbox.push({ id: id(61), kind: 'choose', text: '2', shop: null, ask: q!.id })
   await until(t, () => r.phone.acks.some((a) => a.id === id(61) && a.ok))
   await until(t, () => !r.phone.state?.questions?.length)
