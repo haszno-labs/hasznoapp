@@ -80,9 +80,35 @@ const WHOLE = 8000
 /** What is kept of a step: hidden first, and without the last word of a cut text, which may be the beginning of a key. */
 export const stepWords = (text: string): string => (text.length > WHOLE ? hideSecrets(text.slice(0, WHOLE).replace(/\S*$/, '')) : hideSecrets(text)).slice(0, 4000)
 
-/** Only what the phone can show whole, word for word, may be answered there; the rest waits at the computer. */
-export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
-  d.label.length <= 60 && d.value.length <= 500 && !(sawMachine && hideSecrets(`${d.label}: ${d.value}`) !== `${d.label}: ${d.value}`))
+/** What the server takes of one ask. */
+const ROWS_MAX = 20, VALUE_MAX = 500, LABEL_MAX = 60
+/** The whole text in pieces the server takes, cut between words where it can be. Joined they are the text again. */
+function pieces(text: string): string[] {
+  const list: string[] = []
+  while (text.length > VALUE_MAX) {
+    const head = cut(text, VALUE_MAX)
+    const at = Math.max(head.lastIndexOf('\n'), head.lastIndexOf(' ')) + 1
+    list.push(head.slice(0, at > VALUE_MAX / 2 ? at : head.length))
+    text = text.slice(list.at(-1)!.length)
+  }
+  return [...list, text]
+}
+const numbered = (label: string, text: string): PhoneAsk['details'] => pieces(text).map((value, i, all) =>
+  ({ label: all.length > 1 ? `${cut(label, LABEL_MAX - 10)} (${i + 1}/${all.length})` : label, value }))
+
+/** The facts of an ask as the phone shows them. Only what it can show whole, word for word, may be answered there; null: it
+ *  waits at the computer. A long task goes in several rows. */
+export function phoneDetails(a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): PhoneAsk['details'] | null {
+  if (a.details.some((d) => d.label.length > LABEL_MAX)) return null
+  // Looked at whole, before it is cut: half a key no longer looks like one.
+  if (sawMachine && a.details.some((d) => hideSecrets(`${d.label}: ${d.value}`) !== `${d.label}: ${d.value}`)) return null
+  const rows = a.details.flatMap((d) => numbered(d.label, d.value))
+  if (rows.length <= ROWS_MAX) return rows
+  // Many short rows: one after the other they take less room.
+  const all = numbered('Részletek', a.details.map((d) => `${d.label}: ${d.value}`).join('\n\n'))
+  return all.length <= ROWS_MAX ? all : null
+}
+export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): boolean => phoneDetails(a, sawMachine) !== null
 
 /** Stands for words that stay on the computer. */
 export const KEPT_HERE = 'BLUE ebben a futásban a gépen is dolgozott, ezért ezt a szöveget csak a gépnél olvashatod.'
@@ -101,7 +127,10 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
  *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
 export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
-  const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
+  const here = (o.asks ?? []).flatMap((a) => {
+    const details = phoneDetails(a, r?.sawMachine === true)
+    return details ? [{ ...a, details }] : []
+  }).slice(0, 5)
   const words = o.words === true
   const kept = r?.keptHere === true && !words
   // BLUE names its agents itself, so after it has worked on the computer the names and pages stay here too.
