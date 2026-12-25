@@ -73,7 +73,10 @@ const cut = (text: string, max: number): string => text.slice(0, max).replace(/[
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
 // Hidden before it is cut: half a key no longer looks like one.
 const out = (text: unknown, max: number): string => cut(hideSecrets(cleanText(text, WHOLE)), max)
-const WHOLE = 200_000
+/** Hiding takes long on a long text without spaces, and this runs in the main process. */
+const WHOLE = 8000
+/** What is kept of a step: hidden first, and without the last word of a cut text, which may be the beginning of a key. */
+export const stepWords = (text: string): string => (text.length > WHOLE ? hideSecrets(text.slice(0, WHOLE).replace(/\S*$/, '')) : hideSecrets(text)).slice(0, 4000)
 
 /** Only what the phone can show whole, word for word, may be answered there; the rest waits at the computer. */
 export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): boolean => a.details.length <= 20 && a.details.every((d) =>
@@ -127,7 +130,7 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     messages,
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser)$|^propose_plan$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),

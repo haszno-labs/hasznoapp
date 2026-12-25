@@ -8,7 +8,7 @@ import type { BlueRun, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import { parseSaved, type PhoneHandled } from './logic'
-import { createPhone, fitState, parseCommand, KEPT_HERE, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState } from './phone'
+import { createPhone, fitState, parseCommand, KEPT_HERE, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
 
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const DEVICE = '00000000-0000-4000-8000-0000000000dd'
@@ -544,4 +544,11 @@ test('a key or password that stands where a step is cut is hidden whole, and the
   }
   const [other] = phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: [{ at, from: 'blue', tool: 'read_machine', state: 'done', input: 'id: x', output: 'képernyő' }] }).steps!
   assert.deepEqual(other, { at, from: 'BLUE', tool: 'read_machine', state: 'done' })
+})
+
+test('a very long text without spaces does not hold the app up, and the key where it is cut goes', () => {
+  const began = performance.now()
+  stepWords('a-'.repeat(200_000))
+  assert.ok(performance.now() - began < 2000)
+  assert.doesNotMatch(stepWords(`${'token: x '.repeat(888)}ghp_abcdefghijklmnopqrstuvwxyz0123456789`), /ghp_/)
 })

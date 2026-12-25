@@ -28,7 +28,7 @@ import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
-import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
+import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
@@ -52,7 +52,7 @@ const FAR_MS = 5000
 const PROJECTS_MS = 60_000
 /** The arguments of a tool call, one to a line. */
 const stepInput = (args: unknown): string => isObject(args)
-  ? hideSecrets(Object.entries(args).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n')).slice(0, 4000) : ''
+  ? stepWords(Object.entries(args).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n')) : ''
 /** How often BLUE looks for questions of the other agents, and how long it may think about one. */
 const ANSWERS_MS = 15_000
 const THINK_MS = 120_000
@@ -1909,7 +1909,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           const own = await teamCall(agent, name, typeof args === 'object' && args !== null ? args as Record<string, unknown> : {})
           const result = own ?? await hasznoCall(agent, name, args)
           if (result.isError) reporter.note(whose, { kind: 'refused', target: name, who })
-          step.output = hideSecrets(result.content.flatMap((c) => c.text ?? []).join('\n')).slice(0, 4000)
+          step.output = stepWords(result.content.flatMap((c) => c.text ?? []).join('\n'))
           ended(result.isError ? 'refused' : 'done')
           return result
         } catch (err) {
