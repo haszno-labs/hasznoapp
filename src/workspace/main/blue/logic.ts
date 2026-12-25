@@ -2,6 +2,7 @@
 // polls) is adapted from Orca (MIT): skill-guides/orchestration.md and src/main/runtime/orchestration.
 import type { BlueAgent, BlueAnswer, BlueCheck, BlueIdeas, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
 import { PICTURE_ID } from './pictures'
+import { STEPS_IN_VIDEO } from './video'
 
 /** With BLUE itself this must stay within the 10 agents Haszno takes in the phone's state. */
 export const MAX_WORKERS = 8
@@ -165,6 +166,11 @@ export const BLUE_TEAM_TOOLS: readonly ToolDef[] = [
   tool('show_picture', 'Put ONE picture with a short caption into the chat for the owner. Give exactly one of: page (a part of a page\'s SAVED DRAFT), space (what a space of the agent browser shows now; nothing in it is touched) or address (opened in a browser space of your own: a plain address of Haszno, or one the owner has written). space and address only where you have list_browser. After every visual check and for finished visual work, not for every step. The owner sees it, you do not.',
     { caption: { type: 'string', maxLength: 200, description: 'One short sentence in the owner\'s language: what is on it.' }, page: text('"home" or the slug of a custom page.'), space: { type: 'integer', description: 'The id from list_browser. Not while the owner has it in hand or it is paused.' }, address: text('Complete, exactly as the owner wrote it.'),
       size: { type: 'string', enum: ['desktop', 'phone'], description: 'For page and address; desktop by default.' }, part: { type: 'integer', minimum: 1, maximum: 20, description: 'For page: which 1500 px from the top; 1 by default.' } }, ['caption']),
+  tool('show_video', 'Put ONE short video (up to 40 seconds) with a caption into the chat for the owner: the agent browser opens a page\'s SAVED DRAFT and walks through it while it is filmed, with the pointer and your words beside it. For the finished result, or for something that moves or takes several steps: a menu, a filter, the way from the home page to a product. Once at the end of a job, never for every step. Check the draft first; it takes one and a half to four minutes. The owner sees it, you do not.',
+    { page: text('"home" or the slug of a custom page: where the walk begins.'), caption: { type: 'string', maxLength: 200, description: 'One short sentence in the owner\'s language: what is on it.' }, size: { type: 'string', enum: ['desktop', 'phone'], description: 'desktop by default.' },
+      steps: { type: 'array', maxItems: STEPS_IN_VIDEO, description: 'In order. Without steps the page is shown from top to bottom. The draft is read-only: a click opens menus and pages of the shop, but nothing is ordered or sent.', items: { type: 'object', additionalProperties: false, properties: {
+        click: text('The visible text of a link or button on the page.'), scroll_to: text('The visible text of a heading or part.'), scroll: { type: 'string', enum: ['down', 'up'], description: 'One screen.' },
+        say: { type: 'string', maxLength: 60, description: 'What you do now, in 3–6 words of the owner\'s language; stands beside the pointer.' } } } } }, ['page', 'caption']),
   tool('look_at_owner_picture', 'The picture the owner sent with a message from the phone. Its id stands after that message.', { id: text('The id, exactly as it stands there.') }),
   tool('suggest', 'Put one improvement you noticed on the owner\'s list. It starts only when the owner says so. For something real you saw on the page or in a check, with the biggest effect for a visitor first; never a matter of taste, never something already on the list.',
     { page: text('"home", the slug of a custom page, or "" for the whole webshop.'), title: text('What to do, in a few plain words of the owner\'s language.'), why: text('What is wrong now and what a visitor gains; one or two sentences.'), task: text('The complete job for the team, self-contained.') }),
@@ -274,7 +280,7 @@ Something worth improving outside the goal goes on the owner's list with suggest
 
 Ideas: when the owner asks for ideas (not for one quick tip), use gather_ideas. When it is ready, call read_ideas and answer with the two or three you would begin with and why; do not repeat the list, the owner sees it. Nothing of it is done until the owner says so.
 
-Also: show_picture puts a picture into the chat: when you or another agent has checked how something looks, show the owner the result without being asked, with what was checked and what was found as the caption (check_in_browser adds the phone picture of a draft by itself); remember keeps a short note for later talks; search_history finds earlier runs; propose_schedule proposes a task for set times; agent_advice says which program to use.
+Also: show_picture puts a picture into the chat: when you or another agent has checked how something looks, show the owner the result without being asked, with what was checked and what was found as the caption (check_in_browser adds the phone picture of a draft by itself); show_video films a walk through the finished draft, once the work is done and checked, when the owner asks for it or the change has to be seen moving; remember keeps a short note for later talks; search_history finds earlier runs; propose_schedule proposes a task for set times; agent_advice says which program to use.
 
 Rules:
 - Website edits are a draft until the owner publishes. Publish with use_haszno only when the owner asked for it. Never claim something is live, sent or changed unless it ran.

@@ -126,6 +126,7 @@ export const KEPT_HERE = 'BLUE ebben a futásban a gépen is dolgozott, ezért e
 
 /** Stands for a picture that is not on the phone. */
 export const PICTURE_HERE = 'Kép is van hozzá, azt a gépnél nézheted meg.'
+export const VIDEO_HERE = 'Videó is van hozzá, azt a gépnél nézheted meg.'
 /** The caption that goes up with a picture; null: the picture stays on the computer. words: the owner lets the phone show what
  *  BLUE has seen here. Without it a picture of a draft still goes, as the draft is in Haszno anyway, but not BLUE's words. */
 export const pictureCaption = (m: BlueMessage, words: boolean): string | null =>
@@ -236,7 +237,7 @@ export interface PhoneDeps {
   view(key: string): Promise<Omit<PhoneState, 'shops'>>
   shops(key: string): Promise<BlueShop[]>
   /** A picture the phone may have at this very moment (JPEG, base64), or null. */
-  picture(key: string, id: string): { data: string; caption: string } | null
+  picture(key: string, id: string): { data: string; caption: string; video?: boolean } | null
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
   /** The Hungarian words for the phone about a command that failed. */
@@ -284,6 +285,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
+  const videos = new Set<string>()
   let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity
   /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
   let pullsUntil = -Infinity, appUntil = -Infinity
@@ -355,7 +357,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   const pictured = (view: Omit<PhoneState, 'shops'>): Omit<PhoneState, 'shops'> => ({ ...view, messages: view.messages.map((m) => {
     const { picture, ...rest } = m
     if (picture === undefined || uploaded.has(picture)) return m
-    return deps.now() < noPicturesUntil || (missed.get(picture) ?? 0) >= PICTURE_TRIES ? { ...rest, text: `${rest.text}\n${PICTURE_HERE}` } : rest
+    return deps.now() < noPicturesUntil || (missed.get(picture) ?? 0) >= PICTURE_TRIES ? { ...rest, text: `${rest.text}\n${videos.has(picture) ? VIDEO_HERE : PICTURE_HERE}` } : rest
   }) })
   /** Beside the sync, so that a slow way up holds up no message and no stop. */
   function sendPictures(ids: string[], token: string): void {
@@ -370,12 +372,13 @@ export function createPhone(deps: PhoneDeps): Phone {
         const picture = deps.picture(token, id)
         // Counted, or a picture whose file is gone would bring a new sync every second and never its line on the phone.
         if (!picture) { missed.set(id, PICTURE_TRIES); continue }
+        if (picture.video) videos.add(id)
         let status = 0
         try {
           const res = await deps.fetch(url('/api/blue/device/picture'), {
-            method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
+            method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(picture.video ? 3 * PICTURE_MS : PICTURE_MS)]),
             headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-            body: JSON.stringify({ device: deps.memory.device(), id, mime: 'image/jpeg', data: picture.data, caption: picture.caption })
+            body: JSON.stringify({ device: deps.memory.device(), id, mime: picture.video ? 'video/mp4' : 'image/jpeg', data: picture.data, caption: picture.caption })
           })
           status = res.status
         } catch (err) { if (epoch === mine) deps.log('blue: phone picture', err) }
@@ -384,7 +387,8 @@ export function createPhone(deps: PhoneDeps): Phone {
         if (status === 204) uploaded.add(id)
         // Too large will be too large again. Anything else (not linked yet, too many, a server fault, no network) may pass:
         // the next try waits, or the three tries are gone in three seconds of a one-minute limit.
-        else if (status === 413) missed.set(id, PICTURE_TRIES)
+        // An older server refuses the type of a video, today and in half a minute.
+        else if (status === 413 || (status === 400 && picture.video)) missed.set(id, PICTURE_TRIES)
         else { missed.set(id, (missed.get(id) ?? 0) + 1); picturesAfter = deps.now() + PICTURE_WAIT_MS; break }
       }
       poke()

@@ -1,4 +1,4 @@
-// The pictures BLUE puts into the chat: how big one may be, and the files they are kept in, beside the saved runs.
+// The pictures and videos BLUE puts into the chat: how big a picture may be, and the files they are kept in, beside the saved runs.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 
@@ -46,11 +46,11 @@ export function fitPicture(jpeg: Buffer, smaller?: Smaller): Buffer | null {
 const RUN = /^[0-9a-f-]{1,60}$/
 export const PICTURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-/** dir/<run>/<picture>.jpg, readable by this user only. Tidying up never fails a run. */
+/** dir/<run>/<picture>.jpg, or .mp4 for a video; readable by this user only. Tidying up never fails a run. */
 export function createPictures(dir: string, log: (message: string, err?: unknown) => void) {
-  const file = (run: string, id: string): string => {
+  const file = (run: string, id: string, video: boolean): string => {
     if (!RUN.test(run) || !PICTURE_ID.test(id)) throw new Error('Not the name of a picture.')
-    return path.join(dir, run, `${id}.jpg`)
+    return path.join(dir, run, `${id}.${video ? 'mp4' : 'jpg'}`)
   }
   function removeOthers(folder: string, kept: ReadonlySet<string>): void {
     let names: string[]
@@ -61,17 +61,17 @@ export function createPictures(dir: string, log: (message: string, err?: unknown
     }
   }
   return {
-    save(run: string, id: string, jpeg: Buffer): void {
-      const to = file(run, id)
+    save(run: string, id: string, jpeg: Buffer, video = false): void {
+      const to = file(run, id, video)
       mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })
       writeFileSync(to, jpeg, { mode: 0o600 })
     },
-    read(run: string, id: string): Buffer | null {
-      try { return readFileSync(file(run, id)) } catch { return null }
+    read(run: string, id: string, video = false): Buffer | null {
+      try { return readFileSync(file(run, id, video)) } catch { return null }
     },
     /** Only these of the run's pictures stay. */
     only(run: string, ids: readonly string[]): void {
-      if (RUN.test(run)) removeOthers(path.join(dir, run), new Set(ids.map((id) => `${id}.jpg`)))
+      if (RUN.test(run)) removeOthers(path.join(dir, run), new Set(ids.flatMap((id) => [`${id}.jpg`, `${id}.mp4`])))
     },
     /** Only the pictures of these runs stay. */
     keepRuns: (runs: readonly string[]): void => removeOthers(dir, new Set(runs))

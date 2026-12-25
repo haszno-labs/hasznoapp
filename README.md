@@ -152,6 +152,8 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.
   Ha egy vázlatot az ego-browserben ellenőriznek, a telefonos nézet képe magától bekerül a beszélgetésbe az eredménnyel együtt (futásonként a legutóbbi kettő marad meg).
   A gép többi ügynökének ellenőrzéséről BLUE külön kérés nélkül küld képet.
+  **Videó:** ha van ego-browser a gépen, BLUE a kész vázlatról legfeljebb 40 másodperces videót is tud küldeni: végigkattint a mentett vázlaton, a mutató mellett pár szóval, hogy éppen mit csinál.
+  A vázlat ilyenkor is csak olvasható, rendelés vagy űrlap nem megy el. A videó a beszélgetésben és a telefonon is lejátszható; futásonként a legutóbbi három, a haszno.com-on a legutóbbi öt marad meg, ott legfeljebb 48 óráig.
   A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.
