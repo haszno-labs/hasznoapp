@@ -551,6 +551,91 @@ test('with both switches the phone sees the panels and their question, and its a
   await r.call('blue.phone', false)
 }))
 
+const WANTS = { id: 'tmux:default:%2', title: 'Agent 2', where: 'a:0.2 titkos', kind: 'permission' as const, text: 'Do you want to run this command?' }
+
+test('a permission prompt is answered from the phone only with the third switch, whole, once, and while the same words stand there', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  r.knobs.waiting = [WANTS]
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.panels?.length === 2)
+  r.knobs.skew += 60_000
+  await until(t, () => r.phone.state?.questions?.length === 1)
+  assert.deepEqual([r.phone.state!.questions![0]!.text, r.phone.state!.questions![0]!.options], [WANTS.text, undefined])
+  await r.call('blue.machinePhonePicks', true)
+  await until(t, () => r.phone.state?.questions?.[0]?.options !== undefined)
+  const [q] = r.phone.state!.questions!
+  assert.deepEqual([q!.kind, q!.text, q!.options], ['permission', CHOICE.text, CHOICE.options])
+  const refused = async (n: number): Promise<string | undefined> => { await until(t, () => r.phone.acks.some((a) => a.id === id(n))); const a = r.phone.acks.find((x) => x.id === id(n))!; assert.equal(a.ok, false); return a.error }
+  // Its own words are never typed in there.
+  r.knobs.inbox.push({ id: id(41), kind: 'reply', text: '1', shop: null, ask: q!.id })
+  assert.equal(await refused(41), 'Ez a kérdés már nem vár válaszra.')
+  r.knobs.inbox.push({ id: id(42), kind: 'choose', text: '3', shop: null, ask: q!.id })
+  assert.equal(await refused(42), 'Ennél a kérdésnél nincs ilyen válasz.')
+  r.knobs.choice = { ...CHOICE, text: 'Do you want to run this command?\nrm -rf src' }
+  r.knobs.inbox.push({ id: id(43), kind: 'choose', text: '1', shop: null, ask: q!.id })
+  assert.equal(await refused(43), 'Ez a kérdés már nem vár válaszra.')
+  r.knobs.choice = CHOICE
+  await r.call('blue.machinePhonePicks', false)
+  r.knobs.inbox.push({ id: id(44), kind: 'choose', text: '1', shop: null, ask: q!.id })
+  assert.match((await refused(44))!, /ki van kapcsolva/)
+  assert.equal(r.did('choose').length, 0)
+  await r.call('blue.machinePhonePicks', true)
+  r.knobs.inbox.push({ id: id(45), kind: 'choose', text: '2', shop: null, ask: q!.id })
+  await until(t, () => r.did('choose').length === 1)
+  assert.deepEqual(r.did('choose'), [['choose', WANTS.id, '2', CHOICE.text]])
+  // Switched off after the tap, before the key.
+  let release!: () => void
+  let reached = false
+  const held = new Promise<void>((done) => { release = done })
+  Object.defineProperty(r.knobs, 'hold', { get: () => { reached = true; return held } })
+  r.knobs.inbox.push({ id: id(46), kind: 'choose', text: '1', shop: null, ask: q!.id })
+  await until(t, () => reached)
+  await r.call('blue.machinePhonePicks', false)
+  release()
+  assert.match((await refused(46))!, /Nem sikerült/)
+  assert.equal(r.did('choose').length, 1)
+  await r.call('blue.phone', false)
+}))
+
+test('the third switch needs the other two and falls with them; BLUE and the phone cannot switch it on', { skip }, (t) => rig(t, false, async (r) => {
+  const on = async (): Promise<boolean> => (await r.state()).machinePhonePicks
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhonePicks', true)
+  assert.equal(await on(), false)
+  for (const off of [() => r.call('blue.machinePhoneWords', false), () => r.call('blue.machinePhone', false), () => r.call('blue.machine', false, false)]) {
+    await r.call('blue.machine', true, false)
+    await r.call('blue.machinePhone', true)
+    await r.call('blue.machinePhoneWords', true)
+    assert.equal(await on(), false)
+    await r.call('blue.machinePhonePicks', true)
+    assert.equal(await on(), true)
+    await off()
+    assert.equal(await on(), false)
+  }
+  await r.call('blue.machine', true, false)
+  assert.equal((await r.tool('machinePhonePicks', { on: true })).isError, true)
+  assert.equal(await on(), false)
+}))
+
+test('the owner writes from the phone to a panel that asks nothing, also between two tasks; without the second switch not', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.panels?.length === 2)
+  const to = r.phone.state!.panels![0]!
+  assert.equal(to.takes, undefined)
+  r.knobs.inbox.push({ id: id(51), kind: 'tell', text: 'Folytasd', shop: null, ask: to.id })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(51)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(51))!.ok, r.did('send').length], [false, 0])
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => r.phone.state?.panels?.[0]?.takes === true)
+  await r.call('blue.stop')
+  r.knobs.inbox.push({ id: id(52), kind: 'tell', text: '/clear', shop: null, ask: to.id })
+  await until(t, () => r.did('send').length === 1)
+  assert.deepEqual(r.did('send')[0], ['send', 'tmux:default:%1', 'A tulajdonos üzenete telefonról: /clear'])
+  await r.call('blue.phone', false)
+}))
+
 test('between two tasks the phone still sees the panels, and only with the switch', { skip }, (t) => rig(t, false, async (r) => {
   await r.call('blue.machinePhone', true)
   await r.call('blue.machinePhoneWords', true)

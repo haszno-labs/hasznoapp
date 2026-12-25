@@ -222,6 +222,30 @@ test('a server that does not know the times and the stop buttons yet keeps the n
   assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'working', project: 'Haszno', doing: 'Tesztel' }]])
 })
 
+test('a server that does not know the choices and messages yet gets the rest, a long question cut', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'idle', id: A, kind: 'claude', takes: true }]
+  t.respond = (s) => s.body.state?.panels?.some((p) => p.takes) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'idle', id: A, kind: 'claude' }]])
+})
+
+test('long prompts of many agents never make the state too big for the server', () => {
+  const q = (n: number) => ({ id: `${A.slice(0, -2)}${String(n).padStart(2, '0')}`, name: 'Ablak', kind: 'permission' as const, text: '─'.repeat(2000), options: Array.from({ length: 5 }, (_, i) => ({ key: String(i + 1), label: '─'.repeat(300) })) })
+  const fitted = fitState({ status: 'none', shop: null, goal: null, summary: null, agents: [], messages: [], approvals: 0, asks: [], questions: Array.from({ length: 10 }, (_, n) => q(n)) }, [])
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
+  assert.deepEqual([fitted.questions!.length, fitted.questions![0], fitted.questions![9]!.options], [10, q(0), undefined])
+})
+
+test('a choice and a message to one agent are taken in their own shape only', () => {
+  assert.deepEqual(parseCommand({ id: A, kind: 'choose', text: '2', shop: null, ask: B.toUpperCase() }), { id: A, kind: 'choose', text: '2', shop: null, ask: B })
+  for (const text of ['0', '12', '1\n', '', 'y', 1]) assert.equal(parseCommand({ id: A, kind: 'choose', text, shop: null, ask: B }), null)
+  assert.equal(parseCommand({ id: A, kind: 'choose', text: '1', shop: null, ask: null }), null)
+  assert.deepEqual(parseCommand({ id: A, kind: 'tell', text: 'Folytasd', shop: null, ask: B }), { id: A, kind: 'tell', text: 'Folytasd', shop: null, ask: B })
+  assert.equal(parseCommand({ id: A, kind: 'tell', text: ' ', shop: null, ask: B }), null)
+})
+
 test('the stop of one agent is taken in its own shape only, and members of the team carry an id, BLUE does not', () => {
   assert.deepEqual(parseCommand({ id: A, kind: 'halt', text: '', shop: null, ask: B.toUpperCase() }), { id: A, kind: 'halt', text: '', shop: null, ask: B })
   assert.equal(parseCommand({ id: A, kind: 'halt', text: '', shop: null, ask: null }), null)
@@ -370,6 +394,8 @@ test('after BLUE has worked on the computer for the phone, its own words and its
   const open = phoneView({ run, words: true, status: 'finished', approvals: 0 })
   assert.deepEqual([open.summary, open.messages.map((m) => [m.from, m.text]), open.agents.map((a) => [a.name, a.page])],
     ['TITOK-osszefoglalo', [['BLUE', 'TITOK-valasz'], ['TITOK-nev', 'titok-oldal']], [['BLUE', null], ['TITOK-nev', 'titok-oldal']]])
+  const picks = (v: object): string | null => parseSaved(JSON.stringify({ version: 1, machine: true, machinePhone: 'abc', ...v })).machinePhonePicks
+  assert.deepEqual([picks({ machinePhoneWords: 'abc', machinePhonePicks: 'abc' }), picks({ machinePhonePicks: 'abc' }), picks({ machinePhoneWords: 'abc', machinePhonePicks: 'masik' })], ['abc', null, null])
   const words = (v: object): string | null => parseSaved(JSON.stringify({ version: 1, ...v })).machinePhoneWords
   assert.deepEqual([words({ machine: true, machinePhone: 'abc', machinePhoneWords: 'abc' }), words({ machine: true, machinePhone: 'abc', machinePhoneWords: 'masik' }), words({ machine: true, machinePhoneWords: 'abc' }), words({ machinePhone: 'abc', machinePhoneWords: 'abc' })],
     ['abc', null, null, null])

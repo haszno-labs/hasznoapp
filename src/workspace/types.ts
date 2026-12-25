@@ -149,6 +149,8 @@ export interface BlueState {
   machinePhone: boolean
   /** …and the phone may show what BLUE writes after it has worked on the computer, and pictures of the agent browser. On only while machinePhone is, and for the same key. */
   machinePhoneWords: boolean
+  /** …and the phone may answer the other agents' permission prompts. On only while machinePhoneWords is, and for the same key. */
+  machinePhonePicks: boolean
   /** BLUE answers the other agents' questions by the owner's goals; what only the owner may decide goes to them, on the phone too. */
   machineAnswers: boolean
   /** BLUE sees the plain terminals too and may ask to run a command; the owner allows each one. */
@@ -339,6 +341,8 @@ export interface WorkspaceApi {
     machinePhone(on: boolean): Promise<void>
     /** „A telefonon BLUE válaszai is olvashatók”: only while the one above is on, and only from this window. */
     machinePhoneWords(on: boolean): Promise<void>
+    /** „Telefonról engedélyt is adhatok”: only while the two above are on, and only from this window. */
+    machinePhonePicks(on: boolean): Promise<void>
     /** Lets the owner's phone talk to BLUE through haszno.com, or ends that. */
     phone(on: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
