@@ -25,7 +25,9 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
     phone: () => 'Telefonról is elérhető: be',
     setPhone: async (to: 'on' | 'off') => { asked.push([`phone ${to}`, null]); return 'Rendben.' },
     terminal: () => 'Terminált is használhat: ki',
-    setTerminal: async (to: 'on' | 'off') => { asked.push([`terminal ${to}`, null]); return 'Rendben.' }
+    setTerminal: async (to: 'on' | 'off') => { asked.push([`terminal ${to}`, null]); return 'Rendben.' },
+    logins: () => 'Egyetlen felület sem vár belépésre.',
+    login: async (space: number, what: string) => { asked.push([`login ${space} ${what}`, null]); return 'Rendben.' }
   }
   const blue = (...args: string[]): Promise<{ code: number; out: string; err: string }> => new Promise((resolve) => {
     execFile('sh', [script, ...args], { env: { PATH: process.env.PATH, HASZNO_BLUE_SOCKET: file } }, (e, out, err) => resolve({ code: e ? Number(e.code) : 0, out, err }))
