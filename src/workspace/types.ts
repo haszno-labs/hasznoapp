@@ -112,7 +112,7 @@ export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
 /** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
-export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
+export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'close' | 'pause' | 'merge'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
