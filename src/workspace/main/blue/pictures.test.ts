@@ -202,3 +202,38 @@ test('a server that knows no pictures (404) stops nothing else', { skip }, (t) =
   assert.deepEqual([r.phone.pictures.length, r.phone.state!.messages.some((m) => m.picture)], [1, false])
   await r.call('blue.phone', false)
 }))
+
+// ── From the owner ────────────────────────────────────────────────────────
+
+const said = (r: Rig): string => { try { return readFileSync(path.join(r.box, 'told'), 'utf8') } catch { return '' } }
+
+test('a picture the owner sends from the phone reaches BLUE with its message, and stays in the chat', { skip }, (t) => rig(t, false, async (r) => {
+  const picture = jpeg(1200, 900, 500)
+  r.knobs.ownerPicture = picture
+  r.knobs.inbox = [{ id: ID, kind: 'say', text: 'Ilyen legyen', shop: null, picture: true }]
+  await phoned(t, r)
+  await until(t, () => r.phone.acks.some((a) => a.id === ID))
+  assert.deepEqual(r.phone.acks.find((a) => a.id === ID), { id: ID, ok: true })
+  assert.equal(r.phone.state?.takesPictures, true)
+  assert.deepEqual(r.phone.fetched, [`https://haszno.test/api/blue/device/picture/${ID}`])
+  assert.match(said(r), new RegExp(`Ilyen legyen[^]*look_at_owner_picture, id: ${ID}`))
+  assert.deepEqual((await pictured(r)).map((m) => [m.from, m.text, m.picture]), [['owner', 'Ilyen legyen', ID]])
+  const seen = await r.tool('look_at_owner_picture', { id: ID })
+  assert.deepEqual(seen.content[1], { type: 'image', data: picture.toString('base64'), mimeType: 'image/jpeg' })
+  assert.equal((await r.state()).run!.readElse, true)
+  assert.equal((await r.tool('look_at_owner_picture', { id: OTHER })).isError, true)
+  await r.call('blue.phone', false)
+}))
+
+test('a message whose picture did not come down is not delivered, and the phone hears why', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.inbox = [{ id: ID, kind: 'say', text: 'Ilyen legyen', shop: null, picture: true }]
+  await phoned(t, r)
+  await until(t, () => r.phone.acks.some((a) => a.id === ID))
+  const lost = r.phone.acks.find((a) => a.id === ID)!
+  assert.deepEqual([lost.ok, /letölteni/.test(lost.error ?? ''), said(r).includes('Ilyen legyen')], [false, true, false])
+  r.knobs.ownerPicture = Buffer.from('<html>nem kép</html>')
+  r.knobs.inbox = [{ id: OTHER, kind: 'say', text: 'Ilyen legyen', shop: null, picture: true }]
+  await until(t, () => r.phone.acks.some((a) => a.id === OTHER))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === OTHER)!.ok, said(r).includes('Ilyen legyen')], [false, false])
+  await r.call('blue.phone', false)
+}))

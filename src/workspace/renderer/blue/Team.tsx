@@ -100,6 +100,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 const answer = summary ?? turn.answers.at(-1)?.text
                 return <div key={i} className="flex flex-col gap-4">
                   {turn.ask && <Bubble meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
+                  {turn.ask?.picture && <div className="ml-auto w-full max-w-[85%] sm:max-w-xs"><Shot runId={run.id} id={turn.ask.picture} caption="A képed" /></div>}
                   <article aria-label="BLUE válasza" className="flex flex-col gap-2">
                     <Status run={run} steps={turn.steps} label={last ? now : 'Kész'} mood={last ? mood : null} />
                     {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}{m.picture ? <Shot runId={run.id} id={m.picture} caption={m.text} /> : <Answer>{m.text}</Answer>}</div>)}

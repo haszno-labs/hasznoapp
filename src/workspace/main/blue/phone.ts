@@ -43,6 +43,8 @@ export interface PhoneState {
   /** The other agents of the computer and what they ask, while the owner lets the phone lead it (far.ts). */
   panels?: FarPanel[]
   questions?: FarQuestion[]
+  /** This app fetches what the owner sends: the phone offers pictures only then. */
+  takesPictures?: true
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -53,7 +55,7 @@ export interface PhoneState {
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply'; text: string; shop: string | null; ask?: string }
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
 
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
@@ -133,7 +135,7 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   const text = cleanText(v.text, 4000)
   if (v.kind === 'reply') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'reply', text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
-  return { id: v.id, kind: 'say', text, shop: v.shop === null ? null : v.shop.toLowerCase() }
+  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
 }
 
 export interface PhoneDeps {
@@ -323,7 +325,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -363,7 +365,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && (state.panels || state.questions)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

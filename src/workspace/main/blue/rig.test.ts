@@ -94,10 +94,10 @@ esac
   mkdirSync(path.join(box, 'blue'))
   writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: free, ...o.state }))
 
-  const knobs: { /** What the agents ask, and what BLUE thinks of it. */ waiting: BlueWaiting[]; thought: string; agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
+  const knobs: { /** What haszno.com has of the owner's picture. */ ownerPicture?: Buffer; /** What the agents ask, and what BLUE thinks of it. */ waiting: BlueWaiting[]; thought: string; agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; screen: string; /** Free bytes; null: not known. */ free: number | null; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string; picture?: true }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
     { waiting: [], thought: '', agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', screen: 'első sor\nKész: három fájl', free: null, skew: o.at ? o.at.getTime() - Date.now() : 0, token: 'haszno_kulcs', inbox: [], ego: false, pictureStatus: 204, shop: async () => undefined }
   /** What the phone's side got: the last state sent, and the answers to its commands. */
-  const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[] } = { acks: [], pictures: [] }
+  const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[]; fetched: string[] } = { acks: [], pictures: [], fetched: [] }
   /** What went to Haszno's diagnostics, and with which key. */
   const reports: { token: string; events: readonly unknown[] }[] = []
   const notices: string[] = []
@@ -143,6 +143,10 @@ esac
     eyes: { shoot: async (_url, _version, part): Promise<Shot[]> => [{ name: 'phone', jpeg: part > 1 ? null : jpeg(375, 1500).toString('base64'), parts: 1 }, { name: 'desktop', jpeg: part > 1 ? null : jpeg(1280, 1500).toString('base64'), parts: 1 }] },
     fetch: (async (url: string, init: RequestInit) => {
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      if (url.includes('/api/blue/device/picture/')) {
+        phone.fetched.push(url)
+        return knobs.ownerPicture ? new Response(new Uint8Array(knobs.ownerPicture)) : new Response(null, { status: 404 })
+      }
       if (url.endsWith('/api/blue/device/picture')) {
         phone.pictures.push(JSON.parse(init.body as string) as (typeof phone.pictures)[number])
         return new Response(null, { status: knobs.pictureStatus })
