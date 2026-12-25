@@ -18,7 +18,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
-import { createStanding, farOf, questionId, REPLY, type Far } from './far'
+import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far } from './far'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
@@ -2533,11 +2533,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // ── …and the panels, on the phone ───────────────────────────────────────
 
   /** The ones BLUE can find too: see list_machine. */
-  let seenProjects: { at: number; names: string[] } | null = null
+  let seenProjects: { at: number; names: string[]; all: { name: string; path: string }[] } | null = null
   async function projectNames(): Promise<string[]> {
     if (!seenProjects || now() - seenProjects.at > PROJECTS_MS) {
       const known = await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? []
-      seenProjects = { at: now(), names: [...new Set(known.filter((p) => short(p.path, 500) === p.path).map((p) => hideSecrets(short(oneLine(p.name), 80))).filter(Boolean))].slice(0, 50) }
+      seenProjects = { at: now(), all: known, names: [...new Set(known.filter((p) => short(p.path, 500) === p.path).map((p) => hideSecrets(short(oneLine(p.name), 80))).filter(Boolean))].slice(0, 50) }
     }
     return seenProjects.names
   }
@@ -2556,10 +2556,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return now() - seenPulls.okAt < PULLS_GOOD_MS ? seenPulls.list : []
   }
   const standing = createStanding(now)
+  const panelClock = createClock(now), teamClock = createClock(now)
   let seenFar: { at: number; words: boolean; far: Far } | null = null
   /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
-  async function far(): Promise<Far | null> {
-    const words = phoneWords()
+  async function far(words: boolean): Promise<Far | null> {
     if (seenFar && seenFar.words === words && now() - seenFar.at < FAR_MS) return seenFar.far
     try {
       const m = await machine()
@@ -2567,7 +2567,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // What BLUE answers by itself goes to the owner only when it has left it to them.
       const left = new Set(answers.open().map((o) => o.id))
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
-      seenFar = { at: now(), words, far: farOf(agents, waiting, mine, words) }
+      // Their last words are read in the background; one of the next looks has them.
+      if (words) { watch.refresh(agents.filter((a) => a.kind !== 'worker' || a.state === 'running').map((a) => a.id)); await projectNames() }
+      const known = seenProjects?.all ?? []
+      const seen = farOf(agents, waiting, mine, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }))
+      const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
+      seenFar = { at: now(), words, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
       return seenFar.far
     } catch (err) {
       main.log('blue: panels for the phone', err)
@@ -2591,6 +2596,38 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       throw new UserError(err instanceof PanelBusy ? 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.' : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
+  }
+
+  /** Between two tasks the phone still sees the panels, while the owner's switch holds for this key. */
+  const idleAfar = (key: string): boolean => !saved.account && saved.machine && saved.machinePhone === account(key)
+  /** The owner's stop button beside one agent on the phone. A panel gets one Escape and stays open; an fcc-worker and a member of the team end. */
+  async function haltOne(id: string, alive: () => boolean): Promise<void> {
+    const gone = 'Ez az ügynök már nem dolgozik.'
+    const key = access.get()?.token
+    if (!key || !alive()) throw new UserError(gone)
+    const r = run()
+    const member = r && saved.account === account(key) ? activeWorkers(r).find((a) => memberId(r.id, a.id) === id) : undefined
+    if (member) {
+      await stopWorker(member)
+      await tell(BLUE_ID, reportText(member.name, member.page, 'blocked', 'A tulajdonos telefonról leállította. Ne indítsd újra, amíg nem kéri.')).catch((err) => main.log('blue: phone halt', err))
+      return
+    }
+    const may = (): boolean => alive() && access.get()?.token === key && (fromAfar() || idleAfar(key))
+    if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról irányítsd.')
+    const m = await machine()
+    const to = (await m.list()).find((a) => taskId(a) === id)
+    if (!to || !may()) throw new UserError(gone)
+    // It may wait behind a longer message: by then the switch may be off, or another agent there.
+    const still = (now: MachineAgent): boolean => may() && taskId(now) === id
+    // Its errors name the panel, which stays here.
+    try { await (to.kind === 'worker' ? m.stopWorker(to.id, still) : m.interrupt(to.id, still)) } catch (err) {
+      main.log('blue: phone halt', err)
+      throw new UserError('Nem sikerült leállítani: lehet, hogy már nem dolgozik, vagy valaki épp görget az ablakában.')
+    }
+    halted.add(to.id)
+    seenFar = null
+    // Else BLUE would only hear that it stopped, and send it on.
+    if (r && saved.account === account(key) && followed.has(to.id)) await toldByApp(`A tulajdonos telefonról leállította: ${farName(to)}. Ne indítsd újra, amíg nem kéri.`).catch((err) => main.log('blue: phone halt', err))
   }
 
   /** One question, one answer: a Claude without tools, that sees nothing but the prompt. */
@@ -2797,14 +2834,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       expire()
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
+      // Between two tasks the list of the panels stays; what they ask can be answered only while BLUE has one.
+      const idle = (): boolean => idleAfar(key)
+      const maySee = (): boolean => (mine && fromAfar()) || idle()
+      const mayRead = (): boolean => mine ? phoneWords() : idle() && saved.machinePhoneWords === saved.machinePhone
+      const asked = mayRead()
+      const looked = maySee() ? await far(asked) : null
+      // Names like those of the panels: with the second switch only.
+      const names = mine && phoneWords() ? await projectNames() : []
+      // The owner may have switched off while the computer was looked at: what was read before stays here.
+      const words = mayRead()
+      const seen = maySee() && words === asked ? looked : null
+      const others = mine ? seen : null
+      const projects = mine && words ? names : []
       const shown = mine ? [...[...starts.values()].flatMap((s) => startForPhone(s) ?? []), ...asks.flatMap((a) => phoneAsk(a) ?? [])] : []
       const wish = grantNow()
       const granting = wish?.account === account(key) ? [grantAsk(wish.id)] : []
-      const others = mine && fromAfar() ? await far() : null
-      // Names like those of the panels: with the second switch only.
-      const projects = mine && phoneWords() ? await projectNames() : []
-      const pulls = mine && phoneWords() ? ownPulls() : []
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
+      const pulls = mine && words ? ownPulls() : []
+      const r = mine ? saved.run : null
+      const since = teamClock((r?.agents ?? []).map((a) => ({ id: memberId(r!.id, a.id), busy: r!.state === 'running' && ['working', 'waiting', 'blocked'].includes(a.state) })))
+      const member = (id: string): { id: string; since?: string } => {
+        const its = memberId(r!.id, id), at = since(its)
+        return { id: its, ...(at ? { since: at } : {}) }
+      }
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels })) }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -2836,6 +2889,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         })
       }
       if (c.kind === 'reply') return replyTo(c.ask!, c.text, alive)
+      if (c.kind === 'halt') return haltOne(c.ask!, alive)
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
       if (c.kind === 'stop') return stop()

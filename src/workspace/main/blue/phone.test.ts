@@ -195,6 +195,15 @@ test('switched off while a request is under way: nothing is delivered, and the l
   assert.deepEqual([t.sent.length, t.phone.status().link], [3, 'off'])
 })
 
+test('a server that knows the panels but not what they work on keeps the panels', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working', project: 'haszno', doing: 'Tesztel.' }]
+  t.respond = (s) => s.body.state?.panels?.some((p) => p.project) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual(t.sent.at(-1)!.body.state!.panels, [{ name: 'Ablak', state: 'working' }])
+})
+
 test('an older server that refuses the panels still gets the rest', async () => {
   const t = rig()
   t.panels = [{ name: 'Ablak', state: 'working' }]
@@ -202,6 +211,24 @@ test('an older server that refuses the panels still gets the rest', async () => 
   await t.on()
   await t.pass(10)
   assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.panels, !!t.sent[1].body.state, t.sent[1].body.state!.panels, t.phone.status().link], [2, true, true, undefined, 'connected'])
+})
+
+test('a server that does not know the times and the stop buttons yet keeps the names, the projects and the last lines', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working', id: A, kind: 'claude', since: '2026-12-25T10:00:00.000Z', own: true, stops: true, project: 'Haszno', doing: 'Tesztel' }]
+  t.respond = (s) => s.body.state?.panels?.some((p) => p.id) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'working', project: 'Haszno', doing: 'Tesztel' }]])
+})
+
+test('the stop of one agent is taken in its own shape only, and members of the team carry an id, BLUE does not', () => {
+  assert.deepEqual(parseCommand({ id: A, kind: 'halt', text: '', shop: null, ask: B.toUpperCase() }), { id: A, kind: 'halt', text: '', shop: null, ask: B })
+  assert.equal(parseCommand({ id: A, kind: 'halt', text: '', shop: null, ask: null }), null)
+  const team = { goal: 'x', state: 'running', messages: [], agents: [{ id: 'blue', name: 'BLUE', page: null, state: 'working', pane: null }, { id: 'w1', name: 'Panni', page: null, state: 'working', pane: null }] } as unknown as BlueRun
+  const member = () => ({ id: A, since: '2026-12-25T10:00:00.000Z' })
+  assert.deepEqual(phoneView({ run: team, member, status: 'running', approvals: 0 }).agents, [{ name: 'BLUE', page: null, state: 'working' }, { name: 'Panni', page: null, state: 'working', id: A, since: '2026-12-25T10:00:00.000Z', stops: true }])
+  assert.equal(phoneView({ run: { ...team, state: 'finished' }, member, status: 'finished', approvals: 0 }).agents[1]!.stops, undefined)
 })
 
 test('pull requests the server refuses cost nothing else', async () => {
@@ -589,4 +616,12 @@ test('a long ask goes to the phone whole, in rows the server takes; a key in it 
   assert.equal(phoneDetails({ details: [{ label: 'Feladat', value: secret }] }, true), null)
   const emoji = phoneDetails({ details: [{ label: 'Feladat', value: `${'x'.repeat(499)}😀${'y'.repeat(20)}` }] }, true)!
   assert.deepEqual(emoji.map((r) => r.value.length), [499, 22])
+})
+
+test('the earlier tasks go to the phone: the newest first, only the owner\'s own words, and no summary that stays here', () => {
+  const past = (n: number, more: Partial<BlueRun> = {}): BlueRun => ({ id: `r${n}`, goal: `Feladat ${n}`, createdAt: `2026-12-2${n}T10:00:00.000Z`, state: 'finished', shop: null, summary: `Kész ${n}`, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null, ownWords: true, ...more })
+  const list = [past(1), past(2, { ownWords: false }), past(3, { keptHere: true }), past(4, { state: 'stopped', summary: null }), past(5, { sawMachine: true })]
+  const chats = (words: boolean): unknown => phoneView({ run: null, past: list, words, status: 'none', approvals: 0 }).chats?.map((c) => [c.title, c.state, c.summary])
+  assert.deepEqual(chats(false), [['Feladat 5', 'finished', null], ['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', null], ['Feladat 1', 'finished', 'Kész 1']])
+  assert.deepEqual(chats(true), [['Feladat 5', 'finished', 'Kész 5'], ['Feladat 4', 'stopped', null], ['Feladat 3', 'finished', 'Kész 3'], ['Feladat 1', 'finished', 'Kész 1']])
 })

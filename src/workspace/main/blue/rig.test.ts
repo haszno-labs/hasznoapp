@@ -119,7 +119,13 @@ esac
       knobs.agents.push(made)
       return made
     },
-    interrupt: async (id) => { calls.push(['interrupt', id]) },
+    interrupt: async (id, still) => {
+      await knobs.hold
+      const there = knobs.agents.find((a) => a.id === id)
+      if (still && !(there && still(there))) throw new Error('Stopped.')
+      calls.push(['interrupt', id])
+    },
+    stopWorker: async (id) => { calls.push(['stopWorker', id]) },
     prompt: async () => knobs.choice,
     choose: async (id, key, text) => { calls.push(['choose', id, key, text]) },
     close: async (id) => { calls.push(['close', id]) }
