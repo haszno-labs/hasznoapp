@@ -51,7 +51,7 @@ function idOf(what: unknown[]): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
-const nameOf = (a: MachineAgent, words: boolean): string =>
+export const nameOf = (a: MachineAgent, words: boolean): string =>
   // The sign Claude Code puts before its title goes; a path or a name of the home folder keeps its beginning, so that it is seen as one.
   (words && outwardName(a.title.replace(/^[^\p{L}\p{N}[~/\\.]+/u, ''), 80)) || KIND[a.kind]
 

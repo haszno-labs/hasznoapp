@@ -74,6 +74,10 @@ export interface BlueMessage { at: string; from: string; to: string; kind: 'mess
 export interface BlueFile { id: string; name: string; kind: 'pdf' | 'txt' | 'md' | 'csv' | 'json' | 'docx' | 'xlsx' | 'pptx'; size: number }
 /** A pull request of a run, as GitHub last told; the title is a stranger's text. */
 export interface BluePull { /** owner/name */ repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed'; additions: number; deletions: number; files: number }
+/** A finished piece of work the owner can try on the phone (main/blue/tries.ts). Its words are data. to: who gets the owner's „Jó” or „Hibás”: a
+ *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
+export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
+  steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean

@@ -44,7 +44,7 @@ const MARK = '@haszno_command'
 /** The exit code, written before the panel ends: tmux 3.2 now and then loses the one it should know itself. */
 const EXIT = '@haszno_exit'
 const RUNNER = `t=$1; s=$2; shift 2; "$@"; code=$?; "$t" -S "$s" set-option -p -t "$TMUX_PANE" ${EXIT} "$code" </dev/null >/dev/null 2>&1; exit "$code"`
-const FORMAT = ['#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', `#{${EXIT}}`, `#{${MARK}}`, '#{session_name}:#{window_index}.#{pane_index}', '#{pane_current_command}', '#{pane_current_path}'].join(TMUX_SEP)
+export const SHELL_FORMAT = ['#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', `#{${EXIT}}`, `#{${MARK}}`, '#{session_name}:#{window_index}.#{pane_index}', '#{pane_current_command}', '#{pane_current_path}'].join(TMUX_SEP)
 const SHELL = /^-?(?:ba|z|fi|da|k|c|tc|pw)?sh$|^-?nu$/
 
 /** The command as it may be shown and run, or null: nothing is changed in it silently, so what hides or turns words around refuses it. */
@@ -80,7 +80,7 @@ export function createShells(deps: ShellDeps): Shells {
     const { tmux } = deps
     if (!tmux) return []
     return (await Promise.all(deps.servers().map(async (server) => {
-      const out = await tmux(server, ['list-panes', '-a', '-F', FORMAT]).catch(() => '')
+      const out = await tmux(server, ['list-panes', '-a', '-F', SHELL_FORMAT]).catch(() => '')
       return out.split('\n').flatMap((line): Shell[] => {
         const [pane, dead, known, written, mark, where, program = '', folder = ''] = tmuxFields(line)
         if (!/^%\d+$/.test(pane)) return []

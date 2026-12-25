@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BrowserSpace } from './browser'
+import { taskId } from './far'
 import { createLogins, hostOf, LOGIN_MS, loginQuestion, pageTitle, plainTitle, RENEW_MS, TAKEN_LOOKS, type LoginDeps } from './login'
 import { NotSure, PanelBusy, type MachineAgent } from './machine'
 import { agent, rig, skip, until } from './rig.test'
@@ -240,6 +241,9 @@ test('without the owner\'s switches the phone hears only that someone waits', ()
   assert.equal(some.options!.length, 3)
   assert.doesNotMatch(JSON.stringify(some), /pelda\.hu|Cím|Titkos/)
   assert.equal(loginQuestion(w, { lead: true, words: true }).name, 'Titkos ablak')
+  // The phone finds the panel by the same id as in the list of panels: a name can be another's too.
+  assert.equal(some.agent, taskId(w.agent))
+  assert.equal('agent' in loginQuestion({ ...w, agent: null }, { lead: true, words: true }), false)
 })
 
 test('a panel whose title names a folder or somebody goes by the name of its program, also one kept from before', async (t) => {
