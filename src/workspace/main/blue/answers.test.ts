@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueAnswer, BlueWaiting } from '../../types'
 import { answerPrompt, BUSY_MS, createAnswers, FOLLOWED_MS, NOT_A_YES, ownersOwn, parseDecision, PER_AGENT, ROOM_MS, SETTLE_MS } from './answers'
+import { WATCHED_MS } from './far'
 import { parseSaved } from './logic'
 import { PanelBusy } from './machine'
 import { ASKS_HERE, phoneView } from './phone'
@@ -54,6 +55,24 @@ test('permissions and what is the owner\'s own never reach BLUE\'s thinking', as
     'Beírjam a Stripe kulcsot?', 'Should I add my SSH key?', 'Reset the database?', 'Eltávolítsam a mentéseket?', 'Az ügyfeleinknek szóljak?', 'Destroy the server?']) assert.equal(ownersOwn(text), true, text)
   for (const text of ['Add the password to the config?', 'Shall I deploy it now?', 'Force push?', 'Kiadjam az új verziót?', 'Küldjek e-mailt kiküldés előtt az ügyfélnek?']) assert.equal(ownersOwn(text), true, text)
   for (const text of ['A kosárral vagy a kereséssel kezdjem?', 'Should I write the tests first?', 'Folytassam a következő lépéssel?', 'Kék vagy zöld legyen a gomb?']) assert.equal(ownersOwn(text), false, text)
+})
+
+test('while the owner has the phone page open they get what is theirs at once; the thinking keeps its minute', async () => {
+  const { d, a, look } = desk()
+  const open = [ask('Futtassam?', { kind: 'permission' }), ask('Mehet élesbe?', { id: 'b' }), ask('A kosárral kezdjem?', { id: 'c' })]
+  await a.look(open)
+  assert.equal(a.open().length, 0)
+  d.at += WATCHED_MS
+  await a.look(open)
+  assert.deepEqual([a.open().map((o) => o.id), d.told.length, d.thought], [['tmux:default:%1', 'b'], 2, 0])
+  d.at += SETTLE_MS
+  await a.look(open)
+  assert.equal(d.thought, 0)
+  // One quick look without it is no end of the question, however many there are.
+  for (let i = 0; i < 5; i++) await a.look([])
+  d.list = open
+  await look()
+  assert.deepEqual([a.open().length, d.told.length], [2, 2])
 })
 
 test('what BLUE is not sure of, or answers in another shape, goes to the owner', async () => {

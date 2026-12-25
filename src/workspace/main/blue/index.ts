@@ -46,13 +46,15 @@ import { startAsk } from './waiting'
 import { createWatch } from './watch'
 
 const TICK_MS = 1500
+/** While the phone page is open, BLUE's answer is looked for at these times too, between two looks at the panels. */
+const BETWEEN_MS = [500, 1000]
 const MESSAGES_MAX = 300
 const TOOLS_MS = 7000
 const GONE = 'Ez a kérés már nem érvényes.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
-/** How long the panels shown on the phone are good. */
-const FAR_MS = 5000
+/** How long the panels shown on the phone are good: less than the open phone page's three seconds, so every regular sync looks anew. */
+const FAR_MS = 2500
 const PROJECTS_MS = 60_000
 /** How often GitHub is asked for the owner's open pull requests while the phone may see them. */
 const PULLS_MS = 120_000
@@ -2236,9 +2238,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
     } catch (err) { main.log('blue: watch', err) } finally { looking = false }
   }
+  /** Only the time of one file is read. */
+  function answerSoon(): void {
+    const r = run()
+    if (r && r.state !== 'stopped' && !disposed && !looking && !starting && blueRuns() && !starts.has(BLUE_ID)) showAnswer(r)
+  }
   function watchPanels(): void {
     if (ticker) clearInterval(ticker)
-    ticker = setInterval(() => void look(), TICK_MS)
+    ticker = setInterval(() => {
+      void look()
+      if (phone?.watched()) for (const ms of BETWEEN_MS) setTimeout(answerSoon, ms).unref()
+    }, TICK_MS)
     ticker.unref()
   }
 
@@ -2711,17 +2721,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     return now() - seenPulls.okAt < PULLS_GOOD_MS ? seenPulls.list : []
   }
-  const standing = createStanding(now)
+  const standing = createStanding(now, () => phone?.watched() === true)
   const panelClock = createClock(now), teamClock = createClock(now)
   /** The blocked commands the owner answered "Ne fusson le" on the phone: the panel, its questionId and its choiceId. */
   const leftBlocked = new Map<string, { asked: string; choice: string }>()
   let seenFar: { at: number; words: boolean; picks: boolean; far: Far } | null = null
-  /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
+  /** Looked at anew every few seconds only: while things change, the open phone page is told every second. Null when the computer cannot be seen. */
   async function far(words: boolean, mayPick: boolean): Promise<Far | null> {
     if (seenFar && seenFar.words === words && seenFar.picks === mayPick && now() - seenFar.at < FAR_MS) return seenFar.far
     try {
       const m = await machine()
       const [agents, waiting] = await Promise.all([m.list(), m.waiting()])
+      if (saved.machineAnswers && phone?.watched()) await answers.look(waiting)
       // What BLUE answers by itself goes to the owner only when it has left it to them.
       const left = new Set(answers.open().map((o) => o.id))
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
