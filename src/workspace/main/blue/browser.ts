@@ -10,9 +10,13 @@ export interface Finding { size: 'phone' | 'desktop'; problem: string; where: st
 /** picture: the top of the page on a phone, as a JPEG in base64; null when the browser gave none. */
 export interface Checkup { found: Finding[]; picture: string | null }
 export interface BrowserSpace { id: number; name: string; ownership: string; title: string; url: string; pane: { id: string; socket: string } | null }
+/** One open tab. url: without the query, like the one of a space. */
+export interface BrowserTab { id: string; title: string; url: string; active: boolean }
 export interface Browser {
   check(url: string, version: number): Promise<Checkup>
   spaces(): Promise<BrowserSpace[]>
+  /** The open tabs of every space an agent has, by the id of the space. */
+  tabs(): Promise<Map<number, BrowserTab[]>>
   /** What a page shows now, as a JPEG in base64. Another agent's space only while that agent has it, never while the owner does. */
   picture(of: ShotOf): Promise<ScreenShot>
   /** The agent walks through a saved draft in a browser space of its own, filmed. */
@@ -89,24 +93,84 @@ export function parseCheck(stdout: string): Checkup {
   }
 }
 
-/** From whose page: a space another agent works in, or an address opened in a space of BLUE's own. */
-export type ShotOf = { space: number } | { url: string; phone: boolean }
+/** From whose page: a space another agent works in (the tab in front, or this one while it still shows `at`), or an address
+ *  opened in a space of BLUE's own. */
+export type ShotOf = { space: number } | { space: number; tab: string; at: string } | { url: string; phone: boolean }
 /** urls: where the page stood before and after the picture. */
 export interface ScreenShot { data: string; urls: string[] }
 const SHOT = 'BLUE_SHOT '
+/** Runs in the script. A field for a password or a code, or a frame that signs in, also in closed shadow roots. One that has no
+ *  box is not on the page: shops keep a hidden sign-in form in every page. */
+const ASKS_SECRET = `
+const asksSecret = async (page) => {
+  const { root } = await page.cdp('DOM.getDocument', { depth: -1, pierce: true })
+  const found = [], boxes = []
+  for (const left = [root]; left.length;) {
+    const n = left.pop()
+    const a = {}
+    for (let i = 0; i < (n.attributes ?? []).length; i += 2) a[n.attributes[i].toLowerCase()] = n.attributes[i + 1]
+    const said = [a.name, a.id, a.placeholder, a['aria-label']].join(' ')
+    if (n.nodeName === 'INPUT' && a.type?.toLowerCase() !== 'hidden') {
+      if (a.type?.toLowerCase() === 'password' || /password|one-time-code/i.test(a.autocomplete ?? '') || /passw|jelsz|(^|[^a-z])(otp|totp|2fa|mfa)|pass-?code|one.?time|(verif|security|login|auth|sms|confirm|bel[eé]p|ellen[oő]rz|meger[oő]s|bizton).{0,12}(code|k[oó]d)/i.test(said)) found.push(n.nodeId)
+      else if (a.maxlength === '1') boxes.push(n.nodeId)
+    }
+    if (n.nodeName === 'IFRAME' && /\\/\\/(accounts|login|signin|auth|sso)\\.|\\/(login|signin|oauth2?|authorize)\\b/i.test(a.src ?? '')) found.push(n.nodeId)
+    left.push(...(n.children ?? []), ...(n.shadowRoots ?? []), ...(n.contentDocument ? [n.contentDocument] : []))
+  }
+  // A code typed into one box per digit.
+  if (boxes.length >= 4) found.push(...boxes)
+  for (const nodeId of found) if (await page.cdp('DOM.getBoxModel', { nodeId }).then(() => true, () => false)) return true
+  return false
+}
+`
 /** The visible part of `page` at most `longest` px long. Through cdp: page.screenshot() can come back blank. */
-const CAPTURE = `
+const CAPTURE = `${ASKS_SECRET}
 const say = (answer) => console.log(${JSON.stringify(SHOT)} + JSON.stringify(answer))
 const capture = async (page) => {
+  if (await asksSecret(page)) return { error: 'secret' }
   const look = () => ({ url: location.href, x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 })
   const v = await page.evaluate(look)
   const scale = Math.min(1, ${LONGEST_MAX} / Math.max(v.width, v.height)) / v.dpr
   const shot = await page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: false, clip: { x: v.x, y: v.y, width: v.width, height: v.height, scale } })
-  say({ data: shot.data, urls: [v.url, (await page.evaluate(look)).url] })
+  const after = await page.evaluate(look)
+  return await asksSecret(page) ? { error: 'secret' } : { data: shot.data, urls: [v.url, after.url] }
 }
 `
+/** A tab behind the others gives a picture where it is. Read past useTaskSpace(), which counts as use of the space and starts the
+ *  browser's own tidying. */
+const tabScript = (of: { space: number; tab: string; at: string }): string => `${CAPTURE}
+const input = ${JSON.stringify(of)}
+const wrong = async () => {
+  const space = (await listTaskSpaces()).find((s) => s.id === input.space)
+  return !space ? 'gone' : space.ownership !== 'agent' ? 'held' : !space.targetIds.includes(input.tab) ? 'closed' : null
+}
+const shoot = async () => {
+  const no = await wrong()
+  if (no) return { error: no }
+  const { sessionId } = await cdp('Target.attachToTarget', { targetId: input.tab, flatten: true })
+  try {
+    const page = {
+      cdp: (method, params) => cdp(method, params, sessionId),
+      evaluate: async (f) => (await cdp('Runtime.evaluate', { expression: '(' + f + ')()', returnByValue: true }, sessionId)).result.value
+    }
+    const state = () => page.evaluate(() => ({ at: location.origin + location.pathname, ready: document.readyState === 'complete' }))
+    let now = await state()
+    for (let n = 0; n < 20 && now.at === input.at && !now.ready; n++) { await new Promise((done) => setTimeout(done, 250)); now = await state() }
+    if (now.at !== input.at) return { error: 'changed' }
+    if (!now.ready) return { error: 'loading' }
+    const shot = await capture(page)
+    if (shot.error) return shot
+    now = await state()
+    if (now.at !== input.at || !now.ready) return { error: 'changed' }
+    const late = await wrong()
+    return late ? { error: late } : shot
+  } finally { await cdp('Target.detachFromTarget', { sessionId }).catch(() => {}) }
+}
+// Closed while it was looked at: the browser's own error says nothing useful then.
+say(await shoot().catch(async (error) => { const no = await wrong(); if (no) return { error: no }; throw error }))
+`
 /** The script for `ego-browser nodejs`. In another agent's space it opens, scrolls, types and closes nothing. */
-export const shotScript = (of: ShotOf): string => 'space' in of ? `${CAPTURE}
+export const shotScript = (of: ShotOf): string => 'tab' in of ? tabScript(of) : 'space' in of ? `${CAPTURE}
 const id = ${JSON.stringify(of.space)}
 const space = (await listTaskSpaces()).find((s) => s.id === id)
 if (!space) say({ error: 'gone' })
@@ -114,7 +178,7 @@ else if (space.ownership !== 'agent') say({ error: 'held' })
 else {
   const tabs = await (await useTaskSpace(id)).tabs()
   const tab = tabs.find((t) => t.active) ?? tabs[0]
-  if (tab?.label) await capture(tab.page)
+  if (tab?.label) say(await capture(tab.page))
   else say({ error: 'empty' })
 }
 ` : `${CAPTURE}
@@ -130,7 +194,7 @@ try {
     await Promise.race([Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.complete || new Promise((done) => { i.onload = i.onerror = done }))]), wait(4000)])
     await wait(500)
   })
-  await capture(page)
+  say(await capture(page))
   // Tried on the real browser: a page still open at finish() is kept there for the owner, one more tab for every picture.
   await page.close().catch(() => {})
 } finally {
@@ -140,7 +204,11 @@ try {
 const NO_SHOT: Readonly<Record<string, string>> = {
   gone: 'There is no such browser space now. Look at list_browser again.',
   held: 'The owner has this browser space in hand, or it is paused; no picture is taken of it then.',
-  empty: 'No page is open in this browser space.'
+  empty: 'No page is open in this browser space.',
+  closed: 'This tab has been closed. Look at list_browser again.',
+  changed: 'This tab shows another page now than in list_browser. Look at list_browser again.',
+  loading: 'This tab is still loading. Try again in a moment.',
+  secret: 'No picture is taken of a page where one signs in or types a password or a code.'
 }
 export function parseShot(stdout: string): ScreenShot {
   const line = stdout.split('\n').find((l) => l.startsWith(SHOT))
@@ -152,15 +220,33 @@ export function parseShot(stdout: string): ScreenShot {
   return { data, urls: urls as string[] }
 }
 
+const TABS = 'BLUE_TABS '
+/** Reads only: no space is selected, and none counts as used. The tabs of a space the owner has in hand are not listed. */
+export const TABS_SCRIPT = `
+const spaces = await listTaskSpaces()
+const { targetInfos } = await cdp('Target.getTargets')
+console.log(${JSON.stringify(TABS)} + JSON.stringify(spaces.filter((s) => s.ownership === 'agent').map((s) => ({ id: s.id, tabs: s.targetIds.flatMap((id) => {
+  const page = targetInfos.find((t) => t.targetId === id)
+  return page ? [{ id, title: page.title, url: page.url, active: id === s.activeTargetId }] : []
+}) }))))
+`
+export function parseTabs(stdout: string): Map<number, BrowserTab[]> {
+  const line = stdout.split('\n').find((l) => l.startsWith(TABS))
+  if (!line) throw new Error('The browser gave no answer.')
+  return new Map((JSON.parse(line.slice(TABS.length)) as { id: number; tabs: Record<string, unknown>[] }[]).map((s) => [s.id, s.tabs.slice(0, 30).map((t) => ({
+    id: String(t.id), title: hideSecrets(String(t.title ?? '')).slice(0, 120), url: bare(t.url), active: t.active === true
+  }))]))
+}
+/** The query of an address may carry a sign-in code. */
+const bare = (address: unknown): string => { const url = URL.parse(String(address ?? '')); return url ? url.origin + url.pathname : '' }
+
 export function parseSpaces(stdout: string): BrowserSpace[] {
   const { spaces } = JSON.parse(stdout) as { spaces?: unknown }
   return (Array.isArray(spaces) ? spaces as Record<string, unknown>[] : []).flatMap((s): BrowserSpace[] => {
     if (typeof s.id !== 'number') return []
-    // The query of an address may carry a sign-in code.
-    const url = URL.parse(String(s.url ?? ''))
     const pane = s.pane as { id?: unknown; socket?: unknown } | null
     return [{
-      id: s.id, name: String(s.name ?? '').slice(0, 80), ownership: String(s.ownership ?? ''), title: hideSecrets(String(s.title ?? '')).slice(0, 120), url: url ? url.origin + url.pathname : '',
+      id: s.id, name: String(s.name ?? '').slice(0, 80), ownership: String(s.ownership ?? ''), title: hideSecrets(String(s.title ?? '')).slice(0, 120), url: bare(s.url),
       pane: typeof pane?.id === 'string' && typeof pane.socket === 'string' ? { id: pane.id, socket: pane.socket } : null
     }]
   })
@@ -184,6 +270,7 @@ export function createBrowser(ego: string, env: Record<string, string>, key: str
     // A frame is about 100 KB, ten a second.
     record: async (o) => parseVideo(await run(['nodejs'], 120_000, videoScript(o), asBlue, 150_000_000)),
     spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),
+    tabs: async () => parseTabs(await run(['nodejs'], 20_000, TABS_SCRIPT)),
     command: async (what, id, text) => { await run(['team', what, String(id), ...(what === 'say' && text ? [text] : [])], 15_000) },
     appoint: async (on) => {
       const { key: fresh } = JSON.parse(await run(on ? ['team', 'grant', 'BLUE'] : ['team', 'revoke'], 15_000, '', asOwner)) as { key?: unknown }

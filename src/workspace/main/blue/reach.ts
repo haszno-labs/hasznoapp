@@ -116,6 +116,17 @@ export function closedPage(address: string, origin: string): boolean {
   return parts.slice(0, 2).some((s) => s === 'app' || s === 'admin')
 }
 
+const SIGN_IN_HOST = /^(?:accounts|login|signin|auth|sso|idp?)\./
+const SIGN_IN = /^(?:wp-)?(?:log-?in|sign-?in|signon|sso|auth|oauth2?|authorize|2fa|mfa|otp|password|jelszo|belep(?:es)?|bejelentkez(?:es)?|prihlasenie|prihlaseni|anmelden|anmeldung|autentificare|logowanie)(?:\.\w+)?$/
+/** A page where one signs in, by its address; the fields on the page itself are looked at in the browser. */
+export function signInPage(address: string): boolean {
+  const url = URL.parse(address)
+  if (!url) return false
+  let path: string
+  try { path = plain(decodeURIComponent(`${url.pathname}/${url.hash.slice(1)}`)) } catch { return true }
+  return SIGN_IN_HOST.test(url.hostname) || path.split(/[/?#&=]+/).some((s) => SIGN_IN.test(s))
+}
+
 const TITLES: Readonly<Record<string, string>> = {
   haszno_webshop_publish: 'Webshop közzététele', haszno_webshop_unpublish_page: 'Oldal levétele', haszno_webshop_apply_theme_patch: 'Webshop megjelenésének módosítása',
   haszno_webshop_update_content: 'Webshop szövegeinek módosítása', haszno_webshop_add_section: 'Új szakasz a webshopon', haszno_webshop_remove_section: 'Szakasz törlése a webshopról',

@@ -9,7 +9,7 @@ import type { BlueMessage } from '../../types'
 import { BLUE_TEAM_TOOLS, WORKER_TEAM_TOOLS } from './logic'
 import { KEPT_HERE, PICTURE_HERE } from './phone'
 import { BYTES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX } from './pictures'
-import { closedPage } from './reach'
+import { closedPage, signInPage } from './reach'
 import { jpeg, rig, skip, until, type Rig } from './rig.test'
 
 const ID = '00000000-0000-4000-8000-0000000000aa', OTHER = '00000000-0000-4000-8000-0000000000bb'
@@ -53,6 +53,11 @@ test('the pages of Haszno with keys, accounts, the team and billing are closed t
   for (const u of [`${own}/app/api-kulcsok`, `${own}/app/beallitasok`, `${own}/app/be%C3%A1ll%C3%ADt%C3%A1sok`, `${own}/app/csapat`, `${own}/app/asztali-app`, `${own}/app/settings/billing`, `${own}/app/x#api-keys`, `${own}/auth/x`, `${own}/app/api`, `${own}/app/fejlesztoknek`, `${own}/app/bekotesek`, `${own}/app/dijak`, `${own}/app/modulok`, `${own}/hu/app/dijak`, `${own}/app/valami-uj`, `${own}/admin/blue`, `${own}/app`, `${own}/app/rendelesek`, `${own}/app/etterem/konyha`, `${own}/app/webshop/editor`, `${own}/hu/app/webshop/x`, 'https://admin.haszno.test/', 'https://support.haszno.test/inbox', 'https://admin.munchi.test/bolt/konyha', 'https://support.bolt.test/', 'https://www.haszno.test/app/tokens', `${own}/%zz`,
     'file:///etc/passwd', 'about:blank', 'chrome://settings', 'data:text/html,x', '']) assert.equal(closedPage(u, own), true, u)
   for (const u of [`${own}/`, `${own}/rolunk`, `${own}/hu/adat-api`, 'https://bolt.webshop.haszno.test/termekek', 'https://bolt.test/app/dijak', 'https://bolt.test/csapat', 'http://localhost:3000/']) assert.equal(closedPage(u, own), false, u)
+})
+
+test('a page where one signs in is told by its address', () => {
+  for (const u of ['https://bolt.test/login', 'https://bolt.test/wp-login.php', 'https://bolt.test/hu/bel%C3%A9p%C3%A9s', 'https://haszno.test/belepes', 'https://bolt.test/#/sign-in', 'https://accounts.google.com/v3/x', 'https://auth.bolt.test/']) assert.equal(signInPage(u), true, u)
+  for (const u of ['https://bolt.test/', 'https://bolt.test/arak', 'https://bolt.test/blog/login-tippek', 'https://identitas.test/', 'http://localhost:3000/']) assert.equal(signInPage(u), false, u)
 })
 
 // ── Through the tool ──────────────────────────────────────────────────────
@@ -115,6 +120,39 @@ test('what the tool refuses', { skip }, (t) => rig(t, false, async (r) => {
   r.knobs.ego = false
   await refusedWith(r, { space: 3 }, /not installed/)
   assert.equal((await pictured(r)).length, 0)
+}))
+
+test('any open tab can be shown, as it was in the last list of this run', { skip }, (t) => rig(t, false, async (r) => {
+  const HELD = { ...SPACE, id: 4, ownership: 'agentDelegatedToUser' }
+  browse(r, { spaces: [SPACE, HELD] })
+  const tabs = (list: object[]): void => writeFileSync(path.join(r.box, 'tabs'), `BLUE_TABS ${JSON.stringify([{ id: 3, tabs: list }])}\n`)
+  const [front, behind] = [{ id: 'f', title: 'Árak', url: 'https://bolt.test/arak?kod=titok', active: true }, { id: 'h', title: 'Rólunk', url: 'https://masik.test:8080/rolunk', active: false }]
+  // Without the tabs the spaces are still listed.
+  type Listed = { id: number; tabs?: object[] }[]
+  const list = async (): Promise<Listed> => JSON.parse((await r.tool('list_browser', {})).content[0]!.text!) as Listed
+  assert.deepEqual((await list()).map((s) => s.tabs), [undefined, undefined])
+  tabs([front, behind, { id: 'b', title: 'Belépés', url: 'https://bolt.test/belepes', active: false }, { id: 'k', title: 'Kulcsok', url: 'https://haszno.test/app/api-kulcsok', active: false }])
+  await refusedWith(r, { space: 3, tab: 'h' }, /not in your last list_browser/)
+  const listed = await list()
+  assert.deepEqual(listed[0]!.tabs!.slice(0, 2), [{ id: 'f', title: 'Árak', active: true, domain: 'bolt.test' }, { id: 'h', title: 'Rólunk', active: false, domain: 'masik.test:8080' }])
+  assert.equal(listed[1]!.tabs, undefined)
+  assert.equal(scripts(r), '')
+  assert.equal((await r.tool('show_picture', { space: 3, tab: 'h', caption: 'Rólunk' })).isError, undefined)
+  assert.ok(scripts(r).includes(JSON.stringify({ space: 3, tab: 'h', at: 'https://masik.test:8080/rolunk' })))
+  assert.equal((await r.tool('show_picture', { space: 3, caption: 'Az elöl lévő' })).isError, undefined)
+  const before = scripts(r)
+  for (const tab of ['x', 7, null]) await refusedWith(r, { space: 3, tab }, /not in your last list_browser/)
+  await refusedWith(r, { tab: 'h', page: 'home' }, /tab goes with space/)
+  await refusedWith(r, { space: 4, tab: 'h' }, /owner has this browser space in hand/)
+  await refusedWith(r, { space: 3, tab: 'b' }, /signs in/)
+  await refusedWith(r, { space: 3, tab: 'k' }, /closed to BLUE/)
+  assert.equal(scripts(r), before)
+  // Closed meanwhile, or led to a sign-in page.
+  writeFileSync(path.join(r.box, 'shot'), 'BLUE_SHOT {"error":"closed"}\n')
+  await refusedWith(r, { space: 3, tab: 'h' }, /tab has been closed/)
+  browse(r, { urls: ['https://masik.test:8080/rolunk', 'https://masik.test:8080/login'] })
+  await refusedWith(r, { space: 3, tab: 'h' }, /signs in/)
+  assert.equal((await pictured(r)).length, 2)
 }))
 
 test('BLUE opens only a plain address of Haszno or one the owner has written', { skip }, (t) => rig(t, false, async (r) => {

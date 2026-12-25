@@ -10,7 +10,7 @@ import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
-import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
+import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import { createCollide, createSafeGit, type Places } from './collide'
@@ -37,7 +37,7 @@ import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_M
 import { createPlan, Unsettled } from './plan'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, type Account, type Programs } from './programs'
-import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
+import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, type Panels } from './tmux'
@@ -581,10 +581,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Asked from the phone, with the owner's switch, the computer needs no webshop to be chosen.
     return (r.shop != null && r.shopOnly === false) || (afar() && r.ownWords === true && !r.survey && !r.scheduled)
   }
+  /** The tabs as BLUE last saw them in this run: a picture is of the page it has read about, not of what came after it. */
+  let listed: { run?: string; tabs: Map<number, BrowserTab[]> } = { tabs: new Map() }
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const b = await browser()
+    if (name === 'list_browser') {
+      // Without the tabs the list is still worth having.
+      const [spaces, tabs] = await Promise.all([b.spaces(), b.tabs().catch(() => new Map<number, BrowserTab[]>())])
+      listed = { run: run()?.id, tabs }
+      return ok(spaces.map((s) => ({ ...s, tabs: tabs.get(s.id)?.map(({ url, ...t }) => ({ ...t, domain: URL.parse(url)?.host ?? '' })) })))
+    }
     const spaces = await b.spaces()
-    if (name === 'list_browser') return ok(spaces)
     const space = spaces.find((x) => x.id === args.id)
     if (!space) return refused('There is no such browser space now. Look at list_browser again.')
     const where = `böngésző: ${cleanText(space.name, 80)}`
@@ -1637,19 +1644,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop'): Promise<string | ToolResult> {
     const no = closedHere('show_picture')
     if (no) return no
-    const { space, address } = args
+    const { space, address, tab } = args
     let of: ShotOf
     if (space !== undefined) {
       const found = typeof space === 'number' ? (await (await browser()).spaces()).find((x) => x.id === space) : undefined
       if (!found) return refused('There is no such browser space now. Look at list_browser again.')
       if (found.ownership !== 'agent') return refused('The owner has this browser space in hand, or it is paused; no picture is taken of it then.')
-      if (closedPage(found.url, access.origin)) return refused(CLOSED_PICTURE)
-      of = { space: found.id }
+      const page = tab === undefined ? found : listed.run === run()?.id ? listed.tabs.get(found.id)?.find((x) => x.id === tab) : undefined
+      if (!page) return refused('This tab is not in your last list_browser. Look at it again.')
+      if (closedPage(page.url, access.origin)) return refused(CLOSED_PICTURE)
+      if (signInPage(page.url)) return refused(SIGN_IN_PICTURE)
+      of = tab === undefined ? { space: found.id } : { space: found.id, tab: page.id as string, at: page.url }
     } else {
       // The rule for every address in a run that has seen the computer: opening one could carry off what BLUE has read.
       if (typeof address !== 'string' || address.length > 2000 || !/^https?:\/\//i.test(address) || !URL.parse(address)) return refused('address must be a complete http(s) address.')
       if (outsideAddress(address, new URL(access.origin).origin, ownerSaid)) return refused('Refused: you may open only a plain address of Haszno, or one the owner has written at the computer in this run, exactly as they wrote it. If it is needed, ask the owner to write it in a message.')
       if (closedPage(address, access.origin)) return refused(CLOSED_PICTURE)
+      if (signInPage(address)) return refused(SIGN_IN_PICTURE)
       of = { url: address, phone: size === 'phone' }
     }
     const began = era
@@ -1661,9 +1672,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const shot = await job
     // The page may have led somewhere else.
     if (shot.urls.some((u) => closedPage(u, access.origin))) return refused(CLOSED_PICTURE)
+    if (shot.urls.some(signInPage)) return refused(SIGN_IN_PICTURE)
     if (era !== began) throw new UserError(GONE)
     return closedHere('show_picture') ?? shot.data
   }
+  const SIGN_IN_PICTURE = 'Refused: no picture is taken of a page where one signs in.'
   const CLOSED_PICTURE = 'Refused: no picture is taken of this page. Keys, accounts, the team and billing are closed to BLUE, and so is anything that is not a web page.'
   /** After a picture has come into the chat: the oldest gives way. */
   function keepNewest(): void {
@@ -1686,6 +1699,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const caption = oneLine(visible(cleanText(args.caption, CAPTION_MAX))).trim()
     if (!caption) return refused('caption is required: one short sentence in the owner\'s language.')
     if ([args.page, args.space, args.address].filter((x) => x !== undefined).length !== 1) return refused('Give exactly one of page, space and address.')
+    if (args.tab !== undefined && args.space === undefined) return refused('tab goes with space: give the id of its space too.')
     const size = args.size === undefined ? 'desktop' : args.size
     if (size !== 'desktop' && size !== 'phone') return refused('size must be desktop or phone.')
     const screen = args.page === undefined
