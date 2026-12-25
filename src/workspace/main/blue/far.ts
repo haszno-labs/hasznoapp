@@ -143,10 +143,16 @@ export function createClock(now: () => number): (list: readonly { id: string; bu
 /** Since when each is at rest after its work. What was at rest at the first look, or has not worked yet, has no time: it has nothing new to tell. */
 export function createRest(now: () => number): (list: readonly { id: string; busy: boolean }[]) => (id: string) => string | undefined {
   /** null: at work. */
-  let rest = new Map<string, number | null>()
+  let rest = new Map<string, number | null>(), looked = -Infinity
   return (list) => {
-    const at = now()
-    rest = new Map(list.flatMap((x): [string, number | null][] => x.busy ? [[x.id, null]] : rest.has(x.id) ? [[x.id, rest.get(x.id) ?? at]] : []))
+    const at = now(), blind = at - looked > LOOKS_MS
+    looked = at
+    rest = new Map(list.flatMap((x): [string, number | null][] => {
+      if (x.busy) return [[x.id, null]]
+      const since = rest.get(x.id)
+      // At work before nobody looked for a while: when it ended is not known, and it may have been long ago.
+      return since === undefined || (since === null && blind) ? [] : [[x.id, since ?? at]]
+    }))
     return (id) => { const t = rest.get(id); return t == null ? undefined : new Date(t).toISOString() }
   }
 }

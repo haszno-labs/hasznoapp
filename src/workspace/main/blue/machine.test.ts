@@ -150,7 +150,7 @@ const PROMPT = `╭${BOX}\n│ Bash command\n│   rm -rf build\n│ Do you want
 test('only a sure numbered choice at the end of the screen is a prompt', () => {
   assert.deepEqual(parsePrompt(PROMPT)?.options, [{ key: '1', label: 'Yes' }, { key: '2', label: 'No, and tell Claude what to do (esc)' }])
   assert.match(parsePrompt(PROMPT)!.text, /rm -rf build\nDo you want to proceed\?\n1\. Yes/)
-  assert.deepEqual(parsePrompt(`${'─'.repeat(40)}\n Run it?\n\n› 1. Yes\n  2. No\n\n  Press enter to confirm or esc to cancel`)?.options.map((o) => o.key), ['1', '2'])
+  assert.deepEqual(parsePrompt(`${'─'.repeat(40)}\n Run it?\n\n› 1. Yes\n  2. No\n\n  Enter to confirm · Esc to cancel`)?.options.map((o) => o.key), ['1', '2'])
   const ten = Array.from({ length: 10 }, (_, i) => `${i ? ' ' : '❯'} ${i + 1}. x`).join('\n')
   // An old answer above the input box, a plain list, the owner's own typing, too many, a gap, boxes to tick.
   const asked = `${BOX}\n Run it?\n\n`
@@ -353,6 +353,66 @@ test('where the panels stand is known for all of them, or it is an error', { ski
   }
 })
 
+test('stopped before its first word: only the very text the app has typed is taken out of the input line', { skip: tmux ? false : 'no tmux here' }, async () => {
+  const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hm-'))), sockets = path.join(box, 's'), claude = path.join(box, 'claude')
+  mkdirSync(sockets, { mode: 0o700 })
+  // The stand-in does with its input line what Claude Code 2.1.358 does: a long text becomes one line with a number, and after
+  // Escape the last message stands there again, a long one with the next number, and of one higher than its box only the end is shown. "own": what the owner does before that.
+  writeFileSync(claude, `#!${process.execPath}
+const fs = require('fs'), R = '─'.repeat(60)
+let line = '', last = '', long = 0, busy = false, wait = '', cleared = 0
+const own = () => { try { return JSON.parse(fs.readFileSync('own', 'utf8')) } catch { return {} } }
+const put = (t) => t.length > 800 ? '[Pasted text #' + ++long + ']' : t
+const draw = () => { const rows = (line.match(/.{1,56}/gu) ?? ['']).map((l, i) => (i ? '  ' : '❯ ') + l), over = Math.max(0, rows.length - 6)
+  process.stdout.write('\\x1b[2J\\x1b[H' + [busy ? '✻ Gondolkodik… (esc to interrupt)' : '● Kész.', over ? '─── ↑ ' + over + ' more ' + '─'.repeat(40) : R, ...rows.slice(over), R, '  ⏵⏵ x'].join('\\r\\n')); fs.writeFileSync('new', JSON.stringify({ busy, line, cleared })); fs.renameSync('new', 'now') }
+process.stdin.setRawMode(true); process.stdin.setEncoding('utf8'); process.stdout.write('\\x1b[?2004h'); draw()
+process.stdin.on('data', (d) => {
+  wait += d
+  if (wait.includes('\\x1b[200~')) {
+    if (!wait.includes('\\x1b[201~')) return
+    line += put(wait.slice(wait.indexOf('~') + 1, wait.indexOf('\\x1b[201~')))
+  } else for (const c of wait) {
+    if (c === '\\r') { last = line; line = ''; busy = true }
+    else if (c === '\\x1b') { const o = own(); busy = false; if (o.sent) last = put(o.sent); line = (last.startsWith('[Pasted') ? put('x'.repeat(900)) : last) + (o.behind ?? '') }
+    else if (c === '\\x15') { cleared++; line = '' }
+  }
+  wait = ''; draw()
+})
+`)
+  chmodSync(claude, 0o755)
+  const env = { PATH: process.env.PATH ?? '', HOME: box }
+  const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()
+  try {
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '40', 'cat')
+    const m = createMachine({ tmux, fcc: null, env, ownSocket: 'haszno-blue', socketDir: sockets })
+    const PHONE = 'A tulajdonos üzenete telefonról: ', LONG = `${PHONE}${'hosszú szöveg '.repeat(80)}`, HIGH = `${PHONE}${Array.from({ length: 80 }, (_, i) => `szó${i}`).join(' ')}`
+    const cases: [string, string | null, { sent?: string; behind?: string }, boolean][] = [
+      ['a message', `${PHONE}Szia`, {}, true], ['one that fills more rows of the box', `${PHONE}${'még egy szó | és '.repeat(12)}`, {}, true], ['a long one, shown as pasted', LONG, {}, true], ['one higher than its box', HIGH, {}, true], ['the owner has typed on behind that', HIGH, { behind: ' es' }, false],
+      ['the owner has typed on behind it', `${PHONE}Szia`, { behind: ' es ezt en irtam a gepnel' }, false], ['and behind a long one', LONG, { behind: ' es ezt en' }, false],
+      ['the owner has sent something themselves since', `${PHONE}Szia`, { sent: 'Az én szavaim' }, false], ['which was as long', LONG, { sent: 'y'.repeat(900) }, false], ['or began the same way', `${PHONE}Szia`, { sent: `${PHONE}Szia, de én írtam` }, false],
+      ['the app has sent nothing there', null, { sent: 'x'.repeat(900) }, false], ['only the beginning is that of the app', null, { sent: `${PHONE}Szia` }, false]
+    ]
+    await Promise.all(cases.map(async ([why, text, own, taken], i) => {
+      const dir = path.join(box, `p${i}`)
+      mkdirSync(dir)
+      const now = (): { busy: boolean; line: string; cleared: number } | null => { try { return JSON.parse(readFileSync(path.join(dir, 'now'), 'utf8')) } catch { return null } }
+      const until = async (ok: () => boolean): Promise<void> => { for (let n = 0; !ok(); n++) { assert.ok(n < 300, `${why}: it did not happen in time`); await new Promise((done) => setTimeout(done, 50)) } }
+      const pane = on('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'a:', '-c', dir, claude), id = `tmux:default:${pane}`
+      await until(() => !!now())
+      if (text) await m.send(id, text)
+      else on('send-keys', '-t', pane, 'Enter')
+      await until(() => now()!.busy)
+      writeFileSync(path.join(dir, 'own'), JSON.stringify(own))
+      await m.interrupt(id)
+      await until(() => !now()!.busy && (!taken || now()!.cleared === 40))
+      assert.deepEqual([now()!.cleared, now()!.line === ''], [taken ? 40 : 0, taken], why)
+    }))
+  } finally {
+    try { on('kill-server') } catch { /* already gone */ }
+    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
 test('BLUE opens, stops, answers and closes panels only as far as it may', { skip: tmux ? false : 'no tmux here' }, async () => {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hm-')))
   const sockets = path.join(box, 's')
@@ -473,15 +533,6 @@ esac`)
     assert.equal(there, of(working.id)?.pid)
     await until(() => working.keys() !== '')
     assert.equal(working.keys(), '\x1b')
-    // Stopped before its first word, the program puts the message back: what the app wrote is taken out, the owner's own words stay.
-    for (const [name, words, more] of [['early', 'A tulajdonos üzenete telefonról: Szia', '\x15'.repeat(40)], ['early2', 'Az én szavaim', ''], ['early3', '[Pasted text #2]', '\x15'.repeat(40)]] as const) {
-      writeFileSync(path.join(folder(name), 'after'), `${rule}\n❯ ${words}\n${rule}\n`)
-      const early = await panel(name, `✻ Gondolkodik… (esc to interrupt)\n${rule}\n❯ \n${rule}`)
-      await m.interrupt(early.id)
-      if (more) await until(() => early.keys().length > 1)
-      assert.equal(early.keys(), `\x1b${more}`)
-      on('kill-pane', '-t', early.pane)
-    }
     // A key the program has broken into two lines, in its question and beside the list of changed files: gone from what is told and read.
     const question = ['─'.repeat(60), ' Bash command', ' Fetch with a made-up key', '╌'.repeat(60), ' │ curl "https://pelda.invalid/api/v2/termekek/lista/osszes', ' │ /kategoria/bogrek/oldal/elso?rendezes=ar&irany=novekvo&m', ' │ eret=nagy&szin=kek&token=ghp_KitalaltKulcs0123456789abcd', ' │ efghijklmnop&meg=1"', '╌'.repeat(60), ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' tab to amend · esc to cancel']
     const beside = (rows: string[]): string => rows.map((l) => `${l.padEnd(60)}│ kosar.js`).join('\n')

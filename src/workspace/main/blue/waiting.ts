@@ -16,13 +16,18 @@ const TO_WRITE = /^\s*[│|]?\s*(?:[❯›]\s*)?\d+[.)]\s+(?:\[.?\]\s*)?(?:type 
 const CHOSEN = /^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/
 const ASKS = /\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/i
 
-const lastWhere = (list: string[], is: (l: string) => boolean): number => list.map(is).lastIndexOf(true)
+const lastWhere = (list: readonly string[], is: (l: string) => boolean): number => list.map(is).lastIndexOf(true)
 /** The last line of Codex's own questions. */
 export const CODEX_KEYS = /^\s*(?:press enter to confirm or esc to cancel|enter to submit \| esc to cancel)\s*$/i
 /** Codex draws no rule above them: their first lines, wherever they stand. */
-export const CODEX_TOP = /^\s*(?:Field \d+\/\d+\s*$|Would you like to (?:run|make|grant|send)\b.*\?|Do you want to approve\b|Allow the \S.* MCP server to\b|Folder access\s*$)/
+export const CODEX_TOP = /^\s*(?:Field \d+\/\d+\s*$|Would you like to (?:run|make|grant|send)\b.*\?|Do you want to approve\b|Allow the \S.* MCP server to\b|Folder access\s*$|\S.{0,80} needs your approval\.\s*$)/
 
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}/u
+/**
+ * Signs that take exactly one column, in tmux and as Claude Code itself counts them: tried one by one with tmux 3.4 and Claude
+ * Code 2.1.358. No picture, no sign without a width, nothing whose width another terminal could see differently.
+ */
+const ONE_COLUMN = /^[ -~\xa1-\xa8\xaa-\xac\xaf-\u017f\u0192\u0218-\u021b\u2010-\u2015\u2018-\u201e\u2020-\u2022\u2026\u2030\u2039-\u203b\u20ac\u2190-\u2193\u21b3\u21b5\u21d0-\u21d4\u2212\u221e\u2248\u2260\u2264\u2265\u23bf\u23f5\u2500-\u259f\u25a0\u25a1\u25b2\u25b3\u25b8\u25bc\u25be\u25c6\u25c7\u25cb\u25cf\u25e6\u2610\u2612\u2713\u2714\u2717\u2718\u2722\u2736\u273b\u273d\u276f]*$/
 /** The first row of a question: a rule or a box that begins in the first column. What the question shows is always indented. */
 export const TOP = /^(?:[─━]{20,}|╭[─━]{18,}╮?)\s*$/
 /** Claude Code scrolls a question that is higher than the panel: a part of it is out of sight. */
@@ -42,40 +47,56 @@ function uprights(row: string): { col: number; at: number }[] {
   }
   return found
 }
+/** Where Claude Code's input line stands, with a rule above and below it; -1 when it is not on the screen. */
+function inputLine(rows: readonly string[]): number {
+  const at = lastWhere(rows, (l) => /^\s*[❯›]/.test(l))
+  return at > 1 && RULE.test(rows[at - 1]) && rows.slice(at + 1).some((l) => RULE.test(l)) ? at : -1
+}
 /**
- * A screen without what Claude Code puts there beside the conversation. In a folder with changes it lists the files on the
- * right from 110 columns on, behind one upright line from the first row to the last or to the input box; in a narrower panel
- * it says so in a box above the input line. sure: a permission is read from it. Then that line must stand in every row, and
- * from the last one up to the question's top at exactly one column: nothing of a command may be cut off.
+ * The rows of a screen without what Claude Code puts there beside the conversation. In a folder with changes it lists the
+ * files on the right from 110 columns on, behind one upright line from the first row to the last or to the input box; in a
+ * narrower panel it says so in a box above the input line.
+ *
+ * sure: a permission is read from it, and nothing of a command may be cut off unseen. A command can draw such a line too, and
+ * with signs that are narrower than thought its own seems to stand at the column of the real one. `from` is the first of the
+ * rows down to the last on which only the list can have been cut off: each sign on them has a certain width, the line stands
+ * at exactly one column, and no other one behind it. A question that begins above `from` must not be answered.
  */
-export function mainPart(screen: string, sure = false): string {
+function withoutList(screen: string, sure: boolean): { rows: string[]; from: number } {
   let rows = screen.split('\n').map((l) => l.trimEnd())
-  const note = rows.findIndex((l, i) => /^ ?╭[─ ]+✕[─ ]*╮$/.test(l) && /^ ?│ Resize your terminal\b/.test(rows[i + 1] ?? ''))
+  // Above an input line only: within a question such a box would be a part of what it asks.
+  const note = sure && inputLine(rows) < 0 ? -1 : rows.findIndex((l, i) => /^ ?╭[─ ]+✕[─ ]*╮$/.test(l) && /^ ?│ Resize your terminal\b/.test(rows[i + 1] ?? ''))
   if (note >= 0) {
     let end = note + 1
     while (/^ ?│/.test(rows[end] ?? '')) end++
     if (/^ ?╰─+╯$/.test(rows[end] ?? '')) rows = [...rows.slice(0, note), ...rows.slice(end + 1)]
   }
-  let last = lastWhere(rows, (l) => l !== '')
-  const input = lastWhere(rows, (l) => /^\s*[❯›]/.test(l))
-  if (input > 1 && RULE.test(rows[input - 1]) && rows.slice(input + 1).some((l) => RULE.test(l))) last = input - 2
-  if (last < 4 || !uprights(rows[last]).length) return rows.join('\n')
+  const input = inputLine(rows), last = input > 1 ? input - 2 : lastWhere(rows, (l) => l !== '')
   const lines = rows.slice(0, last + 1).map(uprights)
-  let cuts: number[] = []
-  for (const { col } of lines[last]) {
+  if (!lines.at(-1)?.length || (!sure && last < 4)) return { rows, from: 0 }
+  let cuts: number[] = [], from = rows.length
+  for (const { col } of sure ? lines[last].slice(-1) : lines[last]) {
     const here: number[] = []
-    let slack = sure ? 0 : 2
+    let certain = sure, first = rows.length
     for (let i = last; i >= 0; i--) {
-      // A sign that is wider than thought moves it a little.
+      const known = ONE_COLUMN.test(rows[i])
+      certain &&= known && lines[i].filter((u) => u.col >= col).length === 1
+      // A sign that is wider than thought moves it a little; above a question it does not matter how far.
+      const slack = !sure ? 2 : known ? 0 : Infinity
       const near = lines[i].filter((u) => Math.abs(u.col - col) <= slack).sort((a, b) => Math.abs(a.col - col) - Math.abs(b.col - col))[0]
       if (!near) break
       here.push(near.at)
-      if (TOP.test(rows[i].slice(0, near.at))) slack = 2
+      if (certain) first = i
     }
-    if (here.length >= (sure ? last + 1 : 5) && here.length > cuts.length) cuts = here
+    if (here.length >= (sure ? last + 1 : 5) && here.length > cuts.length) { cuts = here; from = first }
   }
-  return rows.map((l, i) => i <= last && last - i < cuts.length ? l.slice(0, cuts[last - i]).trimEnd() : l).join('\n')
+  return { rows: rows.map((l, i) => i <= last && last - i < cuts.length ? l.slice(0, cuts[last - i]).trimEnd() : l), from }
 }
+/** The screen as it is shown and told: without that list. */
+export const mainPart = (screen: string): string => withoutList(screen, false).rows.join('\n')
+/** The same for a question that can be answered: only one whose top is not above `from`. */
+export const surePart = (screen: string): { rows: string[]; from: number } => withoutList(screen, true)
+
 /** Without the choices themselves: the yes, the no and what stands under them, further in than their number. */
 function withoutYesNo(): (l: string) => boolean {
   let column = -1
