@@ -11,6 +11,7 @@ import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
 import { clock, hasChanges, turns, whoName } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
+import { Ideas } from './Ideas'
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot } from './Shot'
@@ -66,7 +67,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const talk = turns(messages)
   const now = unborn ? unborn.kind === 'none' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
     : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
-      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' ? 'Dolgozik…' : 'Várakozik'
+      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
   const mood = alive ? moodOf(state) : 'rest'
   const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 
@@ -113,6 +114,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 </div>
               })}
               {!talk.length && <Status run={run} steps={[]} label={now} mood={mood} />}
+              {run.ideas && <Ideas ideas={run.ideas} />}
               {run.plan && <Plan key={[run.plan.title, ...run.plan.steps.map((s) => s.name)].join('\n')} plan={run.plan} onAgent={onAgent} />}
             </div>
           </div>}
