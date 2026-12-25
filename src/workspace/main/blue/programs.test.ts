@@ -14,11 +14,11 @@ test('the profile and the account are read from the settings folder', () => {
 
 test('nothing but a name gets into the command line', { skip: process.platform === 'win32' }, () => {
   const env = { HOME: '/home/a' }
-  assert.deepEqual(claudeWords({}, '/b/cue', env), ['claude'])
-  assert.deepEqual(claudeWords({ profile: 'core' }, null, env), ['claude'])
-  assert.equal(claudeWords({ profile: 'core', account: 'claude4' }, '/b/cue', env).join(' '), "CLAUDE_CONFIG_DIR='/home/a/.claude-accounts/claude4' '/b/cue' launch claude --cue-profile core --disable-mcp none")
-  assert.match(claudeWords({ profile: 'core', off: ['context7', 'x; id'] }, '/b/cue', env).join(' '), /core --disable-mcp context7$/)
-  for (const bad of [{ profile: 'core; id' }, { profile: '--dry-run' }, { profile: '$(id)' }, { account: '../x' }, { account: "a'b" }]) assert.throws(() => claudeWords(bad, '/b/cue', env), /no such/)
+  assert.deepEqual(claudeWords({}, true, env), ['claude'])
+  assert.deepEqual(claudeWords({ profile: 'core' }, false, env), ['claude'])
+  assert.equal(claudeWords({ profile: 'core', account: 'claude4' }, true, env).join(' '), "CLAUDE_CONFIG_DIR='/home/a/.claude-accounts/claude4' cue launch claude --cue-profile core --disable-mcp none")
+  assert.match(claudeWords({ profile: 'core', off: ['context7', 'x; id'] }, true, env).join(' '), /core --disable-mcp context7$/)
+  for (const bad of [{ profile: 'core; id' }, { profile: '--dry-run' }, { profile: '$(id)' }, { account: '../x' }, { account: "a'b" }]) assert.throws(() => claudeWords(bad, true, env), /no such/)
 })
 
 test('the queue is short, and holds no key', () => {

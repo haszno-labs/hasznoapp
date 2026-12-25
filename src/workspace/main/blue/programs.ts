@@ -37,14 +37,15 @@ const accountsDir = (env: Record<string, string>): string => path.join(homeOf(en
 
 const quoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 /** What starts Claude Code in a panel. Through cue the profile is always named, and so is what stays off, at least one MCP
- *  server that does not exist: without these cue opens its own menus first, and nobody is at the computer to answer them. */
-export function claudeWords(launch: Launch, cue: string | null, env: Record<string, string>): string[] {
+ *  server that does not exist: without these cue opens its own menus first, and nobody is at the computer to answer them.
+ *  The plain word, not a path: the owner's shell may have a wrapper of its own in front of it. */
+export function claudeWords(launch: Launch, cue: boolean, env: Record<string, string>): string[] {
   const { profile, account } = launch
   const off = (launch.off ?? []).filter((id) => ACCOUNT.test(id))
   if ((profile && !PROFILE.test(profile)) || (account && !ACCOUNT.test(account))) throw new Error('There is no such profile or account.')
   return [
     ...(account ? [`CLAUDE_CONFIG_DIR=${quoted(path.join(accountsDir(env), account))}`] : []),
-    ...(cue && profile ? [quoted(cue), 'launch', 'claude', '--cue-profile', profile, ...(off.length ? off : ['none']).flatMap((id) => ['--disable-mcp', id])] : ['claude'])
+    ...(cue && profile ? ['cue', 'launch', 'claude', '--cue-profile', profile, ...(off.length ? off : ['none']).flatMap((id) => ['--disable-mcp', id])] : ['claude'])
   ]
 }
 

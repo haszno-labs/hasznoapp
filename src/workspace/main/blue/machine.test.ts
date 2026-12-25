@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, parsePrompt, parseWorkers, titleState } from './machine'
+import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, PanelLeft, parsePrompt, parseWorkers, titleState } from './machine'
 
 test('an agent counts only while it has the terminal', () => {
   const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
@@ -180,6 +180,12 @@ esac`)
     writeFileSync(path.join(folder('full'), 'exit'), '')
     await assert.rejects(m.open({ ...task, folder: '~/full' }), /program ended[^]*too many agents/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 4)
+    // Stopped while it waits: the caller hears that a panel is there. Refused before that: it hears that none is.
+    let looks = 0
+    const stopped = await m.open({ ...task, folder: '~/work' }, () => looks++ < 1).catch((err: unknown) => err)
+    assert.ok(stopped instanceof PanelLeft && /^Stopped/.test(stopped.message))
+    on('kill-pane', '-t', stopped.id.split(':')[2]!)
+    await assert.rejects(m.open({ ...task, folder: '/usr' }), (err: unknown) => !(err instanceof PanelLeft))
 
     // The owner's own panels, one working and one asking.
     const panel = async (name: string, screen: string): Promise<{ id: string; pane: string; keys: () => string }> => {

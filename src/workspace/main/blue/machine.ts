@@ -63,7 +63,7 @@ export interface Machine {
 /** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
 export class PanelBusy extends Error {}
 
-/** open() throws this when the new panel stays open for the owner to look at. */
+/** open() throws this for every failure after the new panel was opened: its agent may still run there. */
 export class PanelLeft extends Error {
   constructor(message: string, readonly id: string) { super(message) }
 }
@@ -382,7 +382,7 @@ export function createMachine(deps: MachineDeps): Machine {
       if (kind !== 'claude' && (profile || account)) throw new Error('A profile or an account can be chosen for claude only.')
       if (profile || account) await programs.validate({ profile, account })
       const words = kind === 'claude'
-        ? claudeWords(await programs.launchOf(from ? workFolder(from) : cwd, { profile, account }), deps.cue ?? null, deps.env)
+        ? claudeWords(await programs.launchOf(from ? realpathSync(from.startsWith('~/') ? path.join(deps.env.HOME || homedir(), from.slice(2)) : from) : cwd, { profile, account }), !!deps.cue, deps.env)
         : [kind]
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {
@@ -396,6 +396,7 @@ export function createMachine(deps: MachineDeps): Machine {
         const pane = out.trim()
         if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
         await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
+          .catch(() => { throw new PanelLeft('The new panel could not be marked as BLUE\'s; the task was not given.', `tmux:${server}:${pane}`) })
         return { server, pane }
       })
       const id = `tmux:${server}:${pane}`
@@ -406,26 +407,32 @@ export function createMachine(deps: MachineDeps): Machine {
       }
       // A first sign of ! / # would be a command to the program, not words of a task.
       const message = /^\s*[!/#&]/.test(task) ? `Task: ${task}` : task
-      const until = Date.now() + OPEN_WAIT
-      for (;;) {
-        if (!alive()) throw new Error(STOPPED)
-        const now = await screen()
-        if (now === null) throw new Error('The new panel closed at once.')
-        if (plain(now).includes(ENDED)) throw await failed('The program ended.')
-        const problem = cannotType(kind, now)
-        if (problem === QUESTION) throw await failed('The new agent asks a question first, which only the owner may answer.')
-        if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
-          try {
-            await send(id, message, alive)
-            break
-          } catch (err) {
-            if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
+      try {
+        const until = Date.now() + OPEN_WAIT
+        for (;;) {
+          if (!alive()) throw new Error(STOPPED)
+          const now = await screen()
+          if (now === null) throw new Error('The new panel closed at once.')
+          if (plain(now).includes(ENDED)) throw await failed('The program ended.')
+          const problem = cannotType(kind, now)
+          if (problem === QUESTION) throw await failed('The new agent asks a question first, which only the owner may answer.')
+          if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
+            try {
+              await send(id, message, alive)
+              break
+            } catch (err) {
+              if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
+            }
           }
+          if (Date.now() >= until) throw await failed('No input box appeared within a minute.')
+          await new Promise((done) => setTimeout(done, 300))
         }
-        if (Date.now() >= until) throw await failed('No input box appeared within a minute.')
-        await new Promise((done) => setTimeout(done, 300))
+      } catch (err) {
+        // Whatever went wrong, a panel was opened and its agent may be running: whoever asked must not take its folder away.
+        throw err instanceof PanelLeft ? err : new PanelLeft(err instanceof Error ? err.message : 'Starting failed.', id)
       }
-      return withState(await find(id))
+      // The task is given: a look that fails now is no failed start.
+      return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', own: true }))
     },
     interrupt: (id) => inTurn(async () => {
       const agent = await findPanel(id)
