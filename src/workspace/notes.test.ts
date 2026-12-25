@@ -30,6 +30,8 @@ test('nothing is said twice', () => {
   assert.equal(firstScreen({ ...base, digest }, [agent, { ...agent, id: 'w2' }]).items[0]?.kind, 'waiting')
 })
 test('rules, days, notes, dictation and history', () => {
+  assert.equal(ruleText({ action: 'start', program: 'claude', ownTree: true }), 'Új Claude Code ügynök indítása saját munkafában')
+  assert.equal(ruleText({ action: 'start', program: 'claude' }), 'Új Claude Code ügynök indítása közvetlenül a mappában')
   assert.equal(ruleText({ action: 'message', program: 'codex' }), 'Üzenet egy BLUE által indított Codex ügynöknek')
   assert.equal(daysText([1, 2, 3, 4, 5]), 'hétköznap')
   assert.equal(daysText([0, 1]), 'hétfő, vasárnap')

@@ -87,8 +87,8 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
       const today = dayOf(date())
       return {
         memories: account ? memory.list(account) : [],
-        rules: account ? rules.list(account).map(({ id, action, program, folder, used, until }) => ({ id, action, program, folder, used, until })) : [],
-        offers: [...offers].flatMap(([id, o]) => o.account === account ? [{ id, action: o.ask.action as BlueRule['action'], program: o.ask.program as BlueRule['program'], folder: o.ask.folder }] : []),
+        rules: account ? rules.list(account).map(({ id, action, program, folder, ownTree, used, until }) => ({ id, action, program, folder, ...(ownTree ? { ownTree } : {}), used, until })) : [],
+        offers: [...offers].flatMap(([id, o]) => o.account === account ? [{ id, action: o.ask.action as BlueRule['action'], program: o.ask.program as BlueRule['program'], folder: o.ask.folder, ...(o.ask.ownTree ? { ownTree: true as const } : {}) }] : []),
         schedules: account ? schedules.list(account).map(({ id, title, task, shop, days, time, on, by, lastAt }) => ({ id, title, task, shop, days, time, on, by, lastAt })) : [],
         digest: morning && morning.day === today && morning.account === account && deps.seen().day !== today ? morning.digest : null
       }

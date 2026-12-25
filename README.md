@@ -114,6 +114,11 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - **Ötletek több szemszögből:** ha ötleteket kérsz, BLUE előbb megnézi, amit tudni kell, aztán 3–6 Claude egyszerre gondolkodik, mindegyik más szemszögből, és egy további rakja sorba a legfeljebb 30 ötletet.
   Élőben látod, ki hol tart; az **Ezt kérem** csak beírja az ötletet az üzenetmezőbe. A Claude-előfizetésedet használja, egy beszélgetésben legfeljebb háromszor.
 - A kész munkánál a **Mi változott?** gomb oldalanként megmutatja az előtte és utána képet, telefonon és asztalin, és egy kattintással visszavonható.
+- **Munkamenetek:** ha BLUE egy git-projektben indít új ügynököt, az saját munkafát kap a projekt mellett (`<projekt>-blue-<név>`, saját ágon), így nem nyúl a te mappádhoz és a többi ügynökéhez.
+  Az utolsó commitból indul: ami a mappádban nincs commitolva, az ott marad, és ezt a kártya is jelzi. Ha magában a mappában dolgozzon, mondd BLUE-nak. A listában mindegyiknél ott az ág, a +/− sorok és a pull request;
+  te is indíthatsz újat, folytathatsz egy korábbit, vagy törölhetsz egy készet. Törölni csak azt lehet, amiben senki nem dolgozik, és amiből semmi nem vész el; az ága ilyenkor is megmarad.
+  Ha csak olyan fájl tartja vissza, amit a git nem követ (például `out/` vagy `.env`), az app megnevezi, és egy második gombbal te ezekkel együtt is törölheted. BLUE ezt nem teheti meg, és amit te indítottál, azt sem törölheti.
+  Ahol a projektben almodulok (submodule) vannak, vagy szűrő kezel fájlokat (Git LFS, git-crypt), ott nem készül munkafa: BLUE ügynöke a mappában dolgozik, és ezt a kártya kiírja.
 - **Terv a nyitott paneleidnek:** BLUE egy nagyobb célt 2–6 lépésre bont, és a szabad, már nyitott Claude- és Codex-paneleknek üzenetben adja ki; új panelt csak akkor nyit, ha nincs megfelelő.
   Az egész tervet egyszer hagyod jóvá, minden feladat teljes szövegével. Ha az ügynökök megálltak, BLUE megnézi, megvan-e a cél, és ha nincs, tovább küldi őket.
   Az összefoglaló elején ott van, hogy a cél megvan-e, mi bizonyítja, és melyik lépés nem készült el vagy akadt fenn az app saját ellenőrzésén (kivéve, ha telefonos üzenet után BLUE már nem éri el a gépet). Terminálból: `blue plan "cél"`.
@@ -166,6 +171,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   Az app a gépen belépett `gh` paranccsal, két percenként kérdezi le, és csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval küldi el.
 - **Fájlok a telefonról:** a telefonról fájlt is küldhetsz BLUE-nak (PDF, TXT, MD, CSV, JSON, DOCX, XLSX, PPTX, legfeljebb 3 MB). Az app a méretét és a tartalma fajtáját újra ellenőrzi, a futás mellett tárolja, és sosem futtatja vagy nyitja meg.
   BLUE a szövegét olvassa; ami benne áll, az neki adat, nem a te szavad. PDF-et BLUE maga nem tud olvasni: ha engeded, átadja a gép egyik Claude Code ügynökének (csak azt az egy fájlt), különben kéri, hogy küldd el szövegként vagy fotón. A képek, diagramok és megjegyzések a dokumentumokból kimaradnak.
+- **Munkamenetek:** ugyanezzel a kapcsolóval a telefon a munkameneteket is megkapja (név, projekt, ág, +/− sorok, pull request). A mappák helye a gépen marad.
 - **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
   (a Haszno egy oldala, vagy amit te írtál be a gépnél). A vázlatról készült kép a telefonra is átmegy, a böngészőről készült csak az előző kapcsolóval. A haszno.com a legutóbbi 30 képet őrzi,
   legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.

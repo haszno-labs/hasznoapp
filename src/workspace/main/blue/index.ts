@@ -5,13 +5,13 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueState, BlueWaiting, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
-import { createCheck, type CheckMark, type Checked } from './check'
+import { createCheck, createGh, type CheckMark, type Checked } from './check'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
@@ -19,7 +19,7 @@ import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolC
 import { createReporter } from './report'
 import { as, because, reasonOf, staysOpen, whyOf } from './sent'
 import { historyForBlue, searchRuns } from './history'
-import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, type Choice } from './far'
+import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, workOf, type Choice, type FarWork } from './far'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
@@ -40,16 +40,17 @@ import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
 import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
-import { createTasks, isOver, workOf } from './tasks'
+import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, setupOf, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
-import { createTrees, DirtyTree, shortName, type OwnTree } from './tree'
+import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
 import { startAsk } from './waiting'
 import { createWatch } from './watch'
+import { createWork, forBlue, noTree, placeIn, type Stand } from './work'
 
 const TICK_MS = 1500
 /** While the phone page is open, BLUE's answer is looked for at these times too, between two looks at the panels. */
@@ -95,7 +96,7 @@ const LIMIT_SHOWN_MS = 5 * 60_000
 /** BLUE's tools whose answer holds nothing that others wrote. After any other one, and after an error of these, what it keeps
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
 const OWN_RESULTS = new Set(['remember', 'tell_owner', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
-  'start_machine', 'propose_plan', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'message_browser', 'pause_browser'])
+  'start_machine', 'propose_plan', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser'])
 /** For BLUE, when the phone closes the computer to it. */
 const PHONE_SWITCH = ' The owner can allow this with the switch „Telefonról is irányíthatja a gépet” in BLUE\'s settings, at the computer only. Tell the owner so in one sentence with tell_owner.'
 /** Said once, on the phone too, when BLUE first works on the computer for a run the phone has written into. */
@@ -110,12 +111,19 @@ const farName = (a: MachineAgent): string => `${a.kind === 'claude' ? 'Claude Co
 const farSpace = (id: number | string): string => `ügynök-böngésző, ${id}. ablak`
 /** The collision warning without the names, which are other agents' own words. */
 const CROWDED = ' Figyelem: ebben a mappában már dolgozik valaki.'
+/** A new work tree begins with the last commit, and the folder it is made from has more than that. */
+const LEFT = ' Ami a mappádban nincs commitolva, az ott marad: az új munkafa az utolsó commitból indul.'
+const LEFT_TOLD = 'Note: the folder has uncommitted changes. They stay there; a new work tree begins with the last commit. If the task needs them, tell the owner.'
+/** BLUE has the agent work in the owner's own folder, where one of its own would have been possible. */
+const IN_FOLDER = ' Figyelem: közvetlenül a te mappádban dolgozna, nem külön munkafában.'
+/** So many pieces of work are told to BLUE. */
+const WORK_TOLD = 40
 const ACCOUNT = 'Claude-fiók'
 /** Instead of the account's name and what is left of its plan, which go to the phone only with the second switch. */
 const OTHER_ACCOUNT = 'nem az alapértelmezett (a neve a gépen látszik)'
 /** A plan's steps as rows, so that the phone shows every one whole. names: with the names of the accounts. */
 const farSteps = (steps: readonly BluePlanStep[], names: boolean): PhoneAsk['details'] => steps.flatMap((s, i) => [
-  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}${s.account ? `, fiók: ${names ? s.account : OTHER_ACCOUNT}` : ''}), ${s.folder}${s.agent ? `, már nyitott panelben (${s.agent})` : ''}${s.ownTree ? ', saját munkafában' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
+  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}${s.account ? `, fiók: ${names ? s.account : OTHER_ACCOUNT}` : ''}), ${s.folder}${s.agent ? `, már nyitott panelben (${s.agent})` : ''}${s.ownTree ? ', saját munkafában' : s.inFolder ? ', közvetlenül a mappádban' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
   { label: `${i + 1}. feladat`, value: s.task }
 ])
 /** A panel id or a worker's. */
@@ -139,6 +147,8 @@ export interface BlueDeps {
   isRunning(terminalId: string): boolean
   /** The plain terminals of the app's own workspace. */
   appShells?: () => { id: string; title: string; folder: string; program: string; text: string }[]
+  /** The folders of all its terminals, an agent's too. */
+  appFolders?: () => string[]
   /** The script behind the `blue` command. */
   command: string
   /** Takes the pictures; without it the team works from the text alone. */
@@ -171,7 +181,8 @@ export interface BlueDeps {
 
 /** The user's environment without keys, and without a tmux that happens to surround this app. */
 export function teamEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
+  // GIT_CONFIG_KEY_n goes with the keys; the count and the values left alone make every git call fail, and a value may be a secret.
+  return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password|^GIT_CONFIG_(?:COUNT|VALUE_|PARAMETERS)/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
 }
 
 /** What a worker needs beside the owner's own programs. */
@@ -325,6 +336,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** What works on the owner's tasks, for the phone. */
   const tasks = createTasks({ run, now, save: (list) => patch({ tasks: list }) })
+  /** The work trees of the app at the last look: a task in one belongs to the project that one was made from. */
+  let madeTrees: readonly MadeTree[] = []
+  const homeOf = (folder: string | undefined): string | undefined => madeTrees.find((t) => folder === t.path || folder?.startsWith(t.path + path.sep))?.root ?? folder
+  const taskOf: typeof taskIn = (a, more = {}) => taskIn(a, { ...more, folder: homeOf(more.folder ?? a.folder) })
   const note = (from: string, to: string, text: string, kind: 'message' | 'save' = 'message', more: Partial<BlueMessage> = {}): void => {
     patch({ messages: [...(run()?.messages ?? []), { at: new Date().toISOString(), from, to, kind, text: text.slice(0, 4000), ...(run()?.keptHere && to === 'owner' && from !== 'owner' ? { local: true } : {}), ...more }].slice(-MESSAGES_MAX) })
     // An address of a pull request may be a new one of this run.
@@ -765,6 +780,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     if (name === 'start_machine') return startMachine(m, args)
     if (name === 'propose_plan') return proposePlan(m, args)
+    if (name === 'list_work') return ok((await works.list(await m.list())).slice(0, WORK_TOLD).map(forBlue))
+    if (name === 'remove_work') return removeWork(m, args.id)
     if (name === 'git_folder' || name === 'list_pulls' || name === 'merge_pull') return repoCall(name, args)
     if (name === 'rig_machine') {
       const p = await programs()
@@ -863,6 +880,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await shut(m, id, to)
     return ok('Closed.')
   }
+  /** Never what would be lost: trees.remove sees to that. */
+  async function removeWork(m: Machine, id: unknown): Promise<ToolResult> {
+    const found = await works.find(id, m)
+    if (!found) return refused('There is no such piece of work. Look at list_work again.')
+    if (found.owners) return refused('The owner started this one, so only they remove it: on the „Munkamenetek” screen of the app.')
+    if (found.busy) return refused('An agent is open in it, or is being opened. Close that one first.')
+    const title = `Munkamenet törlése: ${found.name}`
+    const go = async (theirs: Machine): Promise<ToolResult> => {
+      const began = era
+      const r = await works.remove(id, theirs, () => era === began, { blue: true })
+      if (r && era === began) note('app', 'owner', `${r.text} (${found.name})`)
+      return !r ? ok('It is gone already.') : r.removed ? ok(r.line) : refused(`${r.line}${r.lost ? ' Only the owner can remove it with them, on the „Munkamenetek” screen of the app.' : ''}`)
+    }
+    if (run()?.phone) {
+      const why = 'BLUE törölné ennek a kész munkamenetnek a munkafáját. Csak akkor törlődik, ha semmi nem vész el vele; az ága megmarad.'
+      const details = [{ label: 'Munkamenet', value: found.name }, { label: 'Ág', value: found.branch }]
+      // Its name is the first words of a task, and its branch has them too: on the phone it is known by when it began.
+      const far = [{ label: 'Elindítva', value: found.madeAt ? new Date(found.madeAt).toLocaleString('hu-HU', { dateStyle: 'medium', timeStyle: 'short' }) : 'nem tudni, mikor' }]
+      return actOut({ action: 'close', title, why, risk: 'normal', details }, title, async (theirs) => (await go(theirs)).content.map((c) => c.type === 'text' ? c.text : '').join(' '), undefined, { title: 'Egy munkamenet törlése', why, risk: 'normal', details: far })
+    }
+    if (tooMany()) return refused(TOO_MANY)
+    note(BLUE_ID, 'machine', title)
+    return go(m)
+  }
   async function shut(m: Machine, id: string, to: MachineAgent | undefined): Promise<void> {
     // One closed at work has not finished its step.
     const working = run()?.plan?.steps.some((s) => s.agent === id && s.state === 'working')
@@ -872,7 +913,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     watch.forget(id)
     settle(id, 'done', checked?.check)
     tasks.over(id, !to || OPEN_STATES.has(to.state) || halted.has(id) ? 'stopped' : checked?.check.ok === false ? 'failed' : 'done')
-    await clearTree(id)
+    await clearTree(m, id)
     if (checked) goOn()
     await closePlan()
   }
@@ -914,8 +955,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const task = words && `${words}${hand.told}`
     if ((kind !== 'claude' && kind !== 'codex') || !folder || !name || !task) return refused('kind (claude or codex), folder, name and task are required.')
     const [profile, named] = [short(args.profile, 200) || undefined, short(args.account, 60) || undefined]
-    const ownTree = args.ownTree === true
     const began = era
+    // Not said: in the repository's own folder a new agent gets a tree of its own. That is no special wish of BLUE's.
+    const asked = args.ownTree === true
+    const stands = await works.stand(atHome(folder))
+    const never = asked && noTree(stands)
+    if (never) return refused(`${never.line} Leave out ownTree to have the agent work in the folder itself.`)
+    const inFolder = args.ownTree === false && stands?.apart === true
+    const ownTree = asked || (!inFolder && stands?.apart === true)
+    const left = ownTree && stands?.dirty === true
     if (profile || named) {
       if (kind !== 'claude') return refused('A profile or an account can be chosen for claude only.')
       try { await (await programs()).validate({ profile, account: named }) } catch (err) { return refused(err instanceof Error ? err.message : 'There is no such profile or account.') }
@@ -929,54 +977,52 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (era !== began) throw new UserError(GONE)
     if (warning) heardOthers()
     const title = `Új ügynök indítása: ${name}`
-    const why = 'BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.'
-    const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : ''}` },
+    const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}`
+    const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder || noTree(stands) ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
       ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), { label: 'Feladat', value: task }]
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}` } : d) : details
-    const special = [...(ownTree ? ['saját munkafában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
+    const special = [...(asked ? ['saját munkafában'] : []), ...(inFolder ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
-    `Új ügynök: ${name} (${[kind, folder, ...special].join(', ')}): ${task}`, async (m) => {
+    `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : []), ...special].join(', ')}): ${task}`, async (m) => {
       // The yes may have come much later.
       const use = anyAccount() ? await accountFor(kind, named) : chosen
       const still = await roomFor(kind, 0, false, use.account)
       if (!still.ok) throw new UserError(still.told)
       if (era !== began) throw new UserError(GONE)
-      let at = folder
-      if (ownTree) {
-        at = (await trees.create(atHome(folder), name).catch((err: unknown) => {
-          main.log('blue: tree', err)
-          throw new UserError('Its own work tree could not be made.')
-        })).path
-        if (era === began) note('app', 'owner', `Saját munkafa készült (${name}): ${at}`)
-      }
+      const tree = !ownTree ? null : await trees.create(atHome(folder), name, undefined, kind).catch((err: unknown) => {
+        main.log('blue: tree', err)
+        throw new UserError(`Its own work tree could not be made.${asked ? '' : ' With ownTree: false it would work in the folder itself.'}`)
+      })
+      const at = !tree ? folder : asked ? tree.path : placeIn(tree)
+      if (tree && era === began) note('app', 'owner', `Saját munkafa készült (${name}): ${tree.path}`)
       const mark = await (await checker()).mark(atHome(at))
       if (era !== began) {
         // Made just now, and no agent was opened in it.
-        if (ownTree) await trees.removeUntouched(at).catch((err: unknown) => main.log('blue: tree', err))
+        if (tree) await works.clear(tree.path, m).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await m.open({ kind, folder: at, name, task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(use.account ? { account: use.account } : {}) }, () => era === began)
+      const a = await works.open(m, { kind, folder: at, name, task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(use.account ? { account: use.account } : {}) }, () => era === began)
         .catch(async (err: unknown) => {
           // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
-          if (ownTree && err instanceof PanelLeft) agentTrees.set(err.id, at)
-          else if (ownTree) {
-            const gone = await trees.removeUntouched(at).catch((e: unknown) => main.log('blue: tree', e))
-            if (gone && era === began) note('app', 'owner', `${gone.text} (${at})`)
+          if (tree && err instanceof PanelLeft) agentTrees.set(err.id, tree.path)
+          else if (tree) {
+            const gone = await works.clear(tree.path, m).catch((e: unknown) => main.log('blue: tree', e))
+            if (gone && era === began) note('app', 'owner', `${gone.text} (${tree.path})`)
           }
           throw err
         })
       if (era === began) {
-        if (ownTree) agentTrees.set(a.id, at)
+        if (tree) agentTrees.set(a.id, tree.path)
         marks.set(a.id, mark)
         pulls.works(atHome(at), a.id)
-        tasks.start(workOf(a, { name, folder: atHome(folder), account: use.account }))
+        tasks.start(taskOf(a, { name, folder: atHome(folder), account: use.account }))
         tellAccount(name, use)
         follow(a.id, `${name} (${at})`, 2)
       }
-      return `Started "${name}", id ${a.id}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}. You will be told once when it stops working; do not poll.`
-    // A rule of the owner covers a plain start only.
-    }, ownTree || profile || (account && !anyAccount()) ? undefined : ruleAsk('start', kind, atHome(folder)), { title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, !!(profile || (account && !anyAccount()))), warning)
+      return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}. You will be told once when it stops working; do not poll.`
+    // A rule of the owner covers a plain start only, and one in the owner's own folder never.
+    }, asked || inFolder || profile || (account && !anyAccount()) ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, !!(profile || (account && !anyAccount()))), warning || (left ? LEFT_TOLD : ''))
   }
 
   // ── Terminals ───────────────────────────────────────────────────────────
@@ -1070,6 +1116,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const steps: BluePlanStep[] = []
     const there = raw.some((s) => isObject(s) && s.agent !== undefined) ? await m.list() : []
     const targets = new Map<BluePlanStep, MachineAgent>()
+    /** Steps whose new tree is made of a folder that has uncommitted changes. */
+    const dirty = new Set<BluePlanStep>()
+    const seen = new Map<string, Promise<Stand | null>>()
     for (const s of raw) {
       const { program: asked, ...rest } = isObject(s) ? s : {}
       const [name, task] = [cleanName(rest.name), visible(cleanText(rest.task, 4000))]
@@ -1092,10 +1141,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (program !== 'claude') return refused('An account can be chosen for claude only.')
         try { await (await programs()).validate({ account }) } catch (err) { return refused(err instanceof Error ? err.message : 'There is no such account.') }
       }
+      // As for start_machine; an agent that is open already stays where it is.
+      const wanted = rest.ownTree === true
+      if (!seen.has(folder)) seen.set(folder, works.stand(atHome(folder)))
+      const stands = await seen.get(folder)!
+      const never = wanted && noTree(stands)
+      if (never) return refused(`${name}: ${never.line} Leave out ownTree there to have the agent work in the folder itself.`)
+      const inFolder = !to && rest.ownTree === false && stands?.apart === true
+      const ownTree = wanted || (!to && !inFolder && stands?.apart === true)
       const after = rest.after ?? []
       if (!Array.isArray(after) || !after.every((n): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < steps.length)) return refused('after holds indexes (from 0) of earlier steps only.')
-      steps.push({ name, program, ...(to?.account ?? account ? { account: to?.account ?? account } : {}), folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
+      steps.push({ name, program, ...(to?.account ?? account ? { account: to?.account ?? account } : {}), folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(ownTree ? { ownTree: true } : inFolder ? { inFolder: true as const } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
       if (to) targets.set(steps.at(-1)!, to)
+      if (ownTree || (to && stands)) madeOf.set(steps.at(-1)!, { asked: wanted, ...(stands ? { common: stands.common } : {}) })
+      // What an open agent does in a tree of the app can be built on, as the work of a new one.
+      const its = to && stands && await works.treeAt(folder)
+      if (its) treeOf.set(steps.at(-1)!, its)
+      if (ownTree && stands?.dirty) dirty.add(steps.at(-1)!)
     }
     // Only Linux lets the app see which account an open Claude Code runs with.
     const accountsUnseen = process.platform !== 'linux' && targets.size > 0 && (await programs()).accounts().length > 0
@@ -1115,16 +1177,24 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // A step with a work tree of its own shares none.
     const { shared, warning, told } = await crowd(m, steps.filter((s) => !s.ownTree).map((s) => s.folder))
     if (era !== began) throw new UserError(GONE)
-    if (shared) return refused('Two steps work in the same folder or work tree. Give each agent its own git work tree (git worktree add), then propose again.')
+    if (shared) return refused('Two steps work in the same folder or work tree. Give each agent its own git work tree (leave out ownTree in the folder of the repository, or git worktree add), then propose again.')
     if (planRuns() || asks.some((a) => a.kind === 'machine' && a.action === 'plan')) return refused('There is a plan already. Wait until it is over; an independent task can begin now with start_machine or message_machine.')
-    const waited = (s: BluePlanStep): BluePlanStep[] => (s.after ?? []).map((n) => steps[n]).filter((x) => x.ownTree)
-    if (steps.some((s) => s.ownTree && waited(s).length > 1)) return refused('A step with ownTree may wait for only one earlier step that has ownTree too: the app cannot join two branches. Chain them one after another and propose again.')
+    /** The trees a step's own may be built on. Where BLUE asked for both, whatever repositories they are of. */
+    const waited = (s: BluePlanStep): BluePlanStep[] => (s.after ?? []).map((n) => steps[n]).filter((x) => x.agent ? !!madeOf.get(x) && sameRepo(s, x) : x.ownTree && (sameRepo(s, x) || (madeOf.get(s)?.asked && madeOf.get(x)?.asked)))
+    for (const s of steps) {
+      const lost = s.ownTree && waited(s).find((x) => !x.ownTree && !treeOf.has(x))
+      if (lost) return refused(`${s.name} waits for ${lost.name}, whose agent is open in the same repository, but not in a work tree the app made: a new tree would begin without its work. Put both into one task for that agent, or leave out agent for ${lost.name}, so that it gets a work tree of its own, and propose again.`)
+    }
+    if (steps.some((s) => s.ownTree && waited(s).length > 1)) return refused('A step in a work tree of its own may wait for only one earlier step that has one too: the app cannot join two branches. Chain them one after another, or let one that only looks around work in the folder itself (ownTree: false), and propose again.')
+    // One that is built on an earlier step begins with that one's commits.
+    const left = steps.some((s) => dirty.has(s) && !waited(s).some((x) => sameRepo(s, x)))
     if (warning) heardOthers()
     // After a phone message or shop data every message is asked, so the card must not promise otherwise.
     const covers = !run()?.phone && !run()?.sawShopData ? ' Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.' : ''
     const notes = steps.flatMap((s) => {
       const what = [
         ...(s.panel ? [`a már nyitott „${s.panel}” panel kapja`] : []),
+        ...(s.inFolder ? ['közvetlenül a te mappádban dolgozik, nem külön munkafában'] : []),
         ...(s.ownTree ? [`saját munkafát kap (${path.basename(s.folder)}-blue-${shortName(s.name)})`] : []),
         ...(s.after ? [`csak ezek sikeres ellenőrzése után indul: ${s.after.map((n) => steps[n].name).join(', ')}`] : []),
         ...(s.ownTree && waited(s).length ? [`a munkafája ${waited(s)[0].name} commitjaiból indul (ha ugyanaz a repó)`] : [])
@@ -1138,12 +1208,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const fresh = steps.length - targets.size
     const why = !targets.size ? 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
       : `BLUE ${targets.size} szabad, már nyitott paneledben futó ügynöknek üzenetben adná ki a feladatát${fresh ? `, és ${fresh} új panelt nyitna a tmuxodban` : ''}. Ami azokban a beszélgetésekben eddig volt, az megmarad.`
-    return warned(await actOut({ action: 'plan', title: heading, why: `${why}${notes}${blind}${late}${told}${covers}${other}`, risk: 'normal', details: [], steps },
+    return warned(warned(await actOut({ action: 'plan', title: heading, why: `${why}${notes}${left ? LEFT : ''}${blind}${late}${told}${covers}${other}`, risk: 'normal', details: [], steps },
       `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}${s.account ? `, fiók: ${s.account}` : ''}, ${s.folder}`).join('; ')})`, () => {
         for (const [s, to] of targets) targetOf.set(s, to)
         return runPlan(title, steps)
       }, undefined,
-      { title: heading, why: `${why}${blind}${late}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }), warning)
+      { title: heading, why: `${why}${left ? LEFT : ''}${blind}${late}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }), warning), left ? LEFT_TOLD : '')
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
     const plan = run()?.plan
@@ -1180,17 +1250,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** The card for the steps that are left, and when it was put up. */
   let card: { id: string; at: number } | null = null
-  /** The work tree made for a step, so that a second try does not make another. */
-  const treeOf = new WeakMap<BluePlanStep, OwnTree>()
+  /** The work tree made for a step, so that a second try does not make another; or the one its open agent is in. */
+  const treeOf = new WeakMap<BluePlanStep, MadeTree>()
+  /** Of a step with a tree of its own: whether BLUE asked for it, and the repository as far as it is known. Of one given to an open agent: the repository. */
+  const madeOf = new WeakMap<BluePlanStep, { asked: boolean; common?: string }>()
+  const sameRepo = (a: BluePlanStep, b: BluePlanStep): boolean => {
+    const [x, y] = [madeOf.get(a)?.common, madeOf.get(b)?.common]
+    return !x || !y || x === y
+  }
   /** The work tree of an agent of the plan. */
   const agentTrees = new Map<string, string>()
   /** The owner's yes or BLUE closed the agent: a tree nothing was done in goes with it, any other stays and the owner hears where. */
-  async function clearTree(id: string): Promise<void> {
+  async function clearTree(m: Machine, id: string): Promise<void> {
     const dir = agentTrees.get(id)
     if (!dir) return
     agentTrees.delete(id)
     const began = era
-    const { text } = await trees.removeUntouched(dir)
+    const { text } = await works.clear(dir, m)
     if (era === began) note('app', 'owner', `${text} (${dir})`)
   }
   /** The very agent the owner's yes was for. */
@@ -1218,7 +1294,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     crew.set(to.id, to)
     marks.set(to.id, mark)
     pulls.works(atHome(s.folder), to.id)
-    tasks.start(workOf(to, { name: s.name, folder: atHome(s.folder) }))
+    tasks.start(taskOf(to, { name: s.name, folder: atHome(s.folder) }))
     follow(to.id, `${s.name} (${s.folder})`, 2)
     return to.id
   }
@@ -1227,38 +1303,40 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine()
     const target = targetOf.get(s)
     if (target) return handStep(m, s, target, alive)
-    let folder = treeOf.get(s)?.path ?? s.folder
-    const fresh = !!s.ownTree && !treeOf.has(s)
+    // Removed since the first try: it gets a new one.
+    if (treeOf.has(s) && !existsSync(treeOf.get(s)!.path)) treeOf.delete(s)
+    let tree = treeOf.get(s)
+    const fresh = !!s.ownTree && !tree
     if (fresh) {
       if (!alive()) throw new UserError(GONE)
-      const dep = on.before.find((b) => treeOf.has(b))
-      const tree = await trees.create(atHome(s.folder), s.name, dep && { ...treeOf.get(dep)!, anyway: on.anyway }).catch((err: unknown) => {
+      const dep = on.before.find((b) => treeOf.has(b) && sameRepo(s, b))
+      tree = await trees.create(atHome(s.folder), s.name, dep && { ...treeOf.get(dep)!, anyway: on.anyway }, s.program).catch((err: unknown) => {
         if (err instanceof DirtyTree) throw new Unsettled(`A(z) ${dep!.name} nem commitolt módosításokat hagyott a munkafájában (${treeOf.get(dep!)!.path}), ezért nem tudom ellenőrizni, hogy a(z) ${s.name} mire épülne. Ha most igent mondasz, ezek nélkül indul.`)
         main.log('blue: tree', err)
         throw new UserError('Its own work tree could not be made.')
       })
       treeOf.set(s, tree)
-      folder = tree.path
-      if (era === began) note('app', 'owner', `Saját munkafa készült (${s.name}): ${folder}`)
+      if (era === began) note('app', 'owner', `Saját munkafa készült (${s.name}): ${tree.path}`)
     }
+    const folder = !tree ? s.folder : madeOf.get(s)?.asked === false ? placeIn(tree) : tree.path
     const mark = await (await checker()).mark(atHome(folder))
     if (!alive()) {
       // Made just now, so no agent was opened in it yet. A later try makes a new one.
       if (fresh) {
         treeOf.delete(s)
-        const gone = await trees.removeUntouched(folder).catch((err: unknown) => main.log('blue: tree', err))
-        if (gone && era === began) note('app', 'owner', `${gone.text} (${folder})`)
+        const gone = await works.clear(tree!.path, m).catch((err: unknown) => main.log('blue: tree', err))
+        if (gone && era === began) note('app', 'owner', `${gone.text} (${tree!.path})`)
       }
       throw new UserError(GONE)
     }
     const use = await accountFor(s.program, s.account)
-    const a = await m.open({ kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(use.account ? { account: use.account } : {}) }, alive)
+    const a = await works.open(m, { kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(use.account ? { account: use.account } : {}) }, alive)
     if (era !== began) return a.id
-    if (s.ownTree) agentTrees.set(a.id, folder)
+    if (tree) agentTrees.set(a.id, tree.path)
     crew.set(a.id, a)
     marks.set(a.id, mark)
     pulls.works(atHome(folder), a.id)
-    tasks.start(workOf(a, { name: s.name, folder: atHome(s.folder), account: use.account }))
+    tasks.start(taskOf(a, { name: s.name, folder: atHome(s.folder), account: use.account }))
     tellAccount(s.name, use)
     follow(a.id, `${s.name} (${folder})`, 2)
     return a.id
@@ -1380,6 +1458,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const pullsTimer = setInterval(() => pulls.tick(), RUN_PULLS_MS)
   pullsTimer.unref()
   const trees = createTrees({ git: 'git', env: teamEnv(process.env), file: path.join(main.userDataDir, 'blue-trees.json') })
+  let workGh: Promise<ReturnType<typeof createGh>> | null = null
+  const works = createWork({
+    git: 'git', env: teamEnv(process.env), trees, now,
+    gh: () => workGh ??= deps.find('gh').catch(() => null).then((gh) => createGh({ env: teamEnv(process.env), gh })),
+    projects: async () => await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? [],
+    room: (program) => roomFor(program),
+    terminals: () => deps.appFolders?.() ?? [],
+    changed: () => phone?.poke(),
+    log: main.log
+  })
   /** How the work tree of an agent the app started stood then. */
   const marks = new Map<string, CheckMark | null>()
   /** Stopped in the middle: whatever its folder holds, it is not done. */
@@ -1464,8 +1552,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** What a yes to an open ask would count towards a rule. */
   const askRules = new Map<string, RuleAsk>()
-  const ruleAsk = (action: RuleAsk['action'], program: string, folder: string | undefined, own?: boolean): RuleAsk | undefined =>
-    folder ? { action, program, folder, own: own === true, risk: 'normal', phone: run()?.phone === true, sawShopData: run()?.sawShopData === true } : undefined
+  const ruleAsk = (action: RuleAsk['action'], program: string, folder: string | undefined, own?: boolean, ownTree?: boolean): RuleAsk | undefined =>
+    folder ? { action, program, folder, own: own === true, ownTree: ownTree === true, risk: 'normal', phone: run()?.phone === true, sawShopData: run()?.sawShopData === true } : undefined
   /** A rule of the owner lets it go without a card; never for a goal that is not the owner's own words. */
   const ruled = (ask: RuleAsk): boolean => run()?.ownWords === true && run()?.readElse === false && !!saved.account && keeper.rules.use(saved.account, ask)
   /** Written down before it is done, so nothing happens without a trace. */
@@ -1608,7 +1696,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     const to = letters.get(ask)?.to
     if (to?.folder) pulls.works(to.folder, to.id)
-    if (to) tasks.again(workOf(to))
+    if (to) tasks.again(taskOf(to))
     follow(ask.agent, ask.to, 2, true)
   }
   /** The yes to the plan was for this very agent, and nothing has come in since that strangers wrote. In a panel of the owner's own
@@ -2114,7 +2202,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
-      case 'git_folder': case 'list_pulls': case 'merge_pull':
+      case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
         return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : TERMINAL_TOOLS.some((t) => t.name === name) ? terminalCall(name, args) : machineCall(name, args))
       default: return null
@@ -2985,16 +3073,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const panelClock = createClock(now), teamClock = createClock(now)
   /** The blocked commands the owner answered "Ne fusson le" on the phone: the panel, its questionId and its choiceId. */
   const leftBlocked = new Map<string, { asked: string; choice: string }>()
-  let seenFar: { at: number; words: boolean; picks: boolean; far: Far } | null = null
+  let seenFar: { at: number; words: boolean; picks: boolean; far: Far; agents: MachineAgent[] } | null = null
   /** Looked at anew every few seconds only: while things change, the open phone page is told every second. Null when the computer cannot be seen. */
   async function far(words: boolean, mayPick: boolean): Promise<Far | null> {
     if (seenFar && seenFar.words === words && seenFar.picks === mayPick && now() - seenFar.at < FAR_MS) return seenFar.far
     try {
       const m = await machine()
-      const [agents, waiting] = await Promise.all([m.list(), m.waiting()])
+      const [agents, waiting, made] = await Promise.all([m.list(), m.waiting(), trees.list()])
+      madeTrees = made
       if (saved.machineAnswers && phone?.watched()) await answers.look(waiting)
       // What BLUE answers by itself goes to the owner only when it has left it to them.
-      tasks.seen(agents, new Set(waiting.map((w) => w.id)), (id) => followed.has(id))
+      tasks.seen(agents.map((a) => ({ ...a, folder: homeOf(a.folder) })), new Set(waiting.map((w) => w.id)), (id) => followed.has(id))
       const left = new Set(answers.open().map((o) => o.id))
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
       // Their last words are read in the background; one of the next looks has them.
@@ -3007,16 +3096,25 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (!a || !waiting.some((w) => w.id === panel && questionId(w) === left.asked) || (c && choiceId(a, c.text) !== left.choice)) leftBlocked.delete(panel)
       }
       const open = mine.filter((w) => !leftBlocked.has(w.id))
-      const known = seenProjects?.all ?? []
+      const all = seenProjects?.all ?? []
+      // An agent in a tree the app made works in the project the tree was made from.
+      const known = [...all, ...made.map((t) => ({ path: t.path, name: all.find((p) => p.path === t.root)?.name ?? path.basename(t.root) }))]
       const seen = farOf(agents, waiting, open, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
       const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
-      seenFar = { at: now(), words, picks: mayPick, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
+      seenFar = { at: now(), words, picks: mayPick, agents, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
       return seenFar.far
     } catch (err) {
       main.log('blue: panels for the phone', err)
       // One look that failed must not make the same questions news again.
       return seenFar?.words === words && seenFar.picks === mayPick ? seenFar.far : null
     }
+  }
+  /** The pieces of work, beside the panels just looked at: as they are known now. git is asked beside it, and only while the phone page
+   *  is open; what it says goes out with the next sync. */
+  async function farWork(): Promise<FarWork[]> {
+    if (!seenFar) return []
+    const { agents, far: { panels } } = seenFar
+    return works.list(agents, 0, phone?.watched() === true).then((list) => workOf(list, panels, seenProjects?.all ?? []), (err) => { main.log('blue: work for the phone', err); return [] })
   }
   const BUSY_THERE = 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.'
   /** The owner's own words, from the phone, to the agent that asked. Into its input line only: never as the key of a prompt. */
@@ -3323,6 +3421,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     try { await m.show(which) } catch { throw new UserError('Nem sikerült odaugrani: az ablak már bezárult, vagy a tmux-munkamenete nincs megnyitva egyetlen terminálban sem.') }
   })
 
+  // Munkamenetek: the owner's own start, continue and remove.
+  let workView: Promise<BlueWorkView> | null = null
+  main.handle('blue.workView', () => workView ??= (async () => {
+    const seen = await works.view(await (await ownersMachine()).list())
+    if (!saved.machine) throw new UserError(SWITCHED_OFF)
+    return seen
+  })().finally(() => { workView = null }))
+  main.handle('blue.workCount', async (): Promise<number> => {
+    const at = await works.working(await (await ownersMachine()).list())
+    return saved.machine ? at : 0
+  })
+  main.handle('blue.workStart', async (o): Promise<void> => {
+    const m = await ownersMachine()
+    const began = ownerEra
+    await works.start(isObject(o) ? o : {}, m, () => ownerEra === began)
+  })
+  main.handle('blue.workContinue', async (id, task): Promise<void> => {
+    const m = await ownersMachine()
+    const began = ownerEra
+    await works.resume(id, task, m, () => ownerEra === began)
+  })
+  main.handle('blue.workRemove', async (id, lost): Promise<{ removed: boolean; text: string; lost?: string }> => {
+    const m = await ownersMachine()
+    const began = ownerEra
+    const r = await works.remove(id, m, () => ownerEra === began, typeof lost === 'string' ? { lost } : {})
+    if (!r) throw new UserError('Ez a munkamenet már nincs meg.')
+    return { removed: r.removed, text: r.text, ...(r.lost ? { lost: r.lost } : {}) }
+  })
+
   // ── The owner's phone ───────────────────────────────────────────────────
 
   const remember = (h: PhoneHandled): boolean => {
@@ -3376,6 +3503,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const looked = maySee() ? await far(asked, picking) : null
       // Names like those of the panels: with the second switch only.
       const names = mine && phoneWords() ? await projectNames() : []
+      const apart = mine && looked && phoneWords() ? await farWork() : []
       // The owner may have switched off while the computer was looked at: what was read before stays here.
       const words = mayRead()
       const seen = maySee() && words === asked && mayPick() === picking ? looked : null
@@ -3384,6 +3512,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const shown = mine ? [...[...starts.values()].flatMap((s) => startForPhone(s) ?? []), ...asks.flatMap((a) => phoneAsk(a) ?? [])] : []
       const wish = grantNow()
       const granting = wish?.account === account(key) ? [grantAsk(wish)] : []
+      const work = mine && words && seen ? apart : []
       const r = mine ? saved.run : null
       const since = teamClock((r?.agents ?? []).map((a) => ({ id: memberId(r!.id, a.id), busy: r!.state === 'running' && ['working', 'waiting', 'blocked'].includes(a.state) })))
       const theirs = words ? accountName(setupOf(teamEnv(process.env).CLAUDE_CONFIG_DIR ?? '').account) : null
@@ -3398,7 +3527,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read }
       const done = tasks.done({ run: mine, panels: maySee(), words, kept: r?.keptHere === true && !words })
       const own = words ? ownPulls() : []
-      return { takesPictures: true, takesFiles: true, permissions, ...(own.length ? { pulls: own } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      return { takesPictures: true, takesFiles: true, permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
     },
     shops: shopsOf,
     picture(key, id) {

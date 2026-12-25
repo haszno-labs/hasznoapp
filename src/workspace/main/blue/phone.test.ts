@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -293,6 +293,30 @@ test('pull requests the server refuses cost nothing else', async () => {
   await t.on()
   await t.pass(10)
   assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.pulls, t.sent[2].body.state!.pulls, !!t.sent[2].body.state!.panels, t.sent[2].body.state!.pairsAgain, t.phone.status().link], [3, true, undefined, true, true, 'connected'])
+})
+
+const WORK = { id: B, name: 'Kosár', project: 'bolt', branch: 'blue/kosar-a1b2c3', state: 'closed' as const, added: 1, removed: 0, files: 1 }
+test('pieces of work an older server refuses cost nothing else, not even the pull requests', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working' }]
+  t.pulls = [{ repo: 'a/b', number: 1, title: 'x', added: 1, removed: 0, draft: false, checks: 'passed' }]
+  t.work = [WORK]
+  t.respond = (s) => s.body.state?.work ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual([t.sent.length, t.sent[0].body.state!.work, t.sent[2].body.state!.work, !!t.sent[2].body.state!.pulls, !!t.sent[2].body.state!.panels, t.phone.status().link], [3, [WORK], undefined, true, true, 'connected'])
+  // Tried again when the server may know them.
+  t.respond = () => answer()
+  await t.pass(61 * 60_000)
+  assert.deepEqual(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.work, [WORK])
+})
+
+test('a state that is too big goes without the pieces of work before a message is lost', () => {
+  const view = { status: 'running' as const, shop: null, goal: null, summary: null, agents: [], approvals: 0, asks: [], work: Array.from({ length: 30 }, () => ({ ...WORK, name: 'á'.repeat(80), branch: 'á'.repeat(120) })) }
+  const messages = (n: number): PhoneState['messages'] => Array.from({ length: 30 }, () => ({ at: '2026-12-25T10:00:00.000Z', from: 'BLUE', kind: 'message' as const, text: 'á'.repeat(n) }))
+  assert.equal(fitState({ ...view, messages: messages(10) }, []).work!.length, 30)
+  const fitted = fitState({ ...view, messages: messages(900) }, [])
+  assert.deepEqual([fitted.work, fitted.messages.length], [undefined, 30])
 })
 
 test('an older server that refuses the ideas still gets the rest', async () => {
@@ -795,6 +819,7 @@ test('what went into a step and came out goes to the phone only with the second 
   assert.doesNotMatch(JSON.stringify(told), new RegExp(secret))
   assert.deepEqual(told.steps!.map((s) => s.output?.length), [undefined, undefined, ...Array(12).fill(1500)])
   assert.match(told.steps!.at(-1)!.input!, /folder: ~\/haszno/)
+  for (const tool of ['list_machine', 'list_work', 'remove_work']) assert.doesNotMatch(JSON.stringify(phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: steps.map((s) => ({ ...s, tool })) })), /~\/haszno|áá/, tool)
   const fitted = fitState({ ...told, messages: Array.from({ length: 30 }, () => ({ at: steps[0]!.at, from: 'BLUE', kind: 'message' as const, text: 'á'.repeat(900) })) }, [])
   assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
   assert.deepEqual([fitted.messages.length, fitted.steps!.length, fitted.steps![2]!.output], [30, 14, undefined])

@@ -3,7 +3,7 @@
 import type { OwnPull } from './repo'
 import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
-import type { FarPanel, FarQuestion } from './far'
+import type { FarPanel, FarQuestion, FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
 import type { Open } from './answers'
@@ -77,6 +77,8 @@ export interface PhoneState {
   permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean }
   /** The owner's open pull requests on GitHub, for the list beside the chat. */
   pulls?: OwnPull[]
+  /** The pieces of work that stand apart, newest first. */
+  work?: FarWork[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   /** …and files (phone-file.ts). */
@@ -204,7 +206,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_command)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_command|list_work|remove_work)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),
@@ -226,6 +228,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
+  if (state.work && tooBig()) delete state.work
   while (state.done?.length && tooBig()) state.done = state.done.slice(0, -1)
   if (state.done && !state.done.length) delete state.done
   if (state.pulls && tooBig()) delete state.pulls
@@ -305,6 +308,7 @@ export interface Phone {
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ pairsAgain: _pairsAgain, ...s }) => s,
   ({ takesFiles: _takesFiles, ...s }) => s,
+  ({ work: _work, ...s }) => s,
   ({ permissions: _permissions, runPulls: _runPulls, prompts: _prompts, done: _done, ...s }) => ({ ...s, agents: s.agents.map(({ account: _account, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ account: _account, ...p }) => p) } : {}) }),
   // An older server cuts off longer words, and its page cannot answer a choice.
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ takes: _takes, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ options, ...q }) => options ? { ...q, text: q.text && cut(q.text, 900) } : q) } : {}) }),
@@ -315,11 +319,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first five came to the server in no fixed order: a server may lack any of them and know the others. */
-const FREE = 5
-/** Which groups go, step by step: as few of the first five as it takes, then the older ones too. */
+/** The first six came to the server in no fixed order: a server may lack any of them and know the others. */
+const FREE = 6
+/** Which groups go, step by step: as few of the first six as it takes, then the older ones too. */
 const LESS: readonly (readonly number[])[] = [
-  ...Array.from({ length: 2 ** FREE }, (_, bits) => [0, 1, 2, 3, 4].filter((i) => bits & 1 << i)).sort((a, b) => a.length - b.length),
+  ...Array.from({ length: 2 ** FREE }, (_, bits) => OLDER.slice(0, FREE).map((_less, i) => i).filter((i) => bits & 1 << i)).sort((a, b) => a.length - b.length),
   ...OLDER.slice(FREE).map((_, i) => OLDER.slice(0, FREE + i + 1).map((_less, j) => j))
 ]
 /** A server that takes no files takes six ids in all: the files get what the pictures leave, the newest first. */
