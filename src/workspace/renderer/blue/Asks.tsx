@@ -8,6 +8,7 @@ import { clock } from './model'
 import { Btn, type OnError } from './parts'
 import { Picture } from './Plan'
 import { approve } from './planLayout'
+import { WorkflowPlan } from './Workflow'
 
 /** The main process puts this into a plan's reason only while it is true; it is shown right above the buttons. */
 const COVERS = 'Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.'
@@ -17,6 +18,10 @@ function outcome(ask: BlueAsk): string {
   if (ask.kind === 'message') return `Ha igent mondasz, BLUE elküldi ezt az üzenetet neki: „${ask.to}”.`
   if (ask.kind === 'haszno') return 'Ha igent mondasz, BLUE egyszer elvégzi ezt a módosítást a Haszno-fiókodban, pontosan az itt leírtak szerint.'
   if (ask.action === 'plan') return `Ha igent mondasz, elindul a ${ask.steps?.length ?? 0} lépéses terv${ask.steps?.some((s) => s.after?.length) ? ': ami nem vár másra, rögtön, a többi a maga sorában' : ''}.`
+  if (ask.action === 'workflow') {
+    const n = ask.phases?.reduce((sum, p) => sum + p.agents.length, 0) ?? 0
+    return (ask.phases?.length ?? 0) > 1 ? `Ha igent mondasz, elindul az első fázis, utána magától a többi: összesen ${n} ügynök.` : `Ha igent mondasz, mind a ${n} ügynök elindul egyszerre.`
+  }
   if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
   if (ask.action === 'close' && ask.title.startsWith('Munkamenet törlése: ')) return 'Ha igent mondasz, BLUE törli ezt a munkafát a gépedről.'
@@ -76,12 +81,13 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     api.blue.answer(ask.id, yes).catch((err: unknown) => { setSent(false); onError(err) })
   }
   const steps = ask.kind === 'machine' && ask.action === 'plan' ? ask.steps ?? [] : null
+  const phases = ask.kind === 'machine' && ask.action === 'workflow' ? ask.phases ?? [] : null
   const covers = !!steps && ask.kind === 'machine' && ask.why.includes(COVERS)
   const view = ask.kind === 'message' ? { title: `Üzenet küldése: ${ask.to}`, why: 'BLUE üzenne egy másik ügynöknek a gépeden.', details: [{ label: 'Üzenet', value: ask.text }], high: false, at: '' }
     : { title: ask.title, why: covers ? ask.why.replace(COVERS, '').trim() : ask.why, details: ask.details, high: ask.risk === 'high', at: ask.kind === 'haszno' ? clock(ask.at) : '' }
 
   return <article aria-label="Jóváhagyásra vár" onAnimationEnd={(e) => { if (e.target === e.currentTarget) setCall(false) }}
-    className={cx('flex min-h-0 max-h-[52vh] flex-col overflow-hidden rounded-xl bg-card ring-2', call && 'motion-safe:animate-call', steps ? 'max-sm:max-h-[56dvh]' : 'max-sm:max-h-[38dvh]', view.high ? 'ring-destructive' : 'ring-identity')}>
+    className={cx('flex min-h-0 max-h-[52vh] flex-col overflow-hidden rounded-xl bg-card ring-2', call && 'motion-safe:animate-call', steps || phases ? 'max-sm:max-h-[56dvh]' : 'max-sm:max-h-[38dvh]', view.high ? 'ring-destructive' : 'ring-identity')}>
     <header className={cx('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs', view.high ? 'bg-destructive/15' : 'bg-identity/15')}>
       {view.high ? <span className="flex items-center gap-1.5 font-semibold text-destructive"><TriangleAlert aria-hidden className="size-4" />Magas kockázat</span>
         : <span className="font-semibold text-identity-fg">Jóváhagyásra vár</span>}
@@ -104,12 +110,13 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
         <p className="text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.account && <>fiók: <bdi>{s.account}</bdi> · </>}{s.panel ? <>már nyitott panel: <bdi>{s.panel}</bdi> · </> : 'új panel · '}{s.folder}</p>
         <p dir="auto" className="mt-1 whitespace-pre-wrap">{s.task}</p>
       </li>)}</ol>}
+      {phases && <WorkflowPlan phases={phases} />}
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
       {covers && <p className="w-full text-xs">{COVERS}</p>}
-      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
+      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps || phases ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
       <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-24 max-sm:flex-1">Nem</Btn>
-      <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps ? 'Mehet mind' : 'Igen'}</Btn>
+      <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps || phases ? 'Mehet mind' : 'Igen'}</Btn>
     </footer>
   </article>
 }
