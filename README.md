@@ -136,6 +136,8 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
   (a Haszno egy oldala, vagy amit te írtál be a gépnél). A vázlatról készült kép a telefonra is átmegy, a böngészőről készült csak az előző kapcsolóval. A haszno.com a legutóbbi 30 képet őrzi,
   legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.
+  Ha egy vázlatot az ego-browserben ellenőriznek, a telefonos nézet képe magától bekerül a beszélgetésbe az eredménnyel együtt (futásonként a legutóbbi kettő marad meg).
+  A gép többi ügynökének ellenőrzéséről BLUE külön kérés nélkül küld képet.
   A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.

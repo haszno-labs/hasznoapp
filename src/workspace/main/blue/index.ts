@@ -30,7 +30,7 @@ import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
-import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
+import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { createPrograms, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, titleOf, webshopIdOf } from './reach'
@@ -1413,10 +1413,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function checkIn(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
     const draft = await draftOf(agent, args)
     if ('content' in draft) return draft
+    const { id } = open()
     const job = checking.then(async () => (await browser()).check(draft.url, draft.version))
     checking = job.catch(() => undefined)
-    const found = await job
+    const { found, picture } = await job
+    if (picture && run()?.id === id) showCheck(`${agent.page ?? args.page}`, draft.version, found.length, picture)
     return ok(found.length ? { version: draft.version, findings: found } : `Draft v${draft.version}: nothing found on phone or desktop.`)
+  }
+  /** What the check saw, for the owner. From the app, not BLUE: it is no answer of BLUE's. A picture that fails never fails the check. */
+  function showCheck(page: string, version: number, problems: number, data: string): void {
+    try {
+      const jpeg = fitPicture(Buffer.from(data, 'base64'), deps.eyes?.smaller)
+      if (!jpeg) return
+      const id = randomUUID()
+      pictures.save(open().id, id, jpeg)
+      note('app', 'owner', `Ellenőrzés a böngészőben: ${page === 'home' ? 'Főoldal' : page}, v${version}, telefonon. ${problems ? `${problems} észrevétel.` : 'Nem találtam hibát.'}`, 'message', { picture: id, check: true, local: false })
+      keepNewest()
+    } catch (err) { main.log('blue: check picture', err) }
   }
   async function lookAt(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
     const part = args.part === undefined ? 1 : args.part
@@ -1488,11 +1501,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function keepNewest(): void {
     const r = open()
     const all = r.messages.flatMap((m) => m.picture ?? [])
-    const kept = all.slice(-PICTURES_MAX)
+    // Checks come by themselves, so they must not push out what BLUE or the owner sent.
+    const old = new Set(r.messages.flatMap((m) => m.check && m.picture ? m.picture : []).slice(0, -CHECK_PICTURES_MAX))
+    const kept = all.filter((id) => !old.has(id)).slice(-PICTURES_MAX)
     if (kept.length < all.length) patch({ messages: r.messages.map((m) => {
       if (!m.picture || kept.includes(m.picture)) return m
-      const { picture: _picture, screen: _screen, ...rest } = m
-      return { ...rest, text: `${rest.text} ${PICTURE_GONE}` }
+      const { picture: _picture, screen: _screen, check, ...rest } = m
+      return { ...rest, text: check ? rest.text : `${rest.text} ${PICTURE_GONE}` }
     }) })
     pictures.only(r.id, kept)
   }

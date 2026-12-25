@@ -241,3 +241,25 @@ test('a message whose picture did not come down is not delivered, and the phone 
   assert.deepEqual([r.phone.acks.find((a) => a.id === OTHER)!.ok, said(r).includes('Ilyen legyen')], [false, false])
   await r.call('blue.phone', false)
 }))
+
+test('a check in the agent browser puts its picture into the chat and onto the phone; it never pushes out other pictures', { skip }, (t) => rig(t, false, async (r) => {
+  browse(r)
+  const result = (o: object): void => writeFileSync(path.join(r.box, 'shot'), `BLUE_CHECK ${JSON.stringify({ found: [], ...o })}\n`)
+  for (let i = 1; i <= 4; i++) await r.tool('show_picture', { page: 'home', caption: `Kép ${i}` })
+  const finding = { size: 'phone', problem: 'text is cut off', where: 'p' }
+  result({ found: [finding], picture: jpeg(375, 1500).toString('base64') })
+  for (let i = 0; i < 4; i++) assert.match((await r.tool('check_in_browser', { page: 'home' })).content[0]!.text!, /text is cut off/)
+  const all = await pictured(r)
+  assert.deepEqual(all.map((m) => m.check === true), [false, false, false, false, true, true])
+  assert.match(all.at(-1)!.text, /^Ellenőrzés a böngészőben: Főoldal, v\d+, telefonon\. 1 észrevétel\.$/)
+  assert.deepEqual([all.at(-1)!.from, (await r.state()).run!.sawMachine], ['app', false])
+  // The check stands without a usable picture too.
+  for (const picture of [null, 'AAAA']) {
+    result({ picture })
+    assert.match((await r.tool('check_in_browser', { page: 'home' })).content[0]!.text!, /nothing found/)
+  }
+  assert.equal((await pictured(r)).length, 6)
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.messages.some((m) => m.picture === all.at(-1)!.picture) === true)
+  await r.call('blue.phone', false)
+}))

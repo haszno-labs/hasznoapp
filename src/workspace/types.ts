@@ -67,7 +67,7 @@ export type BlueAgentState = 'working' | 'waiting' | 'done' | 'blocked' | 'idle'
 export interface BlueAgent { id: string; name: string; page: string | null; state: BlueAgentState; pane: string | null }
 /** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string; /** Written after BLUE had worked on the computer for the phone: the words stay here, unless the owner's second switch lets them go. */ local?: boolean
-  /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft. */ screen?: boolean }
+  /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
