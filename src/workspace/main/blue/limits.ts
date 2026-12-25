@@ -81,7 +81,7 @@ export interface LimitsDeps {
 }
 export interface Limits {
   /** pending: agents already allowed that may not have taken their memory yet (the earlier steps of a plan). */
-  mayStart(program: Program, pending?: number): Promise<MayStart>
+  mayStart(program: Program, pending?: number, /** It is open already: only the limit of its plan counts. */ open?: boolean): Promise<MayStart>
   advice(kind: TaskKind): Promise<Advice>
 }
 
@@ -91,16 +91,16 @@ export function createLimits(deps: LimitsDeps): Limits {
   /** A figure that cannot be had is unknown, never a no. */
   const figure = async <T>(get: () => T | Promise<T>): Promise<T | null> => { try { return await get() } catch { return null } }
 
-  async function mayStart(program: Program, pending = 0): Promise<MayStart> {
+  async function mayStart(program: Program, pending = 0, open = false): Promise<MayStart> {
     const no = (reason: string, told: string): MayStart => ({ ok: false, reason, told })
     const running = await figure(deps.running)
     // Not plus pending: an opened agent is in the figure already.
-    if (running !== null && running >= RUNNING_MAX) {
+    if (!open && running !== null && running >= RUNNING_MAX) {
       return no(`BLUE már ${running} ügynököt futtat, egyszerre legfeljebb ${RUNNING_MAX} futhat.`, `${running} agents you started are running already; at most ${RUNNING_MAX} at once. Wait until one has finished.`)
     }
     const bytes = await figure(free)
     const need = RESERVE_BYTES + (pending + 1) * AGENT_BYTES
-    if (bytes !== null && bytes < need) {
+    if (!open && bytes !== null && bytes < need) {
       return no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`)
     }
     if (program !== 'worker') {
