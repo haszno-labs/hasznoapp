@@ -68,7 +68,10 @@ case ${1:-help} in
     case $2 in *[!0-9]* | '') usage >&2; exit 2 ;; esac
     [ $# -le 3 ] || { usage >&2; exit 2; }
     case ${3:-} in '') what=login ;; --kod) what=code ;; --kesz) what=done ;; *) usage >&2; exit 2 ;; esac
-    say POST "/login?space=$2&what=$what" </dev/null; exit ;;
+    tmux=${TMUX:-}; tmux=${tmux%%,*}; pane=${TMUX_PANE:-}
+    from=${tmux##*/}:${pane#%}
+    case $from in *[!A-Za-z0-9._:-]*) from= ;; esac
+    say POST "/login?space=$2&what=$what&from=$from" </dev/null; exit ;;
 esac
 shop='' wait='' plan=''
 while :; do

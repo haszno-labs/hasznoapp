@@ -27,7 +27,7 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
     terminal: () => 'Terminált is használhat: ki',
     setTerminal: async (to: 'on' | 'off') => { asked.push([`terminal ${to}`, null]); return 'Rendben.' },
     logins: () => 'Egyetlen felület sem vár belépésre.',
-    login: async (space: number, what: string) => { asked.push([`login ${space} ${what}`, null]); return 'Rendben.' }
+    login: async (space: number, what: string, from: string | null) => { asked.push([`login ${space} ${what}`, from]); return 'Rendben.' }
   }
   const blue = (...args: string[]): Promise<{ code: number; out: string; err: string }> => new Promise((resolve) => {
     execFile('sh', [script, ...args], { env: { PATH: process.env.PATH, HASZNO_BLUE_SOCKET: file } }, (e, out, err) => resolve({ code: e ? Number(e.code) : 0, out, err }))
@@ -59,6 +59,14 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       assert.equal((await blue('terminal')).out, 'Terminált is használhat: ki\n')
       assert.equal((await blue('terminal', 'on')).out, 'Rendben.\n')
       assert.deepEqual([asked.at(-1), (await blue('terminal', 'yes')).code], [['terminal on', null], 2])
+      assert.equal((await blue('login')).out, 'Egyetlen felület sem vár belépésre.\n')
+      for (const [args, what] of [[['12'], 'login'], [['12', '--kod'], 'code'], [['12', '--kesz'], 'done']] as const) {
+        assert.equal((await blue('login', ...args)).code, 0)
+        assert.deepEqual(asked.at(-1), [`login 12 ${what}`, null])
+      }
+      await new Promise<void>((done) => execFile('sh', [script, 'login', '12'], { env: { PATH: process.env.PATH, HASZNO_BLUE_SOCKET: file, TMUX: '/tmp/tmux-1000/munka,12,0', TMUX_PANE: '%7' } }, () => done()))
+      assert.deepEqual(asked.at(-1), ['login 12 login', 'tmux:munka:%7'])
+      for (const args of [['x1'], ['12', '--mas'], ['12', '--kod', '--kesz'], ['']]) assert.equal((await blue('login', ...args)).code, 2)
       const fromPage = await new Promise<number | undefined>((resolve) => request({ socketPath: file, path: '/stop', method: 'POST', headers: { origin: 'https://haszno.com' } }, (r) => { r.resume(); resolve(r.statusCode) }).end())
       assert.equal(fromPage, 403)
     } finally { control.close() }

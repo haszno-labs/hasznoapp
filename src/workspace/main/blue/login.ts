@@ -17,13 +17,15 @@ export const LOGIN_MS = 24 * 60 * 60_000
 export const RENEW_MS = 10 * 60_000
 /** Its space or its agent must be missing on so many looks: one that failed ends nothing. */
 const MISSES = 2
+/** …and a space its agent has taken back, perhaps only to see how it stands: handed over again it must not be news. */
+export const TAKEN_LOOKS = 8
 /** What a space is while its agent has handed it to the owner (taskSpaces.handOff). */
 const HANDED = 'agentDelegatedToUser'
 
 export type LoginWhat = 'login' | 'code'
 export interface LoginWait {
   id: string
-  /** The space and its name, exactly as `ego-browser team list` tells them. This is the mark the clean-up reads. */
+  /** The mark the clean-up of idle spaces reads (tidy.ts): it leaves this space alone until then. */
   space: number
   name: string
   since: string
@@ -31,7 +33,7 @@ export interface LoginWait {
   what: LoginWhat
   host: string
   title: string
-  /** Null: its agent works outside tmux and is told through the browser. */
+  /** Null: it works outside tmux, where nothing can be typed to it. It looks for the answer itself, with `blue login`. */
   agent: { id: string; kind: MachineAgent['kind']; pid?: number; title: string } | null
   /** Whose phone it is for (a hash of the key). */
   account: string | null
@@ -44,6 +46,10 @@ export interface LoginWait {
 
 const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
+/** Chrome gives a page without a title its address, without the scheme. */
+const ADDRESS = /[^\s/]\.[^\s/]*[/?#]\S|[?#&][^\s=]*=|^\S+\.\p{L}{2,}$/u
+/** The title of a page for the owner: nothing at all when it is an address. */
+export const pageTitle = (text: string, host: string): string => ADDRESS.test(text) || text.toLowerCase().includes(host.toLowerCase()) ? '' : plainTitle(text)
 /** Somebody else's words, on one line, without what could be a code, a key, an address or an e-mail address. */
 export const plainTitle = (text: unknown, max = 80): string => hideSecrets(oneLine(visible(cleanText(text, 300))))
   .replace(/\S+:\/\/\S+|\S+@\S+/g, '…')
@@ -70,7 +76,7 @@ export function loginQuestion(w: LoginWait, { lead, words }: { lead: boolean; wo
   const what = w.what === 'code' ? 'Kétlépcsős kódra vár.' : 'Belépésre vár.'
   const page = words ? [`Oldal: ${w.host}`, ...(w.title ? [`Az oldal címe: „${w.title}”`] : [])] : ['Hogy melyik oldalon, azt a gépnél látod.']
   const next = w.freshAt ? `Az ügynök frissítette a belépőlapot (${clock(w.freshAt)}). Lépj be a gépeden, az ügynök böngészőablakában, aztán válaszd ezt: Beléptem.`
-    : w.calledAt ? `Szóltam az ügynöknek (${clock(w.calledAt)}): most frissíti a belépőlapot a gépeden.`
+    : w.calledAt ? w.agent ? `Szóltam az ügynöknek (${clock(w.calledAt)}): most frissíti a belépőlapot a gépeden.` : `Átadtam (${clock(w.calledAt)}): az ügynök a következő ránézésekor látja, és frissíti a belépőlapot.`
       : 'Teendő: ha a gépednél vagy, válaszd ezt: Most ráérek. Az ügynök ekkor frissíti a belépőlapot, és beléphetsz.'
   return { id: w.id, name, kind: 'question', text: [what, ...page, `Mióta vár: ${clock(w.since)}`, '', next, NOT_HERE].join('\n'), options: LOGIN_OPTIONS }
 }
@@ -79,9 +85,11 @@ export interface LoginDeps {
   /** login-waits.json: the clean-up of idle spaces reads it too, and leaves what stands in it alone. */
   file: string
   now(): number
-  browser(): Promise<Pick<Browser, 'spaces' | 'command'>>
+  browser(): Promise<Pick<Browser, 'spaces'>>
   machine(): Promise<Pick<Machine, 'list' | 'send'>>
   account(): string | null
+  /** What the owner's phone can do now: answer, only see it, or nothing. */
+  reach(): 'answer' | 'see' | 'none'
   /** At the computer. */
   notify(title: string, body: string): void
   changed(): void
@@ -101,6 +109,10 @@ export function createLogins(deps: LoginDeps) {
   let waits: LoginWait[] = []
   try { waits = parse(readFileSync(deps.file, 'utf8')) } catch { /* none yet */ }
   const missed = new Map<string, number>()
+  /** For agents outside tmux: what the owner answered, by space. */
+  const answers = new Map<number, string>()
+  /** Ended ones: a late tap on the phone is still about a sign-in. */
+  const ended = new Set<string>()
   /** One after the other: two signals at once must not pass the limit together. */
   let turn: Promise<unknown> = Promise.resolve()
   /** Goes up when the owner switches the computer off: what was under way then leaves no mark. */
@@ -108,6 +120,7 @@ export function createLogins(deps: LoginDeps) {
   const inTurn = <T>(job: () => Promise<T>): Promise<T> => { const mine = turn.then(job); turn = mine.catch(() => undefined); return mine }
 
   function save(next: LoginWait[]): void {
+    for (const w of waits) if (!next.some((x) => x.id === w.id)) ended.add(w.id)
     waits = next
     for (const id of missed.keys()) if (!waits.some((w) => w.id === id)) missed.delete(id)
     try {
@@ -122,10 +135,11 @@ export function createLogins(deps: LoginDeps) {
   const stands = (w: LoginWait): boolean => Date.parse(w.until) > deps.now()
   /** Its agent is busy with a fresh page: the space may be back in its hands, or gone. */
   const renewing = (w: LoginWait): boolean => w.calledAt !== undefined && w.freshAt === undefined && deps.now() - Date.parse(w.calledAt) < RENEW_MS
-  const isSpace = (w: LoginWait, s: BrowserSpace): boolean => s.id === w.space && s.name === w.name
+  const isSpace = (w: LoginWait, s: BrowserSpace): boolean => s.id === w.space && plainTitle(s.name) === w.name
   const isAgent = (w: LoginWait, a: MachineAgent): boolean => a.id === w.agent?.id && a.kind === w.agent.kind && a.pid === w.agent.pid
-  const agentIn = (s: BrowserSpace, list: readonly MachineAgent[]): MachineAgent | undefined =>
-    s.pane ? list.find((a) => a.id === `tmux:${path.basename(s.pane!.socket)}:${s.pane!.id}`) : undefined
+  /** from: the panel the command was given in. The space knows only who opened it, and another agent may work in it by now. */
+  const agentOf = (s: BrowserSpace, from: string | null, list: readonly MachineAgent[]): MachineAgent | undefined =>
+    list.find((a) => a.id === from) ?? (s.pane ? list.find((a) => a.id === `tmux:${path.basename(s.pane!.socket)}:${s.pane!.id}`) : undefined)
 
   /** Ends what is over: too old, its space closed or taken back, its agent gone. */
   async function look(): Promise<void> {
@@ -137,14 +151,18 @@ export function createLogins(deps: LoginDeps) {
     if (era !== began) return
     const over = waits.filter((w) => {
       const space = spaces.find((s) => isSpace(w, s))
-      const here = (renewing(w) || space?.ownership === HANDED) && (!w.agent || agents.some((a) => isAgent(w, a)))
-      missed.set(w.id, here ? 0 : (missed.get(w.id) ?? 0) + 1)
-      return missed.get(w.id)! >= MISSES
+      const there = !w.agent || agents.some((a) => isAgent(w, a))
+      missed.set(w.id, there && (renewing(w) || space?.ownership === HANDED) ? 0 : (missed.get(w.id) ?? 0) + 1)
+      return missed.get(w.id)! >= (there && space ? TAKEN_LOOKS : MISSES)
     })
     if (over.length) save(waits.filter((w) => !over.includes(w)))
   }
 
-  async function wait(id: number, what: LoginWhat): Promise<string> {
+  const TOLD = { answer: 'Szólok a tulajdonosnak a telefonján.', see: 'Szólok a tulajdonosnak a telefonján, de onnan most nem tud válaszolni.', none: 'A tulajdonos telefonja most nincs összekapcsolva: csak a gépén kapott értesítést.' }
+  /** What the agent does now. Nobody can message it while the phone cannot answer. */
+  const waitFor = (agent: LoginWait['agent']): string => deps.reach() !== 'answer' ? 'Addig folytasd azzal, amihez nem kell belépés, és ne nyúlj a felülethez.' : agent ? 'Várj, amíg üzen; addig ne nyúlj a felülethez.' : 'Ide nem tudok üzenni: nézd meg percenként a válaszát ezzel: blue login. Addig ne nyúlj a felülethez.'
+
+  async function wait(id: number, what: LoginWhat, from: string | null): Promise<string> {
     const began = era
     const [spaces, agents] = await Promise.all([deps.browser().then((b) => b.spaces()), deps.machine().then((m) => m.list())])
     if (era !== began) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
@@ -154,23 +172,25 @@ export function createLogins(deps: LoginDeps) {
     if (space.ownership !== HANDED) throw new UserError(`Előbb add át a felületet a tulajdonosnak: taskSpaces.handOff(${id}). Utána futtasd újra.`)
     const host = hostOf(space.url)
     if (!host) throw new UserError('Ezen a felületen nincs weboldal nyitva. Előbb nyisd meg a belépőlapot.')
-    const a = agentIn(space, agents)
+    const a = agentOf(space, from, agents)
+    const agent = a ? { id: a.id, kind: a.kind, ...(a.pid === undefined ? {} : { pid: a.pid }), title: plainTitle(a.title.replace(/^[^\p{L}\p{N}[]+/u, '')) } : null
+    answers.delete(id)
     const now = new Date(deps.now()).toISOString()
-    const page = { space: space.id, name: space.name, what, host, title: plainTitle(space.title) }
+    const page = { space: space.id, name: plainTitle(space.name), what, host, title: pageTitle(space.title, host), agent }
     waits = waits.filter(stands)
     // The same stop, also when its fresh page is in another space: no second message.
-    const known = waits.find((w) => isSpace(w, space)) ?? waits.find((w) => a && renewing(w) && isAgent(w, a))
+    const known = waits.find((w) => isSpace(w, space)) ?? waits.find((w) => a && renewing(w) && isAgent(w, a) && (w.host === host || !spaces.some((s) => isSpace(w, s))))
     if (known) {
-      put({ ...known, ...page, ...(known.calledAt ? { freshAt: now } : {}) })
-      return known.calledAt ? 'A tulajdonos látja, hogy friss a belépőlap. Várj, amíg szól; addig ne nyúlj a felülethez.' : 'Erről már szóltam a tulajdonosnak. Várj, amíg válaszol.'
+      const who = agent ?? known.agent
+      put({ ...known, ...page, agent: who, ...(known.calledAt ? { freshAt: now } : {}) })
+      return `${known.calledAt ? 'A tulajdonos látja, hogy friss a belépőlap.' : 'Ez a jelzés már áll.'} ${waitFor(who)}`
     }
     if (waits.length >= LOGINS_MAX) throw new UserError(`Már ${LOGINS_MAX} felület vár belépésre, több most nem lehet. Folytasd mással, vagy várd meg, amíg az egyik megoldódik.`)
     save([...waits, {
-      id: randomUUID(), ...page, since: now, until: new Date(deps.now() + LOGIN_MS).toISOString(), account: deps.account(),
-      agent: a ? { id: a.id, kind: a.kind, ...(a.pid === undefined ? {} : { pid: a.pid }), title: plainTitle(a.title.replace(/^[^\p{L}\p{N}[]+/u, '')) } : null
+      id: randomUUID(), ...page, since: now, until: new Date(deps.now() + LOGIN_MS).toISOString(), account: deps.account()
     }])
     deps.notify('Egy ügynök belépésre vár', `${host}: az ügynök böngészőablakában tudsz belépni.`)
-    return 'Szólok a tulajdonosnak. Várj, amíg üzen; addig ne nyúlj a felülethez, és jelszót vagy kódot ne kérj, ne olvass és ne írj be. Ha már nem kell: blue login ' + `${id} --kesz`
+    return `${TOLD[deps.reach()]} ${waitFor(agent)} Jelszót vagy kódot ne kérj, ne olvass és ne írj be. Ha már nem kell: blue login ${id} --kesz`
   }
 
   const SAYS: Record<string, (w: LoginWait) => string> = {
@@ -188,13 +208,11 @@ export function createLogins(deps: LoginDeps) {
     try {
       if (w.agent) {
         const m = await deps.machine()
-        if (!(await m.list()).some((a) => isAgent(w, a))) { drop(w.id); throw new UserError('Ez az ügynök már nincs ott, ezért nem vár tovább.') }
+        if (!(await m.list()).some((a) => isAgent(w, a))) throw new UserError('Ez az ügynök most nincs ott. Nézd meg a gépnél.')
         await m.send(w.agent.id, MESSAGE + say(w), may)
       } else {
-        const b = await deps.browser()
-        if (!(await b.spaces()).some((s) => isSpace(w, s))) { drop(w.id); throw new UserError('Ez a felület már bezárult, ezért nem vár tovább.') }
         if (!may()) throw new UserError('Közben kikapcsoltad.')
-        await b.command('say', w.space, MESSAGE + say(w))
+        answers.set(w.space, MESSAGE + say(w))
       }
     } catch (err) {
       if (err instanceof UserError) throw err
@@ -209,9 +227,10 @@ export function createLogins(deps: LoginDeps) {
 
   return {
     /** The agent says that it waits. */
-    wait: (id: number, what: LoginWhat): Promise<string> => inTurn(() => wait(id, what)),
+    wait: (id: number, what: LoginWhat, from: string | null = null): Promise<string> => inTurn(() => wait(id, what, from)),
     /** …and that it does not any more. */
     done: (id: number): Promise<string> => inTurn(async () => {
+      answers.delete(id)
       const w = waits.find((x) => x.space === id)
       if (!w) return 'Ez a felület nem vár belépésre.'
       drop(w.id)
@@ -219,10 +238,11 @@ export function createLogins(deps: LoginDeps) {
     }),
     list: (): string => {
       const list = waits.filter(stands)
-      return list.length ? list.map((w) => `${w.space}. felület: ${w.what === 'code' ? 'kétlépcsős kódra' : 'belépésre'} vár (${w.host}), ${clock(w.since)} óta`).join('\n') : 'Egyetlen felület sem vár belépésre.'
+      const lines = [...list.map((w) => `${w.space}. felület: ${w.what === 'code' ? 'kétlépcsős kódra' : 'belépésre'} vár (${w.host}), ${clock(w.since)} óta`), ...[...answers].map(([id, text]) => `${id}. felület: ${text}`)]
+      return lines.join('\n') || 'Egyetlen felület sem vár belépésre.'
     },
     look: (): Promise<void> => inTurn(look).catch((err) => deps.log('blue: login look', err)),
-    has: (id: string): boolean => waits.some((w) => w.id === id),
+    has: (id: string): boolean => ended.has(id) || waits.some((w) => w.id === id),
     choose: (id: string, key: string, alive: () => boolean): Promise<void> => inTurn(() => choose(id, key, alive)),
     /** For the phone of this account. Like any question it stands a while before it calls the owner: they may be sitting in front of it. */
     questions(account: string, o: { lead: boolean; words: boolean; watched: boolean }): FarQuestion[] {
@@ -232,6 +252,6 @@ export function createLogins(deps: LoginDeps) {
       return mine.map((w) => loginQuestion(w, o))
     },
     /** The owner has switched the computer off. */
-    clear(): void { era++; if (waits.length) save([]) }
+    clear(): void { era++; answers.clear(); if (waits.length) save([]) }
   }
 }

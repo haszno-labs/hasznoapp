@@ -30,7 +30,7 @@ export interface ControlHandlers {
   /** Which browser spaces wait for the owner's sign-in (login.ts), in words. */
   logins(): string
   /** An agent says that its space waits for the owner, or that it does not any more. */
-  login(space: number, what: 'login' | 'code' | 'done'): Promise<string>
+  login(space: number, what: 'login' | 'code' | 'done', /** The tmux panel it was given in, as the id of an agent. */ from: string | null): Promise<string>
 }
 
 const BODY_MAX = 64_000
@@ -92,8 +92,8 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
       if (req.method === 'GET' && url.pathname === '/phone') return send(200, handlers.phone())
       if (req.method === 'GET' && url.pathname === '/terminal') return send(200, handlers.terminal())
       if (req.method === 'GET' && url.pathname === '/login') return send(200, handlers.logins())
-      const what = url.searchParams.get('what'), space = url.searchParams.get('space') ?? ''
-      if (req.method === 'POST' && url.pathname === '/login' && /^\d{1,9}$/.test(space) && (what === 'login' || what === 'code' || what === 'done')) return send(200, await handlers.login(Number(space), what))
+      const what = url.searchParams.get('what'), space = url.searchParams.get('space') ?? '', from = url.searchParams.get('from') ?? ''
+      if (req.method === 'POST' && url.pathname === '/login' && /^\d{1,9}$/.test(space) && (what === 'login' || what === 'code' || what === 'done')) return send(200, await handlers.login(Number(space), what, /^[\w.-]{1,80}:\d{1,9}$/.test(from) ? `tmux:${from.replace(':', ':%')}` : null))
       const to = url.searchParams.get('to')
       if (req.method === 'POST' && url.pathname === '/phone' && (to === 'on' || to === 'off')) return send(200, await handlers.setPhone(to))
       if (req.method === 'POST' && url.pathname === '/terminal' && (to === 'on' || to === 'off')) return send(200, await handlers.setTerminal(to))

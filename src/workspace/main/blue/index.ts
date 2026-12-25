@@ -2610,15 +2610,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return askGrant('terminal')
     },
     logins: (): string => logins.list(),
-    async login(space: number, what: 'login' | 'code' | 'done'): Promise<string> {
+    async login(space: number, what: 'login' | 'code' | 'done', from: string | null): Promise<string> {
       await ready
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
-      return what === 'done' ? logins.done(space) : logins.wait(space, what)
+      return what === 'done' ? logins.done(space) : logins.wait(space, what, from)
     }
   }
   /** Agents that stand before a sign-in page only the owner can pass. */
   const logins: Logins = createLogins({
     file: path.join(root, 'login-waits.json'), now, browser, machine: () => machine(), account: activeAccount,
+    reach: () => !saved.phone || phone?.status().link !== 'connected' ? 'none' : switches().lead ? 'answer' : 'see',
     notify: main.notify, changed: () => phone?.poke(), log: main.log
   })
   const loginTimer = setInterval(() => { if (saved.machine && !disposed) void logins.look() }, LOGIN_LOOK_MS)
