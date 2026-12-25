@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ArrowLeft, Check, ChevronRight, Copy, Save } from 'lucide-react'
 import type { BlueMessage, BlueRun, BlueState } from '../../types'
 import { cx } from '../shell/ui'
+import { Ideas } from './Ideas'
 import { Markdown } from './Markdown'
 import { changedPages, clock, day, hasChanges, pageName, whoName } from './model'
 import { Btn, Flags, IconBtn, TopBar, type OnError } from './parts'
@@ -90,6 +91,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
     <div>
       <p className="flex min-h-8 items-center text-muted-foreground">{run.state === 'finished' ? 'Kész' : 'Leállítva'}{hasChanges(run) && ` · módosult: ${changedPages(run).map(pageName).join(', ')}`}</p>
       {run.summary ? <Answer>{run.summary}</Answer> : <p className="text-muted-foreground">Ehhez a beszélgetéshez nincs összefoglaló.</p>}
+      {run.ideas && <div className="mt-4"><Ideas ideas={run.ideas} /></div>}
       {run.messages.some((m) => m.picture) && <div className="mt-4 flex flex-col gap-4">{run.messages.map((m) => m.picture && <Shot key={m.picture} runId={run.id} id={m.picture} caption={m.from === 'owner' ? 'A képed' : m.text} />)}</div>}
       <div className="mt-2 -ml-3 flex flex-wrap items-center gap-1">{run.summary && <CopyAnswer text={run.summary} />}<Changes run={run} canUndo={canUndo} onError={onError} /></div>
     </div>

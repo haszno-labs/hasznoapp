@@ -1,6 +1,6 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
-import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
@@ -57,6 +57,8 @@ export interface PhoneState {
   projects?: string[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
+  /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
+  ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -128,6 +130,8 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
     messages,
+    ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
+      list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
       const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser)$|^propose_plan$/.test(s.tool)
@@ -149,6 +153,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
+  if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.

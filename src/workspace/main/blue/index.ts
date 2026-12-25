@@ -19,6 +19,7 @@ import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolC
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
 import { createStanding, farOf, questionId, REPLY, type Far } from './far'
+import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, systemFreeMemory, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
@@ -58,6 +59,8 @@ const stepInput = (args: unknown): string => isObject(args)
 /** How often BLUE looks for questions of the other agents, and how long it may think about one. */
 const ANSWERS_MS = 15_000
 const THINK_MS = 120_000
+/** Eight ideas, or the order of fifty, take longer than an answer. */
+const IDEAS_MS = 5 * 60_000
 /** How often the followed agents are looked at. */
 const FOLLOW_MS = 10_000
 /** A message to a busy panel is tried this often, this many times: ten minutes. */
@@ -71,7 +74,7 @@ const OPEN_STATES = new Set([...BUSY_STATES, 'question', 'permission'])
 const LIMIT_SHOWN_MS = 5 * 60_000
 /** BLUE's tools whose answer holds nothing that others wrote. After any other one, and after an error of these, what it keeps
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
-const OWN_RESULTS = new Set(['remember', 'tell_owner', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest',
+const OWN_RESULTS = new Set(['remember', 'tell_owner', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
   'start_machine', 'propose_plan', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'message_browser', 'pause_browser'])
 /** For BLUE, when the phone closes the computer to it. */
 const PHONE_SWITCH = ' The owner can allow this with the switch „Telefonról is irányíthatja a gépet” in BLUE\'s settings, at the computer only. Tell the owner so in one sentence with tell_owner.'
@@ -184,6 +187,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let phone: Phone | null = null
   /** Goes up when a phone message or shop data comes in: a plan's yes from before does not cover what starts after. */
   let strange = 0
+  /** Ideas are being gathered; and how often in this run. */
+  let thinkingUp: AbortController | null = null, ideaRounds = 0
   /** Agents outside the team that wait for the owner, as last looked; for the small window. */
   let outside = 0
   /** Why no new agent could start, and when that was so. */
@@ -1584,6 +1589,33 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         changed()
         return ok('It is on the owner\'s list.')
       }
+      case 'gather_ideas': {
+        if (r.survey) return refused('This run only looks. Put what you found on the owner\'s list with suggest.')
+        if (thinkingUp) return refused('Ideas are being gathered already. End your turn; you are told when they are ready.')
+        if (ideaRounds >= ROUNDS_MAX) return refused(`At most ${ROUNDS_MAX} rounds of ideas in a run. Work with the lists you have.`)
+        const ask = ideasAsk(args)
+        if (typeof ask === 'string') return refused(ask)
+        // As many at once as the computer and the plan have room for; the others wait for their turn.
+        let atOnce = ask.angles.length
+        while (atOnce && !(await limits.mayStart('claude', atOnce - 1)).ok) atOnce--
+        if (!atOnce) { const room = await roomFor('claude'); if (!room.ok) return refused(room.told); atOnce = 1 }
+        if (thinkingUp || run()?.id !== r.id) return refused('Ideas are being gathered already.')
+        const job = thinkingUp = new AbortController()
+        ideaRounds++
+        void gatherIdeas({ think: (system, prompt, signal) => think(prompt, { system, signal, ms: IDEAS_MS }), show: (ideas) => patch({ ideas }), now, log: main.log }, ask, atOnce, job.signal)
+          .then(async (end) => {
+            if (thinkingUp === job) thinkingUp = null
+            if (!end) return
+            main.notify(end.list.length ? 'BLUE ötletei elkészültek' : 'Az ötletgyűjtés nem sikerült', ask.topic.slice(0, 200))
+            await toldByApp(end.list.length ? `Az ötletlista kész (${end.list.length}). Olvasd el a read_ideas eszközzel.` : 'Az ötletgyűjtés nem sikerült: egy ügynök sem adott használható választ. Mondd el a tulajdonosnak.')
+          })
+          .catch((err) => { if (thinkingUp === job) thinkingUp = null; main.log('blue: ideas', err) })
+        return ok('They are at work, and the owner sees it. End your turn; you are told when the list is ready.')
+      }
+      case 'read_ideas': {
+        if (!r.ideas || r.ideas.state === 'running') return refused(r.ideas ? 'Not ready yet. End your turn; you are told when it is.' : 'There are no ideas yet: use gather_ideas.')
+        return ok({ topic: r.ideas.topic, ideas: r.ideas.list })
+      }
       case 'remember': {
         const res = keeper.memory.propose(saved.account ?? '', { kind: args.kind, text: args.text, project: args.project }, onlyOwnersWords(r, r.readElse !== false))
         if (!res.ok) return refused(res.error)
@@ -1619,6 +1651,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       case 'find_haszno': return findHaszno(args)
       case 'use_haszno': return useHaszno(args)
       case 'finish_run': {
+        if (thinkingUp) return refused('Ideas are still being gathered. End your turn; you are told when they are ready.')
         if (asks.some((a) => a.kind === 'haszno' || (a.kind === 'machine' && a.action === 'plan' && !(r.phone && !fromAfar() && a.id === card?.id)))) return refused('The owner has not answered yet. End your turn; the outcome arrives here as a message.')
         // After a phone message BLUE cannot reach them any more, so it need not wait for them either.
         if (planRuns() && !(r.phone && !fromAfar())) return refused('Agents of the plan are still at work. End your turn; you are told when all have stopped. One that is not needed: close_machine.')
@@ -1995,6 +2028,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     gate = null
     upstream = null
     terminal = null
+    thinkingUp?.abort()
+    thinkingUp = null
+    ideaRounds = 0
     const r = saved.run
     if (r) {
       rmSync(path.join(root, 'runs', r.id), { recursive: true, force: true })
@@ -2004,7 +2040,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // wrote into again and then stopped counts as stopped only. That is known and good enough for the diagnostics.
       reporter.note(r.account ?? saved.account, { kind: 'run', target: r.state === 'finished' ? 'finished' : 'stopped', who: r.scheduled ? 'schedule' : r.survey ? 'survey' : r.phone ? 'phone' : 'owner' })
       void reporter.flush()
-      const done: BlueRun = { ...r, plan: null, state: r.state === 'finished' ? 'finished' : 'stopped', agents: r.agents.map((a) => ({ ...a, state: 'stopped' as const, pane: null })) }
+      const done: BlueRun = { ...r, plan: null, ...(r.ideas ? { ideas: cutOff(r.ideas, new Date(now()).toISOString()) } : {}), state: r.state === 'finished' ? 'finished' : 'stopped', agents: r.agents.map((a) => ({ ...a, state: 'stopped' as const, pane: null })) }
       // A run from before runs were tagged belongs to the key it was running with.
       saved = { ...saved, past: [...saved.past, { ...done, ...(r.account || !saved.account ? {} : { account: saved.account }) }].slice(-20) }
     }
@@ -2043,6 +2079,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, answeredAt: 0, shownAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle', since: now(), given: spoke(a.id), begun: spoke(a.id) })
           watchPanels()
           restorePlan()
+          restoreIdeas()
           return
         } catch (err) {
           if (disposed) return // the app is closing: the team goes on
@@ -2061,6 +2098,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     setSteps((s) => s.state === 'waiting' ? { ...s, state: 'failed' } : s)
     for (const s of plan.steps) if (s.state === 'working' && s.agent) follow(s.agent, s.name)
     if (lost.length) void toldByApp(`Az app újraindult, a terv ezen lépései nem indultak el: ${lost.join(', ')}.`).then(closePlan)
+  }
+  /** The thinkers have ended with the app. */
+  function restoreIdeas(): void {
+    const ideas = run()?.ideas
+    if (ideas?.state !== 'running') return
+    patch({ ideas: cutOff(ideas, new Date(now()).toISOString()) })
+    void toldByApp('Az app újraindult, az ötletgyűjtés félbeszakadt. Ha még kell, indítsd újra.')
   }
   const keeper = createOwner(main, {
     dir: root,
@@ -2451,15 +2495,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
 
   /** One question, one answer: a Claude without tools, that sees nothing but the prompt. */
-  async function think(prompt: string): Promise<string> {
+  async function think(prompt: string, { system = ANSWER_SYSTEM, signal = thinking.signal, ms = THINK_MS } = {}): Promise<string> {
     if (deps.think) return deps.think(prompt)
     const claude = await deps.find('claude')
     if (!claude) throw new Error('no claude')
     mkdirSync(work, { recursive: true, mode: 0o700 })
     const env = teamEnv(process.env)
     return new Promise((resolve, reject) => {
-      const child = execFile(claude, ['-p', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', ANSWER_SYSTEM],
-        { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: THINK_MS, signal: thinking.signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => err ? reject(new Error(`claude: ${err.code ?? err.signal ?? 'failed'}`)) : resolve(out))
+      const child = execFile(claude, ['-p', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
+        { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => err ? reject(new Error(`claude: ${err.code ?? err.signal ?? 'failed'}`)) : resolve(out))
       child.stdin?.on('error', () => undefined)
       child.stdin?.end(prompt)
     })
@@ -2795,6 +2839,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dispose() {
       if (!disposed) saveNow()
       disposed = true
+      thinkingUp?.abort()
       dropLater()
       dropOwnerSays()
       phone?.dispose()

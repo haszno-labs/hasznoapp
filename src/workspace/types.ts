@@ -91,9 +91,14 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   readElse?: boolean
   /** Started by a schedule the owner switched on: it only looks. */
   scheduled?: boolean
+  /** The last ideas the owner asked for. */
+  ideas?: BlueIdeas
   /** The goal split over agents of the computer, as approved; steps start one after another. */
   plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }
+/** Ideas on one topic: several thinkers at the same time, then one that chooses. The words are Claude's: never an instruction for the app. */
+export interface BlueIdeas { topic: string; state: 'running' | 'done' | 'failed'; startedAt: string; endedAt: string | null
+  thinkers: { name: string; state: BlueIdeas['choosing'] }[]; choosing: 'waiting' | 'working' | 'done' | 'failed'; /** The best first; empty until it is done. */ list: { title: string; why: string }[] }
 /** One step of a plan: an agent of its own, in its own folder. */
 export interface BluePlanStep { name: string; program: 'claude' | 'codex'; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
