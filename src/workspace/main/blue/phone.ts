@@ -422,7 +422,11 @@ export function createPhone(deps: PhoneDeps): Phone {
       else if (late()) Object.assign(result, { ok: false, error: tooLate })
       // A stop does no harm twice, so it does not need the note.
       else if (!deps.memory.remember({ id: c.id, ok: null }) && c.kind !== 'stop') Object.assign(result, { ok: false, error: 'A gép nem tudta feljegyezni az üzenetet, ezért nem indult el.' })
-      else await deps.command(c, () => same() && !overtaken() && !late())
+      else {
+        // The server has the owner's own picture: it is not sent back up.
+        if (c.picture) uploaded.add(c.id.toLowerCase())
+        await deps.command(c, () => same() && !overtaken() && !late())
+      }
     } catch (err) {
       deps.log('blue: phone command', err)
       Object.assign(result, { ok: false, error: late() ? tooLate : cut(deps.explain(err), 300) })

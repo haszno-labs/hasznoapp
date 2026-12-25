@@ -222,6 +222,9 @@ test('a picture the owner sends from the phone reaches BLUE with its message, an
   assert.deepEqual(seen.content[1], { type: 'image', data: picture.toString('base64'), mimeType: 'image/jpeg' })
   assert.equal((await r.state()).run!.readElse, true)
   assert.equal((await r.tool('look_at_owner_picture', { id: OTHER })).isError, true)
+  // Named to the phone at once, and not sent back up.
+  await until(t, () => r.phone.state?.messages.some((m) => m.picture === ID) === true)
+  assert.deepEqual(r.phone.pictures, [])
   await r.call('blue.phone', false)
 }))
 
