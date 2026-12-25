@@ -141,11 +141,13 @@ function questioned(i: Record<string, unknown>): Pick<ChatTool, 'title' | 'input
     input: all.flatMap((q) => [...(all.length > 1 ? [str(q.question)] : []), ...list(q.options).filter(isObject).slice(0, 20).map((o) => `- ${str(o.label)}${o.description ? `: ${str(o.description)}` : ''}`)]).join('\n')
   }
 }
+/** Words in a question whose answer is nobody else's, with any ending and wherever they stand: "Mi legyen az admin jelszava?" */
+const ASKS_SECRET = /passw|passphrase|passcode|jelsz|jelmondat|token|secret|(?:api|access|private)[\s_-]*(?:key|kulcs)/i
 /** …and what was answered. A password stands there without the word that says so: that is in the question. */
 function answered(answers: Record<string, unknown>): string {
   const all = Object.entries(answers).slice(0, 10).map(([q, v]) => {
     const a = typeof v === 'string' ? v : list(v).map(str).join(', '), said = `${q.replace(/[?!.\s]+$/, '')}: ${a}`
-    return [q, hideSecrets(said) === said ? a : '[elrejtve]'] as const
+    return [q, !ASKS_SECRET.test(q) && hideSecrets(said) === said ? a : '[elrejtve]'] as const
   })
   return all.length === 1 ? all[0]![1] : all.map(([q, a]) => `${q}\n${a}`).join('\n')
 }

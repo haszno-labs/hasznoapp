@@ -193,6 +193,9 @@ test('an answer to a question about a password is hidden', () => {
   const ask = (question: string, answer: string): string => tool([uses('q1', 'AskUserQuestion', { questions: [{ question, options: [{ label: 'Kihagyom', description: 'Később' }] }] }), result('q1', 'x', { answers: { [question]: answer } })], 'AskUserQuestion').output ?? ''
   assert.equal(ask('Mi legyen a jelszó?', 'nyuszika12'), '[elrejtve]')
   assert.equal(ask('Mi legyen a szín?', 'kék'), 'kék')
+  // The word may stand anywhere in the question, in either language and with any ending.
+  for (const question of ['Mi legyen az admin jelszava?', 'What password should I use for the DB?', 'Which passphrase protects the key?', 'Add meg a jelszót, amivel belépek:', 'Melyik tokent írjam a .env fájlba?', 'Kérem a GitHub TOKEN értékét!', 'What is the client secret of the app?', 'Which API key do I use here?', 'Mi az api-kulcsod a boltban?', 'Mi az API kulcs a teszthez?']) assert.equal(ask(question, 'nyuszika12'), '[elrejtve]', question)
+  for (const question of ['Mi legyen a szín?', 'Hova tegyem a kulcsszavakat?', 'Which key opens the menu?']) assert.equal(ask(question, 'kék'), 'kék', question)
 })
 
 // ── The screen ──────────────────────────────────────────────────────────────
