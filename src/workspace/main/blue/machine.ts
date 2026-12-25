@@ -67,6 +67,8 @@ export interface Machine extends Shells {
   choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean, blocked?: boolean): Promise<void>
   /** Closes a panel BLUE itself opened; any other one is refused. */
   close(id: string): Promise<void>
+  /** The real folder when an agent may be started in it; else it throws, with the reason. */
+  folder(asked: string): string
 }
 /** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
 export class PanelBusy extends Error {}
@@ -447,6 +449,7 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-pane', '-t', pane])
     },
     send,
+    folder: workFolder,
     async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
