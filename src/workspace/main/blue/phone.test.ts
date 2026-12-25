@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; questions?: PhoneState['questions']; workflow?: PhoneState['workflow']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -331,6 +331,24 @@ test('an older server that refuses the ideas still gets the rest', async () => {
   await t.on()
   await t.pass(10)
   assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.ideas, t.sent[1].body.state!.ideas, t.phone.status().link], [2, true, undefined, 'connected'])
+})
+
+test('an older server that refuses the cards of finished work still gets the rest, and a picture is named once it is there', async () => {
+  const card = { id: B, from: 'BLUE', title: 'Kész', live: false, when: 'Holnap.', picture: A, steps: [] }
+  const old = rig()
+  old.tries = [card]
+  old.panels = [{ name: 'Ablak', state: 'working' }]
+  old.respond = (s) => s.body.state?.tries ? new Response('{}', { status: 400 }) : answer()
+  await old.on()
+  await old.pass(10)
+  assert.deepEqual([old.sent.length, !!old.sent[0].body.state!.tries, old.sent[1].body.state!.tries, !!old.sent[1].body.state!.panels, old.phone.status().link], [2, true, undefined, true, 'connected'])
+  const t = rig()
+  t.tries = [card]
+  t.respond = (s) => s.url.endsWith('/device/picture') ? new Response(null, { status: 204 }) : answer()
+  await t.on()
+  await t.pass(1000)
+  const named = t.sent.filter((s) => s.body.state).map((s) => s.body.state!.tries![0]!.picture)
+  assert.deepEqual([named[0], named.at(-1)], [undefined, A])
 })
 
 test('a reply is taken in its own shape only', () => {
