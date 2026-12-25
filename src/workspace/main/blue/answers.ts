@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import type { BlueAnswer, BlueWaiting } from '../../types'
 import { WATCHED_MS } from './far'
 import { cleanText, isObject, oneLine, visible } from './logic'
-import { hideSecrets, PanelBusy } from './machine'
+import { hideSecrets, notSure, PanelBusy } from './machine'
 import { fold } from './memory'
 
 /** A question stands this long before BLUE looks at it: the owner may be about to answer. */
@@ -134,7 +134,7 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { /** seen: what
       if (!alive()) return
       if (err instanceof PanelBusy && deps.now() - e.at < BUSY_MS) return // the next look tries again
       deps.log('blue: answer to an agent', err)
-      return toOwner(e, 'BLUE válasza nem ért oda hozzá.')
+      return toOwner(e, notSure(err) ? 'Nem biztos, hogy BLUE válasza odaért hozzá.' : 'BLUE válasza nem ért oda hozzá.')
     }
     e.state = 'answered'
     e.at = deps.now()

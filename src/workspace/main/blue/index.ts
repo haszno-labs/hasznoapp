@@ -27,7 +27,7 @@ import {
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
-import { createMachine, hideSecrets, LEAVE_IT, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
+import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
@@ -73,9 +73,12 @@ const THINK_MS = 120_000
 const IDEAS_MS = 5 * 60_000
 /** How often the followed agents are looked at. */
 const FOLLOW_MS = 10_000
-/** A message to a busy panel is tried this often, this many times: ten minutes. */
-const RETRY_MS = 15_000
-const RETRIES = 40
+/** A message to a busy panel is tried again after these seconds, then every ten, for ten minutes: most panels are free in a moment. */
+const RETRY_S = [1, 1, 2, 2, 3, 5, 6]
+const RETRIES = RETRY_S.length + 58
+/** What became of a message that send() has thrown for. */
+const notGone = (err: unknown): string => notSure(err) ? 'Nem biztos, hogy megérkezett' : 'Nem ment el'
+const retryIn = (left: number): number => (RETRY_S[RETRIES - left] ?? 10) * 1000
 /** BLUE is told of a command that ends within this together with the yes; a longer one is reported when it ends. */
 const COMMAND_WAIT_MS = 45_000
 /** Panels say working; fcc-worker has its own words. */
@@ -773,7 +776,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const NO_PROMPT = 'No choice is open in that panel, or it cannot be shown whole (too long, or it holds something like a password). Then only its owner answers it, in the panel.'
   /** The yes was for this agent; after a restart of tmux its id may belong to another one. */
   async function sameAgent(m: Machine, to: MachineAgent): Promise<void> {
-    if (!(await m.list()).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid)) throw new UserError('That agent is gone.')
+    if (!await m.same(to)) throw new UserError('That agent is gone.')
   }
   async function closeMachine(m: Machine, id: string, to: MachineAgent | undefined): Promise<ToolResult> {
     if (to && !to.own) {
@@ -1195,7 +1198,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!alive()) throw new UserError(GONE)
     note(BLUE_ID, 'machine', `${s.name}: ${s.task}`)
     try { await m.send(to.id, `[BLUE üzenete] A tulajdonos által jóváhagyott terv feladata neked: ${s.task}`, alive) } catch (err) {
-      note(BLUE_ID, 'machine', `Nem ment el: ${s.name}`)
+      note(BLUE_ID, 'machine', `${notGone(err)}: ${s.name}`)
       if (err instanceof PanelBusy) throw busy()
       throw err
     }
@@ -1259,8 +1262,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     },
     open: openStep,
     async failed(name, err) {
-      note(BLUE_ID, 'machine', `Nem indult el: ${name}`)
-      await toldByApp(`A terv egyik lépése nem indult el: ${name}.${!run()?.phone && err instanceof Error ? ` ${err.message.split(' On its screen:')[0]}` : ''}`)
+      note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy elindult' : 'Nem indult el'}: ${name}`)
+      await toldByApp(`${notSure(err) ? 'A terv egyik lépéséről nem tudni, hogy elindult-e' : 'A terv egyik lépése nem indult el'}: ${name}.${!run()?.phone && err instanceof Error ? ` ${err.message.split(' On its screen:')[0]}` : ''}`)
     },
     note: (text) => note(BLUE_ID, 'machine', text),
     told: toldByApp,
@@ -1522,7 +1525,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (era !== act.era) throw new UserError(GONE)
     note(BLUE_ID, 'machine', act.said)
     try { return await act.go(m) } catch (err) {
-      if (era === act.era) note(BLUE_ID, 'machine', `Nem sikerült: ${act.title}`)
+      if (era === act.era) note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'}: ${act.title}`)
       throw err
     }
   }
@@ -1532,8 +1535,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const job = perform(act).then(
       async (said) => { if (era === act.era) await toldByApp(ask.action === 'command' ? `Jóváhagyva: ${short(ask.details[0].value, 200)}. ${said}` : `Jóváhagyva, lefutott: ${ask.title}. ${said}`) },
       async (err: unknown) => {
-        if (era === act.era) await toldByApp(run()?.phone ? `Nem sikerült: ${ask.title}.` : `Nem sikerült (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}`)
-        throw new UserError(`Nem sikerült: ${ask.title}. Nézd meg a paneljét.`)
+        const how = notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'
+        if (era === act.era) await toldByApp(run()?.phone ? `${how}: ${ask.title}.` : `${how} (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}`)
+        throw new UserError(`${how}: ${ask.title}. Nézd meg a paneljét.`)
       })
     if (ask.action !== 'start' && ask.action !== 'plan' && ask.action !== 'merge' && ask.action !== 'command') return job
     // These can take a minute: neither the window's call nor a stop from the phone waits for it.
@@ -1669,7 +1673,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const far: PhoneAsk = { id: ask.id, title: 'Üzenet egy másik ügynöknek', why: 'BLUE ezt küldené el neki. Ha igent mondasz, az az ügynök megkapja, és dolgozhat rajta.', risk: 'normal',
       details: [{ label: 'Ügynök', value: to ? farName(to) : farSpace(ask.agent.slice(4)) }, { label: 'Üzenet', value: ask.text }] }
     if (covered(to) || (saved.machineFree && !run()?.phone && !run()?.sawShopData) || (rule && ruled(rule))) {
-      return ok(await deliver(ask) ? 'Sent.' : 'Queued: its owner is typing or scrolling there. It is tried again for 10 minutes and you are told if it cannot be delivered; do not send it again.')
+      return ok(SENT[await deliver(ask)])
     }
     if (asks.filter((a) => a.kind === 'message').length >= ASKS_MAX) return refused('The owner has not answered your earlier messages yet.')
     if (rule) askRules.set(ask.id, rule)
@@ -1677,30 +1681,38 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     newAsk(ask)
     return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.')
   }
-  async function typedTo(ask: BlueMessageAsk, began: number): Promise<void> {
+  const failedTo = (to: string, err: unknown): string => notSure(err) ? `Nem biztos, hogy az üzenet megérkezett (${to}). Nézd meg a paneljét, mielőtt újra küldöd.`
+    : `Az üzenet nem ment el (${to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`
+  const SENT = {
+    typed: 'Sent.',
+    mail: 'Sent through cue, past its input line, which is taken: the agent gets it at its next step, or once its open question is answered. Do not send it again.',
+    later: 'Queued: its owner is typing or scrolling there. It is tried again for 10 minutes and you are told if it cannot be delivered; do not send it again.'
+  }
+  async function typedTo(ask: BlueMessageAsk, began: number): Promise<'typed' | 'mail'> {
     const m = await machine()
     const to = letters.get(ask)?.to
     if (to) await sameAgent(m, to)
-    await m.send(ask.agent, `[BLUE üzenete] ${ask.text}`, () => era === began)
+    return await m.send(ask.agent, `[BLUE üzenete] ${ask.text}`, () => era === began, true) ?? 'typed'
   }
-  /** Written down before it is typed, so nothing is ever sent without a trace. False: the panel is busy, it goes later. */
-  async function deliver(ask: BlueMessageAsk): Promise<boolean> {
+  /** Written down before it is typed, so nothing is ever sent without a trace. 'later': the panel is busy, and it has no mailbox. */
+  async function deliver(ask: BlueMessageAsk): Promise<keyof typeof SENT> {
     note(BLUE_ID, 'machine', `${ask.to}: ${ask.text}`)
     const began = era
     const ego = ask.agent.startsWith('ego:')
+    let way: 'typed' | 'mail' = 'typed'
     try {
       if (ego) await (await browser()).command('say', Number(ask.agent.slice(4)), ask.text)
-      else await typedTo(ask, began)
+      else way = await typedTo(ask, began)
     } catch (err) {
       if (err instanceof PanelBusy) {
         if (era === began) sendLater(ask, RETRIES, began)
-        return false
+        return 'later'
       }
-      note(BLUE_ID, 'machine', `Nem ment el: ${ask.to}`)
+      note(BLUE_ID, 'machine', `${notGone(err)}: ${ask.to}`)
       throw err
     }
     if (!ego && era === began) sentTo(ask)
-    return true
+    return way
   }
   function sendLater(ask: BlueMessageAsk, left: number, began: number): void {
     const timer = setTimeout(() => {
@@ -1710,11 +1722,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         async (err: unknown) => {
           if (era !== began) return
           if (err instanceof PanelBusy && left > 1) return sendLater(ask, left - 1, began)
-          note(BLUE_ID, 'machine', `Nem ment el: ${ask.to}`)
+          note(BLUE_ID, 'machine', `${notGone(err)}: ${ask.to}`)
           heardOthers()
-          await toldByApp(`Az üzenet nem ment el (${ask.to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`)
+          await toldByApp(failedTo(ask.to, err))
         })
-    }, RETRY_MS)
+    }, retryIn(left))
     timer.unref()
     retries.add(timer)
   }
@@ -2953,6 +2965,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { agents, far: { panels } } = seenFar
     return works.list(agents, 0, phone?.watched() === true).then((list) => workOf(list, panels, seenProjects?.all ?? []), (err) => { main.log('blue: work for the phone', err); return [] })
   }
+  const NOT_SURE_THERE = 'Elküldtem, de nem látom, hogy az ügynök megkapta-e. Nézd meg a gépnél, mielőtt újra küldöd.'
   const BUSY_THERE = 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.'
   /** The owner's own words, from the phone, to the agent that asked. Into its input line only: never as the key of a prompt. */
   async function replyTo(id: string, text: string, alive: () => boolean): Promise<void> {
@@ -2967,7 +2980,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await m.send(w.id, REPLY + text, may)
     } catch (err) {
       main.log('blue: phone reply', err)
-      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : notSure(err) ? NOT_SURE_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
   }
@@ -3011,7 +3024,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await m.send(to.id, MESSAGE + text, may)
     } catch (err) {
       main.log('blue: phone message', err)
-      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : notSure(err) ? NOT_SURE_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
   }
@@ -3202,6 +3215,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const which = agentId(id)
     try { return visible(await m.read(which)) } catch { throw new UserError('Nem sikerült elolvasni: lehet, hogy a panel már bezárult.') }
   })
+  const NOT_SURE = 'Az üzenetet beírtam, de nem látom, hogy az ügynök megkapta-e. Nézd meg a paneljét, mielőtt újra küldöd.'
   const NOT_SENT = 'Az üzenet nem ment el: az ügynök épp kérdez valamit, vagy már nem fut. Nézd meg a paneljét.'
   function sayLater(to: MachineAgent, text: string, left: number, began: number): void {
     const timer = setTimeout(() => {
@@ -3214,9 +3228,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (ownerEra !== began) return
         if (err instanceof PanelBusy && left > 1) return sayLater(to, text, left - 1, began)
         main.log('blue: say', err)
-        main.notify('Az üzeneted nem ment el', `${short(to.title || to.id, 80)}: nézd meg a paneljét.`)
+        main.notify(notSure(err) ? 'Nem biztos, hogy az üzeneted megérkezett' : 'Az üzeneted nem ment el', `${short(to.title || to.id, 80)}: nézd meg a paneljét.`)
       })
-    }, RETRY_MS)
+    }, retryIn(left))
     timer.unref()
     ownerRetries.add(timer)
   }
@@ -3232,7 +3246,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await m.send(which, text, () => ownerEra === began)
       return 'sent'
     } catch (err) {
-      if (!(err instanceof PanelBusy) || ownerEra !== began) { main.log('blue: say', err); throw new UserError(NOT_SENT) }
+      if (!(err instanceof PanelBusy) || ownerEra !== began) { main.log('blue: say', err); throw new UserError(notSure(err) ? NOT_SURE : NOT_SENT) }
       sayLater(to, text, RETRIES, began)
       return 'queued'
     }
@@ -3440,12 +3454,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     if (ask.kind === 'machine') return decideMachine(ask, act!, yes)
     if (!yes) return toldByApp(`A tulajdonos nem engedte elküldeni ezt az üzenetet: ${ask.to}. Ne küldd újra.`)
-    let sent: boolean
-    try { sent = await deliver(ask) } catch (err) {
-      await toldByApp(`Az üzenet nem ment el (${ask.to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`)
-      throw new UserError('Az üzenet nem ment el: az ügynök épp mást csinál, vagy kérdez valamit. Nézd meg a paneljét.')
+    let way: keyof typeof SENT
+    try { way = await deliver(ask) } catch (err) {
+      await toldByApp(failedTo(ask.to, err))
+      throw new UserError(notSure(err) ? NOT_SURE : 'Az üzenet nem ment el: az ügynök épp mást csinál, vagy kérdez valamit. Nézd meg a paneljét.')
     }
-    await toldByApp(sent ? `Az üzenet elment: ${ask.to}.` : `Az üzenet sorban áll (${ask.to}): a panel most foglalt. 10 percig próbálom, és szólok, ha nem ment el. Ne küldd újra.`)
+    await toldByApp(way === 'typed' ? `Az üzenet elment: ${ask.to}.` : way === 'mail' ? `Az üzenet a cue-n át ment el (${ask.to}), mert a beviteli sora foglalt: az ügynök a következő lépésénél kapja meg. Ne küldd újra.` : `Az üzenet sorban áll (${ask.to}): a panel most foglalt. 10 percig próbálom, és szólok, ha nem ment el. Ne küldd újra.`)
   }
   main.handle('blue.answer', (id, yes) => answerAsk(String(id), yes === true))
   /** The owner's answer, from the window or, while the switch holds, from the phone (startForPhone). No tool of BLUE and no `blue` command leads here. */
