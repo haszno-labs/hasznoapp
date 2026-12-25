@@ -16,12 +16,14 @@ export interface RuleAsk {
   folder: string
   /** For message and interrupt: BLUE itself opened that agent. */
   own?: boolean
+  /** For start: the agent gets a work tree of its own. Where it works in the folder itself, that is another thing to allow. */
+  ownTree?: boolean
   risk: 'normal' | 'high'
   /** The run holds a message from the phone, or has read shop data. */
   phone?: boolean
   sawShopData?: boolean
 }
-export interface Rule { id: string; action: RuleAction; program: 'claude' | 'codex'; /** real path */ folder: string; at: string; used: number; /** When it ends by itself. */ until: string }
+export interface Rule { id: string; action: RuleAction; program: 'claude' | 'codex'; /** real path */ folder: string; ownTree?: true; at: string; used: number; /** When it ends by itself. */ until: string }
 
 export const YES_BEFORE_OFFER = 3
 export const RULE_DAYS = 30
@@ -31,17 +33,19 @@ const COUNTS_MAX = 100
 const FILE_MAX = 300_000
 const DAY = 86_400_000
 
-type Target = Pick<Rule, 'action' | 'program' | 'folder'>
+type Target = Pick<Rule, 'action' | 'program' | 'folder' | 'ownTree'>
 /** yes: how many in a row; `offer` is the id the owner's click sends back. */
 interface Count extends Target { offer: string; yes: number; at: string }
 interface Stored { rules: Omit<Rule, 'until'>[]; counts: Count[] }
 
 const isAction = (v: unknown): v is RuleAction => v === 'start' || v === 'message' || v === 'interrupt'
 const isProgram = (v: unknown): v is 'claude' | 'codex' => v === 'claude' || v === 'codex'
-const isTarget = (v: unknown): v is Record<string, unknown> & Target => isObject(v) && isAction(v.action) && isProgram(v.program) && typeof v.folder === 'string' && path.isAbsolute(v.folder)
+const isTarget = (v: unknown): v is Record<string, unknown> & Target => isObject(v) && isAction(v.action) && isProgram(v.program) && typeof v.folder === 'string' && path.isAbsolute(v.folder) && (v.ownTree === undefined || v.ownTree === true)
 const isCounted = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 const isTime = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v))
-const same = (a: Target, b: Target): boolean => a.action === b.action && a.program === b.program && a.folder === b.folder
+const near = (a: Target, b: Target): boolean => a.action === b.action && a.program === b.program && a.folder === b.folder
+const same = (a: Target, b: Target): boolean => near(a, b) && a.ownTree === b.ownTree
+const tree = (t: Pick<Rule, 'ownTree'>): Pick<Rule, 'ownTree'> => t.ownTree ? { ownTree: true } : {}
 
 export interface Rules {
   /** The owner said yes to this. Returns the id to offer "ezt többé ne kérdezd" with, or null. */
@@ -70,7 +74,7 @@ export function createRules(deps: { dir: string; now?: () => Date; id?: () => st
     if (typeof ask.folder !== 'string' || !path.isAbsolute(ask.folder)) return null
     try {
       const folder = realpathSync.native(ask.folder)
-      return statSync(folder).isDirectory() ? { action, program, folder } : null
+      return statSync(folder).isDirectory() ? { action, program, folder, ...(action === 'start' && ask.ownTree ? { ownTree: true as const } : {}) } : null
     } catch { return null }
   }
 
@@ -79,9 +83,9 @@ export function createRules(deps: { dir: string; now?: () => Date; id?: () => st
     if (!isObject(v) || v.version !== 1) return { rules: [], counts: [] }
     return {
       rules: (Array.isArray(v.rules) ? v.rules as unknown[] : []).flatMap((r): Stored['rules'] => isTarget(r) && typeof r.id === 'string' && isTime(r.at) && isCounted(r.used) && current(r.at) && r.used < RULE_USES
-        ? [{ id: r.id, action: r.action, program: r.program, folder: r.folder, at: r.at, used: r.used }] : []),
+        ? [{ id: r.id, action: r.action, program: r.program, folder: r.folder, ...tree(r), at: r.at, used: r.used }] : []),
       counts: (Array.isArray(v.counts) ? v.counts as unknown[] : []).flatMap((c): Count[] => isTarget(c) && typeof c.offer === 'string' && isTime(c.at) && isCounted(c.yes) && current(c.at)
-        ? [{ offer: c.offer, action: c.action, program: c.program, folder: c.folder, yes: c.yes, at: c.at }] : [])
+        ? [{ offer: c.offer, action: c.action, program: c.program, folder: c.folder, ...tree(c), yes: c.yes, at: c.at }] : [])
     }
   }
   const save = (account: string, s: Stored): void => writeJson(file(account), { version: 1, rules: s.rules.slice(-RULES_MAX), counts: s.counts.slice(-COUNTS_MAX) }, FILE_MAX)
@@ -104,14 +108,15 @@ export function createRules(deps: { dir: string; now?: () => Date; id?: () => st
       const t = target({ ...ask, risk: 'normal', phone: false, sawShopData: false })
       if (!t) return
       const s = load(account)
-      save(account, { rules: s.rules.filter((r) => !same(r, t)), counts: s.counts.filter((c) => !same(c, t)) })
+      // …and a no to the one kind of start is a no to the other.
+      save(account, { rules: s.rules.filter((r) => !near(r, t)), counts: s.counts.filter((c) => !near(c, t)) })
     },
     accept(account, offer) {
       if (!isAccount(account)) return null
       const s = load(account)
       const count = s.counts.find((c) => c.offer === offer && c.yes >= YES_BEFORE_OFFER)
       if (!count) return null
-      const rule = { id: id(), action: count.action, program: count.program, folder: count.folder, at: now().toISOString(), used: 0 }
+      const rule = { id: id(), action: count.action, program: count.program, folder: count.folder, ...tree(count), at: now().toISOString(), used: 0 }
       save(account, { rules: [...s.rules.filter((r) => !same(r, count)), rule], counts: s.counts.filter((c) => c !== count) })
       return shown(rule)
     },

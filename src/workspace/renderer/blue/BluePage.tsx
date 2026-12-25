@@ -1,5 +1,5 @@
 // BLUE's page: the sidebar and one reading column — the start screen, the running team or an earlier conversation.
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Modal, cx, errorText } from '../shell/ui'
@@ -15,13 +15,13 @@ import { Team, type Tab } from './Team'
 import { Timeline } from './Timeline'
 import { MicShown } from './Voice'
 import { Work, useWork } from './Work'
-import { countOf } from './workRows'
 
 const PANELS_KEY = 'blue.panels'
 export type Screen = 'talk' | 'machine' | 'work' | 'timeline' | 'knowledge'
 const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
-export function BluePage() {
+/** onShown: the first view is on the screen. memo: the projects and terminals of the workspace do not draw this page again. */
+export const BluePage = memo(function BluePage({ onShown }: { onShown: () => void }) {
   const [state, setState] = useState<BlueState | null>(null)
   const [error, setError] = useState('')
   const [shops, setShops] = useState<BlueShop[]>([])
@@ -53,6 +53,13 @@ export function BluePage() {
     const off = api.blue.onState(setState)
     return () => { window.removeEventListener('focus', load); off() }
   }, [])
+  const shown = state !== null || error !== ''
+  useEffect(() => {
+    if (!shown) return
+    // A hidden window has no idle time, so not later than a second.
+    const id = requestIdleCallback(onShown, { timeout: 1000 })
+    return () => cancelIdleCallback(id)
+  }, [shown, onShown])
   const account = state?.account ?? null
   const runId = state?.run?.id
   // Another account has other webshops: the old list goes at once, and an answer that was still on its way is dropped.
@@ -99,7 +106,7 @@ export function BluePage() {
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={countOf(work.view?.works ?? [], 'working')} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
+      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
       onCurrent={openCurrent} onPast={openPast}
       onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}
@@ -126,4 +133,4 @@ export function BluePage() {
         <Btn danger onClick={() => stop(question)}>{question === 'new' ? 'Leállítás és új' : 'Leállítás'}</Btn></div>
     </div></Modal>}
   </section>
-}
+})

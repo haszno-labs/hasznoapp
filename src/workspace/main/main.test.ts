@@ -9,7 +9,7 @@ import { installArtifacts, titleOf } from './artifacts'
 import { installChanges } from './changes'
 import { installRaces } from './races'
 import { branchName, installRepos, parseWorktrees } from './repos'
-import { appendHistory, command, installTerminals, terminalEnv } from './terminals'
+import { appendHistory, command, installTerminals, terminalEnv, typedDraft } from './terminals'
 import { parseCodexUsage } from './usage'
 
 // realpathSync.native also expands Windows 8.3 short names (C:\\Users\\RUNNER~1 → runneradmin); the JS realpathSync does not.
@@ -190,6 +190,8 @@ test('follows an agent through its hooks, and knows when only the shell is left'
   const activity = (): unknown[] => events.filter((e) => e[0] === 'terminals.activity' && e[1] === t.id).map((e) => e[2])
   await until(() => activity().includes('done'))
   assert.deepEqual(activity(), ['working', 'done'])
+  // Where it stands counts too, an agent's terminal like any other; shells() leaves these out.
+  assert.deepEqual([[...new Set(terminals.folders())], terminals.shells().length], [[repo], 0])
   assert.deepEqual(notes.at(-1), ['Claude Code elkészült', 'bolt'])
   assert.equal(existsSync(path.join(box, 'feltort')), false)
   assert.ok((await call<string>('terminals.history', t.id)).includes(JSON.stringify(` ${goal}`)))
@@ -202,6 +204,10 @@ test('follows an agent through its hooks, and knows when only the shell is left'
   await until(() => events.some((e) => e[0] === 'terminals.activity' && e[1] === t.id && e[3] === false))
   const [now] = await call<TerminalInfo[]>('terminals.list')
   assert.deepEqual([now!.running, now!.agent], [true, false])
+  if (process.platform === 'linux') {
+    await call('terminals.write', t.id, 'cd src\r')
+    await until(() => terminals.folders().includes(path.join(repo, 'src')))
+  }
   await call('terminals.close', t.id)
 })
 
@@ -225,7 +231,9 @@ test('continues the conversations after a restart', unix, async () => {
   terminals.dispose()
   const again = installTerminals(main, () => repos)
   try {
-    const list = await call<TerminalInfo[]>('terminals.list')
+    // BLUE's page may open its own terminal before the window asks for the list: the saved ones are still there.
+    await again.attach({ title: 'BLUE', file: '/bin/cat', args: [], cwd: box })
+    const list = (await call<TerminalInfo[]>('terminals.list')).filter((t) => t.worktreeId !== 'blue')
     assert.deepEqual(list.map((t) => [t.worktreeId, t.kind]), before.map((t) => [t.worktreeId, 'claude']))
     await until(async () => (await call<string>('terminals.history', list[0]!.id)).includes('ARGS ["--resume"'))
   } finally { again.dispose() }
@@ -250,4 +258,10 @@ test('reads the newest Codex limits and treats a past reset as unused', () => {
   assert.deepEqual([fresh.state, fresh.plan, fresh.windows[0]!.label, fresh.windows[0]!.usedPct], ['limited', 'prolite', '7 nap', 100])
   assert.deepEqual(parseCodexUsage(line(100), at + 200_000)!.windows[0], { label: '7 nap', usedPct: 0, resetsAt: null })
   assert.equal(parseCodexUsage('{}'), null)
+})
+
+test('a line that is not sent yet counts as a draft; what the terminal answers by itself does not', () => {
+  for (const data of ['a', 'git status', '\x1b[200~beillesztett\x1b[201~', '\x7f', 'x\ry']) assert.equal(typedDraft(data), true, JSON.stringify(data))
+  for (const data of ['\r', 'ls\r', '\x03', '\x04']) assert.equal(typedDraft(data), false, JSON.stringify(data))
+  for (const data of ['', '\x1b', '\x1b[I', '\x1b[O', '\x1b[A', '\x1bOB', '\x1b[12;40R', '\x1b[?1;2c', '\x1b]11;rgb:0a0a/0a0a/0a0a\x07']) assert.equal(typedDraft(data), null, JSON.stringify(data))
 })

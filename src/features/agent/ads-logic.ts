@@ -122,7 +122,7 @@ export function describeAdsApproval(tool: string, input: Record<string, unknown>
     case 'ads_negative_keywords_add': {
       const keywords = Array.isArray(i.keywords) ? i.keywords.filter((k): k is string => typeof k === 'string') : []
       title = `Kizáró kulcsszavak hozzáadása${campaignPart}`
-      lines.push(`Egyezés: ${text(i.match) ?? 'phrase'}`, `Kulcsszavak (${keywords.length}): ${keywords.slice(0, 10).join(', ')}${keywords.length > 10 ? ', …' : ''}`)
+      lines.push(`Egyezés: ${text(i.match) ?? 'phrase'}`, `Kulcsszavak (${keywords.length}): ${keywords.join(', ')}`)
       break
     }
     case 'ads_sync_spend':

@@ -7,7 +7,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BrowserSpace } from './browser'
 import { createLogins, hostOf, LOGIN_MS, loginQuestion, pageTitle, plainTitle, RENEW_MS, TAKEN_LOOKS, type LoginDeps } from './login'
-import { PanelBusy, type MachineAgent } from './machine'
+import { NotSure, PanelBusy, type MachineAgent } from './machine'
 import { agent, rig, skip, until } from './rig.test'
 
 const space = (n: number, more: Partial<BrowserSpace> = {}): BrowserSpace => ({ id: n, name: `munka ${n}`, ownership: 'agentDelegatedToUser', title: 'Bejelentkezés', url: 'https://belepes.pelda.hu/login', pane: { id: `%${n}`, socket: '/tmp/tmux-1000/default' }, ...more })
@@ -127,6 +127,9 @@ test('an answer that did not get there leaves the question; an agent outside tmu
   const [one, two] = logins.questions('fiok', LEAD)
   w.fail = new PanelBusy('typing')
   await assert.rejects(logins.choose(one.id, '2', alive), /gépel vagy görget/)
+  // It may have arrived: the owner is not told that it did not.
+  w.fail = new NotSure('typed, not seen to go')
+  await assert.rejects(logins.choose(one.id, '2', alive), /nem látom, hogy az ügynök megkapta-e/)
   await assert.rejects(logins.choose(one.id, '9', alive), /nincs ilyen válasz/)
   assert.equal(logins.questions('fiok', LEAD).length, 2)
   await logins.choose(two.id, '3', alive)

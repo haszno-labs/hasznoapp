@@ -5,7 +5,7 @@ import { appendHeard, daysText, firstScreen, mayTakeFocus, otherHits, ruleText, 
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
 const base: BlueState = {
-  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false, machineAnswers: false, machineTerminal: false, goals: '', answers: [], asks: [], starts: [],
+  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false, machineAnswers: false, machineTerminal: false, goals: '', answers: [], asks: [], starts: [], tidy: null,
   suggestions: [{ id: 's1', at: '2026-12-24T06:00:00Z', shop: null, page: null, title: 'Képek', why: 'Nagyok.', task: 'Kicsinyítsd.', sawMachine: false }],
   daily: false, phone: { on: false, link: 'off', note: null, address: '' }, attachCommand: '', memories: [], rules: [], offers: [], schedules: [], digest: null, limit: null, mini: false
 }
@@ -29,6 +29,8 @@ test('nothing is said twice', () => {
   assert.equal(firstScreen({ ...base, digest }, [agent, { ...agent, id: 'w2' }]).items[0]?.kind, 'waiting')
 })
 test('rules, days, notes, dictation and history', () => {
+  assert.equal(ruleText({ action: 'start', program: 'claude', ownTree: true }), 'Új Claude Code ügynök indítása saját munkafában')
+  assert.equal(ruleText({ action: 'start', program: 'claude' }), 'Új Claude Code ügynök indítása közvetlenül a mappában')
   assert.equal(ruleText({ action: 'message', program: 'codex' }), 'Üzenet egy BLUE által indított Codex ügynöknek')
   assert.equal(daysText([1, 2, 3, 4, 5]), 'hétköznap')
   assert.equal(daysText([0, 1]), 'hétfő, vasárnap')

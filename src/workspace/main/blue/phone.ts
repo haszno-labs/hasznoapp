@@ -1,7 +1,7 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { OwnPull } from './repo'
-import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion, FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
@@ -70,8 +70,11 @@ export interface PhoneState {
   work?: FarWork[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
+  app?: PhoneApp
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
+  /** A workflow on the computer. title null, and the names only numbered: the words stay there. id: also for its stop. */
+  workflow?: Omit<BlueWorkflow, 'title' | 'phases' | 'mark'> & { title: string | null; phases: { title: string | null; agents: { name: string; state: BlueWorkflow['phases'][number]['agents'][number]['state']; free: boolean; startedAt?: string; endedAt?: string; said?: string }[] }[] }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -81,8 +84,10 @@ export interface PhoneState {
 }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
-/** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
+/** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
+export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
+/** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -185,9 +190,11 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     messages,
     ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
+    ...(r?.workflow ? { workflow: { id: r.workflow.id, title: words ? out(r.workflow.title, 80) : null, state: r.workflow.state, startedAt: r.workflow.startedAt, endedAt: r.workflow.endedAt, phases: r.workflow.phases.map((p) => ({ title: words ? out(p.title, 60) : null,
+      agents: p.agents.map((a, i) => ({ name: words ? out(a.name, 80) : `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...(words && a.said ? { said: out(a.said, 600) } : {}) })) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_command|list_work|remove_work)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|remove_work)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),
@@ -213,6 +220,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   if (state.pulls && tooBig()) delete state.pulls
   if (state.chats && tooBig()) delete state.chats
   if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
+  if (state.workflow && tooBig()) state.workflow = { ...state.workflow, phases: state.workflow.phases.map((p) => ({ ...p, agents: p.agents.map(({ said: _said, ...a }) => a) })) }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -225,9 +233,9 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
-  if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
+  if (v.kind === 'stop' || v.kind === 'update') return { id: v.id, kind: v.kind, text: '', shop: null }
   if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
   // ask: the open choice; text: the number of one of its options.
   if (v.kind === 'choose') return typeof v.text === 'string' && /^[1-9]$/.test(v.text) && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'choose', text: v.text, shop: null, ask: v.ask.toLowerCase() } : null
@@ -274,6 +282,8 @@ export interface Phone {
   set(on: boolean): Promise<void>
   /** Something the phone shows may have changed. */
   poke(): void
+  /** A command of the phone is being carried out, or waits for its turn. */
+  busy(): boolean
   /** The owner has the phone page open. */
   watched(): boolean
   /** The app is closing: nothing more starts, the link stays. */
@@ -311,7 +321,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   const videos = new Set<string>()
   let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity, handsUntil = -Infinity
   /** The same for the pull requests alone, and for the pieces of work: a title or name the server refuses must not cost the rest. */
-  let pullsUntil = -Infinity, workUntil = -Infinity
+  let pullsUntil = -Infinity, workUntil = -Infinity, appUntil = -Infinity, flowUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -364,6 +374,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     missed.clear()
     noPicturesUntil = -Infinity
     workUntil = -Infinity; pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
+    appUntil = -Infinity; flowUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -502,8 +513,10 @@ export function createPhone(deps: PhoneDeps): Phone {
     urgent = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
+    if (deps.now() < flowUntil) delete state.workflow
     if (deps.now() < workUntil) delete state.work
     if (deps.now() < pullsUntil) delete state.pulls
+    if (deps.now() < appUntil) delete state.app
     if (deps.now() < Math.max(handsUntil, untimedUntil, leanUntil, plainUntil)) {
       state.panels &&= state.panels.map(({ takes: _takes, ...p }) => p)
       // An older server cuts off longer words, and its page cannot answer a choice.
@@ -555,6 +568,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     }
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
+    if (status === 400 && state.workflow) { flowUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && state.app) { appUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.work) { workUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.panels?.some((p) => p.takes) || state.questions?.some((q) => q.options))) { handsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
@@ -613,7 +628,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }
@@ -641,6 +656,7 @@ export function createPhone(deps: PhoneDeps): Phone {
 
   return {
     status: () => ({ link, note }),
+    busy: () => running !== null || queued.size > 0,
     set(next) {
       if (dead) return Promise.resolve()
       if (next) {

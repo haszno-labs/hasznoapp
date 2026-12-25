@@ -81,8 +81,7 @@ export async function openComputer(deps: {
   }
   /** Between the card and the yes another program may have come into the same panel. */
   async function still(m: Machine, was: MachineAgent): Promise<void> {
-    const is = await agentOf(m, was.id)
-    if (is.kind !== was.kind || is.pid !== was.pid) throw new Error('Another agent runs in that panel now. Look at list_agents again.')
+    if (!await m.same(was)) throw new Error('Another agent runs in that panel now, or none. Look at list_agents again.')
   }
   /** Exactly the words of the card are sent (one line, no file marks, as the panel gets them), so nothing may be hidden or cut off. */
   function words(v: unknown, what: string, label: string): string {
@@ -123,7 +122,10 @@ export async function openComputer(deps: {
     const who = `Ügynök: ${labelOf(agent)}`
     if (name === 'message_agent') {
       const said = words(args.text, 'text', 'Üzenet')
-      return { title: 'Üzenet egy ügynöknek', detail: `${who}\nÜzenet: ${said}`, go: async () => { await still(m, agent); await m.send(agent.id, said, alive); return ok('Sent.') } }
+      return { title: 'Üzenet egy ügynöknek', detail: `${who}\nÜzenet: ${said}`, go: async () => {
+        await still(m, agent)
+        return ok(await m.send(agent.id, said, alive, true) === 'mail' ? 'Sent through cue, past its input line, which is taken: the agent gets it at its next step, or once its open question is answered.' : 'Sent.')
+      } }
     }
     // Only while its agent runs there: afterwards the owner may use the panel for something else.
     if (name === 'close_agent') {

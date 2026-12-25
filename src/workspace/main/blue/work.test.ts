@@ -47,7 +47,7 @@ function sandbox(run: (s: Box) => Promise<void>): () => Promise<void> {
       const trees = createTrees({ git: 'git', env, file })
       const logged: unknown[] = []
       const work: Box['work'] = (more = {}) => createWork({ git: 'git', env, trees, gh: async () => null, projects: async () => [{ name: 'Bolt', path: repo }],
-        room: async () => ({ ok: true, reason: '', told: '' }), changed: () => undefined, log: (_text, err) => { logged.push(err) }, ...more })
+        room: async () => ({ ok: true, reason: '', told: '' }), terminals: () => [], changed: () => undefined, log: (_text, err) => { logged.push(err) }, ...more })
       await run({ box, repo, env, file, git, write, commit, trees, work, logged })
     } finally {
       rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
@@ -92,6 +92,55 @@ test('a new agent belongs apart in the repository\'s own folder, and nowhere els
   assert.equal((await work({ env: { ...env, HOME: path.join(box, 'app') } }).stand(repo)), null)
   mkdirSync(path.join(box, 'app'))
   assert.equal((await work({ env: { ...env, HOME: path.join(box, 'app') } }).stand(repo))!.apart, false)
+}))
+
+test('where a new tree would not be like the folder, no agent is put apart, and the reason is known', { skip }, sandbox(async ({ box, repo, file, git, write, commit, work }) => {
+  const w = work({ projects: async () => [{ name: 'Bolt', path: repo }, { name: 'Új', path: path.join(repo, 'uj') }, { name: 'Lib', path: path.join(repo, 'vendor', 'lib') }] })
+  const never = async (folder = repo): Promise<unknown> => { const s = await w.stand(folder); return [s!.apart, s!.never] }
+  const { m, opened } = computer()
+  /** The owner's own start says why not, and makes nothing. */
+  const refused = async (n: number, why: RegExp): Promise<void> => {
+    await assert.rejects(w.start({ project: (await w.view([])).projects[n]!.id, task: 'Feladat', kind: 'claude' }, m, yes), why)
+    assert.deepEqual([opened.length, existsSync(file)], [0, false])
+  }
+  write(repo, 'uj/c.txt')
+  assert.deepEqual(await never(path.join(repo, 'uj')), [false, 'untracked'])
+  await refused(1, /nincs benne az utolsó commitjában/)
+  // A filter in the owner's own settings alone says nothing of this repository, and neither do attributes that name none.
+  git(box, 'config', '--global', 'filter.lfs.clean', 'git-lfs clean -- %f')
+  write(repo, '.gitattributes', '* text=auto\n*.txt -filter\n*.psd filter=lfs\n')
+  commit(repo)
+  assert.deepEqual(await never(), [true, undefined])
+  write(repo, 'api/.gitattributes', '*.key filter=crypt\n')
+  write(repo, 'api/s.key')
+  commit(repo)
+  assert.deepEqual(await never(), [false, 'filter'])
+  await refused(0, /szűrő kezel/)
+  git(repo, 'rm', '-q', 'api/s.key')
+  git(repo, 'commit', '-q', '-m', 'x')
+  assert.deepEqual(await never(), [true, undefined])
+  const lib = path.join(box, 'lib')
+  mkdirSync(lib)
+  git(lib, 'init', '-q')
+  git(lib, 'commit', '-q', '--allow-empty', '-m', 'x')
+  git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', lib, 'vendor/lib')
+  commit(repo)
+  assert.deepEqual(await never(), [false, 'submodules'])
+  await refused(0, /almodulok/)
+  assert.deepEqual(await never(path.join(repo, 'vendor', 'lib')), [false, 'submodule'])
+  await refused(2, /másik repó almodulja/)
+  // Also from a linked work tree of it.
+  git(repo, 'worktree', 'add', '-q', path.join(box, 'masik'))
+  assert.deepEqual(await never(path.join(box, 'masik')), [false, 'submodules'])
+}))
+
+test('why git did not say how a folder stands is written down; a folder outside git is no news', { skip }, sandbox(async ({ box, repo, git, work, logged }) => {
+  mkdirSync(path.join(box, 'sima'))
+  for (const folder of ['sima', 'nincs']) assert.equal(await work().stand(path.join(box, folder)), null)
+  assert.equal(logged.length, 0)
+  git(repo, 'config', 'hook.x.command', 'true')
+  assert.equal(await work().stand(repo), null)
+  assert.match(String(logged[0]), /unsafe git config/)
 }))
 
 test('a home folder that is itself in git makes no tree of the whole home', { skip }, sandbox(async ({ box, git, work }) => {
@@ -160,27 +209,74 @@ test('one slow and one broken tree neither hold up nor fail the list', { skip },
   chmodSync(git, 0o755)
   let skew = 0
   const w = work({ git, now: () => Date.now() + skew })
-  const seen = async (wait: number): Promise<Record<string, number>> => Object.fromEntries((await w.list([], wait)).map((x) => [x.work.name, x.work.added]))
+  const seen = async (wait: number): Promise<Record<string, number>> => Object.fromEntries((await w.list([agent(1, good.path)], wait)).map((x) => [x.work.name, x.work.added]))
   assert.deepEqual(await seen(2000), { 'Lassú': 0, 'Hibás': 0, 'Jó': 2 })
+  // Where git has not answered the zeros are no facts.
+  assert.deepEqual((await w.list([], 1)).map((x) => [x.work.name, x.work.looked]), [['Jó', true], ['Hibás', false], ['Lassú', false]])
   assert.ok(logged.length > 0)
   writeFileSync(path.join(box, 'fast'), '')
   await until(async () => { skew += 21_000; return (await seen(2000))['Lassú'] === 2 })
   // Known once, it stays while git fails.
   writeFileSync(path.join(good.path, '.git'), 'gitdir: /nincs/ilyen\n')
   skew += 21_000
+  const failures = logged.length
   assert.deepEqual(await seen(5000), { 'Lassú': 2, 'Hibás': 0, 'Jó': 2 })
+  assert.ok(logged.length >= failures + 2)
 }))
 
-test('what was read is kept for a while', { skip }, sandbox(async ({ repo, write, trees, work }) => {
+test('what was read is kept for a while; a closed tree is looked at once more after its agent has gone, then hardly ever', { skip }, sandbox(async ({ repo, write, trees, work }) => {
   const t = await trees.create(repo, 'Egy')
-  let skew = 0
+  let skew = 0, n = 0
   const w = work({ now: () => Date.now() + skew })
-  const files = async (): Promise<number> => (await w.list([], LONG))[0]!.work.files
-  assert.equal(await files(), 0)
+  const files = async (...agents: MachineAgent[]): Promise<number> => (await w.list(agents, LONG))[0]!.work.files
+  /** One more file in the tree. */
+  const more = (): void => write(t.path, `${++n}.txt`)
+  const there = agent(1, t.path, 'working')
+  assert.equal(await files(there), 0)
+  more()
+  assert.equal(await files(there), 0)
+  skew += 21_000
+  assert.equal(await files(there), 1)
+  // It left something behind in its last second.
+  more()
+  assert.equal(await files(), 2)
+  more()
+  skew += 5 * 60_000
+  assert.equal(await files(), 2)
+  skew += 6 * 60_000
+  assert.equal(await files(), 3)
+  // A new agent in it counts at once.
+  more()
+  skew += 21_000
+  assert.equal(await files(there), 4)
+}))
+
+test('the number at work asks git nothing', { skip }, sandbox(async ({ box, repo, trees, work }) => {
+  const [a, b] = [await trees.create(repo, 'Egy'), await trees.create(repo, 'Kettő')]
+  const git = path.join(box, 'counted-git')
+  writeFileSync(git, `#!/bin/sh\necho x >> '${box}/asked'\nexec git "$@"\n`)
+  chmodSync(git, 0o755)
+  const w = work({ git })
+  assert.equal(await w.working([agent(1, path.join(a.path, 'api'), 'working'), agent(2, a.path, 'working'), agent(3, b.path, 'idle'), agent(4, repo, 'working')]), 1)
+  assert.equal(await w.working([agent(1, a.path, 'working'), agent(2, a.path, 'question')]), 0)
+  assert.equal(existsSync(path.join(box, 'asked')), false)
+}))
+
+test('who does not wait gets what is known at once and hears when there is more; without a look git is not asked', { skip }, sandbox(async ({ box, repo, write, trees, work }) => {
+  const t = await trees.create(repo, 'Egy')
   write(t.path, 'c.txt')
-  assert.equal(await files(), 0)
-  skew = 21_000
-  assert.equal(await files(), 1)
+  const git = path.join(box, 'slow-git')
+  writeFileSync(git, `#!/bin/sh\necho x >> '${box}/asked'\nwhile [ ! -f '${box}/fast' ]; do sleep 0.05; done\nexec git "$@"\n`)
+  chmodSync(git, 0o755)
+  let changed = 0
+  const w = work({ git, changed: () => { changed++ } })
+  const files = async (look: boolean): Promise<unknown[]> => (await w.list([], 0, look)).map((x) => [x.work.looked, x.work.files])
+  assert.deepEqual(await files(false), [[false, 0]])
+  assert.equal(existsSync(path.join(box, 'asked')), false)
+  assert.deepEqual([await files(true), changed], [[[false, 0]], 0])
+  writeFileSync(path.join(box, 'fast'), '')
+  await until(() => changed > 0)
+  assert.deepEqual(await files(false), [[true, 1]])
 }))
 
 test('nothing that the folder\'s own config names is run', { skip }, sandbox(async ({ box, repo, git, write, trees, work }) => {
@@ -234,10 +330,11 @@ test('the pull request of the checked-out branch comes from GitHub beside the li
 }))
 
 /** The computer's agents: what was opened, and how the next opening ends. */
-function computer(): { m: Machine; agents: MachineAgent[]; opened: Parameters<Machine['open']>[0][]; next: { fail?: Error; wait?: Promise<void> } } {
-  const agents: MachineAgent[] = [], opened: Parameters<Machine['open']>[0][] = [], next: { fail?: Error; wait?: Promise<void> } = {}
+function computer(): { m: Machine; agents: MachineAgent[]; opened: Parameters<Machine['open']>[0][]; next: { fail?: Error; wait?: Promise<void>; folders?: () => string[] } } {
+  const agents: MachineAgent[] = [], opened: Parameters<Machine['open']>[0][] = [], next: { fail?: Error; wait?: Promise<void>; folders?: () => string[] } = {}
   const m = {
     list: async () => [...agents],
+    folders: async () => next.folders ? next.folders() : [],
     open: async (o: Parameters<Machine['open']>[0], alive: () => boolean = () => true) => {
       opened.push(o)
       await next.wait
@@ -263,7 +360,7 @@ test('the owner starts a piece of work in a known project; two quick clicks are 
   const [made, ...more] = await trees.list()
   assert.equal(more.length, 0)
   assert.deepEqual(opened, [{ kind: 'codex', folder: made!.path, name: 'Javítsd ki a kosár gombját', task, from: repo, owners: true }])
-  assert.deepEqual([made!.name, made!.kind], ['Javítsd ki a kosár gombját', 'codex'])
+  assert.deepEqual([made!.name, made!.kind, made!.owners], ['Javítsd ki a kosár gombját', 'codex', true])
   // A project that is a folder of the repository: the agent stands in the same folder of its tree.
   await start(projects[1]!.id)
   assert.equal(opened[1]!.folder, path.join((await trees.list())[1]!.path, 'api'))
@@ -317,6 +414,19 @@ test('an earlier piece of work goes on with a new agent, only while nobody is in
   assert.equal(opened.length, 1)
 }))
 
+test('a tree in which an agent of a workflow works is not taken away, though no panel stands in it', { skip }, sandbox(async ({ repo, trees, work }) => {
+  const t = await trees.create(repo, 'Rajzó', undefined, 'claude')
+  let works = true
+  const w = work({ inUse: (tree) => works && tree === t.path })
+  const { m } = computer()
+  const id = (await w.list([]))[0]!.work.id
+  assert.equal((await w.find(id, m))!.busy, true)
+  assert.equal((await w.remove(id, m))!.removed, false)
+  works = false
+  assert.equal((await w.find(id, m))!.busy, false)
+  assert.equal((await w.remove(id, m))!.removed, true)
+}))
+
 test('a tree is removed only when nothing in it would be lost', { skip }, sandbox(async ({ repo, write, commit, trees, work }) => {
   const t = await trees.create(repo, 'Kosár')
   const w = work()
@@ -334,6 +444,52 @@ test('a tree is removed only when nothing in it would be lost', { skip }, sandbo
   const [newest] = await w.list([])
   assert.equal((await w.remove(newest!.work.id, m))!.removed, true)
   assert.deepEqual([existsSync(other.path), (await w.list([])).length], [false, 1])
+}))
+
+test('a removal needs to know that nobody works there: neither an agent, nor a panel of tmux, nor a terminal of the app', { skip }, sandbox(async ({ repo, trees, work, logged }) => {
+  const t = await trees.create(repo, 'Kosár')
+  let own: string[] = []
+  const w = work({ terminals: () => own })
+  const { m, agents, next } = computer()
+  const id = (await w.list([]))[0]!.work.id
+  /** The owner's removal, and the one after its agent has gone. */
+  const both = async (): Promise<string[]> => [(await w.remove(id, m))!.text, (await w.clear(t.path, m)).text]
+  const stays = async (why: RegExp): Promise<void> => { for (const text of await both()) assert.match(text, why) }
+  agents.push(agent(1, t.path))
+  await stays(/nyitva van benne egy ügynök/)
+  agents.length = 0
+  next.folders = () => { throw new Error('tmux timed out') }
+  await stays(/nem látszik biztosan/)
+  assert.match(String(logged.at(-1)), /timed out/)
+  next.folders = () => [repo, path.join(t.path, 'api')]
+  await stays(/nyitva van benne egy terminál/)
+  next.folders = () => [`${t.path}-x`]
+  own = [t.path]
+  await stays(/nyitva van benne egy terminál/)
+  assert.ok(existsSync(t.path))
+  own = []
+  assert.equal((await w.clear(t.path, m)).removed, true)
+  assert.equal(existsSync(t.path), false)
+}))
+
+test('what the owner started BLUE does not remove, and what git ignores goes only with the owner\'s yes to just that', { skip }, sandbox(async ({ repo, write, commit, trees, work }) => {
+  write(repo, '.gitignore', 'out/\n')
+  commit(repo)
+  const w = work()
+  const { m, agents } = computer()
+  await w.start({ project: (await w.view([])).projects[0]!.id, task: 'Film', kind: 'claude' }, m, yes)
+  agents.length = 0
+  const [x] = await w.list([], LONG)
+  const { id } = x!.work
+  assert.deepEqual([(await w.find(id, m))!.owners, forBlue(x!).startedBy], [true, 'owner'])
+  const refused = await w.remove(id, m, yes, { blue: true })
+  assert.deepEqual([refused!.removed, refused!.line], [false, 'The work tree stays: the owner started it, so only they remove it.'])
+  write(x!.work.path, 'out/film.mp4')
+  const kept = (await w.remove(id, m))!
+  assert.deepEqual([kept.removed, typeof kept.lost], [false, 'string'])
+  assert.match(kept.text, /csak itt vannak meg.*: out\/\.$/)
+  assert.equal((await w.remove(id, m, yes, { lost: kept.lost! }))!.removed, true)
+  assert.equal((await trees.list()).length, 0)
 }))
 
 test('BLUE\'s start in the folder of a tree counts as its repository\'s, and the tree stays while it is opened', { skip }, sandbox(async ({ repo, trees, work }) => {

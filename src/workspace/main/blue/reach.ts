@@ -29,6 +29,8 @@ const PLAN_PATH = /(?:^|[-_.])(?:modules?|plans?|billing)(?:[-_.]|$)/i
 const STARTS_PLAN = /activat|enabl|subscri|upgrad|resum/i
 /** BLUE's own link to the phone, and the ways a call could be sent on inside another one, past this list. */
 const CLOSED_ROOT = /^\/api\/(?:blue|mcp|agent\/(?:api-calls|actions))(?:\/|$)/i
+/** Of those, the queue of Haszno's Jóváhagyás page: BLUE may tell the owner what waits there, with a tool that can only read. */
+const APPROVAL_QUEUE = /^\/api\/agent\/(?:api-calls|actions)(?:\/|$)/i
 /** A field that hands over a key: connecting a service is the owner's own step. Any name that ends in "key" counts (agentKey). */
 const KEY_FIELD = /token|secret|passw|credential|jelsz|(?:api|access|private|consumer|license)[-_]?key|keys?[-_]*$/i
 const holdsKey = (v: unknown): boolean => Array.isArray(v) ? v.some(holdsKey) : isObject(v) && Object.entries(v).some(([k, x]) => KEY_FIELD.test(k) || holdsKey(x))
@@ -87,6 +89,7 @@ export function refusedCall(name: string, args: Record<string, unknown>): string
   if (name !== 'haszno_api_call') return null
   const method = typeof args.method === 'string' ? args.method.toUpperCase() : ''
   if (!API_METHODS.has(method)) return 'method must be GET, POST, PUT, PATCH or DELETE.'
+  if (typeof args.path === 'string' && APPROVAL_QUEUE.test(args.path)) return 'This address is closed to BLUE. What waits on the Jóváhagyás page is read with haszno_list_approvals (use_haszno); only the owner decides there.'
   // No encoded or unusual signs, no empty or dot segments: the path that is judged is the path that is asked for.
   if (typeof args.path !== 'string' || !/^\/api(?:\/[\w-][\w.-]*)+$/.test(args.path) || CLOSED_ROOT.test(args.path)) return 'This address is closed to BLUE.'
   const parts = args.path.split('/')
@@ -116,6 +119,17 @@ export function closedPage(address: string, origin: string): boolean {
   return parts.slice(0, 2).some((s) => s === 'app' || s === 'admin')
 }
 
+const SIGN_IN_HOST = /^(?:accounts|login|signin|auth|sso|idp?)\./
+const SIGN_IN = /^(?:wp-)?(?:log[-_]?in|sign[-_]?in|signon|sso|auth|oauth2?|authorize|otp[-_](?:code|kod|login|verif\w*|challenge)|password|jelszo|belep(?:es)?|bejelentkez(?:es)?|prihlasenie|prihlaseni|anmelden|anmeldung|autentificare|logowanie)(?:\.\w+)?$|(?:^|[-_])(?:2fa|mfa|totp|two[-_]factor)(?:$|[-_])/
+/** A page where one signs in, by its address; the fields on the page itself are looked at in the browser. */
+export function signInPage(address: string): boolean {
+  const url = URL.parse(address)
+  if (!url) return false
+  let path: string
+  try { path = plain(decodeURIComponent(`${url.pathname}/${url.hash.slice(1)}`)) } catch { return true }
+  return SIGN_IN_HOST.test(url.hostname) || path.split(/[/?#&=]+/).some((s) => SIGN_IN.test(s))
+}
+
 const TITLES: Readonly<Record<string, string>> = {
   haszno_webshop_publish: 'Webshop közzététele', haszno_webshop_unpublish_page: 'Oldal levétele', haszno_webshop_apply_theme_patch: 'Webshop megjelenésének módosítása',
   haszno_webshop_update_content: 'Webshop szövegeinek módosítása', haszno_webshop_add_section: 'Új szakasz a webshopon', haszno_webshop_remove_section: 'Szakasz törlése a webshopról',
@@ -140,7 +154,7 @@ const TITLES: Readonly<Record<string, string>> = {
   haszno_shop_make_chat_offer: 'Ajánlat küldése', haszno_shop_respond_chat_offer: 'Válasz egy ajánlatra', haszno_shop_delete_inquiry: 'Érdeklődés törlése',
   haszno_modules_enable: 'Modul bekapcsolása', haszno_modules_disable: 'Modul kikapcsolása', haszno_modules_activate: 'Modul előfizetése', haszno_modules_cancel: 'Modul lemondása',
   haszno_memory_remember: 'Megjegyzés elmentése', haszno_memory_forget: 'Megjegyzés törlése', haszno_data_put: 'Adat mentése', haszno_data_delete: 'Adat törlése', haszno_data_delete_collection: 'Adatgyűjtemény törlése',
-  haszno_api_call: 'Lekérdezés a Haszno API-ból'
+  haszno_list_approvals: 'Jóváhagyásra váró tételek', haszno_api_call: 'Lekérdezés a Haszno API-ból'
 }
 export const titleOf = (tool: ToolDef): string => TITLES[tool.name]
   ?? (cleanText(tool.annotations?.title ?? tool.title, 120) || cleanText(cleanText(tool.description, 500).split(/(?<=[.!?])\s|\n/)[0], 120) || tool.name)

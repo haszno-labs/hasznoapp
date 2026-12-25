@@ -4,7 +4,7 @@ import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
 import type { HasznoAccess, WorkspaceMainContext } from '../types'
 import { installArtifacts } from './artifacts'
-import { installBlue } from './blue'
+import { installBlue, type BlueDeps } from './blue'
 import { createEyes } from './blue/eyes'
 import { createFilm } from './blue/film'
 import { createExtras } from './blue/extras'
@@ -21,7 +21,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(): boolean; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app']): { open(at?: 'blue'): void; window(): BrowserWindow | null; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(asked?: boolean): boolean; dispose(): void } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
   /** Unfinished requests of the page: a repository being cloned goes on after the window is closed. */
@@ -95,7 +95,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     },
     open: () => open('blue')
   })
-  const blue = installBlue(main, { projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log), film: createFilm() })
+  const blue = installBlue(main, { app, projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, appFolders: terminals.folders, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log), film: createFilm() })
   const preview = installPreview(main, () => win, ctx.openExternal)
 
   function open(at?: 'blue'): void {
@@ -147,5 +147,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { open, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: () => calls > 0 || terminals.working() || blue.busy(), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
+  return { open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
 }

@@ -8,7 +8,7 @@ import { UserError } from '../repos'
 import type { Browser, BrowserSpace } from './browser'
 import { MESSAGE, STANDS_MS, WATCHED_MS, type FarQuestion } from './far'
 import { cleanText, isObject, oneLine, visible } from './logic'
-import { hideSecrets, PanelBusy, type Machine, type MachineAgent } from './machine'
+import { hideSecrets, notSure, PanelBusy, type Machine, type MachineAgent } from './machine'
 
 /** Memory is short: every space kept open is a page in the browser. */
 export const LOGINS_MAX = 3
@@ -216,7 +216,7 @@ export function createLogins(deps: LoginDeps) {
     } catch (err) {
       if (err instanceof UserError) throw err
       deps.log('blue: login answer', err)
-      throw new UserError(err instanceof PanelBusy ? 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.' : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+      throw new UserError(err instanceof PanelBusy ? 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.' : notSure(err) ? 'Elküldtem, de nem látom, hogy az ügynök megkapta-e. Nézd meg a gépnél, mielőtt újra küldöd.' : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     if (era !== began) return
     if (key !== '1') return drop(w.id)

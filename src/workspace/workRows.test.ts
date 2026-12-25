@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueWork, BlueWorkPull } from './types'
-import { arrange, branchOf, countOf, filesOf, linesOf, nameOf, pullUrl, pullWords, startedAt, uncommittedOf } from './renderer/blue/workRows'
+import { arrange, branchOf, countOf, filesOf, leftOver, linesOf, nameOf, pullUrl, pullWords, quietOf, startedAt, uncommittedOf } from './renderer/blue/workRows'
 
 const work = (id: string, state: BlueWork['state'], more: Partial<BlueWork> = {}): BlueWork =>
-  ({ id, name: id, repo: 'bolt', branch: `blue/${id}`, path: `/w/${id}`, madeAt: null, state, agent: null, added: 0, removed: 0, files: 0, uncommitted: 0, pull: null, ...more })
+  ({ id, name: id, repo: 'bolt', branch: `blue/${id}`, path: `/w/${id}`, madeAt: null, state, agent: null, looked: true, added: 0, removed: 0, files: 0, uncommitted: 0, pull: null, ...more })
 const pull = (more: Partial<BlueWorkPull> = {}): BlueWorkPull => ({ repo: 'pelda/bolt', number: 91, state: 'open', checks: 'passed', ...more })
 const ids = (works: BlueWork[]): string => works.map((w) => w.id).join('')
 
@@ -37,6 +37,17 @@ test('only a pull request on GitHub gets an address', () => {
   assert.equal(pullUrl(pull({ repo: 'pelda/bolt.js_2' })), 'https://github.com/pelda/bolt.js_2/pull/91')
   for (const repo of ['', 'bolt', 'pelda/..', 'pelda/.', '../bolt', 'pelda/bolt/x', 'pelda/bolt?x', 'pelda/bolt#x', '@rossz.example/bolt', 'pelda/ bolt', 'pelda/bolt\n']) assert.equal(pullUrl(pull({ repo })), null, repo)
   for (const number of [0, -1, 1.5, NaN, Infinity]) assert.equal(pullUrl(pull({ number })), null, String(number))
+})
+
+test('"none yet" only once git has said so', () => {
+  assert.equal(quietOf(work('a', 'idle')), 'még nincs')
+  assert.equal(quietOf(work('a', 'idle', { looked: false })), 'még nem látszik')
+  assert.equal(quietOf(work('a', 'idle', { uncommitted: 3 })), '3 fájl nincs commitolva')
+})
+
+test('what is written while a task goes out stays in the field', () => {
+  assert.equal(leftOver('Folytasd', 'Folytasd'), '')
+  assert.equal(leftOver('Folytasd, és a kosarat is', 'Folytasd'), 'Folytasd, és a kosarat is')
 })
 
 test('lines and files the Hungarian way, with a real minus sign', () => {

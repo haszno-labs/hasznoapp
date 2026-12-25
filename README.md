@@ -86,6 +86,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - BLUE látja azokat a tmux-paneleket, amelyekben Claude Code vagy Codex fut, és a futó `fcc-worker` munkásokat, ha van ilyen a gépen.
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
+  Az elküldést ellenőrzi: akkor számít elküldöttnek, ha a szöveg eltűnt a Claude Code beviteli sorából. Ha ez nem látszik, azt mondja, hogy nem biztos benne, és nem küldi újra magától. Az egyik panel nem várat egy másikat.
+  Ha a sor foglalt (épp írsz, görgetsz, vagy kérdés van nyitva), és az ügynököt olyan cue indította, amelyik ismeri a `cue msg` parancsot, az üzenet a **cue postaládáján** át megy, gépelés nélkül: a pihenő
+  ügynök azonnal megkapja, a dolgozó a következő lépésénél, a félbehagyott szöveged pedig megmarad. A Claude Code az ilyen üzenetről jelzi az ügynöknek, hogy nem a felhasználójától jött, ezért a te saját üzeneteid mindig a beviteli sorba mennek.
+  Enélkül BLUE eleinte másodpercenként, később tíz másodpercenként próbálja újra, legfeljebb tíz percig.
 - **Terminált is használhat** (külön kapcsoló az **Egész gép** alatt, alapból ki): BLUE látja a sima terminálablakaidat a tmuxban és az appban, és ha a feladathoz kell, parancsot futtat a gépeden.
   Minden egyes parancsot előbb te olvasol el és hagysz jóvá, a **Kérdezés nélkül irányíthat** mellett is; ha BLUE telefonról is irányíthatja a gépet, a telefonon is megteheted. Pontosan a kiírt parancs fut le, egyszer, a te jogaiddal,
   külön „BLUE parancs” tmux-ablakban; a te ablakaidba BLUE nem ír. Ha a parancs jelszót vagy választ kér, azt te írod be abban az ablakban. BLUE megkapja, hogyan ért véget, és az utolsó sorait (a kulcsnak látszó részek nélkül).
@@ -99,6 +103,12 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - Ha van a gépen gx, BLUE megnézi, **mi fut és mi vár**: a szabad memóriát, a helyi és a szerveres ellenőrzések sorát, és hogy egy repóban mi áll beolvasztásra. Csak olvassa ezeket.
 - Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
   üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.
+- **Gazdátlan böngészőfelületek (Linuxon):** BLUE 10 percenként megnézi, maradt-e nyitva az ego-browserben olyan felület, amelynek az ügynöke már nem fut, és legalább 10 perce senki nem nyúlt hozzá.
+  Listát kapsz róluk: név, domain és oldalcím, mióta áll, és miért tűnik gazdátlannak. Csak az záródik be, amit kijelölsz, és bezárás előtt BLUE újra megnézi; ha közben valaki használatba vette, nyitva marad.
+  A belépett, belépésre váró, félig kitöltött, átvett vagy megállított lap jelölést kap, és nincs előre kijelölve; ha ez nem állapítható meg, azt is kiírja. Aminek a gazdája nem biztos, azt nem ajánlja bezárásra.
+  Ilyen minden felület, amelyet a megnyitása után egy másik futás is használt: az ego-browser csak a megnyitóját jegyzi fel, az utolsó használóját nem.
+  Ha nemet mondasz, egy napig nem kérdezi újra. A telefonon felületenként egy kártya jön, egyszerre legfeljebb három, és csak ha a gép irányítása és BLUE válaszai is engedélyezve vannak a telefonra.
+  A bezárások naplója: `blue/closed-spaces.jsonl` az app adatmappájában. (Az ego-browsernek ettől független saját szabálya is van: a 30 perce nem használt ügynökfelületeket magától zárja.)
 - BLUE magától is szól: a **Nézd át** gombbal (vagy ha kéred, minden reggel) átnézi a webshopot, semmin nem változtat, és javaslatokat tesz. Csak az indul el, amire rábólintasz. Ilyenkor a gép többi részét nem látja.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
   előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.
@@ -111,7 +121,9 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - A kész munkánál a **Mi változott?** gomb oldalanként megmutatja az előtte és utána képet, telefonon és asztalin, és egy kattintással visszavonható.
 - **Munkamenetek:** ha BLUE egy git-projektben indít új ügynököt, az saját munkafát kap a projekt mellett (`<projekt>-blue-<név>`, saját ágon), így nem nyúl a te mappádhoz és a többi ügynökéhez.
   Az utolsó commitból indul: ami a mappádban nincs commitolva, az ott marad, és ezt a kártya is jelzi. Ha magában a mappában dolgozzon, mondd BLUE-nak. A listában mindegyiknél ott az ág, a +/− sorok és a pull request;
-  te is indíthatsz újat, folytathatsz egy korábbit, vagy törölhetsz egy készet. Törölni csak azt lehet, amiből semmi nem vész el; az ága ilyenkor is megmarad.
+  te is indíthatsz újat, folytathatsz egy korábbit, vagy törölhetsz egy készet. Törölni csak azt lehet, amiben senki nem dolgozik, és amiből semmi nem vész el; az ága ilyenkor is megmarad.
+  Ha csak olyan fájl tartja vissza, amit a git nem követ (például `out/` vagy `.env`), az app megnevezi, és egy második gombbal te ezekkel együtt is törölheted. BLUE ezt nem teheti meg, és amit te indítottál, azt sem törölheti.
+  Ahol a projektben almodulok (submodule) vannak, vagy szűrő kezel fájlokat (Git LFS, git-crypt), ott nem készül munkafa: BLUE ügynöke a mappában dolgozik, és ezt a kártya kiírja.
 - **Terv a nyitott paneleidnek:** BLUE egy nagyobb célt 2–6 lépésre bont, és a szabad, már nyitott Claude- és Codex-paneleknek üzenetben adja ki; új panelt csak akkor nyit, ha nincs megfelelő.
   Az egész tervet egyszer hagyod jóvá, minden feladat teljes szövegével. Ha az ügynökök megálltak, BLUE megnézi, megvan-e a cél, és ha nincs, tovább küldi őket.
   Az összefoglaló elején ott van, hogy a cél megvan-e, mi bizonyítja, és melyik lépés nem készült el vagy akadt fenn az app saját ellenőrzésén (kivéve, ha telefonos üzenet után BLUE már nem éri el a gépet). Terminálból: `blue plan "cél"`.
@@ -129,7 +141,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   Közben egy kérést nyitva tart, amelyre a haszno.com azonnal válaszol, ha írtál; ebben a kérésben és a válaszában nincs üzenet, csak annyi, hogy van-e mit lekérni.
   Amíg a telefonos oldal nyitva van, egy ügynök kérdése is pár másodperc után megjelenik rajta, egyébként egy perc után. Ha BLUE az ügynökök kérdéseire is válaszol, ez arra igaz, amiről mindenképp te döntesz.
   Ezért a gépnek és az appnak bekapcsolva kell maradnia, és módosítási jogú Haszno-kulcs kell (a bolt tulajdonosáé).
-- **Ami a haszno.com-on át megy:** a te üzeneteid, a legutóbbi tíz feladatod első sora és összefoglalója (a gépnél beírtaké is; ha BLUE közben a gépedet is nézte, az összefoglaló csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval), BLUE neked írt válaszai és összefoglalója, az összegyűjtött ötletek (ha BLUE a gépen is dolgozott, csak az, hogy hol tart), a mentett vázlatok listája, az ügynökök neve és állapota,
+- **Ami a haszno.com-on át megy:** az app verziója, a te üzeneteid, a legutóbbi tíz feladatod első sora és összefoglalója (a gépnél beírtaké is; ha BLUE közben a gépedet is nézte, az összefoglaló csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval), BLUE neked írt válaszai és összefoglalója, az összegyűjtött ötletek (ha BLUE a gépen is dolgozott, csak az, hogy hol tart), a mentett vázlatok listája, az ügynökök neve és állapota,
   a webshopok listája, a Hasznóban jóváhagyásra váró módosítások (mit, miért, milyen adatokkal) és az, hány üzenet vár jóváhagyásra a gépnél. A többi ügynöknek írt és tőlük kapott üzenetek, a jóváhagyásra váró szövegek, a **Rád vár**
   lista és a javaslatok nem; ha BLUE az ügynökök kérdéseire is válaszol, a rád hagyott kérdések száma igen, a szövegük csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval. BLUE saját válaszában viszont szerepelhet, amit a gépen látott, ha a gépnél indított futásban erről kérdezed.
   Ettől a kapcsolótól függetlenül az app a Haszno-kulcsoddal elküldi BLUE azon eszközeinek a nevét, amelyek visszautasítást kaptak vagy hibára futottak (és hogy BLUE vagy egy munkása hívta-e), valamint azt,
@@ -164,7 +176,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **Pull requestek:** a telefon a chat fejlécében mutatja a projektjeid tárolóiban a saját nyitott PR-jeidet (szám, cím, +/− sorok, ellenőrzések), és koppintásra megnyitja őket a GitHubon.
   Az app a gépen belépett `gh` paranccsal, két percenként kérdezi le, és csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval küldi el.
 - **Munkamenetek:** ugyanezzel a kapcsolóval a telefon a munkameneteket is megkapja (név, projekt, ág, +/− sorok, pull request). A mappák helye a gépen marad.
-- **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
+- **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak bármelyik nyitott lapjáról (a háttérben lévőről is, úgy, hogy az ügynököt nem zavarja; belépő-, jelszó- vagy kódmezős oldalról nem), vagy egy címről, amelyet ő nyit meg
   (a Haszno egy oldala, vagy amit te írtál be a gépnél). A vázlatról készült kép a telefonra is átmegy, a böngészőről készült csak az előző kapcsolóval. A haszno.com a legutóbbi 30 képet őrzi,
   legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.
   Ha egy vázlatot az ego-browserben ellenőriznek, a telefonos nézet képe magától bekerül a beszélgetésbe az eredménnyel együtt (futásonként a legutóbbi kettő marad meg).
@@ -192,12 +204,15 @@ A panel jelzi, ha valami hiányzik („bekötve / nincs beállítva / frissítsd
 
 ## Frissítés
 
-Az app indításkor és utána óránként megnézi, van-e új verzió. Windowson és Linux AppImage-ben **kattintás nélkül**
-letölti és telepíti: újraindul, ha legalább 5 perce a tálcán van, vagy ha 30 perce senki nem nyúlt a géphez. Nem indul
-újra, amíg BLUE vagy egy terminál dolgozik, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
-a nyitott oldalon;
-ilyenkor kilépéskor települ, vagy azonnal az **Újraindítás** gombra. Kikapcsolható:
-**Beállítások → Automatikus frissítés**; ekkor a **Frissítés** gombra vár.
+Az app indításkor és utána 10 percenként megnézi, van-e új verzió. Windowson és Linux AppImage-ben **kattintás nélkül**
+letölti és telepíti: újraindul, ha legalább 1 perce a tálcán van, vagy ha 10 perce senki nem nyúlt a géphez. A nyitott
+munkaterület az újraindulás után újra megnyílik. Nem indul újra, amíg BLUE, a csapata, egy általa követett ügynök vagy egy
+terminál dolgozik, a munkaterületen használt parancssor vagy el nem küldött szöveg van nyitva, kérés vár a válaszodra, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
+a nyitott oldalon; ilyenkor kilépéskor települ, vagy azonnal az **Újraindítás** gombra. Ha BLUE feladata nyitva van, de épp
+pihen, az nem akadály: az utolsó üzenete után 2 perccel (ha a csapata munkáját még átnézheti, 30 perccel) mehet, és
+az újraindulás után ugyanott folytatja. Kikapcsolható: **Beállítások → Automatikus frissítés**; ekkor a **Frissítés** gombra vár.
+Telefonról: a BLUE-lista alján látszik, melyik verzió fut a gépen, és a **Frissítés most** gomb nem vár a csendes percekre,
+csak a futó munkára (kikapcsolt automatikus frissítésnél is). A `.deb` és a macOS-es app itt is a gépnél telepíthető.
 Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** billentyű mutatja).
 
 | Telepítés módja | Hogyan frissül |
