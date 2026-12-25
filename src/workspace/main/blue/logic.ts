@@ -1,6 +1,6 @@
 // BLUE, the coordinator: pure parts. The model (a coordinator that starts workers, is woken by their reports and never
 // polls) is adapted from Orca (MIT): skill-guides/orchestration.md and src/main/runtime/orchestration.
-import type { BlueAgent, BlueCheck, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
+import type { BlueAgent, BlueAnswer, BlueCheck, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
 import { PICTURE_ID } from './pictures'
 
 /** With BLUE itself this must stay within the 10 agents Haszno takes in the phone's state. */
@@ -334,7 +334,7 @@ export const parsePanes = (stdout: string): Map<string, boolean> => new Map(stdo
 
 // ── What is remembered between two starts ───────────────────────────────────
 
-export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** …and after a phone message too: the key (as a hash) it was switched on for. */ machinePhone: string | null; /** …and what BLUE then writes may go to the phone: the same key. */ machinePhoneWords: string | null; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
+export interface Saved { port: number | null; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** …and after a phone message too: the key (as a hash) it was switched on for. */ machinePhone: string | null; /** …and what BLUE then writes may go to the phone: the same key. */ machinePhoneWords: string | null; /** …and BLUE answers the other agents' questions, by these goals. */ machineAnswers: boolean; goals: string; answers: BlueAnswer[]; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
   /** Of the chief in the agent browser. */ chiefKey: string | null
   suggestions: BlueSuggestion[]; daily: boolean; dailyShop: string | null; /** The day BLUE last looked by itself. */ dailyAt: string | null
   /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[]
@@ -354,6 +354,10 @@ function parseDraft(v: unknown): BlueRun['draft'] {
 function parseSuggestion(v: unknown): BlueSuggestion[] {
   return isObject(v) && isText(v.id, 40) && isText(v.at, 40) && (v.shop === null || isText(v.shop, 40)) && (v.page === null || isPage(v.page)) && isText(v.title, 120) && isText(v.why, 600) && isText(v.task, 3000)
     ? [{ id: v.id, at: v.at, shop: v.shop, page: v.page, title: v.title, why: v.why, task: v.task, sawMachine: v.sawMachine === true }] : []
+}
+function parseAnswer(v: unknown): BlueAnswer[] {
+  return isObject(v) && isText(v.id, 40) && isText(v.at, 40) && isText(v.title, 200) && isText(v.question, 1000) && (v.answer === null || isText(v.answer, 1200)) && (v.why === null || isText(v.why, 200))
+    ? [{ id: v.id, at: v.at, title: v.title, question: v.question, answer: v.answer, why: v.why }] : []
 }
 function parseHandled(v: unknown): PhoneHandled[] {
   return isObject(v) && isText(v.id, 40) && (v.ok === null || typeof v.ok === 'boolean') ? [{ id: v.id, ok: v.ok, ...(isText(v.error, 300) ? { error: v.error } : {}) }] : []
@@ -389,7 +393,7 @@ function parseRun(v: unknown): BlueRun | null {
   return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}) }
 }
 export function parseSaved(json: string): Saved {
-  const none: Saved = { port: null, machine: false, machineFree: false, machinePhone: null, machinePhoneWords: null, keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
+  const none: Saved = { port: null, machine: false, machineFree: false, machinePhone: null, machinePhoneWords: null, machineAnswers: false, goals: '', answers: [], keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
   try {
     const v: unknown = JSON.parse(json)
     if (!isObject(v) || v.version !== 1) return none
@@ -399,7 +403,8 @@ export function parseSaved(json: string): Saved {
     // Until 0.7.1 the yes was only for messages. Without freeAll it is such an old one, and starting or stopping agents needs a new yes.
     return { port, machine: v.machine === true, machineFree: v.machine === true && v.machineFree === true && v.freeAll === true, machinePhone: v.machine === true && isText(v.machinePhone, 64) ? v.machinePhone : null,
       // Never without the switch above it, and never for another key than that one.
-      machinePhoneWords: v.machine === true && isText(v.machinePhone, 64) && v.machinePhoneWords === v.machinePhone ? v.machinePhone : null, keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
+      machinePhoneWords: v.machine === true && isText(v.machinePhone, 64) && v.machinePhoneWords === v.machinePhone ? v.machinePhone : null,
+      machineAnswers: v.machine === true && v.machineAnswers === true, goals: isText(v.goals, 2000) ? v.goals : '', answers: (Array.isArray(v.answers) ? v.answers : []).flatMap(parseAnswer).slice(-30), keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
       chiefKey: isText(v.chiefKey, 100) ? v.chiefKey : null, suggestions: (Array.isArray(v.suggestions) ? v.suggestions : []).flatMap(parseSuggestion).slice(-SUGGESTIONS_MAX),
       daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null,
       marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)),
