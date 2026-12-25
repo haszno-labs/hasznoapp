@@ -7,7 +7,7 @@ import type { BlueTidy, BlueTidyItem } from '../../types'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
 import type { PhoneAsk } from './phone'
-import type { Opened, PaneRef, Verdict } from './space-owner'
+import type { Opened, PaneRef, User, Verdict } from './space-owner'
 
 /** Used less long ago than this, a space is not proposed yet: its agent may only just have ended, or come back. */
 export const REST_MS = 10 * 60_000
@@ -20,6 +20,8 @@ const TABS_MAX = 10
 /** What the page's own state says, never its words. null: could not be looked at. */
 export interface PageLook { password: boolean; filled: boolean; signOut: boolean; /** Cookies or storage a sign-in could live in. */ traces: boolean; /** Parts of it could not be looked into. */ hidden: boolean }
 export interface Space extends Opened {
+  /** Everyone who worked in it; null from a browser that does not say. */
+  users: User[] | null
   id: number
   name: string
   touchedAt: number
@@ -278,7 +280,7 @@ const read = async (looks) => {
     const ids = [s.activeTargetId, ...(s.targetIds ?? []).filter((id) => id !== s.activeTargetId)].filter((id) => live.has(id))
     // A page can be an address of megabytes.
     const urls = ids.map((id) => live.get(id).url).map((u) => u.length > 2000 ? u.slice(0, 2000) + '#' + u.length : u)
-    out.push({ id: s.id, name: s.name, createdAt: s.createdAt, touchedAt: s.touchedAt ?? s.createdAt, ownership: s.ownership, paused: s.pausedBy === 'team', session: s.session ?? null, pane: s.pane ?? null, reused: s.reusedByAnotherInvocation === true,
+    out.push({ id: s.id, name: s.name, createdAt: s.createdAt, touchedAt: s.touchedAt ?? s.createdAt, ownership: s.ownership, paused: s.pausedBy === 'team', session: s.session ?? null, pane: s.pane ?? null, reused: s.reusedByAnotherInvocation === true, users: s.users ?? null,
       running: (s.runPids ?? []).some((p) => alive(Number(p))), title: ids.length ? live.get(ids[0]).title : '', urls,
       looks: looks && looks(s) ? await Promise.all(ids.map((id, i) => i < ${TABS_MAX} ? lookAt(id, urls[i]) : null)) : [] })
   }
@@ -290,11 +292,11 @@ export const listScript = (rested: number): string => `${READ}
 say(await read((s) => (s.touchedAt ?? s.createdAt ?? 0) <= ${JSON.stringify(rested)}))
 `
 /** What must be the same at the yes and at the closing. */
-const mark = (s: Space): object => ({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, urls: s.urls })
+const mark = (s: Space): object => ({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, users: s.users && s.users.map((u) => [u.session, u.pane && [u.pane.id, u.pane.socket], u.at]), urls: s.urls })
 const lookMark = (s: Space): object => s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces, l.hidden])
 export const closeScript = (s: Space): string => `${READ}
 const want = ${JSON.stringify({ id: s.id, mark: JSON.stringify(mark(s)), looks: JSON.stringify(lookMark(s)) })}
-const mark = (s) => JSON.stringify({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, urls: s.urls })
+const mark = (s) => JSON.stringify({ createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: s.ownership, paused: s.paused, session: s.session, pane: s.pane && [s.pane.id, s.pane.socket], reused: s.reused, users: s.users && s.users.map((u) => [u.session, u.pane && [u.pane.id, u.pane.socket], u.at]), urls: s.urls })
 const looks = (s) => JSON.stringify(s.looks.map((l) => l && [l.password, l.filled, l.signOut, l.traces, l.hidden]))
 const find = async (look) => (await read((s) => look && s.id === want.id)).find((s) => s.id === want.id)
 const fits = (s) => !s.running && mark(s) === want.mark
@@ -312,6 +314,12 @@ else {
   }
 }
 `
+const paneOf = (p: unknown): PaneRef | null => isObject(p) && typeof p.id === 'string' && typeof p.socket === 'string' ? { id: p.id, socket: p.socket } : null
+/** One entry that cannot be read is somebody who cannot be named: then nobody is. */
+function usersOf(v: unknown): User[] | null {
+  if (!Array.isArray(v) || !v.length || !v.every((u) => isObject(u) && typeof u.at === 'number')) return null
+  return (v as Record<string, unknown>[]).map((u) => ({ session: typeof u.session === 'string' && u.session ? u.session : null, pane: paneOf(u.pane), at: u.at as number }))
+}
 const answer = (stdout: string): unknown => {
   const line = stdout.split('\n').filter((l) => l.startsWith(LINE)).at(-1)
   if (!line) throw new Error('The browser gave no answer.')
@@ -325,8 +333,8 @@ export function parseList(stdout: string): Space[] {
   const said = answer(stdout)
   return (Array.isArray(said) ? said as unknown[] : []).flatMap((s): Space[] => {
     if (!isObject(s) || typeof s.id !== 'number' || typeof s.createdAt !== 'number' || typeof s.touchedAt !== 'number' || !Array.isArray(s.urls) || !Array.isArray(s.looks)) return []
-    const pane: PaneRef | null = isObject(s.pane) && typeof s.pane.id === 'string' && typeof s.pane.socket === 'string' ? { id: s.pane.id, socket: s.pane.socket } : null
+    const pane = paneOf(s.pane)
     const looks = s.looks.map((l): PageLook | null => isObject(l) ? { password: l.password === true, filled: l.filled === true, signOut: l.signOut === true, traces: l.traces !== false, hidden: l.hidden !== false } : null)
-    return [{ id: s.id, name: String(s.name ?? ''), createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: String(s.ownership ?? ''), paused: s.paused === true, running: s.running === true, session: typeof s.session === 'string' && s.session ? s.session : null, pane, reused: s.reused !== false, title: String(s.title ?? ''), urls: s.urls.map(String), looks }]
+    return [{ id: s.id, name: String(s.name ?? ''), createdAt: s.createdAt, touchedAt: s.touchedAt, ownership: String(s.ownership ?? ''), paused: s.paused === true, running: s.running === true, session: typeof s.session === 'string' && s.session ? s.session : null, pane, reused: s.reused !== false, users: usersOf(s.users), title: String(s.title ?? ''), urls: s.urls.map(String), looks }]
   })
 }
