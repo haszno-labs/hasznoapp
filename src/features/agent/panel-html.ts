@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AdsStatusView } from './ads-logic'
 import type { WeeklySummary } from './ads-weekly-store'
+import type { ReposView } from './repos'
 import type { AgentEvent, AgentScope } from './types'
 
 export interface AgentPanelState {
@@ -16,6 +17,8 @@ export interface AgentPanelState {
   ads: AdsStatusView | null
   /** Last weekly review summary (text only). */
   summary: WeeklySummary | null
+  /** GitHub repositories: linked, still to link, attached to the conversation. */
+  repos: ReposView | null
   /** Transient: open the summary section (set when the notification was clicked). */
   summaryOpen?: boolean
   prefill?: string
@@ -29,6 +32,11 @@ interface AgentPanelBridge {
   openPairing(): void
   ads(name: string): void
   adsExecute(): void
+  repos(): void
+  repoAttach(id: number): void
+  repoLink(fullName: string, accept: boolean): void
+  repoRiskClose(): void
+  repoPage(): void
   retry(): void
   close(): void
   onEvent(cb: (event: AgentEvent) => void): void
@@ -78,6 +86,14 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   const input = document.querySelector<HTMLTextAreaElement>('#prompt')!
   const send = document.querySelector<HTMLButtonElement>('#send')!
   const form = document.querySelector<HTMLFormElement>('#composer')!
+  const repoBar = document.querySelector<HTMLElement>('#repoBar')!
+  const repoOpen = document.querySelector<HTMLButtonElement>('#repoOpen')!
+  const repoOpenText = document.querySelector<HTMLElement>('#repoOpenText')!
+  const repoChips = document.querySelector<HTMLElement>('#repoChips')!
+  const repoSheet = document.querySelector<HTMLElement>('#repoSheet')!
+  const repoFind = document.querySelector<HTMLInputElement>('#repoFind')!
+  const repoList = document.querySelector<HTMLElement>('#repoList')!
+  const repoSay = document.querySelector<HTMLElement>('#repoSay')!
   const toolRows = new Map<string, HTMLElement>()
   const permissions = new Map<string, HTMLElement>()
   let answer: { node: HTMLElement; text: string; shown: number } | null = null
@@ -97,6 +113,113 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
     node.textContent = text
     parent.append(node)
     return node
+  }
+
+  function showRepos(open: boolean): void {
+    repoSheet.hidden = !open
+    repoOpen.setAttribute('aria-expanded', String(open))
+    if (open) {
+      repoFind.value = ''
+      drawRepos()
+      bridge.repos()
+      panel.querySelector<HTMLElement>(repoFind.hidden ? '#repoClose' : '#repoFind')!.focus()
+    } else repoOpen.focus()
+  }
+
+  let drawnRepos = ''
+  let pressed: string | undefined
+  function drawRepos(): void {
+    const repos = current?.repos
+    if (!repos) return
+    const wanted = repoFind.value.trim().toLowerCase()
+    // The state arrives often; the list is only rebuilt when something in it changed.
+    const now = JSON.stringify([repos, wanted, repoSheet.hidden])
+    if (now === drawnRepos) return
+    drawnRepos = now
+
+    const attached = repos.linked.filter((repo) => repos.attached.includes(repo.id))
+    repoChips.replaceChildren()
+    for (const repo of attached) {
+      const chip = add(repoChips, 'button', 'repo-chip')
+      chip.title = repo.fullName
+      chip.setAttribute('aria-label', repo.fullName + ' levétele a beszélgetésről')
+      add(chip, 'span', '', repo.fullName.split('/')[1])
+      add(chip, 'i', '', '×')
+      chip.onclick = () => { bridge.repoAttach(repo.id); input.focus() }
+    }
+    repoOpenText.textContent = attached.length ? 'Másik repó' : 'Repó csatolása'
+    if (repoSheet.hidden) return
+
+    // The row that was pressed keeps the focus when the list is rebuilt, and the list its place.
+    const inside = repoList.contains(document.activeElement)
+    if (inside) pressed = (document.activeElement as HTMLElement).dataset.key ?? pressed
+    // A row being linked cannot hold the focus: it gets it back afterwards.
+    const waiting = document.activeElement === repoSheet
+    const place = repoList.scrollTop
+    repoFind.hidden = !!repos.risk || repos.linked.length + repos.available.length < 6
+    repoSay.classList.toggle('bad', !!repos.message)
+    repoSay.textContent = repos.message || (repos.linking ? 'Kapcsolom: ' + repos.linking + '…' : repos.phase === 'loading' ? 'A repóid betöltése…' : '')
+    repoList.replaceChildren()
+
+    if (repos.risk) {
+      const { fullName, risks } = repos.risk
+      const card = add(repoList, 'div', 'card ask')
+      add(card, 'strong', '', fullName)
+      add(card, 'p', 'detail', 'A repó GitHub-műveletei BLUE ágain is elindulhatnak. Nézd meg, mielőtt kapcsolnád:')
+      const items = add(card, 'ul', 'detail')
+      for (const risk of risks) add(items, 'li', '', risk)
+      const actions = add(card, 'div', 'actions')
+      add(actions, 'button', '', 'Értem, kapcsolom').onclick = () => bridge.repoLink(fullName, true)
+      const no = add(actions, 'button', 'secondary', 'Mégse')
+      no.onclick = () => bridge.repoRiskClose()
+      // Never on the accepting one: a second Enter must not accept what was not read yet.
+      if (inside || waiting) no.focus()
+      return
+    }
+    if (repos.phase === 'no-github') {
+      const card = add(repoList, 'div', 'card')
+      add(card, 'strong', '', 'Csatlakoztasd a GitHubot')
+      add(card, 'p', 'detail', 'Utána itt választhatod ki, melyik repóban dolgozzon BLUE.')
+      add(add(card, 'div', 'actions'), 'button', '', 'GitHub csatlakoztatása').onclick = () => bridge.repoPage()
+    }
+    if (repos.phase === 'error') add(add(repoList, 'div', 'actions'), 'button', 'secondary', 'Újrapróbálom').onclick = () => bridge.repos()
+
+    const group = (title: string, rows: { key: string; fullName: string; label: string; on?: boolean; press(): void }[]): boolean => {
+      const shown = rows.filter((row) => row.fullName.toLowerCase().includes(wanted))
+      if (!shown.length) return false
+      add(repoList, 'h3', '', title)
+      for (const { key, fullName, label, on, press } of shown.slice(0, 50)) {
+        const row = add(repoList, 'button', 'repo-row')
+        row.dataset.key = key
+        row.title = fullName
+        if (on === undefined) row.disabled = repos.linking !== null
+        else row.setAttribute('aria-pressed', String(on))
+        const [owner, name] = fullName.split('/')
+        const text = add(row, 'span', 'repo-name')
+        add(text, 'b', '', name)
+        add(text, 'span', '', owner)
+        add(row, 'em', '', label)
+        row.onclick = press
+      }
+      if (shown.length > 50) add(repoList, 'p', 'detail', 'Még ' + (shown.length - 50) + ' repó van. Keress a nevére.')
+      return true
+    }
+    const some = [
+      group('Kapcsolt repók', repos.linked.map((repo) => {
+        const on = repos.attached.includes(repo.id)
+        return { key: repo.fullName, fullName: repo.fullName, on, label: on ? '✓ Csatolva' : 'Csatolom', press: () => bridge.repoAttach(repo.id) }
+      })),
+      group('Többi repó a GitHubodon', repos.available.map(({ fullName }) => ({
+        key: fullName, fullName, label: repos.linking === fullName ? 'Kapcsolom…' : 'Kapcsolom', press: () => bridge.repoLink(fullName, false)
+      })))
+    ]
+    if (repos.phase === 'ready' && !some.includes(true)) {
+      add(repoList, 'p', 'detail', wanted ? 'Nincs ilyen nevű repó.' : 'Nincs olyan GitHub-repód, amelyet BLUE módosíthat.')
+    }
+    repoList.scrollTop = place
+    if (!inside && !waiting) return
+    const row = Array.from(repoList.querySelectorAll<HTMLButtonElement>('[data-key]')).find((node) => node.dataset.key === pressed)
+    ;(row && !row.disabled ? row : repoSheet).focus()
   }
 
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -320,6 +443,10 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
       focus.focus()
     }
     const live = phase === 'ready' || phase === 'busy'
+    repoBar.hidden = !live || !state.repos
+    if (repoBar.hidden || opening) repoSheet.hidden = true
+    repoOpen.setAttribute('aria-expanded', String(!repoSheet.hidden))
+    drawRepos()
     const ads = state.ads
     adsBox.hidden = !live || !ads
     adsHint.textContent = ads?.text ?? ''
@@ -349,6 +476,10 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   execute.onclick = () => bridge.adsExecute()
   stop.onclick = cancel
   copy.onclick = () => { if (current?.command) bridge.copy(current.command) }
+  repoOpen.onclick = () => showRepos(repoSheet.hidden)
+  panel.querySelector<HTMLButtonElement>('#repoClose')!.onclick = () => showRepos(false)
+  panel.querySelector<HTMLButtonElement>('#repoManage')!.onclick = () => bridge.repoPage()
+  repoFind.oninput = drawRepos
   input.oninput = refreshSend
   // An example fills the box; the owner still sends it.
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ask]'))) {
@@ -369,6 +500,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
   }
   document.onkeydown = (event) => {
     if (event.key !== 'Escape') return
+    if (!repoSheet.hidden) return showRepos(false)
     if (current?.status.state === 'busy' && !stopping) cancel()
     else bridge.close()
   }
@@ -426,6 +558,16 @@ footer{padding:10px 14px 12px;display:grid;gap:8px}
 form{display:flex;gap:8px;align-items:flex-end;padding:6px;border:1px solid var(--border);border-radius:16px;background:var(--field)}form:focus-within{border-color:var(--focus);box-shadow:0 0 0 3px var(--tint)}
 textarea{flex:1;min-width:0;resize:none;max-height:30vh;border:0;padding:6px 8px;font:inherit;color:inherit;background:transparent}textarea:focus-visible{outline:0}textarea::placeholder{color:var(--muted)}
 #send{min-height:36px;padding:0 14px;border-radius:12px}
+#repoBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px}#repoChips{display:contents}
+#repoOpen,.repo-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:32px;padding:4px 11px;border-radius:16px;font-size:13px}#repoOpen svg{flex:none}
+.repo-chip{background:var(--tint);color:var(--tint-ink)}.repo-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.repo-chip i{font-style:normal;font-size:16px;line-height:1}
+#repoSheet:focus{outline:0}#repoSheet{display:flex;flex-direction:column;gap:8px;max-height:56vh;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--field);box-shadow:0 14px 34px -18px rgba(12,36,22,.45);animation:sheet-in .18s ease-out both}@keyframes sheet-in{from{opacity:0;transform:translateY(10px)}}
+.sheet-head{display:flex;align-items:center;gap:8px}.sheet-head h2{margin:0 auto 0 0;font-size:15px}#repoManage{min-height:32px;padding:4px 10px;font-size:13px}
+#repoFind{width:100%;min-height:38px;padding:6px 12px;border:1px solid var(--border);border-radius:12px;font:inherit;color:inherit;background:var(--bg)}#repoFind:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+#repoSay{font-size:13px;color:var(--muted)}#repoSay:empty{display:none}#repoSay.bad{color:var(--bad)}
+#repoList{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-height:0;overflow:auto;align-content:start;padding:2px}#repoList h3{margin:8px 0 2px;font-size:12px;font-weight:600;color:var(--muted)}#repoList h3:first-child{margin-top:0}#repoList ul{margin:6px 0 0;padding-left:18px}
+.repo-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border-radius:12px;background:transparent;color:inherit;text-align:left;font-weight:400}.repo-row:hover:enabled{background:var(--soft)}.repo-row[aria-pressed=true]{background:var(--tint);color:var(--tint-ink)}
+.repo-name{display:grid;flex:1;min-width:0;line-height:1.25}.repo-name>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.repo-name span{font-size:12px;color:var(--muted)}.repo-row em{flex:none;font-style:normal;font-size:13px;font-weight:600;color:var(--tint-ink)}
 small{font-size:12px;color:var(--muted);text-align:center}
 `
 
@@ -484,6 +626,13 @@ export const AGENT_PANEL_HTML = `<!doctype html>
   </div>
   <footer>
     <button id="stop" class="secondary" hidden>Leállítás</button>
+    <section id="repoSheet" tabindex="-1" aria-label="GitHub-repók" hidden>
+      <div class="sheet-head"><h2>GitHub-repók</h2><button id="repoManage" class="secondary">Kezelés</button><button id="repoClose" class="secondary close" aria-label="Repók bezárása">×</button></div>
+      <input id="repoFind" type="search" placeholder="Repó keresése…" aria-label="Repó keresése" autocomplete="off" spellcheck="false">
+      <p id="repoSay" role="status"></p>
+      <div id="repoList"></div>
+    </section>
+    <div id="repoBar" hidden><span id="repoChips"></span><button id="repoOpen" class="secondary" aria-expanded="false" aria-controls="repoSheet"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 7.5v9M18 10.5c0 4-6 3-11 6.5"/></svg><span id="repoOpenText">Repó csatolása</span></button></div>
     <form id="composer"><textarea id="prompt" rows="2" aria-label="Üzenet" placeholder="Írj egy üzenetet…"></textarea><button id="send" disabled>Küldés</button></form>
     <small>A saját Claude-előfizetésedet használja.</small>
   </footer>

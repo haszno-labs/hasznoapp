@@ -168,7 +168,7 @@ class LocalAgentSession implements AgentSession {
     }
   }
 
-  async prompt(text: string): Promise<void> {
+  async prompt(text: string, context = ''): Promise<void> {
     const conn = this.connection
     const sessionId = this.sessionId
     const trimmed = text.trim()
@@ -178,7 +178,7 @@ class LocalAgentSession implements AgentSession {
     this.cancelling = false
     const userText = this.redactToken(trimmed)
     const response = conn.request<{ stopReason?: string }>('session/prompt', {
-      sessionId, prompt: [{ type: 'text', text: userText }],
+      sessionId, prompt: [{ type: 'text', text: userText }, ...(context ? [{ type: 'text', text: context }] : [])],
     }, 10 * 60_000)
     this.setState('busy')
     this.emit({ type: 'text', role: 'user', text: userText })

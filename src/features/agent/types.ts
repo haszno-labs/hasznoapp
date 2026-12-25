@@ -60,7 +60,8 @@ export interface AgentSessionOptions {
 export interface AgentSession {
   readonly state: AgentState
   start(): Promise<void>
-  prompt(text: string): Promise<void>
+  /** `context` goes to the agent with the message but is not shown as the owner's words. */
+  prompt(text: string, context?: string): Promise<void>
   cancel(): void
   respondPermission(id: string, allow: boolean): void
   onEvent(listener: (e: AgentEvent) => void): () => void
