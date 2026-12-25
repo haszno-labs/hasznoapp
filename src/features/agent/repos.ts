@@ -76,8 +76,8 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
       if (mine !== round) return
       // A repository may have been taken off meanwhile, or unlinked on the page.
       const linked = next.linked ?? view.linked
-      const attached = linked.length && wanted.length ? wanted : view.attached
-      if (linked.length) wanted = []
+      const attached = next.linked && wanted.length ? wanted : view.attached
+      if (next.linked) wanted = []
       view = { ...view, ...next, attached: attached.filter((id) => linked.some((repo) => repo.id === id)) }
       changed()
     }
@@ -133,6 +133,7 @@ export function createRepos(appOrigin: string, sessionFetch: typeof fetch, chang
         const [repo] = linkedOf([answer.body])
         const { risks, fingerprint } = answer.body
         if (answer.ok && repo) {
+          wanted = []
           next = {
             linked: [...view.linked, repo],
             available: view.available.filter((one) => one.fullName !== fullName),

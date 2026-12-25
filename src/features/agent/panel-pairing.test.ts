@@ -483,7 +483,10 @@ test('an earlier conversation is opened again, only for its own account', async 
   const before = started.length
   me = 8
   session.state = 'idle'
+  // Also when the panel is closed at that moment and opened again before it stops.
+  f.panel.toggle()
   f.panel.accountChanged()
+  f.panel.open()
   assert.deepEqual(seen?.chats, [])
   go()
   await settle()

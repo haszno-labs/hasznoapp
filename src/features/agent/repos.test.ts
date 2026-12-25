@@ -64,6 +64,18 @@ test('another conversation brings its own repositories, also when the list comes
   assert.deepEqual([repos.attached(), repos.view().attached], [[1], [1]])
   repos.restore([])
   assert.deepEqual(repos.attached(), [])
+
+  // Nothing of it is linked any more: what the owner links next is not taken off again.
+  let linked: unknown[] = []
+  const later = createRepos(origin, server({
+    ...lists, 'GET ': () => Response.json({ githubConnected: true, repos: linked }),
+    'POST ': () => { linked = [repo(2, 'me/app')]; return Response.json(linked[0], { status: 201 }) }
+  }).sessionFetch, () => {})
+  later.restore([1])
+  await later.load()
+  await later.link('me/app')
+  await later.load()
+  assert.deepEqual([later.attached(), later.view().attached], [[2], [2]])
   repos.restore([1])
   assert.deepEqual(repos.view().attached, [1])
 })

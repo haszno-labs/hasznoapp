@@ -342,7 +342,12 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   }
 
   function refresh(): Promise<void> {
-    refreshTask ??= loadAgent().finally(() => { refreshTask = null })
+    const mine = account
+    refreshTask ??= loadAgent().finally(() => {
+      refreshTask = null
+      // It stopped because the account was switched: the open panel still needs its agent.
+      if (mine !== account && state.open && !disposed) void refresh()
+    })
     return refreshTask
   }
 
