@@ -311,6 +311,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
+    leanUntil = -Infinity
     plainUntil = -Infinity
     untimedUntil = -Infinity
     leanUntil = -Infinity
