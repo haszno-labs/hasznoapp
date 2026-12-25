@@ -116,6 +116,9 @@ export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pau
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
+/** Why BLUE or one of its workers has not begun: Claude Code asks something first, or (none) shows no sign of life. Answered in this window only.
+ *  text: the question, or the last lines of its panel; secrets hidden, never an instruction for the app. */
+export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
 export interface BlueShop { slug: string; name: string }
 /** other: another computer of the account holds the link. nokey: no key with write access. refused: Haszno said no. */
 export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' | 'refused' | 'offline'
@@ -139,6 +142,8 @@ export interface BlueState {
   /** …and the phone may show what BLUE writes after it has worked on the computer, and pictures of the agent browser. On only while machinePhone is, and for the same key. */
   machinePhoneWords: boolean
   asks: BlueAsk[]
+  /** Agents of the team that could not begin. */
+  starts: BlueStart[]
   suggestions: BlueSuggestion[]
   /** BLUE looks the shop over once a day by itself. */
   daily: boolean
@@ -317,6 +322,8 @@ export interface WorkspaceApi {
     phone(on: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
     answer(id: string, yes: boolean): Promise<void>
+    /** The owner's click on a BlueStart. trust: says yes to Claude Code's question; retry: starts the agent anew; stop: ends it (BLUE: the whole run). */
+    startAnswer(id: string, what: 'trust' | 'retry' | 'stop'): Promise<void>
     /** Empty while the whole-computer switch is off. */
     waiting(): Promise<BlueWaiting[]>
     showWaiting(id: string): Promise<void>

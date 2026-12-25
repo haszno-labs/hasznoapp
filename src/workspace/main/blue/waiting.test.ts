@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { wants } from './waiting'
+import { startAsk, wants } from './waiting'
 
 const RULE = '─'.repeat(40)
 const screen = (answer: string, input = '❯ ', below = '  ⏵⏵ auto mode on (shift+tab to cycle)'): string => `❯ folytasd\n${answer}\n✻ Worked for 2m · done 10:09 PM\n${RULE}\n${input}\n${RULE}\n${below}`
@@ -48,4 +48,26 @@ test('neither a suggestion nor a recap is part of the question', () => {
   assert.equal(wants(screen('● Elindítottam.\n※ recap: the goal was a review,\n  next wait for it.\n● A review tiszta. Kiadjam most?'))?.text, 'A review tiszta. Kiadjam most?')
   assert.equal(wants(screen('● Elindítottam.\n※ recap: the goal was a review.\n● Rád vár:\n  1. Kiadjam?'))?.text, '1. Kiadjam?')
   assert.match(wants(`${RULE}\n Bash command\n 2 tasks will be deleted. Do you want to proceed?\n ❯ 1. Yes\n   2. No`)!.text, /2 tasks will be deleted/)
+})
+
+test('a trust question at the start is read with its folder, in every wording, and with the way to its yes', () => {
+  const home = ' Trust this repository and your home folder?\n /home/deadpool\n Opened from /home/deadpool/.config/Haszno/blue/work\n Files here can run code without asking. Learn more\n ❯ No, exit\n   Yes, I trust this repository and my home folder\n enter to confirm · esc to cancel'
+  assert.deepEqual(startAsk(home, false), { kind: 'trust', folder: '/home/deadpool', home: true, steps: 1,
+    text: 'Trust this repository and your home folder?\n/home/deadpool\nOpened from /home/deadpool/.config/Haszno/blue/work\nFiles here can run code without asking. Learn more' })
+  const read = (s: string): unknown[] => { const a = startAsk(s, false); return a?.kind === 'trust' ? [a.folder, a.home, a.steps] : [a?.kind] }
+  assert.deepEqual(read(' Trust this repository?\n ~/blue/work\n ❯ No, exit\n   Yes, I trust this folder and its repository\n enter to confirm'), ['~/blue/work', false, 1])
+  assert.deepEqual(read('╭────────────╮\n│ Do you trust the files in this folder? │\n│ /home/a/b │\n│ ❯ 1. Yes, proceed │\n│   2. No, exit │\n╰────────────╯'), ['/home/a/b', false, 0])
+  assert.deepEqual(read(' Accessing workspace:\n /home/a/b\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit'), ['/home/a/b', false, 0])
+  // A wider yes is the owner's to give in the panel; one that was answered is no question.
+  assert.deepEqual(read(' Trust every worktree listed in this folder, now or later?\n ❯ No, exit\n   Yes, trust every listed worktree\n enter to confirm'), ['question'])
+  assert.equal(startAsk(`${home}\n${RULE}\n❯ \n${RULE}\n  ? for shortcuts`, false), null)
+})
+
+test('login and a used up plan are seen at the start, and not in the words of the goal', () => {
+  assert.equal(startAsk(' Select login method:\n ❯ 1. Claude account with subscription\n   2. Anthropic Console account', false)?.kind, 'login')
+  assert.equal(startAsk(' Choose the text style that looks best with your terminal\n ❯ 1. Dark mode\n   2. Light mode', false)?.kind, 'question')
+  assert.deepEqual(startAsk(screen("  ⎿  You've hit your session limit · resets 3pm"), true), { kind: 'limit', text: "You've hit your session limit · resets 3pm" })
+  assert.equal(startAsk(screen('● Not logged in · Please run /login'), true)?.kind, 'login')
+  assert.equal(startAsk(`❯ Fordítsd le:\n  You've hit your session limit\n${RULE}\n❯ \n${RULE}`, true), null)
+  for (const given of [true, false]) assert.equal(startAsk(screen('● Megnézem a boltot.'), given), null)
 })

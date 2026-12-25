@@ -1,16 +1,16 @@
 // BLUE: the owner gives one goal, BLUE opens tmux panels with workers and leads them through the Haszno website editor.
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueState, BlueWaiting, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueState, BlueWaiting, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
-import { createCollide, type Places } from './collide'
+import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
@@ -21,7 +21,7 @@ import {
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
-import { createMachine, PanelBusy, type Machine, type MachineAgent } from './machine'
+import { createMachine, hideSecrets, PanelBusy, type Machine, type MachineAgent } from './machine'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, type Phone, type PhoneAsk, type PhoneCommand } from './phone'
@@ -32,12 +32,15 @@ import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type OwnTree } from './tree'
+import { startAsk } from './waiting'
 import { createWatch } from './watch'
 
 const TICK_MS = 1500
 const MESSAGES_MAX = 300
 const TOOLS_MS = 7000
 const GONE = 'Ez a kérés már nem érvényes.'
+/** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
+const START_MS = 90_000
 /** How often the followed agents are looked at. */
 const FOLLOW_MS = 10_000
 /** A message to a busy panel is tried this often, this many times: ten minutes. */
@@ -119,7 +122,10 @@ function freeMemory(): number | null {
   try { return Math.round(Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))![1]) / 1024) } catch { return null }
 }
 
-interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean }
+interface Live { seenAt: number; toldAt: number; reported: boolean; nudged: boolean
+  /** When it was started, or its last start question went away. */ since: number
+  /** Its goal has reached Claude Code. */ given: boolean
+  /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
@@ -146,6 +152,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The owner has stopped a team that was still starting. */
   let cancelled = false
   const live = new Map<string, Live>()
+  /** By agent. Not saved: the next look at the panels finds it again. */
+  const starts = new Map<string, BlueStart>()
+  /** The owner's click on one is being carried out. */
+  let answering = false
   let phone: Phone | null = null
   /** Goes up when a phone message or shop data comes in: a plan's yes from before does not cover what starts after. */
   let strange = 0
@@ -171,7 +181,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const dirOf = (runId: string, agentId: string): string => path.join(root, 'runs', runId, agentId)
   const liveOf = (id: string): Live => {
     let l = live.get(id)
-    if (!l) live.set(id, l = { seenAt: 0, toldAt: Date.now(), reported: false, nudged: false })
+    if (!l) live.set(id, l = { seenAt: 0, toldAt: Date.now(), reported: false, nudged: false, since: now(), given: false, begun: false })
     return l
   }
 
@@ -231,7 +241,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), mini: deps.extra?.state().mini ?? false,
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -252,7 +262,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('task.txt', noFiles(o.task))
     put('start.sh', launchScript({ claude, dir, name: agent.name }))
     saved = { ...saved, keys: { ...saved.keys, [agent.id]: key } }
-    live.set(agent.id, { seenAt: 0, toldAt: Date.now(), reported: false, nudged: false })
+    live.delete(agent.id)
+    liveOf(agent.id)
+    starts.delete(agent.id)
     patch({ agents: [...r.agents, agent] })
     const panel = { cwd: work, script: path.join(dir, 'start.sh'), name: agent.page ? `${agent.name} (${agent.page})` : agent.name }
     try {
@@ -276,15 +288,121 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function tell(id: string, text: string): Promise<void> {
     const agent = run()?.agents.find((a) => a.id === id)
     if (!agent?.pane || agent.state === 'stopped' || !panels) throw new UserError('Ez az ügynök már nem fut.')
+    // The Enter after the words would answer a question that stands there, or one that is about to come.
+    if (!goalGiven(id)) await lookAtStart(agent)
+    if (starts.has(id)) throw new UserError(`${agent.name} még nem indult el: előbb a gépnél kell megoldani, amit a Claude Code kér.`)
+    if (!goalGiven(id)) throw new UserError(`${agent.name} épp indul. Próbáld újra egy perc múlva.`)
     await panels.type(agent.pane, noFiles(text))
     Object.assign(liveOf(id), { toldAt: Date.now(), reported: false, nudged: false })
     patchAgent(id, { state: 'working' })
   }
   async function stopWorker(a: BlueAgent): Promise<void> {
     forgetKey(a.id)
+    starts.delete(a.id)
     patchAgent(a.id, { state: 'stopped', pane: null })
     if (a.pane) await panels?.close(a.pane)
   }
+  // ── Has it begun? ───────────────────────────────────────────────────────
+
+  /** What its hooks have last written; null while Claude Code has run none. */
+  function activityOf(id: string): { at: number; activity: ReturnType<typeof parseActivity> } | null {
+    const f = path.join(dirOf(run()?.id ?? '', id), 'activity')
+    try { return { at: statSync(f).mtimeMs, activity: parseActivity(readFileSync(f, 'utf8')) } } catch { return null }
+  }
+  /** Certain: the hook of a submitted prompt has run, or the agent has used a tool. A notification may also be about a start question. */
+  function goalGiven(id: string): boolean {
+    const l = liveOf(id)
+    const activity = l.given ? null : activityOf(id)?.activity
+    return l.given ||= activity === 'working' || activity === 'done'
+  }
+  const startText = (t: string): string => hideSecrets(visible(cleanText(t, 4000))).slice(-1500)
+  function startOver(id: string): void {
+    if (!starts.delete(id)) return
+    liveOf(id).since = now()
+    patchAgent(id, { state: 'working' })
+  }
+  function notStarted(a: BlueAgent, s: Pick<BlueStart, 'kind' | 'text'> & Partial<BlueStart>): void {
+    const old = starts.get(a.id)
+    // The last lines of a silent panel may change; that is no new card.
+    if (!old || old.kind !== s.kind || (s.kind !== 'none' && old.text !== s.text)) {
+      starts.set(a.id, { id: randomUUID(), agent: a.id, name: a.name, folder: null, home: false, ...s })
+      main.notify(s.kind === 'none' ? `${a.name} nem indult el` : `${a.name} még nem indult el: rád vár`, 'Nézd meg BLUE oldalán.')
+      changed()
+    }
+    if (run()?.agents.find((x) => x.id === a.id)?.state !== 'waiting') patchAgent(a.id, { state: 'waiting' })
+  }
+  /** Reads the panel of an agent that has done nothing yet. It only looks: a question is answered by the owner's click alone. */
+  async function lookAtStart(a: BlueAgent): Promise<void> {
+    const l = liveOf(a.id)
+    if (l.begun || !a.pane || !panels) return
+    // Before the screen, so that what the agent ended with is on it.
+    const given = goalGiven(a.id), activity = activityOf(a.id)?.activity
+    const screen = await panels.read(a.pane, 40).catch(() => null)
+    const still = run()?.agents.find((x) => x.id === a.id)
+    if (screen === null || l.begun || live.get(a.id) !== l || still?.pane !== a.pane || still.state === 'stopped') return
+    const ask = startAsk(screen, given)
+    if (ask) return notStarted(a, { kind: ask.kind, text: startText(ask.text), ...(ask.kind === 'trust' ? { folder: ask.folder && startText(ask.folder), home: ask.home } : {}) })
+    const known = starts.get(a.id)
+    if (!given && known && known.kind !== 'none') {
+      // Answered in the panel. What the hooks wrote about the question says nothing about the goal.
+      rmSync(path.join(dirOf(run()!.id, a.id), 'activity'), { force: true })
+      return startOver(a.id)
+    }
+    // Its hooks run and nothing is asked: Claude Code is there.
+    if (given || activity) {
+      l.given = true
+      l.begun = activity === 'done'
+      return startOver(a.id)
+    }
+    if (now() - l.since >= START_MS) notStarted(a, { kind: 'none', text: startText(lastLines(screen)) })
+  }
+  const lastLines = (screen: string): string => screen.split('\n').slice(-15).join('\n')
+  const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms) })
+  /** Claude Code's trust question gets its yes: only the very question the owner has read, and Enter only while "Yes" is marked. */
+  async function trustStart(start: BlueStart, pane: string): Promise<void> {
+    const read = async (): Promise<ReturnType<typeof startAsk>> => startAsk(await panels!.read(pane, 40), false)
+    for (let left = 10; ; left--) {
+      const ask = await read()
+      if (starts.get(start.agent) !== start || ask?.kind !== 'trust' || startText(ask.text) !== start.text) throw new UserError('Ez a kérdés már nincs a képernyőn. Nézd meg a panelt.')
+      if (ask.steps === 0) break
+      if (!left) throw new UserError('Nem sikerült válaszolni a kérdésre. Nyisd meg a panelt, és válaszolj ott.')
+      await panels!.press(pane, ask.steps > 0 ? 'Down' : 'Up')
+      await wait(200)
+    }
+    // From here on a sign of life is one from after the yes.
+    rmSync(path.join(dirOf(run()?.id ?? '', start.agent), 'activity'), { force: true })
+    await panels!.press(pane, 'Enter')
+    for (let left = 25; ; left--) {
+      await wait(200)
+      if ((await read())?.kind !== 'trust') break
+      if (!left) throw new UserError('A Claude Code még mindig ezt kérdezi. Nyisd meg a panelt, és válaszolj ott.')
+    }
+    // The look at the panels goes on: it finds the goal delivered, the next question, or no sign of life.
+    if (starts.get(start.agent) === start) startOver(start.agent)
+  }
+  /** The same agent once more, with the same goal, in a new panel. */
+  async function retryStart(a: BlueAgent): Promise<void> {
+    const dir = dirOf(open().id, a.id)
+    const [system, task] = ['system.txt', 'task.txt'].map((f) => readFileSync(path.join(dir, f), 'utf8'))
+    rmSync(path.join(dir, 'activity'), { force: true })
+    // BLUE that has not begun has no workers yet, so the whole session may go.
+    const lead = a.id === BLUE_ID
+    if (lead) { starting = true; cancelled = false }
+    starts.delete(a.id)
+    // Off the list first: a panel that closes now is not a team member that has left.
+    patch({ agents: open().agents.filter((x) => x.id !== a.id) })
+    try {
+      if (lead) await panels!.end()
+      else if (a.pane) await panels!.close(a.pane)
+      if (!run() || cancelled) return
+      await launch({ ...a, state: 'working', pane: null }, { system, task })
+    } catch (err) {
+      if (!cancelled) throw err // else the owner has stopped it meanwhile
+    } finally {
+      if (lead) { starting = false; changed() }
+    }
+  }
+
   const worker = (r: BlueRun, name: unknown): BlueAgent => {
     const wanted = cleanName(name).toLocaleLowerCase('hu')
     const found = activeWorkers(r).find((a) => a.name.toLocaleLowerCase('hu') === wanted)
@@ -1488,6 +1606,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       },
       async call(id, name, args) {
         const agent = agentOf(id)
+        Object.assign(liveOf(id), { given: true, begun: true })
+        startOver(id)
         // Whose work this is, before the call: by its end another run, of another account, may be there.
         const whose = run()?.account ?? saved.account
         const who = id === BLUE_ID ? 'blue' : 'worker'
@@ -1519,20 +1639,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     looking = true
     try {
       const panes = await panels.list()
+      if (starting) return // BLUE is being started anew: its old panel is gone
       for (const before of r.agents) {
         // Read again: telling BLUE something takes a moment, and the agent may have been stopped in it.
         const a = run()?.agents.find((x) => x.id === before.id)
         if (!before.pane || !a?.pane || a.state === 'stopped') continue
         if (panes.get(a.pane) !== false) {
+          const silent = a.id === BLUE_ID && !goalGiven(a.id)
+          starts.delete(a.id)
+          const shown = silent && panes.has(a.pane) ? await panels.read(a.pane, 40).catch(() => '') : ''
+          if (run()?.id !== r.id) return
+          if (silent) notStarted(a, { kind: 'none', text: startText(lastLines(shown)) })
           forgetKey(a.id)
           patchAgent(a.id, { state: 'stopped' })
           if (a.id !== BLUE_ID && !liveOf(a.id).reported) await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'A panel bezárult jelentés nélkül.')).catch(() => undefined)
           continue
         }
         const l = liveOf(a.id)
-        const f = path.join(dirOf(r.id, a.id), 'activity')
-        let at = 0, activity: ReturnType<typeof parseActivity> = null
-        try { at = statSync(f).mtimeMs; activity = parseActivity(readFileSync(f, 'utf8')) } catch { continue }
+        if (!answering) await lookAtStart(a)
+        if (starts.has(a.id)) continue
+        const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
         if (at <= l.seenAt || at < l.toldAt || !activity) continue
         l.seenAt = at
         if (l.reported) continue
@@ -1587,6 +1713,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, run: null, keys: {}, account: null }
     pictures.keepRuns(saved.past.map((x) => x.id))
     live.clear()
+    starts.clear()
     held = null
     changed()
   }
@@ -1613,7 +1740,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             }
           }
           // What the agents did while the app was closed still counts; what was already told does not count again.
-          for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle' })
+          const spoke = (id: string): boolean => r.messages.some((m) => m.from === id)
+          for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle', since: now(), given: spoke(a.id), begun: spoke(a.id) })
           watchPanels()
           restorePlan()
           return
@@ -1692,6 +1820,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     cancelled = false
     try {
       mkdirSync(work, { recursive: true, mode: 0o700 })
+      // Claude Code asks for trust in the whole repository around its folder, and a home folder may be one. With a repository
+      // of its own the question is about this empty folder alone.
+      if (!existsSync(path.join(work, '.git'))) await createSafeGit({ git: 'git', env: teamEnv(process.env) }).run(work, ['init', '-q', '--template=']).catch((err) => main.log('blue: work folder', err))
       writeFileSync(path.join(root, 'tmux.conf'), TMUX_CONF)
       panels = createPanels(tmux, teamEnv(process.env), socket)
       await panels.end() // left behind by a crash
@@ -2030,7 +2161,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
       const shown = mine ? asks.flatMap((a) => phoneAsk(a) ?? []) : []
-      return phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length : 0, asks: shown })
+      return phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown })
     },
     shops: shopsOf,
     picture(key, id) {
@@ -2118,6 +2249,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await toldByApp(sent ? `Az üzenet elment: ${ask.to}.` : `Az üzenet sorban áll (${ask.to}): a panel most foglalt. 10 percig próbálom, és szólok, ha nem ment el. Ne küldd újra.`)
   }
   main.handle('blue.answer', (id, yes) => answerAsk(String(id), yes === true))
+  // Only the window calls this: no tool of BLUE, no command of the phone and no `blue` command leads here.
+  main.handle('blue.startAnswer', async (id, what): Promise<void> => {
+    await ready
+    const start = [...starts.values()].find((s) => s.id === id)
+    const a = start && open().agents.find((x) => x.id === start.agent)
+    if (!start || !a || answering || starting) throw new UserError(GONE)
+    if (what === 'stop' && a.id === BLUE_ID) return stop()
+    answering = true
+    try {
+      if (what === 'trust' && start.kind === 'trust' && a.pane) await trustStart(start, a.pane)
+      else if (what === 'retry' && start.kind !== 'trust') await retryStart(a)
+      else if (what === 'stop') {
+        await stopWorker(a)
+        await tell(BLUE_ID, reportText(a.name, a.page, 'blocked', 'Nem indult el, a tulajdonos leállította.')).catch((err) => main.log('blue: answer', err))
+      }
+    } finally { answering = false }
+  })
   main.handle('blue.waiting', async (): Promise<BlueWaiting[]> => {
     await ready
     const list = saved.machine ? await (await machine()).waiting() : []

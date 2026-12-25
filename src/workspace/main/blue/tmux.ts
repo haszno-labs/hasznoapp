@@ -17,6 +17,8 @@ export interface Panels {
   list(): Promise<Map<string, boolean>>
   /** Pastes the text as one message and presses Enter. */
   type(pane: string, text: string): Promise<void>
+  /** One key, for a choice on the screen. */
+  press(pane: string, key: 'Up' | 'Down' | 'Enter'): Promise<void>
   read(pane: string, lines: number): Promise<string>
   show(pane: string, zoom: boolean): Promise<void>
   close(pane: string): Promise<void>
@@ -84,6 +86,14 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
         await new Promise((r) => setTimeout(r, 250))
         await leaveScrollback(pane)
         await run(['send-keys', '-t', pane, 'Enter'])
+      })
+      typing = work.catch(() => undefined)
+      return work
+    },
+    press(pane, key) {
+      const work = typing.then(async () => {
+        await leaveScrollback(pane)
+        await run(['send-keys', '-t', pane, key])
       })
       typing = work.catch(() => undefined)
       return work

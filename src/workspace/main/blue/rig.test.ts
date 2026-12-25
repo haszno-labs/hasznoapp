@@ -1,7 +1,7 @@
 // The rig of the tests that drive BLUE through its own tools: the app with stand-ins for tmux, the computer's agents, Haszno
 // and the phone's link. It holds no test of its own.
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -61,9 +61,18 @@ async function setUp(free: boolean, o: Options) {
   const tmux = path.join(box, 'tmux')
   writeFileSync(tmux, `#!/bin/sh
 case "$*" in
-  *new-session*) echo '%0' ;;
-  *split-window*) echo '%1' ;;
-  *list-panes*) printf '%%0 0\\n%%1 0\\n' ;;
+  *new-session*|*split-window*)
+    for last; do :; done
+    echo "\${last%/*}" > '${box}/dir'
+    [ -f '${box}/screen' ] || printf working > "\${last%/*}/activity"
+    case "$*" in *new-session*) echo '%0' ;; *) echo '%1' ;; esac ;;
+  *list-panes*) if [ -f '${box}/dead' ]; then echo '%0 1'; else printf '%%0 0\\n%%1 0\\n'; fi ;;
+  *capture-pane*) cat '${box}/screen' 2>/dev/null || : ;;
+  *send-keys*)
+    for last; do :; done
+    echo "$last" >> '${box}/keys'
+    if [ "$last" = Down ]; then mv '${box}/screen.down' '${box}/screen'
+    elif grep -q '❯ *Yes' '${box}/screen' 2>/dev/null; then rm '${box}/screen'; printf working > "$(cat '${box}/dir')/activity"; fi ;;
   *display-message*) echo 0 ;;
   *load-buffer*) cat >> '${told}'; echo >> '${told}' ;;
 esac
@@ -162,6 +171,15 @@ esac
   })
   return {
     box, knobs, calls, notices, reports, tool, call, state, phone,
+    /** What stands on the team's panels instead of Claude Code at work, and how it looks after a Down. Null: a normal start. */
+    screen(text: string | null, down = text): void {
+      for (const [name, t] of [['screen', text], ['screen.down', down]] as const) {
+        if (t === null) rmSync(path.join(box, name), { force: true })
+        else writeFileSync(path.join(box, name), t)
+      }
+    },
+    /** The keys pressed in the panels, in order. */
+    keys: (): string[] => { try { return readFileSync(path.join(box, 'keys'), 'utf8').trim().split('\n') } catch { return [] } },
     /** Everything typed into BLUE's panel. */
     told: (): string => { try { return readFileSync(told, 'utf8') } catch { return '' } },
     did: (what: string): unknown[][] => calls.filter((c) => c[0] === what),
