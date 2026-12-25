@@ -31,6 +31,23 @@ test('what looks like a key or a password does not go out, however it is written
     assert.equal(words(`ez: ${key} volt`, 4000), 'ez: [elrejtve] volt')
 })
 
+test('a value in the next line of a command, or the one for when nothing is there, does not go out either', () => {
+  for (const line of [
+    ...['tool --password', 'tool --token', 'tool --client-secret', 'redis-cli -h a -a', 'redis-cli \\\n  -a', 'sshpass -p', 'docker login -u a -p', 'docker login \\\n  -p', 'mongosh -u a -p', 'zip -P', 'zip -r \\\n  -P', 'SECRET_KEY =', 'APP_KEY =', 'ENV A_TOKEN'].flatMap((c) => [`${c} \\\n  ${S}`, `${c} \\\n"két ${S}"`]),
+    ...['curl -u', 'curl https://a.hu \\\n  -u', 'curl --user', 'curl --user=', 'wget --user'].flatMap((c) => [`${c} \\\n  anna:${S}`, `${c} \\\n  "anna:${S}"`]),
+    `curl -H "Authorization: Bearer \\\n  ${S}"`, `curl -H "Authorization: \\\n  Bearer ${S}"`, `x: Bearer \\\n  ${S}`, `sshpass -p\\\n${S} ssh a`, `mysql -u a -p\\\n${S} bolt`, `7z a \\\n  -p${S} a.7z`, `tool --password \\\r\n  ${S}`, `tool --password \\ ${S}`, `│ tool --password \\\n│   ${S}`, `+tool --password \\\n+  ${S}`, `12→tool --password \\\n13→  ${S}`, `f({cmd:"tool --password \\\\\\n  ${S}"})`,
+    `SECRET_KEY = env("SECRET_KEY", default="${S}")`, `SECRET_KEY = env("SECRET_KEY", "két ${S}")`, `APP_KEY = env("APP_KEY", default="${S}")`, `'password' => env('DB_PASSWORD', '${S}'),`, `SECRET_KEY = config("SECRET_KEY", cast=str, default="${S}")`, `SECRET_KEY = os.environ.get(\n    "SECRET_KEY",\n    "${S}",\n)`, `jwtSecret: config.get("jwt", { default: "${S}" })`, `{"a":"SECRET_KEY = env(\\"SECRET_KEY\\", default=\\"${S}\\")"}`,
+    `const token = process.env.TOKEN || "${S}"`, `const token: string = process.env.A ?? process.env.B ?? '${S}'`, `token = os.getenv("A") or "${S}"`, `token = os.getenv("A") \\\n    or "${S}"`, `token = a if a else "${S}"`, `password: process.env.PW ? process.env.PW : "${S}"`, `$password = getenv("PW") ?: "${S}";`, `token = ENV.fetch("TOKEN") { "${S}" }`,
+    // The next line has a name of its own.
+    `password = \\\n    env("DB_PASSWORD", "${S}")`, `token = \\\nSECRET_KEY = ${S}`, `TOKEN= \\\nBearer ${S}`
+  ]) assert.ok(!words(line, 4000).includes(S) && words(line, 4000).includes('[elrejtve]'), `${line} -> ${words(line, 4000)}`)
+  assert.equal(words('SECRET_KEY = env("SECRET_KEY", default="titok")', 4000), 'SECRET_KEY = [elrejtve] default="[elrejtve]")')
+  assert.equal(words('tool --password \\\n  titok \\\n  --host a', 4000), 'tool --password \\\n  [elrejtve] \\\n  --host a')
+  // What stands there is no value: the name of a database or a file, the next option, where the secret is kept, an empty text.
+  for (const text of ['mysql -h a -p \\\n  bolt', 'unzip -p \\\n  a.zip', '7z a -p \\\n  a.7z', 'tool --password \\\n  --host a', 'tool --token \\\n  "$API_TOKEN"', 'curl -u \\\n  "$API_TOKEN" x', 'curl -s \\\n  https://a.hu \\\n  -o b', 'docker run \\\n  -p 80:80 \\\n  nginx']) assert.equal(words(text, 4000), text)
+  for (const [text, shown] of [['token = process.env.TOKEN || ""', '|| ""'], ['if (token === a) return b || "Nincs"', '"Nincs"'], ['{ token: a, "name": "x" }', '"name": "x"'], ['token = h("name", "utf8")', '"utf8"'], ['Password: yes or "no"', '"no"']] as const) assert.ok(words(text, 4000).includes(shown), words(text, 4000))
+})
+
 test('ordinary words stay as they are', () => {
   for (const text of ['# pass 284\n# fail 1', 'pass: 284, fail: 1', '12 passed, 3 tokens left', 'max_tokens: 4096', 'A jelszó megváltozott, minden teszt átment.', 'bypass: true', 'monkey: banana', 'git push -u origin main', 'docker run -p 80:80 nginx',
     'src/workspace/main/blue/chat.ts:12:const a = 1', 'https://haszno.com/app/blue?tab=1', 'cookie-k és süti', 'if (a === b) return c', 'name: haszno\nvalue: 12', '| név | ár |', 'author: "Anna"', 'A kulcs a lábtörlő alatt van.', 'const auth = useAuth()', '3f2a1bc fix: the key of the list'])
@@ -55,7 +72,7 @@ test('a key in the title of a step is hidden too, also where the title is cut', 
 
 test('no text can hold up the app', { timeout: 60_000 }, () => {
   const many = (part: string): string => part.repeat(Math.ceil(400_000 / part.length))
-  const PARTS = ['<system-reminder ', '<system-reminder>', '</system-reminder ', '<image ', '<pasted_content ', '<command-args>', '<command-name>/', '<oai-mem-citation>', 'password', 'secret-', 'secret_key', 'secret1', 'token1', 'api_key', 'x_KEY1', 'pass:"', 'password:  ', 'password: \\', 'sk-', 'zip -', 'curl -u ', '<a_', 'AbC1', '--a-', '-----BEGIN PRIVATE KEY', '-----BEGIN PRIVATE KEY-----', '://a:', 'mysql ', 'login a ', ' -u "a:', 'cookie:', 'password:\\"', 'password:"\\', 'password: |\n', '/home/', 'aB3/', 'eyJaaaaaaaa.', 'eyJ-', 'name:', 'key="', 'name: a_', '$a', 'ENV a_', 'password ', 'pass|', 'token: a<', "'password',", 'identified ', ' -aau ', '**', 'password:[', '<password a', '\\', ' ', '\n', '"']
+  const PARTS = ['<system-reminder ', '<system-reminder>', '</system-reminder ', '<image ', '<pasted_content ', '<command-args>', '<command-name>/', '<oai-mem-citation>', 'password', 'secret-', 'secret_key', 'secret1', 'token1', 'api_key', 'x_KEY1', 'pass:"', 'password:  ', 'password: \\', 'sk-', 'zip -', 'zip \\\n', '--token \\\n', '--token \\ ', ' -u \\\n', 'token=a||', 'token=f("a",', 'token=a ? b : ', 'curl -u ', '<a_', 'AbC1', '--a-', '-----BEGIN PRIVATE KEY', '-----BEGIN PRIVATE KEY-----', '://a:', 'mysql ', 'login a ', ' -u "a:', 'cookie:', 'password:\\"', 'password:"\\', 'password: |\n', '/home/', 'aB3/', 'eyJaaaaaaaa.', 'eyJ-', 'name:', 'key="', 'name: a_', '$a', 'ENV a_', 'password ', 'pass|', 'token: a<', "'password',", 'identified ', ' -aau ', '**', 'password:[', '<password a', '\\', ' ', '\n', '"']
   let slowest = { ms: 0, part: '' }
   for (const part of PARTS) {
     const text = many(part), at = performance.now()
@@ -67,4 +84,11 @@ test('no text can hold up the app', { timeout: 60_000 }, () => {
     if (ms > slowest.ms) slowest = { ms, part }
   }
   assert.ok(slowest.ms < 1500, `${slowest.part}: ${Math.round(slowest.ms)} ms`)
+  // One long run of the same sign behind a name: 60 KB of spaces took a quarter of a minute.
+  for (const part of ['token = ', 'token: ', 'token:a=', 'token=a||', 'token=f("a",', 'token=a or ', 'token=a ? b ', '"password"', '"password",', 'password', 'name: X_TOKEN', 'getenv("TOKEN")', '--password ', '--password \\\n', 'curl -u \\\n', 'Bearer \\\n', 'cookie: '])
+    for (const sign of [' ', '\n', '\\', '\\\n', '?', '(', 'a||', 'a.']) {
+      const at = performance.now()
+      words(`${part}${sign.repeat(60_000 / sign.length)}`, 8000)
+      assert.ok(performance.now() - at < 1500, `${JSON.stringify([part, sign])}: ${Math.round(performance.now() - at)} ms`)
+    }
 })

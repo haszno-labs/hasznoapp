@@ -125,10 +125,11 @@ test('what stands in the way of a hiding again and again is gone through once', 
 })
 
 test('what only names a secret, or says that there is none, is shown; whatever could be one is not', () => {
-  for (const text of ['pwd="$PWD" ls', 'DB_PASSWORD="$DB_PASSWORD" pnpm x', 'TOKEN=${GITHUB_TOKEN}', 'mysql -p"$MYSQL_PASS" x', 'createuser --no-password bolt', 'grep -rn "pass:" test/', "rg -n 'password=' src | head"]) assert.equal(hideSecrets(text), text)
+  for (const text of ['pwd="$PWD" ls', 'DB_PASSWORD="$DB_PASSWORD" pnpm x', 'TOKEN=${GITHUB_TOKEN}', 'mysql -p"$MYSQL_PASS" x', 'createuser --no-password bolt', 'mysql -h a -p \\\n  bolt', 'tool --password \\\n  --host a', 'tool --token \\\n  \"$API_TOKEN\"', 'grep -rn "pass:" test/', "rg -n 'password=' src | head"]) assert.equal(hideSecrets(text), text)
   for (const [text, hidden] of [
     ['password: $ecret123', 'password: [elrejtve]'], ['PASSWORD="$Titok"', 'PASSWORD=[elrejtve]'], ['password=$PASSWORDtitok', 'password=[elrejtve]'], ['TOKEN=${TOKEN:-titok}', 'TOKEN=[elrejtve]'],
-    ['createuser --no-password --password titok', 'createuser --no-password --password [elrejtve]'], ['grep "password: titok" a', 'grep "password: [elrejtve] a'], ['grep x a; echo "password:" "titok"', 'grep x a; echo "password:[elrejtve]']
+    ['createuser --no-password --password titok', 'createuser --no-password --password [elrejtve]'], ['tool --password \\\n  titok x', 'tool --password \\\n  [elrejtve] x'], ['curl a.hu -u \\\n  "a:titok"', 'curl a.hu -u \\\n  [elrejtve]'], ['redis-cli -a \\\n  titok', 'redis-cli -a \\\n  [elrejtve]'], ['sshpass -p \\\n  titok ssh a', 'sshpass -p \\\n  [elrejtve] ssh a'],
+    ['Bearer \\\n  titok', 'Bearer \\\n  [elrejtve]'], ['SECRET_KEY = env("SECRET_KEY", default="titok")', 'SECRET_KEY = [elrejtve] default="[elrejtve]")'], ['grep "password: titok" a', 'grep "password: [elrejtve] a'], ['grep x a; echo "password:" "titok"', 'grep x a; echo "password:[elrejtve]']
   ] as const) assert.equal(hideSecrets(text), hidden)
 })
 
