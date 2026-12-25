@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import type { ChatItem } from './chat'
+import { fitChat, type ChatItem } from './chat'
 import { inputText, parsePrompt, type MachineAgent } from './machine'
 import { createRecords } from './record'
-import { codexItems } from './record-parse'
+import { codexItems, codexTalk } from './record-parse'
 
 /**
  * Lines that Codex 0.180.0 really wrote, and screens it really drew, while it talked to a made-up model on the same
@@ -203,10 +203,109 @@ const REAL = {
     ['2026-12-25T19:52:26.100Z', 'event_msg', {"type":"item_completed","item":{"type":"McpToolCall","id":"exec-10ad3c20-a03c-45fe-8b4e-2dd303808b82","server":"bolt","tool":"keszlet","arguments":{"termek":"nincs"},"status":"failed","result":{"content":[{"type":"text","text":"Nincs ilyen termék."}],"isError":true}},"started_at_ms":1798228346097}],
     ['2026-12-25T19:52:26.109Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe0002","output":[{"type":"input_text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"input_text","text":"{\"content\":[{\"type\":\"text\",\"text\":\"Nincs ilyen termék.\"}],\"isError\":true}"}]}],
   ]
+,
+  // The last two are from 0.140.0, which wrote neither notes of its steps nor items of the words.
+  codeWords: [
+    ['2026-12-25T20:28:22.181Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Szólj közben!"}]}],
+    ['2026-12-25T20:28:22.182Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aee3-eb25-7f92-9c1e-c125401dee61","content":[{"type":"text","text":"Szólj közben!"}]},"started_at_ms":1798230502182}],
+    ['2026-12-25T20:28:22.560Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500497","name":"exec","input":"notify(\"félúton\");\nconst r = await tools.exec_command({ cmd: \"sleep 2; echo megvan\" });\nnotify(\"mindjárt\");\ntext(r.output);\n"}],
+    ['2026-12-25T20:28:24.932Z', 'event_msg', {"type":"item_completed","item":{"type":"CommandExecution","id":"exec-b6d02c9c-52d0-41f7-9e27-bb12c7dc46e2","command":["/bin/bash","-lc","sleep 2; echo megvan"],"source":"unified_exec_startup","status":"completed","aggregated_output":"megvan\n","exit_code":0},"started_at_ms":1798230502857}],
+    ['2026-12-25T20:28:24.940Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500497","output":[{"type":"input_text","text":"Script completed\nWall time 2.4 seconds\nOutput:\n"},{"type":"input_text","text":"megvan\n"}]}],
+    ['2026-12-25T20:28:24.945Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500497","name":"exec","output":"félúton"}],
+    ['2026-12-25T20:28:24.951Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500497","name":"exec","output":"mindjárt"}],
+    ['2026-12-25T20:28:25.287Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_2_0","content":[{"type":"Text","text":"Szóltam."}]},"started_at_ms":1798230505264}],
+    ['2026-12-25T20:28:25.290Z', 'response_item', {"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Szóltam."}]}],
+  ],
+  codeLoop: [
+    ['2026-12-25T20:28:28.781Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Legyen egy ciklus!"}]}],
+    ['2026-12-25T20:28:28.787Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aee4-04ed-7e50-8034-46d5cc8a3b72","content":[{"type":"text","text":"Legyen egy ciklus!"}]},"started_at_ms":1798230508786}],
+    ['2026-12-25T20:28:29.131Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500498","name":"exec","input":"const out = [];\nfor (const f of [\"ar.js\", \"leiras.txt\", \"nincs.txt\"]) {\n  const r = await tools.exec_command({ cmd: `wc -l ${f}` });\n  out.push(r.exit_code);\n}\ntext(out);\n"}],
+    ['2026-12-25T20:28:29.306Z', 'event_msg', {"type":"item_completed","item":{"type":"CommandExecution","id":"exec-12e8c74e-b589-4ee9-977a-151ab2ae20ca","command":["/bin/bash","-lc","wc -l ar.js"],"source":"unified_exec_startup","status":"completed","aggregated_output":"2 ar.js\n","exit_code":0},"started_at_ms":1798230509306}],
+    ['2026-12-25T20:28:29.443Z', 'event_msg', {"type":"item_completed","item":{"type":"CommandExecution","id":"exec-52c0dc4b-61d3-4c6c-8a8d-fa64545c794b","command":["/bin/bash","-lc","wc -l leiras.txt"],"source":"unified_exec_startup","status":"completed","aggregated_output":"1 leiras.txt\n","exit_code":0},"started_at_ms":1798230509442}],
+    ['2026-12-25T20:28:29.568Z', 'event_msg', {"type":"item_completed","item":{"type":"CommandExecution","id":"exec-76159b16-93ac-4d43-bab0-47c16eee6fc9","command":["/bin/bash","-lc","wc -l nincs.txt"],"source":"unified_exec_startup","status":"failed","aggregated_output":"wc: nincs.txt: No such file or directory\n","exit_code":1},"started_at_ms":1798230509567}],
+    ['2026-12-25T20:28:29.590Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500498","output":[{"type":"input_text","text":"Script completed\nWall time 0.4 seconds\nOutput:\n"},{"type":"input_text","text":"[0,0,1]"}]}],
+    ['2026-12-25T20:28:29.961Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_4_0","content":[{"type":"Text","text":"Megszámoltam."}]},"started_at_ms":1798230509918}],
+    ['2026-12-25T20:28:29.964Z', 'response_item', {"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Megszámoltam."}]}],
+  ],
+  codeMixed: [
+    ['2026-12-25T20:28:35.425Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Vegyes munka!"}]}],
+    ['2026-12-25T20:28:35.426Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aee4-1ee1-73f1-bf8d-3ff1ea39a6c4","content":[{"type":"text","text":"Vegyes munka!"}]},"started_at_ms":1798230515426}],
+    ['2026-12-25T20:28:35.755Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500499","name":"exec","input":"// előbb a terv, aztán \"a munka\"\nawait tools.update_plan({plan: [{step: 'Megnézem', status: 'in_progress'}]});\nconst cmd = 'pwd';\nconst r = await tools.exec_command({cmd, workdir: \"/\", yield_time_ms: 1000});\ntext(r.output.split(/\"/)[0]);\n"}],
+    ['2026-12-25T20:28:35.959Z', 'event_msg', {"type":"item_completed","item":{"type":"CommandExecution","id":"exec-75f50e12-59c5-4329-8f93-75947e6c8cde","command":["/bin/bash","-lc","pwd"],"source":"unified_exec_startup","status":"completed","aggregated_output":"/\n","exit_code":0},"started_at_ms":1798230515951}],
+    ['2026-12-25T20:28:35.974Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500499","output":[{"type":"input_text","text":"Script completed\nWall time 0.2 seconds\nOutput:\n"},{"type":"input_text","text":"/\n"}]}],
+    ['2026-12-25T20:28:36.370Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_6_0","content":[{"type":"Text","text":"Vegyes volt."}]},"started_at_ms":1798230516341}],
+    ['2026-12-25T20:28:36.381Z', 'response_item', {"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Vegyes volt."}]}],
+  ],
+  codeBare: [
+    ['2026-12-25T20:28:42.089Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Számolj!"}]}],
+    ['2026-12-25T20:28:42.091Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aee4-38e9-7452-991e-f98b2a1da4c2","content":[{"type":"text","text":"Számolj!"}]},"started_at_ms":1798230522090}],
+    ['2026-12-25T20:28:42.452Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500500","name":"exec","input":"text(ALL_TOOLS.length > 0 ? \"van\" : \"nincs\");\n"}],
+    ['2026-12-25T20:28:42.478Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500500","output":[{"type":"input_text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"input_text","text":"van"}]}],
+    ['2026-12-25T20:28:42.827Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_8_0","content":[{"type":"Text","text":"Kiszámoltam."}]},"started_at_ms":1798230522806}],
+    ['2026-12-25T20:28:42.832Z', 'response_item', {"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Kiszámoltam."}]}],
+  ],
+  codeFiles: [
+    ['2026-12-25T20:28:48.739Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Több fájl legyen!"}]}],
+    ['2026-12-25T20:28:48.742Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aee4-52e3-7a60-8535-3290fafa3c26","content":[{"type":"text","text":"Több fájl legyen!"}]},"started_at_ms":1798230528742}],
+    ['2026-12-25T20:28:49.085Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500501","name":"exec","input":"const r = await tools.apply_patch(\"*** Begin Patch\\n*** Add File: a/egy.txt\\n+egy\\n*** Update File: ar.js\\n@@\\n-const nev = \\\"bögre\\\"\\n+const nev = \\\"csésze\\\"\\n*** Delete File: uj.txt\\n*** Update File: leiras.txt\\n*** Move to: leiras.md\\n@@\\n-Egy kis próbabolt.\\n+Egy kis bolt.\\n*** End Patch\\n\");\ntext(r);\n"}],
+    ['2026-12-25T20:28:49.668Z', 'event_msg', {"type":"item_completed","item":{"type":"FileChange","id":"exec-55c4c1b4-90df-4bd0-9d43-dbbbf0319f7b","changes":{"/home/x/bolt/leiras.txt":{"type":"update","unified_diff":"@@ -1 +1 @@\n-Egy kis próbabolt.\n+Egy kis bolt.\n"},"/home/x/bolt/uj.txt":{"type":"delete","content":"első sor\nmásodik sor\nharmadik sor\n"},"/home/x/bolt/a/egy.txt":{"type":"add","content":"egy\n"},"/home/x/bolt/ar.js":{"type":"update","unified_diff":"@@ -1,2 +1,2 @@\n const ar = 120\n-const nev = \"bögre\"\n+const nev = \"csésze\"\n"}},"status":"completed"},"started_at_ms":1798230529101}],
+    ['2026-12-25T20:28:49.684Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500501","output":[{"type":"input_text","text":"Script completed\nWall time 0.6 seconds\nOutput:\n"},{"type":"input_text","text":"{}"}]}],
+    ['2026-12-25T20:28:50.051Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_10_0","content":[{"type":"Text","text":"Több fájl megvan."}]},"started_at_ms":1798230530006}],
+    ['2026-12-25T20:28:50.055Z', 'response_item', {"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Több fájl megvan."}]}],
+  ],
+  codeSecret: [
+    ['2026-12-25T20:28:55.328Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Ez titok!"}]}],
+    ['2026-12-25T20:28:55.331Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aee4-6ca0-78a1-aa2b-e56253882a43","content":[{"type":"text","text":"Ez titok!"}]},"started_at_ms":1798230535331}],
+    ['2026-12-25T20:28:55.660Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500502","name":"exec","input":"const r = await tools.exec_command({\"cmd\":\"echo \\\"API_KEY=abcd1234efgh5678\\\"; curl -s -u admin:Jelszo123 http://127.0.0.1:1/x\"});\ntext(r.output ?? r);\n"}],
+    ['2026-12-25T20:28:55.765Z', 'event_msg', {"type":"item_completed","item":{"type":"CommandExecution","id":"exec-104d7210-f2de-43fe-8b8f-17e08acd32d5","command":["/bin/bash","-lc","echo \"API_KEY=abcd1234efgh5678\"; curl -s -u admin:Jelszo123 http://127.0.0.1:1/x"],"source":"unified_exec_startup","status":"failed","aggregated_output":"API_KEY=abcd1234efgh5678\n","exit_code":7},"started_at_ms":1798230535765}],
+    ['2026-12-25T20:28:55.787Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500502","output":[{"type":"input_text","text":"Script completed\nWall time 0.1 seconds\nOutput:\n"},{"type":"input_text","text":"API_KEY=abcd1234efgh5678\n"}]}],
+    ['2026-12-25T20:28:56.116Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500503","name":"exec","input":"const r = await tools.apply_patch(\"*** Begin Patch\\n*** Add File: titok.env\\n+NEV=bolt\\n+API_KEY=abcd1234efgh5678\\n*** End Patch\\n\");\ntext(r);\n"}],
+    ['2026-12-25T20:28:56.215Z', 'event_msg', {"type":"item_completed","item":{"type":"FileChange","id":"exec-ba1dad80-a15f-4523-8de8-bae059b63128","changes":{"/home/x/bolt/titok.env":{"type":"add","content":"NEV=bolt\nAPI_KEY=abcd1234efgh5678\n"}},"status":"completed"},"started_at_ms":1798230536139}],
+    ['2026-12-25T20:28:56.229Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500503","output":[{"type":"input_text","text":"Script completed\nWall time 0.1 seconds\nOutput:\n"},{"type":"input_text","text":"{}"}]}],
+    ['2026-12-25T20:28:56.573Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_13_0","content":[{"type":"Text","text":"Titok volt."}]},"started_at_ms":1798230536552}],
+    ['2026-12-25T20:28:56.579Z', 'response_item', {"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Titok volt."}]}],
+  ],
+  codeEnded: [
+    ['2026-12-25T20:29:01.956Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Hagyd abba!"}]}],
+    ['2026-12-25T20:29:01.957Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aee4-8683-7b42-8f23-d122d98380d4","content":[{"type":"text","text":"Hagyd abba!"}]},"started_at_ms":1798230541957}],
+    ['2026-12-25T20:29:02.283Z', 'response_item', {"type":"custom_tool_call","status":"completed","call_id":"call_probe30500504","name":"exec","input":"// @exec: {\"yield_time_ms\": 1000}\nconst r = await tools.exec_command({cmd: \"sleep 30; echo kész\", yield_time_ms: 29000});\ntext(r.output);\n"}],
+    ['2026-12-25T20:29:03.304Z', 'response_item', {"type":"custom_tool_call_output","call_id":"call_probe30500504","output":"Script running with cell ID 8\nWall time 1.0 seconds\nOutput:\n"}],
+    ['2026-12-25T20:29:03.630Z', 'response_item', {"type":"function_call","status":"completed","name":"wait","arguments":"{\"cell_id\":\"8\",\"terminate\":true}","call_id":"call_probe30500505"}],
+    ['2026-12-25T20:29:03.641Z', 'response_item', {"type":"function_call_output","call_id":"call_probe30500505","output":"Script terminated\nWall time 0.0 seconds\nOutput:\n"}],
+    ['2026-12-25T20:29:03.995Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_16_0","content":[{"type":"Text","text":"Abbahagytam."}]},"started_at_ms":1798230543979}],
+    ['2026-12-25T20:29:03.999Z', 'response_item', {"type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Abbahagytam."}]}],
+    ['2026-12-25T20:29:32.409Z', 'event_msg', {"type":"item_completed","item":{"type":"CommandExecution","id":"exec-e7be8bf7-cac7-40c0-a62a-2dcb5a95a307","command":["/bin/bash","-lc","sleep 30; echo kész"],"source":"unified_exec_startup","status":"completed","aggregated_output":"kész\n","exit_code":0},"started_at_ms":1798230542472}],
+  ],
+  picture: [
+    ['2026-12-25T20:39:51.817Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #1] path=\"/home/x/tmp/kep.png\">"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo=","detail":"original"},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"Mi van a képen? Köszönj!"}]}],
+    ['2026-12-25T20:39:51.821Z', 'event_msg', {"type":"item_completed","item":{"type":"UserMessage","id":"01a2aeee-7108-7c13-8664-8875d78c73d6","content":[{"type":"local_image","path":"/home/x/tmp/kep.png"},{"type":"text","text":"Mi van a képen? Köszönj!"}]},"started_at_ms":1798231191821}],
+    ['2026-12-25T20:39:52.289Z', 'event_msg', {"type":"item_completed","item":{"type":"AgentMessage","id":"msg_29_0","content":[{"type":"Text","text":"Szia! **Kész** vagyok.\n\n- első pont\n- második pont"}]},"started_at_ms":1798231192185}],
+  ],
+  oldBackground: [
+    ['2026-12-25T20:26:48.881Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Fusson a háttérben!"}]}],
+    ['2026-12-25T20:26:48.881Z', 'event_msg', {"type":"user_message","message":"Fusson a háttérben!","images":[],"local_images":[]}],
+    ['2026-12-25T20:26:49.248Z', 'response_item', {"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"echo indul; sleep 9; echo vége; exit 4\",\"yield_time_ms\":1000}","call_id":"call_probe29988519"}],
+    ['2026-12-25T20:26:50.421Z', 'response_item', {"type":"function_call_output","call_id":"call_probe29988519","output":"Chunk ID: 9f3497\nWall time: 1.0015 seconds\nProcess running with session ID 57224\nOriginal token count: 2\nOutput:\nindul\n"}],
+    ['2026-12-25T20:26:50.767Z', 'response_item', {"type":"function_call","name":"write_stdin","arguments":"{\"session_id\":57224,\"chars\":\"\",\"yield_time_ms\":12000}","call_id":"call_probe29988521"}],
+    ['2026-12-25T20:26:58.285Z', 'response_item', {"type":"function_call_output","call_id":"call_probe29988521","output":"Chunk ID: 01d38f\nWall time: 7.5113 seconds\nProcess exited with code 4\nOriginal token count: 2\nOutput:\nvége\n"}],
+    ['2026-12-25T20:26:58.740Z', 'event_msg', {"type":"agent_message","message":"A háttérben futó parancs is megvan.","memory_citation":null}],
+    ['2026-12-25T20:26:58.740Z', 'response_item', {"type":"message","role":"assistant","content":[{"type":"output_text","text":"A háttérben futó parancs is megvan."}]}],
+  ],
+  oldStopped: [
+    ['2026-12-25T20:34:02.263Z', 'response_item', {"type":"message","role":"user","content":[{"type":"input_text","text":"Várakozz egy kicsit!"}]}],
+    ['2026-12-25T20:34:02.263Z', 'event_msg', {"type":"user_message","message":"Várakozz egy kicsit!","images":[],"local_images":[]}],
+    ['2026-12-25T20:34:02.686Z', 'event_msg', {"type":"agent_message","message":"Elindítom a hosszú parancsot.","memory_citation":null}],
+    ['2026-12-25T20:34:02.686Z', 'response_item', {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Elindítom a hosszú parancsot."}]}],
+    ['2026-12-25T20:34:02.686Z', 'response_item', {"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"echo kezdem; sleep 12; echo kész\",\"yield_time_ms\":20000}","call_id":"call_probe30500507"}],
+    ['2026-12-25T20:34:08.848Z', 'response_item', {"type":"function_call_output","call_id":"call_probe30500507","output":"aborted by user after 6.2s"}],
+    ['2026-12-25T20:34:08.878Z', 'event_msg', {"type":"turn_aborted","reason":"interrupted"}],
+  ]
 } satisfies Record<string, Line[]>
 const read = (lines: Line[]): ChatItem[] => codexItems(lines.map(([timestamp, type, payload], ordinal) => JSON.stringify({ timestamp, ordinal, type, payload })))
 const said = (items: readonly ChatItem[]): string[] => items.map((i) => `${i.kind}: ${i.kind === 'tool' ? `${i.title} ${i.state}` : i.text}`)
 const steps = (items: readonly ChatItem[]) => items.flatMap((i) => i.kind === 'tool' ? [i] : [])
+/** Once in a turn the owner has stopped; what Codex tells its model about that is not there. */
+const STOPPED = 'owner: [Request interrupted by user]'
 const HELLO = 'Szia! **Kész** vagyok.\n\n- első pont\n- második pont'
 
 test('real Codex, direct: words, commands and patches stand there once, in order, with their ends', () => {
@@ -222,8 +321,8 @@ test('real Codex, direct: words, commands and patches stand there once, in order
 })
 
 test('real Codex, direct: a command the owner refused or stopped has failed', () => {
-  assert.deepEqual(said(read(REAL.declined)), ['owner: Kérj megint engedélyt!', 'tool: touch /home/x/kint.txt failed'])
-  assert.deepEqual(said(read(REAL.stopped)), ['owner: Várakozz megint!', 'agent: Elindítom a hosszú parancsot.', 'tool: echo kezdem; sleep 12; echo kész failed'])
+  assert.deepEqual(said(read(REAL.declined)), ['owner: Kérj megint engedélyt!', 'tool: touch /home/x/kint.txt failed', STOPPED])
+  assert.deepEqual(said(read(REAL.stopped)), ['owner: Várakozz megint!', 'agent: Elindítom a hosszú parancsot.', 'tool: echo kezdem; sleep 12; echo kész failed', STOPPED])
 })
 
 test('real Codex: a message of the owner that begins with a tag is theirs', () => {
@@ -248,7 +347,7 @@ test('real Codex, code mode: a patch has its file and its changed lines, and one
 })
 
 test('real Codex, code mode: a command the owner refused has failed', () => {
-  assert.deepEqual(said(read(REAL.codeDeclined)), ['owner: Kérj megint engedélyt!', 'tool: touch /home/x/kint.txt failed'])
+  assert.deepEqual(said(read(REAL.codeDeclined)), ['owner: Kérj megint engedélyt!', 'tool: touch /home/x/kint.txt failed', STOPPED])
 })
 
 test('real Codex, code mode: two commands of one program are two steps', () => {
@@ -273,6 +372,65 @@ test('real Codex, code mode: a plan and a tool of a server are named as such', (
   assert.deepEqual(plan.map((t) => [t.tool, t.state]), [['update_plan', 'done'], ['update_plan', 'done']])
   assert.match(plan[0]!.input ?? '', /Megnézem az árat/)
   assert.deepEqual(steps(read(REAL.codeMcp)).map((t) => [t.tool, t.title, t.state, t.output]), [['mcp__bolt__keszlet', 'bögre', 'done', '{"db":12}'], ['mcp__bolt__keszlet', 'nincs', 'failed', 'Nincs ilyen termék.']])
+})
+
+test('real Codex, code mode: a word in between is not the end of a program, and one that only counts is a step too', () => {
+  assert.deepEqual(said(read(REAL.codeWords)).slice(0, 2), ['owner: Szólj közben!', 'tool: sleep 2; echo megvan done'])
+  assert.equal(steps(read(REAL.codeWords))[0]!.output, 'megvan\n')
+  assert.deepEqual(steps(read(REAL.codeBare)).map((t) => [t.tool, t.state, t.output]), [['exec', 'done', 'van']])
+})
+
+test('real Codex, code mode: each round of a loop is a step, with the command that really ran, and nothing that ran is lost', () => {
+  assert.deepEqual(steps(read(REAL.codeLoop)).map((t) => `${t.title} ${t.state}`), ['wc -l ar.js done', 'wc -l leiras.txt done', 'wc -l nincs.txt failed'])
+  assert.deepEqual(steps(read(REAL.codeMixed)).map((t) => [t.tool, t.title, t.state]), [['exec_command', 'pwd', 'done'], ['update_plan', '', 'done']])
+  // While the loop runs, nobody knows the command.
+  assert.equal(steps(read(REAL.codeLoop.slice(0, 3)))[0]!.state, 'working')
+})
+
+test('real Codex, code mode: a patch of several files names each of them, in the order of the patch', () => {
+  const [patch] = steps(read(REAL.codeFiles))
+  assert.deepEqual([patch!.title, patch!.state, patch!.added, patch!.removed], ['egy.txt (+3)', 'done', 3, 5])
+  assert.equal(patch!.input, 'egy.txt:\n+egy\nar.js:\n-const nev = "bögre"\n+const nev = "csésze"\nuj.txt:\nleiras.txt:\n-Egy kis próbabolt.\n+Egy kis bolt.')
+})
+
+test('real Codex, code mode: no key and no password goes out, neither while it works nor afterwards', () => {
+  for (let n = 1; n <= REAL.codeSecret.length; n++) assert.doesNotMatch(JSON.stringify(fitChat('record', read(REAL.codeSecret.slice(0, n)))), /abcd1234|Jelszo123/)
+})
+
+test('real Codex, code mode: a program its model has ended is over, and what the command did still comes', () => {
+  assert.deepEqual(steps(read(REAL.codeEnded.filter(([, , p]) => !('item' in p && (p.item as { type: string }).type === 'CommandExecution')))).map((t) => `${t.title} ${t.state}`), ['sleep 30; echo kész failed'])
+  assert.deepEqual(steps(read(REAL.codeEnded)).map((t) => `${t.title} ${t.state} ${t.output}`), ['sleep 30; echo kész done kész\n'])
+})
+
+test('real Codex: a picture is named only when no words stand with it', () => {
+  assert.deepEqual(said(read(REAL.picture)), ['owner: Mi van a képen? Köszönj!', `agent: ${HELLO}`])
+  const bare = REAL.picture.slice(0, 2).map(([at, type, p]): Line => [at, type, JSON.parse(JSON.stringify(p).replaceAll('Mi van a képen? Köszönj!', '')) as object])
+  assert.deepEqual(said(read(bare)), ['owner: [kép]'])
+})
+
+test('real Codex 0.140: the end of a command in the background is known from the look at it, and a stopped turn says so', () => {
+  assert.deepEqual(said(read(REAL.oldBackground)), ['owner: Fusson a háttérben!', 'tool: echo indul; sleep 9; echo vége; exit 4 failed', 'agent: A háttérben futó parancs is megvan.'])
+  assert.equal(steps(read(REAL.oldBackground))[0]!.output, 'indul\nvége\n')
+  assert.deepEqual(said(read(REAL.oldStopped)), ['owner: Várakozz egy kicsit!', 'agent: Elindítom a hosszú parancsot.', 'tool: echo kezdem; sleep 12; echo kész failed', STOPPED])
+})
+
+test('real Codex: a turn that was stopped is said once, one that was not by its owner is not', () => {
+  const stopped = REAL.stopped.findIndex(([, , p]) => (p as { type: string }).type === 'turn_aborted'), twice = [...REAL.stopped, REAL.stopped[stopped]!]
+  assert.equal(said(read(twice)).filter((s) => s === STOPPED).length, 1)
+  assert.equal(said(read([...REAL.stopped, ...REAL.stopped.map(([, type, p], i): Line => [`2026-12-25T21:00:${String(i).padStart(2, '0')}.000Z`, type, p])])).filter((s) => s === STOPPED).length, 2)
+  assert.doesNotMatch(JSON.stringify(read(REAL.stopped.map(([at, type, p]): Line => [at, type, 'reason' in p ? { ...p, reason: 'replaced' } : p]))), /interrupted/)
+})
+
+test('real Codex: read line by line, from any line on, it is the same conversation or its end', () => {
+  for (const [name, lines] of Object.entries(REAL)) {
+    const text = (lines as Line[]).map(([timestamp, type, payload], ordinal) => JSON.stringify({ timestamp, ordinal, type, payload })), all = codexItems(text), t = codexTalk()
+    let from = 0
+    // The chat after each line too: what was cleaned for the last look must not stand there once it has changed.
+    for (const l of text) { t.add([l], from); from += Buffer.byteLength(l) + 1; fitChat('record', t.items()) }
+    assert.deepEqual(t.items(), all, name)
+    assert.deepEqual(fitChat('record', t.items()), fitChat('record', codexItems(text)), name)
+    for (let from = 1; from < text.length; from++) assert.ok(codexItems(text.slice(from)).length <= all.length + 1, name)
+  }
 })
 
 test('real Codex: what it says and asks through a tool is its message, not a step', () => {
