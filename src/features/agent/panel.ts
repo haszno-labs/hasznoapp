@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import type { AppContext } from '../context'
 import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
 import { createPkce, exchangePairCode, isPairingPage, pairingPageUrl, parsePairLink } from './pairing'
+import { createRepos } from './repos'
 import type { createTokenStore } from './token-store'
 import { adsActionPrompt, adsStatusView, EXECUTE_PROPOSALS_PROMPT, type AdsInfo } from './ads-logic'
 import type { WeeklySummary } from './ads-weekly-store'
@@ -61,8 +62,9 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   const pageView = win.contentView.children.find((child) => child instanceof WebContentsView && child.webContents === page)
   const state: AgentPanelState = {
     status: { type: 'status', state: 'idle' }, scope: null, command: '', notice: null, conversation: 0, open: false, dark: false,
-    ads: null, summary: null
+    ads: null, summary: null, repos: null
   }
+  const repos = createRepos(ctx.appOrigin, ((url: string, init: RequestInit) => page.session.fetch(url, init)) as typeof fetch, () => publish())
   const queued: AgentEvent[] = []
   const permissions = new Set<string>()
   let info: AdapterInfo | null = null
@@ -106,6 +108,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
   function publish(): void {
     if (!ready || disposed || wc.isDestroyed()) return
     state.summary = deps.adsSummary()
+    state.repos = repos.view()
     wc.send('agent-panel:state', state)
     delete state.prefill
     delete state.summaryOpen
@@ -454,7 +457,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     }
   }
 
-  async function prompt(text: string): Promise<void> {
+  async function prompt(text: string, context = ''): Promise<void> {
     if (!bound || prompting === bound || deps.getSession() !== bound || bound.state !== 'ready') return
     const session = bound
     if (!syncToken() || bound !== session) {
@@ -463,7 +466,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     }
     prompting = session
     try {
-      await session.prompt(text)
+      await session.prompt(text, context)
     } catch {
       if (disposed || bound !== session) return
       state.notice = { text: 'Nem sikerült elküldeni az üzenetet. Próbáld újra.', error: true }
@@ -485,7 +488,19 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
       if (text) void prompt(text)
     }
     else if (name === 'ads-execute') void executeProposals()
-    else if (name === 'send' && typeof value === 'string' && value.trim()) void prompt(value.trim())
+    else if (name === 'send' && typeof value === 'string' && value.trim()) void prompt(value.trim(), repos.context())
+    else if (name === 'repo-page') {
+      close()
+      ctx.navigate(new URL('/app/kod-repok', ctx.appOrigin).href)
+    }
+    // Not while the app is locked or signed out.
+    else if (typeof name === 'string' && name.startsWith('repo')) {
+      if (!deps.tokens.get()) return
+      if (name === 'repos') void repos.load()
+      else if (name === 'repo-attach' && typeof value === 'number') repos.toggle(value)
+      else if (name === 'repo-link' && typeof value === 'string') void repos.link(value, allow === true)
+      else if (name === 'repo-risk-close') repos.dropRisk()
+    }
     else if (bound && deps.getSession() === bound) {
       if (name === 'cancel' && bound.state === 'busy') bound.cancel()
       else if (name === 'permission' && typeof value === 'string' && typeof allow === 'boolean' && permissions.delete(value)) {
@@ -557,6 +572,7 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     upgrading = false
     askedWrite = false
     state.notice = null
+    repos.reset()
     if (state.open) void (refreshTask ?? Promise.resolve()).then(() => refresh())
     else syncToken()
   }
