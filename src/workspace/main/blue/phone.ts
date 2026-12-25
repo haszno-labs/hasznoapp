@@ -207,6 +207,9 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   // Last, the newest asks: they can still be answered at the computer.
   state.asks = [...state.asks]
   while (state.asks.length && tooBig()) { state.asks.pop(); state.approvals++ }
+  // Too big, the server takes nothing, and not even a stop would get here. These can be answered at the computer as well.
+  for (let i = (state.questions?.length ?? 0) - 1; i >= 0 && tooBig(); i--) state.questions = state.questions!.map(({ options, ...q }, j) => j === i ? { ...q, text: q.text && cut(q.text, 300) } : options ? { ...q, options } : q)
+  if (state.panels && tooBig()) state.panels = state.panels.map(({ project: _project, doing: _doing, ...p }) => p)
   return state
 }
 

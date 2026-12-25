@@ -18,7 +18,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
-import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, CHOICE_MAX, MESSAGE, type Choice } from './far'
+import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, type Choice } from './far'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
@@ -2567,7 +2567,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     stop: (): Promise<void> => stop(),
     phone: (): string => {
       const on = (yes: boolean): string => yes ? 'be' : 'ki'
-      return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(switches().lead)}`, `A telefonon BLUE válaszai is olvashatók: ${on(switches().words)}`,
+      return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(switches().lead)}`, `A telefonon BLUE válaszai is olvashatók: ${on(switches().words)}`, `Telefonról engedélyt is adhatok: ${on(!!activeAccount() && picks(activeAccount()!))}`,
         ...(grantNow() ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n')
     },
     async setPhone(to: 'on' | 'off'): Promise<string> {
@@ -2747,7 +2747,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     for (const w of waiting.filter((x) => x.kind === 'permission')) {
       const agent = agents.find((a) => a.id === w.id)
       const open = agent && await m.prompt(w.id).catch(() => null)
-      if (!agent || !open || open.text.length > CHOICE_MAX || choiceId(agent, open.text) !== id) continue
+      if (!agent || !open || !showsWhole(open) || choiceId(agent, open.text) !== id) continue
       if (!open.options.some((o) => o.key === digit)) throw new UserError('Ennél a kérdésnél nincs ilyen válasz.')
       const task = taskId(agent)
       try { await m.choose(w.id, digit, open.text, (there) => may() && taskId(there) === task) } catch (err) {

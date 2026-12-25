@@ -23,7 +23,7 @@ test('an open choice goes out whole with its options, or not as a choice at all'
   assert.deepEqual(far(), { id: choiceId(agent(1), open.text), name: 'Ablak 1', kind: 'permission', text: open.text, options: open.options })
   assert.notEqual(far().id, far(`${open.text}!`).id)
   assert.notEqual(choiceId(agent(1), open.text), choiceId(agent(1, { pid: 7 }), open.text))
-  for (const no of [far('x'.repeat(CHOICE_MAX + 1)), far(open.text, false)]) assert.deepEqual([no.id, no.options], [questionId(asked[0]!), undefined])
+  for (const no of [far('x'.repeat(CHOICE_MAX + 1)), far('Fusson?\nrm -rf \u200dbuild'), far(open.text, false)]) assert.deepEqual([no.id, no.options], [questionId(asked[0]!), undefined])
 })
 
 test('without the second switch neither names nor words go out', () => {

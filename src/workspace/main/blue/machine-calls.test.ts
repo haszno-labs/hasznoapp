@@ -584,6 +584,17 @@ test('a permission prompt is answered from the phone only with the third switch,
   r.knobs.inbox.push({ id: id(45), kind: 'choose', text: '2', shop: null, ask: q!.id })
   await until(t, () => r.did('choose').length === 1)
   assert.deepEqual(r.did('choose'), [['choose', WANTS.id, '2', CHOICE.text]])
+  // Switched off after the tap, before the key.
+  let release!: () => void
+  let reached = false
+  const held = new Promise<void>((done) => { release = done })
+  Object.defineProperty(r.knobs, 'hold', { get: () => { reached = true; return held } })
+  r.knobs.inbox.push({ id: id(46), kind: 'choose', text: '1', shop: null, ask: q!.id })
+  await until(t, () => reached)
+  await r.call('blue.machinePhonePicks', false)
+  release()
+  assert.match((await refused(46))!, /Nem sikerült/)
+  assert.equal(r.did('choose').length, 1)
   await r.call('blue.phone', false)
 }))
 

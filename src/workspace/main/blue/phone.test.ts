@@ -231,6 +231,13 @@ test('a server that does not know the choices and messages yet gets the rest, a 
   assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'idle', id: A, kind: 'claude' }]])
 })
 
+test('long prompts of many agents never make the state too big for the server', () => {
+  const q = (n: number) => ({ id: `${A.slice(0, -2)}${String(n).padStart(2, '0')}`, name: 'Ablak', kind: 'permission' as const, text: '─'.repeat(2000), options: Array.from({ length: 5 }, (_, i) => ({ key: String(i + 1), label: '─'.repeat(300) })) })
+  const fitted = fitState({ status: 'none', shop: null, goal: null, summary: null, agents: [], messages: [], approvals: 0, asks: [], questions: Array.from({ length: 10 }, (_, n) => q(n)) }, [])
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
+  assert.deepEqual([fitted.questions!.length, fitted.questions![0], fitted.questions![9]!.options], [10, q(0), undefined])
+})
+
 test('a choice and a message to one agent are taken in their own shape only', () => {
   assert.deepEqual(parseCommand({ id: A, kind: 'choose', text: '2', shop: null, ask: B.toUpperCase() }), { id: A, kind: 'choose', text: '2', shop: null, ask: B })
   for (const text of ['0', '12', '1\n', '', 'y', 1]) assert.equal(parseCommand({ id: A, kind: 'choose', text, shop: null, ask: B }), null)

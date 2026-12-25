@@ -24,6 +24,10 @@ export const QUESTIONS_MAX = 10
 export const STANDS_MS = 60_000
 /** A longer question is not cut: it is answered at the computer. */
 export const CHOICE_MAX = 2000
+/** Characters that take no place on a screen: a prompt with one of them would not look like what it is. */
+const UNSEEN = /\p{Default_Ignorable_Code_Point}/u
+/** May be answered from the phone, as far as its words go. */
+export const showsWhole = (c: Choice): boolean => c.text.length <= CHOICE_MAX && !UNSEEN.test(c.text)
 const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
 /** The same while the same words stand in the same panel; it tells the server nothing of either. */
@@ -72,7 +76,7 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
     questions: questions.flatMap((w): FarQuestion[] => {
       const a = agents.find((x) => x.id === w.id)
       const open = words ? choices.get(w.id) : undefined
-      if (a && open && open.text.length <= CHOICE_MAX) return [{ id: choiceId(a, open.text), name: nameOf(a, words), kind: w.kind, text: open.text, options: open.options }]
+      if (a && open && showsWhole(open)) return [{ id: choiceId(a, open.text), name: nameOf(a, words), kind: w.kind, text: open.text, options: open.options }]
       return a ? [{ id: questionId(w), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
     }).slice(0, QUESTIONS_MAX)
   }
