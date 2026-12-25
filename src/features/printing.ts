@@ -99,7 +99,7 @@ export function installLabelPrinting(ctx: AppContext): { dispose: () => void } {
     const printer = s.labelPrinter
     const dir = path.join(app.getPath('temp'), 'haszno-labels')
     try {
-      fs.mkdirSync(dir, { recursive: true })
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     } catch (err) {
       ctx.log('printing: mkdir failed', err)
       return
