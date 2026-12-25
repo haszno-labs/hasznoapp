@@ -14,6 +14,7 @@ function fakeMachine(agents: MachineAgent[] = [{ ...agent }]) {
   const done: unknown[][] = []
   const opened: { alive?: () => boolean } = {}
   const machine = {
+    same: async (to: MachineAgent) => agents.some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
     list: async () => agents, read: async (id: string) => `screen of ${id}`,
     prompt: async () => ({ text: 'Run it?\n1. Yes\n2. No', options: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }] }),
     open: async (o: unknown, alive: () => boolean) => { done.push(['open', o]); opened.alive = alive; return { ...agent, own: true } },

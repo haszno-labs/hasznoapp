@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as path from 'node:path'
+import { test } from 'node:test'
+import { createMail } from './mail'
+
+const DELIVERED = '{"id":"x","to":"y","state":"delivered"}', WAITING = '{"id":"x","to":"y","state":"waiting"}', CANCELLED = '{"id":"x","to":"y","state":"cancelled"}'
+const error = (code: string): string => JSON.stringify({ error: { code, message: 'x' } })
+
+/** What cue answers to send and to cancel, as shell lines; what came of it, and what it was asked. */
+async function mailed(send: string, cancel = 'exit 1'): Promise<{ way: boolean | string; asked: string[]; ids: string[] }> {
+  const box = mkdtempSync(path.join(tmpdir(), 'hmail-'))
+  try {
+    const cue = path.join(box, 'cue'), log = path.join(box, 'log')
+    writeFileSync(cue, `#!/bin/sh\necho "$@" >> '${log}'\ncase "$2" in send) ${send};; cancel) ${cancel};; esac\n`)
+    chmodSync(cue, 0o755)
+    const way = await createMail(cue, { PATH: process.env.PATH ?? '' })(42, 'Szia').catch((err: Error) => err.message)
+    const lines = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
+    return { way, asked: lines.map((l) => l.split(' ')[1]), ids: lines.map((l) => /[0-9a-f-]{36}/.exec(l)?.[0] ?? '') }
+  } finally { rmSync(box, { recursive: true, force: true }) }
+}
+const says = (json: string, code = 0): string => `echo '${json}'; exit ${code}`
+
+test('a message counts as sent only when Claude Code has it, and never goes twice', { skip: process.platform === 'win32' }, async () => {
+  assert.deepEqual((await mailed(says(DELIVERED))).way, true)
+  // Not taken in time: called back, and only then may it be sent another way.
+  const back = await mailed(says(WAITING), says(CANCELLED))
+  assert.deepEqual([back.way, back.asked, back.ids[0] === back.ids[1] && back.ids[0] !== ''], [false, ['send', 'cancel'], true])
+  // Taken while it was being called back.
+  assert.equal((await mailed(says(WAITING), says(DELIVERED))).way, true)
+  // Nobody can say: then nothing is sent again by itself.
+  assert.match(String((await mailed(says(WAITING), says(error('MSG_FAILED'), 1))).way), /not known/)
+})
+
+test('without a mailbox, or with an older cue, the message has not gone', { skip: process.platform === 'win32' }, async () => {
+  for (const no of [says(error('MSG_NO_AGENT'), 1), says(error('MSG_NOT_READY'), 1), 'echo "Unknown command: msg" >&2; exit 1']) assert.deepEqual(await mailed(no).then((r) => [r.way, r.asked]), [false, ['send']])
+  // Cut off before it had said anything: asked about by the id it was given.
+  assert.deepEqual(await mailed('kill -9 $$', says(error('MSG_NOT_FOUND'), 1)).then((r) => [r.way, r.asked]), [false, ['send', 'cancel']])
+  assert.equal((await mailed('kill -9 $$', says(DELIVERED))).way, true)
+  assert.match(String((await mailed('kill -9 $$', 'kill -9 $$')).way), /not known/)
+  assert.equal(await createMail('/nincs/cue', {})(1, 'x').catch((err: Error) => err.message), false)
+})

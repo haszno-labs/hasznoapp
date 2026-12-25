@@ -2,12 +2,14 @@
 // It looks, passes messages on, opens new panels and stops them. It answers a question only with the one key it was told,
 // and closes only what BLUE itself opened. No flag here skips a permission.
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { freemem, homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
+import { createMail } from './mail'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { createShells, type Shells } from './shells'
 import { BLOCKED_TOP, blockedBox, wants } from './waiting'
@@ -50,7 +52,12 @@ export interface Machine extends Shells {
   waiting(): Promise<BlueWaiting[]>
   /** Brings an agent's panel to the front in the owner's own tmux. */
   show(id: string): Promise<void>
-  send(id: string, text: string, alive?: () => boolean): Promise<void>
+  /** The same agent still runs in that panel. Far quicker than list(): it looks at no screen and asks no fcc-worker. */
+  same(to: MachineAgent): Promise<boolean>
+  /** Types the text into the agent's input line and sends it. With `mail` a Claude Code whose input line is taken gets it through
+   *  cue's mailbox instead, when it has one ('mail'): at once, and what stands in the line stays. Not for the owner's own words:
+   *  Claude Code tells the agent that such a message is not from its user. */
+  send(id: string, text: string, alive?: () => boolean, mail?: boolean): Promise<void | 'mail'>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
   open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
@@ -69,6 +76,9 @@ export interface Machine extends Shells {
 /** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
 export class PanelBusy extends Error {}
 
+/** send() throws this while a question stands on the screen: the Enter would be its answer. */
+export class PanelAsks extends Error {}
+
 /** choose() throws this when the keys went out, but the question did not go away or could not be looked at any more. */
 export class NotTaken extends Error {}
 
@@ -83,6 +93,13 @@ export const MIN_FREE_MEMORY = 2 * 1024 ** 3
 export const MAX_OWN_PANELS = 8
 const OPEN_WAIT = 60_000
 const ANSWER_WAIT = 3000
+/** How often the screen is looked at while a text goes in; a look is one short tmux call. */
+const LOOK = 40
+/** This long the text may take to stand in the input line, or to leave it after the Enter. */
+const TYPE_WAIT = 2500
+/** An Enter that came too soon after the text is a line break for the agent. Then it gets another one. */
+const ENTER_AGAIN = 700
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 /** Printed after the new panel's program has left; a shell stays, so that what it said can still be read. */
 const ENDED = '[haszno: program ended]'
 const STOPPED = 'Stopped before the task was given.'
@@ -257,8 +274,19 @@ export function parseBlocked(screen: string): Prompt | null {
   return body.length && !CUT.test(text) && whole(text, 4000) ? { text, options: BLOCKED_OPTIONS, blocked: true } : null
 }
 
-/** Everything that writes goes one after another, so two never run into each other: BLUE's window and the side chat too. */
-let sending: Promise<unknown> = Promise.resolve()
+/** The input line holds this text of ours and nothing else; a long one is only a mark there. */
+export const holds = (typed: string | null, text: string): boolean => typed !== null && !!typed &&
+  (typed.replace(/\s/g, '').startsWith(text.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
+
+/** What writes into one panel goes one after another, so two never run into each other: BLUE's window and the side chat too.
+ *  Another panel does not wait for it. What opens windows has a turn of its own (''). */
+const turns = new Map<string, Promise<unknown>>()
+function inTurnOf<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const job = (turns.get(key) ?? Promise.resolve()).then(work)
+  const over = job.catch(() => undefined).then(() => { if (turns.get(key) === over) turns.delete(key) })
+  turns.set(key, over)
+  return job
+}
 
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {
@@ -328,13 +356,12 @@ export function createMachine(deps: MachineDeps): Machine {
     return parsePrompt(screen) ?? (blocked ? parseBlocked(screen) : null)
   }
 
-  function inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const job = sending.then(work)
-    sending = job.catch(() => undefined)
-    return job
-  }
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => inTurnOf('', work)
+  /** `id` as the list has it, so one panel has one turn. */
+  const inPanel = <T>(id: string, work: () => Promise<T>): Promise<T> => inTurnOf(`${dir} ${id}`, work)
+  const mail = deps.cue ? createMail(deps.cue, deps.env) : null
 
-  const send = (id: string, text: string, alive: () => boolean = () => true): Promise<void> => inTurn(async () => {
+  const send = (id: string, text: string, alive: () => boolean = () => true, byMail = false): Promise<void | 'mail'> => inPanel(id, async () => {
     if (!alive()) throw new Error(STOPPED)
     const agent = await find(id)
     // One line: whatever else goes wrong, there is no second line to be run. No control characters: an Escape is a key.
@@ -344,24 +371,56 @@ export function createMachine(deps: MachineDeps): Machine {
       await run(deps.fcc!, ['msg', id.slice(4), message])
       return
     }
-    const { kind } = agent
+    try { await type({ ...agent, kind: agent.kind }, message, alive) } catch (err) {
+      // Both are thrown before anything was typed.
+      if (!byMail || !mail || agent.kind !== 'claude' || agent.pid === undefined || !(err instanceof PanelBusy || err instanceof PanelAsks)) throw err
+      if (!alive()) throw new Error(STOPPED)
+      if (!await mail(agent.pid, message)) throw err
+      return 'mail'
+    }
+  })
+  /** Into the input line, and off with it. For Claude Code it is done only when the line is empty again; the sign of Codex's
+   *  line stands before what was sent too, so there nothing is certain after the Enter. */
+  async function type({ id, kind, pid }: MachineAgent & { kind: 'claude' | 'codex' }, message: string, alive: () => boolean): Promise<void> {
     const { server, pane } = split(id)
     const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane])
-    if (await scrolling(server, pane)) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
-    const problem = cannotType(kind, await screen())
-    if (problem) throw problem === QUESTION ? new Error(problem) : new PanelBusy(problem)
-    await tmux(server, ['load-buffer', '-b', 'haszno-blue', '-'], message)
-    await tmux(server, ['paste-buffer', '-d', '-p', '-r', '-b', 'haszno-blue', '-t', pane])
-    await new Promise((done) => setTimeout(done, 400))
-    // Enter only while the same agent still has the terminal and our text stands in its input line.
-    const [still, now] = await Promise.all([find(id).catch(() => null), screen()])
-    const typed = inputText(kind, now)
-    const ours = typed !== null && (typed.replace(/\s/g, '').startsWith(message.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
-    // A permission asked in the meantime must not take the words for a yes.
-    if (still?.kind !== kind || !ours || wants(plain(now))?.kind === 'permission') throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
-    if (!alive()) throw new Error(STOPPED)
-    await tmux(server, ['send-keys', '-t', pane, 'Enter'])
-  })
+    const [scrolled, before] = await Promise.all([scrolling(server, pane), screen()])
+    if (scrolled) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
+    const problem = cannotType(kind, before)
+    if (problem) throw problem === QUESTION ? new PanelAsks(problem) : new PanelBusy(problem)
+    const buffer = `haszno-blue-${randomUUID()}`
+    await tmux(server, ['load-buffer', '-b', buffer, '-', ';', 'paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane], message)
+      .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); throw err })
+    // The program needs a moment to take the text in: it goes when two looks in a row see it, on a busy computer later.
+    const until = Date.now() + TYPE_WAIT
+    for (let seen = 0; seen < 2 && Date.now() < until;) {
+      await pause(LOOK)
+      seen = holds(inputText(kind, await screen()), message) ? seen + 1 : 0
+    }
+    /** Enter only while the same agent still has the terminal and our text stands in its input line. */
+    const enter = async (again = false): Promise<boolean> => {
+      const [still, now] = await Promise.all([find(id).catch(() => null), screen()])
+      // A permission asked in the meantime must not take the words for a yes.
+      if (still?.kind !== kind || still.pid !== pid || !holds(inputText(kind, now), message) || wants(plain(now))?.kind === 'permission') return false
+      if (again && cannotType(kind, now) === QUESTION) return false
+      if (!alive()) throw new Error(STOPPED)
+      await tmux(server, ['send-keys', '-t', pane, 'Enter'])
+      return true
+    }
+    if (!await enter()) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
+    if (kind !== 'claude') return
+    const sent = Date.now()
+    for (let again = false; ;) {
+      await pause(LOOK)
+      // Its program may have ended with this message; it has got it all the same.
+      if (!holds(inputText(kind, await screen().catch(() => '')), message)) return
+      if (!again && Date.now() - sent >= ENTER_AGAIN) {
+        again = true
+        await enter(true)
+      }
+      if (Date.now() - sent >= TYPE_WAIT) throw new Error('The text stands in its input line, but it did not go out; tell the owner.')
+    }
+  }
 
   /** Where a new agent may work: a real folder inside the owner's home, and none of the hidden ones there (keys, settings). */
   function workFolder(folder: string): string {
@@ -425,6 +484,7 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
     },
+    same: async (to) => (await (to.kind === 'worker' ? workers() : panels())).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
     send,
     async open({ kind, folder, name, task, from, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
@@ -487,7 +547,7 @@ export function createMachine(deps: MachineDeps): Machine {
       // The task is given: a look that fails now is no failed start.
       return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', own: true }))
     },
-    interrupt: (id, still = () => true) => inTurn(async () => {
+    interrupt: (id, still = () => true) => inPanel(id, async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
@@ -495,7 +555,7 @@ export function createMachine(deps: MachineDeps): Machine {
       if (!still(agent)) throw new Error(STOPPED)
       await tmux(server, ['send-keys', '-t', pane, 'Escape'])
     }),
-    stopWorker: (id, still = () => true) => inTurn(async () => {
+    stopWorker: (id, still = () => true) => inPanel(id, async () => {
       const agent = await find(id)
       if (agent.kind !== 'worker') throw new Error('That is a panel, not an fcc-worker.')
       if (agent.state !== 'running' && agent.state !== 'queued') throw new Error('This worker is not running.')
@@ -505,7 +565,7 @@ export function createMachine(deps: MachineDeps): Machine {
     async prompt(id, blocked = false) {
       return (await find(id)).kind === 'worker' ? null : promptOf(id, blocked)
     },
-    choose: (id, key, text, still = () => true, blocked = false) => inTurn(async () => {
+    choose: (id, key, text, still = () => true, blocked = false) => inPanel(id, async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
@@ -526,7 +586,7 @@ export function createMachine(deps: MachineDeps): Machine {
       // The one digit, never Enter.
       await tmux(server, ['send-keys', '-t', pane, '-l', key])
     }),
-    close: (id) => inTurn(async () => {
+    close: (id) => inPanel(id, async () => {
       // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
       const { server, pane } = split(id)
       if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')
