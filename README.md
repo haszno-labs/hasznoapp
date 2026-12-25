@@ -164,6 +164,11 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   ha pontosan ugyanaz a kérdés áll még ott. Ami 2000 karakternél hosszabb, vagy kulcsnak látszó szöveg van benne, a gépnél vár.
   Ha a Claude Code auto módja állított meg egy parancsot („Run anyway?”), a telefonon két válasz van: **Futtatás most, csak egyszer** (Ctrl+X O, csak ha a doboz is ezt a billentyűt írja ki), vagy **Ne fusson le**
   (az app semmit nem nyom le, a parancs megállítva marad). Tágabb engedélyt a telefonról nem adhatsz, és BLUE maga ilyenre nem válaszolhat. Ha a parancs nem látszik egészben, a gépnél vár.
+- **„Rád várnak”, ha egy ügynök belépésnél elakad.** Az ügynök átadja a böngészőfelületet (`taskSpaces.handOff`), és kiadja: `blue login SZÁM` (kétlépcsős kódnál `--kod`; ha már nem kell, `--kesz`).
+  Az app nem találgat az oldalakból: csak erre a parancsra szól. Egy perc múlva (ha a telefonos oldal nyitva van, azonnal) egy kérdés jelenik meg a telefonodon, egy értesítéssel: melyik ügynök, melyik oldalon (csak a domain és az oldal címe),
+  mire és mióta vár. A válaszok: **Most ráérek** (az ügynök frissíti a belépőlapot, és újra átadja), **Beléptem, folytathatja**, **Most nem tudok belépni**. A jelszót és a kódot mindig a gépeden, az oldalon add meg, soha ne a chatben.
+  A nevek és az oldal csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval látszanak, válaszolni a **Telefonról is irányíthatja a gépet** kapcsolóval lehet. A jelzés eltűnik, ha az ügynök visszaveszi vagy bezárja a felületet, vagy kilép.
+  Egyszerre legfeljebb 3 felület várhat, legfeljebb 24 óráig. A várakozókat a `login-waits.json` jelöli (a `control.sock` mellett): amit ott lát, azt az üres felületek takarítása nem zárja be.
 - **Terminálból:** `blue phone` kiírja a három kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
   bejelentkezve, egy jóváhagyó kártyán tudod, a parancs maga semmit nem kapcsol be. Ha egy ügynököd a bejelentkezett böngésződet is használja, elvileg ott ő is megnyomhatja az Igent.
 - **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
