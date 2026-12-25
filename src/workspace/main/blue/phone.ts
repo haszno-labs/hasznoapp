@@ -85,7 +85,7 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
   const asked = questions.map((q): PhoneState['messages'][number] => ({ at: q.at, from: 'Haszno app', kind: 'message',
     text: words ? `${out(q.title, 120)} rád vár: ${out(q.why, 200)}\n${out(q.text, 900)}\nVálaszolni a gépnél tudsz.` : ASKS_HERE }))
   const messages = [...(r?.messages ?? []).flatMap((m): PhoneState['messages'] => {
-    // The words of another agent of the computer never leave it, and neither do BLUE's words to one, or to its workers.
+    // The words of another agent never go from the conversation (only a question left to the owner does, see above), and neither do BLUE's words to one, or to its workers.
     if (m.from === 'machine' || m.to === 'machine') return []
     // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
     if (!r?.ownWords && m.from === 'owner' && m.text === r?.goal) return []

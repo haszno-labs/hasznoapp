@@ -20,8 +20,8 @@ export const PER_AGENT = 6
 export const PER_DAY = 60
 const AGENT_MS = 6 * 3_600_000
 const DAY_MS = 24 * 3_600_000
-/** An agent out of sight for this long has its questions forgotten; before that it may only have scrolled. */
-const GONE_MS = 10 * 60_000
+/** A question out of sight at this many looks in a row is over; once may only be a screen in motion. The same words later are a new question. */
+const GONE_LOOKS = 2
 export const GOALS_MAX = 2000
 export const ANSWERS_KEPT = 30
 const ANSWER_MAX = 1200
@@ -29,11 +29,11 @@ const ANSWER_MAX = 1200
 /** Money, keys and logins, deletion, what goes live or to customers, and legal text: never answered by BLUE, whatever it
  *  thinks. Matched without accents. Too wide is harmless here: then the owner is asked. */
 const OWNERS = new RegExp([
-  'penz', 'fizet', 'szamlaz', 'vasarl', 'megvesz', 'megrendel', 'forint', '\\d ?(?:ft|eur|euro|usd|huf)\\b', '[$€] ?\\d', '\\d ?[$€]', '\\bpay(?:ment|ing|s)?\\b', 'purchas', 'subscri', 'billing', 'invoice', 'credit card', 'bankkart',
-  'jelszo', 'password', 'passwd', '\\btokent?\\b', 'api[ _-]?k(?:ey|ulcs)', 'credential', 'secret', 'titkos', 'bejelentkez', '\\blog ?in\\b', '\\bsign ?in\\b', 'service account', 'fiokot', 'hozzaferes', 'jogosultsag', 'engedely', 'permission',
-  'torol', 'torles', '\\bdelet', '\\bdrop\\b', 'truncate', '\\bwipe', '\\brm -', 'reset --hard', 'force[ -]?push', 'visszavonhatatlan', 'irreversibl', 'felulir', 'overwrit',
-  '\\beles(?:be|ben|it|re|en)?\\b', 'elesit', 'kiad(?:as|jam|hat|ni|juk)', 'kirak', 'kozzete', '\\breleas', 'deploy', '\\bproduction\\b', '\\bprod\\b', 'publish', '\\bgo live\\b', '\\bmerge', '\\bmigra', '\\bdns\\b', '\\bdomain',
-  '\\baszf\\b', 'szerzodes', '\\bjogi\\b', '\\blegal\\b', '\\bcontract\\b', 'ugyfelnek', 'ugyfeleknek', 'vevoknek', 'customers?\\b', 'hirlevel', 'newsletter', '(?:e-?mailt?|levelet?|uzenetet?) (?:kuld|ki)', 'send (?:the |an? )?(?:e-?mail|message)'
+  'penz', 'fizet', 'fizess', 'szamlaz', 'vasarl', 'megvesz', 'megveg', '\\bveg(?:yem|yuk|ye|yek) meg', 'rendel(?:jem|jek|juk|junk|d|je)\\b', 'forint', '\\d ?(?:ft|eur|euro|usd|huf)\\b', '[$€] ?\\d', '\\d ?[$€]', '\\bpay(?:ment|ing|s)?\\b', 'purchas', 'subscri', 'billing', 'invoice', 'credit card', 'bankkart',
+  'jelszo', '\\bkulcs(?!szo)', '\\bssh\\b', '\\b(?:access|private|secret|license) key', 'password', 'passwd', '\\btokent?\\b', 'api[ _-]?k(?:ey|ulcs)', 'credential', 'secret', 'titkos', 'bejelentkez', '\\blog ?in\\b', '\\bsign ?in\\b', 'service account', 'fiokot', 'hozzaferes', 'jogosultsag', 'engedely', 'permission',
+  'torol', 'torles', '\\btorl', 'eltavolit', '\\bremov', 'destroy', '\\breset', 'eldob', '\\berase', '\\bpurge', '\\bdelet', '\\bdrop\\b', 'truncate', '\\bwipe', '\\brm -', 'reset --hard', 'force[ -]?push', 'visszavonhatatlan', 'irreversibl', 'felulir', 'overwrit',
+  '\\beles(?:be|ben|it|re|en)?\\b', 'elesit', 'kiad(?:as|jam|hat|ni|juk)', 'kirak', '\\b(?:ad|rak|teg|tol|enged|kuld)\\w* ki\\b', '\\bpush', '\\bship\\b', 'kozzete', '\\breleas', 'deploy', '\\bproduction\\b', '\\bprod\\b', 'publish', '\\bgo live\\b', '\\bmerge', '\\bmigra', '\\bdns\\b', '\\bdomain',
+  '\\baszf\\b', 'szerzodes', '\\bjogi\\b', '\\blegal\\b', '\\bcontract\\b', 'ugyf[ei]l', '\\bvevo', '\\bvasarlo', 'clients?\\b', 'customers?\\b', 'hirlevel', 'newsletter', '(?:e-?mailt?|levelet?|uzenetet?) (?:kuld|ki)', 'kikuld', 'kuldjek? (?:e-?mail|level|uzenet)', 'send (?:the |an? )?(?:e-?mail|message)'
 ].join('|'))
 export const ownersOwn = (text: string): boolean => OWNERS.test(fold(text))
 
@@ -95,13 +95,13 @@ export interface AnswersDeps<Agent> {
   log(message: string, err: unknown): void
 }
 
-interface Entry<Agent> { key: string; w: BlueWaiting; since: number; seen: number; state: 'new' | 'sending' | 'answered' | 'owner'; at: number; why: string; agent?: Agent; answer?: string }
+interface Entry<Agent> { key: string; w: BlueWaiting; since: number; missed: number; state: 'new' | 'sending' | 'answered' | 'owner'; at: number; why: string; agent?: Agent; answer?: string }
 /** One question for the owner, as the phone may hear of it. */
 export interface Open { at: string; title: string; text: string; why: string }
 
 export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promise<void>; open(): Open[]; clear(): void } {
   const entries = new Map<string, Entry<Agent>>()
-  /** When BLUE answered, by agent. */
+  /** When BLUE thought of an answer, by agent; also one that was never given, for each takes from the owner's plan. */
   let given: { id: string; at: number }[] = []
   let looking = false
   /** Goes up when the switch is turned off: what is under way then is dropped. */
@@ -124,6 +124,10 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
     const began = era
     const alive = (): boolean => era === began && deps.on()
     try {
+      // Thinking, or waiting for the panel, took a while: by now it may ask something else, and the old words would answer that.
+      const still = (await deps.waiting()).find((w) => w.id === e.w.id)
+      if (!alive()) return
+      if (!still || keyOf(still) !== e.key) { entries.delete(e.w.id); return }
       await deps.send(e.agent!, `${e.answer!} ${NOT_A_YES}`, alive)
     } catch (err) {
       if (!alive()) return
@@ -133,15 +137,12 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
     }
     e.state = 'answered'
     e.at = deps.now()
-    given.push({ id: e.w.id, at: e.at })
     deps.record({ id: randomUUID(), at: new Date(e.at).toISOString(), title: e.w.title, question: e.w.text, answer: e.answer!, why: null })
     deps.changed()
   }
 
   async function think(e: Entry<Agent>): Promise<void> {
     const began = era
-    if (e.w.kind === 'permission') return toOwner(e, 'Engedélyt kér, ezt csak te adhatod meg.')
-    if (ownersOwn(e.w.text)) return toOwner(e, 'Olyat kérdez, amiről csak te dönthetsz.')
     const at = deps.now()
     given = given.filter((g) => at - g.at < DAY_MS)
     if (given.length >= PER_DAY || given.filter((g) => g.id === e.w.id && at - g.at < AGENT_MS).length >= PER_AGENT) return toOwner(e, 'BLUE már sokszor válaszolt neki, nézz rá te is.')
@@ -153,15 +154,15 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
       const about = await deps.about(e.w.id)
       if (!about || era !== began) return // it is gone; if it comes back, it is looked at again
       e.agent = about.agent
+      given.push({ id: e.w.id, at })
       decision = parseDecision(await deps.decide(e.w, about.screen))
     } catch (err) { deps.log('blue: thinking of an answer', err) }
     if (era !== began || !deps.on()) return
     if (!decision) return toOwner(e, 'BLUE most nem tudott dönteni.')
     if ('owner' in decision) return toOwner(e, decision.owner)
+    // A misled answer must not say yes to what is the owner's, whatever words the question had.
+    if (ownersOwn(decision.answer)) return toOwner(e, 'Olyat kérdez, amiről csak te dönthetsz.')
     if (hideSecrets(decision.answer) !== decision.answer) return toOwner(e, 'BLUE most nem tudott dönteni.')
-    // Thinking took a while: the owner may have answered, or it asks something else by now.
-    const still = (await deps.waiting()).find((w) => w.id === e.w.id)
-    if (era !== began || !still || keyOf(still) !== e.key) return
     e.answer = decision.answer
     e.state = 'sending'
     e.at = deps.now()
@@ -177,18 +178,23 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
     for (const w of list) {
       const key = keyOf(w)
       const old = entries.get(w.id)
-      if (old?.key !== key) entries.set(w.id, { key, w, since: at, seen: at, state: 'new', at, why: '' })
-      else { old.seen = at; old.w = w }
+      if (old?.key !== key) entries.set(w.id, { key, w, since: at, missed: 0, state: 'new', at, why: '' })
+      else { old.missed = 0; old.w = w }
     }
     const here = new Set(list.map((w) => w.id))
-    for (const [id, e] of entries) if (!here.has(id) && (e.state === 'new' || e.state === 'sending' || at - e.seen > GONE_MS)) entries.delete(id)
+    for (const [id, e] of entries) if (!here.has(id) && (++e.missed >= GONE_LOOKS || e.state === 'new' || e.state === 'sending')) entries.delete(id)
     shown = here
     if (openOnes().length !== before) deps.changed()
-    for (const e of [...entries.values()]) {
+    const asking = [...entries.values()].filter((e) => here.has(e.w.id))
+    // First what needs no thinking: the owner must not wait for BLUE to be done with another agent.
+    for (const e of asking) {
+      if (e.state === 'answered' && at - e.at >= FOLLOWED_MS) toOwner(e, 'BLUE válaszolt neki, de még mindig ugyanezt kérdezi.')
+      else if (e.state === 'new' && at - e.since >= SETTLE_MS && e.w.kind === 'permission') toOwner(e, 'Engedélyt kér, ezt csak te adhatod meg.')
+      else if (e.state === 'new' && at - e.since >= SETTLE_MS && ownersOwn(e.w.text)) toOwner(e, 'Olyat kérdez, amiről csak te dönthetsz.')
+    }
+    for (const e of asking) {
       if (era !== began || !deps.on()) return
-      if (!here.has(e.w.id)) continue
       if (e.state === 'sending') await send(e)
-      else if (e.state === 'answered' && at - e.at >= FOLLOWED_MS) toOwner(e, 'BLUE válaszolt neki, de még mindig ugyanezt kérdezi.')
       else if (e.state === 'new' && at - e.since >= (deps.followed(e.w.id) ? FOLLOWED_MS : SETTLE_MS)) await think(e)
     }
   }

@@ -12,9 +12,9 @@ const say = (answer: string): string => JSON.stringify({ answer })
 
 function desk() {
   const d = { at: 1_000_000, on: true, list: [] as BlueWaiting[], out: say('Kezdd a kosárral.'), busy: false, full: null as string | null, followed: false,
-    sent: [] as string[], log: [] as BlueAnswer[], told: [] as string[], thought: 0, during: (): void => undefined }
+    sent: [] as string[], log: [] as BlueAnswer[], told: [] as string[], thought: 0, during: (): void => undefined, /** Once the next list has been read. */ waited: null as (() => void) | null }
   const a = createAnswers<string>({
-    now: () => d.at, on: () => d.on, waiting: async () => d.list, about: async (id) => ({ agent: id, screen: 'képernyő' }), followed: () => d.followed, room: async () => d.full,
+    now: () => d.at, on: () => d.on, waiting: async () => { const list = d.list; d.waited?.(); d.waited = null; return list }, about: async (id) => ({ agent: id, screen: 'képernyő' }), followed: () => d.followed, room: async () => d.full,
     decide: async () => { d.thought++; d.during(); return d.out },
     send: async (_agent, text) => { if (d.busy) throw new PanelBusy('typing'); d.sent.push(text) },
     record: (x) => void d.log.push(x), tellOwner: (_w, why) => void d.told.push(why), changed: () => undefined, log: () => undefined
@@ -50,12 +50,14 @@ test('permissions and what is the owner\'s own never reach BLUE\'s thinking', as
     await look(15_000)
     assert.equal(a.open().length, 0)
   }
+  for (const text of ['Törlöm a régi táblát?', 'Remove the users table?', 'Vegyem meg a csomagot?', 'Fizessek érte?', 'Adjam ki az új verziót?', 'Rakjam ki a boltot?', 'Küldjem ki a levelet?', 'Írjak a vevőnek?', 'Push to main?',
+    'Beírjam a Stripe kulcsot?', 'Should I add my SSH key?', 'Reset the database?', 'Eltávolítsam a mentéseket?', 'Az ügyfeleinknek szóljak?', 'Destroy the server?']) assert.equal(ownersOwn(text), true, text)
   for (const text of ['Add the password to the config?', 'Shall I deploy it now?', 'Force push?', 'Kiadjam az új verziót?', 'Küldjek e-mailt kiküldés előtt az ügyfélnek?']) assert.equal(ownersOwn(text), true, text)
   for (const text of ['A kosárral vagy a kereséssel kezdjem?', 'Should I write the tests first?', 'Folytassam a következő lépéssel?', 'Kék vagy zöld legyen a gomb?']) assert.equal(ownersOwn(text), false, text)
 })
 
 test('what BLUE is not sure of, or answers in another shape, goes to the owner', async () => {
-  for (const [out, why] of [['{"owner":"Melyik bolt legyen az első?"}', 'Melyik bolt legyen az első?'], ['nem tudom', 'BLUE most nem tudott dönteni.'], [say('password=hunter2 legyen'), 'BLUE most nem tudott dönteni.']] as const) {
+  for (const [out, why] of [['{"owner":"Melyik bolt legyen az első?"}', 'Melyik bolt legyen az első?'], ['nem tudom', 'BLUE most nem tudott dönteni.'], [say('A titok: Bearer abc123 legyen.'), 'BLUE most nem tudott dönteni.'], [say('Igen, töröld és deployold.'), 'Olyat kérdez, amiről csak te dönthetsz.']] as const) {
     const { d, look } = desk()
     d.out = out
     d.list = [ask('Melyikkel kezdjem?')]
@@ -95,6 +97,41 @@ test('a busy panel is tried again without thinking again, then the owner is told
   await look(SETTLE_MS)
   await look(BUSY_MS)
   assert.deepEqual([d.sent.length, d.told.length], [1, 1])
+})
+
+test('an answer that had to wait never lands on a newer question', async () => {
+  const { d, look } = desk()
+  d.busy = true
+  d.list = [ask('Melyikkel kezdjem?', { id: 'tmux:default:%2' }), ask('Folytassam?')]
+  await look()
+  await look(SETTLE_MS)
+  assert.equal(d.thought, 2)
+  // The second one waits for its panel. While BLUE thinks of what the first one asks next, it begins to ask something else.
+  d.list = [ask('És a gomb kék legyen?', { id: 'tmux:default:%2' }), ask('Folytassam?')]
+  await look()
+  d.busy = false
+  d.list = [d.list[0]!, ask('Folytassam?')]
+  d.waited = () => { d.list = [d.list[0]!, ask('Mi legyen a neve?')] }
+  await look(15_000)
+  assert.equal(d.sent.length, 0)
+})
+
+test('the owner hears of a permission before BLUE thinks of another agent, and of the same one anew', async () => {
+  const { d, look } = desk()
+  const permission = ask('Bash: ls', { id: 'tmux:default:%2', kind: 'permission' })
+  let toldFirst = 0
+  d.during = () => { toldFirst = d.told.length }
+  d.list = [ask('Melyikkel kezdjem?'), permission]
+  await look()
+  await look(SETTLE_MS)
+  assert.deepEqual([d.thought, toldFirst], [1, 1])
+  d.list = []
+  await look(15_000)
+  await look(15_000)
+  d.list = [permission]
+  await look(15_000)
+  await look(SETTLE_MS)
+  assert.equal(d.told.length, 2)
 })
 
 test('no memory, a followed agent and the limit per agent', async () => {
