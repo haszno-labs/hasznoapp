@@ -6,11 +6,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { BlueWorkflow } from '../../types'
+import type { BlueWorkflow, BlueWorkflowAgent } from '../../types'
 import { parseSaved } from './logic'
 import { fitState, phoneView } from './phone'
 import { agent, rig, settle, skip, until, type Rig } from './rig.test'
-import { AGENTS_MAX, brief, createWorkflows, cutWorkflow, EACH_MAX, PHASE_MS, workflowAsk, type WorkflowAsk, type Workflows } from './workflow'
+import { AGENTS_MAX, brief, createWorkflows, cutWorkflow, EACH_MAX, lateOf, PHASE_MS, workflowAsk, type WorkflowAsk, type Workflows } from './workflow'
 
 const real = (folder: string): string => { if (folder.startsWith('/')) return folder; throw new Error('There is no such folder.') }
 const one = (name: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({ name, task: `${name} feladata`, folder: '/tmp/bolt', ...more })
@@ -251,6 +251,82 @@ test('one that was being started and never came holds nothing up for long, and n
   await until(t, () => !flows.ends())
   assert.deepEqual([stuck.length, lines(box, 'calls').filter((l) => l.startsWith('stop '))], [0, []])
 }))
+/** One that is being started; the looks have ended without it. */
+async function notCome(t: TestContext, { box, flows, state, stuck }: Bench): Promise<string> {
+  writeFileSync(path.join(box, 'hang'), '')
+  await flows.start(workflowAsk({ ...LONG, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'KESO' })] }] }, real) as WorkflowAsk, () => undefined)
+  await until(t, () => lines(box, 'begun').length === 1)
+  flows.stop()
+  await until(t, () => !flows.ends())
+  assert.equal(stuck.length, 0)
+  return `fcc:1225-101010-${state().mark}-1-1-7`
+}
+const stopped = (box: string): boolean => readdirSync(box).some((f) => f.startsWith('state-') && lines(box, f)[0] === 'stopped')
+test('one that comes even later is found and ended without holding anything up, and the owner hears when it cannot be', { skip }, async (t) => {
+  await bench(async (b) => {
+    const id = await notCome(t, b)
+    assert.deepEqual([b.flows.ends(), b.flows.owns(id)], [false, true])
+    writeFileSync(path.join(b.box, 'ready'), '')
+    await until(t, () => stopped(b.box))
+    await until(t, () => !b.flows.ends() && !b.flows.owns(id))
+    assert.equal(b.stuck.length, 0)
+  })
+  await bench(async (b) => {
+    await notCome(t, b)
+    writeFileSync(path.join(b.box, 'deaf'), '')
+    writeFileSync(path.join(b.box, 'ready'), '')
+    await until(t, () => b.stuck.length === 1)
+    assert.equal(b.flows.ends(), true)
+  })
+})
+test('the later looks end by themselves, with the program and with the app', { skip }, async (t) => {
+  await bench(async (b) => {
+    const id = await notCome(t, b)
+    await until(t, () => !b.flows.owns(id))
+    assert.deepEqual([b.stuck.length, b.flows.ends()], [0, false])
+  })
+  await bench(async (b) => {
+    const id = await notCome(t, b), began = Date.now()
+    rmSync(path.join(b.box, 'fcc-worker'))
+    await until(t, () => !b.flows.owns(id))
+    // At the next look, after two seconds: all five take ten.
+    assert.ok(Date.now() - began < 7000)
+  }, { lookMs: 100 })
+  await bench(async (b) => {
+    const id = await notCome(t, b)
+    b.flows.leave()
+    writeFileSync(path.join(b.box, 'looks'), '')
+    await until(t, () => !b.flows.owns(id))
+    assert.deepEqual(lines(b.box, 'looks'), [''])
+  })
+})
+test('after a restart too, one that was being started is waited for: by what was saved, stopped before it or not', { skip }, async (t) => {
+  for (const before of [false, true]) await bench(async ({ box, flows, kept }) => {
+    writeFileSync(path.join(box, 'hang'), '')
+    await flows.start(workflowAsk({ ...LONG, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'KESO' })] }, { title: 'Utána', agents: [one('Másik')] }] }, real) as WorkflowAsk, () => undefined)
+    await until(t, () => lines(box, 'begun').length === 1)
+    let now: BlueWorkflow = before ? cutWorkflow(kept[0]!, new Date().toISOString()) : kept[0]!
+    const next = createWorkflows({ find: async () => path.join(box, 'fcc-worker'), env: { PATH: process.env.PATH ?? '', HOME: box }, now: Date.now, log: () => undefined, lookMs: 100, tree: () => Promise.reject(new Error()), tidy: async () => true, save: () => true, stuck: () => undefined, get: () => now, set: (w) => { now = w } })
+    if (before) next.again(); else assert.equal(next.stop(), true)
+    // Two looks would be over by now.
+    await new Promise((done) => setTimeout(done, 400))
+    assert.equal(next.ends(), true)
+    writeFileSync(path.join(box, 'ready'), '')
+    await until(t, () => stopped(box))
+    next.leave()
+  })
+})
+test('who may have been being started is told from what was saved', () => {
+  const agents = (...states: string[]) => states.map((s, i) => ({ name: `${i}`, state: s.replace('*', '') as BlueWorkflowAgent['state'], free: true, write: false, ...(s.endsWith('*') ? { worker: 'fcc:x' } : {}) }))
+  const w = (state: BlueWorkflow['state'], ...phases: string[][]): BlueWorkflow => ({ id: 'i', mark: 'blueabc', title: 'x', state, startedAt: '', endedAt: null, phases: phases.map((p) => ({ title: 'x', agents: agents(...p) })) })
+  assert.deepEqual(lateOf(w('running', ['done*', 'failed'], ['working*', 'waiting', 'waiting*'], ['waiting'])), ['blueabc-2-2'])
+  assert.deepEqual(lateOf(w('running', ['done*'], ['waiting'], ['waiting'])), ['blueabc-2-1'])
+  assert.deepEqual(lateOf(w('running', ['waiting', 'waiting'], ['waiting'])), ['blueabc-1-1', 'blueabc-1-2'])
+  assert.deepEqual(lateOf(w('stopped', ['done*'], ['stopped*', 'skipped'], ['skipped'])), ['blueabc-2-2'])
+  assert.deepEqual(lateOf(w('stopped', ['done*'], ['skipped'], ['skipped'])), ['blueabc-2-1'])
+  // It ended by itself: the next phase was never to begin.
+  assert.deepEqual(lateOf(w('failed', ['failed*'], ['skipped'])), [])
+})
 const gone = (box: string): boolean => { try { process.kill(Number(lines(box, 'pid')[0]), 0); return false } catch { return true } }
 
 test('a program that does not end, or says nothing, holds nothing up', { skip }, async (t) => {
