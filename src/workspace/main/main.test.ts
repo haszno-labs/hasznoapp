@@ -225,7 +225,9 @@ test('continues the conversations after a restart', unix, async () => {
   terminals.dispose()
   const again = installTerminals(main, () => repos)
   try {
-    const list = await call<TerminalInfo[]>('terminals.list')
+    // BLUE's page may open its own terminal before the window asks for the list: the saved ones are still there.
+    await again.attach({ title: 'BLUE', file: '/bin/cat', args: [], cwd: box })
+    const list = (await call<TerminalInfo[]>('terminals.list')).filter((t) => t.worktreeId !== 'blue')
     assert.deepEqual(list.map((t) => [t.worktreeId, t.kind]), before.map((t) => [t.worktreeId, 'claude']))
     await until(async () => (await call<string>('terminals.history', list[0]!.id)).includes('ARGS ["--resume"'))
   } finally { again.dispose() }

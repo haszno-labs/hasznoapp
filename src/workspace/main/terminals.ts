@@ -96,6 +96,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   let usage: ProviderUsage | null = null
   const all = new Map<string, Running>()
   const numbers = new Map<string, number>()
+  let restored: Promise<void> | null = null
 
   const flush = (t: Running): void => {
     if (t.timer) clearTimeout(t.timer)
@@ -114,7 +115,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   }
 
   function save(): void {
-    if (disposed) return
+    // Before the saved ones are back, the file is the only place that knows them: BLUE's own terminal may start earlier.
+    if (disposed || !restored) return
     const list = [...all.values()].filter((t) => t.info.running && t.info.worktreeId !== ATTACHED).map((t): SavedTerminal => ({ worktreeId: t.info.worktreeId, path: t.cwd, kind: t.info.agent || process.platform === 'win32' ? t.info.kind : 'shell', title: t.info.title, sessionId: t.info.agent ? t.sessionId : null }))
     try {
       writeFileSync(`${file}.tmp`, stringifySavedTerminals(list))
@@ -222,7 +224,6 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   }, 1000)
   ticker.unref()
 
-  let restored: Promise<void> | null = null
   async function restore(): Promise<void> {
     let saved: SavedTerminal[] = []
     try { saved = parseSavedTerminals(readFileSync(file, 'utf8')) } catch { /* first start */ }
