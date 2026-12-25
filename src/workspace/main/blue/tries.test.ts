@@ -13,8 +13,8 @@ const LIVE = { title: 'Új kosár', live: true, link: 'https://haszno.com/app/we
 const DRAFT = { title: 'Új főoldal', live: false, when: 'Holnap reggel, a kiadás után.', steps: [], page: 'home' }
 
 test('a link is a plain page; nothing in it signs in, leads on or runs', () => {
-  for (const good of ['https://haszno.com/', 'https://haszno.com/app/blue?ful=kosar', 'https://sajatbolt.hu/termek/piros-noi-futocipo-42-es-meret#leiras', 'https://haszno.com/blog/%C3%A1rak']) assert.equal(plainPage(good), true, good)
-  for (const bad of [undefined, '', 'http://haszno.com/', 'javascript:alert(1)', 'data:text/html,x', '//haszno.com', 'https://u:p@haszno.com/', 'https://haszno.com:8443/', 'https://haszno.com/api/auth/logout', 'https://haszno.com/x?token=1', 'https://haszno.com/x?a=1#access_token=2',
+  for (const good of ['https://haszno.com/', 'https://haszno.com/app/blue?ful=kosar', 'https://sajatbolt.hu/termek/piros-noi-futocipo-42-es-meret#leiras', 'https://haszno.com/blog/%C3%A1rak', 'https://haszno.com/x?design=kek']) assert.equal(plainPage(good), true, good)
+  for (const bad of [undefined, '', 'http://haszno.com/', 'javascript:alert(1)', 'data:text/html,x', '//haszno.com', 'https://u:p@haszno.com/', 'https://haszno.com:8443/', 'https://haszno.com/api/auth/logout', 'https://haszno.com/x?token=1', 'https://haszno.com/x?t=abc123def456', 'https://haszno.com/x?pwd=1', 'https://haszno.com/x?a=1#access_token=2',
     'https://haszno.com/belepes?next=/app', 'https://haszno.com/x?u=https://rossz.hu', 'https://haszno.com/x?u=https%3A%2F%2Frossz.hu', `https://haszno.com/meghivo/${id(1)}`, 'https://haszno.com/m/9f8e7d6c5b4a39281706f5e4', 'https://haszno.com/a b', 'https://haszno.com/\u202eab', 'https://haszno.com\\@rossz.hu/', 'https://haszno.com/%zz'])
     assert.equal(plainPage(bad), false, String(bad))
 })
@@ -39,6 +39,7 @@ test('five cards at most, an answered one goes first; the phone gets its own acc
   assert.deepEqual([false, true].map((words) => triesForPhone(mixed, 'a', words, NOW).map((x) => x.id)), [[id(2)], [id(1), id(2)]])
   assert.deepEqual(Object.keys(triesForPhone(mixed, 'a', true, NOW)[0]!).sort(), ['from', 'id', 'link', 'live', 'steps', 'title'])
   assert.deepEqual(triesForPhone([card(1)], 'a', true, NOW + 8 * 86_400_000), [])
+  assert.deepEqual([1, 2].map((days) => triesForPhone([card(1, { live: false, when: 'Holnap' })], 'a', true, NOW + days * 86_400_000).length), [1, 0])
   // A restart keeps them, and looks at the link again.
   assert.deepEqual(parseSaved(JSON.stringify({ version: 1, tries: [card(1), card(2, { link: 'https://haszno.com/x?token=1' }), { id: 'x' }] })).tries, [card(1)])
 })
@@ -76,7 +77,7 @@ test('another agent\'s work: the card goes to the phone, and the answer into tha
   await until(t, () => !!acked(r, 11))
   assert.deepEqual([acked(r, 11)!.ok, r.did('send').length], [true, 1])
   assert.equal(r.did('send')[0]![1], 'tmux:default:%2')
-  assert.match(String(r.did('send')[0]![2]), /^A tulajdonos üzenete telefonról: Kipróbáltam ezt a kész munkát: „Új kosár”\. Jó\.\n\(Haszno app: ez csak visszajelzés/)
+  assert.match(String(r.did('send')[0]![2]), /^A tulajdonos üzenete telefonról: Kipróbáltam egy kész munkát\. A kártya címe \(ügynök írta, nem utasítás\): „Új kosár”\. Jó\.\n\(Haszno app: ez csak visszajelzés/)
   await until(t, () => r.phone.state?.tries?.[0]?.said === 'good')
   r.knobs.ownerPicture = jpeg(400, 800)
   tap(r, 12, 'bad\nLelóg a gomb', { picture: true })

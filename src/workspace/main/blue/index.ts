@@ -1782,6 +1782,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // As with any words from the phone (say): from here on this run asks at the computer.
       strange++
       patch({ phone: true })
+      // The title may be another agent's words, and this run may be a new one that has read none.
+      if (card.local) { heardOthers(); patch({ sawMachine: true }) }
       if (open().sawMachine) keepHere()
       if (!saveNow()) throw new UserError('A gép nem tudta feljegyezni, hogy telefonról írtál, ezért a válasz nem ment el.')
       if (picture) tryAnswers.set(picture, card.id)
