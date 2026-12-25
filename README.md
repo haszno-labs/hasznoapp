@@ -87,6 +87,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
 - Ha van a gépen cue, minden Claude Code-nál látja a **cue-profilt és a Claude-fiókot**, az újat pedig a mappa profiljával indítja, menü nélkül. Kérésedre más profillal vagy fiókkal is; ez rajta van a jóváhagyó kártyán.
+- **Több Claude-fiók ([authmux](https://github.com/opencue/authmux)):** ha több fiókkal is be vagy jelentkezve (pl. `claude4`, `claude5`), BLUE látja őket, és azt is, melyik keretéből mennyi fogyott el.
+  Új ügynököt vagy egy terv lépését bármelyikkel elindíthatja: ha megnevezed, vagy ha az alapértelmezett fiók kerete fogytán van. A fiók neve rajta van a kártyán, és mindig te hagyod jóvá.
+  A már nyitott panel a saját fiókjával megy tovább. A számokat a Claude Code állapotsora küldi a Hasznónak (a haszno.com telepítője állítja be), az app onnan olvassa; ha nincs adat, a fiók attól még használható.
+  Belépni, fiókot hozzáadni vagy törölni BLUE nem tud: ezt te teszed meg a terminálban (`authmux parallel --login <név> --fresh --require-distinct`).
 - Ha van a gépen gx, BLUE megnézi, **mi fut és mi vár**: a szabad memóriát, a helyi és a szerveres ellenőrzések sorát, és hogy egy repóban mi áll beolvasztásra. Csak olvassa ezeket.
 - Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
   üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.

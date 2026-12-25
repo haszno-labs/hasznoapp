@@ -8,14 +8,16 @@ import type { ProviderUsage, UsageProvider } from '../../types'
 export type Program = 'claude' | 'codex' | 'worker'
 /** hard: needs judgement. mechanical: simple, repetitive, easy to check. */
 export type TaskKind = 'hard' | 'mechanical'
-export interface MayStart { ok: boolean; /** For the owner. */ reason: string; /** For BLUE. */ told: string }
-export interface Advice { program: Program; /** For the owner. */ reason: string; /** For BLUE. */ told: string }
+export interface MayStart { ok: boolean; /** Only the plan is used up: an agent on another plan may still start. */ plan?: true; /** For the owner. */ reason: string; /** For BLUE. */ told: string; /** For BLUE, when the plan is used up: another Claude account that has room. */ elsewhere?: string }
+export interface Advice { program: Program; /** Another Claude account than the default one. */ account?: string; /** For the owner. */ reason: string; /** For BLUE. */ told: string }
 
 export const AGENT_BYTES = 700 * 1024 ** 2
 export const RESERVE_BYTES = 2 * 1024 ** 3
 export const RUNNING_MAX = 12
 /** With less of the plan left an agent would stop almost at once. */
 export const MIN_LEFT_PCT = 3
+/** Another Claude account comes up only when the default one has less than this: each use of it needs the owner's yes. */
+export const ACCOUNT_BELOW_PCT = 20
 
 const NAMES: Record<UsageProvider, string> = { claude: 'Claude', codex: 'Codex' }
 
@@ -71,6 +73,11 @@ const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1)
 export interface LimitsDeps {
   /** The same list the screen gets from 'usage.get'. */
   usage(): ProviderUsage[] | Promise<ProviderUsage[]>
+  /** What Haszno knows of the default Claude account. It goes by the name "default" on every computer of the owner, so it may be
+   *  about another login: good for a proposal, never for a no. */
+  reported?(): Promise<ProviderUsage | undefined>
+  /** The further Claude accounts that are signed in on this computer; usage undefined: not known. */
+  accounts?(): Promise<{ name: string; usage?: ProviderUsage }[]>
   /** Agents BLUE itself started that are at work or open now; the owner's own do not count. */
   running(): number | Promise<number>
   /** Whether the fcc-worker program is installed. */
@@ -81,7 +88,7 @@ export interface LimitsDeps {
 }
 export interface Limits {
   /** pending: agents already allowed that may not have taken their memory yet (the earlier steps of a plan). */
-  mayStart(program: Program, pending?: number, /** It is open already: only the limit of its plan counts. */ open?: boolean): Promise<MayStart>
+  mayStart(program: Program, pending?: number, /** It is open already: only the limit of its plan counts. */ open?: boolean, /** claude only: whose plan it uses; without it the default account's. */ account?: string): Promise<MayStart>
   advice(kind: TaskKind): Promise<Advice>
 }
 
@@ -91,7 +98,16 @@ export function createLimits(deps: LimitsDeps): Limits {
   /** A figure that cannot be had is unknown, never a no. */
   const figure = async <T>(get: () => T | Promise<T>): Promise<T | null> => { try { return await get() } catch { return null } }
 
-  async function mayStart(program: Program, pending = 0, open = false): Promise<MayStart> {
+  /** The Claude account with the most left, among those whose figures are known. '' is the default one. */
+  async function roomiest(except: string): Promise<{ name: string; left: Left } | null> {
+    const all = [{ name: '', usage: (await figure(deps.usage))?.find((u) => u.provider === 'claude') }, ...await figure(async () => deps.accounts?.()) ?? []]
+    return all.flatMap(({ name, usage }) => {
+      const left = name === except ? null : planLeft(usage, now())
+      return left && left.pct >= MIN_LEFT_PCT ? [{ name, left }] : []
+    }).sort((a, b) => b.left.pct - a.left.pct)[0] ?? null
+  }
+
+  async function mayStart(program: Program, pending = 0, open = false, account = ''): Promise<MayStart> {
     const no = (reason: string, told: string): MayStart => ({ ok: false, reason, told })
     const running = await figure(deps.running)
     // Not plus pending: an opened agent is in the figure already.
@@ -104,10 +120,14 @@ export function createLimits(deps: LimitsDeps): Limits {
       return no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`)
     }
     if (program !== 'worker') {
-      const left = planLeft((await figure(deps.usage))?.find((u) => u.provider === program), now())
+      const usage = account ? (await figure(async () => deps.accounts?.()))?.find((a) => a.name === account)?.usage : (await figure(deps.usage))?.find((u) => u.provider === program)
+      const left = planLeft(usage, now())
       if (left && left.pct < MIN_LEFT_PCT) {
-        return no(`A ${NAMES[program]}-előfizetés kerete elfogyott (${left.label})${resetText(left.resetsAt)}.`,
-          `The ${NAMES[program]} plan is used up (${left.label} window${left.resetsAt ? `, resets at ${left.resetsAt}` : ''}). Use another program or wait.`)
+        const other = program === 'claude' ? await roomiest(account) : null
+        const whose = account ? ` (${account} fiók)` : ''
+        const refusal: MayStart = { plan: true, ...no(`A ${NAMES[program]}-előfizetés${whose} kerete elfogyott (${left.label})${resetText(left.resetsAt)}.`,
+          `The ${NAMES[program]} plan${account ? ` of the account "${account}"` : ''} is used up (${left.label} window${left.resetsAt ? `, resets at ${left.resetsAt}` : ''}). Use another program or wait.`) }
+        return other ? { ...refusal, elsewhere: other.name ? `The Claude account "${other.name}" has ${Math.floor(other.left.pct)}% left: give it as account.` : `The default Claude account has ${Math.floor(other.left.pct)}% left: leave out account.` } : refusal
       }
     }
     return { ok: true, reason: 'Indulhat.', told: 'It may start.' }
@@ -120,10 +140,21 @@ export function createLimits(deps: LimitsDeps): Limits {
     }
     const usage = await figure(deps.usage) ?? []
     const at = now()
-    const there = (['claude', 'codex'] as const).flatMap((p) => {
+    const there: { p: UsageProvider; account?: string; left: Left | null }[] = (['claude', 'codex'] as const).flatMap((p) => {
       const u = usage.find((x) => x.provider === p)
       return u?.state === 'not-installed' || u?.state === 'signed-out' ? [] : [{ p, left: planLeft(u, at) }]
     })
+    const own = there.find((t) => t.p === 'claude')
+    const guessed = own && !own.left ? own : undefined
+    if (guessed) guessed.left = planLeft(await figure(async () => deps.reported?.()) ?? undefined, at)
+    // An unknown account is not proposed: it would cost the owner a yes for nothing.
+    const main = there.find((t) => t.p === 'claude')
+    if (!main || (main.left?.pct ?? 50) < ACCOUNT_BELOW_PCT) {
+      for (const a of await figure(async () => deps.accounts?.()) ?? []) {
+        const left = planLeft(a.usage, at)
+        if (left) there.push({ p: 'claude', account: a.name, left })
+      }
+    }
     if (!there.length) {
       return worker
         ? { program: 'worker', reason: 'Sem a Claude, sem a Codex nem használható; marad az fcc-worker.', told: 'Neither Claude nor Codex can be used; only the fcc-worker is left. Check its work closely.' }
@@ -131,15 +162,19 @@ export function createLimits(deps: LimitsDeps): Limits {
     }
     // An unknown one counts as half full: a nearly empty known plan loses to it, a fresh one does not.
     const best = there.reduce((a, b) => (b.left?.pct ?? 50) > (a.left?.pct ?? 50) ? b : a)
-    const name = NAMES[best.p]
+    const nameOf = (t: { p: UsageProvider; account?: string }): string => t.account ? `${NAMES[t.p]} (${t.account})` : NAMES[t.p]
+    const name = nameOf(best)
     if (best.left && best.left.pct < MIN_LEFT_PCT) {
+      // Haszno's own row may be another computer's account: it advises, it never says no.
+      if (guessed) return { program: guessed.p, reason: `A Haszno adatai szerint a ${nameOf(guessed)} kerete elfogyhatott, de ezen a gépen ez nem látszik biztosan; megpróbálható.`, told: `According to Haszno the ${guessed.p} plan may be used up, but this computer does not know it for sure. You can try ${guessed.p}.` }
       return { program: best.p, reason: `Az előfizetések kerete elfogyott; elsőként a ${name} jöhet szóba${resetText(best.left.resetsAt)}.`, told: `The plans are used up; ${best.p} cannot start now. Wait for the reset and tell the owner.` }
     }
-    const figures = there.map((t) => ({ name: NAMES[t.p], pct: t.left ? Math.floor(t.left.pct) : null }))
+    const figures = there.map((t) => ({ name: nameOf(t), pct: t.left ? Math.floor(t.left.pct) : null }))
     return {
       program: best.p,
+      ...(best.account ? { account: best.account } : {}),
       reason: `${name}: ${figures.map((f) => f.pct === null ? `a ${f.name} kerete nem ismert` : `a ${f.name} keretéből ${f.pct}% maradt`).join(', ')}.`,
-      told: `Use ${best.p}. Plan left: ${figures.map((f) => `${f.name} ${f.pct === null ? 'unknown' : `${f.pct}%`}`).join(', ')}.`
+      told: `Use ${best.p}${best.account ? ` with account "${best.account}" (start_machine or propose_plan; the owner decides)` : ''}. Plan left: ${figures.map((f) => `${f.name} ${f.pct === null ? 'unknown' : `${f.pct}%`}`).join(', ')}.`
     }
   }
 

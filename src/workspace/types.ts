@@ -100,7 +100,7 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
 export interface BlueIdeas { topic: string; state: 'running' | 'done' | 'failed'; startedAt: string; endedAt: string | null
   thinkers: { name: string; state: BlueIdeas['choosing'] }[]; choosing: 'waiting' | 'working' | 'done' | 'failed'; /** The best first; empty until it is done. */ list: { title: string; why: string }[] }
 /** One step of a plan: an agent of its own, in its own folder. */
-export interface BluePlanStep { name: string; program: 'claude' | 'codex'; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
+export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
