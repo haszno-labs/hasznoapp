@@ -111,6 +111,27 @@ test('hiding takes time by the length of a text only', () => {
   assert.ok(Date.now() - began < 5000)
 })
 
+test('what stands in the way of a hiding again and again is gone through once', () => {
+  // At four times the length each of these took more than ten times as long: the ends of keys 19 s, the screen 7 s.
+  for (const [name, run] of Object.entries({
+    'ends of keys': () => hideSecrets('-----END PRIVATE KEY-----\n'.repeat(15_000)), 'ends of keys behind a margin': () => hideSecrets('│ 12 -----END PRIVATE KEY-----\n'.repeat(15_000)),
+    'lines of a key and ends of keys': () => hideSecrets(`${'A1b\n'.repeat(50_000)}${'-----END PRIVATE KEY-----\n'.repeat(8000)}`),
+    'the name of a command': () => hideSecrets('mysql-'.repeat(40_000)), 'a screen of broken lines': () => hideOnScreen(`${'aB3+'.repeat(11)}\n`.repeat(5700))
+  })) {
+    const began = Date.now()
+    run()
+    assert.ok(Date.now() - began < 3000, `${name}: ${Date.now() - began} ms`)
+  }
+})
+
+test('what only names a secret, or says that there is none, is shown; whatever could be one is not', () => {
+  for (const text of ['pwd="$PWD" ls', 'DB_PASSWORD="$DB_PASSWORD" pnpm x', 'TOKEN=${GITHUB_TOKEN}', 'mysql -p"$MYSQL_PASS" x', 'createuser --no-password bolt', 'grep -rn "pass:" test/', "rg -n 'password=' src | head"]) assert.equal(hideSecrets(text), text)
+  for (const [text, hidden] of [
+    ['password: $ecret123', 'password: [elrejtve]'], ['PASSWORD="$Titok"', 'PASSWORD=[elrejtve]'], ['password=$PASSWORDtitok', 'password=[elrejtve]'], ['TOKEN=${TOKEN:-titok}', 'TOKEN=[elrejtve]'],
+    ['createuser --no-password --password titok', 'createuser --no-password --password [elrejtve]'], ['grep "password: titok" a', 'grep "password: [elrejtve] a'], ['grep x a; echo "password:" "titok"', 'grep x a; echo "password:[elrejtve]']
+  ] as const) assert.equal(hideSecrets(text), hidden)
+})
+
 const SHA = '0123456789abcdef0123456789abcdef01234567'
 test('the commit a merge is tied to is shown, the same letters anywhere else are not', () => {
   for (const shown of [`gh pr merge 2 --match-head-commit ${SHA} --squash`, `--match-head-commit=${SHA}`, `--match-head-commit\n${SHA}`]) assert.equal(hideSecrets(shown), shown)
