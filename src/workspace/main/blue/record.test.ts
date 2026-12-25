@@ -579,7 +579,8 @@ within('a page passes over a long stretch with nothing in it, and a line with se
 within('what waits in the queue where a page ends stands there once: on the page where it was taken in', async (b) => {
   b.process(1); b.session(1, S1)
   const op = (operation: string, content?: string): string => line({ type: 'queue-operation', operation, ...(content === undefined ? {} : { content }) })
-  const all = Array.from({ length: 140 }, (_, i) => [user(`${i}`), op('enqueue', `vár ${i}`), ...Array.from({ length: 3 }, (_, k) => agent(`${i}/${k}`)), op('dequeue'), queued(`vár ${i}`)]).flat()
+  // Each waits longer than what is read ahead of a page.
+  const all = Array.from({ length: 24 }, (_, i) => [user(`${i}`), op('enqueue', `vár ${i}`), ...Array.from({ length: 30 }, (_, k) => [agent(`${i}/${k}`), ...k % 3 ? [] : noise(1).slice(0, 5)]).flat(), op('dequeue'), queued(`vár ${i}`)]).flat()
   b.record(S1, all)
   const { items } = await back(b, panel(1), await b.records.chat(panel(1)))
   assert.deepEqual(said(items), said(claudeItems(all)))
