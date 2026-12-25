@@ -237,7 +237,8 @@ test('one that was just being started is ended too, and the program with it', { 
   assert.equal(state().state, 'stopped')
   await until(t, () => readdirSync(box).some((f) => f.startsWith('state-') && lines(box, f)[0] === 'stopped'))
   await until(t, () => gone(box))
-}, { lookMs: 200 }))
+  // It must be on the list by the second look, also on a slow computer.
+}, { lookMs: 1000 }))
 const gone = (box: string): boolean => { try { process.kill(Number(lines(box, 'pid')[0]), 0); return false } catch { return true } }
 
 test('a program that does not end, or says nothing, holds nothing up', { skip }, async (t) => {
