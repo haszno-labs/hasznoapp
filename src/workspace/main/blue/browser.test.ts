@@ -10,7 +10,8 @@ test('the check script is valid code, whatever the address holds', () => {
 })
 
 test('findings come back as data; a page that is not the draft is an error', () => {
-  assert.deepEqual(parseCheck('zaj\nBLUE_CHECK {"found":[{"size":"phone","problem":"text is cut off","where":"p „Szia”"}]}\n'), [{ size: 'phone', problem: 'text is cut off', where: 'p „Szia”' }])
+  assert.deepEqual(parseCheck('zaj\nBLUE_CHECK {"found":[{"size":"phone","problem":"text is cut off","where":"p „Szia”"}]}\n'), { found: [{ size: 'phone', problem: 'text is cut off', where: 'p „Szia”' }], picture: null })
+  assert.deepEqual(parseCheck('BLUE_CHECK {"found":[],"picture":"AAAA"}'), { found: [], picture: 'AAAA' })
   assert.throws(() => parseCheck('BLUE_CHECK {"error":"not-open"}'), /connect haszno/)
   assert.throws(() => parseCheck(''), /no answer/)
 })
