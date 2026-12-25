@@ -7,8 +7,9 @@ import { freemem, homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
-import { cleanName, cleanText, noFiles, visible } from './logic'
+import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
+import { createShells, type Shells } from './shells'
 import { wants } from './waiting'
 
 export interface MachineAgent {
@@ -41,7 +42,7 @@ export interface MachineDeps {
   /** Bytes of memory that can still be had; os.freemem() unless a test says otherwise. */
   freeMemory?: () => number
 }
-export interface Machine {
+export interface Machine extends Shells {
   list(): Promise<MachineAgent[]>
   read(id: string): Promise<string>
   /** What the agents in the panels want from the owner. */
@@ -78,8 +79,7 @@ const ENDED = '[haszno: program ended]'
 const STOPPED = 'Stopped before the task was given.'
 const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
 
-const SEP = '\x1f'
-const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(SEP)
+const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(TMUX_SEP)
 
 /** Which agent has the terminal of a panel right now. One in the background or suspended leaves the shell in front, and a shell would run our text. */
 export function agentsByProcess(ps: string): (pid: number) => { kind: 'claude' | 'codex'; pid: number } | null {
@@ -242,7 +242,7 @@ export function createMachine(deps: MachineDeps): Machine {
       // A socket without a server is left behind after a restart.
       const out = await tmux(server, ['list-panes', '-a', '-F', PANE_FORMAT]).catch(() => '')
       return out.split('\n').flatMap((line): MachineAgent[] => {
-        const [pane, pid, dead, where, short, folder, own, title = ''] = line.split(SEP)
+        const [pane, pid, dead, where, short, folder, own, title = ''] = tmuxFields(line)
         const agent = /^%\d+$/.test(pane) && dead === '0' ? agentOf(Number(pid)) : null
         return agent ? [{ id: `tmux:${server}:${pane}`, ...agent, title: cleanText(title, 120), where: cleanText(`${where} ${short}`, 120), ...(path.isAbsolute(folder) ? { folder } : {}), ...(agent.kind === 'claude' ? setupOfProcess(agent.pid) : {}), state: titleState(title), ...(own === '1' ? { own: true as const } : {}) }] : []
       })
@@ -360,6 +360,7 @@ export function createMachine(deps: MachineDeps): Machine {
     (await tmux(server, ['list-panes', '-a', '-F', '#{pane_id} #{@haszno_blue}']).catch(() => '')).split('\n').flatMap((l) => /^(%\d+) 1$/.exec(l)?.[1] ?? [])
 
   return {
+    ...createShells({ env: deps.env, tmux: deps.tmux ? tmux : null, servers, ownersSession, inTurn, hide: hideSecrets }),
     list: async () => (await Promise.all([panels().then((all) => Promise.all(all.map(withState))).catch(() => []), workers().catch(() => [])])).flat(),
     async read(id) {
       const agent = await find(id)

@@ -52,6 +52,14 @@ export function appendHistory(history: string, data: string, max = HISTORY_MAX):
   return line >= 0 && line < max / 2 ? cut.slice(line + 1) : cut
 }
 
+/** What a terminal has printed, as plain lines: without colours and titles, and a line written over keeps its last words. */
+export const screenText = (history: string, max = 40_000): string => history.slice(-max)
+  // eslint-disable-next-line no-control-regex
+  .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]/g, '')
+  .split('\n').map((l) => l.replace(/\r+$/, '').split('\r').at(-1)!
+    // eslint-disable-next-line no-control-regex
+    .replace(/[^\x08]\x08/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trimEnd()).filter(Boolean).slice(-80).join('\n')
+
 const size = (v: unknown, max: number, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(2, Math.floor(v))) : fallback
 
@@ -77,6 +85,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   /** A view of a tmux session. It belongs to no worktree and is not restored. */
   attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
   isRunning(id: string): boolean
+  /** The plain terminals of the workspace, for BLUE to look at. */
+  shells(): { id: string; title: string; folder: string; program: string; text: string }[]
   claudeUsage(): ProviderUsage | null
 } {
   const file = path.join(main.userDataDir, 'workspace-terminals.json')
@@ -281,6 +291,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
       try { return readFileSync(`/proc/${t.pty.pid}/task/${t.pty.pid}/children`, 'utf8').trim() !== '' } catch { return false }
     }),
     attach: ({ cwd, ...attach }) => start({ worktreeId: ATTACHED, kind: 'shell', cwd, attach }),
+    shells: () => [...all.values()].filter((t) => t.info.running && !t.info.agent && t.info.worktreeId !== ATTACHED)
+      .map((t) => ({ id: t.info.id, title: t.info.title, folder: t.cwd, program: path.basename(t.pty.process), text: screenText(t.history) })),
     isRunning: (id) => all.get(id)?.info.running ?? false,
     claudeUsage: () => usage,
     dispose: () => {
