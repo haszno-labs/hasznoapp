@@ -9,8 +9,11 @@ import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
+import { hideSecrets } from './secrets'
 import { createShells, type Shells } from './shells'
 import { BLOCKED_TOP, blockedBox, wants } from './waiting'
+
+export { hideSecrets }
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -90,7 +93,7 @@ const ENDED = '[haszno: program ended]'
 const STOPPED = 'Stopped before the task was given.'
 const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
 
-const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(TMUX_SEP)
+export const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(TMUX_SEP)
 
 /** Which agent has the terminal of a panel right now. One in the background or suspended leaves the shell in front, and a shell would run our text. */
 export function agentsByProcess(ps: string): (pid: number) => { kind: 'claude' | 'codex'; pid: number } | null {
@@ -168,15 +171,6 @@ export function cannotType(kind: 'claude' | 'codex', screen: string): string | n
   if (typed === null) return 'Its input line is not visible right now.'
   return typed ? 'Its owner has begun to type there.' : null
 }
-
-/** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. */
-export const hideSecrets = (t: string): string => t
-  .replace(/\b((?:[\w-]*(?:token|secret|password|passwd|jelszó|api[_-]?key))["']?\s*[:=]\s*)\S+/gi, '$1[elrejtve]')
-  .replace(/-----BEGIN [^-]*PRIVATE KEY-----[^]*?(?:-----END [^-]*-----|$)/g, '[elrejtve]')
-  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[elrejtve]@')
-  .replace(/\b((?:Bearer|Basic)\s+)\S+/gi, '$1[elrejtve]')
-  // The commit a merge is tied to is no key, and the owner has to see which one it is.
-  .replace(/(--match-head-commit(?:=|\s+))?\b((?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,})\b/g, (all, flag: string | undefined, word: string) => flag && /^[0-9a-f]{40}$/.test(word) ? all : `${flag ?? ''}[elrejtve]`)
 
 const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
