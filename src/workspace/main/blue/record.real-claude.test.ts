@@ -274,7 +274,7 @@ test('an option that only opens such a line is not offered to the phone', () => 
 })
 
 test('the program\'s own menus begin at their rule; what was said before them is no part of them', () => {
-  const menu = ['❯ A tulajdonos üzenete telefonról: Titkos dolog', '', '● Törlöm.', '▔'.repeat(100), '  Switch model?', '  Your next response will be slower and use more tokens', '  ❯ 1. Yes, switch to Sonnet', '    2. No, go back', '', '  enter to confirm · esc to cancel'].join('\n')
+  const menu = ['❯ A tulajdonos üzenete telefonról: Titkos dolog', '', '● Törlöm.', '▔'.repeat(100), '  Switch model?', '  Your next response will be slower and use more tokens', '  ❯ 1. Yes, switch', '    2. No, go back', '', '  enter to confirm · esc to cancel'].join('\n')
   assert.equal(wants(menu)?.text, 'Switch model?\nYour next response will be slower and use more tokens')
 })
 
