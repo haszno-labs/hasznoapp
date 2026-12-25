@@ -4,7 +4,27 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, createMachine, hideOnScreen, hideSecrets, inputText, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, titleState, MAX_OWN_PANELS, MIN_FREE_MEMORY } from './machine'
+import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, titleState, MAX_OWN_PANELS, MIN_FREE_MEMORY } from './machine'
+
+test('Codex is told to keep its conversation to itself only when it knows how', { skip: process.platform === 'win32' ? 'no such shells on Windows' : false }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hcodex-')), file = path.join(dir, 'codex')
+  /** What the program is started with at last. */
+  const started = (shell: string, help: string): string => {
+    writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--help" ]; then ${help}; fi\necho "started:$#:$*"\n`)
+    chmodSync(file, 0o755)
+    return execFileSync(shell, ['-c', codexWords(shell).join(' ')], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir } }).trim()
+  }
+  try {
+    for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh', '/usr/bin/zsh', '/usr/bin/fish', '/opt/homebrew/bin/fish'].filter((f) => existsSync(f))) {
+      // Once, though the help may name it again.
+      assert.equal(started(shell, "printf '      --no-alt-screen\\n          Inline\\n      --no-daemon\\n          Run without the shared background server\\n      --no-daemon\\n'; exit 0"), 'started:1:--no-daemon', shell)
+      // An older one, one that fails, and one that only has something like it.
+      for (const old of ["printf '      --no-alt-screen\\n'; exit 0", "echo '--no-daemon' >&2; exit 2", "printf '      --no-daemon-at-all\\n  see --no-daemon\\n'; exit 0"]) assert.equal(started(shell, old), 'started:0:', shell)
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+  // How another shell takes in what a program says is not known here.
+  assert.deepEqual(codexWords('/usr/bin/nu'), ['codex'])
+})
 
 test('an agent counts only while it has the terminal', () => {
   const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',

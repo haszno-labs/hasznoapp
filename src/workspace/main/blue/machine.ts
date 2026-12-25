@@ -90,6 +90,18 @@ const ENDED = '[haszno: program ended]'
 const STOPPED = 'Stopped before the task was given.'
 const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
 
+/**
+ * How Codex is started, as words for the owner's shell. Its newer versions keep the conversations of all panels in one
+ * server, where nobody can tell which is whose (record.ts); this one is to keep its own. A version that does not know the
+ * option refuses to start with it, so its help is asked first. Not by the setting `features.daemon_auto_start=false`: when
+ * the server already runs, Codex then stops to ask whether to restart it, under the owner's other panels.
+ */
+export function codexWords(shell: string): string[] {
+  const ask = "codex --help 2>/dev/null | sed -n '/^ *--no-daemon *$/{s/ //g;p;q;}'"
+  const name = path.basename(shell)
+  return ['codex', ...(name === 'fish' ? [`(${ask})`] : /^(?:ba|z|da|k)?sh$/.test(name) ? [`$(${ask})`] : [])]
+}
+
 const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(TMUX_SEP)
 
 /** Which agent has the terminal of a panel right now. One in the background or suspended leaves the shell in front, and a shell would run our text. */
@@ -517,7 +529,7 @@ export function createMachine(deps: MachineDeps): Machine {
       if (profile || account) await programs.validate({ profile, account })
       const words = kind === 'claude'
         ? claudeWords(await programs.launchOf(from ? realpathSync(from.startsWith('~/') ? path.join(deps.env.HOME || homedir(), from.slice(2)) : from) : cwd, { profile, account }), !!deps.cue, deps.env)
-        : [kind]
+        : codexWords(deps.env.SHELL || (process.platform === 'darwin' ? 'zsh' : 'bash'))
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {
         if (!alive()) throw new Error(STOPPED)

@@ -3,6 +3,7 @@
 // A text here may be megabytes long and hostile, in the app's main process: no pattern may look at the same place again and again.
 import { createHash } from 'node:crypto'
 import { TEXT_MAX, wholeWords, type ChatItem, type ChatTool } from './chat'
+import { callsOf, type Call } from './codex-calls'
 import { MESSAGE, REPLY, short } from './far'
 import { isObject } from './logic'
 import { hideSecrets } from './machine'
@@ -78,6 +79,31 @@ function edited(before: string, after: string): Required<Pick<ChatTool, 'input' 
   const input = [...shown.removed.map((l) => `-${l}`), ...shown.added.map((l) => `+${l}`)].join('\n')
   return { input: input || (c.added.length + c.removed.length ? '[elrejtve]' : ''), added: c.added.length, removed: c.removed.length }
 }
+/** A file of a patch: its lines with their signs, those around the changed ones too. */
+interface Changed { name: string; lines: string[] }
+/** The changed lines of files. A sign before each line hides what is a key from the search for it, and the lines around may be what says so. */
+function changes(files: readonly Changed[]): Pick<ChatTool, 'title' | 'input'> {
+  const first = lastPart(files[0]?.name ?? ''), input: string[] = []
+  let left = LONG
+  for (const { name, lines } of files) {
+    if ((left -= 100) <= 0) break
+    if (files.length > 1) input.push(`${lastPart(name)}:`)
+    const shown: string[] = []
+    for (const l of lines) { if ((left -= l.length + 1) < 0) break; shown.push(l) }
+    const side = (other: string): string => shown.filter((l) => !l.startsWith(other)).map((l) => l.slice(1)).join('\n'), before = side('+'), after = side('-')
+    input.push(...hideSecrets(before) === before && hideSecrets(after) === after ? shown.filter((l) => /^[-+]/.test(l)) : [edited(before, after).input])
+  }
+  return { title: files.length > 1 ? `${first} (+${files.length - 1})` : first, input: input.join('\n') }
+}
+/** What a patch, as Codex writes it, does to which files. */
+function filesOf(patch: string): Changed[] {
+  const files: Changed[] = []
+  for (const l of patch.split('\n')) {
+    const name = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(l)?.[1]
+    if (name) files.push({ name: name.trim(), lines: [] }); else if (/^[-+ ]/.test(l)) files.at(-1)?.lines.push(l)
+  }
+  return files
+}
 const patched = (patch: string): Pick<ChatTool, 'added' | 'removed'> => { const l = patch.split('\n'); return { added: l.filter((x) => x.startsWith('+')).length, removed: l.filter((x) => x.startsWith('-')).length } }
 const lastPart = (p: string): string => short(`"${p.slice(-4096)}"`).slice(1, -1).split(/[/\\]/).filter(Boolean).at(-1) ?? ''
 const EDITS = /^(?:Edit|MultiEdit|Write|NotebookEdit)$/
@@ -110,13 +136,12 @@ function todoLines(todos: Todo[], part = false): string {
 function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' | 'added' | 'removed'> {
   if (typeof given === 'string') {
     if (name !== 'apply_patch') return { title: rows(front(given))[0] ?? '', input: given }
-    const files = [...given.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)], first = lastPart(files[0]?.[1]!.trim() ?? '')
-    return { title: files.length > 1 ? `${first} (+${files.length - 1})` : first, input: given, ...patched(given) }
+    return { ...changes(filesOf(given)), ...patched(given) }
   }
   const i = isObject(given) ? given : {}
   // Codex: a list of words, often a shell that gets the command as one text.
   const parts = list(i.command).map(str)
-  const command = parts.length ? /(?:^|\/)(?:ba|z|da)?sh$/.test(parts[0]!) && /^-\w*c$/.test(parts[1] ?? '') ? parts.slice(2).join(' ') : parts.join(' ') : str(i.command) || str(i.cmd)
+  const command = parts.length ? /(?:^|\/)(?:ba|z|da|fi)?sh$/.test(parts[0]!) && /^-\w*c$/.test(parts[1] ?? '') ? parts.slice(2).join(' ') : parts.join(' ') : str(i.command) || str(i.cmd)
   if (name === 'apply_patch' && (i.input || i.patch)) return asked(name, str(i.input) || str(i.patch))
   if (command) return { title: str(i.description) || command, input: command }
   const file = str(i.file_path) || str(i.notebook_path)
@@ -140,7 +165,11 @@ function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' |
 type Tools = ReturnType<typeof createTools>
 /** The tools of a record. One without an answer is at work only while its turn goes on. */
 function createTools(items: ChatItem[]) {
-  const open = new Map<string, { item: ChatItem & ChatTool; turn: number; given: unknown }>(), known = new Set<string>()
+  const open = new Map<string, { item: ChatItem & ChatTool; turn: number; given: unknown; aside?: true }>()
+  /** Every step by its id; null for one that no chat will show any more. */
+  const known = new Map<string, (ChatItem & ChatTool) | null>()
+  const gone = new WeakSet<ChatItem>()
+  const placed: [string, string][] = []
   let turn = 0
   /** The present Claude Code changes its list one by one, by number. Seen from the first one on, or only a part of it. */
   const tasks = new Map<string, Todo>()
@@ -165,11 +194,23 @@ function createTools(items: ChatItem[]) {
   }
   return {
     next: (): void => { turn++ },
+    /** The step of this call, if there is one. */
+    get: (raw: unknown): (ChatItem & ChatTool) | undefined => known.get(idOf(raw, '')) ?? undefined,
+    /** A step that has its end already. where: before this item, else at the end. by: it belongs to this one, and stands where that began. */
+    add(item: ChatItem & ChatTool, where = items.length, by?: ChatItem): void { known.set(item.id, item); items.splice(where, 0, item); if (by) placed.push([item.id, by.id]) },
+    placed,
+    /** Nothing more is to come from this call. */
+    over: (raw: unknown): void => { open.delete(str(raw)) },
+    /** It goes on while the others do something else: with the turn it is not over, but no longer at work for certain. */
+    aside: (raw: unknown): void => { const o = open.get(str(raw)); if (o) o.aside = true },
+    /** This item is not to be seen, or is again. */
+    hide: (item: ChatItem, yes = true): void => { if (yes) gone.add(item); else gone.delete(item) },
+    forget: (old: readonly ChatItem[]): void => { for (const i of old) if (known.has(i.id)) known.set(i.id, null) },
     begin(raw: unknown, line: string, at: { at?: string }, tool: string, input: unknown): void {
       const item: ChatItem & ChatTool = { id: idOf(raw, `${line}${tool}`), ...at, kind: 'tool', tool, state: 'working', ...asked(tool, input) }
       // The same line twice in a file is one step.
       if (known.has(item.id)) return
-      known.add(item.id)
+      known.set(item.id, item)
       item.input &&= front(item.input)
       items.push(item)
       if (typeof raw === 'string') open.set(raw, { item, turn, given: input })
@@ -189,8 +230,14 @@ function createTools(items: ChatItem[]) {
     },
     /** The items as they stand now. */
     shown(): ChatItem[] {
-      const seen = new Set<string>(), left = new Set<ChatItem>([...open.values()].filter((o) => o.turn !== turn).map((o) => o.item))
-      return items.filter((i) => !seen.has(i.id) && seen.add(i.id)).map((i) => { if (!left.has(i) || i.kind !== 'tool') return i; const { added: _added, removed: _removed, ...rest } = i; return { ...rest, state: 'failed' } })
+      const seen = new Set<string>(), left = new Map<ChatItem, { aside?: true }>([...open.values()].filter((o) => o.turn !== turn).map((o) => [o.item, o]))
+      return items.filter((i) => !gone.has(i) && !seen.has(i.id) && seen.add(i.id)).map((i) => {
+        const o = left.get(i)
+        if (!o || i.kind !== 'tool') return i
+        if (o.aside) return { ...i, state: 'done' }
+        const { added: _added, removed: _removed, ...rest } = i
+        return { ...rest, state: 'failed' }
+      })
     }
   }
 }
@@ -209,11 +256,17 @@ const talk = (start: (items: ChatItem[], tools: Tools) => (line: string) => void
       for (const line of lines) {
         const before = items.length
         read(line)
+        for (const [id, by] of tools.placed.splice(0)) starts.set(id, starts.get(by) ?? from)
         for (const { id } of items.slice(before)) if (!starts.has(id)) starts.set(id, from)
         from += Buffer.byteLength(line) + 1
+        if (items.length <= 2 * KEPT) continue
+        if (whole) firstByBlue(items)
+        const old = items.splice(0, items.length - KEPT)
+        tools.forget(old)
+        for (const { id } of old) starts.delete(id)
+        whole = false
       }
       if (whole) firstByBlue(items)
-      if (items.length > 2 * KEPT) { for (const { id } of items.splice(0, items.length - KEPT)) starts.delete(id); whole = false }
     },
     items: tools.shown,
     at: (id) => starts.get(id)
@@ -265,21 +318,52 @@ const byPerson = (origin: unknown): boolean => !isObject(origin) || origin.kind 
 // ── Codex ───────────────────────────────────────────────────────────────────
 
 /** What came back from a command stands behind a few lines about how it ran. */
-function outcome(raw: unknown): { text: string; failed: boolean } {
+function outcome(raw: unknown): { text: string; failed: boolean; /** It goes on in the background, under this number. */ session?: string } {
   let out = raw
   if (typeof raw === 'string' && raw.startsWith('{')) { const inner = json(raw); if (inner && isObject(inner.metadata)) out = inner }
   const o = isObject(out) ? out : null
   const text = o ? textOf(o.content ?? o.output) : textOf(out)
   const head = /^(?:Exit code|Wall time|Chunk ID|Process exited|Total output lines)/.test(text) ? /^(?:(?!Output:)[^\n]{0,300}\n){1,12}Output:\n?/.exec(text)?.[0] ?? '' : ''
   const code = isObject(o?.metadata) ? o.metadata.exit_code : /^(?:Exit code:|Process exited with code) (-?\d+)/m.exec(head)?.[1]
-  return { text: text.slice(head.length), failed: o?.success === false || (code !== undefined ? Number(code) !== 0 : !head && /^(?:error\b|failed to |aborted by user|exec_command failed|apply_patch verification failed|[^\n]{0,60}rejected by user)/i.test(text)) }
+  // One the owner has refused or stopped has only the time before it.
+  const rest = head ? text.slice(head.length) : text.replace(/^Wall time:? [^\n]{0,100}\n/, '')
+  const session = /^Process running with session ID (\d+)/m.exec(head)?.[1]
+  return { text: rest, ...(session ? { session } : {}), failed: o?.success === false || (code !== undefined ? Number(code) !== 0 : !head && /^(?:error\b|failed to |aborted by user|unsupported (?:custom tool )?call|exec_command failed|apply_patch verification failed|[^\n]{0,60}rejected by user)/i.test(rest)) }
 }
 const spaced = (t: string): string => t.replace(/\s+/g, ' ').trim()
+
+/** What a step was, from the note Codex writes when it is over: the command that really ran with its exit code, the lines that really changed. */
+function noted(it: Record<string, unknown>): Omit<ChatTool, 'kind'> | null {
+  const state = it.status === 'completed' ? 'done' as const : 'failed' as const
+  if (it.type === 'CommandExecution') { const { title, input } = asked('exec_command', { command: it.command }); return { tool: 'exec_command', title, input: front(input ?? ''), state, output: ends(str(it.aggregated_output)) } }
+  if (it.type === 'McpToolCall') {
+    const tool = `mcp__${str(it.server)}__${str(it.tool)}`, { title, input } = asked(tool, it.arguments)
+    return { tool, title, input: front(input ?? ''), state, output: ends(textOf(isObject(it.result) ? it.result.content : null) || (isObject(it.error) ? str(it.error.message) : '')) }
+  }
+  if (it.type !== 'FileChange' || !isObject(it.changes)) return null
+  // The files come in any order.
+  const files = Object.entries(it.changes).filter((e): e is [string, Record<string, unknown>] => isObject(e[1])).sort(([a], [b]) => a < b ? -1 : 1).map(([name, c]): Changed => {
+    if (typeof c.unified_diff === 'string') return { name, lines: rows(c.unified_diff).filter((l) => /^[-+ ]/.test(l)) }
+    return { name, lines: rows(str(c.content)).map((l) => `${c.type === 'delete' ? '-' : '+'}${l}`) }
+  })
+  const count = (sign: string): number => files.reduce((n, f) => f.lines.reduce((m, l) => l.startsWith(sign) ? m + 1 : m, n), 0)
+  return { tool: 'apply_patch', ...changes(files), state, ...(state === 'done' ? { added: count('+'), removed: count('-') } : { output: ends(str(it.stderr)) }) }
+}
+/** Such calls get a note when they are over; of the others only what the program itself gives back is known. */
+const NOTED = /^(?:exec_command$|apply_patch$|mcp__)/
+/** Only looks whether a command that runs has come further: its note says all of it. */
+const isLook = (tool: string, input: unknown): boolean => tool === 'write_stdin' && isObject(input) && !str(input.chars)
+/** A call as its note names it, to find the one by the other. */
+const keyOf = (tool: string, input: unknown): string => tool === 'exec_command' ? `$ ${isObject(input) ? str(input.cmd) : ''}` : `${tool.replace(/\W/g, '_')} ${tool === 'apply_patch' ? '' : JSON.stringify(input ?? {})}`
+/** The newest ones, among which that of a note is looked for. */
+const PROGRAMS_MAX = 50
+/** A program of code mode. Its item stands for what of it is still to come, and becomes its last step. */
+interface Program { raw: unknown; js: string; item: ChatItem & ChatTool; left: (Call & { key: string })[]; from: number; to: number; steps: number; /** Set once the item is a step itself. */ last?: ChatItem }
 
 export const codexTalk = talk((items, tools) => {
   // The same words stand there twice, as an event and as what the model got, in either order and not in every version.
   const said: { kind: string; from: string; text: string; twin: boolean }[] = []
-  let turns = false
+  let turns = false, stopped = false
   const say = (kind: 'owner' | 'agent', from: string, text: string, line: string, at: { at?: string }): void => {
     const plain = spaced(front(text))
     if (!plain) return
@@ -289,8 +373,96 @@ export const codexTalk = talk((items, tools) => {
     if (said.length > 100) said.splice(0, 50)
     const parts: { kind: ChatItem['kind'] & ('owner' | 'blue' | 'agent'); text: string }[] = kind === 'agent' ? [{ kind, text: front(text) }] : saidBy(text)
     parts.forEach((p, n) => items.push({ id: idOf(null, `${line}${n}`), ...at, ...p }))
-    if (kind === 'owner' && !turns) tools.next()
+    if (kind === 'owner') { stopped = false; if (!turns) tools.next() }
   }
+  /** What the owner wrote; a picture without words is only named. */
+  const written = (content: unknown): string => {
+    const text = front(textOf(content)).replace(/<\/?image\b[^<>]{0,500}>\n?/g, '')
+    return typed(text.replace(/(?:^|\n)\[kép\](?=\n|$)/g, '')) || (/(?:^|\n)\[kép\](?=\n|$)/.test(text) ? '[kép]' : '')
+  }
+
+  /** Commands that go on in the background, by their number there and by the calls that look after them. Older versions leave no note of their end. */
+  const behind = new Map<string, ChatItem & ChatTool>(), looks = new Map<string, ChatItem & ChatTool>()
+  const looked = (raw: unknown, { text, failed, session }: ReturnType<typeof outcome>): boolean => {
+    const item = looks.get(str(raw))
+    if (!item) return false
+    looks.delete(str(raw))
+    // With its note all of it is there already.
+    if (![...behind.values()].includes(item)) return true
+    if (text) item.output = ends(`${item.output ?? ''}${text}`)
+    if (!session) { for (const [n, i] of behind) if (i === item) behind.delete(n); item.state = failed ? 'failed' : 'done' }
+    return true
+  }
+  const programs: Program[] = [], running = new Map<string, Program>()
+  /** The item of a program shows what is left of it. */
+  const show = (p: Program, calls: readonly Call[]): void => {
+    const [first, ...more] = calls, a = first ? asked(first.tool, first.input) : { title: '' }
+    // A command that only the running program puts together: the program itself says what it does.
+    const known = first && (a.title || !/^(?:exec_command|apply_patch)$/.test(first.tool)), { title, input, added, removed } = known ? a : asked('exec', p.js)
+    delete p.item.added; delete p.item.removed
+    Object.assign(p.item, { tool: known ? first.tool : 'exec', title: known && more.length ? `${title} (+${more.length})`.trim() : title, input: front(input ?? ''), ...(added === undefined ? {} : { added, removed }) })
+  }
+  const begin = (raw: unknown, js: string, line: string, at: { at?: string }): void => {
+    const own = front(js).replace(/^\s*\/\/ *@exec:[^\n]*\n/, '')
+    tools.begin(raw, line, at, 'exec', own)
+    const item = tools.get(raw)
+    if (!item || item !== items.at(-1)) return
+    const left = callsOf(own).filter((c) => !isLook(c.tool, c.input)).map((c) => ({ ...c, key: keyOf(c.tool, c.input) }))
+    const p: Program = { raw, js: own, item, left, from: Date.parse(at.at ?? '') || 0, to: Infinity, steps: 0 }
+    show(p, left)
+    running.set(str(raw), p)
+    programs.push(p)
+    if (programs.length > 2 * PROGRAMS_MAX) programs.splice(0, PROGRAMS_MAX)
+  }
+  /** Something came back from a program: its end, a sign that it goes on, or a word in between. True: it was a program's. */
+  const back = (raw: unknown, output: unknown, name: unknown, at: { at?: string }): boolean => {
+    const p = running.get(str(raw))
+    if (!p) return false
+    const { text: all, failed } = outcome(output), head = /^Script (\w+)([^\n]{0,200})\n(?:Wall time[^\n]{0,100}\n)?(?:Output:\n*)?(?:Script error:\n)?/.exec(all)
+    if (!head && name && !failed) return true
+    running.delete(str(raw))
+    const cell = head?.[1] === 'running' ? /cell ID (\S+)/.exec(head[2]!)?.[1] : undefined
+    if (cell) { running.set(`cell ${cell}`, p); tools.aside(p.raw); return true }
+    p.to = Date.parse(at.at ?? '') || Infinity
+    // Its steps say more than what it gives back.
+    if (p.last) return true
+    const bad = head ? head[1] !== 'completed' : failed, text = head ? all.slice(head[0].length) : all, others = p.left.filter((c) => !NOTED.test(c.tool))
+    if (bad || !p.steps) { tools.end(p.raw, bad, text); return true }
+    // What was left may not have been called at all, or it still runs and its note will come.
+    if (others.length) { show(p, others); tools.end(p.raw, false, '') } else { tools.over(p.raw); tools.hide(p.item) }
+    return true
+  }
+  const step = (it: Record<string, unknown>, started: number, line: string, at: { at?: string }): void => {
+    let what = noted(it)
+    if (!what) return
+    const known = tools.get(it.id)
+    if (known) {
+      // Called by itself, without a program: what was asked is known already.
+      tools.over(it.id)
+      for (const [n, i] of behind) if (i === known) behind.delete(n)
+      known.state = what.state
+      if (what.output) known.output = what.output
+      delete known.added; delete known.removed
+      if (what.added !== undefined) { known.added = what.added; known.removed = what.removed }
+      return
+    }
+    // It may come long after its program, even after the answer: it belongs where the program stands.
+    const fit = programs.slice(-PROGRAMS_MAX).filter((p) => !started || (p.from <= started + 1000 && p.to >= started)), key = keyOf(what.tool, it.type === 'CommandExecution' ? { cmd: what.input } : it.arguments)
+    const p = fit.reverse().find((x) => x.left.some((c) => c.key === key)) ?? fit[0], when = started > 0 && started < 1e14 ? timeOf(new Date(started).toISOString()) : at
+    const next: ChatItem & ChatTool = { id: idOf(it.id, line), ...when, kind: 'tool', ...what }
+    const where = p ? items.lastIndexOf(p.last ?? p.item) : -1
+    if (!p || where < 0) { tools.add(next); return }
+    p.steps++
+    if (p.last) { tools.add(next, where + 1, p.last); p.last = next; return }
+    const exact = p.left.findIndex((c) => c.key === key), call = exact < 0 ? p.left.findIndex((c) => c.tool === what!.tool) : exact, [was] = call < 0 ? [] : p.left.splice(call, 1)
+    // The patch itself has its files in order.
+    if (was?.tool === 'apply_patch') { const { title, input } = asked(was.tool, was.input); if (title) what = { ...what, title, input: front(input ?? '') } }
+    if (p.left.length) { tools.add({ ...next, ...what }, where, p.item); show(p, p.left); return }
+    tools.over(p.raw); tools.hide(p.item, false)
+    for (const k of ['added', 'removed', 'output'] as const) delete p.item[k]
+    p.last = Object.assign(p.item, what)
+  }
+
   return (line) => {
     if (!/"type":"(?:event_msg|response_item)"/.test(line)) return
     const d = json(line)
@@ -300,20 +472,46 @@ export const codexTalk = talk((items, tools) => {
     if (d.type === 'event_msg') {
       if (type === 'user_message' && (p.kind === undefined || p.kind === null || p.kind === 'plain')) say('owner', 'event', typed(str(p.message)), line, at)
       else if (type === 'agent_message') say('agent', 'event', str(p.message), line, at)
-      else if (/^(?:task|turn)_(?:started|complete|aborted)$/.test(type)) { turns = true; tools.next() }
+      else if (type === 'item_completed' && isObject(p.item)) {
+        const it = p.item
+        if (it.type === 'UserMessage') say('owner', 'event', written(it.content), line, at)
+        else if (it.type === 'AgentMessage') {
+          // Said through a tool, in the middle of its work: that call is the message, not a step.
+          const call = it.delivery === 'async' ? tools.get(it.id) : undefined
+          if (call) { tools.over(it.id); tools.hide(call) }
+          say('agent', 'event', textOf(it.content), line, at)
+        } else step(it, Number(p.started_at_ms) || 0, line, at)
+      } else if (/^(?:task|turn)_(?:started|complete|aborted)$/.test(type)) {
+        turns = true
+        tools.next()
+        // The page knows these words, from Claude Code; what Codex tells its model about it is left out below.
+        if (type === 'turn_aborted' && p.reason === 'interrupted' && !stopped) items.push({ id: idOf(null, line), ...at, kind: 'owner', text: '[Request interrupted by user]' })
+        stopped = type === 'turn_aborted'
+      }
     } else if (d.type === 'response_item') {
       if (type === 'message') {
-        const text = front(textOf(p.content)).replace(/<\/?image\b[^<>]{0,500}>\n?/g, '').replace(/<oai-mem-citation>[^]*?(?:<\/oai-mem-citation>|$)/g, '')
-        if (p.role === 'assistant') say('agent', 'item', text, line, at)
+        if (p.role === 'assistant') say('agent', 'item', front(textOf(p.content)).replace(/<oai-mem-citation>[^]*?(?:<\/oai-mem-citation>|$)/g, ''), line, at)
         // What Codex itself tells the model in the owner's name stands in a tag; what the owner wrote like that has its event.
-        else if (p.role === 'user' && !/^\s*(?:<[a-z_]+[ >]|# AGENTS\.md instructions)/i.test(text)) say('owner', 'item', typed(text.replace(/(?:^|\n)\[kép\](?=\n|$)/g, '')), line, at)
+        else if (p.role === 'user') { const text = written(p.content); if (!/^\s*(?:<[a-z_]+[ >]|# AGENTS\.md instructions)/i.test(text)) say('owner', 'item', text, line, at) }
       } else if (type === 'function_call') {
-        const space = str(p.namespace), name = str(p.name)
-        tools.begin(p.call_id, line, at, space ? `${space}${/_$/.test(space) || name.startsWith('_') ? '' : '__'}${name}` : name, json(str(p.arguments)) ?? str(p.arguments))
-      } else if (type === 'custom_tool_call') tools.begin(p.call_id, line, at, str(p.name), str(p.input))
+        const space = p.namespace === 'functions' ? '' : str(p.namespace), name = str(p.name), input = json(str(p.arguments)) ?? str(p.arguments)
+        // Waiting for a program is no step of its own.
+        const waits = !space && name === 'wait' && isObject(input) ? running.get(`cell ${str(input.cell_id)}`) : undefined
+        const looksAt = !space && isObject(input) && isLook(name, input) ? behind.get(String(input.session_id)) : undefined
+        if (waits) running.set(str(p.call_id), waits)
+        else if (looksAt) looks.set(str(p.call_id), looksAt)
+        else if (space || !isLook(name, input)) tools.begin(p.call_id, line, at, space ? `${space}${/_$/.test(space) || name.startsWith('_') ? '' : '__'}${name}` : name, input)
+      } else if (type === 'custom_tool_call' && p.name === 'exec') begin(p.call_id, str(p.input), line, at)
+      else if (type === 'custom_tool_call') tools.begin(p.call_id, line, at, str(p.name), str(p.input))
       else if (type === 'local_shell_call') tools.begin(p.call_id, line, at, 'shell', p.action)
       else if (type === 'web_search_call' && isObject(p.action)) items.push({ id: idOf(null, line), ...at, kind: 'tool', tool: 'web_search', title: str(p.action.query) || str(p.action.url), state: 'done' })
-      else if (type === 'function_call_output' || type === 'custom_tool_call_output') { const { text, failed } = outcome(p.output); tools.end(p.call_id, failed, text) }
+      else if ((type === 'function_call_output' || type === 'custom_tool_call_output') && !back(p.call_id, p.output, p.name, at)) {
+        const out = outcome(p.output)
+        if (looked(p.call_id, out)) return
+        tools.end(p.call_id, out.failed, out.text)
+        const item = out.session ? tools.get(p.call_id) : undefined
+        if (item && behind.size < 100) behind.set(out.session!, item)
+      }
     }
   }
 })

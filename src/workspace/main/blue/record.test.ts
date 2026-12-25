@@ -88,6 +88,45 @@ const event = (type: string, more: object = {}): string => rollout('event_msg', 
 const item = (type: string, more: object = {}): string => rollout('response_item', { type, ...more })
 const message = (role: string, text: string): string => item('message', { role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] })
 
+test('a hostile record of Codex is no burden: programs, notes and patches of any number and form', () => {
+  const MiB = 1024 * 1024, started_at_ms = Date.parse(AT)
+  const program = (id: string, input: string): string => item('custom_tool_call', { name: 'exec', call_id: id, input }), note = (id: string, it: object): string => event('item_completed', { item: { id, status: 'completed', ...it }, started_at_ms })
+  const command = (id: string, words: string): string => note(id, { type: 'CommandExecution', command: ['/bin/bash', '-lc', words], aggregated_output: 'x' })
+  const many = (size: number, of: (i: number) => string): string[] => Array.from({ length: Math.floor(4 * MiB / size) }, (_, i) => of(i))
+  const records: Record<string, string[]> = {
+    'many notes of one program': [program('p', 'tools.exec_command({cmd:"a"})'), ...many(250, (i) => command(`n${i}`, `a${i}`))],
+    'many programs, none of which a note fits': [...many(250, (i) => program(`p${i}`, Array.from({ length: 5 }, (_, k) => `tools.exec_command({cmd:"${k}"})`).join(';'))), ...many(250, (i) => command(`n${i}`, 'b'))],
+    'long commands that differ at their end': [...Array.from({ length: 60 }, (_, i) => program(`p${i}`, `tools.exec_command({cmd:"${'a'.repeat(3000)}${i}"});`.repeat(20))), ...many(3200, (i) => command(`n${i}`, `${'a'.repeat(3000)}${i % 7}x`))],
+    'patches of tiny files': many(60_000, (i) => item('custom_tool_call', { name: 'apply_patch', call_id: `c${i}`, input: '*** Add File: a\n+x\n'.repeat(3000) })),
+    'changes of many files': many(60_000, (i) => note(`f${i}`, { type: 'FileChange', changes: Object.fromEntries(Array.from({ length: 1000 }, (_, k) => [`/a/${k}`, { type: 'update', unified_diff: '@@\n+a\n-b\n' }])) })),
+    'outputs of one call': [program('p', 'text(1)'), ...many(200, () => item('custom_tool_call_output', { call_id: 'p', name: 'exec', output: 'x' }))],
+    'commands in the background': many(400, (i) => [item('function_call', { name: 'exec_command', call_id: `c${i}`, arguments: '{"cmd":"a"}' }), item('function_call_output', { call_id: `c${i}`, output: `Process running with session ID ${i}\nOutput:\n` })].join('\n')).flatMap((l) => l.split('\n'))
+  }
+  for (const [name, lines] of Object.entries(records)) {
+    const began = Date.now(), items = fitChat('record', codexItems(lines)).items
+    assert.ok(items.length > 0 && items.length <= ITEMS_MAX, name)
+    assert.ok(Date.now() - began < 6000, `${name}: ${Date.now() - began} ms`)
+  }
+  // Each stands alone in a program too.
+  for (const t of ['tools.a(', 'tools.exec_command({cmd:"', '"\\"', '`${', '*** Update File: a\n@@\n+b\n', '{', '/*']) {
+    const began = Date.now()
+    fitChat('record', codexItems([program('p', t.repeat(500_000 / t.length)), program('q', `tools.apply_patch("${t.repeat(500_000 / t.length)}")`)]))
+    assert.ok(Date.now() - began < 4000, `${t}: ${Date.now() - began} ms`)
+  }
+})
+
+test('Codex: a password in a patch stays hidden, though a sign stands before each line or only the lines around say what it is', () => {
+  const patch = '*** Begin Patch\n*** Update File: a.sh\n@@\n+curl https://bolt.hu \\\\\n+  -u admin:Titok-2026 \\\\\n+  -d x\n*** Update File: a.yml\n@@\n password:\n-  Titok-regi\n+  Titok-uj\n*** End Patch'.replaceAll('\\\\', '\\')
+  const diff = { '/home/x/a.sh': { type: 'update', unified_diff: '@@ -1,2 +1,3 @@\n curl https://bolt.hu \\\n-  -u admin:Titok-1\n+  -u admin:Titok-2\n' }, '/home/x/id_rsa': { type: 'add', content: `-----BEGIN PRIVATE KEY-----\n${'MIITitokvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7'}\n-----END PRIVATE KEY-----\n` } }
+  const items = codexItems([
+    item('custom_tool_call', { name: 'apply_patch', call_id: 'a', input: patch }), item('custom_tool_call', { name: 'exec', call_id: 'b', input: `await tools.apply_patch(${JSON.stringify(patch)});` }),
+    event('item_completed', { item: { type: 'FileChange', id: 'exec-1', status: 'completed', changes: diff }, started_at_ms: 1 })
+  ])
+  assert.equal(items.length, 3)
+  assert.doesNotMatch(JSON.stringify(fitChat('record', items)), /Titok/)
+  assert.deepEqual(items.map((i) => i.kind === 'tool' && [i.title, i.added, i.removed]), [['a.sh (+1)', 4, 1], ['a.sh (+1)', 4, 1], ['a.sh (+1)', 4, 1]])
+})
+
 test('Codex: the same words from both kinds of line stand there once, and the tools have their ends', () => {
   const items = codexItems([
     rollout('session_meta', { id: 'x', cwd: '/home/x' }), event('task_started'),
@@ -105,7 +144,7 @@ test('Codex: the same words from both kinds of line stand there once, and the to
     event('user_message', { message: 'ok' }), message('user', 'ok'), message('assistant', 'Jó.'), event('agent_message', { message: 'Jó.' }), message('user', 'ok'), event('user_message', { message: 'ok' }),
     item('function_call', { name: 'exec_command', arguments: '{"cmd":"pnpm test"}', call_id: 'call_7' }), 'nem json'
   ])
-  assert.deepEqual(said(items), ['owner: Javítsd', 'agent: Kezdem.', 'tool: exec_command ls done', 'tool: shell false failed', 'tool: apply_patch a.ts (+1) done', 'tool: shell git status done', 'tool: mcp__haszno__search ár failed', 'tool: web_search áfa done', 'tool: exec_command sleep 9 failed', 'owner: ok', 'agent: Jó.', 'owner: ok', 'tool: exec_command pnpm test working'])
+  assert.deepEqual(said(items), ['owner: Javítsd', 'agent: Kezdem.', 'tool: exec_command ls done', 'tool: shell false failed', 'tool: apply_patch a.ts (+1) done', 'tool: shell git status done', 'tool: mcp__haszno__search ár failed', 'tool: web_search áfa done', 'tool: exec_command sleep 9 failed', 'owner: [Request interrupted by user]', 'owner: ok', 'agent: Jó.', 'owner: ok', 'tool: exec_command pnpm test working'])
   const tools = bare(items).filter((i) => 'tool' in i) as { input?: string; output?: string; added?: number; removed?: number }[]
   assert.deepEqual(tools.slice(0, 4).map((t) => t.output), ['a.ts\n', 'baj van', undefined, 'tiszta'])
   assert.deepEqual([tools[2]!.added, tools[2]!.removed], [3, 1])
@@ -504,6 +543,24 @@ within('Codex: words noted twice stand once, also where the reading began betwee
   }
 })
 
+within('Codex: the steps of a program come with the page it stands on, whenever their notes came', async (b) => {
+  const at = (n: number): string => new Date(Date.parse(AT) + n * 1000).toISOString(), line = (n: number, type: string, payload: object): string => JSON.stringify({ timestamp: at(n), type, payload })
+  const note = (n: number, id: string, words: string): string => line(n, 'event_msg', { type: 'item_completed', item: { type: 'CommandExecution', id, status: words.includes('hiba') ? 'failed' : 'completed', command: ['/bin/bash', '-lc', words], aggregated_output: `ki ${words}` }, started_at_ms: Date.parse(at(n - 2)) })
+  const round = (i: number): string[] => [
+    line(i * 10, 'event_msg', { type: 'task_started' }), line(i * 10, 'event_msg', { type: 'user_message', message: `${i}. kérés` }),
+    line(i * 10 + 1, 'response_item', { type: 'custom_tool_call', name: 'exec', call_id: `c${i}`, input: `await tools.exec_command({cmd:"a${i}"}); await tools.exec_command({cmd:"hiba${i}"}); await tools.exec_command({cmd:"z${i}"});` }),
+    note(i * 10 + 4, `n${i}a`, `a${i}`), note(i * 10 + 4, `n${i}b`, `hiba${i}`),
+    line(i * 10 + 5, 'response_item', { type: 'custom_tool_call_output', call_id: `c${i}`, output: 'Script completed\nWall time 1 seconds\nOutput:\n' }),
+    line(i * 10 + 6, 'event_msg', { type: 'agent_message', message: `${i}. válasz` }), note(i * 10 + 5, `n${i}z`, `z${i}`)
+  ]
+  const lines = Array.from({ length: 130 }, (_, i) => round(i)).flat(), whole = codexItems(lines), a = panel(1, { kind: 'codex' })
+  assert.deepEqual(said(whole).slice(5, 10), ['owner: 1. kérés', 'tool: exec_command a1 done', 'tool: exec_command hiba1 failed', 'tool: exec_command z1 done', 'agent: 1. válasz'])
+  b.process(1, { cmd: ['codex'], files: [b.put(path.join(b.home, '.codex/sessions/2026/12/25/rollout-a.jsonl'), `${lines.join('\n')}\n`)] })
+  const { items } = await back(b, a, await b.records.chat(a))
+  assert.deepEqual(items.map((i) => i.id), whole.map((i) => i.id))
+  assert.deepEqual(said(items), said(whole))
+})
+
 within('a record that goes on in another folder is found there', async (b) => {
   b.process(1); b.session(1, S1)
   const old = b.record(S1, [user('régi')], '-a')
@@ -527,5 +584,8 @@ within('Codex: the record its real program holds open, not a helper\'s; two that
   b.process(5, { cmd: ['codex'], files: [helper] })
   b.process(6, { cmd: ['codex'], children: [7] }); b.process(7, { cmd: ['bash', '-lc', 'codex exec x'], children: [3] })
   b.process(10, { cmd: ['node', '/x/codex.js'], children: [6, 7] })
-  for (const pid of [4, 5, 6, 10]) assert.deepEqual(await codex(pid), ['screen: a képernyő'], String(pid))
+  // The server all panels share: whichever way it is reached, what it holds may be another panel's.
+  b.process(11, { cmd: ['/x/codex', '-c', 'a=b', 'app-server', '--listen', 'unix://'], files: [other] })
+  b.process(12, { cmd: ['bash', '/home/x/bin/codex'], children: [11] }); b.process(13, { cmd: ['/x/codex'], children: [11] })
+  for (const pid of [4, 5, 6, 10, 11, 12, 13]) assert.deepEqual(await codex(pid), ['screen: a képernyő'], String(pid))
 })
