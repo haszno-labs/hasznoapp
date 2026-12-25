@@ -464,3 +464,16 @@ test('BLUE gets the owner\'s projects by name and folder', { skip }, (t) => rig(
   const { projects } = JSON.parse((await r.tool('list_machine')).content[0]!.text!) as { projects: unknown }
   assert.deepEqual(projects, [{ name: 'opus-5.6', folder: '/home/teszt/trading/opus-5.6' }])
 }))
+
+test('a run started from the phone without a webshop reaches the computer too, only with the switch', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.stop')
+  // Haszno names no webshop, as for an owner of several who chose none.
+  r.knobs.shop = async () => { throw new Error('no webshop') }
+  await phoned(t, r)
+  assert.equal((await r.state()).run!.shop, null)
+  assert.equal((await r.tool('list_machine')).isError, undefined)
+  await r.call('blue.machinePhone', false)
+  assert.equal((await r.tool('list_machine')).isError, true)
+  await r.call('blue.phone', false)
+}))

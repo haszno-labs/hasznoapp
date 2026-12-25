@@ -484,7 +484,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The rest of the computer is for a run the owner has started in their own words; from the phone only with their switch. */
   const mayLeaveShop = (): boolean => {
     const r = run()
-    return r?.shop != null && saved.machine && (r.shopOnly === false || (afar() && r.ownWords === true && !r.survey && !r.scheduled))
+    if (!r || !saved.machine) return false
+    // Asked from the phone, with the owner's switch, the computer needs no webshop to be chosen.
+    return (r.shop !== null && r.shopOnly === false) || (afar() && r.ownWords === true && !r.survey && !r.scheduled)
   }
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const b = await browser()
@@ -575,7 +577,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine()
     if (name === 'list_machine') {
       const agents = await m.list()
-      const projects = (await deps.projects?.().catch(() => []) ?? []).map((p) => ({ name: short(p.name, 100), folder: p.path }))
+      const known = await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? []
+      // A folder whose name would have to be cleaned is left out: a changed path leads nowhere.
+      const projects = known.filter((p) => short(p.path, 500) === p.path).slice(0, 50).map((p) => ({ name: short(p.name, 100), folder: p.path }))
       return ok({ agents, collisions: (await places(agents)).collisions, projects })
     }
     if (name === 'start_machine') return startMachine(m, args)
