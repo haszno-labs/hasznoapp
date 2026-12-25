@@ -27,9 +27,10 @@ test('Claude Code is at work when its own note says so, and only when the note i
     writeFileSync(path.join(own, 'sessions', '52.json'), '{"pid":52,')
     assert.equal(await busy(52), false)
     // A folder that is not a whole path would be looked for from wherever the app was started.
-    const here = path.relative(globalThis.process.cwd(), own)
-    process(54, `CLAUDE_CONFIG_DIR=${here}`); note(own, 54, { status: 'busy' })
-    assert.equal(await busy(54), false)
+    process(54, 'CLAUDE_CONFIG_DIR=own'); note(own, 54, { status: 'busy' })
+    const before = globalThis.process.cwd()
+    globalThis.process.chdir(box)
+    try { assert.equal(await busy(54), false) } finally { globalThis.process.chdir(before) }
   } finally { rmSync(box, { recursive: true, force: true }) }
 })
 
