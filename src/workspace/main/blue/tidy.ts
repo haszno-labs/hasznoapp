@@ -76,6 +76,24 @@ const KEPT: Record<Exclude<Closed, 'closed'>, string> = {
 }
 const keyOf = (s: Pick<Space, 'id' | 'createdAt'>): string => `${s.id}:${s.createdAt}`
 
+/** Spaces that wait for the owner's sign-in stay open whoever has them: another part of the app writes them down here. Throws when
+ *  the file cannot be understood; then nothing is proposed or closed. The id alone decides: a changed name is no reason to close. */
+export function awaited(dir: string, now: number): (id: number) => boolean {
+  let text: string
+  try { text = readFileSync(path.join(dir, 'login-waits.json'), 'utf8') } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return () => false
+    throw err
+  }
+  const saved: unknown = JSON.parse(text)
+  if (!isObject(saved) || saved.version !== 1 || !Array.isArray(saved.waits)) throw new Error('login-waits.json: unknown form')
+  const ids = new Set(saved.waits.map((w: unknown) => {
+    const until = isObject(w) && typeof w.space === 'number' ? Date.parse(String(w.until)) : NaN
+    if (Number.isNaN(until)) throw new Error('login-waits.json: unknown form')
+    return until > now ? (w as { space: number }).space : null
+  }))
+  return (id) => ids.has(id)
+}
+
 export interface Tidy {
   look(): Promise<{ found: number; unknown: number }>
   view(): BlueTidy | null
@@ -108,12 +126,14 @@ export function createTidy(deps: TidyDeps): Tidy {
   const write = (line: object): void => { mkdirSync(deps.dir, { recursive: true, mode: 0o700 }); appendFileSync(logFile, `${JSON.stringify(line)}\n`, { mode: 0o600 }) }
 
   async function look(): Promise<{ found: number; unknown: number }> {
-    const spaces = deps.on() ? await deps.spaces() : []
+    const waits = awaited(deps.dir, deps.now())
+    const spaces = deps.on() ? (await deps.spaces()).filter((s) => !waits(s.id)) : []
     const verdicts = spaces.length ? await deps.owners(spaces) : []
     if (!deps.on()) return { found: 0, unknown: 0 }
     const before = JSON.stringify([found.map((f) => f.item), unknown])
     const old = found
-    const rested = spaces.map((space, i) => ({ space, verdict: verdicts[i]! })).filter(({ space }) => !space.running && deps.now() - space.touchedAt >= REST_MS)
+    // One that came to rest only while the browser was asked has not been looked into: next time.
+    const rested = spaces.map((space, i) => ({ space, verdict: verdicts[i]! })).filter(({ space }) => !space.running && space.looks.length === space.urls.length && deps.now() - space.touchedAt >= REST_MS)
     found = rested.filter(({ space, verdict }) => verdict.state === 'orphan' && deps.now() - (no.get(keyOf(space)) ?? -Infinity) >= NO_MS).map(({ space, verdict }) => {
       const same = old.find((f) => keyOf(f.space) === keyOf(space) && f.space.touchedAt === space.touchedAt)
       const item = { ...about(space), title: words(space.title, 120), tabs: space.urls.length, since: new Date(space.touchedAt).toISOString(), why: verdict.why, marks: marksOf(space) }
@@ -142,6 +162,7 @@ export function createTidy(deps: TidyDeps): Tidy {
             const [verdict] = deps.on() ? await deps.owners([space]) : []
             if (!verdict) why = 'a gép figyelése ki van kapcsolva'
             else if (verdict.state !== 'orphan') { end = 'used'; why = `már nem gazdátlan: ${verdict.why}` }
+            else if (awaited(deps.dir, deps.now())(space.id)) { end = 'used'; why = 'közben a belépésedre vár' }
             else {
               write({ at: new Date(deps.now()).toISOString(), what: 'approved', ...line })
               end = await deps.close(space)
@@ -193,7 +214,7 @@ export function lookAtPage(): PageLook {
   const all: Element[] = []
   let hidden = false
   const walk = (root: Document | ShadowRoot): void => {
-    for (const el of root.querySelectorAll('*')) {
+    for (const el of Array.from(root.querySelectorAll('*'))) {
       all.push(el)
       if (el.shadowRoot) walk(el.shadowRoot)
       if (el instanceof HTMLIFrameElement && seen(el)) { if (el.contentDocument) walk(el.contentDocument); else hidden = true }
@@ -205,7 +226,7 @@ export function lookAtPage(): PageLook {
   // A framework keeps the typed text as the default too, so any text in a field counts.
   const filled = all.some((el) => {
     if (tag(el) === 'textarea') return seen(el) && !!(el as HTMLTextAreaElement).value.trim()
-    if (tag(el) === 'select') return seen(el) && [...(el as HTMLSelectElement).options].some((o, _i, os) => o.selected !== o.defaultSelected && os.some((x) => x.defaultSelected))
+    if (tag(el) === 'select') return seen(el) && Array.from((el as HTMLSelectElement).options).some((o, _i, os) => o.selected !== o.defaultSelected && os.some((x) => x.defaultSelected))
     if (tag(el) !== 'input') return (el as HTMLElement).isContentEditable && !el.parentElement?.isContentEditable && seen(el) && !!el.textContent?.trim()
     const i = el as HTMLInputElement
     if (i.type === 'checkbox' || i.type === 'radio') return i.checked !== i.defaultChecked
@@ -281,7 +302,7 @@ else {
 }
 `
 const answer = (stdout: string): unknown => {
-  const line = stdout.split('\n').findLast((l) => l.startsWith(LINE))
+  const line = stdout.split('\n').filter((l) => l.startsWith(LINE)).at(-1)
   if (!line) throw new Error('The browser gave no answer.')
   return JSON.parse(line.slice(LINE.length))
 }

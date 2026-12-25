@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { phoneDetails } from './phone'
 import { rig, settle, skip, until } from './rig.test'
 import type { Verdict } from './space-owner'
-import { closeScript, createTidy, listScript, marksOf, NO_MS, pageOf, parseClosed, parseList, PHONE_MAX, REST_MS, type Closed, type PageLook, type Space, type Tidy } from './tidy'
+import { awaited, closeScript, createTidy, listScript, marksOf, NO_MS, pageOf, parseClosed, parseList, PHONE_MAX, REST_MS, type Closed, type PageLook, type Space, type Tidy } from './tidy'
 
 const NOW = Date.parse('2026-12-25T12:00:00Z')
 const clean: PageLook = { password: false, filled: false, signOut: false, traces: false, hidden: false }
@@ -20,12 +20,12 @@ function setUp(t: TestContext) {
   const k = { now: NOW, on: true, spaces: [space(1), space(2)], verdicts: new Map<number, Verdict>(), ends: new Map<number, Closed>(), closed: [] as number[] }
   const make = (): Tidy => createTidy({ dir, now: () => k.now, on: () => k.on, spaces: async () => k.spaces, owners: async (list) => list.map((s) => k.verdicts.get(s.id) ?? ORPHAN),
     close: async (s) => { k.closed.push(s.id); return k.ends.get(s.id) ?? 'closed' }, changed: () => undefined, log: () => undefined })
-  return { k, make, tidy: make(), read: (name: string): string => { try { return readFileSync(path.join(dir, name), 'utf8') } catch { return '' } } }
+  return { dir, k, make, tidy: make(), read: (name: string): string => { try { return readFileSync(path.join(dir, name), 'utf8') } catch { return '' } } }
 }
 
 test('only what is surely left behind is proposed; the rest is named or left alone', async (t) => {
   const { k, tidy } = setUp(t)
-  k.spaces = [space(1), space(2), space(3), space(4, { touchedAt: NOW - REST_MS + 1000 }), space(5, { running: true })]
+  k.spaces = [space(1), space(2), space(3), space(4, { touchedAt: NOW - REST_MS + 1000 }), space(5, { running: true }), space(6, { looks: [] })]
   k.verdicts.set(2, { state: 'alive', why: '' }).set(3, { state: 'unknown', why: 'Nem látszik.' })
   assert.deepEqual(await tidy.look(), { found: 1, unknown: 1 })
   const { items, unknown } = tidy.view()!
@@ -62,6 +62,28 @@ test('taken into use since the proposal: it stays open, and the owner is told', 
   assert.deepEqual(tidy.view()!.result, { closed, kept })
   tidy.seen()
   assert.equal(tidy.view(), null)
+})
+
+test('a space that waits for the owner\'s sign-in is neither proposed nor closed', async (t) => {
+  const { dir, k, tidy } = setUp(t)
+  const put = (v: unknown): void => writeFileSync(path.join(dir, 'login-waits.json'), typeof v === 'string' ? v : JSON.stringify(v))
+  const until = (ms: number): string => new Date(NOW + ms).toISOString()
+  put({ version: 1, waits: [{ space: 1, name: 'munka 1', until: until(1000), more: true }, { space: 2, name: 'munka 2', until: until(-1000) }] })
+  await tidy.look()
+  assert.deepEqual(tidy.view()!.items.map((x) => x.name), ['munka 2'])
+  const { id } = tidy.view()!.items[0]!
+  put({ version: 1, waits: [{ space: 2, name: 'munka 2', until: until(1000) }] })
+  assert.match((await tidy.close([id], 'computer')).kept[0]!.why, /belépésedre vár/)
+  rmSync(path.join(dir, 'login-waits.json'))
+  await tidy.look()
+  const again = tidy.view()!.items.map((x) => x.id)
+  for (const bad of ['{', '[]', { version: 2, waits: [] }, { version: 1, waits: [{ space: 1, until: 'holnap' }] }]) {
+    put(bad)
+    assert.throws(() => awaited(dir, NOW))
+    await assert.rejects(tidy.look())
+  }
+  assert.equal((await tidy.close(again, 'computer')).closed.length, 0)
+  assert.deepEqual(k.closed, [])
 })
 
 test('a yes to a card that has changed closes nothing', async (t) => {
