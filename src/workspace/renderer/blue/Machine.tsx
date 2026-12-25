@@ -1,7 +1,7 @@
 // "Gépem": every agent of the computer, live. The list by what each needs, the details of one beside or below it.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, SquareTerminal, Square, TriangleAlert, X } from 'lucide-react'
-import type { BlueCollision, BlueMachineRow, BlueMachineView, BlueState } from '../../types'
+import type { BlueAnswer, BlueCollision, BlueMachineRow, BlueMachineView, BlueState } from '../../types'
 import { api } from '../api'
 import { cx, errorText } from '../shell/ui'
 import { COLUMN } from './Conversation'
@@ -29,7 +29,7 @@ export function Machine({ state, onBack, ...props }: Props) {
     {/* The question itself is in the conversation, with what has to be read before a yes. */}
     {state.run && state.asks.length > 0 && <div className="flex flex-wrap items-center justify-center gap-x-3 border-b border-border bg-identity/15 px-4 py-1">
       <p role="status" className="text-identity-fg">BLUE a jóváhagyásodra vár.</p><Btn quiet onClick={onBack} className="text-foreground!">Megnézem</Btn></div>}
-    {state.machine ? <Fleet {...props} />
+    {state.machine ? <Fleet answers={state.answers} {...props} />
       : <div className={cx(COLUMN, 'py-8')}>
         <p className="text-muted-foreground">Itt látod a gépeden futó ügynököket, ha a beállításokban bekapcsolod az „Egész gép” elérést.</p>
         <Btn primary className="mt-3" onClick={props.onSettings}>Beállítások megnyitása</Btn>
@@ -55,7 +55,7 @@ function usePoll(look: () => Promise<void>, ms: number): void {
   }, [ms])
 }
 
-function Fleet({ selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'onBack' | 'onSettings'>) {
+function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'onBack' | 'onSettings'> & { answers: BlueAnswer[] }) {
   const [view, setView] = useState<BlueMachineView | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -137,6 +137,7 @@ function Fleet({ selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'o
             </div>)}</div>
           </> : <>
             <Warnings collisions={view.collisions} rows={rows} onOpen={openCard} />
+            <Answers list={answers} />
             {rows.length >= 10 && <input type="search" aria-label="Keresés az ügynökök között" placeholder="Keresés: név, repó, ág" value={query} onChange={(e) => setQuery(e.target.value)}
               className="min-h-11 w-full rounded-lg bg-card px-3 ring-1 ring-input placeholder:text-muted-foreground" />}
             {!rows.length ? <p className="py-5 text-muted-foreground">Most egy ügynök sem fut. Indíts egyet a tmuxban a <code className="font-mono text-xs">claude</code> vagy a <code className="font-mono text-xs">codex</code> paranccsal, vagy kérd meg BLUE-t, és itt megjelenik.</p>
@@ -187,6 +188,21 @@ function Row({ row, current, calling, onOpen }: { row: BlueMachineRow; current: 
       </span>
     </button>
   </li>
+}
+
+/** What BLUE told the agents that asked, and what it left to the owner; the newest first. */
+function Answers({ list }: { list: BlueAnswer[] }) {
+  const [open, setOpen] = useState(false)
+  if (!list.length) return null
+  return <section aria-label="BLUE válaszai az ügynököknek" className="mb-2">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-1 text-left font-medium ring-1 ring-border hover:bg-secondary [&_svg]:size-4 [&_svg]:shrink-0">
+      <span className="min-w-0 flex-1">BLUE válaszai az ügynököknek ({list.length})</span>{open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}</button>
+    {open && <ul className="mt-1 divide-y divide-border motion-safe:animate-rise">{[...list].reverse().map((a) => <li key={a.id} className="px-3 py-2 select-text [overflow-wrap:anywhere]">
+      <p className="text-xs text-muted-foreground"><bdi className="font-medium text-foreground">{a.title}</bdi> · {clock(a.at)}</p>
+      <p dir="auto" className="mt-1 line-clamp-4 text-xs whitespace-pre-wrap text-muted-foreground">{a.question}</p>
+      {a.answer === null ? <p className="mt-1 text-claude">Rád hagyta: {a.why}</p> : <p dir="auto" className="mt-1 whitespace-pre-wrap"><span className="font-medium text-identity-fg">BLUE: </span>{a.answer}</p>}
+    </li>)}</ul>}
+  </section>
 }
 
 type OpenAgent = (id: string) => void

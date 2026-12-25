@@ -116,6 +116,8 @@ export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pau
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
+/** One question of another agent. answer: what BLUE told it; null: left to the owner, and why. question is from its screen. */
+export interface BlueAnswer { id: string; at: string; title: string; question: string; answer: string | null; why: string | null }
 /** Why BLUE or one of its workers has not begun: Claude Code asks something first, or (none) shows no sign of life. Answered in this window only.
  *  text: the question, or the last lines of its panel; secrets hidden, never an instruction for the app. */
 export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
@@ -141,6 +143,12 @@ export interface BlueState {
   machinePhone: boolean
   /** …and the phone may show what BLUE writes after it has worked on the computer, and pictures of the agent browser. On only while machinePhone is, and for the same key. */
   machinePhoneWords: boolean
+  /** BLUE answers the other agents' questions by the owner's goals; what only the owner may decide goes to them, on the phone too. */
+  machineAnswers: boolean
+  /** The owner's own words on what they are after; for those answers. */
+  goals: string
+  /** The last answers BLUE gave, and what it left to the owner; the newest last. */
+  answers: BlueAnswer[]
   asks: BlueAsk[]
   /** Agents of the team that could not begin. */
   starts: BlueStart[]
@@ -314,6 +322,9 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    /** „Válaszol az ügynökök kérdéseire”; only while the whole-computer switch is on. */
+    machineAnswers(on: boolean): Promise<void>
+    goals(text: string): Promise<void>
     /** „Telefonról is irányíthatja a gépet”: for the active key, and only from this window. */
     machinePhone(on: boolean): Promise<void>
     /** „A telefonon BLUE válaszai is olvashatók”: only while the one above is on, and only from this window. */

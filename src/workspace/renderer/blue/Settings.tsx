@@ -1,5 +1,5 @@
 // Everything the owner sets once: kept out of the way, in one dialog.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
@@ -72,6 +72,12 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
       <Switch checked={state.machineFree} onChange={(e) => set(true, e.target.checked)} />
     </label>}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
+      <span className="min-w-0 flex-1"><span className="font-medium">Válaszol az ügynökök kérdéseire</span>
+        <span className="mt-1 block text-muted-foreground">Ha egy ügynököd kérdez, és egy percig nem felelsz neki, BLUE válaszol helyetted a céljaid szerint. Ami a te döntésed (pénz, kulcs, fiók, törlés, éles kiadás, ügyfélnek küldött üzenet, engedélykérés), vagy amiben nem biztos, arra nem felel: arról értesítést kapsz itt, és ha a telefonos elérés be van kapcsolva, a telefonodon is. Minden válaszát látod a „Gépem” oldalon. Csak akkor megy, ha fut az app, és a Claude-keretedből fogyaszt.</span></span>
+      <Switch checked={state.machineAnswers} onChange={(e) => void api.blue.machineAnswers(e.target.checked).catch(onError)} />
+    </label>}
+    {state.machine && state.machineAnswers && <Goals saved={state.goals} onError={onError} />}
+    {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Telefonról is irányíthatja a gépet</span>
         <span className="mt-1 block text-muted-foreground">Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is; egy másik ügynök kérdésére csak a gépnél válaszolhatsz. A telefon a kért műveletet mutatja (a BLUE által írt szöveget és mappát), a többi ügynök képernyőjét nem. Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.</span></span>
       <Switch checked={state.machinePhone} disabled={!state.account} onChange={(e) => void api.blue.machinePhone(e.target.checked).catch(onError)} />
@@ -82,6 +88,22 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
       <Switch checked={state.machinePhoneWords} disabled={!state.account || !state.machinePhone} onChange={(e) => void api.blue.machinePhoneWords(e.target.checked).catch(onError)} />
     </label>}
   </div>
+}
+
+/** Saved when the owner leaves the field, or closes the dialog. */
+function Goals({ saved, onError }: { saved: string; onError: OnError }) {
+  const [text, setText] = useState(saved)
+  const latest = useRef({ text, saved })
+  latest.current = { text, saved }
+  const save = (): void => { if (latest.current.text.trim() !== latest.current.saved) void api.blue.goals(latest.current.text).catch(onError) }
+  useEffect(() => () => save(), [])
+  return <label className="mt-4 ml-4 block border-l-2 border-busy/60 pl-3">
+    <span className="font-medium">A céljaid</span>
+    <span className="mt-1 block text-muted-foreground">Írd le pár mondatban, mit szeretnél elérni, és mi a fontosabb, ha választani kell. BLUE ezek szerint válaszol.</span>
+    <textarea value={text} maxLength={2000} rows={4} onChange={(e) => setText(e.target.value)} onBlur={save}
+      placeholder="Például: A webshop januárban induljon. Előbb a hibák, aztán az új funkciók. Az egyszerűbb megoldást válaszd."
+      className="mt-2 w-full resize-y rounded-lg bg-background px-3 py-2 ring-1 ring-input placeholder:text-muted-foreground" />
+  </label>
 }
 
 function PhoneSwitch({ state, onError }: { state: BlueState; onError: OnError }) {
