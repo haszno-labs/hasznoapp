@@ -23,7 +23,8 @@ export interface PlanDeps {
   strange(): number
   /** BLUE still leads this run. */
   leads(): boolean
-  room(step: BluePlanStep, pending: number): Promise<{ ok: boolean }>
+  /** plan: only the plan of its account is used up, so a step on another one may still start. */
+  room(step: BluePlanStep, pending: number): Promise<{ ok: boolean; plan?: true }>
   /** Opens the step's agent, or gives the task to the free one it names, and follows it; the task must not be given once alive() is false. Returns the agent's id.
    *  before: the steps it waited for. anyway: the owner's new yes came after it was Unsettled. */
   open(step: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string>
@@ -112,6 +113,8 @@ export function createPlan(deps: PlanDeps): PlanRunner {
     stopTimer(f)
     if (!deps.leads()) return abandon()
     let opened = 0
+    /** Steps whose account has nothing left; the others need not wait for them. */
+    const spent = new Set<number>()
     while (current(f)) {
       await stopBehind(f)
       const plan = deps.plan()
@@ -120,9 +123,9 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       const done = (n: number): boolean => plan.steps[n]?.state === 'done'
       const through = (n: number): boolean => done(n) && (plan.steps[n].check?.ok === true || (plan.steps[n].check?.ok !== false && f.passed.has(n)))
       const waits = (i: number): number[] => f.steps[i]?.after ?? []
-      const i = plan.steps.findIndex((s, at) => s.state === 'waiting' && waits(at).every(through))
+      const i = plan.steps.findIndex((s, at) => s.state === 'waiting' && !spent.has(at) && waits(at).every(through))
       if (i < 0) {
-        if (plan.steps.some((s, at) => s.state === 'waiting' && waits(at).every(done))) await hold(f, 'Az előző lépés munkáját az app nem tudta ellenőrizni.')
+        if (plan.steps.some((s, at) => s.state === 'waiting' && !spent.has(at) && waits(at).every(done))) await hold(f, 'Az előző lépés munkáját az app nem tudta ellenőrizni.')
         break
       }
       const old = stale(f)
@@ -132,8 +135,10 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       if (!current(f)) return
       if (stale(f)) continue
       if (!room.ok) {
+        stopTimer(f)
         f.timer = setTimeout(() => { void advance().catch(() => undefined) }, ROOM_RETRY_MS)
         f.timer.unref()
+        if (room.plan) { spent.add(i); continue }
         break
       }
       try {

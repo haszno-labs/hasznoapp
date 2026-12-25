@@ -168,9 +168,17 @@ esac`)
     const withCue = createMachine({ ...deps, cue })
     await withCue.close((await withCue.open({ ...task, folder: '~/work' })).id)
     await withCue.close((await withCue.open({ ...task, folder: '~/work', profile: 'haszno-dev', account: 'claude4' })).id)
+    // A tmux started from a session of another account: without a chosen account that one is not used. Any other folder stays.
+    for (const dir of [path.join(box, '.claude-accounts', 'claude4'), path.join(box, 'own')]) {
+      on('set-environment', '-g', 'CLAUDE_CONFIG_DIR', dir)
+      await withCue.close((await withCue.open({ ...task, folder: '~/work' })).id)
+    }
+    on('set-environment', '-g', '-u', 'CLAUDE_CONFIG_DIR')
     assert.deepEqual(readFileSync(path.join(box, 'launched'), 'utf8').trimEnd().split('\n'), [
       ' launch claude --cue-profile core --disable-mcp none',
-      `${box}/.claude-accounts/claude4 launch claude --cue-profile haszno-dev --disable-mcp none`
+      `${box}/.claude-accounts/claude4 launch claude --cue-profile haszno-dev --disable-mcp none`,
+      ' launch claude --cue-profile core --disable-mcp none',
+      `${box}/own launch claude --cue-profile core --disable-mcp none`
     ])
     for (const wrong of [{ profile: 'nincs' }, { profile: 'core; id' }, { account: '../claude4' }, { account: 'claude9' }]) await assert.rejects(withCue.open({ ...task, folder: '~/work', ...wrong }), /no such/)
     await assert.rejects(m.open({ ...task, folder: '~/work', profile: 'core' }), /cue is not installed/)

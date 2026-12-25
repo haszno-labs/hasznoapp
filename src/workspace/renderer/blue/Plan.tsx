@@ -8,7 +8,7 @@ import { DrawnCheck } from './parts'
 import { layout, news, takeApproval, type News } from './planLayout'
 
 type State = keyof typeof STEP
-interface Node { name: string; after?: number[]; state?: State; agent?: string | null; check?: BlueCheck; program?: 'claude' | 'codex'; ownTree?: boolean; panel?: string }
+interface Node { name: string; after?: number[]; state?: State; agent?: string | null; check?: BlueCheck; program?: 'claude' | 'codex'; account?: string; ownTree?: boolean; panel?: string }
 
 export function Plan({ plan, onAgent }: { plan: NonNullable<BlueRun['plan']>; onAgent: (id: string) => void }) {
   return <section aria-label="A terv" className="rounded-xl bg-card p-3 ring-1 ring-border [overflow-wrap:anywhere]">
@@ -133,7 +133,7 @@ function StepNode({ i, step, waits, wide, small, onAgent, light, draw, onSeen }:
         : <span aria-hidden className={cx('size-2 shrink-0 rounded-full', STEP[state].dot)} />}
       {STEP[state].word}
     </span>}
-    {small && step.program && <span className="text-xs text-muted-foreground">{step.program === 'claude' ? 'Claude Code' : 'Codex'}</span>}
+    {small && step.program && <span className="text-xs text-muted-foreground">{step.program === 'claude' ? 'Claude Code' : 'Codex'}{step.account && <> · <bdi>{step.account}</bdi></>}</span>}
     {small && step.panel && <span className="text-xs">Már nyitott panel kapja</span>}
     {small && step.ownTree && <span className="text-xs">Külön munkamappát kap</span>}
     {check && step.check && <span className={cx('flex items-start gap-1.5 text-xs', check.colour)}>
