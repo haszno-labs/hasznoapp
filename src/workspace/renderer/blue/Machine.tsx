@@ -9,6 +9,7 @@ import { GROUPS, PROGRAM, groupOf, metaOf, orderOf, search, signOf, stateDot, st
 import { Flip, fadeIn, grow } from './flip'
 import { clock } from './model'
 import { Btn, Composer, Flags, IconBtn, Skeleton, TopBar, type OnError } from './parts'
+import { usePoll } from './poll'
 
 interface Props {
   state: BlueState
@@ -35,24 +36,6 @@ export function Machine({ state, onBack, ...props }: Props) {
         <Btn primary className="mt-3" onClick={props.onSettings}>Beállítások megnyitása</Btn>
       </div>}
   </>
-}
-
-/** A look now and then every `ms`, only while the window can be seen, never two at once. `look` must not reject. */
-function usePoll(look: () => Promise<void>, ms: number): void {
-  const latest = useRef(look)
-  latest.current = look
-  useEffect(() => {
-    let busy = false
-    const load = (): void => {
-      if (busy || document.hidden) return
-      busy = true
-      void latest.current().finally(() => { busy = false })
-    }
-    load()
-    const timer = window.setInterval(load, ms)
-    document.addEventListener('visibilitychange', load)
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', load) }
-  }, [ms])
 }
 
 function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'onBack' | 'onSettings'> & { answers: BlueAnswer[] }) {
