@@ -159,7 +159,7 @@ function New({ view, draft, onStarted, onError }: { view: BlueWorkView | null; d
           <option value="claude" className="bg-popover">Claude</option><option value="codex" className="bg-popover">Codex</option></select>
       </div>
     </Composer>
-    <p role="status" className="mt-2 px-3 text-xs text-muted-foreground">{busy ? 'Készül a munkafa, ez eltarthat pár másodpercig…' : done ? 'Elindult, mindjárt ott lesz a listában.' : 'Saját munkafát kap, így nem zavarja sem a többit, sem a te mappádat.'}</p>
+    <p role="status" className="mt-2 px-3 text-xs text-muted-foreground">{busy ? 'Készül a munkafa, ez eltarthat pár másodpercig…' : done ? 'Elindult, mindjárt ott lesz a listában.' : 'Saját munkafát kap a projekt utolsó commitjából, így nem zavarja sem a többit, sem a te mappádat.'}</p>
   </section>
 }
 
