@@ -214,6 +214,40 @@ process.stdin.setEncoding('utf8').on('data', (d) => {
   }
 })
 
+test('where the panels stand is known for all of them, or it is an error', { skip: tmux ? false : 'no tmux here' }, async () => {
+  const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hm-')))
+  const sockets = path.join(box, 's'), socket = path.join(sockets, 'default')
+  mkdirSync(path.join(box, 'fa'))
+  const at = (socketDir: string, program: string | null = tmux): Promise<string[]> => createMachine({ tmux: program, fcc: null, env: { PATH: process.env.PATH ?? '' }, ownSocket: 'haszno-blue', socketDir }).folders()
+  const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', socket, ...args], { encoding: 'utf8' })
+  try {
+    // Without a folder for its sockets tmux has never run.
+    assert.deepEqual(await at(sockets), [])
+    mkdirSync(sockets, { mode: 0o700 })
+    assert.deepEqual(await at(sockets, null), [])
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-c', path.join(box, 'fa'), 'cat')
+    on('split-window', '-d', '-t', 'a', '-c', box, 'cat')
+    assert.deepEqual((await at(sockets)).sort(), [box, path.join(box, 'fa')])
+    // Its list has no agent here: a plain program counts all the same.
+    await assert.rejects(at(sockets, null), /tmux/)
+    const broken = path.join(box, 'tmux')
+    writeFileSync(broken, '#!/bin/sh\necho "out of memory" >&2\nexit 1\n')
+    chmodSync(broken, 0o755)
+    await assert.rejects(at(sockets, broken))
+    // The socket of a server that has ended stays behind. While it is ending the answer is still an error.
+    process.kill(Number(on('display-message', '-p', '#{pid}')), 'SIGKILL')
+    let left: unknown
+    for (let n = 0; n < 50 && !Array.isArray(left); n++) {
+      left = await at(sockets).catch((err: unknown) => String(err))
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    assert.deepEqual([left, existsSync(socket)], [[], true])
+  } finally {
+    try { on('kill-server') } catch { /* already gone */ }
+    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
 test('BLUE opens, stops, answers and closes panels only as far as it may', { skip: tmux ? false : 'no tmux here' }, async () => {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hm-')))
   const sockets = path.join(box, 's')
@@ -261,6 +295,12 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     // A new window beside the current one; the owner's view did not move.
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
     assert.equal(on('display-message', '-p', '-t', 'a:', '#{window_index}'), '0')
+
+    // One the owner started: BLUE cannot close it.
+    const owners = await m.open({ ...task, folder: '~/work', owners: true })
+    assert.equal(owners.own, undefined)
+    await assert.rejects(m.close(owners.id), /did not open/)
+    on('kill-pane', '-t', owners.id.split(':')[2]!)
 
     // With cue: the folder's profile is named and no menu can open, on the owner's yes also another profile and account.
     const cue = program('cue', `case "$1" in
