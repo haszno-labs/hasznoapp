@@ -23,7 +23,9 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
     status: () => status,
     stop: async () => { status = { ...status, state: 'none' } },
     phone: () => 'Telefonról is elérhető: be',
-    setPhone: async (to: 'on' | 'off') => { asked.push([`phone ${to}`, null]); return 'Rendben.' }
+    setPhone: async (to: 'on' | 'off') => { asked.push([`phone ${to}`, null]); return 'Rendben.' },
+    terminal: () => 'Terminált is használhat: ki',
+    setTerminal: async (to: 'on' | 'off') => { asked.push([`terminal ${to}`, null]); return 'Rendben.' }
   }
   const blue = (...args: string[]): Promise<{ code: number; out: string; err: string }> => new Promise((resolve) => {
     execFile('sh', [script, ...args], { env: { PATH: process.env.PATH, HASZNO_BLUE_SOCKET: file } }, (e, out, err) => resolve({ code: e ? Number(e.code) : 0, out, err }))
@@ -52,6 +54,9 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       assert.equal((await blue('phone')).out, 'Telefonról is elérhető: be\n')
       assert.equal((await blue('phone', 'on')).out, 'Rendben.\n')
       assert.deepEqual([asked.at(-1), (await blue('phone', 'yes')).code], [['phone on', null], 2])
+      assert.equal((await blue('terminal')).out, 'Terminált is használhat: ki\n')
+      assert.equal((await blue('terminal', 'on')).out, 'Rendben.\n')
+      assert.deepEqual([asked.at(-1), (await blue('terminal', 'yes')).code], [['terminal on', null], 2])
       const fromPage = await new Promise<number | undefined>((resolve) => request({ socketPath: file, path: '/stop', method: 'POST', headers: { origin: 'https://haszno.com' } }, (r) => { r.resume(); resolve(r.statusCode) }).end())
       assert.equal(fromPage, 403)
     } finally { control.close() }

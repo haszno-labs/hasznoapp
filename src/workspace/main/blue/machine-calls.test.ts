@@ -886,3 +886,23 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   assert.deepEqual(await on(), [false, false])
   await r.call('blue.phone', false)
 }))
+
+test('`blue terminal on` too waits for the yes on the phone, one wish at a time; off works at once', { skip }, (t) => rig(t, false, async (r) => {
+  await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  assert.equal((await terminal(r, 'POST', '/terminal?to=on')).code, 400) // no phone is linked
+  await phoned(t, r)
+  assert.equal((await terminal(r, 'POST', '/terminal?to=on')).code, 200)
+  assert.equal((await terminal(r, 'POST', '/phone?to=on')).code, 400)
+  await heard(() => r.phone.state!.asks.length === 1)
+  const [ask] = r.phone.state!.asks
+  assert.deepEqual([ask!.risk, ask!.title, (await r.state()).machineTerminal], ['high', 'BLUE használhassa a terminált?', false])
+  assert.match((await terminal(r, 'GET', '/terminal')).text, /használhat: ki\nJóváhagyásra vár/)
+  r.knobs.inbox.push(answer(41, ask!.id))
+  await heard(async () => (await r.state()).machineTerminal)
+  // The yes was for this switch only.
+  assert.equal((await r.state()).machinePhone, false)
+  assert.match((await terminal(r, 'GET', '/terminal')).text, /használhat: be\n$/)
+  assert.equal((await terminal(r, 'POST', '/terminal?to=off')).code, 200)
+  assert.equal((await r.state()).machineTerminal, false)
+  await r.call('blue.phone', false)
+}))
