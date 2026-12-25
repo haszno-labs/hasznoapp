@@ -55,7 +55,7 @@ test('a start in a tree of its own and one in the folder itself are two rules; a
   // One from before this was kept says nothing of a tree.
   const file = path.join(dir, 'data', `rules-${ME}.json`)
   writeFileSync(file, JSON.stringify({ version: 1, rules: [{ id: 'x', action: 'start', program: 'claude', folder: own.folder, at: new Date(Date.UTC(2026, 0, 10)).toISOString(), used: 0 }], counts: [] }))
-  assert.equal(rules.use(ME, own), false)
+  assert.deepEqual([rules.use(ME, own), rules.use(ME, ask()), rules.list(ME).length], [false, false, 0])
   make(rules, own)
   rules.no(ME, ask())
   assert.deepEqual(rules.list(ME), [])

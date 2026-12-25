@@ -21,6 +21,8 @@ const TIMEOUT = 5000
 const KEEP = 20_000
 /** … and this long in a closed one: hardly anything changes there. */
 const KEEP_CLOSED = 10 * 60_000
+/** … or this long when the owner has just opened the screen: no look for so long means that it was closed. */
+const KEEP_OPENING = 60_000, LEFT_AFTER = 15_000
 /** How long the list waits for git; what is not there by then is on it the next time. */
 export const WAIT_MS = 2500
 /** Untracked files whose lines are counted; what is more or larger counts as files only. */
@@ -52,6 +54,7 @@ const NEVER = {
   submodule: { line: 'That folder is a submodule of another repository.', text: 'Ez a projekt egy másik repó almodulja (submodule), ezért nem készíthető hozzá munkafa.' },
   untracked: { line: 'That folder is not in the last commit of its repository, so a new work tree would not have it.', text: 'Ez a projekt egy nagyobb repó mappája, de nincs benne az utolsó commitjában, ezért egy új munkafából hiányozna.' },
   submodules: { line: 'That repository has submodules, which would be empty in a new work tree.', text: 'Ebben a projektben almodulok (submodule) vannak, és ezek egy új munkafában üresek lennének.' },
+  unknown: { line: 'How that repository stands in git could not be read just now, so no work tree is made of it.', text: 'Most nem látszik, hogyan áll ez a projekt a gitben.' },
   filter: { line: 'That repository keeps some files through a git filter (such as LFS or git-crypt), and they would be wrong in a new work tree.', text: 'Ebben a projektben néhány fájlt szűrő kezel a gitben (például Git LFS vagy git-crypt), és ezek egy új munkafában hibásak lennének.' }
 }
 /** How a folder stands in git. */
@@ -140,7 +143,7 @@ export const forBlue = ({ work: { path: top, agent, ...w }, tree }: Work): Recor
 }
 
 export function createWork(deps: WorkDeps): {
-  /** Null outside git, before the first commit, and whenever git does not say. */
+  /** Null outside git and before the first commit. never 'unknown': it is in git, but git does not say more. */
   stand(folder: string): Promise<Stand | null>
   /** machine.open: while an agent is being opened in one of the trees, nobody removes that tree. */
   open(m: Machine, ...o: Parameters<Machine['open']>): Promise<MachineAgent>
@@ -156,9 +159,9 @@ export function createWork(deps: WorkDeps): {
   start(o: { project?: unknown; task?: unknown; kind?: unknown }, m: Machine, alive: () => boolean): Promise<void>
   resume(id: unknown, task: unknown, m: Machine, alive: () => boolean): Promise<void>
   /** By the id on the list. busy: an agent is open in it, or is being opened. */
-  find(id: unknown, m: Machine): Promise<{ name: string; branch: string; madeAt: string | null; busy: boolean; /** The owner started it. */ owners: boolean } | null>
+  find(id: unknown, m: Machine): Promise<{ name: string; branch: string; madeAt: string | null; busy: boolean; /** The owner started it, or it is not known who did. */ owners: boolean } | null>
   /** Only while certainly nobody works in it, and only when nothing would be lost. still: asked right before it. blue: not the owner
-   *  asks, so one they started stays. lost: what the owner has read would go with it, and wants gone (Removed.lost). */
+   *  asks, so only one BLUE itself started goes. lost: what the owner has read would go with it, and wants gone (Removed.lost). */
   remove(id: unknown, m: Machine, still?: () => boolean, o?: { blue?: true; lost?: string }): Promise<Removed | null>
   /** The tree of an agent that has gone or never came, by its folder: only when nothing was done in it. */
   clear(tree: string, m: Machine): Promise<Removed>
@@ -195,14 +198,18 @@ export function createWork(deps: WorkDeps): {
         && !beside.split(path.sep).some((part) => part.startsWith('.')) && !path.isAbsolute(beside) && !path.basename(root).startsWith('.')
       return { common: shared, apart, ...(never ? { never } : {}), dirty }
     } catch (err) {
-      if (!/not a git repository/.test((err as { stderr?: string }).stderr ?? '')) deps.log('blue: how a folder stands in git', err)
-      return null
+      if (/not a git repository/.test((err as { stderr?: string }).stderr ?? '')) return null
+      deps.log('blue: how a folder stands in git', err)
+      // Without git on this computer nothing is known to be a repository.
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : { common: '', apart: false, never: 'unknown', dirty: false }
     }
   }
 
   // ── What stands in each tree ────────────────────────────────────────────
 
   const known = new Map<string, Known>()
+  /** When the owner's screen last had the list. */
+  let viewedAt = -Infinity
   const keyOf = (t: MadeTree): string => `${t.path}\n${t.branch}`
 
   async function look(t: MadeTree): Promise<Facts | null> {
@@ -240,11 +247,11 @@ export function createWork(deps: WorkDeps): {
 
   /** The look that is under way, or null when what is known is still good. A failure keeps what was known, and is not asked again at once.
    *  open: an agent is in it. After it has gone there is one more look, for how it left things.
-   *  tell: nobody waits for it, so whoever listens is told when there is something new. */
-  function refresh(t: MadeTree, open: boolean, tell: boolean): Promise<void> | null {
+   *  tell: nobody waits for it, so whoever listens is told when there is something new. closed: how long a closed one is good for. */
+  function refresh(t: MadeTree, open: boolean, tell: boolean, closed: number): Promise<void> | null {
     const k: Known = known.get(keyOf(t)) ?? { at: -Infinity, facts: undefined, open: false, failed: false, job: null }
     known.set(keyOf(t), k)
-    if (k.job || now() - k.at < (open || k.failed ? KEEP : k.open ? 0 : KEEP_CLOSED)) return k.job
+    if (k.job || now() - k.at < (open || k.failed ? KEEP : k.open ? 0 : closed)) return k.job
     k.open = open
     return k.job = look(t).then((facts) => {
       const news = JSON.stringify(facts) !== JSON.stringify(k.facts)
@@ -291,13 +298,13 @@ export function createWork(deps: WorkDeps): {
     return (t) => places.filter((p) => p.at && inside(p.at, t.path)).map((p) => p.a).sort((a, b) => FIRST.indexOf(stateOf(a)) - FIRST.indexOf(stateOf(b)))[0] ?? null
   }
 
-  async function list(agents: readonly MachineAgent[], wait = WAIT_MS, look = true): Promise<Work[]> {
+  async function list(agents: readonly MachineAgent[], wait = WAIT_MS, look = true, closed = KEEP_CLOSED): Promise<Work[]> {
     const made = (await deps.trees.list()).reverse()
     const there = (await Promise.all(made.map(async (t) => await stat(t.path).then((s) => s.isDirectory(), () => false) ? [t] : []))).flat()
     const keys = new Set(there.map(keyOf))
     for (const key of known.keys()) if (!keys.has(key)) known.delete(key)
     const agentIn = await whoIn(agents)
-    const jobs = look ? there.map((t) => refresh(t, !!agentIn(t), !wait)).filter((j) => j !== null) : []
+    const jobs = look ? there.map((t) => refresh(t, !!agentIn(t), !wait, closed)).filter((j) => j !== null) : []
     let timer: NodeJS.Timeout | undefined
     if (jobs.length && wait) await Promise.race([Promise.all(jobs), new Promise((done) => { timer = setTimeout(done, wait) })]).finally(() => clearTimeout(timer))
     let pulls = 0
@@ -332,6 +339,8 @@ export function createWork(deps: WorkDeps): {
       const left = held.get(tree)! - 1
       if (left) held.set(tree, left)
       else held.delete(tree)
+      // An agent has been let into it: what was read before, or is being read now, says nothing of what it does.
+      for (const [key, k] of known) if (key.startsWith(`${tree}\n`)) known.set(key, { ...k, at: -Infinity, job: null })
     }
   }
   const anyIn = async (folders: readonly (string | undefined)[], t: MadeTree): Promise<boolean> =>
@@ -432,10 +441,12 @@ export function createWork(deps: WorkDeps): {
     treeAt,
     async find(id, m) {
       const tree = await treeOf(id)
-      return tree ? { name: nameOf(tree), branch: short(tree.branch, 200), madeAt: tree.at ?? null, busy: taken(tree) || await openIn(tree, m), owners: tree.owners === true } : null
+      return tree ? { name: nameOf(tree), branch: short(tree.branch, 200), madeAt: tree.at ?? null, busy: taken(tree) || await openIn(tree, m), owners: tree.owners !== false } : null
     },
     async view(agents) {
-      const [works, all] = await Promise.all([list(agents), projects()])
+      const opened = now() - viewedAt > LEFT_AFTER
+      const [works, all] = await Promise.all([list(agents, WAIT_MS, true, opened ? KEEP_OPENING : KEEP_CLOSED), projects()])
+      viewedAt = now()
       return { at: new Date().toISOString(), works: works.map((w) => w.work), projects: all.map(({ id, name }) => ({ id, name })) }
     },
     async start(o, m, alive) {
@@ -467,7 +478,7 @@ export function createWork(deps: WorkDeps): {
     async remove(id, m, still = () => true, o = {}) {
       const tree = await treeOf(id)
       if (!tree) return null
-      if (o.blue && tree.owners) return stays('te indítottad, ezért csak te törölheted.', 'the owner started it, so only they remove it')
+      if (o.blue && tree.owners !== false) return stays('nem BLUE indította, ezért csak te törölheted.', 'BLUE did not start it, so only the owner removes it')
       return take(tree, m, still, () => deps.trees.remove(tree.path, o.lost))
     },
     clear
