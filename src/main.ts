@@ -1,10 +1,12 @@
-import { app, BrowserWindow, ipcMain, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import { hostname } from 'node:os'
 import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
 import { macDownloadUrl } from './updater/mac-download'
+import { installAutoRestart, keepsOpen, takeHiddenRestart } from './features/auto-restart'
+import { canRelease, installReleaseWindow } from './features/release-window'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
@@ -58,7 +60,7 @@ mark('main.js evaluating')
 
 const APP_URL = process.env.HASZNO_URL || DEFAULT_APP_URL
 /** Launched at login with --hidden: stay in the tray until the user opens the window. */
-const startHidden = isLaunchedHidden(process.argv) || openedAtLoginOnMac()
+const startHidden = isLaunchedHidden(process.argv) || openedAtLoginOnMac() || takeHiddenRestart(app.getPath('userData'))
 function openedAtLoginOnMac(): boolean {
   // macOS ignores login-item args, so --hidden never arrives there.
   if (process.platform !== 'darwin') return false
@@ -97,9 +99,12 @@ function loadState(): Partial<WindowState> {
   return {}
 }
 
+/** Started in the tray and not shown yet: it is not maximized, but will be. */
+let keepMaximized = false
+
 function saveState(w: BrowserWindow): void {
   try {
-    const state: WindowState = { ...w.getNormalBounds(), maximized: w.isMaximized() }
+    const state: WindowState = { ...w.getNormalBounds(), maximized: keepMaximized || w.isMaximized() }
     fs.writeFileSync(stateFile(), JSON.stringify(state))
   } catch {
     /* non-fatal */
@@ -225,7 +230,16 @@ function createWindow(deepLink: string | null = null): void {
   })
   win = w
   attachTaskbarBadge(w)
-  if (st.maximized) w.maximize()
+  // maximize() also shows the window: one that starts in the tray gets it when it is opened.
+  if (st.maximized) {
+    if (startHidden) {
+      keepMaximized = true
+      w.once('show', () => {
+        keepMaximized = false
+        w.maximize()
+      })
+    } else w.maximize()
+  }
   // App-like chrome: no permanent Fájl/Nézet/Súgó bar (Alt still reveals it, shortcuts keep working).
   w.setMenuBarVisibility(false)
   w.on('close', () => saveState(w))
@@ -278,6 +292,11 @@ function createWindow(deepLink: string | null = null): void {
   // did-finish-load is the first real paint on haszno.com (measured: capturePage/FCP produce no frame before it),
   // so revealing earlier would only show the blank background.
   wc.on('did-finish-load', () => reveal('did-finish-load'))
+  // The page keeps itself open: the app goes on running, and closing its window hides it to the tray again.
+  wc.on('will-prevent-unload', () => {
+    quitting = false
+    relaunchAtQuit = false
+  })
   // A page that never finishes loading must not keep the splash (or the updater) waiting forever.
   setTimeout(() => reveal('failsafe'), 20_000).unref?.()
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
@@ -315,7 +334,7 @@ let updateCard: ReturnType<typeof CreateUpdateCard> | null = null
 
 function handleUpdateStatus(status: UpdateStatus): void {
   lastUpdateStatus = status
-  if (status.state === 'downloading') {
+  if (status.state === 'downloading' && !status.quiet) {
     win?.setProgressBar(Math.max(0, Math.min(1, status.percent / 100)))
   } else {
     win?.setProgressBar(-1)
@@ -356,6 +375,24 @@ function initUpdates(): void {
   const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
   const u = createUpdater({
     channel: settingsStore?.get().updateChannel ?? 'stable',
+    autoDownload: () => settingsStore?.get().autoUpdate ?? false,
+    restart: () => {
+      // Windows: the installer that is already running starts the app.
+      // At the very end: a page may still keep the app open.
+      relaunchAtQuit = true
+      app.quit()
+    },
+    moved: () => autostart?.refresh(),
+    mayQuit: async () => {
+      // A page that does not answer has nothing to save, and must not stop a click on „Újraindítás”.
+      if (!win || win.isDestroyed() || !await keepsOpen(win.webContents, false)) return true
+      focusWindow()
+      void dialog.showMessageBox(win, {
+        type: 'info', message: 'Nem mentett módosítás van a megnyitott oldalon.',
+        detail: 'Mentsd el, utána indítsd újra a Hasznót az új verzióval.', buttons: ['Rendben']
+      })
+      return false
+    },
     // No Developer ID, so Squirrel.Mac cannot install: the card downloads the .dmg in the browser.
     manualDownload: process.platform === 'darwin'
       ? (version) => openExternal(macDownloadUrl(process.arch, app.runningUnderARM64Translation, version))
@@ -378,13 +415,19 @@ function initUpdates(): void {
 
 // ---- Desktop features (tray, notifications, label printing, deep links, quick search, memory saver) ----
 let quitting = false
+let relaunchAtQuit = false
+let autostart: ReturnType<typeof installAutostart> | null = null
 let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
+/** Only on the machine that releases Haszno. */
+let releaseWindow: { open(): void } | null = null
 let workspace: ReturnType<typeof installWorkspace> | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
 let agentKey: (() => PairResult | null) | null = null
+/** BLUE's side panel or the weekly review is working. */
+let agentBusy: () => boolean = () => false
 let sessionSync: ReturnType<typeof installSessionSync> | null = null
 let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | null = null
 
@@ -474,6 +517,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     current = null
     panel.accountChanged()
   })
+  let review: AgentSession | null = null
+  agentBusy = () => [current, review].some((s) => s?.state === 'busy' || s?.state === 'starting')
   const weekly = installAdsWeekly(agentCtx, {
     store: weeklyStore,
     isSignedIn: () => checkSignedIn(5 * 60_000),
@@ -486,7 +531,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       if (!saved || !adapter.path) return null
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
       // Always READ scope and ads-only: every execute=true is auto-denied, whatever the stored token allows.
-      return createAgentSession({
+      return review = createAgentSession({
         command: adapter.path, claude: adapter.claude, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
         token: saved.token, scope: 'read', adsCommand, adsOnly: true, log: agentCtx.log
       })
@@ -499,7 +544,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     current?.dispose()
     current = null
   }
-  app.once('before-quit', disposeAgent)
+  // Not before-quit: a page with unsaved changes can still stop that.
+  app.once('will-quit', disposeAgent)
   agentCtx.getWindow()?.once('closed', disposeAgent)
   return (url) => {
     if (!/^haszno:\/\/pair(?:[/?#:]|$)/i.test(url)) return false
@@ -533,6 +579,7 @@ function refreshMenus(): void {
       settingsItems: () => settingsItems(),
       openWhatsNew: () => whatsNew?.open(),
       openDiagnostics: () => diagnostics?.open(),
+      openRelease: releaseWindow ? () => releaseWindow?.open() : undefined,
       toggleAgent: () => agentPanel?.toggle(),
       openInBrowser: () => void sessionSync?.openInBrowser(),
       openWorkspace: () => workspace?.open(),
@@ -609,6 +656,7 @@ function paletteActions(): PaletteAction[] {
       }
     },
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
+    ...(releaseWindow ? [{ id: 'release', title: 'Kiadás', subtitle: 'Mi van élesben a haszno.com-on, és mi vár kiadásra', keywords: ['kiadás', 'release', 'deploy', 'élesítés'], run: () => releaseWindow?.open() }] : []),
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'blue-team', title: 'BLUE csapata', subtitle: 'Több ügynök szerkeszti a weboldalad, külön panelekben', keywords: ['blue', 'swarm', 'csapat', 'tmux', 'weboldal', 'szerkesztő', 'ügynök'], run: () => workspace?.open('blue') },
@@ -672,7 +720,7 @@ function installFeatures(): void {
   }
   const steps: [string, () => unknown][] = [
     ['tray', () => installTray(makeContext('tray', base))],
-    ['autostart', () => installAutostart(makeContext('tray', base))],
+    ['autostart', () => autostart = installAutostart(makeContext('tray', base))],
     ['notifications', () => installNotifications(makeContext('notifications', base), { setBadgeCount })],
     ['printing', () => installLabelPrinting(makeContext('printing', base))],
     ['deeplinks', () => {
@@ -733,6 +781,17 @@ function installFeatures(): void {
         workspace?.open('blue')
       })
     }],
+    ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
+    ['auto-restart', () => {
+      const auto = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
+        ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing
+          ? lastUpdateStatus.version : null,
+        busy: () => agentBusy() || (workspace?.busy() ?? false),
+        ignoreWindow: () => workspace?.mini() ?? null,
+        restart: () => updater?.quitAndInstall()
+      })
+      app.once('will-quit', auto.dispose)
+    }],
     ['palette', () => installCommandPalette(makeContext('palette', base), paletteActions)]
   ]
   // One broken feature must never take the app down.
@@ -749,6 +808,17 @@ function installFeatures(): void {
   if (startHidden && !hasTray()) win?.show()
 }
 
+/** Started by an update: the old version may still be closing. Waits for it, or no Haszno would be left running. */
+function lockInstance(): boolean {
+  const updated = process.env.APPIMAGE_SILENT_INSTALL === 'true' && process.env.APPIMAGE_EXIT_AFTER_INSTALL !== 'true'
+  delete process.env.APPIMAGE_SILENT_INSTALL
+  for (let tries = updated ? 120 : 0; ; tries--) {
+    if (app.requestSingleInstanceLock(updated ? { waiting: true } : undefined)) return true
+    if (tries <= 0) return false
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)
+  }
+}
+
 // Windows: notifications and the taskbar need the installer's app id.
 setAppIdentity()
 
@@ -758,10 +828,13 @@ startLocalCrashReporter()
 // macOS delivers a cold-start haszno:// link via 'open-url' before 'ready': queue it now.
 captureEarlyOpenUrls()
 
-if (!app.requestSingleInstanceLock()) {
+if (!lockInstance()) {
   app.quit()
 } else {
-  app.on('second-instance', focusWindow)
+  app.on('second-instance', (_e, _argv, _cwd, data) => {
+    // Not a user's click: the new version waiting for this one to close.
+    if (!(data as { waiting?: boolean } | null)?.waiting) focusWindow()
+  })
 
   void app.whenReady().then(() => {
     mark('app ready')
@@ -805,6 +878,11 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     quitting = true
+  })
+
+  app.on('will-quit', () => {
+    // Without the arguments of this start (--hidden, an old haszno:// link).
+    if (relaunchAtQuit && process.env.APPIMAGE) app.relaunch({ execPath: process.env.APPIMAGE, args: [] })
   })
 
   app.on('window-all-closed', () => {

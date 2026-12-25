@@ -1,0 +1,77 @@
+name: Release macOS
+
+# A legfrissebb kiadás macOS csomagja, külön a többitől: így a Mac-gépek sora nem tartja fel a Windows és a Linux kiadását.
+# Amíg nem készül el, a kiadás latest-mac.yml fájlja az előző verzióra mutat (release.yml, publish).
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=$(gh release view --json tagName --jq .tagName)
+          gh release download "$TAG" --pattern latest-mac.yml || true
+          if grep -qx "version: ${TAG#v}" latest-mac.yml 2>/dev/null; then
+            echo "A $TAG macOS csomagja már kint van."
+          else
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.tag != ''
+    runs-on: macos-latest
+    timeout-minutes: 60
+    # Egy új kiadás leváltja a még várakozót, a már futót nem. Itt, nem a workflow-n: egy elbukott Release nem állíthatja le.
+    concurrency:
+      group: release-mac
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: pnpm/action-setup@v4
+        timeout-minutes: 5
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        timeout-minutes: 5
+        with:
+          node-version: 22
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --config.side-effects-cache=false
+        timeout-minutes: 10
+      - run: pnpm test # épít is
+        timeout-minutes: 15
+      - run: pnpm exec electron-builder --mac --x64 --arm64 --publish never
+        timeout-minutes: 20
+      # A latest-mac.yml az utolsó: attól kezdve mutat a letöltés az új csomagra.
+      - run: |
+          test -f release/mac/Haszno.app/Contents/Resources/app-update.yml
+          # Egy párhuzamos futás már feltölthette: élő fájlt nem cserélünk.
+          gh release download "$TAG" --dir live --pattern latest-mac.yml || true
+          if grep -qx "version: ${TAG#v}" live/latest-mac.yml 2>/dev/null; then exit 0; fi
+          gh release upload "$TAG" --clobber release/*.dmg release/*.zip release/*.blockmap
+          gh release upload "$TAG" --clobber release/latest-mac.yml
+        timeout-minutes: 10

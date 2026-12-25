@@ -20,6 +20,8 @@ export interface Settings {
   unloadWhenHiddenMinutes: number
   /** Update channel: 'stable' releases only, or 'beta' prereleases too. */
   updateChannel: 'stable' | 'beta'
+  /** Download a new version by itself, and restart into it when nobody uses the app (features/auto-restart.ts). */
+  autoUpdate: boolean
   /** Last app version whose „Újdonságok” card was shown ('' = never). */
   lastSeenVersion: string
   /** Weekly unattended Google Ads review (read scope) via the local agent. Off by default. */
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quickSearchShortcut: 'CommandOrControl+Shift+H',
   unloadWhenHiddenMinutes: 15,
   updateChannel: 'stable',
+  autoUpdate: true,
   lastSeenVersion: '',
   adsWeeklyEnabled: false,
   adsWeeklyDay: 1,

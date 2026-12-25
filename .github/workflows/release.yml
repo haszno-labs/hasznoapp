@@ -1,8 +1,9 @@
 name: Release
 
 # Minden új verzió magától elkészül: ha a main-re olyan package.json kerül, amelynek a verziójához
-# még nincs kiadás, a workflow megépíti a Windows (.exe), Linux (.deb + AppImage) és macOS csomagokat,
-# és egy GitHub Release-ben közzéteszi őket. Kézi tag (vX.Y.Z) és kézi indítás is működik.
+# még nincs kiadás, a workflow megépíti a Windows (.exe) és Linux (.deb + AppImage) csomagokat, és egy GitHub
+# Release-ben közzéteszi őket. A macOS csomag külön jön utána (release-mac.yml): a GitHub Mac-gépeire néha órákat kell várni.
+# Kézi tag (vX.Y.Z) és kézi indítás is működik.
 on:
   push:
     branches: [main]
@@ -26,6 +27,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       release: ${{ steps.check.outputs.release }}
       tag: ${{ steps.check.outputs.tag }}
@@ -67,6 +69,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
@@ -76,26 +79,31 @@ jobs:
           - os: windows-latest
             platform: --win
             arch: --x64
-          - os: macos-latest
-            platform: --mac
-            arch: --x64 --arm64
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: false
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
       - uses: pnpm/action-setup@v4
+        timeout-minutes: 5
         with:
           version: 10
       - uses: actions/setup-node@v4
+        timeout-minutes: 5
         with:
           node-version: 22
           cache: 'pnpm'
       # Native modules are built here: the shared cache may hold one built against another system's glibc.
+      # Időkorlát lépésenként: így az elakadt gép „elbukott” lesz, nem „megszakított”, és a release-retry.yml újraindítja.
       - run: pnpm install --frozen-lockfile --config.side-effects-cache=false
+        timeout-minutes: 10
       - run: pnpm build
+        timeout-minutes: 10
       - run: pnpm test
+        timeout-minutes: 10
       # A meglévő piszkozat-kiadásba tölt fel (electron-builder a piszkozatot újrahasznosítja).
       - run: pnpm exec electron-builder ${{ matrix.platform }} ${{ matrix.arch }} --publish always
+        timeout-minutes: 20
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -104,6 +112,7 @@ jobs:
     needs: [prepare, build]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -119,4 +128,20 @@ jobs:
           node scripts/set-rollout.mjs "$ROLLOUT" feeds/*.yml
           gh release upload "$TAG" --clobber feeds/*.yml
       - name: Kiadás közzététele (ettől kezdve kapják meg a futó appok)
-        run: gh release edit "$TAG" --draft=false
+        run: |
+          # Egy újraindított régi kiadás nem kerülhet a közben megjelent újabb elé.
+          LATEST=$(gh release view --json tagName --jq .tagName)
+          case "$TAG" in
+            *-*) ;;
+            *) if [ -n "$LATEST" ] && [ "$LATEST" != "$TAG" ] && [ "$(printf '%s\n%s\n' "$LATEST" "$TAG" | sort -V | tail -1)" = "$LATEST" ]; then
+                 echo "::notice::A $LATEST már újabb: a $TAG piszkozat marad."
+                 exit 0
+               fi ;;
+          esac
+          # Amíg az új macOS csomag nincs kész, a Mac-letöltés az előző verzióra mutat.
+          if [ -n "$LATEST" ] && [ "$LATEST" != "$TAG" ] && ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx latest-mac.yml; then
+            # Két külön sor: ha a másolás nem sikerül, a kiadás se jelenjen meg, különben eltörne a Mac-letöltés.
+            gh release download "$LATEST" --dir mac --pattern latest-mac.yml
+            gh release upload "$TAG" mac/latest-mac.yml
+          fi
+          gh release edit "$TAG" --draft=false

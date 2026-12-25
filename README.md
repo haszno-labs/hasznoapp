@@ -149,14 +149,18 @@ A panel jelzi, ha valami hiányzik („bekötve / nincs beállítva / frissítsd
 
 ## Frissítés
 
-Az app indításkor és utána óránként megnézi, van-e új verzió. Ha van, a jobb alsó sarokban kiírja:
-**„Frissítés érhető el”**. A **Frissítés** gombra letölti, majd újraindul az új verzióval.
+Az app indításkor és utána óránként megnézi, van-e új verzió. Windowson és Linux AppImage-ben **kattintás nélkül**
+letölti és telepíti: újraindul, ha legalább 5 perce a tálcán van, vagy ha 30 perce senki nem nyúlt a géphez. Nem indul
+újra, amíg BLUE vagy egy terminál dolgozik, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
+a nyitott oldalon;
+ilyenkor kilépéskor települ, vagy azonnal az **Újraindítás** gombra. Kikapcsolható:
+**Beállítások → Automatikus frissítés**; ekkor a **Frissítés** gombra vár.
 Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** billentyű mutatja).
 
 | Telepítés módja | Hogyan frissül |
 |---|---|
-| Windows `.exe` | Magától: letölti, majd újraindul az új verzióval. |
-| Linux AppImage | Magától: letölti, majd újraindul az új verzióval. |
+| Windows `.exe` | Magától, kattintás nélkül. |
+| Linux AppImage | Magától, kattintás nélkül. |
 | Linux `.deb` | Letölti; a **Telepítés** gombra a rendszer jelszóablaka jön, utána újraindítható. Ha nem sikerül, a telepítő parancs (`sudo apt install …`) kimásolható. |
 | macOS | Aláírás nélkül nem tud magától frissülni: a **Letöltés** gomb a géphez illő `.dmg`-t tölti le a böngészőben. Lépj ki az appból, nyisd meg a fájlt, húzd a Hasznót az Alkalmazások mappába, és válaszd a Cserét. |
 
@@ -187,9 +191,13 @@ pnpm dist:linux     # helyi .deb + AppImage a release/ mappába
 1. A `package.json`-ban emeld a `version` mezőt (pl. `0.2.0` → `0.2.1`), és mergeld a `main`-be (PR-en át).
 2. A **Release** workflow (`.github/workflows/release.yml`) észreveszi, hogy ehhez a verzióhoz még nincs kiadás, és:
    - piszkozatot nyit `vX.Y.Z` néven, automatikus változáslistával;
-   - lefuttatja a teszteket, majd párhuzamosan megépíti a **Windows `.exe`**, a **Linux `.deb` + AppImage** és a **macOS** csomagot;
-   - ha mindhárom sikerült, közzéteszi a kiadást. A futó appok ettől kezdve egy órán belül felajánlják a frissítést.
-3. Ha bármelyik platform elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést.
+   - lefuttatja a teszteket, majd párhuzamosan megépíti a **Windows `.exe`** és a **Linux `.deb` + AppImage** csomagot;
+   - ha mindkettő sikerült, közzéteszi a kiadást. A futó appok ettől kezdve egy órán belül letöltik.
+3. A **macOS** csomagot a **Release macOS** workflow teszi hozzá, amint a GitHub ad hozzá Mac-gépet; addig a Mac-letöltés
+   az előző verziót adja. Béta verzióból nem készül macOS csomag,
+   és a fokozatos kiadás a Macre nem érvényes.
+4. Ha a Windows vagy a Linux elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést. Az elbukott vagy
+   elakadt részt a **Release retry** workflow magától újraindítja, legfeljebb kétszer.
 
 Kézi `vX.Y.Z` tag és kézi indítás (Actions → Release → Run workflow) is működik. Ugyanaz a verzió soha nem jelenik meg kétszer.
 A `-beta.1` végű verziók előzetes kiadásként jelennek meg: csak azok kapják meg, akik a
@@ -197,6 +205,12 @@ A `-beta.1` végű verziók előzetes kiadásként jelennek meg: csak azok kapj�
 
 **Fokozatos kiadás:** Actions → Release → Run workflow, `rollout` = pl. `10`. Ekkor a felhasználók ~10%-a kapja meg
 az új verziót (gépenként állandó sorsolással). Bővítés később: Actions → **Rollout** → tag + új százalék (`100` = mindenki).
+
+## A haszno.com kiadása az appból
+
+**Súgó → Kiadás…**: mi van most élesben, mi vár kiadásra, mikor jön a következő automatikus kiadás, és egy gomb, amely
+azonnal elindítja. Csak azon a gépen látszik, amelyik a haszno.com-ot kiadja (`~/.local/share/haszno-release`); ugyanazt a
+szolgáltatást indítja, mint az időzítő, ezért minden ellenőrzés lefut, és két kiadás nem futhat egyszerre.
 
 ---
 

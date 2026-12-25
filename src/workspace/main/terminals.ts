@@ -70,6 +70,8 @@ interface StartOptions { worktreeId: string; kind: TerminalKind; cwd: string; co
 
 export function installTerminals(main: WorkspaceMainContext, lookup: () => WorktreeLookup): {
   hasRunning(worktreeId: string): boolean
+  /** A shell runs a program, or an agent is in the middle of something. A resting agent's conversation is resumed. */
+  working(): boolean
   dispose(): void
   start(o: { worktreeId: string; kind: 'claude' | 'codex'; prompt: string }): Promise<TerminalInfo>
   /** A view of a tmux session. It belongs to no worktree and is not restored. */
@@ -270,6 +272,14 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   return {
     hasRunning: (worktreeId) => [...all.values()].some((t) => t.info.worktreeId === worktreeId && t.info.running),
     start: (o) => start({ ...o, cwd: lookup().worktreePath(o.worktreeId) }),
+    working: () => [...all.values()].some((t) => {
+      if (!t.info.running || t.info.worktreeId === ATTACHED) return false
+      if (t.info.agent) return t.info.activity === 'working' || t.info.activity === 'waiting' || Date.now() - t.outputAt < 60_000
+      // The program in front; Windows only knows the shell, so a shell there always counts.
+      if (process.platform === 'win32' || !/^-?((ba|z|fi|da|k|c|tc|pw)?sh|nu)$/.test(path.basename(t.pty.process))) return true
+      // What it left running in the background (Linux tells).
+      try { return readFileSync(`/proc/${t.pty.pid}/task/${t.pty.pid}/children`, 'utf8').trim() !== '' } catch { return false }
+    }),
     attach: ({ cwd, ...attach }) => start({ worktreeId: ATTACHED, kind: 'shell', cwd, attach }),
     isRunning: (id) => all.get(id)?.info.running ?? false,
     claudeUsage: () => usage,
