@@ -53,6 +53,8 @@ export function installAutoRestart(
     seen.add(w)
     w.on('show', () => { hiddenSince = null })
     const wc = w.webContents
+    // The restart was refused: the next start is an ordinary one.
+    wc.on('will-prevent-unload', () => fs.rmSync(markFile(userData), { force: true }))
     // Paste counts too: its key is one character long.
     wc.on('before-input-event', (_e, input) => {
       if (input.type === 'keyDown' && (input.key.length === 1 || ['Process', 'Backspace', 'Delete'].includes(input.key))) typed = true

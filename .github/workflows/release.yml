@@ -85,10 +85,13 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: false
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
       - uses: pnpm/action-setup@v4
+        timeout-minutes: 5
         with:
           version: 10
       - uses: actions/setup-node@v4
+        timeout-minutes: 5
         with:
           node-version: 22
           cache: 'pnpm'

@@ -249,6 +249,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   function install(): void {
     if (!autoUpdater || status.state !== 'downloaded' || quitRequested && Date.now() - quitAt < QUIT_RETRY_AFTER_MS) return
     quitRequested = true
+    // A failure must be seen, also after a download nobody asked for.
+    userInitiated = true
     quitAt = Date.now()
     if (quitTimer) clearTimeout(quitTimer)
     scheduler.stop()

@@ -881,7 +881,8 @@ if (!lockInstance()) {
   })
 
   app.on('will-quit', () => {
-    if (relaunchAtQuit && process.env.APPIMAGE) app.relaunch({ execPath: process.env.APPIMAGE })
+    // Without the arguments of this start (--hidden, an old haszno:// link).
+    if (relaunchAtQuit && process.env.APPIMAGE) app.relaunch({ execPath: process.env.APPIMAGE, args: [] })
   })
 
   app.on('window-all-closed', () => {

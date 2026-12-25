@@ -401,6 +401,19 @@ test('updater: a check asked for during a quiet download shows it', async (t) =>
   updater.stop()
 })
 
+test('updater: a failed install is shown, also after a quiet download', async (t) => {
+  const { fake, updater } = setup('AppImage', true)
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await background(updater, t)()
+  fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/a.AppImage' })
+  // electron-updater catches the failure itself and only emits it.
+  fake.quitAndInstall = () => void fake.emit('error', new Error('EACCES'))
+  updater.quitAndInstall()
+  const st = updater.getStatus()
+  assert.equal(st.state === 'error' && st.userInitiated, true)
+  updater.stop()
+})
+
 test('updater: an installed update is never installed twice, only restarted', async (t) => {
   let restarts = 0
   const { fake, updater } = setup('AppImage', true, () => void restarts++)
