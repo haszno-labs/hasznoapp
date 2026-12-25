@@ -9,7 +9,12 @@ import { git } from './repos'
 
 async function folders(t: TestContext): Promise<{ repo: string; tools: string }> {
   const root = await mkdtemp(join(tmpdir(), 'haszno-program-'))
-  t.after(() => rm(root, { force: true, recursive: true }))
+  const before = process.cwd()
+  // Windows removes no folder that a program still stands in, and hooks run in the order they were set.
+  t.after(async () => {
+    process.chdir(before)
+    await rm(root, { force: true, recursive: true })
+  })
   const [repo, tools] = [join(root, 'repo'), join(root, 'tools')]
   for (const [dir, text] of [[repo, 'repo'], [tools, 'tools']]) {
     await mkdir(dir)
@@ -20,9 +25,7 @@ async function folders(t: TestContext): Promise<{ repo: string; tools: string }>
 
 test('on Windows a program comes from a full folder of PATH only', async (t) => {
   const { repo, tools } = await folders(t)
-  const before = process.cwd()
   process.chdir(repo)
-  t.after(() => process.chdir(before))
   assert.equal(programFile('git', { PATH: `;.;repo;"${tools}"` }, 'win32'), join(tools, 'git.exe'))
   assert.equal(programFile('git', { PATH: ';.' }, 'win32'), null)
   assert.equal(programFile('gh', { PATH: tools }, 'win32'), null)
