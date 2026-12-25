@@ -30,7 +30,7 @@ import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type Ma
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
-import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
+import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
@@ -143,6 +143,8 @@ export interface BlueDeps {
   projects?: () => Promise<{ name: string; path: string }[]>
   /** Instead of asking GitHub; for tests. */
   ownPulls?: (folders: readonly string[]) => Promise<OwnPull[]>
+  /** The app itself: its version, and the owner's wish from the phone for the newer one. */
+  app?: { info(): PhoneApp; update(): Promise<void> }
   /** The small window: its state, and what it shows. */
   extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
 }
@@ -152,6 +154,8 @@ export function teamEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
 }
 
+/** So long after the last word BLUE counts as resting, and so long when it has agents' work to check. */
+const QUIET_MS = 2 * 60_000, QUIET_WORK_MS = 30 * 60_000
 /** What a worker needs beside the owner's own programs. */
 const WORKER_MB = 900
 /** In MB; null where the system does not say (elsewhere "free" leaves out what can be freed at once). */
@@ -164,7 +168,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(): boolean; ready: Promise<void> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -2952,7 +2956,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const its = memberId(r!.id, id), at = since(its)
         return { id: its, ...(at ? { since: at } : {}) }
       }
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels })) }
+      return { takesPictures: true, ...(deps.app ? { app: deps.app.info() } : {}), ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels })) }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -2985,6 +2989,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       if (c.kind === 'reply') return replyTo(c.ask!, c.text, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
+      if (c.kind === 'update') {
+        if (!deps.app) throw new UserError('Ez az app nem tudja magát frissíteni.')
+        if (deps.app.info().here) throw new UserError('Ezt a verziót a gépnél kell telepíteni.')
+        return deps.app.update()
+      }
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
       if (c.kind === 'stop') return stop()
@@ -3099,8 +3108,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   return {
     ready,
-    /** A run is going on: the app must not restart now. */
-    busy: (): boolean => starting || run()?.state === 'running',
+    /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
+     *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
+    busy: (asked = false): boolean => {
+      const r = run()
+      if (starting || ownerRetries.size > 0) return true
+      if (r?.state !== 'running') return false
+      if (r.agents.find((a) => a.id === BLUE_ID)?.state === 'working' || activeWorkers(r).some((a) => a.state === 'working') || r.ideas?.state === 'running') return true
+      if (asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || planOpen) return true
+      // What the agents of this run began with is known to this app only: BLUE may still check or merge their work.
+      const quiet = marks.size > 0 || agentTrees.size > 0 ? QUIET_WORK_MS : QUIET_MS
+      return !asked && now() - Date.parse(r.messages.at(-1)?.at ?? r.createdAt) < quiet
+    },
     dispose() {
       if (!disposed) saveNow()
       disposed = true

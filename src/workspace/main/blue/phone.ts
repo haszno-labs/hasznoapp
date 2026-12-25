@@ -63,6 +63,7 @@ export interface PhoneState {
   pulls?: OwnPull[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
+  app?: PhoneApp
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
@@ -74,8 +75,10 @@ export interface PhoneState {
 }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
-/** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
+/** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
+export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
+/** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'update'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -210,9 +213,9 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'update')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
-  if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
+  if (v.kind === 'stop' || v.kind === 'update') return { id: v.id, kind: v.kind, text: '', shop: null }
   if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
   const text = cleanText(v.text, 4000)
   if (v.kind === 'reply') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'reply', text, shop: null, ask: v.ask.toLowerCase() } : null
@@ -283,7 +286,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity
   /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
-  let pullsUntil = -Infinity
+  let pullsUntil = -Infinity, appUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -323,6 +326,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     missed.clear()
     noPicturesUntil = -Infinity
     pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity
+    appUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -410,6 +414,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
     if (deps.now() < pullsUntil) delete state.pulls
+    if (deps.now() < appUntil) delete state.app
     if (deps.now() < Math.max(untimedUntil, leanUntil, plainUntil)) {
       state.agents = state.agents.map(({ name, page, state }) => ({ name, page, state }))
       if (state.panels) state.panels = state.panels.map(({ name, state, project, doing }) => ({ name, state, ...(project ? { project } : {}), ...(doing ? { doing } : {}) }))
@@ -456,6 +461,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     }
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
+    if (status === 400 && state.app) { appUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.chats || state.ideas || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
@@ -506,7 +512,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'update' && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }

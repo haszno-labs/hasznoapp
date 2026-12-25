@@ -173,12 +173,15 @@ A panel jelzi, ha valami hiányzik („bekötve / nincs beállítva / frissítsd
 
 ## Frissítés
 
-Az app indításkor és utána óránként megnézi, van-e új verzió. Windowson és Linux AppImage-ben **kattintás nélkül**
-letölti és telepíti: újraindul, ha legalább 5 perce a tálcán van, vagy ha 30 perce senki nem nyúlt a géphez. Nem indul
-újra, amíg BLUE vagy egy terminál dolgozik, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
-a nyitott oldalon;
-ilyenkor kilépéskor települ, vagy azonnal az **Újraindítás** gombra. Kikapcsolható:
-**Beállítások → Automatikus frissítés**; ekkor a **Frissítés** gombra vár.
+Az app indításkor és utána 10 percenként megnézi, van-e új verzió. Windowson és Linux AppImage-ben **kattintás nélkül**
+letölti és telepíti: újraindul, ha legalább 1 perce a tálcán van, vagy ha 10 perce senki nem nyúlt a géphez. A nyitott
+munkaterület az újraindulás után újra megnyílik. Nem indul újra, amíg BLUE, a csapata, egy általa követett ügynök vagy egy
+terminál dolgozik, kérés vár a válaszodra, letöltés fut, más Haszno-ablak is nyitva van, vagy nem mentett módosítás van
+a nyitott oldalon; ilyenkor kilépéskor települ, vagy azonnal az **Újraindítás** gombra. Ha BLUE feladata nyitva van, de épp
+pihen, az nem akadály: az utolsó üzenete után 2 perccel (ha a csapata munkáját még átnézheti, 30 perccel) mehet, és
+az újraindulás után ugyanott folytatja. Kikapcsolható: **Beállítások → Automatikus frissítés**; ekkor a **Frissítés** gombra vár.
+Telefonról: a BLUE-lista alján látszik, melyik verzió fut a gépen, és a **Frissítés most** gomb nem vár a csendes percekre,
+csak a futó munkára (kikapcsolt automatikus frissítésnél is). A `.deb` és a macOS-es app itt is a gépnél telepíthető.
 Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** billentyű mutatja).
 
 | Telepítés módja | Hogyan frissül |

@@ -801,3 +801,31 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   assert.deepEqual(await on(), [false, false])
   await r.call('blue.phone', false)
 }))
+
+test('„Frissítés most” on the phone asks the app for the new version, unless that needs the owner at the computer', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.app !== undefined)
+  assert.deepEqual(r.phone.state!.app, { version: '0.8.13', asked: false, next: '0.8.14' })
+  r.knobs.inbox.push({ id: id(41), kind: 'update', text: '', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(41)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(41))!.ok, r.wanted()], [true, 1])
+  r.knobs.updateHere = true
+  r.knobs.inbox.push({ id: id(42), kind: 'update', text: '', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(42)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(42))!.ok, r.wanted()], [false, 1])
+  await r.call('blue.phone', false)
+}))
+
+test('a run at rest does not hold back the new version; work and an open ask do', { skip }, (t) => rig(t, false, async (r) => {
+  assert.deepEqual([r.busy(), r.busy(true)], [true, true])
+  const runs = path.join(r.box, 'blue', 'runs')
+  writeFileSync(path.join(runs, (await r.state()).run!.id, 'blue', 'activity'), 'done')
+  await until(t, async () => (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working')
+  // Just spoken: only the owner's own wish is quicker.
+  assert.deepEqual([r.busy(), r.busy(true)], [true, false])
+  r.knobs.skew += 2 * 60_000 + 1000
+  assert.equal(r.busy(), false)
+  await r.tool('interrupt_machine', ONE)
+  assert.equal((await r.asks()).length, 1)
+  assert.deepEqual([r.busy(), r.busy(true)], [true, true])
+}))
