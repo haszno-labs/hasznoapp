@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, parsePrompt, parseWorkers, titleState } from './machine'
+import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, PanelLeft, parsePrompt, parseWorkers, titleState } from './machine'
 
 test('an agent counts only while it has the terminal', () => {
   const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
@@ -155,12 +155,37 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
     assert.equal(on('display-message', '-p', '-t', 'a:', '#{window_index}'), '0')
 
+    // With cue: the folder's profile is named and no menu can open, on the owner's yes also another profile and account.
+    const cue = program('cue', `case "$1" in
+  current) echo '{"profile":"core"}' ;;
+  list) echo '[{"name":"core"},{"name":"haszno-dev"}]' ;;
+  launch) echo "$CLAUDE_CONFIG_DIR $*" >> '${box}/launched'; exec claude ;;
+esac`)
+    mkdirSync(path.join(box, '.claude-accounts', 'claude4'), { recursive: true })
+    writeFileSync(path.join(box, '.claude-accounts', 'claude4', '.credentials.json'), '{}')
+    const withCue = createMachine({ ...deps, cue })
+    await withCue.close((await withCue.open({ ...task, folder: '~/work' })).id)
+    await withCue.close((await withCue.open({ ...task, folder: '~/work', profile: 'haszno-dev', account: 'claude4' })).id)
+    assert.deepEqual(readFileSync(path.join(box, 'launched'), 'utf8').trimEnd().split('\n'), [
+      ' launch claude --cue-profile core --disable-mcp none',
+      `${box}/.claude-accounts/claude4 launch claude --cue-profile haszno-dev --disable-mcp none`
+    ])
+    for (const wrong of [{ profile: 'nincs' }, { profile: 'core; id' }, { account: '../claude4' }, { account: 'claude9' }]) await assert.rejects(withCue.open({ ...task, folder: '~/work', ...wrong }), /no such/)
+    await assert.rejects(m.open({ ...task, folder: '~/work', profile: 'core' }), /cue is not installed/)
+    assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
+
     // A question or an ended program: the panel stays, and the error says what is there.
     folder('trust', 'Do you trust this folder?\n❯ 1. Yes\n  2. No')
     await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/)
     writeFileSync(path.join(folder('full'), 'exit'), '')
     await assert.rejects(m.open({ ...task, folder: '~/full' }), /program ended[^]*too many agents/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 4)
+    // Stopped while it waits: the caller hears that a panel is there. Refused before that: it hears that none is.
+    let looks = 0
+    const stopped = await m.open({ ...task, folder: '~/work' }, () => looks++ < 1).catch((err: unknown) => err)
+    assert.ok(stopped instanceof PanelLeft && /^Stopped/.test(stopped.message))
+    on('kill-pane', '-t', stopped.id.split(':')[2]!)
+    await assert.rejects(m.open({ ...task, folder: '/usr' }), (err: unknown) => !(err instanceof PanelLeft))
 
     // The owner's own panels, one working and one asking.
     const panel = async (name: string, screen: string): Promise<{ id: string; pane: string; keys: () => string }> => {

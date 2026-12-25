@@ -7,6 +7,8 @@ export interface MenuActions {
   settingsItems(): MenuItemConstructorOptions[]
   openWhatsNew(): void
   openDiagnostics(): void
+  /** Undefined where Haszno is not released from: no menu item. */
+  openRelease?: () => void
   toggleAgent(): void
   openWorkspace(): void
   /** The workspace on BLUE's page. */
@@ -53,6 +55,7 @@ export function buildMenu(actions: MenuActions): Menu {
         { label: 'BLUE', accelerator: 'CmdOrCtrl+Shift+A', click: () => actions.toggleAgent() },
         { label: 'Újdonságok', click: () => actions.openWhatsNew() },
         { label: 'Diagnosztika', click: () => actions.openDiagnostics() },
+        ...(actions.openRelease ? [{ label: 'Kiadás…', click: actions.openRelease }] : []),
         {
           label: 'Névjegy',
           click: () => {
