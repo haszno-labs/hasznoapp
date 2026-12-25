@@ -31,7 +31,7 @@ import { createMachine, hideSecrets, LEAVE_IT, NotTaken, PanelBusy, PanelLeft, t
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
-import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
+import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { isMp4, VIDEO_BYTES_MAX, VIDEOS_MAX, videoSteps, type Film } from './video'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
@@ -162,6 +162,8 @@ export interface BlueDeps {
   workflowMs?: number
   /** Instead of asking GitHub; for tests. */
   ownPulls?: (folders: readonly string[]) => Promise<OwnPull[]>
+  /** The app itself: its version, and the owner's wish from the phone for the newer one. */
+  app?: { info(): PhoneApp; update(): Promise<void> }
   /** The small window: its state, and what it shows. */
   extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
 }
@@ -172,6 +174,8 @@ export function teamEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(Object.entries(terminalEnv(env)).filter(([k]) => !/token|key|secret|password|^GIT_CONFIG_(?:COUNT|VALUE_|PARAMETERS)/i.test(k) && k !== 'TMUX' && k !== 'TMUX_PANE'))
 }
 
+/** So long after the last word BLUE counts as resting, and so long when it has agents' work to check. */
+const QUIET_MS = 2 * 60_000, QUIET_WORK_MS = 30 * 60_000
 /** What a worker needs beside the owner's own programs. */
 const WORKER_MB = 900
 /** In MB; null where the system does not say (elsewhere "free" leaves out what can be freed at once). */
@@ -184,7 +188,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(): boolean; ready: Promise<void> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -1271,14 +1275,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   const flows = createWorkflows({
     find: () => deps.find('fcc-worker'), env: teamEnv(process.env), now, log: main.log, lookMs: deps.workflowMs,
-    tree: (folder, name) => trees.create(folder, name),
-    tidy: async (tree) => (await trees.removeUntouched(tree)).removed,
+    tree: async (folder, name) => { const tree = await trees.create(atHome(folder), name); return { path: tree.path, at: placeIn(tree) } },
+    tidy: async (tree) => (await works.clear(tree, await machine())).removed,
     get: () => run()?.workflow,
     set: (workflow) => patch({ workflow }),
-    save: () => { saveNow() },
-    stuck: () => {
+    save: saveNow,
+    stuck: (id) => {
       const text = 'A munkafolyamat egy vagy több ügynökét nem sikerült leállítani, lehet, hogy még dolgozik. A gépeden a „fcc-worker status” parancs mutatja, melyik.'
-      if (run()) note('app', 'owner', text)
+      // None of BLUE's words: also for the phone, where the stop may have come from.
+      if (run()?.workflow?.id === id) note('app', 'owner', text, 'message', { local: false })
       main.notify('Nem állt le minden ügynök', text)
     }
   })
@@ -1286,12 +1291,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const FLOW_RUNS = 'A workflow is running. End your turn: you are told when it is over. stop_workflow ends it.'
   async function proposeWorkflow(m: Machine, args: Record<string, unknown>): Promise<ToolResult> {
     const began = era
+    if (run()?.state !== 'running') return refused('This run is over.')
     if (flowRuns()) return refused(FLOW_RUNS)
     if (asks.some((a) => a.kind === 'machine' && a.action === 'workflow')) return refused('The owner has a workflow to decide on already. End your turn and wait.')
     if (!await deps.find('fcc-worker')) return refused('The fcc-worker program, which runs the agents of a workflow, is not installed on this computer. Use propose_plan or start_machine, and tell the owner.')
     const ask = workflowAsk(args, (folder) => m.folder(folder))
     if (typeof ask === 'string') return refused(ask)
     const all = ask.phases.flatMap((p) => p.agents), paid = all.filter((a) => !a.free).length
+    // Whoever writes gets a work tree of its own, by the rules of start_machine.
+    const stands = await Promise.all(all.map((a) => a.write && !a.on ? works.stand(atHome(a.folder)) : null))
+    for (const [i, a] of all.entries()) { const never = noTree(stands[i]); if (never) return refused(`${a.name}: ${never.line} Nobody can write there in a workflow: use start_machine without ownTree for that one.`) }
+    const left = stands.some((s) => s?.dirty)
     // Only the plan counts here: the program itself waits while memory is short.
     if (paid) { const room = await limits.mayStart('claude', 0, true); if (!room.ok) return refused(`${room.told} Leave out claude, so that they run on the free models.`) }
     if (era !== began) throw new UserError(GONE)
@@ -1300,9 +1310,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       ask.phases.length > 1 ? 'BLUE ezeket az ügynököket a háttérben indítaná a gépeden: egy fázison belül egyszerre dolgoznak, a következő fázis pedig megkapja az előzőek válaszait.' : 'BLUE ezeket az ügynököket egyszerre, a háttérben indítaná a gépeden.',
       paid === all.length ? 'Mind a Claude-előfizetésed keretéből dolgozik.' : paid ? `${paid} ügynök a Claude-előfizetésed keretéből, a többi ingyenes modellen dolgozik.` : 'Mind ingyenes modellen dolgozik, a Claude-keretedből semmi nem fogy.',
       all.some((a) => a.write) ? 'Aki írhat, saját git-munkafát kap; a te mappád és a főág nem változik.' : 'Egyikük sem írhat fájlt.'
-    ].join(' ')
+    ].join(' ') + (left ? LEFT : '')
     const said = `${title} (${all.map((a) => `${a.name}: ${a.folder}`).join('; ')})`
-    return actOut({ action: 'workflow', title, why, risk: 'normal', details: [], phases: ask.phases }, said, async (theirs) => {
+    return warned(await actOut({ action: 'workflow', title, why, risk: 'normal', details: [], phases: ask.phases }, said, async (theirs) => {
       if (flowRuns()) throw new UserError('A workflow is running already.')
       if (era !== began || run()?.state !== 'running') throw new UserError(GONE)
       // The yes may have come much later.
@@ -1315,7 +1325,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }, () => era === began)
       return 'It is running, and the owner sees it live. You are told when it is over; do not poll.'
       // Always asked: these agents have no panel in which the owner could say no later.
-    }, undefined, { title, why, risk: 'normal', details: workflowDetails(ask.phases) }, true)
+    }, undefined, { title, why, risk: 'normal', details: workflowDetails(ask.phases) }, true), left ? LEFT_TOLD : '')
   }
   function readWorkflow(args: Record<string, unknown>): ToolResult {
     const w = run()?.workflow
@@ -1406,7 +1416,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     gh: () => workGh ??= deps.find('gh').catch(() => null).then((gh) => createGh({ env: teamEnv(process.env), gh })),
     projects: async () => await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? [],
     room: (program) => roomFor(program),
-    inUse: (tree) => run()?.workflow?.state === 'running' && run()!.workflow!.phases.some((p) => p.agents.some((a) => a.tree === tree)),
+    inUse: (tree) => flows.holds(tree),
     terminals: () => deps.appFolders?.() ?? [],
     changed: () => phone?.poke(),
     log: main.log
@@ -3314,7 +3324,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const its = memberId(r!.id, id), at = since(its)
         return { id: its, ...(at ? { since: at } : {}) }
       }
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...(work.length ? { work } : {}), ...phoneView({ run: r && !fromAfar() ? { ...r, workflow: undefined } : r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      return { takesPictures: true, ...(deps.app ? { app: deps.app.info() } : {}), ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...(work.length ? { work } : {}), ...phoneView({ run: r && !fromAfar() ? { ...r, workflow: undefined } : r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -3349,6 +3359,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'choose') return chooseThere(c.ask!, c.text, alive)
       if (c.kind === 'tell') return tellThere(c.ask!, c.text, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
+      if (c.kind === 'update') {
+        if (!deps.app) throw new UserError('Ez az app nem tudja magát frissíteni.')
+        if (deps.app.info().here) throw new UserError('Ezt a verziót a gépnél kell telepíteni.')
+        return deps.app.update()
+      }
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
       if (c.kind === 'stop') return stop()
@@ -3468,8 +3483,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   return {
     ready,
-    /** A run is going on: the app must not restart now. */
-    busy: (): boolean => starting || run()?.state === 'running',
+    /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
+     *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
+    busy: (asked = false): boolean => {
+      const r = run()
+      // These live in this app's memory only, also after the run has ended.
+      if (starting || flowRuns() || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || retries.size > 0 || followed.size > 0 || awaited.size > 0 || planOpen || grantNow() || phone?.busy()) return true
+      if (r?.state !== 'running') return false
+      if (r.agents.find((a) => a.id === BLUE_ID)?.state === 'working' || activeWorkers(r).some((a) => a.state === 'working') || r.ideas?.state === 'running') return true
+      // What the agents of this run began with is known to this app only: BLUE may still check or merge their work.
+      const quiet = marks.size > 0 || agentTrees.size > 0 ? QUIET_WORK_MS : QUIET_MS
+      return !asked && now() - Date.parse(r.messages.at(-1)?.at ?? r.createdAt) < quiet
+    },
     dispose() {
       if (!disposed) saveNow()
       disposed = true

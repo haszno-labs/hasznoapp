@@ -28,10 +28,10 @@ export function useHasznoProjects(count: number | null, onAdded: () => Promise<v
   // Also after a project was added or taken off the list by hand.
   useEffect(() => { if (ready) void look() }, [ready, count, look])
   useEffect(() => {
-    const again = (): void => { if (Date.now() - last.current > AGAIN_MS) void look() }
+    const again = (): void => { if (ready && Date.now() - last.current > AGAIN_MS) void look() }
     window.addEventListener('focus', again)
     return () => window.removeEventListener('focus', again)
-  }, [look])
+  }, [ready, look])
 
   const add = async (names: string[]): Promise<void> => {
     try {

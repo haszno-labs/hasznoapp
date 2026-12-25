@@ -6,14 +6,14 @@ import { buildLinuxInstallCommand, shellQuote } from './linux-install-command'
 import { readLinuxPackageType, parsePackageTypeMarker } from './linux-package-type'
 import { backoffDelayMs, createScheduler, RETRY_BASE_MS, RETRY_MAX_MS } from './scheduling'
 
-const H = 60 * 60 * 1000
+const H = 60 * 60 * 1000, TEN = 10 * 60 * 1000
 const all = (name: string): string => `/usr/bin/${name}`
 
 test('backoff: 1h, 2h, 4h, capped 6h', () => {
-  assert.equal(RETRY_BASE_MS, H)
+  assert.equal(RETRY_BASE_MS, TEN)
   assert.equal(RETRY_MAX_MS, 6 * H)
-  assert.deepEqual([1, 2, 3, 4, 5, 100, 1e9].map(backoffDelayMs), [H, 2 * H, 4 * H, 6 * H, 6 * H, 6 * H, 6 * H])
-  assert.equal(backoffDelayMs(0), H)
+  assert.deepEqual([1, 2, 3, 6, 7, 100, 1e9].map(backoffDelayMs), [TEN, 2 * TEN, 4 * TEN, 32 * TEN, 6 * H, 6 * H, 6 * H])
+  assert.equal(backoffDelayMs(0), TEN)
 })
 
 test('scheduler: first check 10s, hourly after success, backoff after failure, stop clears', async () => {
@@ -40,11 +40,11 @@ test('scheduler: first check 10s, hourly after success, backoff after failure, s
   s.start()
   assert.equal(timers[0].ms, 10_000)
   await fire()
-  assert.equal(timers[1].ms, H)
+  assert.equal(timers[1].ms, TEN)
   await fire()
-  assert.equal(timers[2].ms, 2 * H)
+  assert.equal(timers[2].ms, 2 * TEN)
   await fire()
-  assert.equal(timers[3].ms, H)
+  assert.equal(timers[3].ms, TEN)
   s.stop()
   assert.equal(timers[3].cleared, true)
 })
@@ -352,7 +352,7 @@ function background(updater: ReturnType<typeof createUpdater>, t: TestContext): 
   updater.start()
   let first = true
   return async () => {
-    t.mock.timers.tick(first ? 10_000 : H)
+    t.mock.timers.tick(first ? 10_000 : TEN)
     first = false
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
   }

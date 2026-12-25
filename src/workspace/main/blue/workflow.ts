@@ -122,17 +122,17 @@ export interface WorkflowDeps {
   /** The fcc-worker program; null when it is not installed. */
   find(): Promise<string | null>
   env: Record<string, string>
-  /** A git work tree of its own for one that writes. */
-  tree(folder: string, name: string): Promise<{ path: string; branch: string }>
+  /** A git work tree of its own for one that writes. at: where in it the work goes on, when that is not its top. */
+  tree(folder: string, name: string): Promise<{ path: string; at?: string }>
   /** Removes it when nothing was done in it; true: it is gone. */
   tidy(tree: string): Promise<boolean>
   /** What the owner sees; it is saved with the run. */
   get(): BlueWorkflow | undefined
   set(w: BlueWorkflow): void
-  /** Writes that to the disk at once. */
-  save(): void
-  /** After a stop: some of its agents may still be at work. */
-  stuck(): void
+  /** Writes that to the disk at once; false: it could not. */
+  save(): boolean
+  /** After a stop: some agents of this workflow may still be at work. */
+  stuck(id: string): void
   now(): number
   log(message: string, err?: unknown): void
   lookMs?: number
@@ -144,14 +144,21 @@ export interface Workflows {
   stop(): boolean
   /** The app closes: it stays saved as running, so the next start knows that it was cut off. */
   leave(): void
-  /** One of its agents, by the id in the machine's list. */
+  /** One of its agents, by the id in the machine's list; also after a stop, until it has surely ended. */
   owns(id: string): boolean
+  /** An agent of it works in this work tree, or may still. */
+  holds(tree: string): boolean
   /** The whole answers of the last one, gone with the app. */
   answers(): readonly Answer[]
 }
 
 export function createWorkflows(deps: WorkflowDeps): Workflows {
-  let job: { end: AbortController; mark: string } | null = null
+  interface Job { id: string; mark: string; end: AbortController; /** By the name of the agent it was made for. */ trees: Map<string, { path: string; at: string }> }
+  let job: Job | null = null, closed = false
+  /** Stopped, but its agents have not surely ended: by the mark, the work trees they may still be in. */
+  const ending = new Map<string, readonly string[]>()
+  /** Nobody of the workflow is in it any more: it may be removed. */
+  const left = new Set<string>()
   let answers: Answer[] = []
   const at = (): string => new Date(deps.now()).toISOString()
   const call = (fcc: string, args: string[]): Promise<string> => new Promise((resolve, reject) => {
@@ -176,8 +183,32 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
     }
     return clear === 2
   }
-  const halt = (mark: string, known: readonly string[]): void => {
-    void deps.find().then((fcc) => fcc ? endAll(fcc, mark, known) : false).catch((err: unknown) => { deps.log('blue: workflow stop', err); return false }).then((sure) => { if (!sure) deps.stuck() })
+  /** Removes the work trees in which nothing was done, once nobody is in them. */
+  async function tidy(trees: readonly string[]): Promise<void> {
+    for (const tree of trees) {
+      left.add(tree)
+      const gone = await deps.tidy(tree).catch((err: unknown) => { deps.log('blue: workflow tree', err); return false })
+      left.delete(tree)
+      const w = deps.get()
+      if (gone && w?.phases.some((p) => p.agents.some((a) => a.tree === tree))) deps.set({ ...w, phases: w.phases.map((p) => ({ ...p, agents: p.agents.map(({ tree: its, ...a }) => its && its !== tree ? { ...a, tree: its } : a) })) })
+    }
+  }
+  /** Ends its agents. Until that is sure their work trees stay, and nobody else gives them work: when it is not at once, it is
+   *  tried again from time to time, and the work trees are tidied then. */
+  async function end(o: { id: string; mark: string; known: readonly string[]; trees: readonly string[] }): Promise<boolean> {
+    ending.set(o.mark, o.trees)
+    const sure = (): Promise<boolean> => deps.find().then((fcc) => fcc ? endAll(fcc, o.mark, o.known) : false).catch((err: unknown) => { deps.log('blue: workflow stop', err); return false })
+    if (await sure()) return ending.delete(o.mark)
+    if (closed) return false
+    deps.stuck(o.id)
+    void (async () => {
+      do await new Promise((done) => setTimeout(done, (deps.lookMs ?? LOOK_MS) * 20).unref())
+      while (!closed && !await sure())
+      if (closed) return
+      ending.delete(o.mark)
+      await tidy(o.trees)
+    })()
+    return false
   }
   async function sweep(): Promise<void> {
     for (const name of await readdir(tmpdir())) {
@@ -188,13 +219,13 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
   }
   void sweep().catch((err: unknown) => deps.log('blue: workflow files', err))
 
-  async function runPhase(fcc: string, mark: string, ask: WorkflowAsk, p: number, folders: (string | null)[], signal: AbortSignal, set: (i: number, to: Partial<BlueWorkflowAgent>) => void, missing: string[]): Promise<void> {
+  async function runPhase(fcc: string, { id, mark, end: { signal }, trees }: Job, ask: WorkflowAsk, p: number, folders: (string | null)[], set: (i: number, to: Partial<BlueWorkflowAgent>) => void, missing: string[]): Promise<void> {
     const { agents } = ask.phases[p]!
     const nameOf = (i: number): string => `${mark}-${p + 1}-${i + 1}`
     const states = agents.map((_, i): State => folders[i] === null ? 'skipped' : 'waiting')
     const earlier = [...answers]
     const box = await mkdtemp(path.join(tmpdir(), BOX))
-    let child: ReturnType<typeof spawn> | null = null, left: { code: number | null } | null = null
+    let child: ReturnType<typeof spawn> | null = null, exit: { code: number | null } | null = null
     try {
       const rows: string[] = []
       for (const [i, a] of agents.entries()) {
@@ -211,8 +242,8 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
       const hear = (d: Buffer): void => { words = (words + d.toString()).slice(-4000) }
       child.stdout?.on('data', hear)
       child.stderr?.on('data', hear)
-      child.on('error', (err) => { deps.log('blue: workflow', err); left ??= { code: null } })
-      child.on('close', (code) => { left ??= { code } })
+      child.on('error', (err) => { deps.log('blue: workflow', err); exit ??= { code: null } })
+      child.on('close', (code) => { exit ??= { code } })
 
       const ids: string[] = []
       const until = deps.now() + PHASE_MS
@@ -220,18 +251,21 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
         await wait(deps.lookMs ?? LOOK_MS, signal)
         if (signal.aborted) return
         // Asked first whether the program has left: what the list says after that is final.
-        const gone = left as { code: number | null } | null
+        const gone = exit as { code: number | null } | null
         const seen = await call(fcc, ['status']).then(parseWorkers, () => null)
         if (signal.aborted) return
         blind = seen ? 0 : blind + 1
         const late = deps.now() > until
+        /** The program has gone, and nothing tells how its agents are: they may well be at work. */
+        const lost = !!gone && !seen && blind > 5
+        const known = ids.filter((x, i) => x && !over(states[i]!))
         for (const [i] of agents.entries()) {
           if (over(states[i]!)) continue
           const w = seen?.find((x) => isNamed(x.id, nameOf(i)))
           if (w && ids[i] !== w.id) set(i, { worker: ids[i] = w.id })
           let state: State = w ? stateOf(w.state) : states[i]!
           // It has left the list, or was never on it: the program's own end tells how that was.
-          if (!w && gone && (seen || blind > 5)) state = ids[i] && gone.code === 0 ? 'done' : 'failed'
+          if (!w && (lost || (gone && seen))) state = ids[i] && gone.code === 0 ? 'done' : 'failed'
           if (late && !over(state)) state = 'failed'
           if (over(state) && ids[i]) {
             const text = await call(fcc, ['result', ids[i]!.slice(4)]).then((t) => hideSecrets(visible(cleanText(t.slice(-READ_MAX), READ_MAX))).slice(-ANSWER_MAX).replace(/^[\udc00-\udfff]/, '').trim(), () => '')
@@ -243,22 +277,24 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
           if (state !== states[i]) set(i, { state, ...(state === 'working' ? { startedAt: at() } : over(state) ? { endedAt: at() } : {}) })
           states[i] = state
         }
-        if (late && !await endAll(fcc, mark)) deps.stuck()
+        if (late || lost) await end({ id, mark, known, trees: [...trees.values()].map((x) => x.path) })
       }
       if (states.every((s) => s !== 'done')) deps.log(`blue: workflow phase ${p + 1}: ${hideSecrets(cleanText(words, 1000))}`)
     } finally {
       // Nothing is left for it to wait for; after a stop it must start no more of them.
-      if (!left) child?.kill()
+      if (!exit) child?.kill()
       await rm(box, { recursive: true, force: true }).catch(() => undefined)
     }
   }
 
-  async function runAll(fcc: string, mark: string, ask: WorkflowAsk, id: string, signal: AbortSignal): Promise<BlueWorkflow | null> {
+  async function runAll(fcc: string, mine: Job, ask: WorkflowAsk): Promise<BlueWorkflow | null> {
+    const { id, mark, trees, end: { signal } } = mine
     const change = (f: (w: BlueWorkflow) => BlueWorkflow): void => {
       const w = deps.get()
       if (w?.id === id && !signal.aborted) deps.set(f(w))
     }
-    const trees = new Map<string, string>()
+    /** Not while one of its agents may still be at work. */
+    const tidyAll = async (): Promise<void> => { if (!ending.has(mark)) await tidy([...trees.values()].map((x) => x.path)) }
     let failed = false
     const missing: string[] = []
     try {
@@ -267,14 +303,15 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
         const folders: (string | null)[] = []
         for (const [i, a] of phase.agents.entries()) {
           let folder: string | null = a.folder
-          if (a.on) folder = trees.get(a.on) ?? null
+          if (a.on) folder = trees.get(a.on)?.at ?? null
           else if (a.write) {
             try {
-              const tree = await deps.tree(a.folder, a.name)
+              const tree = await deps.tree(a.folder, a.name), its = { path: tree.path, at: tree.at ?? tree.path }
               // Stopped meanwhile: nobody will work in it.
-              if (signal.aborted) { await deps.tidy(tree.path); return null }
-              if (UNLISTED.test(tree.path)) throw new Error('The path of the work tree cannot be passed on.')
-              trees.set(a.name, folder = tree.path)
+              if (signal.aborted) { await tidy([tree.path]); return null }
+              trees.set(a.name, its)
+              if (UNLISTED.test(its.at)) throw new Error('The path of the work tree cannot be passed on.')
+              folder = its.at
               set(i, { tree: tree.path })
             } catch (err) { deps.log('blue: workflow tree', err); folder = null }
             if (signal.aborted) return null
@@ -282,17 +319,14 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
           folders.push(folder)
           if (folder === null) set(i, { state: a.on ? 'skipped' : 'failed' })
         }
-        if (folders.some((f) => f !== null)) await runPhase(fcc, mark, ask, p, folders, signal, set, missing)
+        if (folders.some((f) => f !== null)) await runPhase(fcc, mine, ask, p, folders, set, missing)
         if (signal.aborted) return null
         const now = deps.get()?.phases[p]?.agents ?? []
         missing.push(...now.filter((a) => a.state !== 'done').map((a) => a.name))
         // Nothing to build on: the rest would only guess.
         if (!now.some((a) => a.state === 'done')) { failed = true; break }
       }
-      for (const [name, tree] of trees) {
-        if (!await deps.tidy(tree).catch((err: unknown) => { deps.log('blue: workflow tree', err); return false })) continue
-        change((w) => ({ ...w, phases: w.phases.map((x) => ({ ...x, agents: x.agents.map(({ tree: kept, ...a }) => a.name === name || !kept ? a : { ...a, tree: kept }) })) }))
-      }
+      await tidyAll()
       if (signal.aborted) return null
       change((w) => ({ ...w, state: failed ? 'failed' : 'done', endedAt: at(), phases: w.phases.map((x) => ({ ...x, agents: x.agents.map((a) => a.state === 'waiting' ? { ...a, state: 'skipped' as const } : a) })) }))
       return deps.get() ?? null
@@ -310,11 +344,13 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
   function stop(): boolean {
     const w = deps.get(), runs = w?.state === 'running', known = workersOf(w)
     const mark = job?.mark ?? (runs ? w.mark : undefined)
+    const id = job?.id ?? w?.id, trees = new Set([...(job?.trees.values() ?? [])].map((x) => x.path))
+    if (runs) for (const p of w.phases) for (const a of p.agents) if (a.tree) trees.add(a.tree)
     // Marked first: once aborted, nothing of the job is written any more.
     if (runs) deps.set(cutWorkflow(w, at()))
     job?.end.abort()
     job = null
-    if (mark) halt(mark, known)
+    if (mark && id) void end({ id, mark, known, trees: [...trees] }).then((sure) => sure ? tidy([...trees]) : undefined)
     return runs
   }
 
@@ -325,20 +361,25 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
       if (!alive()) throw new Error('The run that asked for it is over.')
       if (job) throw new Error('A workflow is running already.')
       const mark = `blue${randomBytes(3).toString('hex')}`
-      const mine = job = { end: new AbortController(), mark }
-      answers = []
       const id = randomUUID()
+      const mine = job = { id, mark, end: new AbortController(), trees: new Map() }
+      answers = []
       deps.set({ id, mark, title: ask.title, state: 'running', startedAt: at(), endedAt: null,
         phases: ask.phases.map((p) => ({ title: p.title, agents: p.agents.map((a) => ({ name: a.name, state: 'waiting' as const, free: a.free, write: a.write })) })) })
       // On the disk before the first of them begins: after a crash the next start finds them by the mark.
-      deps.save()
-      void runAll(fcc, mark, ask, id, mine.end.signal).then((w) => {
+      if (!deps.save()) {
+        job = null
+        deps.set(cutWorkflow(deps.get()!, at()))
+        throw new Error('The computer could not write it down (its disk may be full), so nothing was started.')
+      }
+      void runAll(fcc, mine, ask).then((w) => {
         if (job === mine) job = null
         if (w) ended(w)
       }).catch((err: unknown) => deps.log('blue: workflow', err))
     },
     stop,
     leave() {
+      closed = true
       const mark = job?.mark
       job?.end.abort()
       job = null
@@ -346,7 +387,12 @@ export function createWorkflows(deps: WorkflowDeps): Workflows {
     },
     owns(id) {
       const w = deps.get()
-      return w?.state === 'running' && !!w.mark && isOf(id, w.mark)
+      return (w?.state === 'running' && !!w.mark && isOf(id, w.mark)) || [...ending.keys()].some((mark) => isOf(id, mark))
+    },
+    holds(tree) {
+      const w = deps.get()
+      if ([...ending.values()].some((trees) => trees.includes(tree))) return true
+      return !left.has(tree) && ([...(job?.trees.values() ?? [])].some((x) => x.path === tree) || (w?.state === 'running' && w.phases.some((p) => p.agents.some((a) => a.tree === tree))))
     },
     answers: () => answers
   }

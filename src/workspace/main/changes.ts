@@ -4,16 +4,20 @@ import { lstat, readFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { ChangeSet, ChangedFile, FileDiff, WorkspaceMainContext, WorktreeLookup } from '../types'
 import { parseDiff, parseNameStatus, parseNumstat } from './diff-parse'
+import { programFile } from './program'
 import { UserError, git } from './repos'
 
 const NO_HELPERS = ['--no-ext-diff', '--no-textconv', '-M']
 const COUNT_MAX = 1024 * 1024
+const NO_GH = 'A PR nyitásához telepítsd a GitHub CLI-t (gh), majd jelentkezz be: gh auth login'
 
 function gh(cwd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('gh', args, { cwd, timeout: 60_000, windowsHide: true, env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } }, (err, stdout, stderr) => {
+    const file = programFile('gh')
+    if (!file) return reject(new UserError(NO_GH))
+    execFile(file, args, { cwd, timeout: 60_000, windowsHide: true, env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout.trim())
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new UserError('A PR nyitásához telepítsd a GitHub CLI-t (gh), majd jelentkezz be: gh auth login'))
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new UserError(NO_GH))
       reject(new Error(`A GitHub nem fogadta el: ${stderr.trim().split('\n').pop() || 'ismeretlen hiba'}`))
     })
   })

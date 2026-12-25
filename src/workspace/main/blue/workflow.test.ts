@@ -1,7 +1,8 @@
 // Workflows and free swarms: what may be asked for, how the phases follow each other, and how one is stopped. The
 // fcc-worker program is a stand-in script: no model, no server.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -63,7 +64,7 @@ test('an agent is told what the earlier ones answered, as data, and who did not 
 })
 
 /** Ids like the program's own. HIBA in a task: that agent fails. VAR: it works until it is stopped. SOR: it waits for its turn. KESO: it is on the list only later.
- *  Files: hold keeps all of them at work, blind: no status, hang: the program itself does not end. */
+ *  Files: hold keeps all of them at work, blind: no status, hang: the program itself does not end, deaf: a stop does nothing. begun: all of a phase are at work. */
 function program(box: string): string {
   const file = path.join(box, 'fcc-worker')
   writeFileSync(file, `#!/bin/sh
@@ -83,11 +84,12 @@ case "$1" in
       elif grep -q HIBA "brief-$name"; then (sleep 0.1; echo failed > "state-$id") &
       else (sleep 0.1; echo done > "state-$id") & fi
     done < "$3"
+    echo begun >> begun
     wait
     [ ! -f hang ] || exec sleep 30 ;;
   status) [ ! -f blind ] || exit 1; for f in state-*; do [ ! -f "$f" ] || echo "\${f#state-}  $(cat "$f")  [kimi] cím"; done ;;
   result) echo "Válasz innen: $2 token=abc123" ;;
-  stop) echo stopped > "state-$2"; echo "stop $2" >> calls ;;
+  stop) echo "stop $2" >> calls; [ -f deaf ] || echo stopped > "state-$2" ;;
 esac
 `)
   chmodSync(file, 0o755)
@@ -96,21 +98,22 @@ esac
 const lines = (box: string, file: string): string[] => existsSync(path.join(box, file)) ? readFileSync(path.join(box, file), 'utf8').trim().split('\n') : []
 
 interface Bench { box: string; flows: Workflows; state(): BlueWorkflow; /** The run is gone. */ forget(): void; made: string[]; tidied: string[]; seen: string[]; /** What was written to the disk, and how often it was told that agents may be left. */ kept: BlueWorkflow[]; stuck: number[]; clock: { skew: number } }
-async function bench(run: (b: Bench) => Promise<void>, more: { fcc?: null; tree?: (name: string) => Promise<{ path: string; branch: string }>; keep?: boolean; lookMs?: number } = {}): Promise<void> {
+async function bench(run: (b: Bench) => Promise<void>, more: { fcc?: null; tree?: (name: string) => Promise<{ path: string; at?: string }>; keep?: boolean; full?: boolean; lookMs?: number } = {}): Promise<void> {
   const box = mkdtempSync(path.join(tmpdir(), 'hwf-'))
   const fcc = program(box)
   let now: BlueWorkflow | undefined
   const made: string[] = [], tidied: string[] = [], seen: string[] = [], kept: BlueWorkflow[] = [], stuck: number[] = [], clock = { skew: 0 }
   const flows = createWorkflows({
     find: async () => more.fcc === null ? null : fcc, env: { PATH: process.env.PATH ?? '', HOME: box }, now: () => Date.now() + clock.skew, log: () => undefined, lookMs: more.lookMs ?? 20,
-    tree: async (_folder, name) => more.tree ? more.tree(name) : (async () => { made.push(name); return { path: `/tmp/bolt-blue-${name}`, branch: `blue/${name}` } })(),
+    tree: async (_folder, name) => more.tree ? more.tree(name) : (async () => { made.push(name); return { path: `/tmp/bolt-blue-${name}` } })(),
     tidy: async (tree) => { tidied.push(tree); return !more.keep },
-    save: () => { kept.push(structuredClone(now!)) }, stuck: () => { stuck.push(1) },
+    save: () => { kept.push(structuredClone(now!)); return !more.full }, stuck: () => { stuck.push(1) },
     get: () => now, set: (w) => { now = w; seen.push(w.phases.map((p) => p.agents.map((a) => a.state[0]).join('')).join('|')) }
   })
   try { await run({ box, flows, state: () => now!, forget: () => { now = undefined }, made, tidied, seen, kept, stuck, clock }) } finally {
     flows.stop()
     await settle()
+    flows.leave()
     rmSync(box, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }
@@ -194,7 +197,7 @@ test('what an earlier start of the app left at work or waiting is ended, and onl
   const saved = parseSaved(JSON.stringify({ version: 1, run: { id: 'a', goal: 'x', createdAt: kept[0]!.startedAt, state: 'running', shop: null, summary: null, agents: [], messages: [], workflow: kept[0] } })).run!.workflow!
   assert.equal(saved.mark, kept[0]!.mark)
   let now: BlueWorkflow | undefined = saved
-  const next = createWorkflows({ find: async () => path.join(box, 'fcc-worker'), env: { PATH: process.env.PATH ?? '', HOME: box }, now: Date.now, log: () => undefined, lookMs: 20, tree: () => Promise.reject(new Error()), tidy: async () => true, save: () => undefined, stuck: () => undefined, get: () => now, set: (w) => { now = w } })
+  const next = createWorkflows({ find: async () => path.join(box, 'fcc-worker'), env: { PATH: process.env.PATH ?? '', HOME: box }, now: Date.now, log: () => undefined, lookMs: 20, tree: () => Promise.reject(new Error()), tidy: async () => true, save: () => true, stuck: () => undefined, get: () => now, set: (w) => { now = w } })
   assert.deepEqual([next.owns(`fcc:1225-101010-${saved.mark}-1-1-7`), next.owns('fcc:1225-9-masik-1')], [true, false])
   assert.equal(next.stop(), true)
   assert.equal(now.state, 'stopped')
@@ -229,7 +232,7 @@ test('a stop is tried again while the program does not answer, and it is said wh
 test('one that was just being started is ended too, and the program with it', { skip }, (t) => bench(async ({ box, flows, state }) => {
   writeFileSync(path.join(box, 'hang'), '')
   await flows.start(workflowAsk({ ...LONG, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'KESO' })] }] }, real) as WorkflowAsk, () => undefined)
-  await until(t, () => lines(box, 'tasks').length === 1 && lines(box, 'pid').length === 1)
+  await until(t, () => lines(box, 'begun').length === 1)
   assert.equal(flows.stop(), true)
   assert.equal(state().state, 'stopped')
   await until(t, () => readdirSync(box).some((f) => f.startsWith('state-') && lines(box, f)[0] === 'stopped'))
@@ -243,9 +246,16 @@ test('a program that does not end, or says nothing, holds nothing up', { skip },
     assert.equal((await ended(flows, { ...LONG, phases: [FLOW.phases[0]] })).state, 'done')
     await until(t, () => gone(box))
   })
-  await bench(async ({ box, flows }) => {
+  await bench(async ({ box, flows, state, stuck }) => {
     writeFileSync(path.join(box, 'blind'), '')
     assert.equal((await ended(flows, { ...LONG, phases: [FLOW.phases[0]] })).state, 'failed')
+    // Nobody knows whether its agents have ended: that is said, and none gets other work until it is known.
+    assert.equal(stuck.length, 1)
+    const id = `fcc:1225-101010-${state().mark}-1-1-7`
+    assert.equal(flows.owns(id), true)
+    rmSync(path.join(box, 'blind'))
+    await until(t, () => !flows.owns(id))
+    assert.equal(stuck.length, 1)
   })
   await bench(async ({ box, flows, state, clock }) => {
     const end = ended(flows, LONG)
@@ -278,6 +288,44 @@ test('a stop while a work tree is being made leaves none behind', { skip }, asyn
     assert.deepEqual([tidied, lines(box, 'tasks')], [['/tmp/keso'], []])
   }, { tree: async () => { await slow; return { path: '/tmp/keso', branch: 'blue/keso' } } })
 })
+
+const TWO = { title: 'Javítás', phases: [{ title: 'Írás', agents: [one('Első', { write: true, task: 'VAR' }), one('Második', { write: true, task: 'VAR' })] }] }
+test('the work trees stay until its agents have surely ended, and then all untouched ones go', { skip }, (t) => bench(async ({ box, flows, state, tidied, stuck }) => {
+  const trees = ['/tmp/bolt-blue-Első', '/tmp/bolt-blue-Második']
+  await flows.start(workflowAsk(TWO, real) as WorkflowAsk, () => undefined)
+  await until(t, () => state().phases[0]!.agents.every((a) => a.state === 'working'))
+  const id = state().phases[0]!.agents[0]!.worker!
+  writeFileSync(path.join(box, 'deaf'), '')
+  flows.stop()
+  await until(t, () => stuck.length === 1)
+  assert.deepEqual([tidied, trees.map((x) => flows.holds(x)), flows.owns(id)], [[], [true, true], true])
+  rmSync(path.join(box, 'deaf'))
+  await until(t, () => tidied.length === 2)
+  assert.deepEqual([tidied, trees.map((x) => flows.holds(x)), flows.owns(id), state().phases[0]!.agents.map((a) => a.tree)], [trees, [false, false], false, [undefined, undefined]])
+}))
+
+test('it works in the folder of the tree that was asked for; a path the program cannot read, or a full disk, starts nothing', { skip }, async () => {
+  await bench(async ({ box, flows, tidied }) => {
+    await ended(flows, CHANGE)
+    assert.deepEqual([lines(box, 'tasks').map((l) => l.split('|')[2]), tidied], [['/tmp/fa/api', '/tmp/fa/api'], ['/tmp/fa']])
+  }, { tree: async () => ({ path: '/tmp/fa', at: '/tmp/fa/api' }) })
+  await bench(async ({ box, flows, tidied }) => {
+    assert.equal((await ended(flows, CHANGE)).state, 'failed')
+    assert.deepEqual([lines(box, 'tasks'), tidied], [[], ['/tmp/f|a']])
+  }, { tree: async () => ({ path: '/tmp/f|a' }) })
+  await bench(async ({ box, flows, state }) => {
+    await assert.rejects(ended(flows, FLOW), /could not write it down/)
+    assert.deepEqual([state().state, lines(box, 'calls')], ['stopped', []])
+  }, { full: true })
+})
+
+test('when the app closes its agents are ended, and it stays saved as running', { skip }, (t) => bench(async ({ box, flows, state }) => {
+  await flows.start(workflowAsk(LONG, real) as WorkflowAsk, () => undefined)
+  await until(t, atWork(state))
+  flows.leave()
+  await until(t, () => lines(box, 'calls').some((l) => l.startsWith('stop ')))
+  assert.equal(state().state, 'running')
+}))
 
 const asked = async (r: Rig): Promise<{ id: string; title: string; why: string; phases?: unknown[] }> => (await r.asks()).find((a) => a.action === 'workflow')!
 test('BLUE asks once with every task, also when it may act freely, and reads the answers', { skip }, (t) => rig(t, true, async (r) => {
@@ -319,6 +367,72 @@ test('a no starts nothing, and a used-up Claude plan refuses only the Claude one
   assert.equal((await asked(r)).title, 'Raj 2 ügynökkel: Raj')
 }))
 
+const git = (cwd: string, ...args: string[]): void => void execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'init.defaultBranch=main', '-c', 'protocol.file.allow=always', ...args], { cwd, stdio: 'pipe' })
+function repo(r: Rig, name: string): string {
+  const folder = path.join(realpathSync(r.box), name)
+  mkdirSync(path.join(folder, 'api'), { recursive: true })
+  git(folder, 'init', '-q')
+  writeFileSync(path.join(folder, 'api', 'a.txt'), 'egy\n')
+  git(folder, 'add', '-A')
+  git(folder, 'commit', '-q', '-m', 'first')
+  return folder
+}
+test('one that writes gets its work tree by the rules of every other agent', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.fcc = program(r.box)
+  const folder = repo(r, 'bolt'), tree = path.join(path.dirname(folder), 'bolt-blue-iro')
+  const writer = (at: string) => r.tool('run_workflow', { title: 'Javítás', phases: [{ title: 'Írás', agents: [one('Író', { write: true, folder: at, task: 'VAR' })] }] })
+  const text = (x: { content: { text?: string }[] }): string => x.content.map((c) => c.text ?? '').join(' ')
+  // A work tree of it would not be whole.
+  const outer = repo(r, 'kulso')
+  git(outer, 'submodule', '--quiet', 'add', folder, 'lib')
+  git(outer, 'commit', '-q', '-m', 'lib')
+  assert.match(text(await writer(outer)), /Író: That repository has submodules/)
+  assert.deepEqual(await r.asks(), [])
+  // What is in no commit stays where it is, and both hear of it.
+  writeFileSync(path.join(folder, 'uj.txt'), 'x')
+  assert.match(text(await writer(path.join(folder, 'api'))), /uncommitted changes/)
+  const ask = await asked(r)
+  assert.match(ask.why, /nincs commitolva, az ott marad/)
+  await r.call('blue.answer', ask.id, true)
+  await until(t, () => lines(r.box, 'begun').length === 1)
+  assert.equal(lines(r.box, 'tasks')[0]!.split('|')[2], path.join(tree, 'api'))
+  await until(t, async () => (await r.state()).run!.workflow!.phases[0]!.agents[0]!.state === 'working')
+  const worker = (await r.state()).run!.workflow!.phases[0]!.agents[0]!.worker!
+  r.knobs.agents = [agent(1), { ...agent(2), id: worker, kind: 'worker', state: 'running' }]
+  // It does not stop: nobody takes its folder away or gives it more to do.
+  writeFileSync(path.join(r.box, 'deaf'), '')
+  await r.tool('stop_workflow')
+  assert.equal((await r.state()).run!.workflow!.state, 'stopped')
+  assert.match(text(await r.tool('message_machine', { id: worker, text: 'Még ezt is' })), /only on the task the owner has approved/)
+  const [work] = JSON.parse(text(await r.tool('list_work'))) as { id: string }[]
+  assert.match(text(await r.tool('remove_work', { id: work!.id })), /stays|open in it/)
+  for (const a of await r.asks()) await r.call('blue.answer', a.id, true).catch(() => undefined)
+  assert.equal(existsSync(tree), true)
+  // A panel of the owner's stands in it: it stays also when the agents have ended.
+  r.knobs.folders = [path.join(tree, 'api')]
+  rmSync(path.join(r.box, 'deaf'))
+  await until(t, () => readdirSync(r.box).some((f) => f.startsWith('state-') && lines(r.box, f)[0] === 'stopped'))
+  for (let i = 0; i < 6; i++) await settle()
+  assert.equal(existsSync(tree), true)
+}))
+
+test('an untouched work tree goes with the workflow, unless somebody is in it', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.fcc = program(r.box)
+  const folder = repo(r, 'bolt'), tree = path.join(path.dirname(folder), 'bolt-blue-iro')
+  const run = async (): Promise<string | undefined> => {
+    await r.tool('run_workflow', { title: 'Javítás', phases: [{ title: 'Írás', agents: [one('Író', { write: true, folder })] }] })
+    const { id } = await asked(r)
+    await r.call('blue.answer', id, true)
+    await until(t, async () => (await r.state()).run!.workflow?.state === 'done')
+    return (await r.state()).run!.workflow!.phases[0]!.agents[0]!.tree
+  }
+  assert.deepEqual([await run(), existsSync(tree)], [undefined, false])
+  r.knobs.folders = [tree]
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Munka', 'bolt')
+  assert.deepEqual([await run(), existsSync(tree)], [tree, true])
+}))
+
 const waiting = { title: 'TITOK-cél', phases: [{ title: 'TITOK-fázis', agents: [one('TITOK-név', { task: 'VAR' })] }] }
 test('the phone sees it, stops it, and its agents are not among the others', { skip }, (t) => rig(t, false, async (r) => {
   r.knobs.fcc = program(r.box)
@@ -333,6 +447,7 @@ test('the phone sees it, stops it, and its agents are not among the others', { s
   await until(t, async () => (await r.state()).run!.workflow?.phases[0]!.agents[0]!.state === 'working')
   const worker = (await r.state()).run!.workflow!.phases[0]!.agents[0]!.worker!
   r.knobs.agents = [agent(1), { ...agent(2), id: worker, kind: 'worker', state: 'running' }]
+  writeFileSync(path.join(r.box, 'deaf'), '')
   await until(t, () => r.phone.state?.workflow?.phases[0]!.agents[0]!.state === 'working' && r.phone.state.panels?.length === 1)
   const seen = r.phone.state!.workflow!
   // Without the second switch the words stay here.
@@ -345,6 +460,9 @@ test('the phone sees it, stops it, and its agents are not among the others', { s
   await until(t, () => lines(r.box, 'calls').includes(`stop ${worker.slice(4)}`))
   assert.equal((await r.state()).run!.workflow!.state, 'stopped')
   assert.match(r.told(), /telefonról leállította a munkafolyamatot/)
+  // The one who stopped it from the phone hears it there when that was of no use, also without the second switch.
+  await until(t, () => r.phone.state!.messages.some((m) => /nem sikerült leállítani/.test(m.text)))
+  rmSync(path.join(r.box, 'deaf'))
   await r.call('blue.phone', false)
 }))
 
@@ -396,6 +514,18 @@ test('BLUE gives its agents nothing the owner has not seen, and is told when a s
   assert.equal((await r.tool('stop_workflow')).isError, undefined)
   await until(t, () => r.notices.includes('Nem állt le minden ügynök'))
   rmSync(path.join(r.box, 'blind'))
+}))
+
+test('a new version of the app waits for the workflow, also when BLUE rests and the owner wants it now', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.fcc = program(r.box)
+  await r.tool('run_workflow', waiting)
+  await r.call('blue.answer', (await asked(r)).id, true)
+  await until(t, async () => (await r.state()).run!.workflow?.phases[0]!.agents[0]!.state === 'working')
+  const { id } = (await r.state()).run!
+  await until(t, async () => { writeFileSync(path.join(r.box, 'blue', 'runs', id, 'blue', 'activity'), 'done'); return (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working' })
+  assert.equal(r.busy(true), true)
+  await r.tool('stop_workflow')
+  assert.equal(r.busy(true), false)
 }))
 
 test('without the switch for the computer the phone neither sees a workflow nor stops it', { skip }, (t) => rig(t, false, async (r) => {
