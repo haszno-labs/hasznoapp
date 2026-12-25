@@ -55,7 +55,7 @@ function render(s){
   else if(installing){
     if(!instOn){instOn=true;instTimer=setTimeout(()=>{instTimer=null;card.innerHTML=close+'<h3>Az újraindítás késik</h3><p>A Haszno v'+esc(s.version)+' telepítése nem indult el magától. Próbáld újra.</p><button class="btn" data-a="install">Újraindítás most</button>';requestAnimationFrame(()=>window.hasznoCard.resize(Math.ceil(card.getBoundingClientRect().height)+16));},15000);}
     if(instTimer||!card.querySelector('[data-a="install"]'))h=close+'<h3>Újraindítás…</h3><p>A Haszno v'+esc(s.version)+' települ, mindjárt visszajön.</p>';else return;}
-  else if(s.state==='downloaded'&&s.packageType==='AppImage'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' telepítésre kész. A munkád a haszno.com-on mentve marad.</p><button class="btn" data-a="install">Újraindítás és frissítés</button>';}
+  else if(s.state==='downloaded'&&(s.packageType==='AppImage'||s.packageType==='nsis')){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' telepítésre kész. A munkád a haszno.com-on mentve marad.</p><button class="btn" data-a="install">Újraindítás és frissítés</button>';}
   else if(s.state==='downloaded'&&s.packageType==='deb'){h=debCard(s,close);}
   else if(s.state==='downloaded'){h=close+'<h3>Frissítés kész</h3><p>A Haszno v'+esc(s.version)+' letöltve. A csomagkezelő telepíti — futtasd terminálban:</p>'+(s.installCommand?'<code>'+esc(s.installCommand)+'</code><button class="btn" data-a="copy">Parancs másolása</button>':'<p>Frissítsd a rendszered csomagkezelőjével.</p>');}
   else if(s.state==='not-available'){h=close+'<h3>A Haszno naprakész</h3><p>Nincs újabb verzió.</p>';}
@@ -150,6 +150,7 @@ export function createUpdateCard(win: BrowserWindow, actions: UpdateCardActions)
       autoHide = null
       const quietBackground =
         status.state === 'idle' ||
+        (status.state === 'downloading' && status.quiet === true) ||
         ((status.state === 'checking' || status.state === 'not-available' || status.state === 'error') &&
           !status.userInitiated)
       if (quietBackground) {
