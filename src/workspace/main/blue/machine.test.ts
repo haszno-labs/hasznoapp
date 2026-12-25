@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, PanelBusy, PanelLeft, parsePrompt, parseWorkers, titleState } from './machine'
+import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, titleState } from './machine'
 
 test('an agent counts only while it has the terminal', () => {
   const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
@@ -52,6 +52,37 @@ test('keys and passwords are left out', () => {
   assert.equal(hideSecrets('sk-ant-0123456789abcdefghijklmnopqrstuv kész'), '[elrejtve] kész')
   assert.equal(hideSecrets('postgres://bolt:titok@db/x Basic YWJj'), 'postgres://[elrejtve]@db/x Basic [elrejtve]')
   assert.equal(hideSecrets('src/workspace/main/blue/index.ts:120 rendben'), 'src/workspace/main/blue/index.ts:120 rendben')
+})
+
+const SHA = '0123456789abcdef0123456789abcdef01234567'
+test('the commit a merge is tied to is shown, the same letters anywhere else are not', () => {
+  for (const shown of [`gh pr merge 2 --match-head-commit ${SHA} --squash`, `--match-head-commit=${SHA}`, `--match-head-commit\n${SHA}`]) assert.equal(hideSecrets(shown), shown)
+  assert.equal(hideSecrets(`curl -d ${SHA} x`), 'curl -d [elrejtve] x')
+  assert.equal(hideSecrets(`--match-head-commit ghp_${SHA}`), '--match-head-commit [elrejtve]')
+  assert.equal(hideSecrets(`--match-head-commit ${SHA} ${SHA}`), `--match-head-commit ${SHA} [elrejtve]`)
+})
+
+const COMMAND = ['cd /data/x && gh pr merge 2 --repo a/b --squash', `--match-head-commit ${SHA} && bash deploy/release.sh 2>&1`, '| tail -4; git fetch -q']
+const blocked = (o: { body?: string[]; end?: string; after?: string; input?: string } = {}): string =>
+  `● Beolvasztom.\n╭ Run anyway? Auto mode blocked it: Destructive or Unwanted Actions\n${['Claude says: Merge the reviewed pull request', ...o.body ?? COMMAND].map((l) => `│ ${l}`).join('\n')}\n${o.end ?? '╰ ctrl+x y for this session · ctrl+x o once'}\n${o.after ?? '✻ Worked for 2m · done 10:09 PM'}\n\n${BOX}\n${o.input ?? '❯ '}\n${BOX}\n  ⏵⏵ auto mode on (shift+tab to cycle)`
+
+test('what auto mode has blocked is offered only whole, and only with the key for once on the screen', () => {
+  const open = parseBlocked(blocked())!
+  assert.equal(open.text, ['Run anyway? Auto mode blocked it: Destructive or Unwanted Actions', 'Claude says: Merge the reviewed pull request', ...COMMAND].join('\n'))
+  assert.deepEqual([open.options.map((o) => o.key), open.blocked], [['1', '2'], true])
+  // BLUE's own way of reading a prompt does not know it.
+  assert.equal(parsePrompt(blocked()), null)
+  // With a bottom line of its own the line above it stays in the text: it could be the command's.
+  assert.match(parseBlocked(blocked({ body: [...COMMAND, 'ctrl+x o once'], end: `╰${BOX}╯` }))!.text, /ctrl\+x o once$/)
+  const no = {
+    'another key': blocked({ end: '╰ ctrl+x p once' }), 'only the wider yes': blocked({ end: '╰ ctrl+x y for this session' }), 'no keys': blocked({ end: `╰${BOX}` }),
+    'the key only in the command': blocked({ body: ['echo ctrl+x o once', 'rm -rf x'], end: `╰${BOX}` }),
+    'cut': blocked({ body: ['rm -rf a …'] }), 'cut lines': blocked({ body: ['rm -rf a', '+12 lines'] }), 'a key in it': blocked({ body: [`curl -H "x: ${SHA}" y`] }), 'no command': blocked({ body: [] }).replace(/│.*\n/, ''),
+    'it went on': blocked({ after: '● Kész, másképp oldottam meg.' }), 'it works': blocked({ after: '✻ Gondolkodik… (esc to interrupt)' }),
+    'a second one': blocked({ body: COMMAND }).replace('● Beolvasztom.', '● Nézd:\n  ╭ Run anyway? Auto mode blocked it\n  │ ls\n  ╰ ctrl+x o once'),
+    'its top is above the screen': blocked().split('\n').slice(2).join('\n'), 'no input box': blocked().split('\n').slice(0, -4).join('\n')
+  }
+  for (const [why, screen] of Object.entries(no)) assert.equal(parseBlocked(screen), null, why)
 })
 
 const PROMPT = `╭${BOX}\n│ Bash command\n│   rm -rf build\n│ Do you want to proceed?\n│ ❯ 1. Yes\n│   2. No, and tell Claude\n│      what to do (esc)\n╰${BOX}`
@@ -238,6 +269,18 @@ esac`)
     await m.choose(asking.id, '2', asked.text)
     await until(() => asking.keys() !== '')
     assert.equal(asking.keys(), '2')
+
+    // Auto mode's own question: only who asks for it by name sees it, "no" presses nothing, "once" its two keys, and a box that stays is told.
+    const held = await panel('held', blocked())
+    assert.equal(await m.prompt(held.id), null)
+    const heldPrompt = (await m.prompt(held.id, true))!
+    assert.equal(heldPrompt.blocked, true)
+    await assert.rejects(m.choose(held.id, '1', heldPrompt.text.replace('merge 2', 'merge 3')), /not on the screen/)
+    await assert.rejects(m.choose(held.id, '1', heldPrompt.text, () => false), /Stopped/)
+    await m.choose(held.id, '2', heldPrompt.text)
+    assert.equal(held.keys(), '')
+    await assert.rejects(m.choose(held.id, '1', heldPrompt.text), NotTaken)
+    assert.equal(held.keys(), '\x18o')
 
     await assert.rejects(m.close(asking.id), /did not open/)
     await m.close(opened.id)

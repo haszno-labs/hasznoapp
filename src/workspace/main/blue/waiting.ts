@@ -15,7 +15,8 @@ const CHOSEN = /^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/
 const ASKS = /\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/i
 
 const lastWhere = (list: string[], is: (l: string) => boolean): number => list.map(is).lastIndexOf(true)
-const tidy = (lines: string[]): string => lines.map((l) => l.replace(/^[\s│|╭╰●]+|[\s│|]+$/g, '')).filter((l) => l && !RULE.test(l)).join('\n').slice(0, 900).trim()
+/** Only the drawn border goes: a plain | is a part of the command. */
+const tidy = (lines: string[]): string => lines.map((l) => l.replace(/^[\s│╭╰●]+|[\s│]+$/g, '')).filter((l) => l && !RULE.test(l)).join('\n').slice(0, 900).trim()
 
 /** Claude's recap runs over several lines, up to the next marked one; the agent may go on after it by itself. */
 function notRecap(): (l: string) => boolean {

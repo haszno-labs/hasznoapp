@@ -41,6 +41,10 @@ test('what the owner typed is no prompt, and a question may stand in the heading
   assert.equal(wants(`${RULE}\n Trust this folder?\n ❯ No, exit\n   Yes, I trust this folder\n enter to confirm · esc to cancel`)?.kind, 'permission')
 })
 
+test('a pipe at the start of a line of the command is not taken for the border', () => {
+  assert.equal(wants(screen('● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x 2>&1\n│ | tail -4\n╰ ctrl+x o once'))?.text, 'Run anyway? Auto mode blocked it\npnpm x 2>&1\n| tail -4')
+})
+
 test('neither a suggestion nor a recap is part of the question', () => {
   assert.equal(wants(screen('● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x', '❯ igen, mehet'))?.text, 'Run anyway? Auto mode blocked it\npnpm x')
   assert.equal(wants(screen('● Kiadjam most?\n※ recap: the goal was a release,\n  next you decide.'))?.text, 'Kiadjam most?')

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
-import { hideSecrets, type MachineAgent } from './machine'
+import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
   /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true
@@ -14,7 +14,7 @@ export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
 export interface FarQuestion { id: string; name: string; kind: BlueWaiting['kind']; text: string | null; /** What may be chosen from the phone; text is the whole question then. */ options?: Choice['options'] }
 /** An open choice as machine.prompt() reads it: whole, or not at all. */
-export interface Choice { text: string; options: { key: string; label: string }[] }
+export type Choice = Prompt
 export interface Far { panels: FarPanel[]; questions: FarQuestion[] }
 
 /** As many as the phone has squares for. */
