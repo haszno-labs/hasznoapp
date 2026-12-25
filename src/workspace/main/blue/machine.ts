@@ -362,7 +362,7 @@ export function createMachine(deps: MachineDeps): Machine {
     (await tmux(server, ['list-panes', '-a', '-F', '#{pane_id} #{@haszno_blue}']).catch(() => '')).split('\n').flatMap((l) => /^(%\d+) 1$/.exec(l)?.[1] ?? [])
 
   return {
-    ...createShells({ env: deps.env, tmux: deps.tmux ? tmux : null, servers, ownersSession, inTurn, hide: hideSecrets }),
+    ...createShells({ env: deps.env, tmux: deps.tmux ? tmux : null, program: deps.tmux, socket: (server) => path.join(dir, server), servers, ownersSession, inTurn, hide: hideSecrets }),
     list: async () => (await Promise.all([panels().then((all) => Promise.all(all.map(withState))).catch(() => []), workers().catch(() => [])])).flat(),
     async read(id) {
       const agent = await find(id)

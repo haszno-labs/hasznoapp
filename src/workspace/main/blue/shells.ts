@@ -29,6 +29,9 @@ export interface Shells {
 export interface ShellDeps {
   env: Record<string, string>
   tmux: ((server: string, args: string[]) => Promise<string>) | null
+  /** The program itself, and the path of a server's socket: for the command's own panel. */
+  program: string | null
+  socket(server: string): string
   servers(): string[]
   ownersSession(): Promise<{ server: string; session: string }>
   inTurn<T>(work: () => Promise<T>): Promise<T>
@@ -38,7 +41,10 @@ export interface ShellDeps {
 /** Commands of BLUE that may run at the same time. */
 export const MAX_COMMANDS = 4
 const MARK = '@haszno_command'
-const FORMAT = ['#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', `#{${MARK}}`, '#{session_name}:#{window_index}.#{pane_index}', '#{pane_current_command}', '#{pane_current_path}'].join(TMUX_SEP)
+/** The exit code, written before the panel ends: tmux 3.2 now and then loses the one it should know itself. */
+const EXIT = '@haszno_exit'
+const RUNNER = `t=$1; s=$2; shift 2; "$@"; code=$?; "$t" -S "$s" set-option -p -t "$TMUX_PANE" ${EXIT} "$code" </dev/null >/dev/null 2>&1; exit "$code"`
+const FORMAT = ['#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', `#{${EXIT}}`, `#{${MARK}}`, '#{session_name}:#{window_index}.#{pane_index}', '#{pane_current_command}', '#{pane_current_path}'].join(TMUX_SEP)
 const SHELL = /^-?(?:ba|z|fi|da|k|c|tc|pw)?sh$|^-?nu$/
 
 /** The command as it may be shown and run, or null: nothing is changed in it silently, so what hides or turns words around refuses it. */
@@ -76,9 +82,10 @@ export function createShells(deps: ShellDeps): Shells {
     return (await Promise.all(deps.servers().map(async (server) => {
       const out = await tmux(server, ['list-panes', '-a', '-F', FORMAT]).catch(() => '')
       return out.split('\n').flatMap((line): Shell[] => {
-        const [pane, dead, status, mark, where, program = '', folder = ''] = tmuxFields(line)
+        const [pane, dead, known, written, mark, where, program = '', folder = ''] = tmuxFields(line)
         if (!/^%\d+$/.test(pane)) return []
         const own = mark === '1'
+        const status = written || known
         const ended = dead === '1'
         // Another program's panel is not a terminal that waits for commands; the agents have their own list.
         if (!own && (ended || !SHELL.test(program))) return []
@@ -130,8 +137,9 @@ export function createShells(deps: ShellDeps): Shells {
       }
       const shell = deps.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
       await tmux(server, ['clear-history', '-t', pane])
+      await tmux(server, ['set-option', '-p', '-u', '-t', pane, EXIT])
       // tmux expands # in the folder, so it is doubled. -k only for the program that waits.
-      await tmux(server, ['respawn-pane', ...(old ? [] : ['-k']), '-t', pane, '-c', word(cwd.replaceAll('#', '##')), shell, '-l', '-i', '-c', word(text)])
+      await tmux(server, ['respawn-pane', ...(old ? [] : ['-k']), '-t', pane, '-c', word(cwd.replaceAll('#', '##')), '/bin/sh', '-c', RUNNER, 'sh', deps.program!, deps.socket(server), shell, '-l', '-i', '-c', word(text)])
       return `shell:${server}:${pane}`
     }),
     closeShell: (id) => deps.inTurn(async () => {
