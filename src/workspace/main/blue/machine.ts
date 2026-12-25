@@ -52,7 +52,7 @@ export interface Machine extends Shells {
   show(id: string): Promise<void>
   send(id: string, text: string, alive?: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
   interrupt(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** Stops an fcc-worker that runs or waits for its turn; what it has done so far stays. Only the owner's own button leads here. */
@@ -429,7 +429,7 @@ export function createMachine(deps: MachineDeps): Machine {
     },
     send,
     folder: workFolder,
-    async open({ kind, folder, name, task, from, profile, account }, alive = () => true) {
+    async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
@@ -451,7 +451,7 @@ export function createMachine(deps: MachineDeps): Machine {
         const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), ...clean, shell.file, ...shell.args])
         const pane = out.trim()
         if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
-        await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
+        if (!owners) await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
           .catch(() => { throw new PanelLeft('The new panel could not be marked as BLUE\'s; the task was not given.', `tmux:${server}:${pane}`) })
         return { server, pane }
       })
@@ -488,7 +488,7 @@ export function createMachine(deps: MachineDeps): Machine {
         throw err instanceof PanelLeft ? err : new PanelLeft(err instanceof Error ? err.message : 'Starting failed.', id)
       }
       // The task is given: a look that fails now is no failed start.
-      return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', own: true }))
+      return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', ...(owners ? {} : { own: true as const }) }))
     },
     interrupt: (id, still = () => true) => inTurn(async () => {
       const agent = await findPanel(id)

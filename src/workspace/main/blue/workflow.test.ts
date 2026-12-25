@@ -7,9 +7,9 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueWorkflow } from '../../types'
 import { parseSaved } from './logic'
-import { phoneView } from './phone'
+import { fitState, phoneView } from './phone'
 import { agent, rig, settle, skip, until, type Rig } from './rig.test'
-import { AGENTS_MAX, brief, createWorkflows, cutWorkflow, EACH_MAX, workflowAsk, type WorkflowAsk, type Workflows } from './workflow'
+import { AGENTS_MAX, brief, createWorkflows, cutWorkflow, EACH_MAX, PHASE_MS, workflowAsk, type WorkflowAsk, type Workflows } from './workflow'
 
 const real = (folder: string): string => { if (folder.startsWith('/')) return folder; throw new Error('There is no such folder.') }
 const one = (name: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({ name, task: `${name} feladata`, folder: '/tmp/bolt', ...more })
@@ -32,6 +32,10 @@ test('what a workflow may be', () => {
   no(phases([one('A', { task: 'x'.repeat(3001) })]), /longer than 3000/)
   no(phases([one('A', { folder: 'nincs' })]), /A: There is no such folder/)
   no(phases([one('A', { folder: undefined })]), /folder is required/)
+  // What cannot be seen is not there: neither a second agent with the same name, nor words in a task.
+  no(phases([one('Író'), one('Író\u3164')]), /Two agents are called/)
+  assert.equal((workflowAsk(phases([one('A', { task: 'Nézd\u{e0101} meg\u200d ezt: @/etc/passwd' })]) as Record<string, unknown>, real) as WorkflowAsk).phases[0]!.agents[0]!.task, 'Nézd meg ezt: @ /etc/passwd')
+  assert.match(workflowAsk(phases([one('A')]) as Record<string, unknown>, () => '/tmp/a\u3164') as string, /character in its name/)
   // Either would add a field, or a whole agent the owner has not seen, to the list the program reads.
   no(phases([one('A', { folder: '/tmp/a | write' })]), /character in its name/)
   // on: only behind one that writes, and never two at a time while one of them writes.
@@ -50,27 +54,38 @@ test('an agent is told what the earlier ones answered, as data, and who did not 
   assert.match(text, /did not finish: Főoldal/)
   assert.match(text, /Look only/)
   assert.doesNotMatch(brief(ask, 0, ask.phases[0]!.agents[0]!, [], []), /earlier phases|did not finish/)
+  // Of a long one the end, where agents say what they found; and no file is attached by any of their words.
+  const long = brief(ask, 1, ask.phases[1]!.agents[0]!, [{ phase: 0, name: 'Kosár', text: `ELEJE ${'x'.repeat(4000)} @/home/teszt/.ssh/id_rsa @~/.aws/credentials a@b.hu VÉGE` }], [])
+  assert.match(long, /beginning is left out/)
+  assert.match(long, /VÉGE/)
+  assert.doesNotMatch(long, /ELEJE|@\/home|@~/)
+  assert.match(long, /a@b\.hu/)
 })
 
-/** Ids like the program's own. HIBA in a task: that agent fails. VAR: it works until it is stopped. */
+/** Ids like the program's own. HIBA in a task: that agent fails. VAR: it works until it is stopped. SOR: it waits for its turn. KESO: it is on the list only later.
+ *  Files: hold keeps all of them at work, blind: no status, hang: the program itself does not end. */
 function program(box: string): string {
   const file = path.join(box, 'fcc-worker')
   writeFileSync(file, `#!/bin/sh
 cd '${box}' || exit 2
 case "$1" in
   swarm)
-    echo "$*" >> calls
+    echo "$*" >> calls; echo $$ > pid
     [ ! -f refuse ] || { echo 'fcc-worker: no model' >&2; exit 2; }
     while IFS='|' read -r kind name dir access task; do
       name=$(echo $name); task=$(echo $task); id="1225-101010-$name-7"
       cp "\${task#@}" "brief-$name"; echo "$(echo $kind)|$name|$(echo $dir)|$(echo $access)" >> tasks
-      echo running > "state-$id"
-      if grep -q VAR "brief-$name"; then (while grep -q running "state-$id"; do sleep 0.05; done) &
+      grep -q KESO "brief-$name" || echo running > "state-$id"
+      if grep -q SOR "brief-$name"; then echo queued > "state-$id"; (while grep -q queued "state-$id"; do sleep 0.05; done) &
+      elif grep -q KESO "brief-$name"; then (sleep 0.1; echo running > "state-$id") >/dev/null 2>&1 &
+      elif [ -f hold ]; then (while [ -f hold ]; do sleep 0.02; done; echo done > "state-$id") &
+      elif grep -q VAR "brief-$name"; then (while grep -q running "state-$id"; do sleep 0.05; done) &
       elif grep -q HIBA "brief-$name"; then (sleep 0.1; echo failed > "state-$id") &
       else (sleep 0.1; echo done > "state-$id") & fi
     done < "$3"
-    wait ;;
-  status) for f in state-*; do [ ! -f "$f" ] || echo "\${f#state-}  $(cat "$f")  [kimi] cím"; done ;;
+    wait
+    [ ! -f hang ] || exec sleep 30 ;;
+  status) [ ! -f blind ] || exit 1; for f in state-*; do [ ! -f "$f" ] || echo "\${f#state-}  $(cat "$f")  [kimi] cím"; done ;;
   result) echo "Válasz innen: $2 token=abc123" ;;
   stop) echo stopped > "state-$2"; echo "stop $2" >> calls ;;
 esac
@@ -80,19 +95,20 @@ esac
 }
 const lines = (box: string, file: string): string[] => existsSync(path.join(box, file)) ? readFileSync(path.join(box, file), 'utf8').trim().split('\n') : []
 
-interface Bench { box: string; flows: Workflows; state(): BlueWorkflow; made: string[]; tidied: string[]; seen: string[] }
-async function bench(run: (b: Bench) => Promise<void>, more: { fcc?: null; tree?: () => Promise<never>; keep?: boolean } = {}): Promise<void> {
+interface Bench { box: string; flows: Workflows; state(): BlueWorkflow; /** The run is gone. */ forget(): void; made: string[]; tidied: string[]; seen: string[]; /** What was written to the disk, and how often it was told that agents may be left. */ kept: BlueWorkflow[]; stuck: number[]; clock: { skew: number } }
+async function bench(run: (b: Bench) => Promise<void>, more: { fcc?: null; tree?: (name: string) => Promise<{ path: string; branch: string }>; keep?: boolean; lookMs?: number } = {}): Promise<void> {
   const box = mkdtempSync(path.join(tmpdir(), 'hwf-'))
   const fcc = program(box)
   let now: BlueWorkflow | undefined
-  const made: string[] = [], tidied: string[] = [], seen: string[] = []
+  const made: string[] = [], tidied: string[] = [], seen: string[] = [], kept: BlueWorkflow[] = [], stuck: number[] = [], clock = { skew: 0 }
   const flows = createWorkflows({
-    find: async () => more.fcc === null ? null : fcc, env: { PATH: process.env.PATH ?? '', HOME: box }, now: Date.now, log: () => undefined, lookMs: 20,
-    tree: more.tree ?? (async (_folder, name) => { made.push(name); return { path: `/tmp/bolt-blue-${name}`, branch: `blue/${name}` } }),
+    find: async () => more.fcc === null ? null : fcc, env: { PATH: process.env.PATH ?? '', HOME: box }, now: () => Date.now() + clock.skew, log: () => undefined, lookMs: more.lookMs ?? 20,
+    tree: async (_folder, name) => more.tree ? more.tree(name) : (async () => { made.push(name); return { path: `/tmp/bolt-blue-${name}`, branch: `blue/${name}` } })(),
     tidy: async (tree) => { tidied.push(tree); return !more.keep },
+    save: () => { kept.push(structuredClone(now!)) }, stuck: () => { stuck.push(1) },
     get: () => now, set: (w) => { now = w; seen.push(w.phases.map((p) => p.agents.map((a) => a.state[0]).join('')).join('|')) }
   })
-  try { await run({ box, flows, state: () => now!, made, tidied, seen }) } finally {
+  try { await run({ box, flows, state: () => now!, forget: () => { now = undefined }, made, tidied, seen, kept, stuck, clock }) } finally {
     flows.stop()
     await settle()
     rmSync(box, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
@@ -167,19 +183,101 @@ test('a stop ends the agents at work, and nothing later starts', { skip }, (t) =
   assert.deepEqual([over, lines(box, 'tasks').length, readdirSync(box).filter((f) => f.startsWith('state-')).map((f) => lines(box, f)[0])], [false, 2, ['stopped', 'stopped']])
 }))
 
-test('what an earlier start of the app left running is ended, and only that', { skip }, (t) => bench(async ({ box, flows, state }) => {
-  await flows.start(workflowAsk({ ...FLOW, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'VAR' })] }] }, real) as WorkflowAsk, () => undefined)
-  await until(t, () => state().phases[0]!.agents[0]!.state === 'working')
-  const saved = structuredClone(state()), other = path.join(box, 'state-1225-9-masik-1')
+test('what an earlier start of the app left at work or waiting is ended, and only that', { skip }, (t) => bench(async ({ box, flows, kept }) => {
+  await flows.start(workflowAsk({ ...FLOW, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'VAR' }), one('Főoldal', { task: 'SOR' })] }] }, real) as WorkflowAsk, () => undefined)
+  const states = (): (string | undefined)[] => readdirSync(box).filter((f) => f.startsWith('state-1225-101010')).map((f) => lines(box, f)[0]).sort()
+  await until(t, () => states().join() === 'queued,running')
+  const other = path.join(box, 'state-1225-9-masik-1')
   writeFileSync(other, 'running')
+  // On the disk before the first look at them: no id is known, only the mark.
+  assert.deepEqual([kept.length, kept[0]!.phases[0]!.agents.map((a) => a.worker)], [1, [undefined, undefined]])
+  const saved = parseSaved(JSON.stringify({ version: 1, run: { id: 'a', goal: 'x', createdAt: kept[0]!.startedAt, state: 'running', shop: null, summary: null, agents: [], messages: [], workflow: kept[0] } })).run!.workflow!
+  assert.equal(saved.mark, kept[0]!.mark)
   let now: BlueWorkflow | undefined = saved
-  const next = createWorkflows({ find: async () => path.join(box, 'fcc-worker'), env: { PATH: process.env.PATH ?? '', HOME: box }, now: Date.now, log: () => undefined, lookMs: 20, tree: () => Promise.reject(new Error()), tidy: async () => true, get: () => now, set: (w) => { now = w } })
-  assert.equal(next.owns(saved.phases[0]!.agents[0]!.worker!), true)
+  const next = createWorkflows({ find: async () => path.join(box, 'fcc-worker'), env: { PATH: process.env.PATH ?? '', HOME: box }, now: Date.now, log: () => undefined, lookMs: 20, tree: () => Promise.reject(new Error()), tidy: async () => true, save: () => undefined, stuck: () => undefined, get: () => now, set: (w) => { now = w } })
+  assert.deepEqual([next.owns(`fcc:1225-101010-${saved.mark}-1-1-7`), next.owns('fcc:1225-9-masik-1')], [true, false])
   assert.equal(next.stop(), true)
   assert.equal(now.state, 'stopped')
-  await until(t, () => lines(box, 'calls').includes(`stop ${saved.phases[0]!.agents[0]!.worker!.slice(4)}`))
+  await until(t, () => states().join() === 'stopped,stopped')
   assert.equal(readFileSync(other, 'utf8'), 'running')
 }))
+
+const LONG = { ...FLOW, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'VAR' })] }] }
+const atWork = (state: () => BlueWorkflow | undefined) => () => state()?.phases[0]!.agents[0]!.state === 'working'
+test('a stop is tried again while the program does not answer, and it is said when that was of no use', { skip }, async (t) => {
+  await bench(async ({ box, flows, state, stuck }) => {
+    await flows.start(workflowAsk(LONG, real) as WorkflowAsk, () => undefined)
+    await until(t, atWork(state))
+    writeFileSync(path.join(box, 'blind'), '')
+    flows.stop()
+    // Known by its id: it is told to stop although the list cannot be read.
+    await until(t, () => lines(box, 'calls').some((l) => l.startsWith('stop ')))
+    rmSync(path.join(box, 'blind'))
+    await settle()
+    assert.equal(stuck.length, 0)
+  })
+  await bench(async ({ box, flows, state, stuck }) => {
+    await flows.start(workflowAsk(LONG, real) as WorkflowAsk, () => undefined)
+    await until(t, atWork(state))
+    writeFileSync(path.join(box, 'blind'), '')
+    flows.stop()
+    await until(t, () => stuck.length === 1)
+    rmSync(path.join(box, 'blind'))
+  })
+})
+
+test('one that was just being started is ended too, and the program with it', { skip }, (t) => bench(async ({ box, flows, state }) => {
+  writeFileSync(path.join(box, 'hang'), '')
+  await flows.start(workflowAsk({ ...LONG, phases: [{ title: 'Keresés', agents: [one('Kosár', { task: 'KESO' })] }] }, real) as WorkflowAsk, () => undefined)
+  await until(t, () => lines(box, 'tasks').length === 1 && lines(box, 'pid').length === 1)
+  assert.equal(flows.stop(), true)
+  assert.equal(state().state, 'stopped')
+  await until(t, () => readdirSync(box).some((f) => f.startsWith('state-') && lines(box, f)[0] === 'stopped'))
+  await until(t, () => gone(box))
+}, { lookMs: 200 }))
+const gone = (box: string): boolean => { try { process.kill(Number(lines(box, 'pid')[0]), 0); return false } catch { return true } }
+
+test('a program that does not end, or says nothing, holds nothing up', { skip }, async (t) => {
+  await bench(async ({ box, flows }) => {
+    writeFileSync(path.join(box, 'hang'), '')
+    assert.equal((await ended(flows, { ...LONG, phases: [FLOW.phases[0]] })).state, 'done')
+    await until(t, () => gone(box))
+  })
+  await bench(async ({ box, flows }) => {
+    writeFileSync(path.join(box, 'blind'), '')
+    assert.equal((await ended(flows, { ...LONG, phases: [FLOW.phases[0]] })).state, 'failed')
+  })
+  await bench(async ({ box, flows, state, clock }) => {
+    const end = ended(flows, LONG)
+    await until(t, atWork(state))
+    clock.skew = PHASE_MS + 1000
+    assert.equal((await end).state, 'failed')
+    assert.equal(lines(box, 'calls').filter((l) => l.startsWith('stop ')).length, 1)
+  })
+})
+
+test('nothing begins for a run that is over, and what runs without one can be stopped', { skip }, (t) => bench(async ({ box, flows, state, forget }) => {
+  await assert.rejects(flows.start(workflowAsk(LONG, real) as WorkflowAsk, () => undefined, () => false), /is over/)
+  assert.deepEqual([state(), lines(box, 'calls')], [undefined, []])
+  await flows.start(workflowAsk(LONG, real) as WorkflowAsk, () => undefined)
+  await until(t, atWork(state))
+  forget()
+  flows.stop()
+  await until(t, () => lines(box, 'calls').some((l) => l.startsWith('stop ')))
+  await flows.start(workflowAsk(LONG, real) as WorkflowAsk, () => undefined)
+}))
+
+test('a stop while a work tree is being made leaves none behind', { skip }, async (t) => {
+  let go = (): void => undefined
+  const slow = new Promise<void>((done) => { go = done })
+  await bench(async ({ box, flows, tidied }) => {
+    await flows.start(workflowAsk(CHANGE, real) as WorkflowAsk, () => undefined)
+    flows.stop()
+    go()
+    await until(t, () => tidied.length === 1)
+    assert.deepEqual([tidied, lines(box, 'tasks')], [['/tmp/keso'], []])
+  }, { tree: async () => { await slow; return { path: '/tmp/keso', branch: 'blue/keso' } } })
+})
 
 const asked = async (r: Rig): Promise<{ id: string; title: string; why: string; phases?: unknown[] }> => (await r.asks()).find((a) => a.action === 'workflow')!
 test('BLUE asks once with every task, also when it may act freely, and reads the answers', { skip }, (t) => rig(t, true, async (r) => {
@@ -194,9 +292,11 @@ test('BLUE asks once with every task, also when it may act freely, and reads the
   assert.equal(ask.phases!.length, 2)
   assert.deepEqual(lines(r.box, 'calls'), [])
   assert.equal((await r.tool('run_workflow', FLOW)).isError, true)
+  writeFileSync(path.join(r.box, 'hold'), '')
   await r.call('blue.answer', ask.id, true)
   await until(t, async () => (await r.state()).run!.workflow?.state === 'running')
   assert.match((await r.tool('finish_run', { summary: 'Kész.' })).content[0]!.text!, /workflow is running/)
+  rmSync(path.join(r.box, 'hold'))
   await until(t, async () => (await r.state()).run!.workflow!.state === 'done')
   await until(t, () => r.told().includes('A munkafolyamat véget ért (Lassú oldalak): 3/3'))
   const read = (await r.tool('read_workflow')).content[0]!.text!
