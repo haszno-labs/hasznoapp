@@ -152,8 +152,11 @@ export function createRecords(deps: RecordDeps): Records {
     const f = await open(file, 'r')
     try { return /"source":\s*\{\s*"sub_?agent"/i.test((await bytes(f, 0, 256 * 1024)).toString('utf8').split('\n', 1)[0] ?? '') } finally { await f.close() }
   }
-  /** The one the process holds open. */
+  /** Since about 0.160 Codex runs a server that holds the conversations of every panel: what that has open says nothing about one of them. */
+  const isServer = async (pid: number): Promise<boolean> => (await readFile(`${proc}/${pid}/cmdline`, 'utf8')).split('\0').some((a) => /^(?:app|mcp)-server$/.test(a))
+  /** The one the process holds open itself; a panel whose conversation is in the server shows its screen. BLUE opens its own without the server. */
   async function codexRecord(pid: number, deep = 0): Promise<string | null> {
+    if (proc && await isServer(pid)) return null
     const files = [...new Set(await rolloutsOf(pid))]
     const main = (await Promise.all(files.map(async (f) => await isHelper(f) ? [] : [f]))).flat()
     if (files.length || !proc || deep > 2 || !await isWrapper(pid, /^(?:node|bun|(?:ba|da|z)?sh)$/, /^codex(?:\.m?js)?$/)) return main.length === 1 ? main[0]! : null
