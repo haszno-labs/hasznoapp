@@ -108,6 +108,17 @@ test('the time of a rest runs from the end of the work; one that has not worked 
   assert.deepEqual(look(false, true), ['2026-12-25T10:00:40.000Z', undefined])
   now += 20_000
   assert.deepEqual(look(false, false), ['2026-12-25T10:00:40.000Z', '2026-12-25T10:01:00.000Z'])
+  // Nobody looked for hours: when the one at work ended is not known. The time that was known stays, and the next rest has one again.
+  now += 20_000
+  assert.deepEqual(look(false, true), ['2026-12-25T10:00:40.000Z', undefined])
+  now += 5 * 3_600_000
+  assert.deepEqual(look(false, false), ['2026-12-25T10:00:40.000Z', undefined])
+  now += 20_000
+  assert.deepEqual(look(false, false), ['2026-12-25T10:00:40.000Z', undefined])
+  now += 20_000
+  assert.deepEqual(look(false, true), ['2026-12-25T10:00:40.000Z', undefined])
+  now += LOOKS_MS
+  assert.deepEqual(look(false, false), ['2026-12-25T10:00:40.000Z', new Date(now).toISOString()])
 })
 
 test('another agent in the same panel has another id, so an old stop button does not reach it', () => {
