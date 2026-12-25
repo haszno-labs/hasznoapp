@@ -1,6 +1,7 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
-import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { OwnPull } from './repo'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
@@ -55,8 +56,12 @@ export interface PhoneState {
   steps?: PhoneStep[]
   /** The names of the owner's projects in the workspace, never their folders: the phone offers them beside the message. */
   projects?: string[]
+  /** The owner's open pull requests on GitHub, for the list beside the chat. */
+  pulls?: OwnPull[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
+  /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
+  ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -158,6 +163,8 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
     messages,
+    ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
+      list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
       const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser)$|^propose_plan$/.test(s.tool)
@@ -179,6 +186,8 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
+  if (state.pulls && tooBig()) delete state.pulls
+  if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -260,6 +269,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   const videos = new Set<string>()
   let plainUntil = -Infinity
+  /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
+  let pullsUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -298,7 +309,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
-    plainUntil = -Infinity
+    pullsUntil = -Infinity; plainUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -387,7 +398,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.ideas }
+    if (deps.now() < pullsUntil) delete state.pulls
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -427,7 +439,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.ideas)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

@@ -4,6 +4,8 @@ import * as path from 'node:path'
 
 /** In one run; the oldest gives way. The phone's state may carry as many. */
 export const PICTURES_MAX = 6
+/** Of these, the ones the app adds by itself after a check. */
+export const CHECK_PICTURES_MAX = 2
 export const LONGEST_MAX = 1600
 export const BYTES_MAX = 400_000
 export const CAPTION_MAX = 200
