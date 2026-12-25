@@ -4,7 +4,7 @@ import type { BlueTry } from '../../types'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import type { PhoneCommand } from './phone'
 import { PICTURE_ID } from './pictures'
-import { hideSecrets } from './secrets'
+import { hideSecrets } from './hide'
 
 /** The server takes no more. */
 export const TRIES_MAX = 5

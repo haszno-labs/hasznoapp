@@ -2,7 +2,7 @@
 // git is the real one, in the test's own folder.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -191,6 +191,79 @@ test('a plan gives every new agent a tree of its own, and is refused where two t
   assert.deepEqual(opened(r).map((o) => o.folder), [path.join(home(r), 'a-blue-egy'), path.join(home(r), 'b-blue-ketto'), b])
 }))
 
+/** A repository no work tree can be made of. */
+function filtered(r: Rig, name: string): string {
+  const folder = repo(r, name)
+  writeFileSync(path.join(folder, '.gitattributes'), '*.txt filter=lfs\n')
+  git(folder, 'add', '-A')
+  git(folder, 'commit', '-q', '-m', 'lfs')
+  return folder
+}
+const notes = async (r: Rig): Promise<string> => (await r.state()).run!.messages.map((m) => m.text).join('\n')
+
+test('a step that works in the folder itself because no tree is possible says so on the card, and BLUE hears it', { skip }, (t) => rig(t, false, async (r) => {
+  const a = filtered(r, 'a'), b = repo(r, 'b')
+  const no = await plan(r, step('Egy', a), step('Kettő', a, { after: [0] }))
+  assert.equal(no.isError, true)
+  // Leaving out ownTree is what BLUE has done already.
+  assert.match(said(no), /git filter.*Put the steps for that folder into one task/)
+  assert.doesNotMatch(said(no), /ownTree/)
+  await plan(r, step('Egy', a), step('Kettő', b))
+  const [ask] = await r.asks()
+  assert.match(ask!.why, /Egy: közvetlenül a te mappádban dolgozik, nem külön munkafában/)
+  assert.deepEqual(ask!.steps!.map((s) => [s.inFolder, s.ownTree]), [[true, undefined], [undefined, true]])
+  await yes(t, r, ask!, 2)
+  await until(t, () => /Egy: It works directly in the owner's own folder.*do not have it commit/.test(r.told()))
+  assert.match(await notes(r), /Egy: claude, [^;]*\/a, közvetlenül a mappában;/)
+}))
+
+test('a start that falls back to the owner\'s folder without a card is written down, and BLUE hears why', { skip }, (t) => rig(t, true, async (r) => {
+  const said1 = said(await r.tool('start_machine', { ...START, folder: filtered(r, 'a') }))
+  assert.match(said1, /git filter.*It works directly in the owner's own folder.*do not have it commit unless the owner asks/)
+  assert.match(await notes(r), /Új ügynök: Kosár \(claude, [^)]*\/a, közvetlenül a mappában\)/)
+  assert.match(said(await r.tool('start_machine', { ...START, folder: repo(r, 'b'), ownTree: false })), /It works directly in the owner's own folder/)
+  assert.doesNotMatch(said(await r.tool('start_machine', { ...START, folder: repo(r, 'c') })), /directly in the owner/)
+}))
+
+test('no rule covers a start where git does not say how the folder stands', { skip }, (t) => rig(t, false, async (r) => {
+  const start = { ...START, folder: filtered(r, 'a') }
+  for (let n = 1; n <= 3; n++) {
+    await r.tool('start_machine', start)
+    await yes(t, r, (await r.asks())[0]!, n)
+  }
+  await r.call('blue.ruleAnswer', (await r.state()).offers[0]!.id, true)
+  await r.tool('start_machine', start)
+  assert.deepEqual([opened(r).length, (await r.asks()).length], [4, 0])
+  git(start.folder, 'config', 'hook.x.command', 'true')
+  await r.tool('start_machine', start)
+  const [ask] = await r.asks()
+  assert.deepEqual([opened(r).length, /közvetlenül a te mappádban/.test(ask!.why)], [4, true])
+}))
+
+test('a step behind one that worked in the folder itself begins with its commits, and asks about what it left uncommitted', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  const a = repo(r, 'a')
+  const two = await plan(r, step('Egy', a, { ownTree: false }), step('Kettő', a), step('Három', a, { after: [0, 1] }))
+  assert.deepEqual([two.isError, /only one earlier step/.test(said(two))], [true, true])
+  await plan(r, step('Egy', a, { ownTree: false }), step('Kettő', a, { after: [0] }))
+  const [first] = await r.asks()
+  assert.match(first!.why, /a munkafája Egy commitjaiból indul/)
+  await r.call('blue.answer', first!.id, true)
+  await until(t, () => r.told().includes('Jóváhagyva'), 250)
+  writeFileSync(path.join(a, 'commit.txt'), 'x\n')
+  git(a, 'add', '-A')
+  git(a, 'commit', '-q', '-m', 'work')
+  writeFileSync(path.join(a, 'maradt.txt'), 'x\n')
+  r.knobs.agents = r.knobs.agents.map((x) => ({ ...x, state: 'idle' }))
+  await until(t, async () => (await r.asks()).length === 1, 10_000)
+  const [ask] = await r.asks()
+  assert.match(ask!.why, /Nem commitolt módosítások vannak abban a mappában, ahol a\(z\) Egy dolgozott \([^)]*\/a\).*ezek nélkül indul/)
+  assert.equal(opened(r).length, 1)
+  await r.call('blue.answer', ask!.id, true)
+  await until(t, () => opened(r).length === 2, 250)
+  assert.deepEqual(['commit.txt', 'maradt.txt'].map((f) => existsSync(path.join(home(r), 'a-blue-ketto', f))), [true, false])
+}))
+
 test('a step behind two repositories is built on the commits of its own one', { skip }, (t) => rig(t, false, async (r) => {
   mockClock(t)
   const a = repo(r, 'a'), b = repo(r, 'b')
@@ -248,8 +321,9 @@ test('BLUE removes neither what the owner started nor what only an ignored file 
   assert.deepEqual([kept.isError, existsSync(tree)], [true, true])
   assert.match(said(kept), /ignored files that exist only there: out\/\. Only the owner can remove it with them/)
   // The owner sees what it is, and removes it with a second yes to just that.
-  type Answer = { removed: boolean; text: string; lost?: string }
+  type Answer = { removed: boolean; text: string; lost?: string; names?: string[] }
   const first = await r.call<Answer>('blue.workRemove', w!.id)
+  assert.deepEqual(first.names, ['out/ (1 fájl)'])
   assert.deepEqual([first.removed, /: out\/\.$/.test(first.text), typeof first.lost], [false, true, 'string'])
   writeFileSync(path.join(tree, 'out', 'masik.mp4'), 'x\n')
   const changed = await r.call<Answer>('blue.workRemove', w!.id, first.lost)
@@ -262,8 +336,12 @@ test('BLUE removes neither what the owner started nor what only an ignored file 
   r.knobs.agents = []
   const [mine] = await works(r)
   assert.equal(mine!.startedBy, 'owner')
+  // An older app did not write down who started it: it may be the owner's.
+  const list = path.join(r.box, 'blue-trees.json')
+  writeFileSync(list, readFileSync(list, 'utf8').replace(',"owners":true', ''))
+  assert.equal((await works(r))[0]!.startedBy, undefined)
   const no = await r.tool('remove_work', { id: mine!.id })
-  assert.deepEqual([no.isError, /only they remove it/.test(said(no)), (await works(r)).length], [true, true, 1])
+  assert.deepEqual([no.isError, /You did not start this one/.test(said(no)), (await works(r)).length], [true, true, 1])
 }))
 
 test('a tree stays when another agent or a terminal is in it, also when the panel it was made for is closed', { skip }, (t) => rig(t, true, async (r) => {
@@ -390,6 +468,13 @@ test('the phone gets the pieces of work only while it may show words, without a 
   // The same agent as in the list of the panels, which names the project too and not the tree's folder.
   const panel = r.phone.state!.panels!.find((p) => p.id === agent)
   assert.deepEqual([panel?.name, panel?.project], ['Kosár', 'A boltom'])
+  // So the page opens the chat of the agent that works on it, and gets that one.
+  assert.equal(panel?.chat, true)
+  r.phone.wanted = [agent!]
+  await until(t, () => r.phone.chats.length > 0)
+  assert.deepEqual([...new Set(r.phone.chats.map((c) => c.agent))], [agent])
+  assert.equal(JSON.stringify(r.phone.chats).includes(home(r)), false)
+  r.phone.wanted = undefined
   // The stand-in for GitHub writes the folder into the title of its pull request.
   assert.equal(JSON.stringify({ ...r.phone.state, messages: [], steps: [], pulls: [] }).includes(home(r)), false)
   await r.call('blue.machinePhoneWords', false)

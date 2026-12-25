@@ -52,6 +52,10 @@ export function createFirstPage(early: string | null) {
       if (url) instead = url
       else decided = true
     },
+    /** A page is asked for. The early one again, after the answer: somebody opened it, and its first load will not arrive any more. */
+    started(url: string): void {
+      if (instead && url === early) arrived = true
+    },
     navigated(url: string): void {
       loaded = false
       // The early page can still arrive after its replacement was asked for, but only once: a second time somebody opened it.
