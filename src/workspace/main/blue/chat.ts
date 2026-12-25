@@ -8,7 +8,8 @@ export type ChatItem = { /** The same between two readings. */ id: string; at?: 
   | { kind: 'owner' | 'blue' | 'agent' | 'screen'; text: string }
   | ChatTool)
 export interface ChatTool { kind: 'tool'; tool: string; title: string; state: 'working' | 'done' | 'failed'; /** Lines. */ added?: number; removed?: number; input?: string; output?: string }
-export interface Chat { source: 'record' | 'screen'; /** Oldest first. */ items: ChatItem[]; /** Earlier ones were left out. */ more?: true }
+export interface Chat { source: 'record' | 'screen'; /** Oldest first. */ items: ChatItem[]; /** Earlier ones were left out. */ more?: true
+  /** …and can be asked for with this mark (record.ts). */ before?: string }
 
 export const ITEMS_MAX = 200
 /** Of the whole chat as JSON, in bytes; the server takes a little more. */

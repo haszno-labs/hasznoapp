@@ -2831,13 +2831,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let seenAgents: { at: number; list: MachineAgent[] } = { at: -Infinity, list: [] }
   const records = createRecords({ home: homedir(), read: async (id) => (await machine()).read(id) })
   /** The conversation of one panel, for the owner's phone: with the switches a message to it needs, asked again once it was read. */
-  async function chatThere(key: string, id: string): Promise<Chat | null> {
+  async function chatThere(key: string, id: string, before?: string): Promise<Chat | null> {
     const may = (): boolean => access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
     if (!may()) return null
     // The sync before this has just looked at the panels.
     const a = (now() - seenAgents.at < FAR_MS ? seenAgents.list : await (await machine()).list()).find((x) => x.kind !== 'worker' && taskId(x) === id)
     if (!a || !may()) return null
-    const chat = await records.chat(a)
+    const chat = before === undefined ? await records.chat(a) : await records.older(a, before)
     return may() ? chat : null
   }
   /** The owner's stop button beside one agent on the phone. A panel gets one Escape and stays open; an fcc-worker and a member of the team end. */

@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync,
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { CHAT_MAX, fitChat, ITEMS_MAX, screenChat, TEXT_MAX, words, type ChatItem } from './chat'
+import { CHAT_MAX, fitChat, ITEMS_MAX, screenChat, TEXT_MAX, words, type Chat, type ChatItem } from './chat'
 import { MESSAGE, REPLY } from './far'
 import type { MachineAgent } from './machine'
 import { createRecords } from './record'
@@ -426,6 +426,82 @@ within('of a record that has grown only what is new is read; one that was writte
   assert.equal((await shown())[0], 'owner: egészen más')
   b.record(S1, [user('rövid')])
   assert.deepEqual(await shown(), ['owner: rövid'])
+})
+
+/** A chat and everything before it, page by page, as the phone puts it together. */
+async function back(b: Box, a: MachineAgent, first: Chat, between: () => void = () => undefined): Promise<{ items: ChatItem[]; sizes: number[] }> {
+  let { items, before } = first
+  const sizes: number[] = []
+  while (before) {
+    assert.match(before, /^[A-Za-z0-9_-]{1,64}$/)
+    between()
+    // Nothing is kept for it: the app may have been started anew.
+    const page = await b.make().older(a, before)
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= CHAT_MAX && page.items.length <= ITEMS_MAX)
+    assert.equal(page.more, page.before ? true : undefined)
+    items = [...page.items, ...items]
+    sizes.push(page.items.length)
+    before = page.before
+  }
+  return { items, sizes }
+}
+
+within('what is before a chat comes page by page, every item once, while the record grows', async (b) => {
+  b.process(1); b.session(1, S1, { startedAt: Date.parse(AT) })
+  const all = Array.from({ length: 330 }, (_, i) => [user(`${i}. kérés, ékezettel: őű`), use(`t${i}`, 'Bash', { command: `echo ${i}` }), result(`t${i}`, `ki ${i}`)]).flat()
+  const file = b.record(S1, all), a = panel(1, { own: true })
+  const first = await b.records.chat(a), whole = claudeItems(all, true)
+  assert.deepEqual([first.items.length, first.more], [ITEMS_MAX, true])
+  assert.equal((await b.make().chat(a)).before, first.before)
+  const { items, sizes } = await back(b, a, first, () => appendFileSync(file, `${agent('Közben ez is.')}\n`))
+  assert.deepEqual(sizes, [200, 200, 60])
+  assert.deepEqual(items.map((i) => i.id), whole.map((i) => i.id))
+  // Also where a page ends between a step and its answer. BLUE's first words are known only at the beginning.
+  assert.deepEqual(said(items), said(whole))
+  assert.ok(items.every((i) => i.kind !== 'tool' || i.output === `ki ${i.title.slice(5)}`))
+  assert.equal(items[0]!.kind, 'blue')
+})
+
+within('a page passes over a long stretch with nothing in it, and a line with several items is not torn', async (b) => {
+  b.process(1); b.session(1, S1)
+  b.record(S1, [user('messze'), ...noise(34), user('vége')])
+  const far = await b.records.chat(panel(1)), empty = await b.records.older(panel(1), far.before!)
+  assert.deepEqual([said(far.items), empty.items, empty.more, typeof empty.before], [['owner: vége'], [], true, 'string'])
+  assert.deepEqual(said((await back(b, panel(1), far)).items), ['owner: messze', 'owner: vége'])
+  const three = Array.from({ length: 150 }, (_, i) => user(`${MESSAGE}a${i}\n${MESSAGE}b${i}\n${MESSAGE}c${i}`))
+  b.record(S1, three)
+  const torn = await b.records.chat(panel(1))
+  assert.deepEqual([torn.items.length, said(torn.items)[0]], [198, 'owner: a84'])
+  assert.deepEqual((await back(b, panel(1), torn)).items.map((i) => i.id), claudeItems(three).map((i) => i.id))
+})
+
+within('a mark leads nowhere in another conversation, in a record written anew, or made up', async (b) => {
+  b.process(1); b.process(2); b.session(1, S1); b.session(2, S2)
+  const lines = Array.from({ length: 300 }, (_, i) => user(`${i}`))
+  const file = b.record(S1, lines); b.record(S2, lines)
+  const nowhere: Chat = { source: 'record', items: [], more: true }
+  const before = (await b.records.chat(panel(1))).before!
+  assert.equal((await b.records.older(panel(1), before)).items.length, 100)
+  const [name, at, head] = before.split('-')
+  for (const a of [panel(2), panel(9), panel(undefined), panel(1, { kind: 'worker' })]) assert.deepEqual(await b.records.older(a, before), nowhere)
+  for (const mark of ['x', '', `${name}`, `${name}-${at}`, `${name}-0-${head}`, `${name}-zzzzzzzz-${head}`, `${name}-1-${head}`, `${name}-${at}-x`]) assert.deepEqual(await b.records.older(panel(1), mark), nowhere, mark)
+  writeFileSync(file, lines.map((l) => l.replace('"uuid":"0', '"uuid":"1')).join('\n'))
+  assert.deepEqual(await b.records.older(panel(1), before), nowhere)
+  rmSync(file)
+  assert.deepEqual(await b.records.older(panel(1), before), nowhere)
+})
+
+within('Codex: words noted twice stand once, also where the reading began between the two', async (b) => {
+  const twice = Array.from({ length: 260 }, (_, i) => [event('agent_message', { message: `${i}. válasz` }), item('message', { role: 'assistant', content: [{ type: 'output_text', text: `${i}. válasz` }] })]).flat()
+  /** Between two lines so much that no more is read: the reading ends in the middle of it, before what is counted. */
+  const wide = Array.from({ length: 165 }, () => rollout('compacted', { data: 'x'.repeat(100_000) }))
+  let pid = 0
+  for (const lines of [twice, [...twice.slice(0, 5), ...wide, ...twice.slice(5, 8)]]) {
+    const file = b.put(path.join(b.home, `.codex/sessions/2026/12/25/rollout-${++pid}.jsonl`), `${lines.join('\n')}\n`)
+    b.process(pid, { cmd: ['codex'], files: [file] })
+    const a = panel(pid, { kind: 'codex' })
+    assert.deepEqual(said((await back(b, a, await b.records.chat(a))).items), said(codexItems(lines)))
+  }
 })
 
 within('a record that goes on in another folder is found there', async (b) => {

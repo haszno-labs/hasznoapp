@@ -2,9 +2,10 @@
 // asked of the running process, never guessed by folder or time: several panels often work in one folder. Where it cannot
 // be found for certain, what stands on the screen is all there is. Everything here only reads.
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { open, readdir, readFile, readlink, stat, type FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
-import { fitChat, ITEMS_MAX, screenChat, type Chat } from './chat'
+import { fitChat, ITEMS_MAX, screenChat, type Chat, type ChatItem } from './chat'
 import { isObject } from './logic'
 import type { MachineAgent } from './machine'
 import { accountsDir } from './programs'
@@ -15,6 +16,8 @@ const PIECE = 1024 * 1024
 const READ_MAX = 16 * PIECE
 /** A longer line, of large pictures, is passed over. */
 const LINE_MAX = 4 * PIECE
+/** So much after a page of earlier items is looked at for how the tools in it ended. */
+const AHEAD = 256 * 1024
 /** The system tells when a process began by the second, and the program notes it a little later. */
 const BORN_MS = 10_000
 /** Where a session's record was found is believed so long: it can go on in another folder. */
@@ -38,6 +41,8 @@ export interface RecordDeps {
 export interface Records {
   /** Throws only when not even the screen can be read. The same object while nothing has changed. */
   chat(a: MachineAgent): Promise<Chat>
+  /** What stands before that mark (`before` of a chat of this agent), as much as makes a chat. */
+  older(a: MachineAgent, mark: string): Promise<Chat>
 }
 
 const bornBy = (pid: number): Promise<number | null> => new Promise((done) => {
@@ -53,6 +58,21 @@ async function bytes(f: FileHandle, from: number, length: number): Promise<Buffe
   const { bytesRead, buffer } = await f.read(Buffer.alloc(length), 0, length, from)
   return buffer.subarray(0, bytesRead)
 }
+/** Some lines of a record, and the byte the first one begins at. */
+interface Part { lines: string[]; at: number }
+
+/** The mark no longer fits: another conversation, or a record written anew. */
+const NO_WAY_BACK: Chat = { source: 'record', items: [], more: true }
+const hash = (v: string | Buffer): string => createHash('sha256').update(v).digest('hex').slice(0, 12)
+/** Of a line, enough to know it again. */
+const HEAD = 512
+async function headOf(f: FileHandle, at: number): Promise<string> {
+  const head = await bytes(f, at, HEAD), end = head.indexOf(10)
+  return hash(end < 0 ? head : head.subarray(0, end))
+}
+/** Where the ones before go on: which record, the byte a line begins at, and how that line begins. All of it is in the mark: nothing is kept here for it. */
+const markOf = async (f: FileHandle, file: string, at: number): Promise<string> => `${hash(file)}-${at.toString(36)}-${await headOf(f, at)}`
+
 /** What was read of a panel's record so far. */
 interface Reading { file: string; ino: number; size: number; at: number; /** Up to here it was read. */ end: number; /** The last bytes before that: a file written anew is another one. */ tie: Buffer; talk: Talk; more: boolean; chat: Chat }
 
@@ -144,8 +164,8 @@ export function createRecords(deps: RecordDeps): Records {
   // ── Reading ───────────────────────────────────────────────────────────────
 
   /** The last lines, oldest first, as many as make a chat. from: where they begin; end: where the reading goes on. */
-  async function lastLines(f: FileHandle, size: number, talk: () => Talk): Promise<{ parts: string[][]; from: number; end: number }> {
-    const parts: string[][] = []
+  async function lastLines(f: FileHandle, size: number, talk: () => Talk): Promise<{ parts: Part[]; from: number; end: number }> {
+    const parts: Part[] = []
     let from = size, end = size, items = 0
     /** The end of a line that begins in an earlier piece; null when it is too long. */
     let rest: Buffer | null = Buffer.alloc(0)
@@ -155,9 +175,9 @@ export function createRecords(deps: RecordDeps): Records {
       if (at && !first) { rest = rest && rest.length + piece.length <= LINE_MAX ? Buffer.concat([piece, rest]) : null; continue }
       const { lines, used } = linesOf(rest ? Buffer.concat([piece.subarray(first), rest]) : piece.subarray(first, piece.lastIndexOf(10) + 1))
       if (!parts.length) end = at + first + used
-      parts.unshift(lines)
+      parts.unshift({ lines, at: at + first })
       const some = talk()
-      some.add(lines)
+      some.add(lines, at + first)
       items += some.items().length
       rest = piece.subarray(0, first)
     }
@@ -165,6 +185,47 @@ export function createRecords(deps: RecordDeps): Records {
   }
   /** When the first of these lines was written that says so. */
   const writtenAt = (lines: readonly string[] = []): number => Date.parse(lines.slice(0, 50).flatMap((l) => /"timestamp":"([^"]{1,40})"/.exec(l)?.[1] ?? [])[0] ?? '')
+
+  async function talkOf(a: MachineAgent, parts: readonly Part[], from: number, start: (opened?: boolean) => Talk, since: () => Promise<number | null>): Promise<Talk> {
+    // A conversation from before this process was taken up again: its first words are not BLUE's.
+    const talk = start(a.own === true && !from && !(writtenAt(parts[0]?.lines) < (await since() ?? 0) - BORN_MS))
+    // One after another, with the app's other work in between.
+    for (const { lines, at } of parts) { talk.add(lines, at); await new Promise((done) => setImmediate(done)) }
+    return talk
+  }
+  /** As many as fit, with the mark for those before them. began: where the reading did, for when there is nothing to show. */
+  async function marked(a: MachineAgent, f: FileHandle, file: string, talk: Talk, all: ChatItem[], more: boolean, began = 0): Promise<Chat> {
+    // Codex notes most words twice, one line after the other. The reading may have begun between the two: the first comes with what is before.
+    const items = more && a.kind === 'codex' && all.length > 1 ? all.slice(1) : all
+    const chat = fitChat('record', items, more), at = (i: ChatItem): number => talk.at(i.id)!
+    if (!chat.more) return chat
+    let shown = chat.items
+    const first = shown[0], cut = first && items[items.findIndex((i) => i.id === first.id) - 1]
+    // Cut in the middle of a line: all of that line comes with what is before.
+    if (cut && at(cut) === at(first)) { const rest = shown.filter((i) => at(i) !== at(first)); if (rest.length) shown = rest }
+    const from = shown[0] ? at(shown[0]) : began
+    return { ...chat, items: shown, ...(from ? { before: await markOf(f, file, from) } : {}) }
+  }
+
+  async function before(a: MachineAgent, file: string, since: () => Promise<number | null>, mark: string): Promise<Chat> {
+    const [name, where, head] = mark.split('-'), end = parseInt(where ?? '', 36), start = a.kind === 'codex' ? codexTalk : claudeTalk
+    if (name !== hash(file) || !(end > 0)) return NO_WAY_BACK
+    const f = await open(file, 'r')
+    try {
+      const { size } = await f.stat()
+      if (end >= size || await headOf(f, end) !== head) return NO_WAY_BACK
+      const { parts, from } = await lastLines(f, end, start)
+      const began = parts[0]?.at ?? end
+      // One line longer than all that is read at a time.
+      if (from && began >= end) return NO_WAY_BACK
+      const talk = await talkOf(a, parts, from, start, since)
+      // How the tools ended stands after them.
+      talk.add(linesOf(await bytes(f, end, AHEAD)).lines, end)
+      const items = talk.items().filter((i) => talk.at(i.id)! < end)
+        .map((i): ChatItem => i.kind === 'tool' && i.state === 'working' && end + AHEAD < size ? { ...i, state: 'done' } : i)
+      return await marked(a, f, file, talk, items, from > 0, began)
+    } finally { await f.close() }
+  }
 
   async function fromRecord(a: MachineAgent, file: string, since: () => Promise<number | null>): Promise<Chat> {
     const { size, mtimeMs: at, ino } = await stat(file), last = kept.get(a.id), same = last?.file === file && last.ino === ino ? last : undefined
@@ -176,20 +237,16 @@ export function createRecords(deps: RecordDeps): Records {
         const { tie } = known, grown = await bytes(f, known.end - tie.length, size - known.end + tie.length)
         if (grown.subarray(0, tie.length).equals(tie)) {
           const { lines, used } = linesOf(grown.subarray(tie.length))
-          known.talk.add(lines)
+          known.talk.add(lines, known.end)
           known.end += used
         } else known = undefined
       }
       if (!known) {
         const start = a.kind === 'codex' ? codexTalk : claudeTalk
         const { parts, from, end } = await lastLines(f, size, start)
-        // A conversation from before this process was taken up again: its first words are not BLUE's.
-        const opened = a.own === true && !from && !(writtenAt(parts[0]) < (await since() ?? 0) - BORN_MS)
-        known = { file, ino, size, at, end, tie: Buffer.alloc(0), talk: start(opened), more: from > 0, chat: { source: 'record', items: [] } }
-        // One after another, with the app's other work in between.
-        for (const lines of parts) { known.talk.add(lines); await new Promise((done) => setImmediate(done)) }
+        known = { file, ino, size, at, end, tie: Buffer.alloc(0), talk: await talkOf(a, parts, from, start, since), more: from > 0, chat: { source: 'record', items: [] } }
       }
-      Object.assign(known, { size, at, tie: await bytes(f, Math.max(0, known.end - 64), Math.min(64, known.end)), chat: fitChat('record', known.talk.items(), known.more) })
+      Object.assign(known, { size, at, tie: await bytes(f, Math.max(0, known.end - 64), Math.min(64, known.end)), chat: await marked(a, f, file, known.talk, known.talk.items(), known.more) })
       kept.delete(a.id)
       kept.set(a.id, known)
       for (const id of [...kept.keys()].slice(0, -KEPT)) kept.delete(id)
@@ -197,12 +254,17 @@ export function createRecords(deps: RecordDeps): Records {
     } finally { await f.close() }
   }
 
+  /** Null: there is no telling which one it is, or it cannot be read. */
+  async function look(a: MachineAgent, read: (file: string, since: () => Promise<number | null>) => Promise<Chat>): Promise<Chat | null> {
+    const { pid } = a
+    const record = pid === undefined || a.kind === 'worker' ? null : await (a.kind === 'codex' ? codexRecord(pid).then((file) => file && { file, since: null }) : claudeRecord(pid)).catch(() => null)
+    return record ? await read(record.file, async () => record.since || await born(pid!)).catch(() => null) : null
+  }
   return {
     async chat(a) {
-      const { pid } = a
-      const record = pid === undefined || a.kind === 'worker' ? null : await (a.kind === 'codex' ? codexRecord(pid).then((file) => file && { file, since: null }) : claudeRecord(pid)).catch(() => null)
-      const chat = record && await fromRecord(a, record.file, async () => record.since || await born(pid!)).catch(() => null)
+      const chat = await look(a, (file, since) => fromRecord(a, file, since))
       return chat && chat.items.length ? chat : screenChat(await deps.read(a.id))
-    }
+    },
+    older: async (a, mark) => await look(a, (file, since) => before(a, file, since, mark)) ?? NO_WAY_BACK
   }
 }

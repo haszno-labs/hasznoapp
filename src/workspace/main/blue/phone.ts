@@ -4,7 +4,7 @@ import type { OwnPull } from './repo'
 import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { Chat } from './chat'
-import { createChatSender, wantedChats } from './chat-send'
+import { createChatSender, wantedBefore, wantedChats } from './chat-send'
 import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
@@ -33,7 +33,7 @@ const SOON_MS = 1000
 const WAIT_MS = 35_000
 /** A wait that ends sooner than this without news was not held: the next one is not sent at once. */
 const HELD_MS = 5000
-/** So often at most a chat opened on the phone lifts the pause of a server that calls again and again. */
+/** So often at most a chat or a page of it opened on the phone lifts the pause of a server that calls again and again. */
 const OPENED_MS = 2000
 /** How often a changed key is looked for while there is nothing to ask the server. */
 const KEY_MS = 5000
@@ -249,8 +249,8 @@ export interface PhoneDeps {
   shops(key: string): Promise<BlueShop[]>
   /** A picture the phone may have at this very moment (JPEG, base64), or null. */
   picture(key: string, id: string): { data: string; caption: string; video?: boolean } | null
-  /** The conversation of a panel (its id in panels) that the phone may read at this very moment, or null. */
-  chat?(key: string, id: string): Promise<Chat | null>
+  /** The conversation of a panel (its id in panels) that the phone may read at this very moment, or null. before: the page before that mark of it. */
+  chat?(key: string, id: string, before?: string): Promise<Chat | null>
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
   /** The Hungarian words for the phone about a command that failed. */
@@ -301,7 +301,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let againAt = -Infinity, cancelAgain: (() => void) | null = null
   /** How often the server has called in a row without a new command, and how long it is not listened to for that. */
   let calls = 0, calmUntil = -Infinity
-  /** When a chat opened on the phone last counted as a reason to call. */
+  /** When a chat, or a page of it, opened on the phone last counted as a reason to call. */
   let openedAt = -Infinity
   /** Handled ids whose answer the server has not got yet. */
   const due = new Set<string>()
@@ -587,13 +587,13 @@ export function createPhone(deps: PhoneDeps): Phone {
     show('connected')
     sendPictures(view.messages.flatMap((m) => m.picture ?? []), token)
     // Only what the phone was offered with this very state.
-    const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), {
+    const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), wantedBefore(body.older), {
       same: current,
-      read: async (id) => await deps.chat?.(token, id) ?? null,
-      send: async (agent, chat, signal) => (await deps.fetch(url('/api/blue/device/chat'), {
+      read: async (id, before) => await deps.chat?.(token, id, before) ?? null,
+      send: async (agent, chat, signal, before) => (await deps.fetch(url('/api/blue/device/chat'), {
         method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ device: deps.memory.device(), agent, chat })
+        body: JSON.stringify({ device: deps.memory.device(), agent, ...(before ? { before } : {}), chat })
       })).status
     })
     // The server had called for it, as it does for a command. Not always believed: tabs that take each other's turn would make a loop.
