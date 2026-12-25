@@ -215,7 +215,12 @@ esac`)
 
     await assert.rejects(m.interrupt(asking.id), /not working/)
     await assert.rejects(m.interrupt('fcc:w-1'), /fcc-worker/)
-    await m.interrupt(working.id)
+    await assert.rejects(m.stopWorker(working.id), /not an fcc-worker/)
+    await assert.rejects(m.interrupt(working.id, () => false), /[Ss]topped/)
+    assert.equal(working.keys(), '')
+    let there: number | undefined
+    await m.interrupt(working.id, (now) => { there = now.pid; return true })
+    assert.equal(there, of(working.id)?.pid)
     await until(() => working.keys() !== '')
     assert.equal(working.keys(), '\x1b')
     await assert.rejects(m.send(asking.id, 'x'), (err: unknown) => !(err instanceof PanelBusy))
@@ -245,4 +250,20 @@ esac`)
     try { on('kill-server') } catch { /* already gone */ }
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
+})
+
+test('only an fcc-worker that is on the list and at work is stopped', { skip: process.platform === 'win32' ? 'sh' : false }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hmw-'))
+  try {
+    const fcc = path.join(box, 'fcc-worker')
+    writeFileSync(fcc, `#!/bin/sh\nif [ "$1" = status ]; then printf 'w-1  running  A\\nw-2  queued  B\\nw-3  done  C\\n'; else printf '%s|' "$@" >> "${box}/log"; fi\n`)
+    chmodSync(fcc, 0o755)
+    const m = createMachine({ tmux: null, fcc, env: { PATH: process.env.PATH ?? '' }, ownSocket: 'haszno-blue', socketDir: box })
+    await assert.rejects(m.stopWorker('fcc:w-1', () => false), /[Ss]topped/)
+    await m.stopWorker('fcc:w-1', (now) => now.id === 'fcc:w-1')
+    await m.stopWorker('fcc:w-2')
+    await assert.rejects(m.stopWorker('fcc:w-3'), /not running/)
+    for (const id of ['fcc:all', 'fcc:--help', 'tmux:default:%1']) await assert.rejects(m.stopWorker(id), /no such agent/)
+    assert.equal(readFileSync(path.join(box, 'log'), 'utf8'), 'stop|w-1|stop|w-2|')
+  } finally { rmSync(box, { recursive: true, force: true }) }
 })
