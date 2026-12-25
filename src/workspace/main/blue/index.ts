@@ -20,10 +20,11 @@ import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolC
 import { createReporter } from './report'
 import { as, because, reasonOf, staysOpen, whyOf } from './sent'
 import { historyForBlue, searchRuns } from './history'
-import { createClock, createRest, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, workOf, type Choice, type FarWork } from './far'
+import { createClock, createRest, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, QUESTIONS_MAX, workOf, type Choice, type FarWork } from './far'
 import { judge, lookAtPane, readProcs, type Verdict } from './space-owner'
 import { createTidy, REST_MS, type Space } from './tidy'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
+import { createLogins, type Logins } from './login'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
@@ -35,7 +36,7 @@ import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, Pan
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
-import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
+import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { createFiles, fetchOwnerFile, FILES_MAX, fileNote, handedNote, lostNote, lostWords, PART_CHARS, readFile, type SentFile } from './phone-file'
 import { isMp4, VIDEO_BYTES_MAX, VIDEOS_MAX, videoSteps, type Film } from './video'
@@ -68,6 +69,8 @@ const STILL_OPEN = 'A kérés nyitva maradt a tulajdonosnál, aki újra engedhet
 const START_MS = 90_000
 /** How long the panels shown on the phone are good: less than the open phone page's three seconds, so every regular sync looks anew. */
 const FAR_MS = 2500
+/** How often it is seen whether an agent still waits for a sign-in; nothing is asked while none does. */
+const LOGIN_LOOK_MS = 15_000
 const PROJECTS_MS = 60_000
 /** How often GitHub is asked for the owner's open pull requests while the phone may see them. */
 const PULLS_MS = 120_000
@@ -3121,8 +3124,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       if (mayUseTerminal()) return 'Már be van kapcsolva.'
       return askGrant('terminal')
+    },
+    logins: (): string => logins.list(),
+    async login(space: number, what: 'login' | 'code' | 'done', from: string | null): Promise<string> {
+      await ready
+      if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
+      return what === 'done' ? logins.done(space) : logins.wait(space, what, from)
     }
   }
+  /** Agents that stand before a sign-in page only the owner can pass. */
+  const logins: Logins = createLogins({
+    file: path.join(root, 'login-waits.json'), now, browser, machine: () => machine(), account: activeAccount,
+    reach: () => !saved.phone || phone?.status().link !== 'connected' ? 'none' : switches().lead ? 'answer' : 'see',
+    notify: main.notify, changed: () => phone?.poke(), log: main.log
+  })
+  const loginTimer = setInterval(() => { if (saved.machine && !disposed) void logins.look() }, LOGIN_LOOK_MS)
+  loginTimer.unref()
   /** Any program of this user can ask for a switch: the yes comes from the owner's phone. */
   function askGrant(what: 'phone' | 'terminal'): string {
     if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
@@ -3165,6 +3182,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machineAccounts: on === true ? saved.machineAccounts : null, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
     if (!saved.machine) {
       outside = 0
+      logins.clear()
       dropAnswers()
       tidy.drop()
       dropAsks((a) => a.kind !== 'haszno')
@@ -3718,7 +3736,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read }
       const done = tasks.done({ run: mine, panels: maySee(), words, kept: r?.keptHere === true && !words })
       const own = words ? ownPulls() : []
-      return { takesPictures: true, takesFiles: true, ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesFiles: true, ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      // Also between two tasks, and before the other questions: nobody but the owner can help here.
+      const leads = saved.machine && saved.machinePhone === account(key)
+      const signIns = saved.machine ? logins.questions(account(key), { lead: leads, words: leads && saved.machinePhoneWords === account(key), watched: phone?.watched() === true }) : []
+      if (signIns.length) delete state.prompts
+      return signIns.length ? { ...state, questions: [...signIns, ...state.questions ?? []].slice(0, QUESTIONS_MAX) } : state
     },
     shops: shopsOf,
     picture(key, id) {
@@ -3759,6 +3782,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         })
       }
       if (c.kind === 'reply') return replyTo(c.ask!, c.text, alive)
+      // Not a permission: the agent gets one of the app's own sentences.
+      if (c.kind === 'choose' && logins.has(c.ask!)) {
+        const may = (): boolean => alive() && switches().lead
+        if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról válaszolj az ügynököknek.')
+        return logins.choose(c.ask!, c.text, may)
+      }
       if (c.kind === 'choose') return chooseThere(c.ask!, c.text, alive)
       if (c.kind === 'tell') return tellThere(c.ask!, c.text, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
@@ -3931,6 +3960,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       clearInterval(daily)
       clearInterval(answersTimer)
       clearInterval(pullsTimer)
+      clearInterval(loginTimer)
       clearInterval(tidyTimer)
       dropAnswers()
       if (ticker) clearInterval(ticker)

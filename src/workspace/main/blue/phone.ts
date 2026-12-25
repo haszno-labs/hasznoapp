@@ -229,6 +229,9 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
   }
 }
 
+/** A choice that cannot be sent as one. What is no permission would get a box for free words instead, and beside a sign-in nobody may be asked to type. */
+const withoutOptions = (q: Omit<FarQuestion, 'options'>, max: number): FarQuestion => ({ ...q, text: q.kind === 'question' ? null : q.text && cut(q.text, max) })
+
 /** The server takes 64 KB; the oldest messages give way. */
 export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
   const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
@@ -255,7 +258,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   state.asks = [...state.asks]
   while (state.asks.length && tooBig()) { state.asks.pop(); state.approvals++ }
   // Too big, the server takes nothing, and not even a stop would get here. These can be answered at the computer as well.
-  for (let i = (state.questions?.length ?? 0) - 1; i >= 0 && tooBig(); i--) state.questions = state.questions!.map(({ options, ...q }, j) => j === i ? { ...q, text: q.text && cut(q.text, 300) } : options ? { ...q, options } : q)
+  for (let i = (state.questions?.length ?? 0) - 1; i >= 0 && tooBig(); i--) state.questions = state.questions!.map(({ options, ...q }, j) => j === i ? options ? withoutOptions(q, 300) : { ...q, text: q.text && cut(q.text, 300) } : options ? { ...q, options } : q)
   if (state.panels && tooBig()) state.panels = state.panels.map(({ project: _project, doing: _doing, ...p }) => p)
   return state
 }
@@ -333,7 +336,7 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ permissions: _permissions, runPulls: _runPulls, prompts: _prompts, done: _done, ...s }) => ({ ...s, agents: s.agents.map(({ account: _account, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ account: _account, ...p }) => p) } : {}) }),
   ({ app: _app, ...s }) => s,
   // An older server cuts off longer words, and its page cannot answer a choice.
-  (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ takes: _takes, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ options, ...q }) => options ? { ...q, text: q.text && cut(q.text, 900) } : q) } : {}) }),
+  (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ takes: _takes, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ options, ...q }) => options ? withoutOptions(q, 900) : q) } : {}) }),
   ({ pulls: _pulls, ...s }) => s,
   ({ ideas: _ideas, ...s }) => s,
   (s) => ({ ...s, agents: s.agents.map(({ name, page, state }) => ({ name, page, state })),
