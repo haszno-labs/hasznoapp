@@ -15,6 +15,10 @@ blue phone off               kikapcsolja mindkettőt
 blue terminal                használhat-e BLUE terminált
 blue terminal on             bekapcsolná: a telefonodon kell jóváhagynod
 blue terminal off            kikapcsolja
+blue login                   melyik böngészőfelület vár belépésre
+blue login SZÁM              ügynököknek: ez a felület a tulajdonos belépésére vár (előbb: taskSpaces.handOff)
+blue login SZÁM --kod        ugyanez, kétlépcsős kódra
+blue login SZÁM --kesz       már nem vár
 BLUE csak vázlatot ment, közzétenni nem tud. Hosszú szöveg a bemenetről: blue - < feladat.txt
 EOF
 }
@@ -59,6 +63,15 @@ case ${1:-help} in
     on | off) say POST "/$1?to=$2" </dev/null; exit ;;
     *) usage >&2; exit 2 ;;
   esac ;;
+  login)
+    [ $# -gt 1 ] || { say GET /login </dev/null; exit; }
+    case $2 in *[!0-9]* | '') usage >&2; exit 2 ;; esac
+    [ $# -le 3 ] || { usage >&2; exit 2; }
+    case ${3:-} in '') what=login ;; --kod) what=code ;; --kesz) what=done ;; *) usage >&2; exit 2 ;; esac
+    tmux=${TMUX:-}; tmux=${tmux%%,*}; pane=${TMUX_PANE:-}
+    from=${tmux##*/}:${pane#%}
+    case $from in *[!A-Za-z0-9._:-]*) from= ;; esac
+    say POST "/login?space=$2&what=$what&from=$from" </dev/null; exit ;;
 esac
 shop='' wait='' plan=''
 while :; do

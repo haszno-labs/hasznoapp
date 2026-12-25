@@ -16,6 +16,8 @@ import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot } from './Shot'
 import { StartCard } from './StartCard'
+import { Tidy } from './Tidy'
+import { Workflow } from './Workflow'
 
 export type Tab = 'chat' | 'changes' | 'panels'
 
@@ -68,7 +70,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const talk = turns(messages)
   const now = unborn ? unborn.kind === 'none' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
     : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
-      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
+      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' || run.workflow?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
   const mood = alive ? moodOf(state) : 'rest'
   const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 
@@ -117,6 +119,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
               {!talk.length && <Status run={run} steps={[]} label={now} mood={mood} />}
               {run.ideas && <Ideas key={run.ideas.startedAt} ideas={run.ideas} use={alive && !past ? (title) => { setText((now) => `${now.trimEnd()}${now.trim() && '\n'}Ezt az ötletet valósítsd meg: ${title}`); box.current?.focus() } : undefined} />}
               {run.plan && <Plan key={[run.plan.title, ...run.plan.steps.map((s) => s.name)].join('\n')} plan={run.plan} onAgent={onAgent} />}
+              {run.workflow && <Workflow key={run.workflow.id} workflow={run.workflow} onStop={past ? undefined : () => void api.blue.stopWorkflow().catch(onError)} />}
             </div>
           </div>}
 
@@ -126,6 +129,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       <Asks asks={state.asks} onError={onError} />
       {/* Never on top of an ask. */}
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
+      {!past && !state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}
       {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <Limit text={state.limit} />}
       {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}

@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; tries?: PhoneState['tries']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -242,6 +242,16 @@ test('a server that does not know the choices and messages yet gets the rest, a 
   assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'idle', id: A, kind: 'claude' }]])
 })
 
+test('a sign-in that cannot be sent with its choices goes without its words: no box to type a password into', async () => {
+  const t = rig()
+  const q = { id: A, name: 'Ablak', kind: 'question' as const, text: 'Belépésre vár.', options: [{ key: '1', label: 'Most ráérek' }, { key: '2', label: 'Beléptem' }] }
+  t.questions = [q]
+  t.respond = (s) => s.body.state?.questions?.some((x) => x.options) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual(t.sent.at(-1)!.body.state!.questions, [{ id: A, name: 'Ablak', kind: 'question', text: null }])
+})
+
 test('long prompts of many agents never make the state too big for the server', () => {
   const q = (n: number) => ({ id: `${A.slice(0, -2)}${String(n).padStart(2, '0')}`, name: 'Ablak', kind: 'permission' as const, text: '─'.repeat(2000), options: Array.from({ length: 5 }, (_, i) => ({ key: String(i + 1), label: '─'.repeat(300) })) })
   const fitted = fitState({ status: 'none', shop: null, goal: null, summary: null, agents: [], messages: [], approvals: 0, asks: [], questions: Array.from({ length: 10 }, (_, n) => q(n)) }, [])
@@ -298,6 +308,20 @@ test('a state that is too big goes without the pieces of work before a message i
   assert.equal(fitState({ ...view, messages: messages(10) }, []).work!.length, 30)
   const fitted = fitState({ ...view, messages: messages(900) }, [])
   assert.deepEqual([fitted.work, fitted.messages.length], [undefined, 30])
+})
+
+test('a workflow an older server refuses costs nothing else, not even the pieces of work', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working' }]
+  t.work = [WORK]
+  t.workflow = { id: B, title: null, state: 'running', startedAt: '2026-12-25T10:00:00.000Z', endedAt: null, phases: [{ title: null, agents: [{ name: '1. ügynök', state: 'working', free: true }] }] }
+  t.respond = (s) => s.body.state?.workflow ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual([t.sent.length, t.sent[0].body.state!.workflow, t.sent[1].body.state!.workflow, t.sent[1].body.state!.work, t.phone.status().link], [2, t.workflow, undefined, [WORK], 'connected'])
+  t.respond = () => answer()
+  await t.pass(61 * 60_000)
+  assert.deepEqual(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.workflow, t.workflow)
 })
 
 test('an older server that refuses the ideas still gets the rest', async () => {
