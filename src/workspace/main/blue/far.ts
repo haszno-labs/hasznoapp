@@ -1,13 +1,14 @@
 // The computer's other agents as the owner's phone shows them: which panels work, and what they ask. Only while the owner's
 // switch lets the phone lead the computer; names, the project's name and words only with the second one. No path or panel id goes out.
 import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import type { BlueWaiting, BlueWork, BlueWorkPull } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
-  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
+  /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
@@ -52,9 +53,27 @@ function idOf(what: unknown[]): string {
 const nameOf = (a: MachineAgent, words: boolean): string =>
   (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
 
+/** The owner's home folder, where its name says something: /root does not. */
+const HOME = /^\/[^/]+\/.*[^/]/.exec(homedir())?.[0] ?? null
+/** …and as Claude Code names a project's folder (-home-x-project). */
+const HOMES = HOME ? [HOME, HOME.replace(/[^A-Za-z0-9]/g, '-')] : []
+/** A path that does not go on from a word: after an option (-I/x) and a line break inside JSON (\n/x) too. Of other addresses than the web's, those of a folder. */
+const PATHS = /https?:\/\/\S+|(?:(?<![\w/.])|(?<=\\[nrt])|(?<=(?<![\w-])-[A-Za-z]))(?:file:\/\/|[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/"'`()<>]*(?=\/(?:home|Users|root|mnt|opt|srv|tmp|var|Volumes)\/))?(?:~\w{0,32}|\$HOME|\$\{HOME\})?(?!(?<=:)\/\/|\/\/[^\s/]*\.)(?:\/+(?:\\ |[^\s/"'`()<>])+){2,}/g
+/** The same in quotes, where a name may have spaces. */
+const QUOTED_PATHS = /(["'`])((?:file:\/\/)?(?:~|\$HOME|\$\{HOME\})?\/[^"'`<>\n]{1,1000})(?=\1)/g
+function lastOf(p: string): string {
+  const at = p.lastIndexOf('/') + 1, name = /^[\p{L}\p{N}_. -]*[\p{L}\p{N}_-]/u.exec(p.slice(at))?.[0] ?? ''
+  // The home folder's own name is a name of the owner's.
+  const home = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]*)?\/+(?:home|Users)\/+$/.test(p.slice(0, at)) || (HOME !== null && p.slice(0, at + name.length).endsWith(HOME))
+  return home ? `~${p.slice(at + name.length)}` : `…/${p.slice(at)}`
+}
 /** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. */
-export const short = (text: string): string =>
-  text.replace(/https?:\/\/\S+|(?<![\w/.])(?:file:\/\/)?~?(?:\/[^\s/"'`()<>]+){2,}/g, (p) => p.startsWith('http') ? p : `…/${p.slice(p.lastIndexOf('/') + 1)}`)
+export function short(text: string): string {
+  const out = text.replace(QUOTED_PATHS, (all, quote: string, p: string) => /\s/.test(p) && !/\s[~$]?\//.test(p) && p.indexOf('/') < p.replace(/\/+$/, '').lastIndexOf('/') ? quote + lastOf(p.replace(/\/+$/, '')) : all)
+    .replace(PATHS, (p) => p.startsWith('http') ? p : lastOf(p))
+  // Where it is left after the paths: in a web address, or in the name of another folder.
+  return HOMES.reduce((t, home) => t.split(home).reduce((all, rest) => all + (/^[\p{L}\p{N}_]/u.test(rest) ? home : '~') + rest), out)
+}
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
 
 /** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */
@@ -118,6 +137,17 @@ export function createClock(now: () => number): (list: readonly { id: string; bu
     looked = at
     since = new Map(list.filter((x) => x.busy).map((x) => [x.id, blind ? null : since.has(x.id) ? since.get(x.id)! : at]))
     return (id) => { const t = since.get(id); return t == null ? undefined : new Date(t).toISOString() }
+  }
+}
+
+/** Since when each is at rest after its work. What was at rest at the first look, or has not worked yet, has no time: it has nothing new to tell. */
+export function createRest(now: () => number): (list: readonly { id: string; busy: boolean }[]) => (id: string) => string | undefined {
+  /** null: at work. */
+  let rest = new Map<string, number | null>()
+  return (list) => {
+    const at = now()
+    rest = new Map(list.flatMap((x): [string, number | null][] => x.busy ? [[x.id, null]] : rest.has(x.id) ? [[x.id, rest.get(x.id) ?? at]] : []))
+    return (id) => { const t = rest.get(id); return t == null ? undefined : new Date(t).toISOString() }
   }
 }
 

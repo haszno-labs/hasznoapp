@@ -468,6 +468,13 @@ test('the phone gets the pieces of work only while it may show words, without a 
   // The same agent as in the list of the panels, which names the project too and not the tree's folder.
   const panel = r.phone.state!.panels!.find((p) => p.id === agent)
   assert.deepEqual([panel?.name, panel?.project], ['Kosár', 'A boltom'])
+  // So the page opens the chat of the agent that works on it, and gets that one.
+  assert.equal(panel?.chat, true)
+  r.phone.wanted = [agent!]
+  await until(t, () => r.phone.chats.length > 0)
+  assert.deepEqual([...new Set(r.phone.chats.map((c) => c.agent))], [agent])
+  assert.equal(JSON.stringify(r.phone.chats).includes(home(r)), false)
+  r.phone.wanted = undefined
   // The stand-in for GitHub writes the folder into the title of its pull request.
   assert.equal(JSON.stringify({ ...r.phone.state, messages: [], steps: [], pulls: [] }).includes(home(r)), false)
   await r.call('blue.machinePhoneWords', false)
