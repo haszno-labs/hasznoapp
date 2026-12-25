@@ -48,9 +48,10 @@ export interface PhoneState {
   shop: string | null
   goal: string | null
   summary: string | null
-  agents: { name: string; page: string | null; state: string }[]
+  /** id, since and stops: of the team's members, not of BLUE itself (it has its own stop button). */
+  agents: { name: string; page: string | null; state: string; id?: string; since?: string; stops?: true }[]
   /** The other agents of the computer and what they ask, while the owner lets the phone lead it (far.ts). */
-  panels?: FarPanel[]
+  panels?: (Pick<FarPanel, 'name' | 'state'> & Partial<FarPanel>)[]
   questions?: FarQuestion[]
   /** What the team has done in this run, oldest first. */
   steps?: PhoneStep[]
@@ -73,8 +74,8 @@ export interface PhoneState {
 }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
-/** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
+/** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -133,7 +134,7 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
 /** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
  *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
 /** past: runs of this account that are over, oldest first. */
-export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
+export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
   const here = (o.asks ?? []).flatMap((a) => {
     const details = phoneDetails(a, r?.sawMachine === true)
@@ -171,7 +172,8 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     goal: r?.ownWords ? out(r.goal, 4000) : null,
     summary: r?.summary ? kept ? KEPT_HERE : out(r.summary, 4000) : null,
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
-      .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
+      .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state,
+        ...(o.member && a.id !== BLUE_ID ? { ...o.member(a.id), ...(r?.state === 'running' ? { stops: true as const } : {}) } : {}) })),
     messages,
     ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
@@ -196,8 +198,8 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
-  if (state.chats && tooBig()) delete state.chats
   if (state.pulls && tooBig()) delete state.pulls
+  if (state.chats && tooBig()) delete state.chats
   if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
@@ -208,9 +210,10 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
+  if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
   const text = cleanText(v.text, 4000)
   if (v.kind === 'reply') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'reply', text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
@@ -278,7 +281,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
-  let leanUntil = -Infinity, plainUntil = -Infinity
+  let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity
   /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
   let pullsUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
@@ -319,9 +322,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
-    leanUntil = -Infinity
-    plainUntil = -Infinity
-    pullsUntil = -Infinity
+    pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -408,9 +409,13 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
+    if (deps.now() < pullsUntil) delete state.pulls
+    if (deps.now() < Math.max(untimedUntil, leanUntil, plainUntil)) {
+      state.agents = state.agents.map(({ name, page, state }) => ({ name, page, state }))
+      if (state.panels) state.panels = state.panels.map(({ name, state, project, doing }) => ({ name, state, ...(project ? { project } : {}), ...(doing ? { doing } : {}) }))
+    }
     if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats; delete state.ideas }
     if (deps.now() < leanUntil) { delete state.chats; delete state.ideas; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
-    if (deps.now() < pullsUntil) delete state.pulls
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -450,8 +455,9 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
+    if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.chats || state.ideas || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
@@ -500,7 +506,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }

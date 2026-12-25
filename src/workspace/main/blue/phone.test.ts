@@ -213,6 +213,24 @@ test('an older server that refuses the panels still gets the rest', async () => 
   assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.panels, !!t.sent[1].body.state, t.sent[1].body.state!.panels, t.phone.status().link], [2, true, true, undefined, 'connected'])
 })
 
+test('a server that does not know the times and the stop buttons yet keeps the names, the projects and the last lines', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working', id: A, kind: 'claude', since: '2026-12-25T10:00:00.000Z', own: true, stops: true, project: 'Haszno', doing: 'Tesztel' }]
+  t.respond = (s) => s.body.state?.panels?.some((p) => p.id) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'working', project: 'Haszno', doing: 'Tesztel' }]])
+})
+
+test('the stop of one agent is taken in its own shape only, and members of the team carry an id, BLUE does not', () => {
+  assert.deepEqual(parseCommand({ id: A, kind: 'halt', text: '', shop: null, ask: B.toUpperCase() }), { id: A, kind: 'halt', text: '', shop: null, ask: B })
+  assert.equal(parseCommand({ id: A, kind: 'halt', text: '', shop: null, ask: null }), null)
+  const team = { goal: 'x', state: 'running', messages: [], agents: [{ id: 'blue', name: 'BLUE', page: null, state: 'working', pane: null }, { id: 'w1', name: 'Panni', page: null, state: 'working', pane: null }] } as unknown as BlueRun
+  const member = () => ({ id: A, since: '2026-12-25T10:00:00.000Z' })
+  assert.deepEqual(phoneView({ run: team, member, status: 'running', approvals: 0 }).agents, [{ name: 'BLUE', page: null, state: 'working' }, { name: 'Panni', page: null, state: 'working', id: A, since: '2026-12-25T10:00:00.000Z', stops: true }])
+  assert.equal(phoneView({ run: { ...team, state: 'finished' }, member, status: 'finished', approvals: 0 }).agents[1]!.stops, undefined)
+})
+
 test('pull requests the server refuses cost nothing else', async () => {
   const t = rig()
   t.panels = [{ name: 'Ablak', state: 'working' }]

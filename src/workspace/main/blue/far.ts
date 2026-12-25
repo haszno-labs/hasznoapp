@@ -6,7 +6,9 @@ import type { BlueWaiting } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent } from './machine'
 
-export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
+export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
+  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true
+  /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
@@ -21,16 +23,22 @@ export const STANDS_MS = 60_000
 const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
 /** The same while the same words stand in the same panel; it tells the server nothing of either. */
-export function questionId(w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string {
-  const h = createHash('sha256').update(JSON.stringify([w.id, w.kind, w.text.replace(/\s+/g, ' ')])).digest('hex')
+export const questionId = (w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string => idOf([w.id, w.kind, w.text.replace(/\s+/g, ' ')])
+/** Of an agent, for the phone's stop button. Another agent in the same panel has another one. */
+export const taskId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>): string => idOf(['task', a.id, a.kind, a.pid ?? null])
+/** …and of a member of BLUE's own team. */
+export const memberId = (run: string, agent: string): string => idOf(['member', run, agent])
+function idOf(what: unknown[]): string {
+  const h = createHash('sha256').update(JSON.stringify(what)).digest('hex')
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
 const nameOf = (a: MachineAgent, words: boolean): string =>
   (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
 
-/** A path in a screen's line keeps only its last part. */
-const short = (text: string): string => text.replace(/(?<![\w:/.])~?(?:\/[^\s/"'`()]+){2,}/g, (p) => `…/${p.slice(p.lastIndexOf('/') + 1)}`)
+/** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. */
+export const short = (text: string): string =>
+  text.replace(/https?:\/\/\S+|(?<![\w/.])(?:file:\/\/)?~?(?:\/[^\s/"'`()]+){2,}/g, (p) => p.startsWith('http') ? p : `…/${p.slice(p.lastIndexOf('/') + 1)}`)
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
 
 /** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */
@@ -48,7 +56,8 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
   const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a): FarPanel => {
     const known = words ? about(a) : {}
     const project = told(known.project, 80), doing = told(short(known.doing ?? ''), 160)
-    return { name: nameOf(a, words), state: stateOf(a), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+    const state = stateOf(a)
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(state === 'working' || a.state === 'queued' ? { stops: true as const } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
@@ -58,6 +67,20 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
       const a = agents.find((x) => x.id === w.id)
       return a ? [{ id: questionId(w), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
     }).slice(0, QUESTIONS_MAX)
+  }
+}
+
+/** Longer than this between two looks, and what happened meanwhile is not known. */
+export const LOOKS_MS = 2 * 60_000
+/** Since when each is at work. What was at work already at the first look has no time: when it began is not known. A question in
+ *  between belongs to the same work, a rest ends it. */
+export function createClock(now: () => number): (list: readonly { id: string; busy: boolean }[]) => (id: string) => string | undefined {
+  let since = new Map<string, number | null>(), looked = -Infinity
+  return (list) => {
+    const at = now(), blind = at - looked > LOOKS_MS
+    looked = at
+    since = new Map(list.filter((x) => x.busy).map((x) => [x.id, blind ? null : since.has(x.id) ? since.get(x.id)! : at]))
+    return (id) => { const t = since.get(id); return t == null ? undefined : new Date(t).toISOString() }
   }
 }
 
