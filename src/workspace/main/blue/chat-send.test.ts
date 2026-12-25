@@ -8,7 +8,7 @@ const DEVICE = '00000000-0000-4000-8000-0000000000dd'
 const settle = async (): Promise<void> => { for (let i = 0; i < 30; i++) await new Promise((done) => setImmediate(done)) }
 const chat = (text: string): Chat => ({ source: 'record', items: [{ id: 'x', kind: 'agent', text }] })
 const panel = (id: string): NonNullable<PhoneState['panels']>[number] => ({ id, name: 'Ablak', state: 'working', kind: 'claude', takes: true, chat: true })
-interface Sent { chat?: { device: string; agent: string; chat: Chat }; state?: PhoneState; key: string; signal: AbortSignal }
+interface Sent { chat?: { device: string; agent: string; before?: string; chat: Chat }; state?: PhoneState; key: string; signal: AbortSignal }
 
 /** The link with a clock that moves only when told. */
 function rig() {
@@ -16,7 +16,7 @@ function rig() {
   let timers: { at: number; fn: () => void }[] = []
   const sent: Sent[] = [], read: string[] = []
   const t = {
-    key: 'k1', poll: 3, pulls: undefined as PhoneState['pulls'], chats: undefined as unknown, words: new Map<string, string>([[A, 'egy'], [B, 'kettő']]), panels: [panel(A), panel(B)] as NonNullable<PhoneState['panels']>, questions: [] as NonNullable<PhoneState['questions']>,
+    key: 'k1', poll: 3, pulls: undefined as PhoneState['pulls'], chats: undefined as unknown, older: undefined as unknown, /** What is said to be before a chat. */ mark: undefined as string | undefined, words: new Map<string, string>([[A, 'egy'], [B, 'kettő']]), panels: [panel(A), panel(B)] as NonNullable<PhoneState['panels']>, questions: [] as NonNullable<PhoneState['questions']>,
     reading: (async () => undefined) as (id: string) => Promise<unknown>, status: (async () => 204) as (s: Sent) => Promise<number>, sync: ((_s: PhoneState | undefined) => 200) as (s: PhoneState | undefined) => number,
     sent, read, ups: (): [string, string][] => sent.flatMap((s) => s.chat ? [[s.chat.agent, (s.chat.chat.items[0] as { text: string }).text] as [string, string]] : []), syncs: (): number => sent.filter((s) => !s.chat).length
   }
@@ -27,12 +27,12 @@ function rig() {
       const s: Sent = { key: (init.headers as Record<string, string>).authorization!.slice(7), signal: init.signal!, ...(url.endsWith('/api/blue/device/chat') ? { chat: body! } : { state: body?.state }) }
       sent.push(s)
       if (s.chat) return new Response(null, { status: await t.status(s) })
-      return new Response(JSON.stringify({ commands: [], pollSeconds: t.poll, ...(t.chats === undefined ? {} : { chats: t.chats }) }), { status: t.sync(s.state) })
+      return new Response(JSON.stringify({ commands: [], pollSeconds: t.poll, ...(t.chats === undefined ? {} : { chats: t.chats }), ...(t.older === undefined ? {} : { older: t.older }) }), { status: t.sync(s.state) })
     }) as typeof fetch,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
     view: async () => ({ status: 'running', shop: null, goal: 'cél', summary: null, agents: [], messages: [], approvals: 0, asks: [], panels: t.panels, questions: t.questions, ...(t.pulls ? { pulls: t.pulls } : {}) }),
     picture: () => null, shops: async () => [], command: async () => undefined, explain: () => '',
-    chat: async (_key, id) => { read.push(id); await t.reading(id); const text = t.words.get(id); return text === undefined ? null : chat(text) },
+    chat: async (_key, id, before) => { read.push(before ? `${id} < ${before}` : id); await t.reading(id); const text = before ? `előtte: ${before}` : t.words.get(id); return text === undefined ? null : { ...chat(text), ...(t.mark ? { more: true as const, before: t.mark } : {}) } },
     memory: { device: () => DEVICE, find: () => undefined, answered: () => [], remember: () => true }, changed: () => undefined, log: () => undefined
   })
   const pass = async (ms: number): Promise<void> => {
@@ -266,6 +266,53 @@ test('when the owner takes the words back, a chat on its way stops and the serve
   u.phone.withdraw()
   await u.pass(120_000)
   assert.equal(u.sent.length, before)
+})
+
+test('the marks go only to a server that knows them, and a page that is asked for goes before the chats', async () => {
+  const t = rig()
+  t.chats = [A]
+  t.mark = 'm-9'
+  await t.on()
+  // An older server would refuse the whole chat.
+  assert.deepEqual(t.sent.at(-1)!.chat!.chat, { ...chat('egy'), more: true })
+  t.older = []
+  await t.pass(3000)
+  assert.deepEqual(t.sent.at(-1)!.chat, { device: DEVICE, agent: A, chat: { ...chat('egy'), more: true, before: 'm-9' } })
+  t.older = [{ agent: A, before: 'm-9' }]
+  t.words.set(A, 'egy és fél')
+  await t.pass(3000)
+  assert.deepEqual(t.sent.filter((s) => s.chat).slice(-2).map((s) => [s.chat!.before, (s.chat!.chat.items[0] as { text: string }).text]), [['m-9', 'előtte: m-9'], [undefined, 'egy és fél']])
+  // Asked for once more, it goes once more.
+  await t.pass(3000)
+  assert.equal(t.ups().at(-1)![1], 'előtte: m-9')
+  // The server was put back to an older one: the chat goes again as that takes it.
+  t.older = undefined
+  await t.pass(3000)
+  assert.deepEqual(t.sent.filter((s) => s.chat).at(-1)!.chat, { device: DEVICE, agent: A, chat: { ...chat('egy és fél'), more: true } })
+})
+
+test('only a page of a chat that is wanted now is read, for a mark of the agreed shape; a refused one waits a minute', async () => {
+  const t = rig()
+  const pages = (): string[] => t.read.filter((id) => id.includes('<'))
+  t.chats = [A]
+  t.panels = [panel(A), { ...panel(B), chat: undefined }]
+  t.older = [null, 5, { agent: 'x', before: 'm' }, { agent: A }, { agent: A, before: '../a' }, { agent: A, before: 'x'.repeat(65) }]
+  await t.on()
+  t.older = [{ agent: B, before: 'm' }, { agent: C, before: 'm' }]
+  await t.pass(3000)
+  t.older = 'm'
+  await t.pass(3000)
+  assert.deepEqual([pages(), t.ups()], [[], [[A, 'egy']]])
+  t.older = [{ agent: A, before: 'm1' }]
+  t.status = async (s) => s.chat!.before ? 413 : 204
+  await t.pass(51_000)
+  assert.deepEqual(pages(), [`${A} < m1`])
+  // Another one has its turn, and the first again after its minute.
+  t.older = [{ agent: A, before: 'm2' }]
+  await t.pass(3000)
+  t.older = [{ agent: A, before: 'm1' }]
+  await t.pass(12_000)
+  assert.deepEqual(pages(), [`${A} < m1`, `${A} < m2`, `${A} < m1`])
 })
 
 test('with a new key the same chat goes up again, under that key', async () => {

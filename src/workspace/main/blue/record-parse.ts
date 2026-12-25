@@ -153,23 +153,30 @@ function createTools(items: ChatItem[]) {
 }
 
 /** A record that is read on from where it was left. */
-export interface Talk { add(lines: readonly string[]): void; /** Oldest first. */ items(): ChatItem[] }
+export interface Talk { /** from: the byte of the file the first of these lines begins at. */ add(lines: readonly string[], from: number): void; /** Oldest first. */ items(): ChatItem[]; /** Where the line of an item begins. */ at(id: string): number | undefined }
 /** Far more than a chat shows. */
 const KEPT = 1000
 /** opened: the lines begin with the record's first one, in a panel BLUE has opened. */
 const talk = (start: (items: ChatItem[], tools: Tools) => (line: string) => void) => (opened = false): Talk => {
   const items: ChatItem[] = [], tools = createTools(items), read = start(items, tools)
+  const starts = new Map<string, number>()
   let whole = opened
   return {
-    add(lines) {
-      for (const line of lines) read(line)
+    add(lines, from) {
+      for (const line of lines) {
+        const before = items.length
+        read(line)
+        for (const { id } of items.slice(before)) if (!starts.has(id)) starts.set(id, from)
+        from += Buffer.byteLength(line) + 1
+      }
       if (whole) firstByBlue(items)
-      if (items.length > 2 * KEPT) { items.splice(0, items.length - KEPT); whole = false }
+      if (items.length > 2 * KEPT) { for (const { id } of items.splice(0, items.length - KEPT)) starts.delete(id); whole = false }
     },
-    items: tools.shown
+    items: tools.shown,
+    at: (id) => starts.get(id)
   }
 }
-const itemsOf = (lines: readonly string[], t: Talk): ChatItem[] => { t.add(lines); return t.items() }
+const itemsOf = (lines: readonly string[], t: Talk): ChatItem[] => { t.add(lines, 0); return t.items() }
 
 // ── Claude Code ─────────────────────────────────────────────────────────────
 
