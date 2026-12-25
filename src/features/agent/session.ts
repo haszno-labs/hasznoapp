@@ -78,6 +78,10 @@ function resultPreview(output: unknown): string | undefined {
   return JSON.stringify(output)
 }
 
+const HIDDEN = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+/** Characters that hide or turn words around are written out: the owner decides from what is seen. */
+const seen = (text: string): string => text.replace(HIDDEN, (c) => c.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
+
 class LocalAgentSession implements AgentSession {
   private currentState: AgentState = 'idle'
   private connection?: AcpConnection
@@ -367,8 +371,9 @@ class LocalAgentSession implements AgentSession {
     const permissionId = String(this.nextPermissionId++)
     return new Promise((resolve) => {
       this.permissions.set(permissionId, { options, resolve })
-      const detail = resultPreview(call.rawInput)
-      this.emit({ type: 'permission', id: permissionId, title, ...(detail && { detail: this.redactToken(detail).slice(0, 2000) }) })
+      // Whole: a yes covers every argument, so none may be left out of the card.
+      const detail = resultPreview(call.rawInput ?? tool.input)
+      this.emit({ type: 'permission', id: permissionId, title, ...(detail && { detail: seen(this.redactToken(detail)) }) })
     })
   }
 
