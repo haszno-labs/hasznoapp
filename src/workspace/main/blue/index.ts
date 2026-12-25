@@ -2581,7 +2581,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function startForPhone(s: BlueStart): PhoneAsk | undefined {
     if (!afar()) return
     const who = { label: 'Ügynök', value: s.agent === BLUE_ID ? 'BLUE' : phoneWords() ? s.name : 'BLUE egyik ügynöke' }
-    if (s.kind === 'trust' && s.folder && !s.home) return { id: s.id, title: 'Megbízol ebben a mappában?', risk: 'normal', details: [who, { label: 'Mappa', value: s.folder }],
+    // A folder whose name is partly hidden cannot be judged from there.
+    if (s.kind === 'trust' && s.folder && !s.home && !s.folder.includes('[elrejtve]')) return { id: s.id, title: 'Megbízol ebben a mappában?', risk: 'normal', details: [who, { label: 'Mappa', value: s.folder }],
       why: 'A Claude Code ezt kérdezi, mielőtt elindul. Ha igent mondasz, olvashatja, módosíthatja és futtathatja, ami ebben a mappában van. Ha nemet, ez az ügynök leáll.' }
     if (s.kind === 'none') return { id: s.id, title: 'Nem indult el. Induljon újra?', risk: 'normal', details: [who],
       why: 'Egy ideje nem ad életjelet. Ha igent mondasz, ugyanazzal a feladattal újraindul. Ha nemet, leáll.' }
