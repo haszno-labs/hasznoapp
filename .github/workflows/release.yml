@@ -1,8 +1,9 @@
 name: Release
 
 # Minden új verzió magától elkészül: ha a main-re olyan package.json kerül, amelynek a verziójához
-# még nincs kiadás, a workflow megépíti a Windows (.exe), Linux (.deb + AppImage) és macOS csomagokat,
-# és egy GitHub Release-ben közzéteszi őket. Kézi tag (vX.Y.Z) és kézi indítás is működik.
+# még nincs kiadás, a workflow megépíti a Windows (.exe) és Linux (.deb + AppImage) csomagokat, és egy GitHub
+# Release-ben közzéteszi őket. A macOS csomag külön jön utána (release-mac.yml): a GitHub Mac-gépeire néha órákat kell várni.
+# Kézi tag (vX.Y.Z) és kézi indítás is működik.
 on:
   push:
     branches: [main]
@@ -78,9 +79,6 @@ jobs:
           - os: windows-latest
             platform: --win
             arch: --x64
-          - os: macos-latest
-            platform: --mac
-            arch: --x64 --arm64
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: false
     steps:
@@ -140,4 +138,8 @@ jobs:
                  exit 0
                fi ;;
           esac
+          # Amíg az új macOS csomag nincs kész, a Mac-letöltés az előző verzióra mutat.
+          if [ -n "$LATEST" ] && [ "$LATEST" != "$TAG" ] && ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx latest-mac.yml; then
+            gh release download "$LATEST" --dir mac --pattern latest-mac.yml && gh release upload "$TAG" mac/latest-mac.yml
+          fi
           gh release edit "$TAG" --draft=false

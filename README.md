@@ -188,9 +188,11 @@ pnpm dist:linux     # helyi .deb + AppImage a release/ mappába
 1. A `package.json`-ban emeld a `version` mezőt (pl. `0.2.0` → `0.2.1`), és mergeld a `main`-be (PR-en át).
 2. A **Release** workflow (`.github/workflows/release.yml`) észreveszi, hogy ehhez a verzióhoz még nincs kiadás, és:
    - piszkozatot nyit `vX.Y.Z` néven, automatikus változáslistával;
-   - lefuttatja a teszteket, majd párhuzamosan megépíti a **Windows `.exe`**, a **Linux `.deb` + AppImage** és a **macOS** csomagot;
-   - ha mindhárom sikerült, közzéteszi a kiadást. A futó appok ettől kezdve egy órán belül letöltik.
-3. Ha bármelyik platform elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést. Az elbukott vagy
+   - lefuttatja a teszteket, majd párhuzamosan megépíti a **Windows `.exe`** és a **Linux `.deb` + AppImage** csomagot;
+   - ha mindkettő sikerült, közzéteszi a kiadást. A futó appok ettől kezdve egy órán belül letöltik.
+3. A **macOS** csomagot a **Release macOS** workflow teszi hozzá, amint a GitHub ad hozzá Mac-gépet; addig a Mac-letöltés
+   az előző verziót adja. Béta verzióból nem készül macOS csomag.
+4. Ha a Windows vagy a Linux elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést. Az elbukott vagy
    elakadt részt a **Release retry** workflow magától újraindítja, legfeljebb kétszer.
 
 Kézi `vX.Y.Z` tag és kézi indítás (Actions → Release → Run workflow) is működik. Ugyanaz a verzió soha nem jelenik meg kétszer.

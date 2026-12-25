@@ -4,7 +4,7 @@ name: Release retry
 # (0.8.3: a macOS-gép elakadt) nem hagy piszkozatban egy kész verziót.
 on:
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, Release macOS]
     types: [completed]
 
 permissions:
