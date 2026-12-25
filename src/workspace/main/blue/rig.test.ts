@@ -120,6 +120,7 @@ esac
       return made
     },
     interrupt: async (id) => { calls.push(['interrupt', id]) },
+    stopWorker: async (id) => { calls.push(['stopWorker', id]) },
     prompt: async () => knobs.choice,
     choose: async (id, key, text) => { calls.push(['choose', id, key, text]) },
     close: async (id) => { calls.push(['close', id]) }

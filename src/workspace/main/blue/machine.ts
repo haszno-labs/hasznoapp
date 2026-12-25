@@ -53,6 +53,8 @@ export interface Machine {
   open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. */
   interrupt(id: string): Promise<void>
+  /** Stops an fcc-worker that runs or waits for its turn; what it has done so far stays. Only the owner's own button leads here. */
+  stopWorker(id: string): Promise<void>
   /** The open choice of a panel that stands before a prompt: its text and options, or null. */
   prompt(id: string): Promise<{ text: string; options: { key: string; label: string }[] } | null>
   /** Presses the key of one option, only while exactly the same prompt is still on the screen. */
@@ -442,6 +444,12 @@ export function createMachine(deps: MachineDeps): Machine {
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
       if ((await withState(agent)).state !== 'working') throw new Error('It is not working right now; there is nothing to stop.')
       await tmux(server, ['send-keys', '-t', pane, 'Escape'])
+    }),
+    stopWorker: (id) => inTurn(async () => {
+      const agent = await find(id)
+      if (agent.kind !== 'worker') throw new Error('That is a panel, not an fcc-worker.')
+      if (agent.state !== 'running' && agent.state !== 'queued') throw new Error('This worker is not running.')
+      await run(deps.fcc!, ['stop', id.slice(4)])
     }),
     async prompt(id) {
       return (await find(id)).kind === 'worker' ? null : promptOf(id)

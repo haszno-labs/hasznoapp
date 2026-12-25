@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState } from '../../types'
+import { taskId } from './far'
 import { agent, CHOICE, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const START = { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki\u202e a hibát' }
@@ -176,6 +177,44 @@ test('no command of the phone switches it on', { skip }, (t) => rig(t, true, asy
   await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
   assert.equal((await r.state()).machinePhone, false)
   assert.equal((await r.tool('read_machine', ONE)).isError, true)
+  await r.call('blue.phone', false)
+}))
+
+const halt = (n: number, ask: string): Rig['knobs']['inbox'][number] => ({ id: id(n), kind: 'halt', text: '', shop: null, ask })
+const acked = (r: Rig, n: number) => r.phone.acks.find((a) => a.id === id(n))
+
+test('the stop button of the phone reaches exactly that agent, only with the switch, and once it is gone nobody', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.agents = [agent(1, { pid: 10, title: 'TITOK-cim' }), agent(2, { state: 'idle' }), { ...agent(3), id: 'fcc:w-1', kind: 'worker', state: 'running' }]
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.panels?.length === 3)
+  const [panel, resting, worker] = r.phone.state!.panels!
+  assert.deepEqual([panel!.stops, resting!.stops, worker!.stops], [true, undefined, true])
+  r.knobs.inbox.push(halt(11, panel!.id!), halt(12, worker!.id!))
+  await until(t, () => !!acked(r, 11) && !!acked(r, 12))
+  assert.deepEqual([acked(r, 11)!.ok, acked(r, 12)!.ok, r.calls], [true, true, [['interrupt', 'tmux:default:%1'], ['stopWorker', 'fcc:w-1']]])
+  // Another agent has got the same panel.
+  r.knobs.agents = [agent(1, { pid: 11 })]
+  r.knobs.inbox.push(halt(13, panel!.id!))
+  await until(t, () => !!acked(r, 13))
+  assert.deepEqual([acked(r, 13)!.ok, r.calls.length], [false, 2])
+  await r.call('blue.machinePhone', false)
+  r.knobs.inbox.push(halt(14, taskIdOf(r)))
+  await until(t, () => !!acked(r, 14))
+  assert.deepEqual([acked(r, 14)!.ok, r.calls.length], [false, 2])
+  await r.call('blue.phone', false)
+}))
+const taskIdOf = (r: Rig): string => taskId(r.knobs.agents[0]!)
+
+test('the stop button of a team member stops that one, and BLUE is told not to start it again', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  assert.equal((await r.tool('start_agent', { name: 'Panni', page: 'home', task: 'Írd át' })).isError, undefined)
+  await until(t, () => r.phone.state?.agents.some((a) => a.name === 'Panni' && !!a.stops) === true)
+  r.knobs.inbox.push(halt(11, r.phone.state!.agents.find((a) => a.name === 'Panni')!.id!))
+  await until(t, () => !!acked(r, 11))
+  assert.equal(acked(r, 11)!.ok, true)
+  assert.deepEqual((await r.state()).run!.agents.map((a) => a.state === 'stopped'), [false, true])
+  await until(t, () => r.told().includes('telefonról leállította'))
   await r.call('blue.phone', false)
 }))
 
@@ -468,7 +507,7 @@ test('with both switches the phone sees the panels and their question, and its a
   r.knobs.waiting = [ASKS]
   await phoned(t, r)
   await until(t, () => r.phone.state?.panels?.length === 2)
-  assert.deepEqual(r.phone.state!.panels, [{ name: 'Agent 1', state: 'working' }, { name: 'Agent 2', state: 'waiting' }])
+  assert.deepEqual(r.phone.state!.panels!.map(({ name, state, kind, stops }) => [name, state, kind, stops]), [['Agent 1', 'working', 'claude', true], ['Agent 2', 'waiting', 'claude', undefined]])
   assert.deepEqual(r.phone.state!.projects, ['opus-5.6'])
   assert.equal(r.phone.state!.questions?.length, 0)
   r.knobs.skew += 60_000
