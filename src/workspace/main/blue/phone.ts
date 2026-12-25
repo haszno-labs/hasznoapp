@@ -1,6 +1,6 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
-import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
@@ -60,6 +60,8 @@ export interface PhoneState {
   chats?: { at: string; title: string; state: 'finished' | 'stopped'; summary: string | null }[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
+  /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
+  ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -170,6 +172,8 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state,
         ...(o.member && a.id !== BLUE_ID ? { ...o.member(a.id), ...(r?.state === 'running' ? { stops: true as const } : {}) } : {}) })),
     messages,
+    ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
+      list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
       const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser)$|^propose_plan$/.test(s.tool)
@@ -192,6 +196,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   }
   if (state.steps && tooBig()) delete state.steps
   if (state.chats && tooBig()) delete state.chats
+  if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -405,7 +410,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       state.agents = state.agents.map(({ name, page, state }) => ({ name, page, state }))
       if (state.panels) state.panels = state.panels.map(({ name, state, project, doing }) => ({ name, state, ...(project ? { project } : {}), ...(doing ? { doing } : {}) }))
     }
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats; delete state.ideas }
     if (deps.now() < leanUntil) { delete state.chats; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
@@ -449,7 +454,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
     if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.chats || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats || state.ideas)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

@@ -25,7 +25,7 @@ function rig(disk: PhoneHandled[] = []) {
   const sent: Sent[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; picture: { data: string; caption: string } | null } =
+  const knobs: { key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; ideas?: PhoneState['ideas']; picture: { data: string; caption: string } | null } =
     { messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -38,7 +38,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -229,6 +229,15 @@ test('the stop of one agent is taken in its own shape only, and members of the t
   const member = () => ({ id: A, since: '2026-12-25T10:00:00.000Z' })
   assert.deepEqual(phoneView({ run: team, member, status: 'running', approvals: 0 }).agents, [{ name: 'BLUE', page: null, state: 'working' }, { name: 'Panni', page: null, state: 'working', id: A, since: '2026-12-25T10:00:00.000Z', stops: true }])
   assert.equal(phoneView({ run: { ...team, state: 'finished' }, member, status: 'finished', approvals: 0 }).agents[1]!.stops, undefined)
+})
+
+test('an older server that refuses the ideas still gets the rest', async () => {
+  const t = rig()
+  t.ideas = { topic: 'x', state: 'done', startedAt: '', endedAt: null, thinkers: [], choosing: 'done', list: [] }
+  t.respond = (s) => s.body.state?.ideas ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.ideas, t.sent[1].body.state!.ideas, t.phone.status().link], [2, true, undefined, 'connected'])
 })
 
 test('a reply is taken in its own shape only', () => {
