@@ -290,7 +290,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   let held: AbortController | null = null
   let waitFails = 0, waitAfter = -Infinity
   /** The server had nobody to hold for: until this, or until the phone page is open. */
-  let againAt = -Infinity
+  let againAt = -Infinity, cancelAgain: (() => void) | null = null
   /** How often the server has called in a row without a new command, and how long it is not listened to for that. */
   let calls = 0, calmUntil = -Infinity
   /** Handled ids whose answer the server has not got yet. */
@@ -332,6 +332,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   function unhold(): void {
     held?.abort()
     held = null
+    cancelAgain?.()
+    cancelAgain = null
   }
   function reset(): void {
     epoch++
@@ -374,7 +376,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     else schedule(0)
   }
 
-  /** Begun by every sync that went well, unless one is held already. So the syncs are the only clock of the pauses, and a
+  /** Begun by every sync that went well, unless one is held already. So the syncs are the clock of the pauses, and a
    *  server that calls again and again cannot make a tight loop. */
   function hold(): void {
     const token = key
@@ -396,7 +398,13 @@ export function createPhone(deps: PhoneDeps): Phone {
         return hurry()
       }
       calls = 0
-      if (typeof body.again === 'number' && body.again > 0) againAt = deps.now() + Math.min(3600, body.again) * 1000
+      if (typeof body.again === 'number' && body.again > 0) {
+        // Asked again on a clock of its own: this costs the computer nothing, a sync looks at every panel.
+        const ms = Math.min(3600, Math.max(3, body.again)) * 1000
+        againAt = deps.now() + ms
+        cancelAgain?.()
+        cancelAgain = deps.later(hold, ms)
+      }
       else if (deps.now() - began < HELD_MS) waitAfter = deps.now() + HELD_MS
       else hold()
     })().catch((err) => {

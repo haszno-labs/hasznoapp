@@ -411,16 +411,23 @@ test('nobody to hold for: the page that opens ends that pause', async () => {
   t.waits = true
   t.respond = () => answer([], 20)
   await t.on()
-  t.held[0].end({ now: false, again: 60 })
-  await t.pass(20_000)
-  assert.equal(t.held.length, 1)
+  t.held[0].end({ now: false, again: 5 })
+  await t.pass(5000)
+  // Asked again without a sync; told that the page is open, it syncs at once.
+  assert.deepEqual([t.held.length, t.sent.length], [2, 1])
+  t.held[1].end({ now: true })
+  await t.pass(0)
+  assert.deepEqual([t.held.length, t.sent.length], [3, 2])
+  t.held[2].end({ now: false, again: 60 })
+  await t.pass(15_000)
+  assert.equal(t.held.length, 3)
   t.respond = () => answer([], 3)
   await t.pass(20_000)
-  assert.equal(t.held.length, 2)
+  assert.equal(t.held.length, 4)
   // While it is open, the time the server gives stands.
-  t.held[1].end({ now: false, again: 60 })
+  t.held[3].end({ now: false, again: 60 })
   await t.pass(30_000)
-  assert.equal(t.held.length, 2)
+  assert.equal(t.held.length, 4)
 })
 
 test('an older server without waits is asked for one again after an hour; the polling stays as it was', async () => {
