@@ -191,6 +191,12 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
     assert.equal(on('display-message', '-p', '-t', 'a:', '#{window_index}'), '0')
 
+    // One the owner started: BLUE cannot close it.
+    const owners = await m.open({ ...task, folder: '~/work', owners: true })
+    assert.equal(owners.own, undefined)
+    await assert.rejects(m.close(owners.id), /did not open/)
+    on('kill-pane', '-t', owners.id.split(':')[2]!)
+
     // With cue: the folder's profile is named and no menu can open, on the owner's yes also another profile and account.
     const cue = program('cue', `case "$1" in
   current) echo '{"profile":"core"}' ;;

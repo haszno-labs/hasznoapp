@@ -24,7 +24,7 @@ const ORDERS = { name: 'haszno_list_orders', args: {}, why: 'x' }
 const ACCOUNT = createHash('sha256').update('haszno_kulcs').digest('hex').slice(0, 32)
 
 function repo(r: Rig, name: string): string {
-  const folder = path.join(r.box, name)
+  const folder = path.join(realpathSync(r.box), name)
   mkdirSync(folder)
   const git = (...args: string[]): void => void execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'init.defaultBranch=main', ...args], { cwd: folder, stdio: 'ignore' })
   git('init', '-q')
@@ -46,7 +46,8 @@ async function approve(t: TestContext, r: Rig, steps: unknown[]): Promise<void> 
 const allIdle = (r: Rig): void => { r.knobs.agents = r.knobs.agents.map((a) => ({ ...a, state: 'idle' })) }
 /** Egy, and Kettő that waits for it, in two repositories. */
 const chain = (r: Rig): unknown[] => [step('Egy', repo(r, 'a')), step('Kettő', repo(r, 'b'), { after: [0] })]
-const work = (r: Rig): void => writeFileSync(path.join(r.box, 'a', 'uj.txt'), 'kész\n')
+/** Something new in the work tree the step got. */
+const work = (r: Rig, tree = 'a-blue-egy'): void => writeFileSync(path.join(r.box, tree, 'uj.txt'), 'kész\n')
 
 test('a step behind another starts only after the app\'s check of that one passed', { skip }, (t) => rig(t, false, async (r) => {
   mockClock(t)
@@ -365,7 +366,7 @@ test('while a card waits for the owner, a step whose turn comes does not start',
   const idle = (title: string): void => { r.knobs.agents = r.knobs.agents.map((a) => a.title === title ? { ...a, state: 'idle' } : a) }
   idle('Egy')
   await until(t, async () => !!await card(r), 10_000)
-  work(r)
+  work(r, 'a-blue-harom')
   idle('Három')
   await until(t, async () => (await states(r))![2] === 'done', 10_000)
   for (let i = 0; i < 4; i++) await tick(t, 10_000)

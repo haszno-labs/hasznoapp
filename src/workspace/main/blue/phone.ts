@@ -3,7 +3,7 @@
 import type { OwnPull } from './repo'
 import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
-import type { FarPanel, FarQuestion } from './far'
+import type { FarPanel, FarQuestion, FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
 import type { Open } from './answers'
@@ -66,6 +66,8 @@ export interface PhoneState {
   chats?: { at: string; title: string; state: 'finished' | 'stopped'; summary: string | null }[]
   /** The owner's open pull requests on GitHub, for the list beside the chat. */
   pulls?: OwnPull[]
+  /** The pieces of work that stand apart, newest first. */
+  work?: FarWork[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
@@ -185,7 +187,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
       list: kept ? [] : r.ideas.list.map((x) => ({ title: out(x.title, 120), why: out(x.why, 300) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_command)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_command|list_work|remove_work)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),
@@ -207,6 +209,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
+  if (state.work && tooBig()) delete state.work
   if (state.pulls && tooBig()) delete state.pulls
   if (state.chats && tooBig()) delete state.chats
   if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
@@ -307,8 +310,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   const videos = new Set<string>()
   let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity, handsUntil = -Infinity
-  /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
-  let pullsUntil = -Infinity
+  /** The same for the pull requests alone, and for the pieces of work: a title or name the server refuses must not cost the rest. */
+  let pullsUntil = -Infinity, workUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -360,7 +363,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
-    pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
+    workUntil = -Infinity; pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -499,6 +502,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     urgent = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
+    if (deps.now() < workUntil) delete state.work
     if (deps.now() < pullsUntil) delete state.pulls
     if (deps.now() < Math.max(handsUntil, untimedUntil, leanUntil, plainUntil)) {
       state.panels &&= state.panels.map(({ takes: _takes, ...p }) => p)
@@ -551,6 +555,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     }
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
+    if (status === 400 && state.work) { workUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.panels?.some((p) => p.takes) || state.questions?.some((q) => q.options))) { handsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
