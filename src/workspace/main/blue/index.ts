@@ -12,7 +12,7 @@ import { terminalEnv } from '../terminals'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
-import { blocker, createRepo, RepoError, type Pull } from './repo'
+import { blocker, createRepo, RepoError, sameAsShown, type Pull } from './repo'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
@@ -886,6 +886,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let repoLook: Promise<ReturnType<typeof createRepo>> | null = null
   const repos = (): Promise<ReturnType<typeof createRepo>> => repoLook ??= deps.find('gh').catch(() => null).then((gh) => createRepo({ git: 'git', env: teamEnv(process.env), gh }))
   const CHECKS: Record<Pull['checks'], string> = { passed: 'zöldek', failed: 'hibásak', pending: 'még futnak', 'no-checks': 'nincsenek' }
+  const REVIEWS: Record<string, string> = { APPROVED: 'jóváhagyva', REVIEW_REQUIRED: 'még nincs meg a kért jóváhagyás', CHANGES_REQUESTED: 'változtatást kértek' }
   /** git and GitHub for BLUE: looking runs at once, a merge only after the owner's yes, whatever else is allowed. */
   async function repoCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const folder = oneLine(visible(cleanText(args.folder, 500)))
@@ -920,11 +921,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const title = `Pull request beolvasztása: ${repo} #${number}`
       return await actOut({ action: 'merge', title, why, risk: 'high', details: [
         { label: 'Tároló', value: repo }, { label: 'Pull request', value: `#${number} ${pull.title}` }, { label: 'Ág', value: `${pull.branch} → ${pull.base}` },
-        { label: 'GitHub-ellenőrzések', value: CHECKS[pull.checks] }, { label: 'Mód', value: method === 'squash' ? 'squash (egy commit lesz belőle)' : 'merge commit' }, { label: 'Commit', value: pull.head.slice(0, 12) }
+        { label: 'Szerző', value: pull.author || 'ismeretlen' }, { label: 'Honnan', value: !pull.from ? 'ismeretlen tároló' : pull.from.toLowerCase() === repo.toLowerCase() ? 'ugyanebből a tárolóból' : `MÁSIK tárolóból (fork): ${pull.from}` },
+        { label: 'GitHub-ellenőrzések', value: CHECKS[pull.checks] }, { label: 'Review', value: REVIEWS[pull.review] ?? 'nem kért a tároló' }, { label: 'Mód', value: method === 'squash' ? 'squash (egy commit lesz belőle)' : 'merge commit' }, { label: 'Commit', value: pull.head.slice(0, 12) }
       ] }, `Beolvasztás: ${repo} #${number} (${method})`, async () => {
         // The yes may have come much later: only what the owner saw is merged.
         const now = (await r.pull(atHome(folder), number))
-        if (now.repo !== repo || now.pull.head !== pull.head) throw new UserError('The pull request has changed since the owner saw it. Look at it again and ask again.')
+        if (now.repo !== repo || !sameAsShown(now.pull, pull)) throw new UserError('The pull request has changed since the owner saw it. Look at it again and ask again.')
         const late = blocker(now.pull)
         if (late) throw new UserError(late)
         await r.merge(repo, number, pull.head, method)
@@ -932,7 +934,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       })
     } catch (err) {
       if (err instanceof RepoError) return refused(err.message)
-      throw err
+      if (err instanceof UserError) throw err
+      // What git or gh printed may hold paths: BLUE gets a plain sentence.
+      return refused('git or GitHub could not be read for that folder.')
     }
   }
   const trees = createTrees({ git: 'git', env: teamEnv(process.env), file: path.join(main.userDataDir, 'blue-trees.json') })

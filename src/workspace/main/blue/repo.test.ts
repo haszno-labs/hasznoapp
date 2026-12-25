@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { blocker, createRepo, RepoError, type Pull } from './repo'
+import { blocker, createRepo, RepoError, sameAsShown, type Pull } from './repo'
 
 interface Box { repo: string; env: NodeJS.ProcessEnv; git: (...args: string[]) => string; write: (file: string, text?: string) => void }
 
@@ -33,9 +33,10 @@ function sandbox(run: (s: Box) => Promise<void>): () => Promise<void> {
 const HEAD = 'a'.repeat(40)
 const raw = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   number: 7, title: 'Kosár gomb', headRefName: 'kosar', baseRefName: 'main', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: 'APPROVED',
-  statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }], updatedAt: '2026-12-25T10:00:00Z', headRefOid: HEAD, ...over
+  statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }], updatedAt: '2026-12-25T10:00:00Z', headRefOid: HEAD,
+  author: { login: 'viktor' }, headRepository: { name: 'bolt' }, headRepositoryOwner: { login: 'haszno-labs' }, ...over
 })
-const pull = (over: Partial<Pull> = {}): Pull => ({ number: 7, title: 't', branch: 'b', base: 'main', state: 'OPEN', draft: false, mergeable: 'MERGEABLE', checks: 'passed', failed: 0, review: '', updated: '', head: HEAD, ...over })
+const pull = (over: Partial<Pull> = {}): Pull => ({ number: 7, title: 't', branch: 'b', base: 'main', state: 'OPEN', draft: false, mergeable: 'MERGEABLE', checks: 'passed', failed: 0, review: '', author: 'a', from: 'haszno-labs/bolt', updated: '', head: HEAD, ...over })
 
 test('a work tree is described from git alone: branch, sides, open files and the last commits', sandbox(async ({ repo, env, git, write }) => {
   git('remote', 'add', 'origin', 'https://github.com/haszno-labs/bolt.git')
@@ -65,7 +66,10 @@ test('pull requests are asked of the origin\'s repository, and their words are c
   assert.deepEqual(pulls.map((p) => [p.number, p.title, p.checks, p.failed]), [[7, 'Kosár gomb', 'passed', 0], [8, 'Kosár gomb', 'failed', 1]])
   assert.deepEqual(asked[0]!.slice(0, 4), ['pr', 'list', '--repo=haszno-labs/bolt', '--state=open'])
   assert.equal((await r.pull(repo, 7)).pull.head, HEAD)
+  // An answer about another number is not taken for the one asked.
+  await assert.rejects(r.pull(repo, 9), RepoError)
   assert.deepEqual(asked[1]!.slice(-2), ['--', '7'])
+  assert.deepEqual([pulls[0]!.author, pulls[0]!.from], ['viktor', 'haszno-labs/bolt'])
 }))
 
 test('without gh, or with an origin elsewhere, GitHub is not asked', sandbox(async ({ repo, env, git }) => {
@@ -80,8 +84,15 @@ test('without gh, or with an origin elsewhere, GitHub is not asked', sandbox(asy
 test('only an open, ready, conflict-free pull request with settled checks may be merged', () => {
   assert.equal(blocker(pull()), null)
   assert.equal(blocker(pull({ checks: 'no-checks' })), null)
-  for (const over of [{ state: 'MERGED' }, { draft: true }, { mergeable: 'CONFLICTING' }, { mergeable: 'UNKNOWN' }, { checks: 'failed' as const, failed: 2 }, { checks: 'pending' as const }, { head: '' }]) {
+  for (const over of [{ state: 'MERGED' }, { draft: true }, { mergeable: 'CONFLICTING' }, { mergeable: 'UNKNOWN' }, { checks: 'failed' as const, failed: 2 }, { checks: 'pending' as const }, { head: '' }, { review: 'CHANGES_REQUESTED' }]) {
     assert.equal(typeof blocker(pull(over)), 'string', JSON.stringify(over))
+  }
+})
+
+test('a yes covers a pull request only while nothing the owner was shown has changed', () => {
+  assert.equal(sameAsShown(pull(), pull({ updated: 'later', checks: 'no-checks' })), true)
+  for (const over of [{ base: 'release' }, { branch: 'other' }, { title: 'x' }, { head: 'b'.repeat(40) }, { number: 8 }, { author: 'b' }, { from: 'someone/bolt' }]) {
+    assert.equal(sameAsShown(pull(), pull(over)), false, JSON.stringify(over))
   }
 })
 
