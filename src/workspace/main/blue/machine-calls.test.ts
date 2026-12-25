@@ -205,6 +205,27 @@ test('the stop button of the phone reaches exactly that agent, only with the swi
   assert.deepEqual([acked(r, 14)!.ok, r.calls.length], [false, 2])
   await r.call('blue.phone', false)
 }))
+
+test('a stop from the phone that had to wait its turn is dropped when the switch is off by then, or another agent is there', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.agents = [agent(1, { pid: 10 })]
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.panels?.length === 1)
+  const held = async (n: number, meanwhile: () => unknown): Promise<void> => {
+    let go = (): void => undefined
+    r.knobs.hold = new Promise((done) => { go = done })
+    r.knobs.inbox.push(halt(n, taskIdOf(r)))
+    await new Promise((done) => setTimeout(done, 3000))
+    assert.equal(acked(r, n), undefined)
+    await meanwhile()
+    go()
+    await until(t, () => !!acked(r, n))
+    assert.deepEqual([acked(r, n)!.ok, r.calls], [false, []])
+  }
+  await held(11, () => { r.knobs.agents = [agent(1, { pid: 11 })] })
+  await held(12, () => r.call('blue.machinePhone', false))
+  await r.call('blue.phone', false)
+}))
 const taskIdOf = (r: Rig): string => taskId(r.knobs.agents[0]!)
 
 test('the stop button of a team member stops that one, and BLUE is told not to start it again', { skip }, (t) => rig(t, false, async (r) => {

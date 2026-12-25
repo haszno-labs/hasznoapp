@@ -2478,8 +2478,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine()
     const to = (await m.list()).find((a) => taskId(a) === id)
     if (!to || !may()) throw new UserError(gone)
+    // It may wait behind a longer message: by then the switch may be off, or another agent there.
+    const still = (now: MachineAgent): boolean => may() && taskId(now) === id
     // Its errors name the panel, which stays here.
-    try { await (to.kind === 'worker' ? m.stopWorker(to.id) : m.interrupt(to.id)) } catch (err) {
+    try { await (to.kind === 'worker' ? m.stopWorker(to.id, still) : m.interrupt(to.id, still)) } catch (err) {
       main.log('blue: phone halt', err)
       throw new UserError('Nem sikerült leállítani: lehet, hogy már nem dolgozik, vagy valaki épp görget az ablakában.')
     }
