@@ -20,7 +20,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>): { open(at?: 'blue'): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(): boolean; dispose(): void } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
 
@@ -141,5 +141,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { open, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
+  return { open, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: () => terminals.anyRunning() || blue.busy(), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
 }

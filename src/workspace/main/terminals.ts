@@ -70,6 +70,7 @@ interface StartOptions { worktreeId: string; kind: TerminalKind; cwd: string; co
 
 export function installTerminals(main: WorkspaceMainContext, lookup: () => WorktreeLookup): {
   hasRunning(worktreeId: string): boolean
+  anyRunning(): boolean
   dispose(): void
   start(o: { worktreeId: string; kind: 'claude' | 'codex'; prompt: string }): Promise<TerminalInfo>
   /** A view of a tmux session. It belongs to no worktree and is not restored. */
@@ -270,6 +271,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   return {
     hasRunning: (worktreeId) => [...all.values()].some((t) => t.info.worktreeId === worktreeId && t.info.running),
     start: (o) => start({ ...o, cwd: lookup().worktreePath(o.worktreeId) }),
+    anyRunning: () => [...all.values()].some((t) => t.info.running),
     attach: ({ cwd, ...attach }) => start({ worktreeId: ATTACHED, kind: 'shell', cwd, attach }),
     isRunning: (id) => all.get(id)?.info.running ?? false,
     claudeUsage: () => usage,

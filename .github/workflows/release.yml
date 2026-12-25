@@ -67,6 +67,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40 # elakadt gép ne fogja meg a kiadást; a release-retry.yml újraindítja
     strategy:
       fail-fast: true
       matrix:

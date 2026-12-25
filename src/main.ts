@@ -5,6 +5,8 @@ import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
 import { macDownloadUrl } from './updater/mac-download'
+import { installAutoRestart, takeHiddenRestart } from './features/auto-restart'
+import { canRelease, installReleaseWindow } from './features/release-window'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
@@ -58,7 +60,7 @@ mark('main.js evaluating')
 
 const APP_URL = process.env.HASZNO_URL || DEFAULT_APP_URL
 /** Launched at login with --hidden: stay in the tray until the user opens the window. */
-const startHidden = isLaunchedHidden(process.argv) || openedAtLoginOnMac()
+const startHidden = isLaunchedHidden(process.argv) || openedAtLoginOnMac() || takeHiddenRestart(app.getPath('userData'))
 function openedAtLoginOnMac(): boolean {
   // macOS ignores login-item args, so --hidden never arrives there.
   if (process.platform !== 'darwin') return false
@@ -315,7 +317,7 @@ let updateCard: ReturnType<typeof CreateUpdateCard> | null = null
 
 function handleUpdateStatus(status: UpdateStatus): void {
   lastUpdateStatus = status
-  if (status.state === 'downloading') {
+  if (status.state === 'downloading' && !status.quiet) {
     win?.setProgressBar(Math.max(0, Math.min(1, status.percent / 100)))
   } else {
     win?.setProgressBar(-1)
@@ -356,6 +358,7 @@ function initUpdates(): void {
   const { createUpdateCard } = require('./update-card') as { createUpdateCard: typeof CreateUpdateCard }
   const u = createUpdater({
     channel: settingsStore?.get().updateChannel ?? 'stable',
+    autoDownload: () => settingsStore?.get().autoUpdate ?? false,
     // No Developer ID, so Squirrel.Mac cannot install: the card downloads the .dmg in the browser.
     manualDownload: process.platform === 'darwin'
       ? (version) => openExternal(macDownloadUrl(process.arch, app.runningUnderARM64Translation, version))
@@ -382,9 +385,13 @@ let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
+/** Only on the machine that releases Haszno. */
+let releaseWindow: { open(): void } | null = null
 let workspace: ReturnType<typeof installWorkspace> | null = null
 let agentPanel: ReturnType<typeof installAgentPanel> | null = null
 let agentKey: (() => PairResult | null) | null = null
+/** BLUE's side panel or the weekly review is working. */
+let agentBusy: () => boolean = () => false
 let sessionSync: ReturnType<typeof installSessionSync> | null = null
 let adsWeeklyRows: (() => import('./features/diagnostics-logic').DiagRow[]) | null = null
 
@@ -474,6 +481,8 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
     current = null
     panel.accountChanged()
   })
+  let review: AgentSession | null = null
+  agentBusy = () => [current, review].some((s) => s?.state === 'busy' || s?.state === 'starting')
   const weekly = installAdsWeekly(agentCtx, {
     store: weeklyStore,
     isSignedIn: () => checkSignedIn(5 * 60_000),
@@ -486,7 +495,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
       if (!saved || !adapter.path) return null
       fs.mkdirSync(cwd, { recursive: true, mode: 0o700 })
       // Always READ scope and ads-only: every execute=true is auto-denied, whatever the stored token allows.
-      return createAgentSession({
+      return review = createAgentSession({
         command: adapter.path, claude: adapter.claude, cwd, mcpUrl: new URL('/api/mcp', agentCtx.appOrigin).href,
         token: saved.token, scope: 'read', adsCommand, adsOnly: true, log: agentCtx.log
       })
@@ -533,6 +542,7 @@ function refreshMenus(): void {
       settingsItems: () => settingsItems(),
       openWhatsNew: () => whatsNew?.open(),
       openDiagnostics: () => diagnostics?.open(),
+      openRelease: releaseWindow ? () => releaseWindow?.open() : undefined,
       toggleAgent: () => agentPanel?.toggle(),
       openInBrowser: () => void sessionSync?.openInBrowser(),
       openWorkspace: () => workspace?.open(),
@@ -609,6 +619,7 @@ function paletteActions(): PaletteAction[] {
       }
     },
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
+    ...(releaseWindow ? [{ id: 'release', title: 'Kiadás', subtitle: 'Mi van élesben a haszno.com-on, és mi vár kiadásra', keywords: ['kiadás', 'release', 'deploy', 'élesítés'], run: () => releaseWindow?.open() }] : []),
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'blue-team', title: 'BLUE csapata', subtitle: 'Több ügynök szerkeszti a weboldalad, külön panelekben', keywords: ['blue', 'swarm', 'csapat', 'tmux', 'weboldal', 'szerkesztő', 'ügynök'], run: () => workspace?.open('blue') },
@@ -732,6 +743,16 @@ function installFeatures(): void {
         if (e.sender !== workspaceCtx.getWindow()?.webContents || e.senderFrame !== e.sender.mainFrame || URL.parse(e.senderFrame?.url ?? '')?.origin !== workspaceCtx.appOrigin) return
         workspace?.open('blue')
       })
+    }],
+    ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
+    ['auto-restart', () => {
+      const auto = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
+        ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing,
+        busy: () => agentBusy() || (workspace?.busy() ?? false),
+        ignoreWindow: () => workspace?.mini() ?? null,
+        restart: () => updater?.quitAndInstall()
+      })
+      app.once('will-quit', auto.dispose)
     }],
     ['palette', () => installCommandPalette(makeContext('palette', base), paletteActions)]
   ]

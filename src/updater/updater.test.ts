@@ -1,6 +1,6 @@
 import * as path from 'node:path'
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.)
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildLinuxInstallCommand, shellQuote } from './linux-install-command'
 import { readLinuxPackageType, parsePackageTypeMarker } from './linux-package-type'
@@ -159,12 +159,13 @@ class FakeAutoUpdater extends EventEmitter {
   }
 }
 
-function setup(packageType: LinuxPackageType = 'AppImage') {
+function setup(packageType: LinuxPackageType = 'AppImage', autoDownload = false) {
   const fake = new FakeAutoUpdater()
   const updater = createUpdater({
     isPackaged: true,
     packageType,
     loadAutoUpdater: () => fake as unknown as AppUpdater,
+    autoDownload: () => autoDownload,
     log: () => {}
   })
   const seen: UpdateStatus[] = []
@@ -342,6 +343,68 @@ test('updater: a download failure is reported even while a background check is i
   finishCheck()
   await pending
   assert.equal(updater.getStatus().state, 'error')
+})
+
+/** What the hourly check does: the first timer of the scheduler. */
+function background(updater: ReturnType<typeof createUpdater>, t: TestContext): () => Promise<void> {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  updater.start()
+  let first = true
+  return async () => {
+    t.mock.timers.tick(first ? 10_000 : H)
+    first = false
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+  }
+}
+
+test('updater: automatic download is quiet, waits for the restart, and works on Windows too', async (t) => {
+  for (const type of ['AppImage', 'nsis'] as const) {
+    const { fake, updater, seen } = setup(type, true)
+    fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+    await background(updater, t)()
+    fake.emit('download-progress', { percent: 40 })
+    assert.equal(fake.downloads, 1)
+    assert.ok(seen.filter((s) => s.state === 'downloading').every((s) => s.state === 'downloading' && s.quiet))
+    assert.ok(!seen.some((s) => s.state === 'available'))
+    fake.emit('update-downloaded', { version: '1.1.0', downloadedFile: '/tmp/x' })
+    // No restart by itself here: that is auto-restart's decision.
+    assert.deepEqual([updater.getStatus(), fake.quits], [{ state: 'downloaded', version: '1.1.0', packageType: type }, 0])
+    assert.equal(fake.autoInstallOnAppQuit, true)
+    updater.quitAndInstall()
+    assert.equal(fake.quits, 1)
+    updater.stop()
+    t.mock.timers.reset()
+  }
+})
+
+test('updater: a failed automatic download is quiet and tried again at the next check', async (t) => {
+  const { fake, updater } = setup('AppImage', true)
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  const check = background(updater, t)
+  await check()
+  fake.emit('error', new Error('offline'))
+  const st = updater.getStatus()
+  assert.equal(st.state === 'error' && !st.userInitiated, true)
+  await check()
+  assert.equal(fake.downloads, 2)
+  updater.stop()
+})
+
+test('updater: a check asked for during a quiet download shows it', async (t) => {
+  const { fake, updater } = setup('AppImage', true)
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await background(updater, t)()
+  await updater.checkNow()
+  const st = updater.getStatus()
+  assert.deepEqual([st.state, 'quiet' in st], ['downloading', false])
+  updater.stop()
+})
+
+test('updater: a .deb is not downloaded by itself', async () => {
+  const { fake, updater } = setup('deb', true)
+  fake.onCheck = () => fake.emit('update-available', { version: '1.1.0' })
+  await updater.checkNow()
+  assert.deepEqual([fake.downloads, updater.getStatus().state], [0, 'available'])
 })
 
 test('macDownloadUrl: the Apple build also for an Intel app under Rosetta', () => {

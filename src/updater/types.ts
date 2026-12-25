@@ -7,12 +7,13 @@ export type UpdateStatus =
   | { state: 'not-available'; userInitiated: boolean }
   /** manual: the app cannot install it (macOS); download() only opens the installer in the browser. */
   | { state: 'available'; version: string; manual?: boolean }
-  | { state: 'downloading'; version: string; percent: number }
+  /** quiet: the app downloads it by itself in the background; nothing is shown until it is ready. */
+  | { state: 'downloading'; version: string; percent: number; quiet?: boolean }
   | { state: 'downloaded'; version: string; packageType: LinuxPackageType; installCommand?: string; installing?: boolean; canInstall?: boolean; installed?: boolean; installError?: string }
   | { state: 'error'; message: string; userInitiated: boolean }
 
-/** AppImage updates itself; deb/rpm need a privileged package-manager command the user confirms. */
-export type LinuxPackageType = 'AppImage' | 'deb' | 'rpm' | 'unknown'
+/** AppImage and nsis (the Windows installer) update themselves; deb/rpm need a privileged command the user confirms. */
+export type LinuxPackageType = 'AppImage' | 'nsis' | 'deb' | 'rpm' | 'unknown'
 
 export interface Updater {
   /** Starts the background schedule (first check shortly after launch, then every 24h). */
@@ -20,9 +21,9 @@ export interface Updater {
   stop(): void
   /** Menu/tray "Frissítések keresése". Resolves when the check settles. */
   checkNow(): Promise<void>
-  /** Orca flow: the card's "Frissítés" button. Downloads, then restarts into the update (AppImage). */
+  /** Orca flow: the card's "Frissítés" button. Downloads, then restarts into the update (AppImage, Windows). */
   download(): void
-  /** State 'downloaded': AppImage quits and installs; deb installs through pkexec, then restarts on the next call. */
+  /** State 'downloaded': AppImage and Windows quit and installs; deb installs through pkexec, then restarts on the next call. */
   quitAndInstall(): void
   /** Switches stable/beta (beta = also GitHub prereleases); checks right away unless busy. */
   setChannel(channel: 'stable' | 'beta'): void

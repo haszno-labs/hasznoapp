@@ -17,8 +17,12 @@ export interface UpdaterOptions {
   channel?: UpdateChannel
   /** Set where the app cannot install updates itself: download() calls this with the new version instead. */
   manualDownload?: (version: string) => void
+  /** True: a new version is downloaded without a click, where the app can install it itself. Asked at every check. */
+  autoDownload?: () => boolean
   log?: (message: string, err?: unknown) => void
 }
+
+const selfInstalls = (t: LinuxPackageType): boolean => t === 'AppImage' || t === 'nsis'
 
 // Lazy so dev (unpackaged) runs never touch electron-updater.
 function defaultLoadAutoUpdater(): AppUpdater {
@@ -45,6 +49,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
   let userInitiated = false
   let inflight: Promise<boolean> | null = null
   let installAfterDownload = false
+  let quietDownload = false
   let debFile = ''
   let debSha512: string | undefined
   let quitTimer: NodeJS.Timeout | null = null
@@ -93,17 +98,23 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     const u = (opts.loadAutoUpdater ?? defaultLoadAutoUpdater)()
     packageType =
       opts.packageType ??
+      (process.platform === 'win32' ? 'nsis' : undefined) ??
       readLinuxPackageType({ resourcesPath: process.resourcesPath, env: process.env })
-    // Orca: announce first, download when the user clicks "Frissítés".
+    // Never electron-updater's own: the app downloads on a click, or by itself in 'update-available' below.
     u.autoDownload = false
     applyChannel(u)
-    // Only AppImage can install itself silently; deb/rpm need a user-confirmed privileged command.
-    u.autoInstallOnAppQuit = packageType === 'AppImage'
+    // deb/rpm need a user-confirmed privileged command.
+    u.autoInstallOnAppQuit = selfInstalls(packageType)
 
     u.on('update-available', (info: UpdateInfo) => {
       announcedBeforeCheck = null
       // A check that was in flight when the user clicked "Frissítés" must not undo the download state.
       if (status.state === 'downloading' || status.state === 'downloaded' || quitRequested) return
+      if (!opts.manualDownload && selfInstalls(packageType) && opts.autoDownload?.()) {
+        status = { state: 'available', version: info.version }
+        startDownload(info.version, !userInitiated)
+        return
+      }
       setStatus({ state: 'available', version: info.version, ...(opts.manualDownload ? { manual: true } : {}) })
     })
     u.on('update-not-available', () => {
@@ -114,7 +125,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     })
     u.on('download-progress', (p: ProgressInfo) => {
       const version = status.state === 'available' || status.state === 'downloading' ? status.version : ''
-      setStatus({ state: 'downloading', version, percent: Math.round(p.percent) })
+      setStatus({ state: 'downloading', version, percent: Math.round(p.percent), ...(quietDownload ? { quiet: true } : {}) })
     })
     u.on('update-downloaded', (e: UpdateDownloadedEvent) => {
       const autoInstall = installAfterDownload
@@ -132,7 +143,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
           installCommand: r.ok ? r.command : undefined,
           ...(packageType === 'deb' && debSha512 && canInstallDeb(debFile) ? { canInstall: true } : {})
         })
-      } else if (autoInstall && packageType === 'AppImage') {
+      } else if (autoInstall && selfInstalls(packageType)) {
         // Orca's UpdateCard: a download the user started ends in an automatic restart.
         setStatus({ state: 'downloaded', version: e.version, packageType, installing: true })
         const t = setTimeout(() => api.quitAndInstall(), 1200)
@@ -155,6 +166,18 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     return u
   }
 
+  function startDownload(version: string, quiet: boolean): void {
+    if (!autoUpdater) return
+    quietDownload = quiet
+    userInitiated = !quiet
+    const errorsBefore = errorCount
+    setStatus({ state: 'downloading', version, percent: 0, ...(quiet ? { quiet: true } : {}) })
+    autoUpdater.downloadUpdate().catch((err: unknown) => {
+      installAfterDownload = false
+      if (errorCount === errorsBefore) setError(err)
+    })
+  }
+
   const busy = (): boolean => status.state === 'checking' || status.state === 'downloading'
   const canCheck = (): boolean =>
     !quitRequested && !busy() && status.state !== 'downloaded'
@@ -169,7 +192,9 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     if (!canCheck()) {
       // Already know about an update: re-announce it so "Frissítések keresése…" shows the card again.
       if (initiatedByUser && (status.state === 'downloaded' || status.state === 'downloading')) {
-        setStatus({ ...status })
+        quietDownload = false
+        userInitiated = true
+        setStatus(status.state === 'downloading' ? { state: 'downloading', version: status.version, percent: status.percent } : { ...status })
       }
       return true
     }
@@ -222,15 +247,9 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       if (!autoUpdater || status.state !== 'available' || quitRequested) return
       // The card stays as it is: it holds the instructions, and the button can be pressed again.
       if (opts.manualDownload) return opts.manualDownload(status.version)
-      installAfterDownload = packageType === 'AppImage'
+      installAfterDownload = selfInstalls(packageType)
       // The user started this: its failure must be shown, and only once (electron-updater emits 'error' AND rejects).
-      userInitiated = true
-      const errorsBefore = errorCount
-      setStatus({ state: 'downloading', version: status.version, percent: 0 })
-      autoUpdater.downloadUpdate().catch((err: unknown) => {
-        installAfterDownload = false
-        if (errorCount === errorsBefore) setError(err)
-      })
+      startDownload(status.version, false)
     },
     quitAndInstall() {
       if (!autoUpdater) return
@@ -246,7 +265,7 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       }
       // A retry is allowed only once the first attempt clearly did not quit (the card offers it after 15 s).
       if (quitRequested && Date.now() - quitAt < QUIT_RETRY_AFTER_MS) return
-      if (status.state !== 'downloaded' || status.packageType !== 'AppImage') return
+      if (status.state !== 'downloaded' || !selfInstalls(status.packageType)) return
       quitRequested = true
       quitAt = Date.now()
       if (quitTimer) clearTimeout(quitTimer)
@@ -261,7 +280,8 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       }, QUIT_GIVE_UP_MS)
       quitTimer.unref?.()
       try {
-        autoUpdater.quitAndInstall(false, true)
+        // Windows: without the installer's own window.
+        autoUpdater.quitAndInstall(status.packageType === 'nsis', true)
       } catch (err) {
         userInitiated = true
         setError(err)
