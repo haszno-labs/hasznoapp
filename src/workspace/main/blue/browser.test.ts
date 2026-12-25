@@ -44,9 +44,11 @@ test('a picture comes back with the addresses it was taken at, a refusal as an e
 
 // ── The scripts themselves, on a stand-in for the browser ─────────────────
 
-interface Node { nodeId: number; nodeName: string; frameId?: string; attributes?: string[]; children?: Node[]; shadowRoots?: Node[]; unseen?: boolean }
+interface Node { nodeId: number; nodeName: string; nodeValue?: string; frameId?: string; attributes?: string[]; children?: Node[]; shadowRoots?: Node[]; unseen?: boolean }
 interface Tab { targetId: string; title: string; url: string; ready: boolean; fields: Node[] }
 const input = (nodeId: number, attributes: string[], more: Partial<Node> = {}): Node => ({ nodeId, nodeName: 'INPUT', attributes, ...more })
+const text = (nodeValue: string): Node => ({ nodeId: 90, nodeName: '#text', nodeValue })
+const label = (words: string, attributes: string[] = []): Node => ({ nodeId: 91, nodeName: 'LABEL', attributes, children: [text(words)] })
 /** Two tabs, `b` in front. during: what happens while the picture is taken. */
 function browserWith(more: Partial<Tab> & { frame?: Node[]; guarded?: boolean } = {}, during: (s: { ownership: string; targetIds: string[] }, tab: Tab) => void = () => undefined) {
   // Another site's frame, and the browser's guard: until this script selects a space, the one selected last counts.
@@ -59,7 +61,7 @@ function browserWith(more: Partial<Tab> & { frame?: Node[]; guarded?: boolean } 
   const cdp = async (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<unknown> => {
     methods.push(method)
     if (method === 'Target.getTargets') return { targetInfos: [a, b, { targetId: 'c', title: 'Átvett', url: 'https://bolt.test/fiok' }] }
-    if (blocked && !method.startsWith('Target.')) throw new Error('The user controls this space.')
+    if (blocked && !method.startsWith('Target.')) throw Object.assign(new Error('The user controls this space.'), { error_code: 'EGO_TASK_SPACE_USER_IN_CONTROL' })
     if (method === 'Target.attachToTarget') {
       if (params.targetId === 'f' && frame) return { sessionId: 'f' }
       if (!spaces[0]!.targetIds.includes(String(params.targetId))) throw new Error('No target with given id found')
@@ -134,13 +136,15 @@ test('no picture of a tab that has been closed, taken over, led elsewhere or not
 test('no picture of a page with a field for a password or a code; a hidden form or an ordinary field does not count', async () => {
   const digits = [2, 3, 4, 5].map((n) => input(n, ['maxlength', '1']))
   for (const fields of [[input(2, ['type', 'password'])], [input(2, ['type', 'text', 'autocomplete', 'one-time-code'])], [input(2, ['name', 'otpCode'])], [input(2, ['placeholder', 'Ellenőrző kód'])], [input(2, ['name', 'code', 'inputmode', 'numeric', 'maxlength', '6'])], digits,
+    [input(2, ['name', 'emailCode', 'maxlength', '6'])], [input(2, ['name', 'smsOtp'])], [input(2, ['placeholder', 'Enter the 6-digit code'])],
+    [label('Ellenőrző kód', ['for', 'f1']), input(2, ['id', 'f1'])], [{ ...label('PIN'), children: [text('PIN'), input(2, ['maxlength', '4'])] }],
     [{ nodeId: 2, nodeName: 'DIV', shadowRoots: [input(3, ['TYPE', 'Password'])] }], [{ nodeId: 2, nodeName: 'IFRAME', frameId: 'unknown' }]]) {
     const b = browserWith({ fields })
     const said = await play(shotScript(TAB), b)
     assert.throws(() => parseShot(said), /signs in/, JSON.stringify(fields))
     assert.deepEqual(b.shots, [])
   }
-  const shop = [input(2, ['type', 'password'], { unseen: true }), input(3, ['type', 'hidden', 'name', 'password']), input(4, ['name', 'kuponkod']), input(5, ['placeholder', 'Irányítószám']), digits[0]!, input(6, ['type', 'radio', 'id', 'payment_method_otp_simplepay']), input(7, ['name', 'postal code', 'maxlength', '4']),
+  const shop = [input(2, ['type', 'password'], { unseen: true }), input(3, ['type', 'hidden', 'name', 'password']), input(4, ['name', 'kuponkod']), input(5, ['placeholder', 'Irányítószám']), digits[0]!, input(6, ['type', 'radio', 'id', 'payment_method_otp_simplepay']), input(7, ['name', 'postalCode', 'maxlength', '4']), label('Kuponkód', ['for', 'k']), input(9, ['id', 'k', 'maxlength', '8']),
     { nodeId: 8, nodeName: 'IFRAME', frameId: 'unknown', unseen: true }]
   assert.equal(parseShot(await play(shotScript(TAB), browserWith({ fields: shop }))).data, 'kep-a')
 })
@@ -156,6 +160,12 @@ test('another space in its owner\'s hands does not stand in the way of this one'
   const b = browserWith({ guarded: true })
   assert.equal(parseShot(await play(shotScript(TAB), b)).data, 'kep-a')
   assert.deepEqual([b.methods.filter((m) => m === 'useTaskSpace').length, b.shots], [1, ['a']])
+})
+
+test('another error of the browser does not make the script select the space', async () => {
+  const b = browserWith({}, () => { throw new Error('Internal error') })
+  await assert.rejects(play(shotScript(TAB), b), /Internal error/)
+  assert.equal(b.methods.includes('useTaskSpace'), false)
 })
 
 test('without a tab the one in front is shown, under the same rules', async () => {

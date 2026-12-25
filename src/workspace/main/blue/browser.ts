@@ -109,22 +109,28 @@ const shown = function (this: Element): boolean {
 const ASKS_SECRET = `
 const asksSecret = async (send, deep = 0) => {
   const { root } = await send('DOM.getDocument', { depth: -1, pierce: true })
-  const found = [], digits = [], frames = []
-  for (const left = [root]; left.length;) {
-    const n = left.pop()
+  const found = [], digits = [], frames = [], fields = [], labels = {}
+  const words = (n) => (n.nodeValue ?? '') + ' ' + (n.children ?? []).map(words).join(' ')
+  // label: the words of the label around the element.
+  for (const left = [[root, '']]; left.length;) {
+    let [n, label] = left.pop()
     const a = {}
     for (let i = 0; i < (n.attributes ?? []).length; i += 2) a[n.attributes[i].toLowerCase()] = n.attributes[i + 1]
-    const type = (a.type ?? 'text').toLowerCase()
-    if (n.nodeName === 'INPUT' && !/^(hidden|radio|checkbox|button|submit|reset|image|file|range|color|date|time)$/.test(type)) {
-      const said = [a.name, a.id, a.placeholder, a['aria-label']].join(' ')
-      const short = type === 'tel' || type === 'number' || /numeric/i.test(a.inputmode ?? '') || (a.maxlength > 2 && a.maxlength < 9)
-      if (type === 'password' || /password|one-time-code/i.test(a.autocomplete ?? '')
-        || /passw|jelsz|(^|[^a-z])(otp|totp|2fa|mfa)|pass-?code|one.?time|(verif|security|login|auth|sms|confirm|bel[eé]p|ellen[oő]rz|meger[oő]s|bizton).{0,12}(code|k[oó]d)/i.test(said)
-        || (short && /(^|[^a-z])(code|k[oó]d|pin|cvc|cvv|token)([^a-z]|$)/i.test(said) && !/zip|post|ir[aá]ny|coupon|kupon|promo|discount|gift|country|area|product/i.test(said))) found.push(n.nodeId)
-      else if (a.maxlength === '1') digits.push(n.nodeId)
-    }
+    if (n.nodeName === 'LABEL') { label = words(n).slice(0, 200); if (a.for) labels['#' + a.for] = label }
+    if (n.nodeName === 'INPUT') fields.push({ id: n.nodeId, a, label })
     if (/^I?FRAME$/.test(n.nodeName) && !n.contentDocument) frames.push(n)
-    left.push(...(n.children ?? []), ...(n.shadowRoots ?? []), ...(n.contentDocument ? [n.contentDocument] : []))
+    for (const next of [...(n.children ?? []), ...(n.shadowRoots ?? []), ...(n.contentDocument ? [n.contentDocument] : [])]) left.push([next, label])
+  }
+  for (const { id, a, label } of fields) {
+    const type = (a.type ?? 'text').toLowerCase()
+    if (/^(hidden|radio|checkbox|button|submit|reset|image|file|range|color|date|time)$/.test(type)) continue
+    // emailCode reads as email Code.
+    const said = [a.name, a.id, a.placeholder, a['aria-label'], label, labels['#' + a.id]].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2')
+    const short = type === 'tel' || type === 'number' || /numeric/i.test(a.inputmode ?? '') || (a.maxlength > 2 && a.maxlength < 9)
+    if (type === 'password' || /password|one-time-code/i.test(a.autocomplete ?? '')
+      || /passw|jelsz|(^|[^a-z])(otp|totp|2fa|mfa)|pass-?code|one.?time|(verif|security|login|auth|sms|confirm|digit|bel[eé]p|ellen[oő]rz|meger[oő]s|bizton|sz[aá]mjegy).{0,12}(code|k[oó]d)/i.test(said)
+      || (short && /(^|[^a-z])(code|k[oó]d|pin|cvc|cvv|token)([^a-z]|$)/i.test(said) && !/zip|post|ir[aá]ny|coupon|kupon|promo|discount|gift|country|area|product|item|vat|tax/i.test(said))) found.push(id)
+    else if (a.maxlength === '1') digits.push(id)
   }
   // A code typed into one box per digit.
   if (digits.length >= 4) found.push(...digits)
@@ -189,7 +195,8 @@ const shoot = async () => {
     return late ? { error: late } : shot
   } finally { await cdp('Target.detachFromTarget', { sessionId }).catch(() => {}) }
 }
-const again = async (error, next) => { const no = await wrong(); if (no) return { error: no }; if (next) return next(); throw error }
+const HELD = 'EGO_TASK_SPACE_USER_IN_CONTROL'
+const again = async (error, next) => { const no = await wrong(); if (no) return { error: no }; if (next && error?.error_code === HELD) return next(); throw error }
 // The browser judges a script that has selected no space by the one selected last, by whichever agent: while the owner has that
 // one in hand, nothing may be read. Then this space is selected, as for the tab in front.
 say(await shoot().catch((error) => again(error, async () => { await useTaskSpace(input.space); return shoot() })).catch((error) => again(error)))
