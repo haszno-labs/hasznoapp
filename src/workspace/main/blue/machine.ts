@@ -8,6 +8,7 @@ import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, visible } from './logic'
+import { claudeWords, createPrograms, setupOfProcess, type Setup } from './programs'
 import { wants } from './waiting'
 
 export interface MachineAgent {
@@ -24,10 +25,15 @@ export interface MachineAgent {
   own?: true
   /** The agent's own process: another one means another agent, also when it runs in the same panel. */
   pid?: number
+  /** The cue profile and the account a Claude Code runs with; absent when unknown. */
+  profile?: string
+  account?: string
 }
 export interface MachineDeps {
   tmux: string | null
   fcc: string | null
+  /** With cue, Claude Code is opened with the folder's profile. */
+  cue?: string | null
   env: Record<string, string>
   /** BLUE's own tmux server: its team has its own tools. */
   ownSocket: string
@@ -44,7 +50,7 @@ export interface Machine {
   show(id: string): Promise<void>
   send(id: string, text: string, alive?: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string }, alive?: () => boolean): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. */
   interrupt(id: string): Promise<void>
   /** The open choice of a panel that stands before a prompt: its text and options, or null. */
@@ -217,6 +223,7 @@ export function createMachine(deps: MachineDeps): Machine {
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(input ?? '')
   })
+  const programs = createPrograms({ gx: null, cue: deps.cue ?? null, env: deps.env })
   const dir = deps.socketDir ?? path.join(deps.env.TMUX_TMPDIR || '/tmp', `tmux-${process.getuid?.() ?? 0}`)
   const servers = (): string[] => {
     try { return readdirSync(dir).filter((n) => n !== deps.ownSocket && /^[\w.-]+$/.test(n)) } catch { return [] }
@@ -232,7 +239,7 @@ export function createMachine(deps: MachineDeps): Machine {
       return out.split('\n').flatMap((line): MachineAgent[] => {
         const [pane, pid, dead, where, short, folder, own, title = ''] = line.split(SEP)
         const agent = /^%\d+$/.test(pane) && dead === '0' ? agentOf(Number(pid)) : null
-        return agent ? [{ id: `tmux:${server}:${pane}`, ...agent, title: cleanText(title, 120), where: cleanText(`${where} ${short}`, 120), ...(path.isAbsolute(folder) ? { folder } : {}), state: titleState(title), ...(own === '1' ? { own: true as const } : {}) }] : []
+        return agent ? [{ id: `tmux:${server}:${pane}`, ...agent, title: cleanText(title, 120), where: cleanText(`${where} ${short}`, 120), ...(path.isAbsolute(folder) ? { folder } : {}), ...(agent.kind === 'claude' ? setupOfProcess(agent.pid) : {}), state: titleState(title), ...(own === '1' ? { own: true as const } : {}) }] : []
       })
     }))
     return lists.flat()
@@ -363,17 +370,22 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-pane', '-t', pane])
     },
     send,
-    async open({ kind, folder, name, task }, alive = () => true) {
+    async open({ kind, folder, name, task, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
+      if (kind !== 'claude' && (profile || account)) throw new Error('A profile or an account can be chosen for claude only.')
+      if (profile || account) await programs.validate({ profile, account })
+      const words = kind === 'claude'
+        ? claudeWords({ profile: profile ?? await programs.profileOf(cwd) ?? undefined, account }, !!deps.cue, deps.env)
+        : [kind]
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {
         if (!alive()) throw new Error(STOPPED)
         const { server, session } = await ownersSession()
         if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw new Error('Less than 2 GB of memory is available on this computer; no new agent now.')
         if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`)
-        const shell = command(kind, [kind, ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
+        const shell = command(kind, [...words, ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
         // tmux expands # in the folder, so it is doubled. -d: the owner's view stays where it is.
         const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), shell.file, ...shell.args])
         const pane = out.trim()

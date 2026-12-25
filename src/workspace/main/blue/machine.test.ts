@@ -155,6 +155,25 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
     assert.equal(on('display-message', '-p', '-t', 'a:', '#{window_index}'), '0')
 
+    // With cue: the folder's profile is named and no menu can open, on the owner's yes also another profile and account.
+    const cue = program('cue', `case "$1" in
+  current) echo '{"profile":"core"}' ;;
+  list) echo '[{"name":"core"},{"name":"haszno-dev"}]' ;;
+  launch) echo "$CLAUDE_CONFIG_DIR $*" >> '${box}/launched'; exec claude ;;
+esac`)
+    mkdirSync(path.join(box, '.claude-accounts', 'claude4'), { recursive: true })
+    writeFileSync(path.join(box, '.claude-accounts', 'claude4', '.credentials.json'), '{}')
+    const withCue = createMachine({ ...deps, cue })
+    await withCue.close((await withCue.open({ ...task, folder: '~/work' })).id)
+    await withCue.close((await withCue.open({ ...task, folder: '~/work', profile: 'haszno-dev', account: 'claude4' })).id)
+    assert.deepEqual(readFileSync(path.join(box, 'launched'), 'utf8').trimEnd().split('\n'), [
+      ' launch claude --cue-profile core --disable-mcp none',
+      `${box}/.claude-accounts/claude4 launch claude --cue-profile haszno-dev --disable-mcp none`
+    ])
+    for (const wrong of [{ profile: 'nincs' }, { profile: 'core; id' }, { account: '../claude4' }, { account: 'claude9' }]) await assert.rejects(withCue.open({ ...task, folder: '~/work', ...wrong }), /no such/)
+    await assert.rejects(m.open({ ...task, folder: '~/work', profile: 'core' }), /cue is not installed/)
+    assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
+
     // A question or an ended program: the panel stays, and the error says what is there.
     folder('trust', 'Do you trust this folder?\n❯ 1. Yes\n  2. No')
     await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/)
