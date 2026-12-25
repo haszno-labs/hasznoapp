@@ -36,8 +36,9 @@ function idOf(what: unknown[]): string {
 const nameOf = (a: MachineAgent, words: boolean): string =>
   (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
 
-/** A path in a screen's line keeps only its last part. */
-const short = (text: string): string => text.replace(/(?<![\w:/.])~?(?:\/[^\s/"'`()]+){2,}/g, (p) => `…/${p.slice(p.lastIndexOf('/') + 1)}`)
+/** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. */
+export const short = (text: string): string =>
+  text.replace(/https?:\/\/\S+|(?<![\w/.])(?:file:\/\/)?~?(?:\/[^\s/"'`()]+){2,}/g, (p) => p.startsWith('http') ? p : `…/${p.slice(p.lastIndexOf('/') + 1)}`)
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
 
 /** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */

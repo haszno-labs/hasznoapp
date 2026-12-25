@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
-import { createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId } from './far'
+import { createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short } from './far'
 import type { MachineAgent } from './machine'
 
 const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `✳ Ablak ${n}`, where: `a:0.${n} titkos-mappa`, folder: '/home/x/titkos-mappa', state: 'idle', ...more })
@@ -76,4 +76,11 @@ test('the time runs from when an agent was seen to begin; what ran before the fi
 
 test('another agent in the same panel has another id, so an old stop button does not reach it', () => {
   assert.notEqual(taskId(agent(1, { pid: 10 })), taskId(agent(1, { pid: 11 })))
+})
+
+test('no folder of the computer goes out in a last line, and a web address stays whole', () => {
+  for (const [line, told] of [
+    ['cwd:/home/x/ugyfelek/titkos-kft', 'cwd:…/titkos-kft'], ['at file:///home/x/ugyfelek/a.js:3', 'at …/a.js:3'], ['Read(~/munka/titok/b.ts)', 'Read(…/b.ts)'],
+    ['error in /home/x/a.ts:1:2', 'error in …/a.ts:1:2'], ['nézd: https://haszno.com/app/blue és api/src/blue', 'nézd: https://haszno.com/app/blue és api/src/blue'], ['http://localhost:5173/a/b', 'http://localhost:5173/a/b'],
+  ] as const) assert.equal(short(line), told)
 })
