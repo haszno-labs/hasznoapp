@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { describeRelease, lockHeld, MAX_TITLES, parseLive, parseProperties, type ReleaseInput } from './release-window-logic'
+import { describeRelease, lastSentence, lockHeld, MAX_TITLES, parseLive, parseProperties, type ReleaseInput } from './release-window-logic'
 
 const input = (over: Partial<ReleaseInput> = {}): ReleaseInput => ({
   live: { version: '2026.12.25.3', commit: 'a'.repeat(40), builtAt: '2026-12-25T10:33:13.377Z' },
@@ -28,7 +28,8 @@ test('release window: nothing to release, a failed release, and an unreadable li
   assert.equal(describeRelease(input({ waiting: [], service: before })).state, 'current')
   assert.equal(describeRelease(input({ service: before })).state, 'waiting')
   const retry = describeRelease(input({ service: { ActiveState: 'activating', SubState: 'auto-restart' } }))
-  assert.deepEqual([retry.state, retry.canStart], ['failed', true])
+  assert.deepEqual([retry.state, retry.canStart], ['failed', false])
+  assert.equal(describeRelease(input({ waiting: null, service: after })).state, 'failed')
   assert.equal(describeRelease(input({ waiting: [] })).canStart, false)
   const failed = describeRelease(input({ service: { ActiveState: 'failed' } }))
   assert.deepEqual([failed.state, failed.canStart, failed.detail], ['failed', true, '1 kész változás vár. utolsó sor'])
@@ -44,6 +45,10 @@ test('release window: reading systemd, live.json and the lock', () => {
   assert.deepEqual(parseProperties('ActiveState=failed\nX=a=b\n'), { ActiveState: 'failed', X: 'a=b' })
   assert.equal(parseLive('{"version":"1","commit":"--upload-pack=x","builtAt":"x"}'), null)
   assert.equal(parseLive('nope'), null)
+  const id = 'ab'.repeat(20)
+  assert.equal(lastSentence(`[2026-12-25T12:00:10+01:00] release: ${id} → ${id} (2026.12.25.4)\nbuild output\n`), 'Készül a 2026.12.25.4 verzió.')
+  assert.equal(lastSentence(`[2026-12-25T12:00:10+01:00] FIGYELEM: blokkolva (${id})`), 'FIGYELEM: blokkolva (abababa)')
+  assert.equal(lastSentence('build output'), '')
   const locks = '1: FLOCK  ADVISORY  WRITE 3877968 08:02:1234 0 EOF\n2: -> FLOCK  ADVISORY  WRITE 1 08:02:99 0 EOF\n'
   assert.deepEqual([lockHeld(locks, 1234), lockHeld(locks, 99), lockHeld(locks, 34)], [true, false, false])
 })

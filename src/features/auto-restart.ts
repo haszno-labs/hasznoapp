@@ -1,4 +1,4 @@
-import { app, BrowserWindow, powerMonitor, session, webContents, type WebContents } from 'electron'
+import { BrowserWindow, powerMonitor, session, webContents, type WebContents } from 'electron'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AppContext } from './context'
@@ -20,11 +20,22 @@ export function takeHiddenRestart(userData: string): boolean {
   }
 }
 
-/** Asks the page what it would answer to closing it: true when it would keep itself open. */
-const keepsOpen = (wc: WebContents): Promise<boolean> => Promise.race([
-  wc.executeJavaScript("!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))").then((v) => v !== false, () => true),
-  new Promise<boolean>((r) => setTimeout(() => r(true), 5000))
+/** `silent`: the answer for a page that gives none (crashed, hung). */
+const ask = (wc: WebContents, script: string, silent = true): Promise<boolean> => Promise.race([
+  wc.executeJavaScript(script).then((v) => v !== false, () => silent),
+  new Promise<boolean>((r) => setTimeout(() => r(silent), 5000))
 ])
+
+/** Asks the page what it would answer to closing it: true when it would keep itself open. */
+export const keepsOpen = (wc: WebContents, silent = true): Promise<boolean> => ask(wc, `(() => {
+  const e = new Event('beforeunload', { cancelable: true })
+  let said = false
+  Object.defineProperty(e, 'returnValue', { get: () => '', set: () => { said = true } })
+  return !window.dispatchEvent(e) || said
+})()`, silent)
+
+/** A message being written: also what was pasted with the mouse, and a draft left in BLUE's closed panel. */
+const hasDraft = (wc: WebContents): Promise<boolean> => ask(wc, "[...document.querySelectorAll('textarea')].some((t) => t.value.trim() !== '')")
 
 /** „Automatikus frissítés”: a downloaded update is installed by itself once nobody uses the app. Else at the next quit. */
 export function installAutoRestart(
@@ -34,29 +45,27 @@ export function installAutoRestart(
   let hiddenSince: number | null = null
   let tried: string | null = null
   let downloads = 0
-  const typed = new Set<WebContents>()
+  let typed = false
 
-  // Every page of the app, BLUE's panel too: a draft there is as easily lost.
-  const watch = (wc: WebContents): void => {
-    // Paste counts too: its key is one character long. Enter sends the small ones (BLUE, quick search), Escape leaves them.
+  const seen = new WeakSet<BrowserWindow>()
+  const watch = (w: BrowserWindow): void => {
+    if (seen.has(w)) return
+    seen.add(w)
+    w.on('show', () => { hiddenSince = null })
+    const wc = w.webContents
+    // Paste counts too: its key is one character long.
     wc.on('before-input-event', (_e, input) => {
-      if (input.type !== 'keyDown') return
-      if (input.key.length === 1 || input.key === 'Process') typed.add(wc)
-      else if (wc !== ctx.getWindow()?.webContents && (input.key === 'Escape' || input.key === 'Enter' && !input.shift)) typed.delete(wc)
+      if (input.type === 'keyDown' && (input.key.length === 1 || ['Process', 'Backspace', 'Delete'].includes(input.key))) typed = true
     })
-    wc.on('did-navigate', () => typed.delete(wc))
+    wc.on('did-navigate', () => { typed = false })
     // Another page, not only another address of the same one: a form may write itself into the address while it is filled.
     let page = pathOf(wc.getURL())
     wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
       if (!isMainFrame || pathOf(url) === page) return
       page = pathOf(url)
-      typed.delete(wc)
+      typed = false
     })
-    wc.once('destroyed', () => typed.delete(wc))
   }
-  const onCreated = (_e: unknown, wc: WebContents): void => watch(wc)
-  for (const wc of webContents.getAllWebContents()) watch(wc)
-  app.on('web-contents-created', onCreated)
   const onDownload = (_e: unknown, item: Electron.DownloadItem): void => {
     downloads++
     item.once('done', () => { downloads-- })
@@ -73,7 +82,7 @@ export function installAutoRestart(
       hiddenMs: hiddenSince === null ? null : Date.now() - hiddenSince,
       idleSeconds: powerMonitor.getSystemIdleTime(),
       // An editor is changed with the mouse too.
-      typed: typed.size > 0 || pathOf(w.webContents.getURL()).includes('editor')
+      typed: typed || pathOf(w.webContents.getURL()).includes('editor')
     })
   }
 
@@ -81,12 +90,15 @@ export function installAutoRestart(
   const tick = async (): Promise<void> => {
     const w = ctx.getWindow()
     if (!w || asking) return
+    watch(w)
     hiddenSince = w.isVisible() || w.isMinimized() ? null : hiddenSince ?? Date.now()
     const version = deps.ready()
     if (!allowed(w, version)) return
     asking = true
     try {
-      if (await keepsOpen(w.webContents) || w.isDestroyed() || !allowed(w, version)) return
+      const pages = webContents.getAllWebContents().filter((wc) => !wc.isDestroyed() && !wc.isLoadingMainFrame())
+      if ((await Promise.all([keepsOpen(w.webContents), ...pages.map(hasDraft)])).some(Boolean)) return
+      if (w.isDestroyed() || !allowed(w, version)) return
       // Once per version: whatever stops the restart, the next quit installs it.
       tried = version
       if (!w.isVisible() && !w.isMinimized()) {
@@ -112,7 +124,6 @@ export function installAutoRestart(
   return {
     dispose: () => {
       clearInterval(timer)
-      app.removeListener('web-contents-created', onCreated)
       session.defaultSession.removeListener('will-download', onDownload)
     }
   }

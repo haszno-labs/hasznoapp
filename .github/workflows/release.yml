@@ -26,6 +26,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       release: ${{ steps.check.outputs.release }}
       tag: ${{ steps.check.outputs.tag }}
@@ -67,6 +68,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
@@ -109,6 +111,7 @@ jobs:
     needs: [prepare, build]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -124,4 +127,14 @@ jobs:
           node scripts/set-rollout.mjs "$ROLLOUT" feeds/*.yml
           gh release upload "$TAG" --clobber feeds/*.yml
       - name: Kiadás közzététele (ettől kezdve kapják meg a futó appok)
-        run: gh release edit "$TAG" --draft=false
+        run: |
+          # Egy újraindított régi kiadás nem kerülhet a közben megjelent újabb elé.
+          LATEST=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          case "$TAG" in
+            *-*) ;;
+            *) if [ -n "$LATEST" ] && [ "$LATEST" != "$TAG" ] && [ "$(printf '%s\n%s\n' "$LATEST" "$TAG" | sort -V | tail -1)" = "$LATEST" ]; then
+                 echo "::notice::A $LATEST már újabb: a $TAG piszkozat marad."
+                 exit 0
+               fi ;;
+          esac
+          gh release edit "$TAG" --draft=false

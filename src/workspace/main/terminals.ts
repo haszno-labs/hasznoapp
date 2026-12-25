@@ -276,7 +276,9 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
       if (!t.info.running || t.info.worktreeId === ATTACHED) return false
       if (t.info.agent) return t.info.activity === 'working' || t.info.activity === 'waiting' || Date.now() - t.outputAt < 60_000
       // The program in front; Windows only knows the shell, so a shell there always counts.
-      return process.platform === 'win32' || !/^-?(ba|z|fi|da|k)?sh$/.test(path.basename(t.pty.process))
+      if (process.platform === 'win32' || !/^-?((ba|z|fi|da|k|c|tc|pw)?sh|nu)$/.test(path.basename(t.pty.process))) return true
+      // What it left running in the background (Linux tells).
+      try { return readFileSync(`/proc/${t.pty.pid}/task/${t.pty.pid}/children`, 'utf8').trim() !== '' } catch { return false }
     }),
     attach: ({ cwd, ...attach }) => start({ worktreeId: ATTACHED, kind: 'shell', cwd, attach }),
     isRunning: (id) => all.get(id)?.info.running ?? false,

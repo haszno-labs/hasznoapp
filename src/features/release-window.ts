@@ -7,7 +7,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import type { AppContext } from './context'
-import { describeRelease, lockHeld, parseLive, parseProperties, type ReleaseView } from './release-window-logic'
+import { describeRelease, lastSentence, lockHeld, parseLive, parseProperties, type ReleaseView } from './release-window-logic'
 
 const UNIT = 'haszno-daily-release'
 const REF = 'refs/haszno-app/main'
@@ -31,6 +31,9 @@ const read = (file: string): string => {
   try { return fs.readFileSync(file, 'utf8') } catch { return '' }
 }
 
+/** The list is only true after a fetch that worked: an old one could say that everything is live. */
+let fetched = false
+
 async function collect(root: string, fetchNow: boolean): Promise<ReleaseView> {
   const repo = path.join(root, 'repo')
   const live = parseLive(read(path.join(root, 'live.json')))
@@ -41,12 +44,16 @@ async function collect(root: string, fetchNow: boolean): Promise<ReleaseView> {
   const [service, timer, lastLine, waiting] = await Promise.all([
     quiet(run('systemctl', ['--user', 'show', `${UNIT}.service`, '-p', 'ActiveState', '-p', 'SubState', '-p', 'ExecMainExitTimestamp'])),
     quiet(run('systemctl', ['--user', 'show', `${UNIT}.timer`, '-p', 'NextElapseUSecRealtime'])),
-    // Only the script's own sentences ("[2026-…] text"), not the build's output.
     quiet(run('journalctl', ['--user', '-u', UNIT, '-n', '200', '-o', 'cat', '--no-pager'])),
     (async (): Promise<string[] | null> => {
       if (!live) return null
       try {
-        if (fetchNow) await run('git', ['-C', repo, 'fetch', '-q', '--no-write-fetch-head', '--refmap=', 'origin', `+refs/heads/main:${REF}`], 45_000)
+        if (fetchNow) {
+          fetched = false
+          await run('git', ['-C', repo, 'fetch', '-q', '--no-write-fetch-head', '--refmap=', 'origin', `+refs/heads/main:${REF}`], 45_000)
+          fetched = true
+        }
+        if (!fetched) return null
         const out = await run('git', ['-C', repo, 'log', '--format=%s', `${live.commit}..${REF}`])
         return out.split('\n').filter(Boolean)
       } catch {
@@ -57,7 +64,7 @@ async function collect(root: string, fetchNow: boolean): Promise<ReleaseView> {
   return describeRelease({
     live, locked, waiting,
     service: parseProperties(service),
-    lastLine: lastLine.split('\n').map((l) => /^\[\d{4}-[^\]]*\]\s+(.+)$/.exec(l)?.[1]).filter(Boolean).at(-1)?.slice(0, 300) ?? '',
+    lastLine: lastSentence(lastLine),
     next: /(\d\d:\d\d):\d\d/.exec(parseProperties(timer).NextElapseUSecRealtime ?? '')?.[1] ?? ''
   })
 }
@@ -65,7 +72,7 @@ async function collect(root: string, fetchNow: boolean): Promise<ReleaseView> {
 const PAGE = `<!doctype html><html lang="hu"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-:root{--bg:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb;--primary:#0f766e;--code:#f3f4f6}
+:root{color-scheme:light dark;--bg:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb;--primary:#0f766e;--code:#f3f4f6}
 @media (prefers-color-scheme:dark){:root{--bg:#1f2329;--fg:#f3f4f6;--muted:#9ca3af;--border:#363c45;--code:#2a2f37}}
 body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font:14px/1.45 Inter,system-ui,sans-serif}
 h1{font-size:18px;margin:0 0 4px}p{margin:0 0 8px;color:var(--muted);overflow-wrap:anywhere}

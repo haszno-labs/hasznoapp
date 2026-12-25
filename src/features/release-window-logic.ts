@@ -58,6 +58,12 @@ export function systemdTime(text: string): number | null {
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null
 }
 
+/** The last sentence the release script wrote ("[2026-…] text"), not the build's output, without 40-character ids. */
+export function lastSentence(log: string): string {
+  const line = log.split('\n').map((l) => /^\[\d{4}-[^\]]*\]\s+(.+)$/.exec(l)?.[1]).filter(Boolean).at(-1) ?? ''
+  return line.replace(/^release: \S+ → \S+ \((.+)\)$/, 'Készül a $1 verzió.').replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, '$1').slice(0, 300)
+}
+
 const day = new Intl.DateTimeFormat('hu-HU', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const when = (value: string): string => {
   const t = new Date(value)
@@ -78,12 +84,19 @@ export function describeRelease(i: ReleaseInput): ReleaseView {
   if (i.locked || !retrying && ['activating', 'active', 'reloading'].includes(i.service.ActiveState)) {
     return { ...base, state: 'running', title: 'Kiadás folyamatban…', detail: i.lastLine, canStart: false }
   }
+  // A release started by hand after the failed one is newer than the failure.
+  const ended = systemdTime(i.service.ExecMainExitTimestamp ?? '')
+  const failed = i.service.ActiveState === 'failed' && !(i.live && ended && Date.parse(i.live.builtAt) > ended)
+  if (retrying) {
+    // A start is only queued by systemd here: the button would do nothing.
+    return { ...base, state: 'failed', title: 'Az utolsó kiadás nem sikerült', detail: `Negyedórán belül magától újra próbálja. ${i.lastLine}`.trim(), canStart: false }
+  }
+  if (i.waiting === null && failed) {
+    return { ...base, state: 'failed', title: 'Az utolsó kiadás nem sikerült', detail: i.lastLine, canStart: true }
+  }
   if (i.waiting === null) {
     return { ...base, state: 'unknown', title: 'Nem látszik, mi vár kiadásra', detail: 'A változások listáját nem sikerült lekérni.', canStart: true }
   }
-  // A release started by hand after the failed one is newer than the failure.
-  const ended = systemdTime(i.service.ExecMainExitTimestamp ?? '')
-  const failed = (retrying || i.service.ActiveState === 'failed') && !(i.live && ended && Date.parse(i.live.builtAt) > ended)
   if (waiting.length === 0 && failed) {
     return { ...base, state: 'failed', title: 'Az utolsó kiadás ellenőrzése nem sikerült', detail: i.lastLine, canStart: true }
   }

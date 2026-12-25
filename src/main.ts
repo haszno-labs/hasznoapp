@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import type { createUpdater as CreateUpdater } from './updater'
 import type { UpdateStatus } from './updater/types'
 import { macDownloadUrl } from './updater/mac-download'
-import { installAutoRestart, takeHiddenRestart } from './features/auto-restart'
+import { installAutoRestart, keepsOpen, takeHiddenRestart } from './features/auto-restart'
 import { canRelease, installReleaseWindow } from './features/release-window'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
@@ -99,9 +99,12 @@ function loadState(): Partial<WindowState> {
   return {}
 }
 
+/** Started in the tray and not shown yet: it is not maximized, but will be. */
+let keepMaximized = false
+
 function saveState(w: BrowserWindow): void {
   try {
-    const state: WindowState = { ...w.getNormalBounds(), maximized: w.isMaximized() }
+    const state: WindowState = { ...w.getNormalBounds(), maximized: keepMaximized || w.isMaximized() }
     fs.writeFileSync(stateFile(), JSON.stringify(state))
   } catch {
     /* non-fatal */
@@ -229,8 +232,13 @@ function createWindow(deepLink: string | null = null): void {
   attachTaskbarBadge(w)
   // maximize() also shows the window: one that starts in the tray gets it when it is opened.
   if (st.maximized) {
-    if (startHidden) w.once('show', () => w.maximize())
-    else w.maximize()
+    if (startHidden) {
+      keepMaximized = true
+      w.once('show', () => {
+        keepMaximized = false
+        w.maximize()
+      })
+    } else w.maximize()
   }
   // App-like chrome: no permanent Fájl/Nézet/Súgó bar (Alt still reveals it, shortcuts keep working).
   w.setMenuBarVisibility(false)
@@ -285,7 +293,10 @@ function createWindow(deepLink: string | null = null): void {
   // so revealing earlier would only show the blank background.
   wc.on('did-finish-load', () => reveal('did-finish-load'))
   // The page keeps itself open: the app goes on running, and closing its window hides it to the tray again.
-  wc.on('will-prevent-unload', () => { quitting = false })
+  wc.on('will-prevent-unload', () => {
+    quitting = false
+    relaunchAtQuit = false
+  })
   // A page that never finishes loading must not keep the splash (or the updater) waiting forever.
   setTimeout(() => reveal('failsafe'), 20_000).unref?.()
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
@@ -367,8 +378,19 @@ function initUpdates(): void {
     autoDownload: () => settingsStore?.get().autoUpdate ?? false,
     restart: () => {
       // Windows: the installer that is already running starts the app.
-      if (process.env.APPIMAGE) app.relaunch({ execPath: process.env.APPIMAGE })
+      // At the very end: a page may still keep the app open.
+      relaunchAtQuit = true
       app.quit()
+    },
+    moved: () => autostart?.refresh(),
+    mayQuit: async () => {
+      if (!win || win.isDestroyed() || !await keepsOpen(win.webContents)) return true
+      focusWindow()
+      void dialog.showMessageBox(win, {
+        type: 'info', message: 'Nem mentett módosítás van a megnyitott oldalon.',
+        detail: 'Mentsd el, utána indítsd újra a Hasznót az új verzióval.', buttons: ['Rendben']
+      })
+      return false
     },
     // No Developer ID, so Squirrel.Mac cannot install: the card downloads the .dmg in the browser.
     manualDownload: process.platform === 'darwin'
@@ -392,6 +414,8 @@ function initUpdates(): void {
 
 // ---- Desktop features (tray, notifications, label printing, deep links, quick search, memory saver) ----
 let quitting = false
+let relaunchAtQuit = false
+let autostart: ReturnType<typeof installAutostart> | null = null
 let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
 let whatsNew: { open(): void } | null = null
@@ -695,7 +719,7 @@ function installFeatures(): void {
   }
   const steps: [string, () => unknown][] = [
     ['tray', () => installTray(makeContext('tray', base))],
-    ['autostart', () => installAutostart(makeContext('tray', base))],
+    ['autostart', () => autostart = installAutostart(makeContext('tray', base))],
     ['notifications', () => installNotifications(makeContext('notifications', base), { setBadgeCount })],
     ['printing', () => installLabelPrinting(makeContext('printing', base))],
     ['deeplinks', () => {
@@ -787,8 +811,8 @@ function installFeatures(): void {
 function lockInstance(): boolean {
   const updated = process.env.APPIMAGE_SILENT_INSTALL === 'true' && process.env.APPIMAGE_EXIT_AFTER_INSTALL !== 'true'
   delete process.env.APPIMAGE_SILENT_INSTALL
-  for (let tries = updated ? 40 : 0; ; tries--) {
-    if (app.requestSingleInstanceLock()) return true
+  for (let tries = updated ? 120 : 0; ; tries--) {
+    if (app.requestSingleInstanceLock(updated ? { waiting: true } : undefined)) return true
     if (tries <= 0) return false
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250)
   }
@@ -806,9 +830,9 @@ captureEarlyOpenUrls()
 if (!lockInstance()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    // The new version waiting for this one to close.
-    if (!quitting) focusWindow()
+  app.on('second-instance', (_e, _argv, _cwd, data) => {
+    // Not a user's click: the new version waiting for this one to close.
+    if (!(data as { waiting?: boolean } | null)?.waiting) focusWindow()
   })
 
   void app.whenReady().then(() => {
@@ -853,6 +877,10 @@ if (!lockInstance()) {
 
   app.on('before-quit', () => {
     quitting = true
+  })
+
+  app.on('will-quit', () => {
+    if (relaunchAtQuit && process.env.APPIMAGE) app.relaunch({ execPath: process.env.APPIMAGE })
   })
 
   app.on('window-all-closed', () => {

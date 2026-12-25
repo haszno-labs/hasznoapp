@@ -21,6 +21,10 @@ export interface UpdaterOptions {
   autoDownload?: () => boolean
   /** The new version is in place but the app did not quit (a page kept itself open): only restart, never install twice. */
   restart?: () => void
+  /** Before installing: false when a page has unsaved changes. The Windows installer would close the app over them. */
+  mayQuit?: () => Promise<boolean>
+  /** The AppImage got a new file name with the new version. */
+  moved?: () => void
   log?: (message: string, err?: unknown) => void
 }
 
@@ -157,7 +161,10 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       }
     })
     // The file got a new name: a later restart must start that one.
-    u.on('appimage-filename-updated', (file: string) => { process.env.APPIMAGE = file })
+    u.on('appimage-filename-updated', (file: string) => {
+      process.env.APPIMAGE = file
+      opts.moved?.()
+    })
     u.on('error', (err: Error) => {
       // A background check failing while a download runs must not replace the download state;
       // the download's own failure arrives through downloadUpdate()'s rejection.
@@ -238,6 +245,35 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     runCheck: () => runCheck(false)
   })
 
+  /** Quits into the downloaded version. */
+  function install(): void {
+    if (!autoUpdater || status.state !== 'downloaded' || quitRequested && Date.now() - quitAt < QUIT_RETRY_AFTER_MS) return
+    quitRequested = true
+    quitAt = Date.now()
+    if (quitTimer) clearTimeout(quitTimer)
+    scheduler.stop()
+    // If the process is still alive shortly after, allow a genuine retry.
+    quitTimer = setTimeout(() => {
+      quitRequested = false
+      quitTimer = null
+      // Still running: drop the "installing" flag so the card offers the restart again.
+      if (status.state === 'downloaded' && status.installing) setStatus({ ...status, installing: false })
+      scheduler.start()
+    }, QUIT_GIVE_UP_MS)
+    quitTimer.unref?.()
+    try {
+      // A second install would delete the AppImage: its download has been moved into place already.
+      if (installed) return opts.restart?.()
+      const errorsBefore = errorCount
+      // Windows: without the installer's own window.
+      autoUpdater.quitAndInstall(status.packageType === 'nsis', true)
+      installed = errorCount === errorsBefore
+    } catch (err) {
+      userInitiated = true
+      setError(err)
+    }
+  }
+
   const api: Updater = {
     start() {
       if (!isPackaged) return
@@ -272,30 +308,12 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
       // A retry is allowed only once the first attempt clearly did not quit (the card offers it after 15 s).
       if (quitRequested && Date.now() - quitAt < QUIT_RETRY_AFTER_MS) return
       if (status.state !== 'downloaded' || !selfInstalls(status.packageType)) return
-      quitRequested = true
-      quitAt = Date.now()
-      if (quitTimer) clearTimeout(quitTimer)
-      scheduler.stop()
-      // If the process is still alive shortly after, allow a genuine retry.
-      quitTimer = setTimeout(() => {
-        quitRequested = false
-        quitTimer = null
-        // Still running: drop the "installing" flag so the card offers the restart again.
-        if (status.state === 'downloaded' && status.installing) setStatus({ ...status, installing: false })
-        scheduler.start()
-      }, QUIT_GIVE_UP_MS)
-      quitTimer.unref?.()
-      try {
-        // A second install would delete the AppImage: its download has been moved into place already.
-        if (installed) return opts.restart?.()
-        const errorsBefore = errorCount
-        // Windows: without the installer's own window.
-        autoUpdater.quitAndInstall(status.packageType === 'nsis', true)
-        installed = errorCount === errorsBefore
-      } catch (err) {
-        userInitiated = true
-        setError(err)
-      }
+      if (opts.mayQuit) {
+        void opts.mayQuit().catch(() => true).then((ok) => {
+          if (ok) install()
+          else if (status.state === 'downloaded' && status.installing) setStatus({ ...status, installing: false })
+        })
+      } else install()
     },
     setChannel(next) {
       if (next === channel) return
