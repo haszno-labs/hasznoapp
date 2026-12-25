@@ -1,7 +1,7 @@
 // BLUE leading the computer's agents: what waits for the owner's yes, what is tried again and followed, what is dropped.
 // The agents and tmux are stand-ins: nothing here touches a real panel.
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState } from '../../types'
@@ -458,4 +458,22 @@ test('with the switch off the view and the owner\'s calls are refused', { skip }
     await assert.rejects(r.call(channel, ...args), /kapcsold be/, channel)
   }
   assert.equal(r.calls.length, 0)
+}))
+
+test('the words BLUE ends its turn with come into the chat, once, and not beside the same words', { skip }, (t) => rig(t, false, async (r) => {
+  const said = async (): Promise<string[]> => (await r.state()).run!.messages.filter((m) => m.from === 'blue' && m.to === 'owner').map((m) => m.text)
+  const dir = path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue')
+  const end = (text: string): void => {
+    writeFileSync(path.join(dir, 'answer.json'), JSON.stringify({ last_assistant_message: text }))
+    writeFileSync(path.join(dir, 'activity'), 'done')
+  }
+  end('Két ügynök dolgozik.')
+  await until(t, async () => (await said()).length === 1)
+  await r.tool('tell_owner', { text: 'Megnézem.' })
+  end('Megnézem.')
+  // Longer than one look of the app.
+  for (let i = 0; i < 50; i++) await settle()
+  end('Kész vagyok.')
+  await until(t, async () => (await said()).includes('Kész vagyok.'))
+  assert.deepEqual(await said(), ['Két ügynök dolgozik.', 'Megnézem.', 'Kész vagyok.'])
 }))
