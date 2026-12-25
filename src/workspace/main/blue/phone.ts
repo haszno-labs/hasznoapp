@@ -411,7 +411,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       if (state.panels) state.panels = state.panels.map(({ name, state, project, doing }) => ({ name, state, ...(project ? { project } : {}), ...(doing ? { doing } : {}) }))
     }
     if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats; delete state.ideas }
-    if (deps.now() < leanUntil) { delete state.chats; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
+    if (deps.now() < leanUntil) { delete state.chats; delete state.ideas; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -453,8 +453,8 @@ export function createPhone(deps: PhoneDeps): Phone {
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
     if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && (state.chats || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats || state.ideas)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.chats || state.ideas || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json
