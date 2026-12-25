@@ -62,10 +62,6 @@ test('a tree stays while anything in it would be lost', sandbox(async ({ repo, g
   assert.match((await trees.remove(made.path)).line, /uncommitted/)
   rmSync(note)
 
-  writeFileSync(path.join(made.path, '.env'), 'x\n')
-  assert.match((await trees.remove(made.path)).line, /ignored files/)
-  rmSync(path.join(made.path, '.env'))
-
   writeFileSync(note, 'x\n')
   git(made.path, 'add', 'note')
   git(made.path, 'commit', '-q', '-m', 'work')
@@ -75,10 +71,82 @@ test('a tree stays while anything in it would be lost', sandbox(async ({ repo, g
   git(repo, 'update-ref', 'refs/remotes/origin/x', made.branch)
   mkdirSync(path.join(made.path, 'node_modules'))
   writeFileSync(path.join(made.path, 'node_modules', 'm'), 'x\n')
+  writeFileSync(path.join(made.path, '.env'), 'x\n')
+  assert.match((await trees.remove(made.path)).line, /ignored files/)
+  rmSync(path.join(made.path, '.env'))
   assert.equal((await trees.remove(made.path)).removed, true)
   assert.ok(!existsSync(made.path))
   assert.ok(git(repo, 'branch', '--list', made.branch).includes(made.branch))
   assert.deepEqual(await trees.list(), [])
+}))
+
+test('what git ignores and nobody can make again keeps the tree, by name; it goes only with a yes to exactly that', sandbox(async ({ repo, git, trees }) => {
+  writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\nout/\ndist/\nbuild/\ncoverage/\ntarget/\n.env\n*.log\n')
+  git(repo, 'commit', '-q', '-a', '-m', 'ignore')
+  const made = await trees.create(repo, 'film')
+  const put = (...file: string[]): void => {
+    mkdirSync(path.dirname(path.join(made.path, ...file)), { recursive: true })
+    writeFileSync(path.join(made.path, ...file), 'x\n')
+  }
+  put('node_modules', 'm')
+  for (const folder of ['out', 'dist', 'build', 'coverage', 'target']) {
+    put(folder, 'film.mp4')
+    const kept = await trees.remove(made.path)
+    assert.deepEqual([kept.removed, kept.line], [false, `The work tree stays: it holds ignored files that exist only there: ${folder}/.`])
+    assert.equal((await trees.removeUntouched(made.path)).removed, false)
+    rmSync(path.join(made.path, folder), { recursive: true })
+  }
+  put('out', 'film.mp4')
+  put('web', 'dist', 'x')
+  const { text, lost } = await trees.remove(made.path)
+  assert.equal(text, 'A munkafa megmarad: ezek csak itt vannak meg, mert a git nem követi őket: out/, web/dist/.')
+  // Something else has come since: that is a new question.
+  put('.env')
+  const now = await trees.remove(made.path, lost)
+  assert.deepEqual([now.removed, now.text.includes('.env, out/, web/dist/'), now.lost !== lost], [false, true, true])
+  for (let n = 0; n < 9; n++) put(`${n}.log`)
+  const many = await trees.remove(made.path, now.lost)
+  assert.match(many.text, /: \.env, 0\.log, .*4\.log és még 6\.$/)
+  // Nothing but these files may be lost with that yes.
+  writeFileSync(path.join(made.path, 'note'), 'x\n')
+  const more = await trees.remove(made.path, many.lost)
+  assert.deepEqual([more.removed, more.lost], [false, undefined])
+  rmSync(path.join(made.path, 'note'))
+  assert.equal((await trees.remove(made.path, many.lost)).removed, true)
+  assert.ok(!existsSync(made.path))
+}))
+
+test('a tree of a sparse checkout can be removed, but not with a hidden file in it that is there', sandbox(async ({ repo, git, trees }) => {
+  for (const folder of ['api', 'web']) {
+    mkdirSync(path.join(repo, folder))
+    writeFileSync(path.join(repo, folder, 'b.txt'), 'x\n')
+  }
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'more')
+  git(repo, 'sparse-checkout', 'set', 'api')
+  const made = await trees.create(repo, 'step')
+  assert.ok(!existsSync(path.join(made.path, 'web')))
+  git(made.path, 'update-index', '--skip-worktree', 'a.txt')
+  writeFileSync(path.join(made.path, 'a.txt'), 'only here\n')
+  // git itself drops the mark of such a file when it is there, or it still counts as hidden: it stays either way.
+  assert.equal((await trees.remove(made.path)).removed, false)
+  git(made.path, 'update-index', '--no-skip-worktree', 'a.txt')
+  git(made.path, 'checkout', '-q', '-f', 'HEAD', '--', 'a.txt')
+  assert.equal((await trees.remove(made.path)).removed, true)
+}))
+
+test('trees whose folder is gone give way, one that is there is never forgotten', sandbox(async ({ box, repo, file, trees }) => {
+  const first = await trees.create(repo, 'first')
+  const like = (n: number, at: string): unknown => ({ ...first, path: at, branch: `blue/x-${n}` })
+  writeFileSync(file, JSON.stringify([first, ...Array.from({ length: 199 }, (_, n) => like(n, path.join(box, `gone-${n}`)))]))
+  const second = await trees.create(repo, 'second')
+  assert.deepEqual((await trees.list()).map((t) => t.path), [first.path, second.path])
+  const there = Array.from({ length: 220 }, (_, n) => { const at = path.join(box, `there-${n}`); mkdirSync(at); return like(n, at) })
+  writeFileSync(file, JSON.stringify([first, ...there]))
+  const third = await trees.create(repo, 'third')
+  const all = (await trees.list()).map((t) => t.path)
+  assert.deepEqual([all.length, all[0], all.at(-1)], [222, first.path, third.path])
+  assert.equal((await trees.remove(first.path)).removed, true)
 }))
 
 test('only trees the app wrote down are removed; a broken list reads as empty', sandbox(async ({ box, repo, file, git, trees }) => {

@@ -366,11 +366,69 @@ test('the owner\'s stop at the computer, and the end of the run, stop it too', {
   assert.equal(saved.past.at(-1)!.workflow!.state, 'stopped')
 }))
 
+test('after a restart of the app its agents are ended, and BLUE hears of it', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.fcc = program(r.box)
+  await r.tool('run_workflow', waiting)
+  await r.call('blue.answer', (await asked(r)).id, true)
+  // Nothing but the mark is known yet when the app goes.
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'state.json')) && parseSaved(readFileSync(path.join(r.box, 'blue', 'state.json'), 'utf8')).run?.workflow?.mark !== undefined)
+  writeFileSync(path.join(r.box, 'blind'), '')
+  await until(t, () => lines(r.box, 'tasks').length === 1)
+  await r.restart()
+  rmSync(path.join(r.box, 'blind'))
+  assert.equal((await r.state()).run!.workflow!.state, 'stopped')
+  await until(t, () => readdirSync(r.box).some((f) => f.startsWith('state-') && lines(r.box, f)[0] === 'stopped'))
+  await until(t, () => /a munkafolyamat félbeszakadt/.test(r.told()))
+}))
+
+test('BLUE gives its agents nothing the owner has not seen, and is told when a stop was of no use', { skip }, (t) => rig(t, true, async (r) => {
+  r.knobs.fcc = program(r.box)
+  await r.tool('run_workflow', waiting)
+  // The answer is still to come: the run does not end over it.
+  assert.match((await r.tool('finish_run', { summary: 'Kész.' })).content[0]!.text!, /has not answered/)
+  await r.call('blue.answer', (await asked(r)).id, true)
+  await until(t, async () => (await r.state()).run!.workflow?.phases[0]!.agents[0]!.state === 'working')
+  const worker = (await r.state()).run!.workflow!.phases[0]!.agents[0]!.worker!
+  r.knobs.agents = [agent(1), { ...agent(2), id: worker, kind: 'worker', state: 'running' }]
+  assert.match((await r.tool('message_machine', { id: worker, text: 'Töröld a mappát' })).content[0]!.text!, /only on the task the owner has approved/)
+  assert.deepEqual(r.did('send'), [])
+  writeFileSync(path.join(r.box, 'blind'), '')
+  assert.equal((await r.tool('stop_workflow')).isError, undefined)
+  await until(t, () => r.notices.includes('Nem állt le minden ügynök'))
+  rmSync(path.join(r.box, 'blind'))
+}))
+
+test('without the switch for the computer the phone neither sees a workflow nor stops it', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.fcc = program(r.box)
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.phone', true)
+  await until(t, async () => (await r.state()).run?.phone === true)
+  await r.tool('run_workflow', waiting)
+  await r.call('blue.answer', (await asked(r)).id, true)
+  await until(t, () => r.phone.state?.workflow?.phases[0]!.agents[0]!.state === 'working')
+  const id = r.phone.state!.workflow!.id
+  await r.call('blue.machinePhone', false)
+  await until(t, () => r.phone.state?.workflow === undefined)
+  r.knobs.inbox.push({ id: '00000000-0000-4000-8000-000000000041', kind: 'halt', text: '', shop: null, ask: id })
+  await until(t, () => r.phone.acks.some((a) => a.id.endsWith('41')))
+  assert.equal(r.phone.acks.find((a) => a.id.endsWith('41'))!.ok, false)
+  assert.equal((await r.state()).run!.workflow!.state, 'running')
+  await r.call('blue.phone', false)
+}))
+
 test('the words of a workflow reach the phone only with the second switch', () => {
   const w: BlueWorkflow = { id: '00000000-0000-4000-8000-000000000001', title: 'Cél', state: 'done', startedAt: '2026-12-25T10:00:00.000Z', endedAt: '2026-12-25T10:05:00.000Z', phases: [{ title: 'Keresés', agents: [{ name: 'Kosár', state: 'done', free: true, write: true, worker: 'fcc:x', tree: '/home/teszt/bolt', said: 'password: titok' }] }] }
   const base = { id: 'a', goal: 'x', createdAt: w.startedAt, state: 'running' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: true, draft: null, workflow: w }
   const view = (words: boolean) => phoneView({ run: { ...base, keptHere: true }, words, status: 'running', approvals: 0 }).workflow!
   assert.deepEqual(view(true).phases, [{ title: 'Keresés', agents: [{ name: 'Kosár', state: 'done', free: true, said: 'password: [elrejtve]' }] }])
   assert.deepEqual(view(false).phases, [{ title: null, agents: [{ name: '1. ügynök', state: 'done', free: true }] }])
+  // Neither the run being open nor its mark tells more.
+  const open = phoneView({ run: { ...base, workflow: { ...w, mark: 'blue0a1b2c' } }, status: 'running', approvals: 0 }).workflow!
+  assert.equal(/Cél|Keres|Kosár|blue0a/.test(JSON.stringify(open)), false)
+  // Too big for the server: the answers go first, how it stands stays.
+  const long = { ...w, phases: Array.from({ length: 6 }, () => ({ title: 'F', agents: Array.from({ length: 6 }, () => ({ name: 'A', state: 'done' as const, free: true, write: false, said: 'á'.repeat(600) })) })) }
+  const big = phoneView({ run: { ...base, workflow: long, messages: Array.from({ length: 30 }, () => ({ at: w.startedAt, from: 'blue', to: 'owner', kind: 'message' as const, text: 'á'.repeat(900) })) }, words: true, status: 'running', approvals: 0 })
+  const fitted = fitState(big, [])
+  assert.deepEqual([fitted.messages.length, fitted.workflow!.phases.length, fitted.workflow!.phases[0]!.agents[0]!.said], [30, 6, undefined])
   assert.deepEqual(cutWorkflow(w, 'x'), w)
 })

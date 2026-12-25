@@ -110,7 +110,7 @@ export interface BlueWorkflowAgent { name: string; state: 'waiting' | 'working' 
 /** What the owner says yes to. on: it works in the work tree of that agent of an earlier phase. */
 export interface BlueWorkflowPhase { title: string; agents: { name: string; task: string; folder: string; free: boolean; write: boolean; on?: string }[] }
 /** One step of a plan: an agent of its own, in its own folder. */
-export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
+export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** claude only: another signed-in Claude account than the default one. */ account?: string; folder: string; task: string; /** Indexes of earlier steps it waits for; they must have passed their check. */ after?: number[]; /** The app makes a new work tree of the folder's repository for it. */ ownTree?: boolean; /** It works in the owner's own folder, although it could have a tree of its own. */ inFolder?: true; /** A free agent that is open already gets the task as a message; its id. */ agent?: string; /** …and its title, a stranger's text. */ panel?: string }
 /** The app's own look at an agent's work. ok null: nothing could be checked. text is for the owner. */
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
@@ -128,6 +128,7 @@ export interface BlueWork {
   /** null: made by an app that did not write it down. */ madeAt: string | null
   /** closed: no agent is open in it. */ state: 'working' | 'waiting' | 'idle' | 'closed'
   /** The agent open in it, as in BlueMachineRow.id. */ agent: string | null
+  /** false: git has not answered yet, so the numbers say nothing. */ looked: boolean
   /** Against the commit it began at, committed or not. */ added: number; removed: number; files: number
   /** Files that are in no commit yet. */ uncommitted: number
   pull: BlueWorkPull | null
@@ -209,8 +210,8 @@ export interface BlueState {
   mini: boolean
 }
 export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
-export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; used: number; until: string }
-export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string }
+export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
+export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string; ownTree?: true }
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
 export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null }
 export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string }
@@ -390,12 +391,15 @@ export interface WorkspaceApi {
     machineShow(id: string): Promise<void>
     /** The pieces of work that have a work tree of their own, the newest first. This and the next three reject while the whole-computer switch is off. */
     workView(): Promise<BlueWorkView>
+    /** In how many an agent is at work: for a number that is always on the screen, so git is asked nothing. */
+    workCount(): Promise<number>
     /** The owner's own start: a new work tree of the project, and an agent in it with this task. */
     workStart(o: { project: string; task: string; kind: 'claude' | 'codex' }): Promise<void>
     /** A new agent in the work tree of a closed one, with this task. */
     workContinue(id: string, task: string): Promise<void>
-    /** Removes the work tree only when nothing in it would be lost; the branch stays. text is for the owner. */
-    workRemove(id: string): Promise<{ removed: boolean; text: string }>
+    /** Removes the work tree only when nothing in it would be lost; the branch stays. text is for the owner. lost: only the ignored
+     *  files named in the text keep it. Handed back it goes with them, as long as they are still the same. */
+    workRemove(id: string, lost?: string): Promise<{ removed: boolean; text: string; lost?: string }>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>

@@ -44,6 +44,23 @@ test('offered after the third yes, and a rule only after the click', box(({ rule
   assert.equal(rules.yes(ME, ask()), null)
 }))
 
+test('a start in a tree of its own and one in the folder itself are two rules; a no ends both', box(({ rules, ask, dir }) => {
+  const own = ask({ ownTree: true })
+  make(rules, own)
+  assert.equal(rules.use(ME, ask()), false)
+  assert.equal(rules.use(ME, own), true)
+  assert.deepEqual(rules.list(ME).map((r) => r.ownTree), [true])
+  // The yeses to the one are not counted for the other.
+  assert.deepEqual([rules.yes(ME, ask()), rules.yes(ME, ask())], [null, null])
+  // One from before this was kept says nothing of a tree.
+  const file = path.join(dir, 'data', `rules-${ME}.json`)
+  writeFileSync(file, JSON.stringify({ version: 1, rules: [{ id: 'x', action: 'start', program: 'claude', folder: own.folder, at: new Date(Date.UTC(2026, 0, 10)).toISOString(), used: 0 }], counts: [] }))
+  assert.equal(rules.use(ME, own), false)
+  make(rules, own)
+  rules.no(ME, ask())
+  assert.deepEqual(rules.list(ME), [])
+}))
+
 test('a no starts the count again and ends a rule', box(({ rules, ask }) => {
   rules.yes(ME, ask())
   rules.yes(ME, ask())
