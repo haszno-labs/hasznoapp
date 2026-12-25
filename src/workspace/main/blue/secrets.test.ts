@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { screenChat, words } from './chat'
 import { claudeItems, codexItems } from './record-parse'
+import { hideMore } from './secrets'
 
 const S = 'Hunter2-x'
 /** S stands for the secret; nothing of it may be left. */
@@ -84,11 +85,11 @@ test('no text can hold up the app', { timeout: 60_000 }, () => {
     if (ms > slowest.ms) slowest = { ms, part }
   }
   assert.ok(slowest.ms < 1500, `${slowest.part}: ${Math.round(slowest.ms)} ms`)
-  // One long run of the same sign behind a name: 60 KB of spaces took a quarter of a minute.
+  // One long run of the same sign behind a name, longer than a chat gives it at once.
   for (const part of ['token = ', 'token: ', 'token:a=', 'token=a||', 'token=f("a",', 'token=a or ', 'token=a ? b ', '"password"', '"password",', 'password', 'name: X_TOKEN', 'getenv("TOKEN")', '--password ', '--password \\\n', 'curl -u \\\n', 'Bearer \\\n', 'cookie: '])
     for (const sign of [' ', '\n', '\\', '\\\n', '?', '(', 'a||', 'a.']) {
       const at = performance.now()
-      words(`${part}${sign.repeat(60_000 / sign.length)}`, 8000)
+      hideMore(`${part}${sign.repeat(60_000 / sign.length)}`)
       assert.ok(performance.now() - at < 1500, `${JSON.stringify([part, sign])}: ${Math.round(performance.now() - at)} ms`)
     }
 })
