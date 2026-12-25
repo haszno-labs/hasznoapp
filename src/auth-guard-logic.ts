@@ -44,6 +44,7 @@ export function firstPageUrl(signedIn: boolean | null, deepLink: string | null, 
  */
 export function createFirstPage(early: string | null) {
   let instead: string | null = null
+  let arrived = false
   let decided = false
   let loaded = false
   return {
@@ -53,8 +54,9 @@ export function createFirstPage(early: string | null) {
     },
     navigated(url: string): void {
       loaded = false
-      // The early page can still arrive after its replacement was asked for.
-      if (instead && (url !== early || instead === early)) decided = true
+      // The early page can still arrive after its replacement was asked for, but only once: a second time somebody opened it.
+      if (instead && (url !== early || instead === early || arrived)) decided = true
+      if (url === early) arrived = true
     },
     finished(): void { loaded = true },
     /** The page to show is open. */

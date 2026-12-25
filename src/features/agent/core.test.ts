@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { AcpConnection, adapterEnv, spawnAdapter } from './acp'
 import { detectAdapter } from './detect'
-import { createAgentSession, isReadTool } from './session'
+import { createAgentSession, isReadTool, seen } from './session'
 import type { AgentEvent, AgentScope } from './types'
 
 const token = 'haszno_test_BearerOnly_abc123'
@@ -331,6 +331,11 @@ for (const [turn, input] of [['long-write', { text: 'a'.repeat(5000) + '\u202e',
     assert.ok(!details.join().includes('\u202e'))
   })
 }
+
+test('the card writes out what hides words, and leaves emojis as they are', () => {
+  assert.equal(seen('a\u200db\u00ad\u061c\u3164\ufe01 x\ufe0f \u{e0041}'), 'a\\u200db\\u00ad\\u061c\\u3164\\ufe01 x\\ufe0f \\udb40\\udc41')
+  for (const text of ['Szép ❤️ nap 👩🏽‍💻 👨‍👩‍👧 ✔️ 1️⃣', 'árvíztűrő "idézet" – €']) assert.equal(seen(text), text)
+})
 
 test('the 41st distinct tool call cancels the turn and the next turn can run', posix, async (t) => {
   const { session, events } = await setupSession(t)

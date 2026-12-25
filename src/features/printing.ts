@@ -100,6 +100,9 @@ export function installLabelPrinting(ctx: AppContext): { dispose: () => void } {
     const dir = path.join(app.getPath('temp'), 'haszno-labels')
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+      // One made earlier, perhaps by somebody else on this computer: this fails unless it is the user's own.
+      if (!fs.lstatSync(dir).isDirectory()) throw new Error('not a folder')
+      fs.chmodSync(dir, 0o700)
     } catch (err) {
       ctx.log('printing: mkdir failed', err)
       return

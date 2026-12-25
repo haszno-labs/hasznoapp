@@ -78,9 +78,13 @@ function resultPreview(output: unknown): string | undefined {
   return JSON.stringify(output)
 }
 
-const HIDDEN = /[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+/** Not those that belong to an emoji: ❤️ and 👩‍💻 are seen as they are. */
+const HIDDEN = /(?<=[\p{Extended_Pictographic}#*\d])\ufe0f|(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})|([\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800])/gu
 /** Characters that hide or turn words around are written out: the owner decides from what is seen. */
-const seen = (text: string): string => text.replace(HIDDEN, (c) => c.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
+export const seen = (text: string): string => text.replace(HIDDEN, (c, hides?: string) => hides
+  ? c.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('') : c)
+/** A longer request (about 1.5 MB of a picture) would stop the window for seconds, and nobody reads it: it is refused, never cut. */
+const MAX_DETAIL = 2_000_000
 
 class LocalAgentSession implements AgentSession {
   private currentState: AgentState = 'idle'
@@ -368,11 +372,15 @@ class LocalAgentSession implements AgentSession {
     // Reads run without asking. With a read-only key the server refuses every change, so there only a paid call is left to ask about.
     if (isReadTool(ref.tool) || (this.opts.scope === 'read' && !PAID_TOOL.test(ref.tool))) return permissionOutcome(options, true)
 
+    // Whole: a yes covers every argument, so none may be left out of the card.
+    const detail = resultPreview(call.rawInput ?? tool.input)
+    if (detail && detail.length > MAX_DETAIL) {
+      this.emit({ type: 'text', role: 'agent', text: `Ez a kérés túl hosszú ahhoz, hogy megmutassam, ezért elutasítottam (${title}).` })
+      return permissionOutcome(options, false)
+    }
     const permissionId = String(this.nextPermissionId++)
     return new Promise((resolve) => {
       this.permissions.set(permissionId, { options, resolve })
-      // Whole: a yes covers every argument, so none may be left out of the card.
-      const detail = resultPreview(call.rawInput ?? tool.input)
       this.emit({ type: 'permission', id: permissionId, title, ...(detail && { detail: seen(this.redactToken(detail)) }) })
     })
   }
@@ -405,7 +413,7 @@ class LocalAgentSession implements AgentSession {
     const permissionId = String(this.nextPermissionId++)
     return new Promise((resolve) => {
       this.permissions.set(permissionId, { options, resolve })
-      this.emit({ type: 'permission', id: permissionId, title: this.redactToken(card.title), detail: this.redactToken(card.detail).slice(0, 2000) })
+      this.emit({ type: 'permission', id: permissionId, title: this.redactToken(card.title), detail: seen(this.redactToken(card.detail)) })
     })
   }
 

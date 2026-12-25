@@ -171,9 +171,9 @@ function earlyUrl(deepLink: string | null): string | null {
 
 /**
  * First page: the app when signed in, otherwise the sign-in page (no demo flash behind the splash).
- * Null: the page opened early is the right one.
+ * Null: the page opened early (`early`, null once it failed to load) is the right one.
  */
-async function startUrl(deepLink: string | null, early: string | null): Promise<string | null> {
+async function startUrl(deepLink: string | null, early: () => string | null): Promise<string | null> {
   // One budget for the whole choice: the first page is decided within 5 s, however slow the API is.
   const deadline = Date.now() + 5000
   const ok = await Promise.race([checkSignedIn(0), new Promise<null>((r) => setTimeout(() => r(null), 2500))])
@@ -182,7 +182,7 @@ async function startUrl(deepLink: string | null, early: string | null): Promise<
     // Signed in at the first start of this version: nobody signed out, so later expiries may sign in automatically.
     try { if (!fs.existsSync(seen)) fs.writeFileSync(seen, new Date().toISOString(), { mode: 0o600 }) } catch { /* best effort */ }
   }
-  if (ok !== false) return early ? null : firstPageUrl(ok, deepLink, APP_ORIGIN, APP_URL)
+  if (ok !== false) return early() ? null : firstPageUrl(ok, deepLink, APP_ORIGIN, APP_URL)
   let hasSaved = false
   let setting: boolean | undefined
   let signedOut = false
@@ -265,6 +265,7 @@ function createWindow(deepLink: string | null = null): void {
   const wc = w.webContents
   const authDestination = createPageSignInGuard(APP_ORIGIN, (fresh) => checkSignedIn(fresh ? 0 : 30_000), resetSignIn)
   const early = earlyUrl(deepLink)
+  let earlyFailed = false
   const first = createFirstPage(early)
   const guardPage = async (url: string): Promise<void> => {
     // Until then the start itself decides, and may be signing in with the saved pair.
@@ -318,9 +319,18 @@ function createWindow(deepLink: string | null = null): void {
     relaunchAtQuit = false
   })
   // A page that never finishes loading must not keep the splash (or the updater) waiting forever.
-  setTimeout(() => reveal('failsafe'), 20_000).unref?.()
+  setTimeout(() => {
+    if (revealed) return
+    // From here on the guard watches what is shown.
+    if (!first.decided()) {
+      first.answer(null)
+      if (!wc.isDestroyed()) void guardPage(wc.getURL())
+    }
+    reveal('failsafe')
+  }, 20_000).unref?.()
   wc.on('did-fail-load', (_e, code, _desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || code === -3 || validatedURL.startsWith('data:')) return
+    if (!first.decided()) earlyFailed = true
     void wc.loadURL(offlinePage(APP_URL))
   })
 
@@ -335,7 +345,7 @@ function createWindow(deepLink: string | null = null): void {
   })
   mark('loadURL start')
   if (early) void w.loadURL(early)
-  void startUrl(deepLink, early).then((u) => {
+  void startUrl(deepLink, () => earlyFailed ? null : early).then((u) => {
     if (w.isDestroyed()) return
     first.answer(u)
     if (u) {
@@ -862,7 +872,7 @@ setAppIdentity()
 // Local-only minidumps (no upload) so Diagnosztika can export startup crashes too.
 startLocalCrashReporter()
 
-// macOS delivers a cold-start haszno:// link via 'open-url' before 'ready': queue it now.
+// macOS delivers a cold-start haszno:// link via 'open-url' before 'ready', and a second start may bring one while this one is starting: queue them now.
 captureEarlyOpenUrls()
 
 if (!lockInstance()) {

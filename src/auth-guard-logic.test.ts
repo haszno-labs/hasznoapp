@@ -150,6 +150,14 @@ test('a page opened early is never shown when the answer names another one', () 
   assert.equal(page.ready(), true)
 })
 
+test('the early address opened again after the answer is an ordinary page', () => {
+  const page = createFirstPage(O + '/app')
+  page.navigated(O + '/app')
+  page.answer(O + '/belepes?next=%2Fapp')
+  page.navigated(O + '/app')
+  assert.equal(page.decided(), true)
+})
+
 test('after the automatic sign-in the same address is loaded again before it is shown; without an early page any page counts', () => {
   const again = createFirstPage(O + '/app')
   again.navigated(O + '/app')
