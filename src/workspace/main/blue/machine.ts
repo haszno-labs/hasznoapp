@@ -152,7 +152,7 @@ export function inputText(kind: 'claude' | 'codex', screen: string): string | nu
  */
 export function cannotType(kind: 'claude' | 'codex', screen: string): string | null {
   const text = plain(screen)
-  if (/^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/m.test(text) || /do you want to|\(y\/n\)|\[y\/n\]|enter to (confirm|select|submit)/i.test(text)) return QUESTION
+  if (/^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/m.test(text) || /do you want to|\(y\/n\)|\[y\/n\]|enter to (confirm|select|submit)/i.test(text) || wants(text)?.kind === 'permission') return QUESTION
   const typed = inputText(kind, screen)
   if (typed === null) return 'Its input line is not visible right now.'
   return typed ? 'Its owner has begun to type there.' : null
@@ -306,9 +306,11 @@ export function createMachine(deps: MachineDeps): Machine {
     await tmux(server, ['paste-buffer', '-d', '-p', '-r', '-b', 'haszno-blue', '-t', pane])
     await new Promise((done) => setTimeout(done, 400))
     // Enter only while the same agent still has the terminal and our text stands in its input line.
-    const [still, typed] = await Promise.all([find(id).catch(() => null), screen().then((s) => inputText(kind, s))])
+    const [still, now] = await Promise.all([find(id).catch(() => null), screen()])
+    const typed = inputText(kind, now)
     const ours = typed !== null && (typed.replace(/\s/g, '').startsWith(message.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
-    if (still?.kind !== kind || !ours) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
+    // A permission asked in the meantime must not take the words for a yes.
+    if (still?.kind !== kind || !ours || wants(plain(now))?.kind === 'permission') throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
     if (!alive()) throw new Error(STOPPED)
     await tmux(server, ['send-keys', '-t', pane, 'Enter'])
   })

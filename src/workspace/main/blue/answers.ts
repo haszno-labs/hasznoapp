@@ -97,7 +97,7 @@ export interface AnswersDeps<Agent> {
 
 interface Entry<Agent> { key: string; w: BlueWaiting; since: number; missed: number; state: 'new' | 'sending' | 'answered' | 'owner'; at: number; why: string; agent?: Agent; answer?: string }
 /** One question for the owner, as the phone may hear of it. */
-export interface Open { at: string; title: string; text: string; why: string }
+export interface Open { /** The panel. */ id: string; at: string; title: string; text: string; why: string }
 
 export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promise<void>; open(): Open[]; clear(): void } {
   const entries = new Map<string, Entry<Agent>>()
@@ -205,7 +205,7 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { look(): Promis
       looking = true
       try { await round() } catch (err) { deps.log('blue: questions of the agents', err) } finally { looking = false }
     },
-    open: () => openOnes().map((e) => ({ at: new Date(e.at).toISOString(), title: e.w.title, text: e.w.text, why: e.why })),
+    open: () => openOnes().map((e) => ({ id: e.w.id, at: new Date(e.at).toISOString(), title: e.w.title, text: e.w.text, why: e.why })),
     clear() {
       era++
       entries.clear()

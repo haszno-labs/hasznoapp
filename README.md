@@ -122,13 +122,16 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   a futásban a **Kérdezés nélkül üzenhet** nem érvényes: minden üzenetet a gépnél kell jóváhagynod, és BLUE a gép többi részét már nem láthatja, és böngészőt sem állíthat meg vagy indíthat újra.
 - **Telefonról is irányíthatja a gépet** (külön kapcsoló az **Egész gép** alatt, alapból ki; csak az appban állítható, és ahhoz a Haszno-kulcshoz
   tartozik, amellyel bekapcsoltad). Bekapcsolva a telefonos üzenet után is látja és vezetheti a többi ügynököt. Minden változtatást te hagysz jóvá, a
-  telefonon is; egy másik ügynök kérdésére adott válasz, és ami nem fér ki egészben, a gépnél vár. A telefon a kért műveletet mutatja, a többi ügynök
-  képernyőjét nem, és miután BLUE a gépen dolgozott, a válaszai és az összefoglalója csak a gépnél olvashatók.
+  telefonon is; egy másik ügynök engedélykérése, és ami nem fér ki egészben, a gépnél vár. A telefon a kért műveletet mutatja, és azt, hány ügynök
+  dolgozik, pihen vagy vár rád (név és szöveg nélkül); a képernyőjüket nem, és miután BLUE a gépen dolgozott, a válaszai és az összefoglalója csak a gépnél olvashatók.
 - **A telefonon BLUE válaszai is olvashatók** (az előző kapcsoló alatt, csak azzal együtt, alapból ki, ugyanahhoz a kulcshoz kötve). Bekapcsolva ezek
   a telefonon is látszanak, így a haszno.com-on át olyan szöveg is kikerülhet, amit BLUE a gépeden olvasott.
+  Látod a többi ügynök nevét és azt a kérdésüket is, amely legalább egy perce áll, és válaszolni is tudsz rá: a válaszod annak az ügynöknek a beviteli
+  sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. Engedélykérésre a telefonról nem lehet válaszolni.
 - **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
   (a Haszno egy oldala, vagy amit te írtál be a gépnél). A vázlatról készült kép a telefonra is átmegy, a böngészőről készült csak az előző kapcsolóval. A haszno.com a legutóbbi 30 képet őrzi,
   legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.
+  A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.
 - Egyszerre egy gép lehet összekötve. Kikapcsoláskor az app törli a kapcsolatot a haszno.com-ról, és a még el nem indult üzeneteket eldobja.

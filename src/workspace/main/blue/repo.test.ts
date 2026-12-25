@@ -90,8 +90,8 @@ test('only an open, ready, conflict-free pull request with settled checks may be
 })
 
 test('a yes covers a pull request only while nothing the owner was shown has changed', () => {
-  assert.equal(sameAsShown(pull(), pull({ updated: 'later', checks: 'no-checks' })), true)
-  for (const over of [{ base: 'release' }, { branch: 'other' }, { title: 'x' }, { head: 'b'.repeat(40) }, { number: 8 }, { author: 'b' }, { from: 'someone/bolt' }]) {
+  assert.equal(sameAsShown(pull(), pull({ updated: 'later' })), true)
+  for (const over of [{ base: 'release' }, { branch: 'other' }, { title: 'x' }, { head: 'b'.repeat(40) }, { number: 8 }, { author: 'b' }, { from: 'someone/bolt' }, { checks: 'no-checks' as const }, { review: 'REVIEW_REQUIRED' }]) {
     assert.equal(sameAsShown(pull(), pull(over)), false, JSON.stringify(over))
   }
 })

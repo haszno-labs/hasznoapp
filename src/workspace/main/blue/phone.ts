@@ -2,6 +2,7 @@
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
+import type { FarPanel, FarQuestion } from './far'
 import { BLUE_ID, cleanText, isObject, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
 import type { Open } from './answers'
@@ -13,7 +14,7 @@ const PICTURE_MS = 60_000
 const PICTURE_TRIES = 3
 /** Between two tries of a picture that did not get up. */
 const PICTURE_WAIT_MS = 30_000
-/** A server that knew no pictures is asked again after this. */
+/** A server that knew no pictures, or no panels, is asked again after this. */
 const NO_PICTURES_MS = 60 * 60_000
 const STATE_MAX = 64 * 1024
 const MESSAGES_MAX = 40
@@ -33,12 +34,25 @@ const GONE_MS = 60_000
 const LATE_MS = 5 * 60_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** One tool call of the team: who, which tool and how it ended. Never its arguments or its answer. */
+export interface PhoneStep { at: string; from: string; tool: string; state: 'working' | 'done' | 'refused' | 'failed' }
+export const STEPS_MAX = 40
+
 export interface PhoneState {
   status: ControlStatus['state'] | 'starting'
   shop: string | null
   goal: string | null
   summary: string | null
   agents: { name: string; page: string | null; state: string }[]
+  /** The other agents of the computer and what they ask, while the owner lets the phone lead it (far.ts). */
+  panels?: FarPanel[]
+  questions?: FarQuestion[]
+  /** What the team has done in this run, oldest first. */
+  steps?: PhoneStep[]
+  /** The names of the owner's projects in the workspace, never their folders: the phone offers them beside the message. */
+  projects?: string[]
+  /** This app fetches what the owner sends: the phone offers pictures only then. */
+  takesPictures?: true
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
@@ -48,8 +62,8 @@ export interface PhoneState {
 }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
-/** answer: text is 'yes' or 'no', ask is what is answered. */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer'; text: string; shop: string | null; ask?: string }
+/** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. */
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
 
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, '')
 /** What leaves the computer: no control characters, and nothing that looks like a key. */
@@ -74,7 +88,7 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
 
 /** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
  *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. */
-export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[] }): Omit<PhoneState, 'shops'> {
+export function phoneView(o: { run: BlueRun | null; words?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): Omit<PhoneState, 'shops'> {
   const r = o.run
   const here = (o.asks ?? []).filter((a) => fitsPhone(a, r?.sawMachine === true)).slice(0, 5)
   const words = o.words === true
@@ -105,6 +119,7 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state })),
     messages,
+    ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map((s) => ({ ...s, from: nameOf(s.from) })) } : {}),
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length + (o.questions?.length ?? 0),
     asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
   }
@@ -114,6 +129,8 @@ export function phoneView(o: { run: BlueRun | null; words?: boolean; status: Pho
 export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
   const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
   const tooBig = (): boolean => Buffer.byteLength(JSON.stringify(state)) > STATE_MAX
+  // The steps first: they say the least.
+  if (state.steps && tooBig()) delete state.steps
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -123,12 +140,13 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
   const text = cleanText(v.text, 4000)
+  if (v.kind === 'reply') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'reply', text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
-  return { id: v.id, kind: 'say', text, shop: v.shop === null ? null : v.shop.toLowerCase() }
+  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
 }
 
 export interface PhoneDeps {
@@ -187,11 +205,12 @@ export function createPhone(deps: PhoneDeps): Phone {
   const due = new Set<string>()
   const queued = new Set<string>()
   let running: string | null = null
-  /** A stop overtakes what was asked before it and has not started. */
+  /** A stop overtakes what BLUE was asked before it and has not started. */
   let stops = 0
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
+  let plainUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -230,6 +249,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
+    plainUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -316,6 +336,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -354,6 +375,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       show('other')
       return BACKOFF_MAX
     }
+    // An older server refuses a field it does not know: the rest must still get there.
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json
@@ -400,7 +423,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }
@@ -410,7 +433,11 @@ export function createPhone(deps: PhoneDeps): Phone {
       else if (late()) Object.assign(result, { ok: false, error: tooLate })
       // A stop does no harm twice, so it does not need the note.
       else if (!deps.memory.remember({ id: c.id, ok: null }) && c.kind !== 'stop') Object.assign(result, { ok: false, error: 'A gép nem tudta feljegyezni az üzenetet, ezért nem indult el.' })
-      else await deps.command(c, () => same() && !overtaken() && !late())
+      else {
+        // The server has the owner's own picture: it is not sent back up.
+        if (c.picture) uploaded.add(c.id.toLowerCase())
+        await deps.command(c, () => same() && !overtaken() && !late())
+      }
     } catch (err) {
       deps.log('blue: phone command', err)
       Object.assign(result, { ok: false, error: late() ? tooLate : cut(deps.explain(err), 300) })
