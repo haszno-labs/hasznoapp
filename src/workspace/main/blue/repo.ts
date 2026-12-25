@@ -1,0 +1,144 @@
+// What BLUE may know of a repository and of its pull requests on GitHub, and the one change it may ask the owner for:
+// merging a pull request. git only reads, with the protections of collide.ts; gh runs outside the folder, with
+// everything in its arguments. Commit subjects, branch names and titles are other people's words: data, never orders.
+import { realpath } from 'node:fs/promises'
+import { checksOf, createGh, githubRepo, unfinishedOperation, type GhDeps } from './check'
+import { createSafeGit } from './collide'
+import { cleanText, oneLine, visible } from './logic'
+
+export interface RepoLook {
+  /** "owner/name" on github.com, or null. */
+  repo: string | null
+  branch: string | null
+  head: string | null
+  /** Commits here that the upstream branch lacks, and the other way round; null without an upstream. */
+  ahead: number | null
+  behind: number | null
+  uncommitted: number
+  unfinished: ReturnType<typeof unfinishedOperation>
+  commits: { id: string; at: string; subject: string }[]
+}
+export interface Pull {
+  number: number
+  title: string
+  branch: string
+  base: string
+  state: string
+  draft: boolean
+  /** MERGEABLE, CONFLICTING or UNKNOWN, as GitHub says. */
+  mergeable: string
+  checks: ReturnType<typeof checksOf>['state']
+  failed: number
+  /** APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or '' when the repository asks for none. */
+  review: string
+  /** Who opened it, and the repository its branch lives in: another one than the base means a fork. */
+  author: string
+  from: string
+  updated: string
+  /** The commit the facts above are about. */
+  head: string
+}
+export type MergeMethod = 'squash' | 'merge'
+/** Something the caller can be told as it is. */
+export class RepoError extends Error {}
+
+const FIELDS = 'number,title,headRefName,baseRefName,state,isDraft,mergeable,reviewDecision,statusCheckRollup,updatedAt,headRefOid,author,headRepository,headRepositoryOwner'
+const PULLS_MAX = 30
+const said = (v: unknown, max: number): string => oneLine(visible(cleanText(v, max)))
+function parsed(text: string): unknown {
+  try { return JSON.parse(text) as unknown } catch { throw new RepoError('GitHub\'s answer could not be read.') }
+}
+
+const field = (v: unknown, key: string): unknown => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[key] : undefined)
+
+function pullOf(raw: Record<string, unknown>): Pull {
+  const checks = checksOf(raw.statusCheckRollup)
+  const owner = said(field(raw.headRepositoryOwner, 'login'), 100)
+  const name = said(field(raw.headRepository, 'name'), 100)
+  return {
+    author: said(field(raw.author, 'login'), 100), from: owner && name ? `${owner}/${name}` : '',
+    number: Number(raw.number), title: said(raw.title, 200), branch: said(raw.headRefName, 200), base: said(raw.baseRefName, 200),
+    state: said(raw.state, 20), draft: raw.isDraft === true, mergeable: said(raw.mergeable, 20) || 'UNKNOWN',
+    checks: checks.state, failed: checks.failed, review: said(raw.reviewDecision, 40), updated: said(raw.updatedAt, 40), head: said(raw.headRefOid, 64)
+  }
+}
+
+/** Everything the owner is shown of a pull request: a yes covers it only while none of it has changed. */
+export const sameAsShown = (a: Pull, b: Pull): boolean =>
+  a.number === b.number && a.head === b.head && a.base === b.base && a.branch === b.branch && a.title === b.title && a.author === b.author && a.from === b.from
+
+/** Why this pull request is not to be merged now, or null. */
+export function blocker(p: Pull): string | null {
+  if (p.state !== 'OPEN') return 'This pull request is not open.'
+  if (p.draft) return 'It is a draft; its author has not marked it ready.'
+  if (p.mergeable === 'CONFLICTING') return 'It conflicts with its base branch.'
+  if (p.mergeable !== 'MERGEABLE') return 'GitHub has not worked out yet whether it can be merged. Look again in a minute.'
+  if (p.checks === 'failed') return `${p.failed} of its GitHub checks failed.`
+  if (p.checks === 'pending') return 'Its GitHub checks are still running.'
+  if (p.review === 'CHANGES_REQUESTED') return 'A reviewer has asked for changes.'
+  if (!/^[0-9a-f]{40}$/.test(p.head)) return 'GitHub did not say which commit it stands on.'
+  return null
+}
+
+export function createRepo(deps: GhDeps & { git: string }): {
+  look(folder: string): Promise<RepoLook>
+  pulls(folder: string, state: 'open' | 'merged' | 'closed'): Promise<{ repo: string; pulls: Pull[] }>
+  pull(folder: string, number: number): Promise<{ repo: string; pull: Pull }>
+  /** Merges exactly the commit that was looked at; GitHub refuses when the pull request has moved on. */
+  merge(repo: string, number: number, head: string, method: MergeMethod): Promise<void>
+} {
+  const git = createSafeGit(deps)
+  const gh = createGh(deps)
+  const slow = createGh(deps, 60_000)
+
+  async function top(folder: string): Promise<string> {
+    try { return await realpath((await git.run(await realpath(folder), ['rev-parse', '--show-toplevel'])).trim()) } catch { throw new RepoError('That folder is not a readable git work tree.') }
+  }
+  async function github(folder: string): Promise<{ repo: string; ask: (args: string[]) => Promise<string> }> {
+    const at = await top(folder)
+    const repo = githubRepo(await git.run(at, ['config', '--get', 'remote.origin.url'], { ok: [1] }).catch(() => ''))
+    if (!repo) throw new RepoError('The origin of that folder is not a repository on github.com.')
+    if (!gh) throw new RepoError('The gh program is not on this computer, so GitHub cannot be asked.')
+    return { repo, ask: async (args) => { try { return await gh(args) } catch { throw new RepoError('GitHub gave no answer: gh is not signed in, the repository cannot be seen with it, or there is no such pull request.') } } }
+  }
+
+  return {
+    async look(folder) {
+      const at = await top(folder)
+      try {
+        const one = async (args: string[], ok: number[] = [1]): Promise<string> => (await git.run(at, args, { ok })).trim()
+        const head = await one(['rev-parse', '--verify', '--quiet', '--short', 'HEAD']) || null
+        const sides = (await one(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}', '--'], [128])).split(/\s+/).map(Number)
+        const known = sides.length === 2 && sides.every(Number.isInteger)
+        const open = await git.run(at, [...await git.off(at), 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'])
+        const log = head ? await git.run(at, ['log', '-n', '10', '--no-show-signature', '--format=%h%x1f%cI%x1f%s%x1e', 'HEAD', '--']) : ''
+        return {
+          repo: githubRepo(await one(['config', '--get', 'remote.origin.url'])),
+          branch: said(await one(['symbolic-ref', '--quiet', '--short', 'HEAD']), 200) || null,
+          head, ahead: known ? sides[0]! : null, behind: known ? sides[1]! : null,
+          uncommitted: open.split('\0').filter(Boolean).length,
+          unfinished: unfinishedOperation(await one(['rev-parse', '--absolute-git-dir'], [])),
+          commits: log.split('\x1e').map((l) => l.trim().split('\x1f')).filter((p) => p.length === 3).map(([id, at, subject]) => ({ id: id!, at: at!, subject: said(subject, 160) }))
+        }
+      } catch { throw new RepoError('git gave no answer, or the folder\'s git settings are not safe to read with.') }
+    },
+    async pulls(folder, state) {
+      const { repo, ask } = await github(folder)
+      const list = parsed(await ask(['pr', 'list', `--repo=${repo}`, `--state=${state}`, `--limit=${PULLS_MAX}`, '--json', FIELDS]))
+      return { repo, pulls: (Array.isArray(list) ? list : []).slice(0, PULLS_MAX).map((p) => pullOf(p as Record<string, unknown>)) }
+    },
+    async pull(folder, number) {
+      const { repo, ask } = await github(folder)
+      const pull = pullOf((parsed(await ask(['pr', 'view', `--repo=${repo}`, '--json', FIELDS, '--', String(number)])) ?? {}) as Record<string, unknown>)
+      if (pull.number !== number) throw new RepoError('GitHub answered about another pull request.')
+      return { repo, pull }
+    },
+    async merge(repo, number, head, method) {
+      if (!slow) throw new RepoError('The gh program is not on this computer.')
+      if (!/^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(repo) || !Number.isInteger(number) || number < 1 || !/^[0-9a-f]{40}$/.test(head)) throw new RepoError('Not a pull request that can be merged.')
+      try { await slow(['pr', 'merge', `--repo=${repo}`, method === 'merge' ? '--merge' : '--squash', `--match-head-commit=${head}`, '--', String(number)]) } catch {
+        throw new RepoError('GitHub did not merge it: it has changed since it was looked at, a rule of the repository stands in the way, or gh may not merge there.')
+      }
+    }
+  }
+}

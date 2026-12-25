@@ -12,6 +12,7 @@ import { terminalEnv } from '../terminals'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
+import { blocker, createRepo, RepoError, sameAsShown, type Pull } from './repo'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
@@ -593,6 +594,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     if (name === 'start_machine') return startMachine(m, args)
     if (name === 'propose_plan') return proposePlan(m, args)
+    if (name === 'git_folder' || name === 'list_pulls' || name === 'merge_pull') return repoCall(name, args)
     if (name === 'rig_machine') {
       const p = await programs()
       // gx and cue run in it, so it is a real folder inside the owner's home.
@@ -1001,6 +1003,62 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const atHome = (folder: string): string => folder.startsWith('~/') ? path.join(process.env.HOME || homedir(), folder.slice(2)) : folder
   let inspector: Promise<ReturnType<typeof createCheck>> | null = null
   const checker = (): Promise<ReturnType<typeof createCheck>> => inspector ??= deps.find('gh').catch(() => null).then((gh) => createCheck({ git: 'git', env: teamEnv(process.env), gh }))
+  let repoLook: Promise<ReturnType<typeof createRepo>> | null = null
+  const repos = (): Promise<ReturnType<typeof createRepo>> => repoLook ??= deps.find('gh').catch(() => null).then((gh) => createRepo({ git: 'git', env: teamEnv(process.env), gh }))
+  const CHECKS: Record<Pull['checks'], string> = { passed: 'zöldek', failed: 'hibásak', pending: 'még futnak', 'no-checks': 'nincsenek' }
+  const REVIEWS: Record<string, string> = { APPROVED: 'jóváhagyva', REVIEW_REQUIRED: 'még nincs meg a kért jóváhagyás', CHANGES_REQUESTED: 'változtatást kértek' }
+  /** git and GitHub for BLUE: looking runs at once, a merge only after the owner's yes, whatever else is allowed. */
+  async function repoCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    const folder = oneLine(visible(cleanText(args.folder, 500)))
+    if (!folder) return refused('folder is required: the full path of a git work tree.')
+    const r = await repos()
+    try {
+      if (name === 'git_folder') {
+        const look = await r.look(atHome(folder))
+        // Commit subjects and titles are other people's words.
+        heardOthers()
+        return ok(look)
+      }
+      if (name === 'list_pulls') {
+        const state = args.state === undefined ? 'open' : args.state
+        if (state !== 'open' && state !== 'merged' && state !== 'closed') return refused('state is open, merged or closed.')
+        const list = await r.pulls(atHome(folder), state)
+        heardOthers()
+        return ok(list)
+      }
+      const { number } = args
+      const method = args.method === undefined ? 'squash' : args.method
+      const why = visible(cleanText(args.why, 600))
+      if (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || number > 9_999_999) return refused('number is required: the pull request\'s number.')
+      if (method !== 'squash' && method !== 'merge') return refused('method is squash or merge.')
+      if (!why) return refused('why is required: one Hungarian sentence for the owner.')
+      const began = era
+      const { repo, pull } = await r.pull(atHome(folder), number)
+      if (era !== began) throw new UserError(GONE)
+      heardOthers()
+      const stop = blocker(pull)
+      if (stop) return refused(stop)
+      const title = `Pull request beolvasztása: ${repo} #${number}`
+      return await actOut({ action: 'merge', title, why, risk: 'high', details: [
+        { label: 'Tároló', value: repo }, { label: 'Pull request', value: `#${number} ${pull.title}` }, { label: 'Ág', value: `${pull.branch} → ${pull.base}` },
+        { label: 'Szerző', value: pull.author || 'ismeretlen' }, { label: 'Honnan', value: !pull.from ? 'ismeretlen tároló' : pull.from.toLowerCase() === repo.toLowerCase() ? 'ugyanebből a tárolóból' : `MÁSIK tárolóból (fork): ${pull.from}` },
+        { label: 'GitHub-ellenőrzések', value: CHECKS[pull.checks] }, { label: 'Review', value: REVIEWS[pull.review] ?? 'nem kért a tároló' }, { label: 'Mód', value: method === 'squash' ? 'squash (egy commit lesz belőle)' : 'merge commit' }, { label: 'Commit', value: pull.head.slice(0, 12) }
+      ] }, `Beolvasztás: ${repo} #${number} (${method})`, async () => {
+        // The yes may have come much later: only what the owner saw is merged.
+        const now = (await r.pull(atHome(folder), number))
+        if (now.repo !== repo || !sameAsShown(now.pull, pull)) throw new UserError('The pull request has changed since the owner saw it. Look at it again and ask again.')
+        const late = blocker(now.pull)
+        if (late) throw new UserError(late)
+        await r.merge(repo, number, pull.head, method)
+        return `Merged ${repo} #${number} (${method}).`
+      })
+    } catch (err) {
+      if (err instanceof RepoError) return refused(err.message)
+      if (err instanceof UserError) throw err
+      // What git or gh printed may hold paths: BLUE gets a plain sentence.
+      return refused('git or GitHub could not be read for that folder.')
+    }
+  }
   const trees = createTrees({ git: 'git', env: teamEnv(process.env), file: path.join(main.userDataDir, 'blue-trees.json') })
   /** How the work tree of an agent the app started stood then. */
   const marks = new Map<string, CheckMark | null>()
@@ -1051,7 +1109,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function actOut(ask: Omit<BlueMachineAsk, 'id' | 'kind'>, said: string, go: Act['go'], rule?: RuleAsk, far?: Omit<PhoneAsk, 'id'>, always = false): Promise<ToolResult> {
     if (tooMany()) return refused(TOO_MANY)
     const act: Act = { era, at: now(), same: JSON.stringify([ask.action, ask.details, ask.steps]), title: ask.title, said, go }
-    if (!always && ask.action !== 'choose' && ask.action !== 'plan' && saved.machineFree && !run()?.phone && !run()?.sawShopData) return ok(await perform(act))
+    if (!always && ask.action !== 'choose' && ask.action !== 'plan' && ask.action !== 'merge' && saved.machineFree && !run()?.phone && !run()?.sawShopData) return ok(await perform(act))
     if (rule && ruled(rule)) return ok(await perform(act))
     if ([...acts.values()].some((x) => x.same === act.same)) return refused('The owner has this one already. End your turn and wait.')
     if (asks.filter((a) => a.kind === 'machine').length >= ASKS_MAX) return refused('The owner has not answered your earlier requests yet.')
@@ -1537,6 +1595,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
+      case 'git_folder': case 'list_pulls': case 'merge_pull':
         return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : machineCall(name, args))
       default: return null
     }
