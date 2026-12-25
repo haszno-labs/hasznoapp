@@ -7,12 +7,12 @@ import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
-  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true
+  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
-export interface FarQuestion { id: string; name: string; kind: BlueWaiting['kind']; text: string | null; /** What may be chosen from the phone; text is the whole question then. */ options?: Choice['options'] }
+export interface FarQuestion { id: string; /** The panel that asks (taskId). */ agent?: string; name: string; kind: BlueWaiting['kind']; text: string | null; /** What may be chosen from the phone; text is the whole question then. */ options?: Choice['options'] }
 /** An open choice as machine.prompt() reads it: whole, or not at all. */
 export type Choice = Prompt
 export interface Far { panels: FarPanel[]; questions: FarQuestion[] }
@@ -54,7 +54,7 @@ const nameOf = (a: MachineAgent, words: boolean): string =>
 
 /** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. */
 export const short = (text: string): string =>
-  text.replace(/https?:\/\/\S+|(?<![\w/.])(?:file:\/\/)?~?(?:\/[^\s/"'`()]+){2,}/g, (p) => p.startsWith('http') ? p : `…/${p.slice(p.lastIndexOf('/') + 1)}`)
+  text.replace(/https?:\/\/\S+|(?<![\w/.])(?:file:\/\/)?~?(?:\/[^\s/"'`()<>]+){2,}/g, (p) => p.startsWith('http') ? p : `…/${p.slice(p.lastIndexOf('/') + 1)}`)
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
 
 /** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */
@@ -73,7 +73,7 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
     const known = words ? about(a) : {}
     const project = told(known.project, 80), doing = told(short(known.doing ?? ''), 160)
     const state = stateOf(a)
-    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(state === 'working' || a.state === 'queued' ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(state === 'working' || a.state === 'queued' ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' ? { chat: true as const } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
@@ -82,8 +82,8 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
     questions: questions.flatMap((w): FarQuestion[] => {
       const a = agents.find((x) => x.id === w.id)
       const open = words ? choices.get(w.id) : undefined
-      if (a && open && showsWhole(open)) return [{ id: choiceId(a, open.text), name: nameOf(a, words), kind: w.kind, text: open.text, options: open.options }]
-      return a ? [{ id: questionId(w), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
+      if (a && open && showsWhole(open)) return [{ id: choiceId(a, open.text), agent: taskId(a), name: nameOf(a, words), kind: w.kind, text: open.text, options: open.options }]
+      return a ? [{ id: questionId(w), agent: taskId(a), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
     }).slice(0, QUESTIONS_MAX)
   }
 }
