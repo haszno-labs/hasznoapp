@@ -273,8 +273,18 @@ const TO_WRITE = /^(?:type something(?: else)?|tell claude what to change)\.?$/i
 const writing = (keys: string, marked: string): boolean =>
   !CODEX_KEYS.test(keys) && /enter to submit|ctrl\+g to edit/i.test(keys) || TO_WRITE.test(marked) || (/^\s*esc to cancel\s*$/i.test(keys) && !/^(?:yes|no)$/i.test(marked))
 
-/** How a message begins that the app has typed, from the phone or from BLUE; a long one stands there as one pasted line. */
-const BY_APP = /^(?:A tulajdonos (?:válasza|üzenete) telefonról: |\[BLUE üzenete\] |\[Pasted text #\d+\]$)/
+/** What `send` typed last into each panel, and to which process: a text as it is, a long one as the line the program shows for it.
+ *  Of all machines together: the window and the phone write into the same panels. */
+const lastTyped = new Map<string, { pid?: number; line: string }>()
+/** An input line without what only its box adds: the breaks at the edge, and the border inputText takes away. */
+const inOneLine = (t: string): string => t.replace(/[\s│|]+/g, '')
+const PASTED = /^\[Pastedtext#(\d+)\]$/
+/** Stands exactly that text in the input line again? A long one is counted anew when Claude Code puts it back, so it has the
+ *  next number then; with any other number it is one the owner has pasted since. */
+const putBack = (line: string | null, typed: string): boolean => {
+  const now = inOneLine(line ?? ''), was = PASTED.exec(typed), is = PASTED.exec(now)
+  return now !== '' && (now === typed || (!!was && !!is && Number(is[1]) === Number(was[1]) + 1))
+}
 /** Claude Code's own work is over, only what it has started goes on: Escape does not reach that. */
 const HELPERS = /^\s*[✻✽✶✢·] Waiting for \d+ background\b/m
 
@@ -498,6 +508,7 @@ export function createMachine(deps: MachineDeps): Machine {
     // A permission asked in the meantime must not take the words for a yes.
     if (still?.kind !== kind || !ours || wants(plain(now))?.kind === 'permission') throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
     if (!alive()) throw new Error(STOPPED)
+    lastTyped.set(id, { pid: still.pid, line: PASTED.test(inOneLine(typed)) ? inOneLine(typed) : inOneLine(message) })
     await tmux(server, ['send-keys', '-t', pane, 'Enter'])
   })
 
@@ -642,10 +653,15 @@ export function createMachine(deps: MachineDeps): Machine {
       const empty = await typed() === ''
       await tmux(server, ['send-keys', '-t', pane, 'Escape'])
       if (!empty) return
-      // Stopped before its first word, Claude Code puts the message back into its input line. What the app itself wrote there
-      // would pass for the owner's own text and keep out the next message. The key takes away one line at a time.
+      // Stopped before its first word, Claude Code puts the message back into its input line. What the app itself typed there
+      // would pass for the owner's own text and keep out the next message. Only that very text: with a letter of the owner's
+      // behind it, or when they have sent something themselves since, it stays. The key takes away one line at a time.
+      const sent = lastTyped.get(id)
+      if (!sent) return
       await new Promise((done) => setTimeout(done, 600))
-      if (BY_APP.test(await typed() ?? '')) await tmux(server, ['send-keys', '-t', pane, ...Array<string>(40).fill('C-u')]).catch(() => {})
+      if (!putBack(await typed(), sent.line) || (await find(id).catch(() => null))?.pid !== sent.pid) return
+      // Once more right before the keys: the owner may have begun to type.
+      if (putBack(await typed(), sent.line)) await tmux(server, ['send-keys', '-t', pane, ...Array<string>(40).fill('C-u')]).catch(() => {})
     }),
     stopWorker: (id, still = () => true) => inTurn(async () => {
       const agent = await find(id)
