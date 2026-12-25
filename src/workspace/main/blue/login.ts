@@ -137,9 +137,6 @@ export function createLogins(deps: LoginDeps) {
   const renewing = (w: LoginWait): boolean => w.calledAt !== undefined && w.freshAt === undefined && deps.now() - Date.parse(w.calledAt) < RENEW_MS
   const isSpace = (w: LoginWait, s: BrowserSpace): boolean => s.id === w.space && plainTitle(s.name) === w.name
   const isAgent = (w: LoginWait, a: MachineAgent): boolean => a.id === w.agent?.id && a.kind === w.agent.kind && a.pid === w.agent.pid
-  /** from: the panel the command was given in. The space knows only who opened it, and another agent may work in it by now. */
-  const agentOf = (s: BrowserSpace, from: string | null, list: readonly MachineAgent[]): MachineAgent | undefined =>
-    list.find((a) => a.id === from) ?? (s.pane ? list.find((a) => a.id === `tmux:${path.basename(s.pane!.socket)}:${s.pane!.id}`) : undefined)
 
   /** Ends what is over: too old, its space closed or taken back, its agent gone. */
   async function look(): Promise<void> {
@@ -172,7 +169,8 @@ export function createLogins(deps: LoginDeps) {
     if (space.ownership !== HANDED) throw new UserError(`Előbb add át a felületet a tulajdonosnak: taskSpaces.handOff(${id}). Utána futtasd újra.`)
     const host = hostOf(space.url)
     if (!host) throw new UserError('Ezen a felületen nincs weboldal nyitva. Előbb nyisd meg a belépőlapot.')
-    const a = agentOf(space, from, agents)
+    // Only the panel the command was given in: the space knows who opened it, and that may be another agent by now.
+    const a = agents.find((x) => x.id === from)
     const agent = a ? { id: a.id, kind: a.kind, ...(a.pid === undefined ? {} : { pid: a.pid }), title: plainTitle(a.title.replace(/^[^\p{L}\p{N}[]+/u, '')) } : null
     answers.delete(id)
     const now = new Date(deps.now()).toISOString()
@@ -181,9 +179,10 @@ export function createLogins(deps: LoginDeps) {
     // The same stop, also when its fresh page is in another space: no second message.
     const known = waits.find((w) => isSpace(w, space)) ?? waits.find((w) => a && renewing(w) && isAgent(w, a) && (w.host === host || !spaces.some((s) => isSpace(w, s))))
     if (known) {
-      const who = agent ?? known.agent
-      put({ ...known, ...page, agent: who, ...(known.calledAt ? { freshAt: now } : {}) })
-      return `${known.calledAt ? 'A tulajdonos látja, hogy friss a belépőlap.' : 'Ez a jelzés már áll.'} ${waitFor(who)}`
+      // With another key since, it is a new question on another phone.
+      const account = deps.account()
+      put({ ...known, ...page, account, ...(account === known.account ? {} : { out: undefined }), ...(known.calledAt ? { freshAt: now } : {}) })
+      return `${known.calledAt ? 'A tulajdonos látja, hogy friss a belépőlap.' : 'Ez a jelzés már áll.'} ${waitFor(agent)}`
     }
     if (waits.length >= LOGINS_MAX) throw new UserError(`Már ${LOGINS_MAX} felület vár belépésre, több most nem lehet. Folytasd mással, vagy várd meg, amíg az egyik megoldódik.`)
     save([...waits, {

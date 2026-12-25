@@ -14,17 +14,20 @@ const space = (n: number, more: Partial<BrowserSpace> = {}): BrowserSpace => ({ 
 const LEAD = { lead: true, words: true, watched: false }
 const alive = (): boolean => true
 
+/** Each command comes from the panel with the number of its space, unless said otherwise. */
+const fromPanels = (logins: ReturnType<typeof createLogins>): typeof logins => ({ ...logins, wait: (id, what, from = `tmux:default:%${id}`) => logins.wait(id, what, from) })
+
 function setUp(t: TestContext) {
   const dir = mkdtempSync(path.join(tmpdir(), 'login-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const w = { at: Date.parse('2026-12-25T10:00:00Z'), spaces: [1, 2, 3, 4, 5].map((n) => space(n)), agents: [1, 2, 3, 4, 5].map((n) => agent(n, { pid: n })) as MachineAgent[], sent: [] as string[][], reach: 'answer' as 'answer' | 'see' | 'none', notices: [] as string[], logs: [] as unknown[], fail: null as Error | null }
+  const w = { at: Date.parse('2026-12-25T10:00:00Z'), spaces: [1, 2, 3, 4, 5].map((n) => space(n)), agents: [1, 2, 3, 4, 5].map((n) => agent(n, { pid: n })) as MachineAgent[], sent: [] as string[][], reach: 'answer' as 'answer' | 'see' | 'none', notices: [] as string[], logs: [] as unknown[], fail: null as Error | null, account: 'fiok' }
   const deps: LoginDeps = {
-    file: path.join(dir, 'blue', 'login-waits.json'), now: () => w.at, account: () => 'fiok', reach: () => w.reach,
+    file: path.join(dir, 'blue', 'login-waits.json'), now: () => w.at, account: () => w.account, reach: () => w.reach,
     browser: async () => ({ spaces: async () => w.spaces }),
     machine: async () => ({ list: async () => w.agents, send: async (id, text, may) => { if (w.fail) throw w.fail; assert.equal(may!(), true); w.sent.push([id, text]) } }),
     notify: (title, body) => void w.notices.push(`${title} ${body}`), changed: () => undefined, log: (...a) => void w.logs.push(a)
   }
-  return { w, deps, logins: createLogins(deps), mark: () => JSON.parse(readFileSync(deps.file, 'utf8')) as { version: number; waits: { space: number; name: string; until: string }[] } }
+  return { w, deps, logins: fromPanels(createLogins(deps)), mark: () => JSON.parse(readFileSync(deps.file, 'utf8')) as { version: number; waits: { space: number; name: string; until: string }[] } }
 }
 
 test('one stop is one question: it comes after a minute, and saying it again brings no new one', async (t) => {
@@ -93,7 +96,7 @@ test('„Most ráérek”: the agent is told to open the page anew, and the same
   w.spaces = [space(1, { ownership: 'agent' })]
   for (let i = 0; i < 3; i++) await logins.look()
   w.spaces = [space(7, { pane: { id: '%1', socket: '/tmp/tmux-1000/default' } })]
-  await logins.wait(7, 'login')
+  await logins.wait(7, 'login', 'tmux:default:%1')
   const [fresh, ...more] = logins.questions('fiok', LEAD)
   assert.deepEqual([fresh.id, more.length, w.notices.length], [q.id, 0, 1])
   assert.match(fresh.text!, /frissítette a belépőlapot/)
@@ -119,7 +122,7 @@ test('an answer that did not get there leaves the question; an agent outside tmu
   const { w, logins } = setUp(t)
   w.spaces[1] = space(2, { pane: null })
   await logins.wait(1, 'login')
-  assert.match(await logins.wait(2, 'login'), /nézd meg percenként.*: blue login\./)
+  assert.match(await logins.wait(2, 'login', null), /nézd meg percenként.*: blue login\./)
   w.at += 60_000
   const [one, two] = logins.questions('fiok', LEAD)
   w.fail = new PanelBusy('typing')
@@ -189,6 +192,25 @@ test('the agent that gives the command is the one that is told, whoever opened t
   assert.equal(w.sent[0][0], 'tmux:default:%3')
 })
 
+test('a caller that is in no known panel reads the answer itself; the one that opened the space hears nothing', async (t) => {
+  const { w, logins } = setUp(t)
+  await logins.wait(1, 'login')
+  assert.match(await logins.wait(1, 'login', null), /nézd meg percenként/)
+  w.at += 60_000
+  await logins.choose(logins.questions('fiok', LEAD)[0].id, '2', alive)
+  assert.deepEqual(w.sent, [])
+  assert.match(logins.list(), /1\. felület: A tulajdonos üzenete telefonról: Beléptem/)
+})
+
+test('after a change of the key the same stop is asked on the new phone', async (t) => {
+  const { w, logins } = setUp(t)
+  await logins.wait(1, 'login')
+  w.account = 'uj'
+  await logins.wait(1, 'login')
+  w.at += 60_000
+  assert.deepEqual([logins.questions('fiok', LEAD).length, logins.questions('uj', LEAD).length], [0, 1])
+})
+
 test('an agent hears when the phone cannot be reached or cannot answer', async (t) => {
   const { w, logins } = setUp(t)
   assert.match(await logins.wait(1, 'login'), /^Szólok a tulajdonosnak a telefonján\. Várj/)
@@ -230,7 +252,7 @@ test('from the command to the phone and back, as in the app', { skip }, (t) => r
   await r.call('blue.phone', true)
   await until(t, async () => { try { return (await blue('GET', '/login')).code === 200 } catch { return false } })
   assert.equal((await blue('POST', '/login?space=1&what=mas')).code, 404)
-  assert.match((await blue('POST', '/login?space=1&what=login')).text, /telefonja most nincs összekapcsolva|Szólok a tulajdonosnak/)
+  assert.match((await blue('POST', '/login?space=1&what=login&from=default:1')).text, /telefonja most nincs összekapcsolva|Szólok a tulajdonosnak/)
   r.knobs.skew += 60_000
   const asked = (): NonNullable<NonNullable<typeof r.phone.state>['questions']> => (r.phone.state?.questions ?? []).filter((q) => q.text?.startsWith('Belépésre vár'))
   await until(t, () => asked().length === 1)
