@@ -1,5 +1,6 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
+import type { OwnPull } from './repo'
 import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion } from './far'
@@ -57,6 +58,8 @@ export interface PhoneState {
   projects?: string[]
   /** The owner's earlier tasks, newest first. summary null: none, or it stays at the computer. */
   chats?: { at: string; title: string; state: 'finished' | 'stopped'; summary: string | null }[]
+  /** The owner's open pull requests on GitHub, for the list beside the chat. */
+  pulls?: OwnPull[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   /** topic null, no names and an empty list: BLUE has worked on the computer, the words stay there. */
@@ -194,6 +197,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   }
   if (state.steps && tooBig()) delete state.steps
   if (state.chats && tooBig()) delete state.chats
+  if (state.pulls && tooBig()) delete state.pulls
   if (state.ideas && tooBig()) state.ideas = { ...state.ideas, list: [] }
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
@@ -275,6 +279,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   let leanUntil = -Infinity, plainUntil = -Infinity
+  /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
+  let pullsUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   /** One request at a time, and one command at a time. */
@@ -315,6 +321,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     noPicturesUntil = -Infinity
     leanUntil = -Infinity
     plainUntil = -Infinity
+    pullsUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -403,6 +410,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     const state = fitState(pictured(view), shops)
     if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.chats; delete state.ideas }
     if (deps.now() < leanUntil) { delete state.chats; delete state.ideas; if (state.panels) state.panels = state.panels.map(({ name, state }) => ({ name, state })) }
+    if (deps.now() < pullsUntil) delete state.pulls
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -442,6 +450,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
+    if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
     if (status === 400 && (state.chats || state.ideas || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }

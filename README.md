@@ -139,9 +139,13 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   **A telefonon BLUE válaszai is olvashatók** kapcsolóval, a legutóbbi 12 lépésnél, rövidítve (a gép többi ügynökének képernyőjét és a nekik írt üzenetet így sem); ami kulcsnak vagy jelszónak látszik, azt az app kitakarja.
 - **Git és pull requestek:** BLUE megnézheti egy projekt gitjét és PR-jeit, és beolvaszthat egyet, de csak a te jóváhagyásod után. A kártya a
   **Telefonról is irányíthatja a gépet** kapcsolóval a telefonon is megjelenik.
+- **Pull requestek:** a telefon a chat fejlécében mutatja a projektjeid tárolóiban a saját nyitott PR-jeidet (szám, cím, +/− sorok, ellenőrzések), és koppintásra megnyitja őket a GitHubon.
+  Az app a gépen belépett `gh` paranccsal, két percenként kérdezi le, és csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval küldi el.
 - **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
   (a Haszno egy oldala, vagy amit te írtál be a gépnél). A vázlatról készült kép a telefonra is átmegy, a böngészőről készült csak az előző kapcsolóval. A haszno.com a legutóbbi 30 képet őrzi,
   legfeljebb 48 óráig. A gépen a képek a futással együtt maradnak meg, futásonként legfeljebb 6.
+  Ha egy vázlatot az ego-browserben ellenőriznek, a telefonos nézet képe magától bekerül a beszélgetésbe az eredménnyel együtt (futásonként a legutóbbi kettő marad meg).
+  A gép többi ügynökének ellenőrzéséről BLUE külön kérés nélkül küld képet.
   A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.

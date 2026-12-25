@@ -12,7 +12,7 @@ import { terminalEnv } from '../terminals'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
-import { blocker, createRepo, RepoError, sameAsShown, type Pull } from './repo'
+import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
@@ -31,7 +31,7 @@ import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneAsk, type PhoneCommand, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
-import { CAPTION_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
+import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, type Account, type Programs } from './programs'
@@ -52,6 +52,9 @@ const START_MS = 90_000
 /** How long the panels shown on the phone are good. */
 const FAR_MS = 5000
 const PROJECTS_MS = 60_000
+/** How often GitHub is asked for the owner's open pull requests while the phone may see them. */
+const PULLS_MS = 120_000
+const PULLS_GOOD_MS = 15 * 60_000
 /** How long the phone may answer `blue phone on`, and how long it is not asked again after a no. */
 const GRANT_MS = 10 * 60_000
 /** The arguments of a tool call, one to a line. */
@@ -133,6 +136,8 @@ export interface BlueDeps {
   freeMemory?: () => number | null
   /** The owner's projects in the workspace: BLUE finds a folder by its name. */
   projects?: () => Promise<{ name: string; path: string }[]>
+  /** Instead of asking GitHub; for tests. */
+  ownPulls?: (folders: readonly string[]) => Promise<OwnPull[]>
   /** The small window: its state, and what it shows. */
   extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
 }
@@ -1479,10 +1484,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function checkIn(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
     const draft = await draftOf(agent, args)
     if ('content' in draft) return draft
+    const { id } = open()
     const job = checking.then(async () => (await browser()).check(draft.url, draft.version))
     checking = job.catch(() => undefined)
-    const found = await job
+    const { found, picture } = await job
+    if (picture && run()?.id === id) showCheck(`${agent.page ?? args.page}`, draft.version, found.length, picture)
     return ok(found.length ? { version: draft.version, findings: found } : `Draft v${draft.version}: nothing found on phone or desktop.`)
+  }
+  /** What the check saw, for the owner. From the app, not BLUE: it is no answer of BLUE's. A picture that fails never fails the check. */
+  function showCheck(page: string, version: number, problems: number, data: string): void {
+    try {
+      const jpeg = fitPicture(Buffer.from(data, 'base64'), deps.eyes?.smaller)
+      if (!jpeg) return
+      const id = randomUUID()
+      pictures.save(open().id, id, jpeg)
+      note('app', 'owner', `Ellenőrzés a böngészőben: ${page === 'home' ? 'Főoldal' : page}, v${version}, telefonon. ${problems ? `${problems} észrevétel.` : 'Nem találtam hibát.'}`, 'message', { picture: id, check: true, local: false })
+      keepNewest()
+    } catch (err) { main.log('blue: check picture', err) }
   }
   async function lookAt(agent: BlueAgent, args: Record<string, unknown>): Promise<ToolResult> {
     const part = args.part === undefined ? 1 : args.part
@@ -1554,11 +1572,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function keepNewest(): void {
     const r = open()
     const all = r.messages.flatMap((m) => m.picture ?? [])
-    const kept = all.slice(-PICTURES_MAX)
+    // Checks come by themselves, so only the last two are kept beside what BLUE or the owner sent.
+    const old = new Set(r.messages.flatMap((m) => m.check && m.picture ? m.picture : []).slice(0, -CHECK_PICTURES_MAX))
+    const kept = all.filter((id) => !old.has(id)).slice(-PICTURES_MAX)
     if (kept.length < all.length) patch({ messages: r.messages.map((m) => {
       if (!m.picture || kept.includes(m.picture)) return m
-      const { picture: _picture, screen: _screen, ...rest } = m
-      return { ...rest, text: `${rest.text} ${PICTURE_GONE}` }
+      const { picture: _picture, screen: _screen, check, ...rest } = m
+      return { ...rest, text: check ? rest.text : `${rest.text} ${PICTURE_GONE}` }
     }) })
     pictures.only(r.id, kept)
   }
@@ -2521,6 +2541,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     return seenProjects.names
   }
+  let seenPulls: { at: number; okAt: number; list: OwnPull[] } = { at: 0, okAt: 0, list: [] }
+  /** What is known now. GitHub is asked beside it: the phone's link never waits for it, and keeps the last list for a while when it fails. */
+  function ownPulls(): OwnPull[] {
+    if (!seenPulls.at || now() - seenPulls.at > PULLS_MS) {
+      seenPulls = { ...seenPulls, at: now() }
+      void (async () => {
+        const known = await deps.projects?.() ?? []
+        const list = await (deps.ownPulls ?? (await repos()).own)(known.filter((p) => short(p.path, 500) === p.path).slice(0, 50).map((p) => p.path))
+        seenPulls = { ...seenPulls, list: list.map((p) => ({ ...p, title: short(hideSecrets(p.title), 200) })), okAt: now() }
+        changed()
+      })().catch((err) => main.log('blue: pull requests', err))
+    }
+    return now() - seenPulls.okAt < PULLS_GOOD_MS ? seenPulls.list : []
+  }
   const standing = createStanding(now)
   let seenFar: { at: number; words: boolean; far: Far } | null = null
   /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
@@ -2781,7 +2815,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const shown = mine ? [...[...starts.values()].flatMap((s) => startForPhone(s) ?? []), ...asks.flatMap((a) => phoneAsk(a) ?? [])] : []
       const wish = grantNow()
       const granting = wish?.account === account(key) ? [grantAsk(wish.id)] : []
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels })) }
+      const pulls = mine && words ? ownPulls() : []
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: mine ? saved.run : null, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels })) }
     },
     shops: shopsOf,
     picture(key, id) {
