@@ -1,7 +1,7 @@
 // The team's panels: one tmux session on our own server (`tmux -L haszno-blue`), so the owner can also attach from any terminal.
 import { spawn } from 'node:child_process'
 import { layoutFor, parsePanes, TMUX_SOCKET } from './logic'
-import { holds, inputText } from './machine'
+import { inputText, standing } from './machine'
 
 const SESSION = 'blue'
 const TIMEOUT = 5000
@@ -101,7 +101,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
         await pause(40)
         const typed = await inputOf(pane)
         if (typed === null && Date.now() - began >= 250) break
-        seen = holds(typed, text) ? seen + 1 : 0
+        seen = standing(typed ?? '', text) !== 'none' ? seen + 1 : 0
       }
       await leaveScrollback(pane)
       await run(['send-keys', '-t', pane, 'Enter'])

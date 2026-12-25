@@ -9,7 +9,7 @@ import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
-import { createMail } from './mail'
+import { createMail, NotSure } from './mail'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { createShells, type Shells } from './shells'
 import { BLOCKED_TOP, blockedBox, wants } from './waiting'
@@ -81,6 +81,9 @@ export class PanelBusy extends Error {}
 /** send() throws this while a question stands on the screen: the Enter would be its answer. */
 export class PanelAsks extends Error {}
 
+/** send() throws this when the message may have arrived or not: it must not go again by itself. */
+export { NotSure }
+
 /** choose() throws this when the keys went out, but the question did not go away or could not be looked at any more. */
 export class NotTaken extends Error {}
 
@@ -97,10 +100,10 @@ const OPEN_WAIT = 60_000
 const ANSWER_WAIT = 3000
 /** How often the screen is looked at while a text goes in; a look is one short tmux call. */
 const LOOK = 40
-/** This long the text may take to stand in the input line, or to leave it after the Enter. */
-const TYPE_WAIT = 2500
-/** An Enter that came too soon after the text is a line break for the agent. Then it gets another one. */
-const ENTER_AGAIN = 700
+/** This long the text may take to stand in the input line, and this long to leave it after the Enter. */
+const TYPE_WAIT = 2500, TAKE_WAIT = 5000
+/** Codex says nothing of whether an Enter came too soon, so it gets the text and then this pause. */
+const CODEX_WAIT = 400
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 /** Printed after the new panel's program has left; a shell stays, so that what it said can still be read. */
 const ENDED = '[haszno: program ended]'
@@ -152,27 +155,43 @@ export function parseWorkers(status: string): MachineAgent[] {
 const plain = (s: string): string => s.replace(/\x1b\[[0-9;:]*m/g, '')
 const INPUT = { claude: /^\s*[│|]?\s*❯/, codex: /^\s*[│|]?\s*›/ }
 const RULE = /^\s*[─━╭╰]{8}/
+/** The rule of a box that is longer than its place: so many rows are not shown. */
+const MORE = /^\s*[─━]{2,} [↑↓] (\d+) more [─━]/
 
-/** The text in the input box of Claude Code or Codex, or null when the box is not on the screen. Suggestions are not text. */
-export function inputText(kind: 'claude' | 'codex', screen: string): string | null {
+/** The rows of the input box of Claude Code or Codex that are shown, and how many are not; null when the box is not on the screen. Suggestions are not text. */
+function inputBox(kind: 'claude' | 'codex', screen: string): { shown: string[]; hidden: number } | null {
   const lines = screen.split('\n')
   const text = lines.map(plain)
-  const at = text.map((l) => INPUT[kind].test(l)).lastIndexOf(true)
+  const more = (l: string): number => Number(MORE.exec(l)?.[1] ?? 0)
+  const sign = text.map((l) => INPUT[kind].test(l)).lastIndexOf(true)
+  // A long text in a small panel: its beginning, and the sign with it, is above the box.
+  const cut = kind === 'claude' ? text.map((l) => /↑/.test(l) && MORE.test(l)).lastIndexOf(true) : -1
+  const at = cut > sign ? cut + 1 : sign
   if (at < 0) return null
   let end = at + 1
+  let hidden = 0
   if (kind === 'claude') {
     // Claude's box has a rule above and below. A shell prompt with the same sign has none.
-    if (at === 0 || !RULE.test(text[at - 1])) return null
-    while (end < text.length && !RULE.test(text[end])) end++
-    if (end === text.length) return null
+    if (at === 0 || !(cut > sign || RULE.test(text[at - 1]))) return null
+    while (end < text.length && !RULE.test(text[end]) && !MORE.test(text[end])) end++
+    if (end >= text.length) return null
+    hidden = more(text[at - 1]) + more(text[end])
   } else while (end < text.length && text[end].trim() && !/^\s{0,2}\S.*·/.test(text[end])) end++
-  return lines.slice(at, end).map((l) => plain(l
+  const shown = lines.slice(at, end).map((l) => plain(l
     // A suggestion is dim; its first letter is under the inverted cursor.
     // eslint-disable-next-line no-control-regex
     .replace(/\x1b\[(?:0;)?7m[^\x1b]*\x1b\[(?:0|27)?m(?=\x1b\[(?:0;)?2m)/g, '')
     // eslint-disable-next-line no-control-regex
-    .replace(/\x1b\[(?:0;)?2m[^\x1b]*/g, ''))).join('\n').replace(INPUT[kind], '').replace(/[│|]\s*$/gm, '').trim()
+    .replace(/\x1b\[(?:0;)?2m[^\x1b]*/g, '')))
+  return { shown, hidden }
 }
+const rowsOf = (kind: 'claude' | 'codex', screen: string): number => {
+  const box = inputBox(kind, screen)
+  return box ? box.shown.length + box.hidden : 0
+}
+/** The text in it, '' for none. */
+export const inputText = (kind: 'claude' | 'codex', screen: string): string | null =>
+  inputBox(kind, screen)?.shown.join('\n').replace(INPUT[kind], '').replace(/[│|]\s*$/gm, '').trim() ?? null
 
 /**
  * Why nothing may be typed into this screen now, or null. A question on the screen would take the Enter as its answer,
@@ -276,9 +295,22 @@ export function parseBlocked(screen: string): Prompt | null {
   return body.length && !CUT.test(text) && whole(text, 4000) ? { text, options: BLOCKED_OPTIONS, blocked: true } : null
 }
 
-/** The input line holds this text of ours and nothing else; a long one is only a mark there. */
-export const holds = (typed: string | null, text: string): boolean => typed !== null && !!typed &&
-  (typed.replace(/\s/g, '').startsWith(text.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
+/** What is compared: a terminal breaks lines where it likes, and draws some signs its own way. */
+const bare = (t: string): string => t.normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '') || t.replace(/\s/g, '')
+/** So much of the end of a text tells it from any other. */
+const TAIL = 20
+/**
+ * What the input line has of this text of ours: 'only' it and nothing else, so an Enter sends what we meant; 'more', when
+ * something stands there with it, such as words of the owner; or 'none'. A long text is only a mark there, or its end.
+ */
+export function standing(typed: string, text: string): 'only' | 'more' | 'none' {
+  const mark = /^\[Pasted[^\]]*\]/i.exec(typed)
+  if (mark) return mark[0] === typed ? 'only' : 'more'
+  const [there, ours] = [bare(typed), bare(text)]
+  if (!typed) return 'none'
+  if (there === ours || (there.length >= TAIL && ours.endsWith(there))) return 'only'
+  return there.startsWith(ours) || (ours.length >= TAIL && there.includes(ours.slice(-TAIL))) ? 'more' : 'none'
+}
 
 /** What writes into one panel goes one after another, so two never run into each other: BLUE's window and the side chat too.
  *  Another panel does not wait for it. What opens windows has a turn of its own (''). */
@@ -381,25 +413,35 @@ export function createMachine(deps: MachineDeps): Machine {
   const inPanel = <T>(id: string, work: () => Promise<T>): Promise<T> => inTurnOf(`${dir} ${id}`, work)
   const mail = deps.cue ? createMail(deps.cue, deps.env) : null
 
-  const send = (id: string, text: string, alive: () => boolean = () => true, byMail = false): Promise<void | 'mail'> => inPanel(id, async () => {
-    if (!alive()) throw new Error(STOPPED)
-    const agent = await find(id)
+  async function send(id: string, text: string, alive: () => boolean = () => true, byMail = false): Promise<void | 'mail'> {
     // One line: whatever else goes wrong, there is no second line to be run. No control characters: an Escape is a key.
     const message = noFiles(visible(text).replace(/\s*\n\s*/g, ' '))
-    if (agent.kind === 'worker') {
-      if (agent.state !== 'running') throw new Error('This worker is not running.')
-      await run(deps.fcc!, ['msg', id.slice(4), message])
-      return
-    }
-    try { await type({ ...agent, kind: agent.kind }, message, alive) } catch (err) {
+    let pid: number | undefined
+    try {
+      return await inPanel(id, async () => {
+        if (!alive()) throw new Error(STOPPED)
+        const agent = await find(id)
+        if (agent.kind === 'worker') {
+          if (agent.state !== 'running') throw new Error('This worker is not running.')
+          await run(deps.fcc!, ['msg', id.slice(4), message])
+          return
+        }
+        if (agent.kind === 'claude') pid = agent.pid
+        await type({ ...agent, kind: agent.kind }, message, alive)
+      })
+    } catch (err) {
       // Both are thrown before anything was typed.
-      if (!byMail || !mail || agent.kind !== 'claude' || agent.pid === undefined || !(err instanceof PanelBusy || err instanceof PanelAsks)) throw err
-      if (!alive()) throw new Error(STOPPED)
-      if (!await mail(agent.pid, message)) throw err
-      return 'mail'
+      if (!byMail || !mail || pid === undefined || !(err instanceof PanelBusy || err instanceof PanelAsks)) throw err
+      const to = pid
+      // In a turn of its own: the owner's stop and answers for this panel do not wait for it.
+      return inTurnOf(`${dir} ${id} mail`, async () => {
+        if (!alive()) throw new Error(STOPPED)
+        if (!await mail(to, message)) throw err
+        return 'mail' as const
+      })
     }
-  })
-  /** Into the input line, and off with it. For Claude Code it is done only when the line is empty again; the sign of Codex's
+  }
+  /** Into the input line, and off with it. For Claude Code it is done only when the line is seen without it; the sign of Codex's
    *  line stands before what was sent too, so there nothing is certain after the Enter. */
   async function type({ id, kind, pid }: MachineAgent & { kind: 'claude' | 'codex' }, message: string, alive: () => boolean): Promise<void> {
     const { server, pane } = split(id)
@@ -413,32 +455,40 @@ export function createMachine(deps: MachineDeps): Machine {
       .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); throw err })
     // The program needs a moment to take the text in: it goes when two looks in a row see it, on a busy computer later.
     const until = Date.now() + TYPE_WAIT
+    if (kind === 'codex') await pause(CODEX_WAIT - 2 * LOOK)
     for (let seen = 0; seen < 2 && Date.now() < until;) {
       await pause(LOOK)
-      seen = holds(inputText(kind, await screen()), message) ? seen + 1 : 0
+      seen = standing(inputText(kind, await screen()) ?? '', message) === 'only' ? seen + 1 : 0
     }
-    /** Enter only while the same agent still has the terminal and our text stands in its input line. */
-    const enter = async (again = false): Promise<boolean> => {
+    /** Enter only while the same agent still has the terminal and nothing but our text stands in its input line, in more than so many
+     *  rows. The rows it had then, or null when it was not pressed. */
+    const enter = async (over = 0): Promise<number | null> => {
       const [still, now] = await Promise.all([find(id).catch(() => null), screen()])
       // A permission asked in the meantime must not take the words for a yes.
-      if (still?.kind !== kind || still.pid !== pid || !holds(inputText(kind, now), message) || wants(plain(now))?.kind === 'permission') return false
-      if (again && cannotType(kind, now) === QUESTION) return false
+      if (still?.kind !== kind || still.pid !== pid || standing(inputText(kind, now) ?? '', message) !== 'only' || wants(plain(now))?.kind === 'permission') return null
+      const rows = rowsOf(kind, now)
+      if (rows <= over) return null
       if (!alive()) throw new Error(STOPPED)
       await tmux(server, ['send-keys', '-t', pane, 'Enter'])
-      return true
+      return rows
     }
-    if (!await enter()) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
+    const rows = await enter()
+    if (rows === null) throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
     if (kind !== 'claude') return
-    const sent = Date.now()
-    for (let again = false; ;) {
-      await pause(LOOK)
-      // Its program may have ended with this message; it has got it all the same.
-      if (!holds(inputText(kind, await screen().catch(() => '')), message)) return
-      if (!again && Date.now() - sent >= ENTER_AGAIN) {
+    const late = Date.now() + TAKE_WAIT
+    for (let gone = 0, again = false; gone < 2;) {
+      if (Date.now() >= late) throw new NotSure('It is not known whether the agent has the message: it was typed and the Enter was pressed, but it still stands in the input line, or that line is not visible. Read its panel before you send it again.')
+      await pause(LOOK / 2)
+      const now = await screen().catch(() => '')
+      const typed = inputText(kind, now)
+      // Only a line that can be seen says that the text has left it.
+      gone = typed !== null && standing(typed, message) === 'none' ? gone + 1 : 0
+      // An Enter that came too soon after the text was a line break: it is there to be seen, and only then the text gets another one.
+      // A screen that did not change means nothing: the agent may have taken the first one, and a question may open under the second.
+      if (!again && rowsOf(kind, now) > rows) {
         again = true
-        await enter(true)
+        await enter(rows)
       }
-      if (Date.now() - sent >= TYPE_WAIT) throw new Error('The text stands in its input line, but it did not go out; tell the owner.')
     }
   }
 
@@ -555,6 +605,7 @@ export function createMachine(deps: MachineDeps): Machine {
               await send(id, message, alive)
               break
             } catch (err) {
+              if (err instanceof NotSure) throw new PanelLeft(`${err.message} The panel stays open as ${id}.`, id)
               if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
             }
           }

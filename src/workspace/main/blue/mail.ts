@@ -6,7 +6,10 @@ import { isObject } from './logic'
 
 /** This many seconds the message may wait there to be taken. */
 const WAIT = 3
-const TIMEOUT = 15_000
+const TIMEOUT = 8000
+
+/** The message may have reached the agent or not, and it cannot be found out: it is not sent again by itself. */
+export class NotSure extends Error {}
 
 /** True: the agent's Claude Code has it. False: it has not, and will not get it either, so it may be sent another way. */
 export type Mail = (pid: number, text: string) => Promise<boolean>
@@ -19,9 +22,9 @@ export function createMail(cue: string, env: Record<string, string>): Mail {
         const said: unknown = JSON.parse(out)
         if (isObject(said)) return resolve(said)
       } catch { /* an older cue, or one that was stopped */ }
-      // It ended by itself without a word of ours, so it does not know the command; or it never began.
+      // It ended by itself without a word of ours, so it does not know the command; or it never began. From 128 on something else ended it.
       const code: unknown = err?.code
-      resolve(!err?.killed && (typeof code === 'number' || code === 'ENOENT' || code === 'EACCES') ? 'none' : null)
+      resolve(!err?.killed && ((typeof code === 'number' && code < 128) || code === 'ENOENT' || code === 'EACCES') ? 'none' : null)
     })
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(input)
@@ -36,6 +39,6 @@ export function createMail(cue: string, env: Record<string, string>): Mail {
     const back = await ask(['cancel', id])
     if (back !== 'none' && back?.state === 'delivered') return true
     if (back !== 'none' && (back?.state === 'cancelled' || (isObject(back?.error) && back.error.code === 'MSG_NOT_FOUND'))) return false
-    throw new Error('It is not known whether the message reached the agent. Read its panel before you send it again.')
+    throw new NotSure('It is not known whether the message reached the agent. Read its panel before you send it again.')
   }
 }

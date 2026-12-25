@@ -39,5 +39,7 @@ test('without a mailbox, or with an older cue, the message has not gone', { skip
   assert.deepEqual(await mailed('kill -9 $$', says(error('MSG_NOT_FOUND'), 1)).then((r) => [r.way, r.asked]), [false, ['send', 'cancel']])
   assert.equal((await mailed('kill -9 $$', says(DELIVERED))).way, true)
   assert.match(String((await mailed('kill -9 $$', 'kill -9 $$')).way), /not known/)
+  // The same, told by a program that had started cue for us.
+  assert.deepEqual(await mailed('exit 137', says(CANCELLED)).then((r) => [r.way, r.asked]), [false, ['send', 'cancel']])
   assert.equal(await createMail('/nincs/cue', {})(1, 'x').catch((err: Error) => err.message), false)
 })

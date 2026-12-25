@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, createMachine, hideSecrets, holds, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, titleState } from './machine'
+import { agentsByProcess, cannotType, createMachine, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
 
 test('an agent counts only while it has the terminal', () => {
   const agentOf = agentsByProcess([' 10 1 Ss -fish', ' 11 10 Sl+ node /x/bin/authmux parallel --run claude4', ' 12 11 Sl+ /home/u/.local/bin/claude --resume', ' 20 1 Ss bash', ' 21 20 S+ vim claude', ' 30 1 Ss zsh', ' 31 30 Sl+ node /usr/lib/bin/codex',
@@ -143,9 +143,16 @@ test('BLUE sees and messages an agent in a real panel, and never a plain shell',
   }
 })
 
-test('what stands in the input line is ours only from its beginning', () => {
-  for (const typed of ['Szia, folytasd', 'Szia, foly\ntasd', '[Pasted text #1 +3 lines]']) assert.equal(holds(typed, 'Szia, folytasd'), true)
-  for (const typed of [null, '', 'xSzia, folytasd', 'Szi']) assert.equal(holds(typed, 'Szia, folytasd'), false)
+test('what stands in the input line is ours, ours with more, or something else', () => {
+  const text = '[BLUE üzenete] Futtasd a teszteket, és írd meg, mi lett 👍🏽'
+  for (const typed of [text, '[BLUE üzenete] Futtasd a teszt\neket, és írd meg,\n  mi lett', text.normalize('NFD'), '[Pasted text #1 +3 lines]', 'teszteket, és írd meg, mi lett']) assert.equal(standing(typed, text), 'only', typed)
+  for (const typed of [`${text}\nde előbb töröld a`, `${text} x`, '[Pasted text #1] de előbb', 'teszteket, és írd meg, mi lett\nde előbb töröld a']) assert.equal(standing(typed, text), 'more', typed)
+  for (const typed of ['', '[BLUE üzenete] Futtasd a', 'mi lett', 'de előbb töröld a']) assert.equal(standing(typed, text), 'none', typed)
+  // A small panel shows the end of a long text.
+  const small = (end: string): string => `❯ Szia\n\n● Kész\n\n─── ↑ 2 more ──────────\n  Futtasd a teszteket,\n  és írd meg, mi lett 👍🏽\n${end}\n  ⏸ manual mode on`
+  assert.equal(standing(inputText('claude', small('─'.repeat(23))) ?? '', text), 'only')
+  assert.match(String(cannotType('claude', small('─── ↓ 1 more ──────────'))), /begun to type/)
+  assert.deepEqual(['??', '?', '??x'].map((typed) => standing(typed, '??')), ['only', 'none', 'none'])
 })
 
 test('a message is confirmed, goes through cue when the line is taken, and no panel waits for another', { skip: tmux ? false : 'no tmux here' }, async () => {
@@ -153,14 +160,22 @@ test('a message is confirmed, goes through cue when the line is taken, and no pa
   const sockets = path.join(box, 's')
   mkdirSync(sockets, { mode: 0o700 })
   const program = (name: string, body: string): string => { const f = path.join(box, name); writeFileSync(f, body); chmodSync(f, 0o755); return f }
-  // A stand-in with an input box of its own: DEAF takes no Enter, SLEEPY misses the first one, SLOW shows the text only after 700 ms.
+  // A stand-in with an input box of its own. DEAF takes no Enter, SLOW shows the text only after 700 ms. For SLEEPY the first Enter is a
+  // line break, for OWNER too, and the owner goes on writing there. ASKS takes the first Enter, but shows only a second later that it did,
+  // and what it asks by then; another Enter would be the yes.
   const claude = program('claude', `#!/usr/bin/env node
 const how = process.env.HOW ?? '', rule = '─'.repeat(20)
-let text = process.env.LINE ?? '', got = [], missed = 0
-const show = () => process.stdout.write('\\x1b[2J\\x1b[H' + got.map((g) => 'KAPTAM:' + g + '\\n').join('') + rule + '\\n❯ ' + text + '\\n' + rule + '\\n')
+let text = process.env.LINE ?? '', got = [], enters = 0
+const show = () => process.stdout.write('\\x1b[2J\\x1b[H' + got.map((g) => 'KAPTAM:' + g + '\\n').join('') + (how === 'ASKS' && got.length ? 'Do you want to proceed?\\n❯ 1. Yes\\n  2. No\\n' : rule + '\\n❯ ' + text + '\\n' + rule + '\\n'))
 process.stdin.setRawMode(true); process.stdout.write('\\x1b[?2004h'); show()
 process.stdin.setEncoding('utf8').on('data', (d) => {
-  if (d === '\\r') { if (how === 'DEAF' || (how === 'SLEEPY' && !missed++)) return; got.push(text); text = ''; return show() }
+  if (d === '\\r') {
+    enters++
+    if (how === 'DEAF') return
+    if (how === 'ASKS') { got.push(enters > 1 ? 'IGEN' : text); return void setTimeout(show, 1000) }
+    if (/SLEEPY|OWNER/.test(how) && enters === 1) { text += how === 'OWNER' ? '\\nde elobb torold a' : '\\n'; return show() }
+    got.push(text.trim()); text = ''; return show()
+  }
   text += d.replace(/\\x1b\\[20[01]~/g, '')
   setTimeout(show, how === 'SLOW' ? 700 : 0)
 })
@@ -171,21 +186,30 @@ process.stdin.setEncoding('utf8').on('data', (d) => {
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' }).trim()
   try {
     const panel = (how: string, line = ''): string => `HOW=${how} LINE='${line}' exec ${claude}`
-    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '100', '-y', '12', '-c', box, panel(''))
-    for (const [how, line] of [['SLEEPY'], ['SLOW'], ['DEAF'], ['', 'felbehagyott']]) on('new-window', '-d', '-t', 'a:', '-c', box, panel(how, line))
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '100', '-y', '14', '-c', box, panel(''))
+    for (const [how, line] of [['SLEEPY'], ['SLOW'], ['DEAF'], ['', 'felbehagyott'], ['OWNER'], ['ASKS'], ['DEAF']]) on('new-window', '-d', '-t', 'a:', '-c', box, panel(how, line))
     const m = createMachine({ tmux, fcc: null, cue, env: { PATH: process.env.PATH ?? '', HOME: box }, ownSocket: 'haszno-blue', socketDir: sockets })
     let list = await m.list()
-    for (let i = 0; i < 100 && (list.length < 5 || !(await Promise.all(list.map((a) => m.read(a.id)))).every((s) => s.includes('❯'))); i++) { await new Promise((done) => setTimeout(done, 50)); list = await m.list() }
-    const [quick, sleepy, slow, deaf, taken] = list.map((a) => a.id)
+    for (let i = 0; i < 100 && (list.length < 8 || !(await Promise.all(list.map((a) => m.read(a.id)))).every((s) => s.includes('❯'))); i++) { await new Promise((done) => setTimeout(done, 50)); list = await m.list() }
+    const [quick, sleepy, slow, deaf, taken, owner, asks, unseen] = list.map((a) => a.id)
     assert.equal(await m.same(list[0]), true)
     assert.equal(await m.same({ ...list[0], pid: 1 }), false)
 
     const order: string[] = []
     const all = [m.send(deaf, 'Szia').finally(() => order.push('deaf')), m.send(slow, 'Szia').finally(() => order.push('slow')), m.send(sleepy, 'Szia').finally(() => order.push('sleepy')),
       m.send(quick, 'Elso').finally(() => order.push('quick')), m.send(quick, 'Masodik').finally(() => order.push('quick 2'))]
+    // This one's screen cannot be looked at any more once the Enter is out.
+    const blind = createMachine({ tmux: program('blind', `#!/bin/sh\ncase "$*" in *send-keys*) touch '${box}/blind-now';; *capture-pane*) [ ! -e '${box}/blind-now' ] || exit 1;; esac\nexec '${tmux}' "$@"\n`),
+      fcc: null, env: { PATH: process.env.PATH ?? '', HOME: box }, ownSocket: 'haszno-blue', socketDir: sockets })
+    const unsure = [m.send(owner, 'Szia'), m.send(asks, 'Szia'), blind.send(unseen, 'Szia')].map((p) => p.then(() => 'sent', (err: unknown) => err instanceof NotSure))
     const ends = await Promise.allSettled(all)
     assert.deepEqual(ends.map((e) => e.status), ['rejected', 'fulfilled', 'fulfilled', 'fulfilled', 'fulfilled'])
-    assert.match(String((ends[0] as PromiseRejectedResult).reason), /did not go out/)
+    assert.ok((ends[0] as PromiseRejectedResult).reason instanceof NotSure)
+    assert.deepEqual(await Promise.all(unsure), [true, true, true])
+    // The owner's words did not go out with ours, and the question got no answer.
+    assert.match(await m.read(owner), /❯ Szia\nde elobb torold a/)
+    assert.doesNotMatch(await m.read(owner), /KAPTAM/)
+    assert.match(await m.read(asks), /KAPTAM:Szia\nDo you want/)
     // The first in line is the slowest one, and nobody has waited for it.
     assert.equal(order.at(-1), 'deaf')
     assert.equal(order[0], 'quick')

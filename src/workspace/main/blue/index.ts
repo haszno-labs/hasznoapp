@@ -26,7 +26,7 @@ import {
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
-import { createMachine, hideSecrets, LEAVE_IT, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
+import { createMachine, hideSecrets, LEAVE_IT, NotSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
@@ -75,6 +75,8 @@ const FOLLOW_MS = 10_000
 /** A message to a busy panel is tried again after these seconds, then every ten, for ten minutes: most panels are free in a moment. */
 const RETRY_S = [1, 1, 2, 2, 3, 5, 6]
 const RETRIES = RETRY_S.length + 58
+/** What became of a message that send() has thrown for. */
+const notGone = (err: unknown): string => err instanceof NotSure ? 'Nem biztos, hogy megérkezett' : 'Nem ment el'
 const retryIn = (left: number): number => (RETRY_S[RETRIES - left] ?? 10) * 1000
 /** BLUE is told of a command that ends within this together with the yes; a longer one is reported when it ends. */
 const COMMAND_WAIT_MS = 45_000
@@ -1177,7 +1179,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!alive()) throw new UserError(GONE)
     note(BLUE_ID, 'machine', `${s.name}: ${s.task}`)
     try { await m.send(to.id, `[BLUE üzenete] A tulajdonos által jóváhagyott terv feladata neked: ${s.task}`, alive) } catch (err) {
-      note(BLUE_ID, 'machine', `Nem ment el: ${s.name}`)
+      note(BLUE_ID, 'machine', `${notGone(err)}: ${s.name}`)
       if (err instanceof PanelBusy) throw busy()
       throw err
     }
@@ -1585,6 +1587,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     newAsk(ask)
     return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.')
   }
+  const failedTo = (to: string, err: unknown): string => err instanceof NotSure ? `Nem biztos, hogy az üzenet megérkezett (${to}). Nézd meg a paneljét, mielőtt újra küldöd.`
+    : `Az üzenet nem ment el (${to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`
   const SENT = {
     typed: 'Sent.',
     mail: 'Sent through cue, past its input line, which is taken: the agent gets it at its next step, or once its open question is answered. Do not send it again.',
@@ -1610,7 +1614,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (era === began) sendLater(ask, RETRIES, began)
         return 'later'
       }
-      note(BLUE_ID, 'machine', `Nem ment el: ${ask.to}`)
+      note(BLUE_ID, 'machine', `${notGone(err)}: ${ask.to}`)
       throw err
     }
     if (!ego && era === began) sentTo(ask)
@@ -1624,9 +1628,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         async (err: unknown) => {
           if (era !== began) return
           if (err instanceof PanelBusy && left > 1) return sendLater(ask, left - 1, began)
-          note(BLUE_ID, 'machine', `Nem ment el: ${ask.to}`)
+          note(BLUE_ID, 'machine', `${notGone(err)}: ${ask.to}`)
           heardOthers()
-          await toldByApp(`Az üzenet nem ment el (${ask.to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`)
+          await toldByApp(failedTo(ask.to, err))
         })
     }, retryIn(left))
     timer.unref()
@@ -2857,6 +2861,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { agents, far: { panels } } = seenFar
     return works.list(agents, 0, phone?.watched() === true).then((list) => workOf(list, panels, seenProjects?.all ?? []), (err) => { main.log('blue: work for the phone', err); return [] })
   }
+  const NOT_SURE_THERE = 'Elküldtem, de nem látom, hogy az ügynök megkapta-e. Nézd meg a gépnél, mielőtt újra küldöd.'
   const BUSY_THERE = 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.'
   /** The owner's own words, from the phone, to the agent that asked. Into its input line only: never as the key of a prompt. */
   async function replyTo(id: string, text: string, alive: () => boolean): Promise<void> {
@@ -2871,7 +2876,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await m.send(w.id, REPLY + text, may)
     } catch (err) {
       main.log('blue: phone reply', err)
-      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : err instanceof NotSure ? NOT_SURE_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
   }
@@ -2915,7 +2920,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await m.send(to.id, MESSAGE + text, may)
     } catch (err) {
       main.log('blue: phone message', err)
-      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : err instanceof NotSure ? NOT_SURE_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
   }
@@ -3101,6 +3106,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const which = agentId(id)
     try { return visible(await m.read(which)) } catch { throw new UserError('Nem sikerült elolvasni: lehet, hogy a panel már bezárult.') }
   })
+  const NOT_SURE = 'Az üzenetet beírtam, de nem látom, hogy az ügynök megkapta-e. Nézd meg a paneljét, mielőtt újra küldöd.'
   const NOT_SENT = 'Az üzenet nem ment el: az ügynök épp kérdez valamit, vagy már nem fut. Nézd meg a paneljét.'
   function sayLater(to: MachineAgent, text: string, left: number, began: number): void {
     const timer = setTimeout(() => {
@@ -3113,7 +3119,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (ownerEra !== began) return
         if (err instanceof PanelBusy && left > 1) return sayLater(to, text, left - 1, began)
         main.log('blue: say', err)
-        main.notify('Az üzeneted nem ment el', `${short(to.title || to.id, 80)}: nézd meg a paneljét.`)
+        main.notify(err instanceof NotSure ? 'Nem biztos, hogy az üzeneted megérkezett' : 'Az üzeneted nem ment el', `${short(to.title || to.id, 80)}: nézd meg a paneljét.`)
       })
     }, retryIn(left))
     timer.unref()
@@ -3131,7 +3137,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await m.send(which, text, () => ownerEra === began)
       return 'sent'
     } catch (err) {
-      if (!(err instanceof PanelBusy) || ownerEra !== began) { main.log('blue: say', err); throw new UserError(NOT_SENT) }
+      if (!(err instanceof PanelBusy) || ownerEra !== began) { main.log('blue: say', err); throw new UserError(err instanceof NotSure ? NOT_SURE : NOT_SENT) }
       sayLater(to, text, RETRIES, began)
       return 'queued'
     }
@@ -3336,8 +3342,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!yes) return toldByApp(`A tulajdonos nem engedte elküldeni ezt az üzenetet: ${ask.to}. Ne küldd újra.`)
     let way: keyof typeof SENT
     try { way = await deliver(ask) } catch (err) {
-      await toldByApp(`Az üzenet nem ment el (${ask.to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}`)
-      throw new UserError('Az üzenet nem ment el: az ügynök épp mást csinál, vagy kérdez valamit. Nézd meg a paneljét.')
+      await toldByApp(failedTo(ask.to, err))
+      throw new UserError(err instanceof NotSure ? NOT_SURE : 'Az üzenet nem ment el: az ügynök épp mást csinál, vagy kérdez valamit. Nézd meg a paneljét.')
     }
     await toldByApp(way === 'typed' ? `Az üzenet elment: ${ask.to}.` : way === 'mail' ? `Az üzenet a cue-n át ment el (${ask.to}), mert a beviteli sora foglalt: az ügynök a következő lépésénél kapja meg. Ne küldd újra.` : `Az üzenet sorban áll (${ask.to}): a panel most foglalt. 10 percig próbálom, és szólok, ha nem ment el. Ne küldd újra.`)
   }
