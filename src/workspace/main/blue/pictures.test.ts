@@ -56,8 +56,8 @@ test('the pages of Haszno with keys, accounts, the team and billing are closed t
 })
 
 test('a page where one signs in is told by its address', () => {
-  for (const u of ['https://bolt.test/login', 'https://bolt.test/wp-login.php', 'https://bolt.test/hu/bel%C3%A9p%C3%A9s', 'https://haszno.test/belepes', 'https://bolt.test/#/sign-in', 'https://accounts.google.com/v3/x', 'https://auth.bolt.test/']) assert.equal(signInPage(u), true, u)
-  for (const u of ['https://bolt.test/', 'https://bolt.test/arak', 'https://bolt.test/blog/login-tippek', 'https://identitas.test/', 'http://localhost:3000/']) assert.equal(signInPage(u), false, u)
+  for (const u of ['https://bolt.test/login', 'https://bolt.test/wp-login.php', 'https://bolt.test/hu/bel%C3%A9p%C3%A9s', 'https://haszno.test/belepes', 'https://bolt.test/#/sign-in', 'https://accounts.google.com/v3/x', 'https://auth.bolt.test/', 'https://bolt.test/users/sign_in', 'https://bolt.test/u/mfa-otp-challenge']) assert.equal(signInPage(u), true, u)
+  for (const u of ['https://bolt.test/', 'https://bolt.test/arak', 'https://bolt.test/blog/login-tippek', 'https://identitas.test/', 'https://bolt.test/fizetes/otp-simplepay', 'http://localhost:3000/']) assert.equal(signInPage(u), false, u)
 })
 
 // ── Through the tool ──────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ test('any open tab can be shown, as it was in the last list of this run', { skip
   const HELD = { ...SPACE, id: 4, ownership: 'agentDelegatedToUser' }
   browse(r, { spaces: [SPACE, HELD] })
   const tabs = (list: object[]): void => writeFileSync(path.join(r.box, 'tabs'), `BLUE_TABS ${JSON.stringify([{ id: 3, tabs: list }])}\n`)
-  const [front, behind] = [{ id: 'f', title: 'Árak', url: 'https://bolt.test/arak?kod=titok', active: true }, { id: 'h', title: 'Rólunk', url: 'https://masik.test:8080/rolunk', active: false }]
+  const [front, behind] = [{ id: 'f', title: 'Árak', url: 'https://bolt.test/arak?kod=titok', active: true }, { id: 'h', title: 'Rólunk', url: 'https://masik.test:8080/rolunk?q=1', active: false }]
   // Without the tabs the spaces are still listed.
   type Listed = { id: number; tabs?: object[] }[]
   const list = async (): Promise<Listed> => JSON.parse((await r.tool('list_browser', {})).content[0]!.text!) as Listed
@@ -138,7 +138,7 @@ test('any open tab can be shown, as it was in the last list of this run', { skip
   assert.equal(listed[1]!.tabs, undefined)
   assert.equal(scripts(r), '')
   assert.equal((await r.tool('show_picture', { space: 3, tab: 'h', caption: 'Rólunk' })).isError, undefined)
-  assert.ok(scripts(r).includes(JSON.stringify({ space: 3, tab: 'h', at: 'https://masik.test:8080/rolunk' })))
+  assert.ok(scripts(r).includes(JSON.stringify({ space: 3, tab: 'h', at: 'https://masik.test:8080/rolunk?q=1' })))
   assert.equal((await r.tool('show_picture', { space: 3, caption: 'Az elöl lévő' })).isError, undefined)
   const before = scripts(r)
   for (const tab of ['x', 7, null]) await refusedWith(r, { space: 3, tab }, /not in your last list_browser/)
@@ -153,6 +153,10 @@ test('any open tab can be shown, as it was in the last list of this run', { skip
   browse(r, { urls: ['https://masik.test:8080/rolunk', 'https://masik.test:8080/login'] })
   await refusedWith(r, { space: 3, tab: 'h' }, /signs in/)
   assert.equal((await pictured(r)).length, 2)
+  // Another run has to look for itself.
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Nézd meg a boltot', 'bolt')
+  await refusedWith(r, { space: 3, tab: 'h' }, /not in your last list_browser/)
 }))
 
 test('BLUE opens only a plain address of Haszno or one the owner has written', { skip }, (t) => rig(t, false, async (r) => {

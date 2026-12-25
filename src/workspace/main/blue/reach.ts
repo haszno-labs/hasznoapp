@@ -117,7 +117,7 @@ export function closedPage(address: string, origin: string): boolean {
 }
 
 const SIGN_IN_HOST = /^(?:accounts|login|signin|auth|sso|idp?)\./
-const SIGN_IN = /^(?:wp-)?(?:log-?in|sign-?in|signon|sso|auth|oauth2?|authorize|2fa|mfa|otp|password|jelszo|belep(?:es)?|bejelentkez(?:es)?|prihlasenie|prihlaseni|anmelden|anmeldung|autentificare|logowanie)(?:\.\w+)?$/
+const SIGN_IN = /^(?:wp-)?(?:log[-_]?in|sign[-_]?in|signon|sso|auth|oauth2?|authorize|otp[-_](?:code|kod|login|verif\w*|challenge)|password|jelszo|belep(?:es)?|bejelentkez(?:es)?|prihlasenie|prihlaseni|anmelden|anmeldung|autentificare|logowanie)(?:\.\w+)?$|(?:^|[-_])(?:2fa|mfa|totp|two[-_]factor)(?:$|[-_])/
 /** A page where one signs in, by its address; the fields on the page itself are looked at in the browser. */
 export function signInPage(address: string): boolean {
   const url = URL.parse(address)

@@ -10,7 +10,7 @@ export interface Finding { size: 'phone' | 'desktop'; problem: string; where: st
 /** picture: the top of the page on a phone, as a JPEG in base64; null when the browser gave none. */
 export interface Checkup { found: Finding[]; picture: string | null }
 export interface BrowserSpace { id: number; name: string; ownership: string; title: string; url: string; pane: { id: string; socket: string } | null }
-/** One open tab. url: without the query, like the one of a space. */
+/** One open tab. url: the whole address, to know the page by; it may hold a sign-in code, so BLUE only gets the domain. */
 export interface BrowserTab { id: string; title: string; url: string; active: boolean }
 export interface Browser {
   check(url: string, version: number): Promise<Checkup>
@@ -99,27 +99,49 @@ export type ShotOf = { space: number } | { space: number; tab: string; at: strin
 /** urls: where the page stood before and after the picture. */
 export interface ScreenShot { data: string; urls: string[] }
 const SHOT = 'BLUE_SHOT '
-/** Runs in the script. A field for a password or a code, or a frame that signs in, also in closed shadow roots. One that has no
- *  box is not on the page: shops keep a hidden sign-in form in every page. */
+/** Runs in the page. Is this element there for a visitor? One that is see-through counts: digits are often typed into such a field. */
+const shown = function (this: Element): boolean {
+  const r = this.getBoundingClientRect(), view = this.ownerDocument.defaultView!
+  return r.width > 1 && r.height > 1 && this.checkVisibility({ visibilityProperty: true }) && r.right > 0 && r.left < view.innerWidth && r.bottom + view.scrollY > 0
+}
+/** Runs in the script. A field for a password or a code, also in a closed shadow root or a frame of another site. One that is not
+ *  shown does not count: shops keep a hidden sign-in form in every page. */
 const ASKS_SECRET = `
-const asksSecret = async (page) => {
-  const { root } = await page.cdp('DOM.getDocument', { depth: -1, pierce: true })
-  const found = [], boxes = []
+const asksSecret = async (send, deep = 0) => {
+  const { root } = await send('DOM.getDocument', { depth: -1, pierce: true })
+  const found = [], digits = [], frames = []
   for (const left = [root]; left.length;) {
     const n = left.pop()
     const a = {}
     for (let i = 0; i < (n.attributes ?? []).length; i += 2) a[n.attributes[i].toLowerCase()] = n.attributes[i + 1]
-    const said = [a.name, a.id, a.placeholder, a['aria-label']].join(' ')
-    if (n.nodeName === 'INPUT' && a.type?.toLowerCase() !== 'hidden') {
-      if (a.type?.toLowerCase() === 'password' || /password|one-time-code/i.test(a.autocomplete ?? '') || /passw|jelsz|(^|[^a-z])(otp|totp|2fa|mfa)|pass-?code|one.?time|(verif|security|login|auth|sms|confirm|bel[eé]p|ellen[oő]rz|meger[oő]s|bizton).{0,12}(code|k[oó]d)/i.test(said)) found.push(n.nodeId)
-      else if (a.maxlength === '1') boxes.push(n.nodeId)
+    const type = (a.type ?? 'text').toLowerCase()
+    if (n.nodeName === 'INPUT' && !/^(hidden|radio|checkbox|button|submit|reset|image|file|range|color|date|time)$/.test(type)) {
+      const said = [a.name, a.id, a.placeholder, a['aria-label']].join(' ')
+      const short = type === 'tel' || type === 'number' || /numeric/i.test(a.inputmode ?? '') || (a.maxlength > 2 && a.maxlength < 9)
+      if (type === 'password' || /password|one-time-code/i.test(a.autocomplete ?? '')
+        || /passw|jelsz|(^|[^a-z])(otp|totp|2fa|mfa)|pass-?code|one.?time|(verif|security|login|auth|sms|confirm|bel[eé]p|ellen[oő]rz|meger[oő]s|bizton).{0,12}(code|k[oó]d)/i.test(said)
+        || (short && /(^|[^a-z])(code|k[oó]d|pin|cvc|cvv|token)([^a-z]|$)/i.test(said) && !/zip|post|ir[aá]ny|coupon|kupon|promo|discount|gift|country|area|product/i.test(said))) found.push(n.nodeId)
+      else if (a.maxlength === '1') digits.push(n.nodeId)
     }
-    if (n.nodeName === 'IFRAME' && /\\/\\/(accounts|login|signin|auth|sso)\\.|\\/(login|signin|oauth2?|authorize)\\b/i.test(a.src ?? '')) found.push(n.nodeId)
+    if (/^I?FRAME$/.test(n.nodeName) && !n.contentDocument) frames.push(n)
     left.push(...(n.children ?? []), ...(n.shadowRoots ?? []), ...(n.contentDocument ? [n.contentDocument] : []))
   }
   // A code typed into one box per digit.
-  if (boxes.length >= 4) found.push(...boxes)
-  for (const nodeId of found) if (await page.cdp('DOM.getBoxModel', { nodeId }).then(() => true, () => false)) return true
+  if (digits.length >= 4) found.push(...digits)
+  const isShown = async (nodeId) => {
+    const { object } = await send('DOM.resolveNode', { nodeId })
+    return (await send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: ${JSON.stringify(shown.toString())}, returnByValue: true })).result.value !== false
+  }
+  for (const nodeId of found) if (await isShown(nodeId)) return true
+  for (const n of frames) {
+    if (!await isShown(n.nodeId)) continue
+    // Another site's frame is a target of its own. One that cannot be looked into may hold anything.
+    if (deep > 3) return true
+    const inside = await cdp('Target.attachToTarget', { targetId: n.frameId, flatten: true }).catch(() => null)
+    if (!inside) return true
+    try { if (await asksSecret((method, params) => cdp(method, params, inside.sessionId), deep + 1)) return true }
+    finally { await cdp('Target.detachFromTarget', { sessionId: inside.sessionId }).catch(() => {}) }
+  }
   return false
 }
 `
@@ -127,13 +149,14 @@ const asksSecret = async (page) => {
 const CAPTURE = `${ASKS_SECRET}
 const say = (answer) => console.log(${JSON.stringify(SHOT)} + JSON.stringify(answer))
 const capture = async (page) => {
-  if (await asksSecret(page)) return { error: 'secret' }
+  const secret = () => asksSecret((method, params) => page.cdp(method, params))
+  if (await secret()) return { error: 'secret' }
   const look = () => ({ url: location.href, x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 })
   const v = await page.evaluate(look)
   const scale = Math.min(1, ${LONGEST_MAX} / Math.max(v.width, v.height)) / v.dpr
   const shot = await page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: false, clip: { x: v.x, y: v.y, width: v.width, height: v.height, scale } })
   const after = await page.evaluate(look)
-  return await asksSecret(page) ? { error: 'secret' } : { data: shot.data, urls: [v.url, after.url] }
+  return await secret() ? { error: 'secret' } : { data: shot.data, urls: [v.url, after.url] }
 }
 `
 /** A tab behind the others gives a picture where it is. Read past useTaskSpace(), which counts as use of the space and starts the
@@ -153,7 +176,7 @@ const shoot = async () => {
       cdp: (method, params) => cdp(method, params, sessionId),
       evaluate: async (f) => (await cdp('Runtime.evaluate', { expression: '(' + f + ')()', returnByValue: true }, sessionId)).result.value
     }
-    const state = () => page.evaluate(() => ({ at: location.origin + location.pathname, ready: document.readyState === 'complete' }))
+    const state = () => page.evaluate(() => ({ at: location.href, ready: document.readyState === 'complete' }))
     let now = await state()
     for (let n = 0; n < 20 && now.at === input.at && !now.ready; n++) { await new Promise((done) => setTimeout(done, 250)); now = await state() }
     if (now.at !== input.at) return { error: 'changed' }
@@ -166,8 +189,10 @@ const shoot = async () => {
     return late ? { error: late } : shot
   } finally { await cdp('Target.detachFromTarget', { sessionId }).catch(() => {}) }
 }
-// Closed while it was looked at: the browser's own error says nothing useful then.
-say(await shoot().catch(async (error) => { const no = await wrong(); if (no) return { error: no }; throw error }))
+const again = async (error, next) => { const no = await wrong(); if (no) return { error: no }; if (next) return next(); throw error }
+// The browser judges a script that has selected no space by the one selected last, by whichever agent: while the owner has that
+// one in hand, nothing may be read. Then this space is selected, as for the tab in front.
+say(await shoot().catch((error) => again(error, async () => { await useTaskSpace(input.space); return shoot() })).catch((error) => again(error)))
 `
 /** The script for `ego-browser nodejs`. In another agent's space it opens, scrolls, types and closes nothing. */
 export const shotScript = (of: ShotOf): string => 'tab' in of ? tabScript(of) : 'space' in of ? `${CAPTURE}
@@ -178,7 +203,11 @@ else if (space.ownership !== 'agent') say({ error: 'held' })
 else {
   const tabs = await (await useTaskSpace(id)).tabs()
   const tab = tabs.find((t) => t.active) ?? tabs[0]
-  if (tab?.label) say(await capture(tab.page))
+  if (tab?.label) {
+    const shot = await capture(tab.page)
+    // Taken over while it was looked at.
+    say((await listTaskSpaces()).find((s) => s.id === id)?.ownership === 'agent' ? shot : { error: 'held' })
+  }
   else say({ error: 'empty' })
 }
 ` : `${CAPTURE}
@@ -234,9 +263,11 @@ export function parseTabs(stdout: string): Map<number, BrowserTab[]> {
   const line = stdout.split('\n').find((l) => l.startsWith(TABS))
   if (!line) throw new Error('The browser gave no answer.')
   return new Map((JSON.parse(line.slice(TABS.length)) as { id: number; tabs: Record<string, unknown>[] }[]).map((s) => [s.id, s.tabs.slice(0, 30).map((t) => ({
-    id: String(t.id), title: hideSecrets(String(t.title ?? '')).slice(0, 120), url: bare(t.url), active: t.active === true
+    id: String(t.id), title: titleOf(t.title), url: String(t.url ?? ''), active: t.active === true
   }))]))
 }
+/** A page without a title has its address there, query and all. */
+const titleOf = (title: unknown): string => hideSecrets(String(title ?? '').replace(/(\S*[./]\S*?)[?#]\S*/g, '$1')).slice(0, 120)
 /** The query of an address may carry a sign-in code. */
 const bare = (address: unknown): string => { const url = URL.parse(String(address ?? '')); return url ? url.origin + url.pathname : '' }
 
@@ -246,7 +277,7 @@ export function parseSpaces(stdout: string): BrowserSpace[] {
     if (typeof s.id !== 'number') return []
     const pane = s.pane as { id?: unknown; socket?: unknown } | null
     return [{
-      id: s.id, name: String(s.name ?? '').slice(0, 80), ownership: String(s.ownership ?? ''), title: hideSecrets(String(s.title ?? '')).slice(0, 120), url: bare(s.url),
+      id: s.id, name: String(s.name ?? '').slice(0, 80), ownership: String(s.ownership ?? ''), title: titleOf(s.title), url: bare(s.url),
       pane: typeof pane?.id === 'string' && typeof pane.socket === 'string' ? { id: pane.id, socket: pane.socket } : null
     }]
   })
