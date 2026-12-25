@@ -65,7 +65,7 @@ function pullOf(raw: Record<string, unknown>): Pull {
 
 /** Everything the owner is shown of a pull request: a yes covers it only while none of it has changed. */
 export const sameAsShown = (a: Pull, b: Pull): boolean =>
-  a.number === b.number && a.head === b.head && a.base === b.base && a.branch === b.branch && a.title === b.title && a.author === b.author && a.from === b.from
+  a.number === b.number && a.head === b.head && a.base === b.base && a.branch === b.branch && a.title === b.title && a.author === b.author && a.from === b.from && a.checks === b.checks && a.review === b.review
 
 /** Why this pull request is not to be merged now, or null. */
 export function blocker(p: Pull): string | null {

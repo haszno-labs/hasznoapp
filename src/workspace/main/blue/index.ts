@@ -1017,11 +1017,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       ]
       // The phone may decide it too, with every one of these facts, but only while the owner's switch lets it lead the computer.
       return await actOut({ action: 'merge', title, why, risk: 'high', details }, `Beolvasztás: ${repo} #${number} (${method})`, async () => {
+        const yes = era
         // The yes may have come much later: only what the owner saw is merged.
         const now = (await r.pull(atHome(folder), number))
         if (now.repo !== repo || !sameAsShown(now.pull, pull)) throw new UserError('The pull request has changed since the owner saw it. Look at it again and ask again.')
         const late = blocker(now.pull)
         if (late) throw new UserError(late)
+        // A stop, or the switch turned off, while GitHub was asked again.
+        if (era !== yes) throw new UserError(GONE)
         await r.merge(repo, number, pull.head, method)
         return `Merged ${repo} #${number} (${method}).`
       }, undefined, { title, why, risk: 'high', details })
@@ -1118,9 +1121,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (era === act.era) await toldByApp(run()?.phone ? `Nem sikerült: ${ask.title}.` : `Nem sikerült (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}`)
         throw new UserError(`Nem sikerült: ${ask.title}. Nézd meg a paneljét.`)
       })
-    if (ask.action !== 'start' && ask.action !== 'plan') return job
-    // Starting can take a minute: the window's call does not wait for it.
-    void job.catch(() => main.notify('BLUE: az ügynök nem indult el', ask.title))
+    if (ask.action !== 'start' && ask.action !== 'plan' && ask.action !== 'merge') return job
+    // These can take a minute: neither the window's call nor a stop from the phone waits for it.
+    void job.catch(() => main.notify(ask.action === 'merge' ? 'BLUE: a beolvasztás nem sikerült' : 'BLUE: az ügynök nem indult el', ask.title))
   }
 
   // ── Following the computer's agents ─────────────────────────────────────
@@ -2078,6 +2081,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (from === 'phone') {
       strange++
       patch({ phone: true })
+      // BLUE may answer from what it has read on the computer before this message.
+      if (open().sawMachine) keepHere()
       if (!saveNow()) throw new UserError('A gép nem tudta feljegyezni, hogy telefonról írtál, ezért az üzenet nem ment el BLUE-nak.')
     }
     // Before BLUE hears of it. One that was not delivered goes with the next clean-up.
