@@ -254,8 +254,10 @@ const TO_WRITE = /^(?:type something(?: else)?|tell claude what to change)\.?$/i
 const writing = (keys: string, marked: string): boolean =>
   !CODEX_KEYS.test(keys) && /enter to submit|ctrl\+g to edit/i.test(keys) || TO_WRITE.test(marked) || (/^\s*esc to cancel\s*$/i.test(keys) && !/^(?:yes|no)$/i.test(marked))
 
-/** How a message begins that the app has typed: from the phone or from BLUE. */
-const BY_APP = /^(?:A tulajdonos (?:válasza|üzenete) telefonról: |\[BLUE üzenete\] )/
+/** How a message begins that the app has typed, from the phone or from BLUE; a long one stands there as one pasted line. */
+const BY_APP = /^(?:A tulajdonos (?:válasza|üzenete) telefonról: |\[BLUE üzenete\] |\[Pasted text #\d+\]$)/
+/** Claude Code's own work is over, only what it has started goes on: Escape does not reach that. */
+const HELPERS = /^\s*[✻✽✶✢·] Waiting for \d+ background\b/m
 
 /** The program cut something: not the whole command. Better one too many at the computer. */
 const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
@@ -606,7 +608,10 @@ export function createMachine(deps: MachineDeps): Machine {
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
       if ((await withState(agent)).state !== 'working') throw new Error('It is not working right now; there is nothing to stop.')
       if (!still(agent)) throw new Error(STOPPED)
-      const typed = async (): Promise<string | null> => agent.kind === 'claude' ? inputText('claude', await tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')) : null
+      const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')
+      const now = plain(await screen())
+      if (agent.kind === 'claude' && !busy(now) && HELPERS.test(mainPart(now).split('\n').filter((l) => l.trim()).slice(-12).join('\n'))) throw new Error('It has finished; only a helper of its goes on in the background, and that can be stopped at the computer alone.')
+      const typed = async (): Promise<string | null> => agent.kind === 'claude' ? inputText('claude', await screen()) : null
       const empty = await typed() === ''
       await tmux(server, ['send-keys', '-t', pane, 'Escape'])
       if (!empty) return

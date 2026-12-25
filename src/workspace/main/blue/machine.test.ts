@@ -339,7 +339,7 @@ esac`)
     await until(() => working.keys() !== '')
     assert.equal(working.keys(), '\x1b')
     // Stopped before its first word, the program puts the message back: what the app wrote is taken out, the owner's own words stay.
-    for (const [name, words, more] of [['early', 'A tulajdonos üzenete telefonról: Szia', '\x15'.repeat(40)], ['early2', 'Az én szavaim', '']] as const) {
+    for (const [name, words, more] of [['early', 'A tulajdonos üzenete telefonról: Szia', '\x15'.repeat(40)], ['early2', 'Az én szavaim', ''], ['early3', '[Pasted text #2]', '\x15'.repeat(40)]] as const) {
       writeFileSync(path.join(folder(name), 'after'), `${rule}\n❯ ${words}\n${rule}\n`)
       const early = await panel(name, `✻ Gondolkodik… (esc to interrupt)\n${rule}\n❯ \n${rule}`)
       await m.interrupt(early.id)
@@ -347,6 +347,12 @@ esac`)
       assert.equal(early.keys(), `\x1b${more}`)
       on('kill-pane', '-t', early.pane)
     }
+    // Only a helper goes on: the key would do nothing, and nobody may be told that it was stopped.
+    const helped = await panel('helped', `✻ Waiting for 1 background agent to finish\n${rule}\n❯ \n${rule}\n  ● main\n  ◯ general-purpose  Munka`)
+    on('select-pane', '-t', helped.pane, '-T', '⠂ Munka')
+    await assert.rejects(m.interrupt(helped.id), /only a helper/)
+    assert.equal(helped.keys(), '')
+    on('kill-pane', '-t', helped.pane)
     await assert.rejects(m.send(asking.id, 'x'), (err: unknown) => !(err instanceof PanelBusy))
     on('set-option', '-p', '-t', working.pane, '@haszno_blue', '1')
     await assert.rejects(m.close(working.id), /still working/)

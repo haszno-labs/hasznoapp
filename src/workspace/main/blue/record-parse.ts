@@ -163,7 +163,7 @@ type Tools = ReturnType<typeof createTools>
 function createTools(items: ChatItem[]) {
   const open = new Map<string, { item: ChatItem & ChatTool; turn: number; given: unknown }>(), known = new Set<string>()
   /** What goes on in the background, over the turns. */
-  const behind = new Map<string, ChatItem & ChatTool>()
+  const behind = new Map<string, { item: ChatItem & ChatTool; task: string }>()
   let turn = 0
   /** The present Claude Code changes its list one by one, by number. Seen from the first one on, or only a part of it. */
   const tasks = new Map<string, Todo>()
@@ -211,12 +211,14 @@ function createTools(items: ChatItem[]) {
       if (all !== null) { item.title = ''; item.input = all; delete item.output }
     },
     /** It has only begun: the program tells later, by its id, how it ended. */
-    behind(raw: unknown): void {
+    behind(raw: unknown, task: string): void {
       const item = open.get(str(raw))?.item
-      if (item) { open.delete(str(raw)); behind.set(str(raw), item) }
+      if (item) { open.delete(str(raw)); behind.set(str(raw), { item, task }) }
     },
+    /** The agent has ended it itself: then nothing more is told of it. */
+    stopped(task: string): void { for (const [raw, b] of behind) if (b.task === task) { b.item.state = 'done'; behind.delete(raw) } },
     endBehind(raw: string, failed: boolean, output: string): void {
-      const item = behind.get(raw)
+      const item = behind.get(raw)?.item
       if (!item) return
       behind.delete(raw)
       item.state = failed ? 'failed' : 'done'
@@ -340,7 +342,8 @@ export const claudeTalk = talk((items, tools, waiting) => {
         const words = d.sourceToolUseID || !byPerson(d.origin) ? [] : blocks.filter((b) => b.type === 'text').map((b) => str(b.text))
         const results = blocks.filter((b) => b.type === 'tool_result'), more = results.length === 1 && isObject(d.toolUseResult) ? d.toolUseResult : {}
         for (const b of results) {
-          if (more.isAsync === true || typeof more.backgroundTaskId === 'string') { tools.behind(b.tool_use_id); continue }
+          if (more.isAsync === true || typeof more.backgroundTaskId === 'string') { tools.behind(b.tool_use_id, str(more.backgroundTaskId ?? more.agentId)); continue }
+          if (/^Successfully (?:stopped|killed) /.test(str(more.message)) && (more.task_id || more.shell_id)) tools.stopped(str(more.task_id ?? more.shell_id))
           const failed = b.is_error === true, text = noReminder(ends(textOf(b.content))).replace(/<\/?tool_use_error>/g, '')
           // What was refused, stopped, silent or a plan has a text that only tells the model what to do.
           const forTheModel = d.toolDenialKind === 'user-rejected' || /^\(\w{1,40} completed with no output\)$/.test(text) || (!failed && typeof more.plan === 'string')
