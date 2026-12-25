@@ -324,7 +324,7 @@ export const quote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 export const answerHook = (dir: string): string =>
   `cat > ${quote(`${dir}/answer.tmp`)} && mv ${quote(`${dir}/answer.tmp`)} ${quote(`${dir}/answer.json`)}; printf done > ${quote(`${dir}/activity`)}`
 /** The last words of the turn in that file, or '' when there are none. */
-export function parseAnswer(json: string): string {
+export function lastWords(json: string): string {
   try { return cleanText((JSON.parse(json) as { last_assistant_message?: unknown } | null)?.last_assistant_message, 4000) } catch { return '' }
 }
 

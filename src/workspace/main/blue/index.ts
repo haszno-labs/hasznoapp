@@ -18,7 +18,7 @@ import { historyForBlue, searchRuns } from './history'
 import { createLimits, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS,
-  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, parseAnswer, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
+  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, PanelBusy, type Machine, type MachineAgent } from './machine'
@@ -319,7 +319,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     try {
       at = statSync(file).mtimeMs
       if (at <= l.answeredAt) return
-      text = parseAnswer(readFileSync(file, 'utf8'))
+      text = lastWords(readFileSync(file, 'utf8'))
     } catch { return }
     const since = l.answeredAt
     l.answeredAt = at
