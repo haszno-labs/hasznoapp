@@ -370,6 +370,13 @@ export const quote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 /** The command at the end of BLUE's turn: what Claude Code says about the turn is on disk whole before "done" is. */
 export const answerHook = (dir: string): string =>
   `cat > ${quote(`${dir}/answer.tmp`)} && mv ${quote(`${dir}/answer.tmp`)} ${quote(`${dir}/answer.json`)}; printf done > ${quote(`${dir}/activity`)}`
+/**
+ * The command at the start of a turn. Claude Code sends the first message at once and connects to the team's tools
+ * meanwhile, so that first turn had no tools at all. The app writes "ready" when it has handed the tools over; until then
+ * the message waits here, for at most half a minute.
+ */
+export const promptHook = (dir: string): string =>
+  `printf working > ${quote(`${dir}/activity`)}; [ -e ${quote(`${dir}/ready`)} ] || { i=0; while [ ! -e ${quote(`${dir}/ready`)} ] && [ $i -lt 125 ]; do sleep 0.2; i=$((i+1)); done; sleep 0.3; }`
 /** The last words of the turn in that file, or '' when there are none. */
 export function lastWords(json: string): string {
   try { return cleanText((JSON.parse(json) as { last_assistant_message?: unknown } | null)?.last_assistant_message, 4000) } catch { return '' }
