@@ -1,5 +1,6 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
+import type { OwnPull } from './repo'
 import type { BlueHasznoAsk, BlueMessage, BlueRun, BlueShop, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { FarPanel, FarQuestion } from './far'
@@ -55,6 +56,8 @@ export interface PhoneState {
   steps?: PhoneStep[]
   /** The names of the owner's projects in the workspace, never their folders: the phone offers them beside the message. */
   projects?: string[]
+  /** The owner's open pull requests on GitHub, for the list beside the chat. */
+  pulls?: OwnPull[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
@@ -149,6 +152,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
+  if (state.pulls && tooBig()) delete state.pulls
   while (state.messages.length && tooBig()) state.messages.shift()
   while (state.shops.length && tooBig()) state.shops.pop()
   // Last, the newest asks: they can still be answered at the computer.
@@ -354,7 +358,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     dirty = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
-    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects }
+    if (deps.now() < plainUntil) { delete state.panels; delete state.questions; delete state.takesPictures; delete state.steps; delete state.projects; delete state.pulls }
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -394,7 +398,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       return BACKOFF_MAX
     }
     // An older server refuses a field it does not know: the rest must still get there.
-    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.pulls)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status !== 200 || !isObject(body) || !Array.isArray(body.commands)) return failed()
     fails = 0
     lastSent = json

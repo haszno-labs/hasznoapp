@@ -12,7 +12,7 @@ import { terminalEnv } from '../terminals'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, type CheckMark, type Checked } from './check'
-import { blocker, createRepo, RepoError, sameAsShown, type Pull } from './repo'
+import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
@@ -50,6 +50,8 @@ const START_MS = 90_000
 /** How long the panels shown on the phone are good. */
 const FAR_MS = 5000
 const PROJECTS_MS = 60_000
+/** How often GitHub is asked for the owner's open pull requests while the phone may see them. */
+const PULLS_MS = 120_000
 /** The arguments of a tool call, one to a line. */
 const stepInput = (args: unknown): string => isObject(args)
   ? stepWords(Object.entries(args).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n')) : ''
@@ -127,6 +129,8 @@ export interface BlueDeps {
   freeMemory?: () => number | null
   /** The owner's projects in the workspace: BLUE finds a folder by its name. */
   projects?: () => Promise<{ name: string; path: string }[]>
+  /** Instead of asking GitHub; for tests. */
+  ownPulls?: (folders: readonly string[]) => Promise<OwnPull[]>
   /** The small window: its state, and what it shows. */
   extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
 }
@@ -2398,6 +2402,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     return seenProjects.names
   }
+  let seenPulls: { at: number; list: OwnPull[] } = { at: 0, list: [] }
+  /** What is known now. GitHub is asked beside it: the phone's link never waits for it, and keeps the last list when it fails. */
+  function ownPulls(): OwnPull[] {
+    if (!seenPulls.at || now() - seenPulls.at > PULLS_MS) {
+      seenPulls = { ...seenPulls, at: now() }
+      void (async () => {
+        const known = await deps.projects?.() ?? []
+        const list = await (deps.ownPulls ?? (await repos()).own)(known.filter((p) => short(p.path, 500) === p.path).slice(0, 50).map((p) => p.path))
+        seenPulls = { ...seenPulls, list: list.map((p) => ({ ...p, title: hideSecrets(p.title) })) }
+        changed()
+      })().catch((err) => main.log('blue: pull requests', err))
+    }
+    return seenPulls.list
+  }
   const standing = createStanding(now)
   let seenFar: { at: number; words: boolean; far: Far } | null = null
   /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
@@ -2603,7 +2621,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const others = mine && fromAfar() ? await far() : null
       // Names like those of the panels: with the second switch only.
       const projects = mine && phoneWords() ? await projectNames() : []
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
+      const pulls = mine && phoneWords() ? ownPulls() : []
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
     },
     shops: shopsOf,
     picture(key, id) {

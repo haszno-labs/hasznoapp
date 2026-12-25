@@ -38,12 +38,17 @@ export interface Pull {
   /** The commit the facts above are about. */
   head: string
 }
+/** An open pull request of the owner, as their phone lists it. */
+export interface OwnPull { repo: string; number: number; title: string; added: number; removed: number; draft: boolean; checks: Pull['checks'] }
 export type MergeMethod = 'squash' | 'merge'
 /** Something the caller can be told as it is. */
 export class RepoError extends Error {}
 
 const FIELDS = 'number,title,headRefName,baseRefName,state,isDraft,mergeable,reviewDecision,statusCheckRollup,updatedAt,headRefOid,author,headRepository,headRepositoryOwner'
 const PULLS_MAX = 30
+/** For the phone's list: each repository is one question to GitHub, asked again every few minutes. */
+const OWN_REPOS_MAX = 8
+const OWN_PULLS_MAX = 20
 const said = (v: unknown, max: number): string => oneLine(visible(cleanText(v, max)))
 function parsed(text: string): unknown {
   try { return JSON.parse(text) as unknown } catch { throw new RepoError('GitHub\'s answer could not be read.') }
@@ -84,6 +89,8 @@ export function createRepo(deps: GhDeps & { git: string }): {
   look(folder: string): Promise<RepoLook>
   pulls(folder: string, state: 'open' | 'merged' | 'closed'): Promise<{ repo: string; pulls: Pull[] }>
   pull(folder: string, number: number): Promise<{ repo: string; pull: Pull }>
+  /** The owner's own open pull requests in the repositories of these folders, the newest change first. */
+  own(folders: readonly string[]): Promise<OwnPull[]>
   /** Merges exactly the commit that was looked at; GitHub refuses when the pull request has moved on. */
   merge(repo: string, number: number, head: string, method: MergeMethod): Promise<void>
 } {
@@ -132,6 +139,21 @@ export function createRepo(deps: GhDeps & { git: string }): {
       const pull = pullOf((parsed(await ask(['pr', 'view', `--repo=${repo}`, '--json', FIELDS, '--', String(number)])) ?? {}) as Record<string, unknown>)
       if (pull.number !== number) throw new RepoError('GitHub answered about another pull request.')
       return { repo, pull }
+    },
+    async own(folders) {
+      if (!gh) return []
+      const names = await Promise.all(folders.map(async (folder) => githubRepo(await git.run(await top(folder), ['config', '--get', 'remote.origin.url'], { ok: [1] }))).map((p) => p.catch(() => null)))
+      const list = [...new Set(names.flatMap((n) => n ?? []))].slice(0, OWN_REPOS_MAX)
+      const answers = await Promise.allSettled(list.map(async (repo) => {
+        const found = parsed(await gh(['pr', 'list', `--repo=${repo}`, '--author=@me', '--state=open', `--limit=${OWN_PULLS_MAX}`, '--json', 'number,title,additions,deletions,isDraft,statusCheckRollup,updatedAt']))
+        return (Array.isArray(found) ? found as Record<string, unknown>[] : []).flatMap((p) => {
+          const [number, added, removed] = [p.number, p.additions, p.deletions].map(Number)
+          if (![number, added, removed].every((n) => Number.isSafeInteger(n) && n! >= 0) || !number) return []
+          return [{ at: said(p.updatedAt, 40), pull: { repo, number, title: said(p.title, 200), added: added!, removed: removed!, draft: p.isDraft === true, checks: checksOf(p.statusCheckRollup).state } }]
+        })
+      }))
+      if (list.length && answers.every((a) => a.status === 'rejected')) throw new RepoError('GitHub gave no answer.')
+      return answers.flatMap((a) => a.status === 'fulfilled' ? a.value : []).sort((a, b) => b.at.localeCompare(a.at)).slice(0, OWN_PULLS_MAX).map((x) => x.pull)
     },
     async merge(repo, number, head, method) {
       if (!slow) throw new RepoError('The gh program is not on this computer.')

@@ -111,3 +111,19 @@ test('a merge names the repository, the method and the very commit that was look
   await assert.rejects(r.merge('haszno-labs/bolt', 0, HEAD, 'squash'), RepoError)
   assert.equal(asked.length, 2)
 })
+
+test('the owner\'s open pull requests: one question for each repository, and one that fails hides no other', sandbox(async ({ repo, env, git }) => {
+  git('remote', 'add', 'origin', 'https://github.com/haszno-labs/bolt.git')
+  const asked: string[][] = []
+  const mine = (over = {}): object => ({ number: 78, title: 'Kép\nminden ellenőrzésről', additions: 68, deletions: 15, isDraft: true, statusCheckRollup: [], updatedAt: '2026-12-25T10:00:00Z', ...over })
+  let answer = async (): Promise<string> => JSON.stringify([mine(), mine({ number: 79, updatedAt: '2026-12-25T11:00:00Z' }), mine({ number: 80, additions: 'sok' })])
+  const r = createRepo({ git: 'git', env, gh: null, runGh: async (args) => { asked.push(args); return answer() } })
+  const list = await r.own([repo, repo, path.dirname(repo), '/nincs/ilyen'])
+  assert.deepEqual(list.map((p) => p.number), [79, 78])
+  assert.deepEqual(list[1], { repo: 'haszno-labs/bolt', number: 78, title: 'Kép minden ellenőrzésről', added: 68, removed: 15, draft: true, checks: 'no-checks' })
+  assert.equal(asked.length, 1)
+  assert.ok(asked[0]!.includes('--author=@me'))
+  answer = async () => { throw new Error('offline') }
+  await assert.rejects(r.own([repo]), RepoError)
+  assert.deepEqual(await createRepo({ git: 'git', env, gh: null }).own([repo]), [])
+}))
