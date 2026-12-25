@@ -11,6 +11,7 @@ import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { createShells, type Shells } from './shells'
 import { BLOCKED_TOP, blockedBox, wants } from './waiting'
+import { as, because } from './sent'
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -295,7 +296,7 @@ export function createMachine(deps: MachineDeps): Machine {
   /** Only what is on the list right now, so an id can neither be made up nor carry an option or a path. */
   async function find(id: string): Promise<MachineAgent> {
     const found = (await (id.startsWith('fcc:') ? workers() : panels())).find((a) => a.id === id)
-    if (!found) throw new Error('There is no such agent on this computer now. Look at list_machine again.')
+    if (!found) throw because('gone', new Error('There is no such agent on this computer now. Look at list_machine again.'))
     return found
   }
   const split = (id: string): { server: string; pane: string } => { const [, server, pane] = id.split(':'); return { server, pane } }
@@ -335,32 +336,32 @@ export function createMachine(deps: MachineDeps): Machine {
   }
 
   const send = (id: string, text: string, alive: () => boolean = () => true): Promise<void> => inTurn(async () => {
-    if (!alive()) throw new Error(STOPPED)
-    const agent = await find(id)
+    if (!alive()) throw because('stopped', new Error(STOPPED))
+    const agent = await find(id).catch(as('unseen'))
     // One line: whatever else goes wrong, there is no second line to be run. No control characters: an Escape is a key.
     const message = noFiles(visible(text).replace(/\s*\n\s*/g, ' '))
     if (agent.kind === 'worker') {
-      if (agent.state !== 'running') throw new Error('This worker is not running.')
-      await run(deps.fcc!, ['msg', id.slice(4), message])
+      if (agent.state !== 'running') throw because('gone', new Error('This worker is not running.'))
+      await run(deps.fcc!, ['msg', id.slice(4), message]).catch(as('unsure'))
       return
     }
     const { kind } = agent
     const { server, pane } = split(id)
     const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane])
-    if (await scrolling(server, pane)) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
-    const problem = cannotType(kind, await screen())
-    if (problem) throw problem === QUESTION ? new Error(problem) : new PanelBusy(problem)
-    await tmux(server, ['load-buffer', '-b', 'haszno-blue', '-'], message)
-    await tmux(server, ['paste-buffer', '-d', '-p', '-r', '-b', 'haszno-blue', '-t', pane])
+    if (await scrolling(server, pane).catch(as('unseen'))) throw new PanelBusy('Its owner is scrolling in that panel right now. Try later.')
+    const problem = cannotType(kind, await screen().catch(as('unseen')))
+    if (problem) throw problem === QUESTION ? because('question', new Error(problem)) : new PanelBusy(problem)
+    await tmux(server, ['load-buffer', '-b', 'haszno-blue', '-'], message).catch(as('unseen'))
+    await tmux(server, ['paste-buffer', '-d', '-p', '-r', '-b', 'haszno-blue', '-t', pane]).catch(as('unsure'))
     await new Promise((done) => setTimeout(done, 400))
     // Enter only while the same agent still has the terminal and our text stands in its input line.
-    const [still, now] = await Promise.all([find(id).catch(() => null), screen()])
+    const [still, now] = await Promise.all([find(id).catch(() => null), screen().catch(as('left'))])
     const typed = inputText(kind, now)
     const ours = typed !== null && (typed.replace(/\s/g, '').startsWith(message.replace(/\s/g, '').slice(0, 20)) || /^\[Pasted/i.test(typed))
     // A permission asked in the meantime must not take the words for a yes.
-    if (still?.kind !== kind || !ours || wants(plain(now))?.kind === 'permission') throw new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.')
-    if (!alive()) throw new Error(STOPPED)
-    await tmux(server, ['send-keys', '-t', pane, 'Enter'])
+    if (still?.kind !== kind || !ours || wants(plain(now))?.kind === 'permission') throw because('left', new Error('The panel changed while writing. The text may still stand in its input line, not sent; tell the owner.'))
+    if (!alive()) throw because('left', new Error(STOPPED))
+    await tmux(server, ['send-keys', '-t', pane, 'Enter']).catch(as('unsure'))
   })
 
   /** Where a new agent may work: a real folder inside the owner's home, and none of the hidden ones there (keys, settings). */
@@ -490,10 +491,10 @@ export function createMachine(deps: MachineDeps): Machine {
     interrupt: (id, still = () => true) => inTurn(async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
-      if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
-      if ((await withState(agent)).state !== 'working') throw new Error('It is not working right now; there is nothing to stop.')
+      if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
+      if ((await withState(agent)).state !== 'working') throw because('idle', new Error('It is not working right now; there is nothing to stop.'))
       if (!still(agent)) throw new Error(STOPPED)
-      await tmux(server, ['send-keys', '-t', pane, 'Escape'])
+      await tmux(server, ['send-keys', '-t', pane, 'Escape']).catch(as('unsure'))
     }),
     stopWorker: (id, still = () => true) => inTurn(async () => {
       const agent = await find(id)
@@ -508,14 +509,14 @@ export function createMachine(deps: MachineDeps): Machine {
     choose: (id, key, text, still = () => true, blocked = false) => inTurn(async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
-      if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
+      if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
       const now = await promptOf(id, blocked)
-      if (!now || now.text !== text || !!now.blocked !== blocked) throw new Error('That question is not on the screen any more. Look again.')
-      if (!now.options.some((o) => o.key === key)) throw new Error('There is no such option in this question.')
-      if (!still(agent)) throw new Error(STOPPED)
+      if (!now || now.text !== text || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
+      if (!now.options.some((o) => o.key === key)) throw because('changed', new Error('There is no such option in this question.'))
+      if (!still(agent)) throw because('stopped', new Error(STOPPED))
       if (now.blocked) {
         if (key !== RUN_ONCE) return
-        await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o'])
+        await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o']).catch(as('unsure'))
         const there = (): Promise<Prompt | null> => promptOf(id, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
         for (const until = Date.now() + ANSWER_WAIT; (await there())?.text === text;) {
           if (Date.now() >= until) throw new NotTaken('The question still stands there.')
@@ -524,14 +525,14 @@ export function createMachine(deps: MachineDeps): Machine {
         return
       }
       // The one digit, never Enter.
-      await tmux(server, ['send-keys', '-t', pane, '-l', key])
+      await tmux(server, ['send-keys', '-t', pane, '-l', key]).catch(as('unsure'))
     }),
     close: (id) => inTurn(async () => {
       // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
       const { server, pane } = split(id)
       if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')
       const agent = (await panels()).find((a) => a.id === id)
-      if (agent && (await withState(agent)).state === 'working') throw new Error('It is still working. Stop it with interrupt_machine first.')
+      if (agent && (await withState(agent)).state === 'working') throw because('works', new Error('It is still working. Stop it with interrupt_machine first.'))
       await tmux(server, ['kill-pane', '-t', pane])
     })
   }

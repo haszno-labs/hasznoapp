@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { AppContext } from '../context'
+import type { KeyAnswer, KeyTrouble } from './key-watch'
 import type { installAgentPanel as InstallAgentPanel } from './panel'
 import type { AgentEvent, AgentSession, PairResult } from './types'
 
@@ -56,13 +57,20 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
   })
   let saved: PairResult | null = stored
   let withheld = false
+  const key = { answer: 'valid' as KeyAnswer, trouble: null as KeyTrouble | null, checks: 0, kept: true, discarded: [] as string[] }
   const nav = new EventEmitter()
   const visits: string[] = []
   const panel = installAgentPanel({
     appOrigin, getWindow: () => win, showWindow() {}, log() {},
     navigate(url: string) { visits.push(url); page.url = url; nav.emit('navigate', url) }
   } as unknown as AppContext, {
-    tokens: { get: () => (withheld ? null : saved), set: (result) => { saved = result }, clear: () => { saved = null } },
+    tokens: { get: () => (withheld ? null : saved) },
+    key: {
+      check: async () => { key.checks++; return key.answer }, trouble: () => key.trouble,
+      mayPairAlone: async () => key.trouble === null,
+      keeps: () => key.kept, discard: (token) => { key.discarded.push(token) },
+      save: async (result, still = () => true) => { if (!still()) return false; saved = result; key.trouble = null; return { kept: key.kept } }
+    },
     pairUrl, autoPair: autoPair ?? (async () => null), getSession: () => session, ensureSession: async () => session, effectiveScope: () => saved?.scope ?? null,
     adsInfo: async () => ({ state: 'no-cli' }), adsSummary: () => null, sessionStale: () => false,
     startExecuteSession: dropSession, adapter: async () => { await detecting(); return { found: !!autoPair, installHint: '', loginHint: '' } }
@@ -72,6 +80,9 @@ function fixture(initialUrl: string, initiallyLoading = false, autoPair?: (scope
     panel, page, nav, visits, viewPage, getSaved: () => saved,
     appearance: (dark: boolean, sender: unknown = page) => ipc.emit('haszno:appearance', { sender }, dark),
     lock: () => { withheld = true },
+    key,
+    /** Haszno has refused the key: key-watch.ts forgets it and tells the panel. */
+    revoke: () => { saved = null; key.trouble = 'revoked'; panel.keyChanged() },
     act: (...args: unknown[]) => ipc.emit('agent-panel:action', { sender: viewPage }, ...args),
     allow: (id: string) => ipc.emit('agent-panel:action', { sender: viewPage }, 'permission', id, true),
     retry: () => ipc.emit('agent-panel:action', { sender: viewPage }, 'open-pairing')
@@ -297,6 +308,7 @@ test('a key that arrives after an account switch is not saved', async (t) => {
   answer(token)
   await new Promise<void>((resolve) => setImmediate(resolve))
   assert.equal(f.getSaved(), null)
+  assert.deepEqual(f.key.discarded, [token.token])
 })
 
 test('a read-only key is swapped for a write one with one click; the approval page is only the fallback', async (t) => {
@@ -504,4 +516,188 @@ test('an earlier conversation is opened again, only for its own account', async 
   f.act('chat-delete', 'chat-1')
   await settle()
   assert.deepEqual([seen?.chats, forgotten], [[], ['chat-1']])
+})
+
+test('a refused key is not replaced by itself; the button of the panel connects again', async (t) => {
+  let asked = 0
+  let dropped = 0
+  const session = { state: 'ready', onEvent: () => () => undefined, start: async () => undefined } as unknown as AgentSession
+  const f = fixture(appOrigin + '/app', false, async () => { asked++; return { ...token, scope: 'write' } }, session, { ...token, scope: 'write' }, () => { dropped++ })
+  t.after(() => f.panel.dispose())
+  type Seen = { status: { state: string }; notice: { text: string } | null }
+  let seen: Seen | undefined
+  f.viewPage.on('agent-panel:state', (state: Seen) => { seen = state })
+  f.viewPage.emit('did-finish-load')
+  f.panel.open()
+  await settle()
+  assert.equal(seen?.status.state, 'ready')
+  f.revoke()
+  await settle()
+  assert.deepEqual([seen.status.state, dropped, asked, f.visits.length], ['not-paired', 1, 0, 0])
+  assert.match(seen.notice!.text, /visszavonta/)
+  f.panel.toggle()
+  f.panel.open()
+  f.act('retry')
+  await settle()
+  assert.deepEqual([f.getSaved(), asked, f.visits.length], [null, 0, 0])
+  f.act('open-pairing')
+  assert.match(f.visits[0], /challenge=/)
+})
+
+test('BLUE\'s connect button replaces a refused key, and one that Haszno wants paired anew', async (t) => {
+  const old: PairResult = { ...token, scope: 'write' }
+  let fresh: PairResult | null = { ...old, token: 'fixture-new' }
+  const f = fixture(appOrigin + '/app', false, async () => fresh, null, old)
+  t.after(() => f.panel.dispose())
+  f.revoke()
+  await settle()
+  assert.equal(f.getSaved(), null)
+  assert.equal(await f.panel.grantWrite(), 'granted')
+  assert.equal(f.getSaved()?.token, 'fixture-new')
+
+  // The key that still works elsewhere stays until the approval page has brought the new one.
+  f.key.trouble = 'again'
+  fresh = null
+  assert.equal(await f.panel.grantWrite(), 'approval')
+  assert.equal(f.getSaved()?.token, 'fixture-new')
+  assert.equal(f.visits.length, 1)
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ ...old, token: 'fixture-newest' }))
+  await f.panel.handlePairLink(pairLink)
+  assert.equal(f.getSaved()?.token, 'fixture-newest')
+})
+
+test('an old read-only key is not raised when Haszno no longer takes it', async (t) => {
+  let asked = 0
+  const f = fixture(appOrigin + '/app', false, async () => { asked++; return { ...token, scope: 'write' } }, null, token)
+  t.after(() => f.panel.dispose())
+  f.key.answer = 'refused'
+  f.panel.open()
+  await settle()
+  assert.deepEqual([asked, f.getSaved()], [0, token])
+})
+
+test('opening the panel looks at the key, and so does failed work, but not over and over', async (t) => {
+  let emit: (event: AgentEvent) => void = () => undefined
+  const session = {
+    state: 'ready', start: async () => undefined, onEvent: (l: typeof emit) => { emit = l; return () => undefined },
+    prompt: async () => { throw new Error('no') }
+  } as unknown as AgentSession
+  const write: PairResult = { ...token, scope: 'write' }
+  const f = fixture(appOrigin + '/app', false, async () => null, session, write)
+  t.after(() => f.panel.dispose())
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  assert.equal(f.key.checks, 0)
+  f.panel.open()
+  await settle()
+  assert.equal(f.key.checks, 1)
+  for (const event of [{ type: 'tool', id: '1', title: 'x', status: 'failed' }, { type: 'turn-end', stopReason: 'error' }] as AgentEvent[]) {
+    emit(event)
+    emit(event)
+    now += 60_000
+  }
+  assert.equal(f.key.checks, 3)
+  emit({ type: 'turn-end', stopReason: 'end_turn' })
+  assert.equal(f.key.checks, 3)
+  f.act('send', 'Mi a helyzet?', [])
+  await settle()
+  assert.equal(f.key.checks, 4)
+})
+
+test('after a restart the panel says why it is not connected, and does not connect by itself', async (t) => {
+  for (const [trouble, words] of [['revoked', /visszavonta/], ['unreadable', /kulcstartó/]] as const) {
+    let asked = 0
+    const f = fixture(appOrigin + '/app', false, async () => { asked++; return token })
+    t.after(() => f.panel.dispose())
+    type Seen = { status: { state: string }; notice: { text: string } | null }
+    let seen: Seen | undefined
+    f.viewPage.on('agent-panel:state', (state: Seen) => { seen = state })
+    f.viewPage.emit('did-finish-load')
+    f.key.trouble = trouble
+    f.panel.open()
+    await settle()
+    assert.deepEqual([seen?.status.state, asked, f.getSaved()], ['not-paired', 0, null], trouble)
+    assert.match(seen!.notice!.text, words)
+  }
+})
+
+test('the side panel offers connecting anew while the key still works', async (t) => {
+  const session = { state: 'ready', onEvent: () => () => undefined, start: async () => undefined } as unknown as AgentSession
+  const f = fixture(appOrigin + '/app', false, async () => ({ ...token, scope: 'write', token: 'fixture-new' }), session, { ...token, scope: 'write' })
+  t.after(() => f.panel.dispose())
+  type Seen = { status: { state: string }; reconnect: boolean; notice: { text: string } | null }
+  let seen: Seen | undefined
+  f.viewPage.on('agent-panel:state', (state: Seen) => { seen = state })
+  f.viewPage.emit('did-finish-load')
+  f.panel.open()
+  await settle()
+  assert.equal(seen?.reconnect, false)
+  f.act('open-pairing')
+  await settle()
+  assert.equal(f.getSaved()?.token, 'fixture-only')
+  f.key.trouble = 'again'
+  f.panel.keyChanged()
+  assert.deepEqual([seen!.reconnect, seen!.status.state], [true, 'ready'])
+  assert.match(seen!.notice!.text, /Összekötés újra/)
+  f.act('open-pairing')
+  await settle()
+  assert.deepEqual([f.getSaved()?.token, seen!.reconnect], ['fixture-new', false])
+})
+
+test('a key refused without a reason has a way out in the side panel, whether the agent runs or not', async (t) => {
+  const running = { state: 'ready', onEvent: () => () => undefined, start: async () => undefined } as unknown as AgentSession
+  for (const [session, phase] of [[running, 'ready'], [null, 'error']] as const) {
+    const f = fixture(appOrigin + '/app', false, async () => ({ ...token, scope: 'write', token: 'fixture-new' }), session, { ...token, scope: 'write' })
+    t.after(() => f.panel.dispose())
+    type Seen = { status: { state: string }; reconnect: boolean; notice: { text: string } | null }
+    let seen: Seen | undefined
+    f.viewPage.on('agent-panel:state', (state: Seen) => { seen = state })
+    f.viewPage.emit('did-finish-load')
+    f.panel.open()
+    await settle()
+    f.key.trouble = 'unsure'
+    f.panel.keyChanged()
+    assert.deepEqual([seen!.reconnect, seen!.status.state], [true, phase])
+    assert.match(seen!.notice!.text, /nem mondta meg.*Összekötés újra/)
+    // A good answer takes both back.
+    f.key.trouble = null
+    f.panel.keyChanged()
+    assert.deepEqual([seen!.reconnect, seen!.notice], [false, null])
+    f.key.trouble = 'unsure'
+    f.panel.keyChanged()
+    // The clear word takes the place of the unclear one.
+    f.key.trouble = 'again'
+    f.panel.keyChanged()
+    assert.match(seen!.notice!.text, /új összekötést kér/)
+    f.act('open-pairing')
+    await settle()
+    assert.deepEqual([f.getSaved()?.token, seen!.reconnect], ['fixture-new', false], phase)
+  }
+})
+
+test('BLUE\'s button only looks again when the key was refused without a reason and works by now', async (t) => {
+  let asked = 0
+  const f = fixture(appOrigin + '/app', false, async () => { asked++; return null }, null, { ...token, scope: 'write' })
+  t.after(() => f.panel.dispose())
+  let looks = 0
+  Object.defineProperty(f.key, 'trouble', { get: () => (f.key.checks > 0 ? null : (looks++, 'unsure')), set: () => undefined })
+  assert.equal(await f.panel.grantWrite(), 'granted')
+  assert.deepEqual([asked, f.visits.length, looks > 0], [0, 0, true])
+})
+
+test('where nobody knows whose the old key was, the panel says before and after that the notes are not found', async (t) => {
+  const f = fixture(appOrigin + '/app', false, async () => ({ ...token, scope: 'write' }), null, { ...token, scope: 'write' })
+  t.after(() => f.panel.dispose())
+  let notice = ''
+  f.viewPage.on('agent-panel:state', (state: { notice: { text: string } | null }) => { notice = state.notice?.text ?? '' })
+  f.viewPage.emit('did-finish-load')
+  f.key.kept = false
+  f.panel.open()
+  await settle()
+  f.revoke()
+  await settle()
+  assert.match(notice, /visszavonta.*nem jelennek meg/)
+  assert.equal(await f.panel.grantWrite(), 'granted')
+  await settle()
+  assert.match(notice, /csatlakozott.*nem jelennek meg/)
 })

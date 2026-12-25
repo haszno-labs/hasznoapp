@@ -9,6 +9,8 @@ export interface AgentPanelState {
   scope: AgentScope | null
   command: string
   notice: { text: string; error: boolean } | null
+  /** Haszno wants this computer connected anew though its key still works. */
+  reconnect: boolean
   conversation: number
   open: boolean
   /** The page's own dark mode is on. */
@@ -571,7 +573,8 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
 
     const { state: phase, message } = state.status
     pair.hidden = phase !== 'not-paired'
-    upgrade.hidden = phase !== 'ready' || state.scope !== 'read'
+    upgrade.hidden = !(phase === 'ready' && state.scope === 'read') && !(state.reconnect && ['ready', 'error'].includes(phase))
+    upgrade.textContent = state.reconnect ? 'Összekötés újra' : 'Módosítási jog megadása'
     command.hidden = !state.command
     command.textContent = state.command
     copy.hidden = !state.command

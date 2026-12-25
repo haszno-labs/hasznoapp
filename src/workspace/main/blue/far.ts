@@ -5,9 +5,10 @@ import path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
+import { accountName, outwardName, withoutPlaces } from './outward'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
-  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true
+  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
@@ -30,7 +31,7 @@ export const CHOICE_MAX = 2000
 const UNSEEN = /\p{Default_Ignorable_Code_Point}/u
 /** May be answered from the phone, as far as its words go. */
 export const showsWhole = (c: Choice): boolean => c.text.length <= CHOICE_MAX && !UNSEEN.test(c.text)
-const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
+export const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
 /** The same while the same words stand in the same panel; it tells the server nothing of either. */
 export const questionId = (w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string => idOf([w.id, w.kind, w.text.replace(/\s+/g, ' ')])
@@ -46,11 +47,11 @@ function idOf(what: unknown[]): string {
 }
 
 const nameOf = (a: MachineAgent, words: boolean): string =>
-  (words ? hideSecrets(oneLine(visible(cleanText(a.title.replace(/^[^\p{L}\p{N}[]+/u, ''), 80)))) : '').slice(0, 80).replace(/[\ud800-\udbff]$/, '') || KIND[a.kind]
+  // The sign Claude Code puts before its title goes; a path or a name of the home folder keeps its beginning, so that it is seen as one.
+  (words && outwardName(a.title.replace(/^[^\p{L}\p{N}[~/\\.]+/u, ''), 80)) || KIND[a.kind]
 
-/** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. */
-export const short = (text: string): string =>
-  text.replace(/https?:\/\/\S+|(?<![\w/.])(?:file:\/\/)?~?(?:\/[^\s/"'`()]+){2,}/g, (p) => p.startsWith('http') ? p : `…/${p.slice(p.lastIndexOf('/') + 1)}`)
+/** The button is only for one that can be told from the next one in the same panel (taskId). */
+const canStop = (a: MachineAgent, state: FarPanel['state']): boolean => a.kind === 'worker' ? state === 'working' || a.state === 'queued' : state === 'working' && a.pid !== undefined
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
 
 /** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */
@@ -67,9 +68,9 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
   // A worker that is done is no panel any more.
   const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a): FarPanel => {
     const known = words ? about(a) : {}
-    const project = told(known.project, 80), doing = told(short(known.doing ?? ''), 160)
+    const project = outwardName(known.project, 80), doing = told(withoutPlaces(oneLine(visible(cleanText(known.doing ?? '', 500)))), 160), account = words ? accountName(a.account) : null
     const state = stateOf(a)
-    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(state === 'working' || a.state === 'queued' ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels

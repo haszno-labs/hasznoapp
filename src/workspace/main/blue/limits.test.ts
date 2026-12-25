@@ -82,3 +82,18 @@ test('what Haszno knows of the default account helps a proposal and never holds 
   assert.equal(nearly.program, 'claude')
   assert.match(nearly.told, /You can try claude/)
 })
+
+test('the account for a new agent: unknown is not taken for free, and one that is used up gives way to the one with the most left', async () => {
+  const pick = async (own: number | null, others: Record<string, number | null>, named?: string): Promise<[string, boolean]> => {
+    const p = await limits({ usage: () => [use('claude', own)], accounts: async () => Object.entries(others).map(([name, used]) => ({ name, usage: use('claude', used) })) }).pick(named)
+    return [p.account, p.why !== undefined]
+  }
+  assert.deepEqual(await pick(79, { a: 0 }), ['', false])
+  assert.deepEqual(await pick(85, { a: 50, b: 20, c: null }), ['b', true])
+  // Nowhere more is left, or nobody knows.
+  assert.deepEqual(await pick(85, { a: 90 }), ['', false])
+  assert.deepEqual(await pick(100, { c: null }), ['', false])
+  // An unknown default one: a known one with room goes first, one without does not.
+  assert.deepEqual([await pick(null, { a: 50 }), await pick(null, { a: 95 })], [['a', true], ['', false]])
+  assert.deepEqual([await pick(0, { a: 90, c: null }, 'a'), await pick(0, { c: null }, 'c'), await pick(60, { a: 100, b: 10 }, 'a'), await pick(5, { a: 100 }, 'a')], [['a', false], ['c', false], ['b', true], ['', true]])
+})

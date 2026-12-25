@@ -48,7 +48,8 @@ test('a phone message that is refused at the start leaves the run as it was', { 
   await r.call('blue.phone', true)
   await until(t, () => r.phone.acks.length > 0)
   assert.equal(r.phone.acks[0]!.ok, false)
-  assert.match(r.phone.acks[0]!.error!, /még nem indult el/)
+  // Trust in the whole home folder is not asked there, so the owner has to know where it waits.
+  assert.match(r.phone.acks[0]!.error!, /még nem indult el: a Claude Code a gépen kérdez valamit, és csak ott/)
   const { run } = await r.state()
   assert.deepEqual([run!.phone, run!.readElse, run!.messages.length, r.told()], [undefined, false, 1, ''])
 

@@ -128,6 +128,11 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
       {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <Limit text={state.limit} />}
+      {/* Next messages BLUE offers. They only go into the box, and never stand beside an ask, whose yes is on its card. */}
+      {!past && alive && !unborn && !state.asks.length && !!run.prompts?.length && <div role="group" aria-label="BLUE javasolt üzenetei" className="flex flex-wrap gap-2">
+        {run.prompts.map((p) => <Btn key={p} quiet title="Az üzenetmezőbe teszi, nem küldi el" className="h-auto! py-2 text-left whitespace-normal ring-1 ring-input [overflow-wrap:anywhere]"
+          onClick={() => { setText((t) => t.trim() ? `${t.trimEnd()}\n${p}` : p); box.current?.focus() }}>{p}</Btn>)}
+      </div>}
       {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}
         placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
     </div>

@@ -221,7 +221,25 @@ test('an older server that refuses the panels still gets the rest', async () => 
   t.respond = (s) => s.body.state?.panels ? new Response('{}', { status: 400 }) : answer()
   await t.on()
   await t.pass(10)
-  assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.panels, !!t.sent[1].body.state, t.sent[1].body.state!.panels, t.phone.status().link], [2, true, true, undefined, 'connected'])
+  assert.deepEqual(t.sent.map(({ body: { state } }) => [!!state, !!state!.pairsAgain, !!state!.panels]), [[true, true, true], [true, false, true], [true, false, false]])
+  assert.equal(t.phone.status().link, 'connected')
+})
+
+test('a server that lacks only the newest field keeps the older ones, and hears of it again after an hour', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working' }]
+  const known = new Set(['status', 'shop', 'goal', 'summary', 'agents', 'messages', 'approvals', 'asks', 'shops', 'panels', 'questions', 'takesPictures', 'steps', 'projects'])
+  t.respond = (s) => Object.keys(s.body.state ?? {}).some((k) => !known.has(k)) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual(t.sent.map(({ body: { state } }) => [state!.pairsAgain, !!state!.panels]), [[true, true], [undefined, true]])
+  assert.equal(t.phone.status().link, 'connected')
+  t.goal = 'más cél'
+  await t.pass(5000)
+  assert.equal(t.sent.at(-1)!.body.state?.pairsAgain, undefined)
+  t.respond = () => answer()
+  await t.pass(3_600_000)
+  assert.equal(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.pairsAgain, true)
 })
 
 test('a server that does not know the times and the stop buttons yet keeps the names, the projects and the last lines', async () => {
@@ -230,7 +248,7 @@ test('a server that does not know the times and the stop buttons yet keeps the n
   t.respond = (s) => s.body.state?.panels?.some((p) => p.id) ? new Response('{}', { status: 400 }) : answer()
   await t.on()
   await t.pass(10)
-  assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'working', project: 'Haszno', doing: 'Tesztel' }]])
+  assert.deepEqual([t.sent.length, t.sent[2]!.body.state!.panels], [3, [{ name: 'Ablak', state: 'working', project: 'Haszno', doing: 'Tesztel' }]])
 })
 
 test('a server that does not know the choices and messages yet gets the rest, a long question cut', async () => {
@@ -239,7 +257,8 @@ test('a server that does not know the choices and messages yet gets the rest, a 
   t.respond = (s) => s.body.state?.panels?.some((p) => p.takes) ? new Response('{}', { status: 400 }) : answer()
   await t.on()
   await t.pass(10)
-  assert.deepEqual([t.sent.length, t.sent[1]!.body.state!.panels], [2, [{ name: 'Ablak', state: 'idle', id: A, kind: 'claude' }]])
+  // pairsAgain goes first.
+  assert.deepEqual([t.sent.length, t.sent[2]!.body.state!.panels], [3, [{ name: 'Ablak', state: 'idle', id: A, kind: 'claude' }]])
 })
 
 test('long prompts of many agents never make the state too big for the server', () => {
@@ -273,7 +292,7 @@ test('pull requests the server refuses cost nothing else', async () => {
   t.respond = (s) => s.body.state?.pulls ? new Response('{}', { status: 400 }) : answer()
   await t.on()
   await t.pass(10)
-  assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.pulls, t.sent[1].body.state!.pulls, !!t.sent[1].body.state!.panels, t.phone.status().link], [2, true, undefined, true, 'connected'])
+  assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.pulls, t.sent[2].body.state!.pulls, !!t.sent[2].body.state!.panels, t.sent[2].body.state!.pairsAgain, t.phone.status().link], [3, true, undefined, true, true, 'connected'])
 })
 
 test('an older server that refuses the ideas still gets the rest', async () => {
@@ -282,7 +301,7 @@ test('an older server that refuses the ideas still gets the rest', async () => {
   t.respond = (s) => s.body.state?.ideas ? new Response('{}', { status: 400 }) : answer()
   await t.on()
   await t.pass(10)
-  assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.ideas, t.sent[1].body.state!.ideas, t.phone.status().link], [2, true, undefined, 'connected'])
+  assert.deepEqual([t.sent.length, !!t.sent[0].body.state!.ideas, t.sent[2].body.state!.ideas, t.phone.status().link], [3, true, undefined, 'connected'])
 })
 
 test('a reply is taken in its own shape only', () => {
@@ -303,21 +322,38 @@ test('another computer: shown, and asked again in a minute', async () => {
   assert.deepEqual([t.sent.length, t.phone.status().link, !!t.sent[1].body.state], [2, 'connected', true])
 })
 
-test('a refused key stops the asking until the key changes or the switch is turned on again', async () => {
-  for (const status of [401, 403]) {
-    const t = rig()
-    t.respond = () => new Response('{}', { status })
-    await t.on()
-    assert.equal(t.phone.status().link, 'refused')
-    assert.ok(t.phone.status().note)
-    await t.pass(600_000)
-    assert.equal(t.sent.length, 1)
-    await t.on()
-    assert.equal(t.sent.length, 2)
-    t.key = 'k2'
-    await t.pass(5000)
-    assert.equal(t.sent.length, 3)
+test('a 403 stops the asking until the key changes or the switch is turned on again', async () => {
+  const t = rig()
+  t.respond = () => new Response('{}', { status: 403 })
+  await t.on()
+  assert.equal(t.phone.status().link, 'refused')
+  assert.ok(t.phone.status().note)
+  await t.pass(3_600_000)
+  assert.equal(t.sent.length, 1)
+  await t.on()
+  assert.equal(t.sent.length, 2)
+  t.key = 'k2'
+  await t.pass(5000)
+  assert.equal(t.sent.length, 3)
+})
+
+test('after a 401 it tries again, ever more rarely, and goes on by itself; another key is used at once', async () => {
+  const t = rig()
+  t.respond = () => new Response('{}', { status: 401 })
+  await t.on()
+  assert.equal(t.phone.status().link, 'refused')
+  for (const [i, wait] of [15_000, 30_000, 60_000, 120_000, 240_000, 300_000, 300_000].entries()) {
+    await t.pass(wait - 1)
+    assert.deepEqual([t.sent.length, t.phone.status().link], [i + 1, 'refused'])
+    await t.pass(1)
+    assert.equal(t.sent.length, i + 2)
   }
+  t.key = 'k2'
+  await t.pass(5000)
+  assert.deepEqual([t.sent.length, t.sent.at(-1)!.key], [9, 'k2'])
+  t.respond = () => answer()
+  await t.pass(20_000)
+  assert.equal(t.phone.status().link, 'connected')
 })
 
 test('no network or a broken server is asked ever more rarely, at most a minute apart', async () => {

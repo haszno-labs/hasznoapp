@@ -56,6 +56,7 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
   Ha nincs külön Claude Code a gépen, vagy régebbi, az adapterrel érkező változat fut.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
   A panelen az olvasó eszközök kérdés nélkül futnak, minden módosítás és minden olyan lekérdezés előtt, amely kreditbe kerülhet, külön jóváhagyást kér. Korábbi, csak olvasási kulcsnál a **Módosítási jog megadása** gomb adja meg a jogot.
+  Ha a Haszno visszavonja a gép kulcsát (jelszócsere, vagy leválasztottad a gépet), az app elfelejti, és szól. Ha ugyanazzal a fiókkal és bolttal kötöd össze újra, BLUE jegyzetei, szabályai, időzített feladatai és futásai megmaradnak; a telefonos irányítást viszont újra be kell kapcsolnod. Magától nem csatlakozik újra: ahhoz a gépnél a panel **Csatlakoztasd a Haszno-fiókod** vagy BLUE oldalán az **Összekötés újra** gombra kell kattintani.
 - Kell hozzá Linux vagy macOS, `tmux`, Claude Code (a saját előfizetéseddel) és írási jogú Haszno-kulcs. Egyszerre legfeljebb 8 munkás fut, és új csak akkor indul, ha van hozzá elég szabad memória.
 - **A jobb oldali panelről a gép ügynökeit is irányítja** (Linux és macOS): látja a tmuxban futó Claude Code- és Codex-paneleket, újat nyit, üzen nekik, válaszol a kérdésükre, megállítja őket. A megnézésre beszélgetésenként egyszer kér engedélyt, minden beavatkozásra külön, a teljes szöveggel. Parancssora magának BLUE-nak itt sincs.
 - **A jobb oldali panel megőrzi a beszélgetéseket:** a korábbiak listából folytathatók vagy törölhetők. Az app csak a listát tárolja (cím, idő, csatolt repók), Haszno-fiókonként külön;
@@ -69,6 +70,8 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
   Webshopot csak a futás saját webshopjában módosíthat így, és a kérésen látod, melyik az. Amit az app nem tud ehhez kötni, azt elutasítja.
   Kulcsokhoz, fiókokhoz és a csapathoz jóváhagyással sem fér hozzá, az API-n át a fizetéshez, a vásárláshoz, az előfizetéshez, a számlázó bekötéséhez és az admin címekhez sem.
   Ugyanígy zárva vannak az integrációk, a webhookok, az új titkos kulcs készítése és a modulok vagy csomagok bekapcsolása. Az API válaszaiban a kulcsnak látszó mezők értékét az app kitakarja, mielőtt BLUE megkapná. A munkások csak a saját oldalukat érik el.
+- **Több feladat egyszerre:** munka közben is írhatsz újabb, független feladatot; BLUE a futó munka mellett, külön ügynökkel kezdi el. Két ügynök sosem dolgozik ugyanazon az oldalon vagy fájlon,
+  és a futás csak akkor zárul le, ha minden ügynök végzett. A végén BLUE legfeljebb három következő üzenetet is felajánlhat: egy kattintás a mezőbe teszi, elküldeni neked kell.
 - **A weboldal változásai vázlatba kerülnek.** Közzétenni BLUE csak a jóváhagyásoddal tud, a munkások egyáltalán nem.
 - Ha BLUE bolti adatot (rendelést, üzenetet, ügyfelet) olvasott, onnantól abban a futásban a vázlatba nem kerülhet új külső cím.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.
@@ -93,7 +96,9 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Terminálból: `blue terminal` kiírja, be van-e kapcsolva, `blue terminal off` kikapcsolja; a `blue terminal on` csak kér, bekapcsolni a telefonodon tudod, a jóváhagyó kártyán. Ehhez az **Egész gép** és a **Telefonról is elérhető** kapcsoló kell.
 - Ha van a gépen cue, minden Claude Code-nál látja a **cue-profilt és a Claude-fiókot**, az újat pedig a mappa profiljával indítja, menü nélkül. Kérésedre más profillal vagy fiókkal is; ez rajta van a jóváhagyó kártyán.
 - **Több Claude-fiók ([authmux](https://github.com/opencue/authmux)):** ha több fiókkal is be vagy jelentkezve (pl. `claude4`, `claude5`), BLUE látja őket, és azt is, melyik keretéből mennyi fogyott el.
-  Új ügynököt vagy egy terv lépését bármelyikkel elindíthatja: ha megnevezed, vagy ha az alapértelmezett fiók kerete fogytán van. A fiók neve rajta van a kártyán, és mindig te hagyod jóvá.
+  Új ügynököt vagy egy terv lépését bármelyikkel elindíthatja: ha megnevezed, vagy ha az alapértelmezett fiók kerete fogytán van. A fiók neve rajta van a kártyán, és te hagyod jóvá.
+  A **Másik Claude-fiókodat is használhatja kérdezés nélkül** kapcsolóval (BLUE beállításai, az **Egész gép** alatt, alapból ki, csak az appban állítható) BLUE maga választ: az alapértelmezettet, amíg van 20% kerete,
+  utána azt, amelyikben a legtöbb maradt. A fiók miatt ilyenkor nem kérdez, a beszélgetésben pedig megírja, melyikre váltott és miért. Az indítást magát csak akkor nem kérdezi, ha a **Kérdezés nélkül irányíthat** is be van kapcsolva.
   A már nyitott panel a saját fiókjával megy tovább. A számokat a Claude Code állapotsora küldi a Hasznónak (a haszno.com telepítője állítja be), az app onnan olvassa; ha nincs adat, a fiók attól még használható.
   Belépni, fiókot hozzáadni vagy törölni BLUE nem tud: ezt te teszed meg a terminálban (`authmux parallel --login <név> --fresh --require-distinct`).
 - Ha van a gépen gx, BLUE megnézi, **mi fut és mi vár**: a szabad memóriát, a helyi és a szerveres ellenőrzések sorát, és hogy egy repóban mi áll beolvasztásra. Csak olvassa ezeket.
@@ -151,8 +156,12 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   bejelentkezve, egy jóváhagyó kártyán tudod, a parancs maga semmit nem kapcsol be. Ha egy ügynököd a bejelentkezett böngésződet is használja, elvileg ott ő is megnyomhatja az Igent.
 - **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
   **A telefonon BLUE válaszai is olvashatók** kapcsolóval, a legutóbbi 12 lépésnél, rövidítve (a gép többi ügynökének képernyőjét és a nekik írt üzenetet így sem); ami kulcsnak vagy jelszónak látszik, azt az app kitakarja.
+- **Feladatok:** a telefon listázza, mi fut: melyik bolti ügynök és a gép melyik Claude- vagy Codex-panelje dolgozik, mióta, és **melyik Claude-fiókkal** (az alapértelmezett fióknál nincs név). Ami nemrég véget ért, külön listában marad, a végével együtt: kész, leállítva vagy nem sikerült.
+  Ami dolgozik, azt egyenként leállíthatod; a panel nyitva marad, a többi megy tovább, BLUE pedig megtudja, hogy te állítottad le. Ha az app nem tudja biztosan, hogy a panelben még ugyanaz az ügynök fut, ott nincs leállító gomb. A gép ügynökei a **Telefonról is irányíthatja a gépet** kapcsolóval látszanak, a nevük, a projektjük
+  és a fiókjuk **A telefonon BLUE válaszai is olvashatók** kapcsolóval. Mappa útvonala és e-mail-cím ezekben a nevekben sosem megy ki.
 - **Git és pull requestek:** BLUE megnézheti egy projekt gitjét és PR-jeit, és beolvaszthat egyet, de csak a te jóváhagyásod után. A kártya a
-  **Telefonról is irányíthatja a gépet** kapcsolóval a telefonon is megjelenik.
+  **Telefonról is irányíthatja a gépet** kapcsolóval a telefonon is megjelenik. **A telefonon BLUE válaszai is olvashatók** kapcsolóval a telefon azt is mutatja,
+  mely pull requesteken dolgozott a futás, és hány sor változott bennük (tároló, szám, cím, állapot; a gép `gh` programjától, bejelentkezve). A futás végén is ott maradnak.
 - **Pull requestek:** a telefon a chat fejlécében mutatja a projektjeid tárolóiban a saját nyitott PR-jeidet (szám, cím, +/− sorok, ellenőrzések), és koppintásra megnyitja őket a GitHubon.
   Az app a gépen belépett `gh` paranccsal, két percenként kérdezi le, és csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval küldi el.
 - **Képek:** BLUE képet is küldhet a beszélgetésbe: egy mentett vázlatról, egy ügynök-böngészőablak mostani oldaláról, vagy egy címről, amelyet ő nyit meg
