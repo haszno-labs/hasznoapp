@@ -331,9 +331,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const since = l.answeredAt
     l.answeredAt = at
     if (!text || r.survey) return
-    const said = r.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner')
-    // Said with tell_owner already, or shown before the app was started again; or the turn ended with finish_run, whose summary stands there.
-    if (said.slice(-10).some((m) => m.text === text || (m.text === r.summary && Date.parse(m.at) > since))) return
+    // Of this turn only: the same short answer may come again. After a start of the app (since is 0) the last ones, whatever their turn.
+    const said = r.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && Date.parse(m.at) > since)
+    // Said with tell_owner already, or the turn ended with finish_run, whose summary stands there.
+    if (said.slice(-10).some((m) => m.text === text || m.text === r.summary)) return
     note(BLUE_ID, 'owner', text)
     main.notify('BLUE', text.slice(0, 200))
   }

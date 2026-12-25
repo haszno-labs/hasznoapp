@@ -473,7 +473,11 @@ test('the words BLUE ends its turn with come into the chat, once, and not beside
   end('Megnézem.')
   // Longer than one look of the app.
   for (let i = 0; i < 50; i++) await settle()
+  assert.equal((await said()).length, 2)
   end('Kész vagyok.')
   await until(t, async () => (await said()).includes('Kész vagyok.'))
-  assert.deepEqual(await said(), ['Két ügynök dolgozik.', 'Megnézem.', 'Kész vagyok.'])
+  // The same words in a later turn are an answer again.
+  end('Kész vagyok.')
+  await until(t, async () => (await said()).length === 4)
+  assert.deepEqual(await said(), ['Két ügynök dolgozik.', 'Megnézem.', 'Kész vagyok.', 'Kész vagyok.'])
 }))
