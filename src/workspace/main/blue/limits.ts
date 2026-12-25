@@ -166,7 +166,7 @@ export function createLimits(deps: LimitsDeps): Limits {
     const name = nameOf(best)
     if (best.left && best.left.pct < MIN_LEFT_PCT) {
       // Haszno's own row may be another computer's account: it advises, it never says no.
-      if (best === guessed) return { program: best.p, reason: `A Haszno adatai szerint a ${name} kerete elfogyhatott, de ezen a gépen ez nem látszik biztosan; megpróbálható.`, told: `According to Haszno the ${best.p} plan may be used up, but this computer does not know it for sure. You can try ${best.p}.` }
+      if (guessed) return { program: guessed.p, reason: `A Haszno adatai szerint a ${nameOf(guessed)} kerete elfogyhatott, de ezen a gépen ez nem látszik biztosan; megpróbálható.`, told: `According to Haszno the ${guessed.p} plan may be used up, but this computer does not know it for sure. You can try ${guessed.p}.` }
       return { program: best.p, reason: `Az előfizetések kerete elfogyott; elsőként a ${name} jöhet szóba${resetText(best.left.resetsAt)}.`, told: `The plans are used up; ${best.p} cannot start now. Wait for the reset and tell the owner.` }
     }
     const figures = there.map((t) => ({ name: nameOf(t), pct: t.left ? Math.floor(t.left.pct) : null }))

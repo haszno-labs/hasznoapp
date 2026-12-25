@@ -78,4 +78,7 @@ test('what Haszno knows of the default account helps a proposal and never holds 
   // Not even in words, when nothing better is known.
   const alone = await limits({ usage: () => [use('claude', null, null, 'unavailable'), use('codex', null, null, 'not-installed')], reported: async () => use('claude', 100) }).advice('hard')
   assert.match(alone.told, /You can try claude/)
+  const nearly = await limits({ usage: () => [use('claude', null, null, 'unavailable'), use('codex', 98)], reported: async () => use('claude', 100) }).advice('hard')
+  assert.equal(nearly.program, 'claude')
+  assert.match(nearly.told, /You can try claude/)
 })
