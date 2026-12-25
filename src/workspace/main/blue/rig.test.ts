@@ -127,8 +127,9 @@ esac
       calls.push(['interrupt', id])
     },
     stopWorker: async (id) => { calls.push(['stopWorker', id]) },
-    prompt: async () => knobs.choice,
-    choose: async (id, key, text, still) => {
+    prompt: async (_id, blocked) => knobs.choice?.blocked && !blocked ? null : knobs.choice,
+    choose: async (id, key, text, still, blocked) => {
+      if (!!knobs.choice?.blocked !== !!blocked) throw new Error('Not that kind of question.')
       await knobs.hold
       const there = knobs.agents.find((a) => a.id === id)
       if (still && !(there && still(there))) throw new Error('Stopped.')

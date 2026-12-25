@@ -77,7 +77,10 @@ test('what auto mode has blocked is offered only whole, and only with the key fo
   const no = {
     'another key': blocked({ end: '╰ ctrl+x p once' }), 'only the wider yes': blocked({ end: '╰ ctrl+x y for this session' }), 'no keys': blocked({ end: `╰${BOX}` }),
     'the key only in the command': blocked({ body: ['echo ctrl+x o once', 'rm -rf x'], end: `╰${BOX}` }),
-    'cut': blocked({ body: ['rm -rf a …'] }), 'cut lines': blocked({ body: ['rm -rf a', '+12 lines'] }), 'a key in it': blocked({ body: [`curl -H "x: ${SHA}" y`] }), 'no command': blocked({ body: [] }).replace(/│.*\n/, ''),
+    'the wider yes on that key': blocked({ end: '╰ ctrl+x o for this session · ctrl+x y once' }), 'always on that key': blocked({ end: '╰ ctrl+x o always allow · ctrl+x p once' }), 'no telling which is once': blocked({ end: '╰ ctrl+x o yes ctrl+x y once' }),
+    ...Object.fromEntries(['rm -rf a …', '+12 lines', '(12 more lines)', '... 12 more lines', '[12 lines hidden]', '[340 more characters not shown]', '...', '(output truncated)'].map((cut) => [`cut: ${cut}`, blocked({ body: ['rm -rf a', cut] })])),
+    'only one the agent has written': blocked().replace(/^([╭│╰])/gm, '  $1'),
+    'one the agent has written, above a box with other words': blocked({ after: '╭ Allow Claude to run this command?\n│ rm -rf x\n╰ ctrl+x o once' }).replace(/^([╭│╰].*)\n(?=[^]*Allow Claude)/gm, '  $1\n'), 'a key in it': blocked({ body: [`curl -H "x: ${SHA}" y`] }), 'no command': blocked({ body: [] }).replace(/│.*\n/, ''),
     'it went on': blocked({ after: '● Kész, másképp oldottam meg.' }), 'it works': blocked({ after: '✻ Gondolkodik… (esc to interrupt)' }),
     'a second one': blocked({ body: COMMAND }).replace('● Beolvasztom.', '● Nézd:\n  ╭ Run anyway? Auto mode blocked it\n  │ ls\n  ╰ ctrl+x o once'),
     'its top is above the screen': blocked().split('\n').slice(2).join('\n'), 'no input box': blocked().split('\n').slice(0, -4).join('\n')
@@ -275,11 +278,14 @@ esac`)
     assert.equal(await m.prompt(held.id), null)
     const heldPrompt = (await m.prompt(held.id, true))!
     assert.equal(heldPrompt.blocked, true)
-    await assert.rejects(m.choose(held.id, '1', heldPrompt.text.replace('merge 2', 'merge 3')), /not on the screen/)
-    await assert.rejects(m.choose(held.id, '1', heldPrompt.text, () => false), /Stopped/)
-    await m.choose(held.id, '2', heldPrompt.text)
+    const yes = () => true
+    await assert.rejects(m.choose(held.id, '1', heldPrompt.text.replace('merge 2', 'merge 3'), yes, true), /not on the screen/)
+    await assert.rejects(m.choose(held.id, '1', heldPrompt.text), /not on the screen/)
+    await assert.rejects(m.choose(asking.id, '1', asked.text, yes, true), /not on the screen/)
+    await assert.rejects(m.choose(held.id, '1', heldPrompt.text, () => false, true), /Stopped/)
+    await m.choose(held.id, '2', heldPrompt.text, yes, true)
     assert.equal(held.keys(), '')
-    await assert.rejects(m.choose(held.id, '1', heldPrompt.text), NotTaken)
+    await assert.rejects(m.choose(held.id, '1', heldPrompt.text, yes, true), NotTaken)
     assert.equal(held.keys(), '\x18o')
 
     await assert.rejects(m.close(asking.id), /did not open/)

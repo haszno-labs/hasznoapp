@@ -2708,8 +2708,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   const standing = createStanding(now)
   const panelClock = createClock(now), teamClock = createClock(now)
-  /** choiceId of the blocked commands the owner answered "Ne fusson le" on the phone. */
-  const leftBlocked = new Set<string>()
+  /** The blocked commands the owner answered "Ne fusson le" on the phone: the panel, its questionId and its choiceId. */
+  const leftBlocked = new Map<string, { asked: string; choice: string }>()
   let seenFar: { at: number; words: boolean; picks: boolean; far: Far } | null = null
   /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
   async function far(words: boolean, mayPick: boolean): Promise<Far | null> {
@@ -2725,9 +2725,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const choices = new Map<string, Choice>()
       if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id, true).catch(() => null); if (c) choices.set(w.id, c) }))
       // What the owner left blocked is no question any more, for as long as it stands there.
-      const idOf = (w: BlueWaiting): string | null => { const a = agents.find((x) => x.id === w.id), c = choices.get(w.id); return a && c ? choiceId(a, c.text) : null }
-      if (words && mayPick) for (const id of leftBlocked) if (!mine.some((w) => idOf(w) === id)) leftBlocked.delete(id)
-      const open = mine.filter((w) => !leftBlocked.has(idOf(w) ?? ''))
+      for (const [panel, left] of leftBlocked) {
+        const a = agents.find((x) => x.id === panel), c = choices.get(panel)
+        if (!a || !waiting.some((w) => w.id === panel && questionId(w) === left.asked) || (c && choiceId(a, c.text) !== left.choice)) leftBlocked.delete(panel)
+      }
+      const open = mine.filter((w) => !leftBlocked.has(w.id))
       const known = seenProjects?.all ?? []
       const seen = farOf(agents, waiting, open, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
       const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
@@ -2773,12 +2775,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!agent || !open || !showsWhole(open) || choiceId(agent, open.text) !== id) continue
       if (!open.options.some((o) => o.key === digit)) throw new UserError('Ennél a kérdésnél nincs ilyen válasz.')
       const task = taskId(agent)
-      try { await m.choose(w.id, digit, open.text, (there) => may() && taskId(there) === task) } catch (err) {
+      try { await m.choose(w.id, digit, open.text, (there) => may() && taskId(there) === task, !!open.blocked) } catch (err) {
         main.log('blue: phone choice', err)
-        if (err instanceof NotTaken) throw new UserError('Elküldtem a választ, de a kérdés még ott áll. Nézd meg a gépnél.')
+        if (err instanceof NotTaken) throw new UserError('Elküldtem a választ, de nem látom, hogy elfogadta-e. Nézd meg a gépnél.')
         throw new UserError('Nem sikerült: lehet, hogy a kérdés már nincs ott, vagy valaki épp görget az ablakában.')
       }
-      if (open.blocked && digit === LEAVE_IT) leftBlocked.add(id)
+      if (open.blocked && digit === LEAVE_IT) leftBlocked.set(w.id, { asked: questionId(w), choice: id })
       seenFar = null
       return
     }

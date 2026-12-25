@@ -10,7 +10,7 @@ import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { createShells, type Shells } from './shells'
-import { wants } from './waiting'
+import { BLOCKED_TOP, blockedBox, wants } from './waiting'
 
 export interface MachineAgent {
   /** "tmux:<server>:%12" or "fcc:<worker id>" */
@@ -60,15 +60,16 @@ export interface Machine extends Shells {
   /** The open choice of a panel that stands before a prompt: its text and options, or null. `blocked`: also what auto mode has
    *  blocked and only its owner may run (parseBlocked); never for BLUE's own tools. */
   prompt(id: string, blocked?: boolean): Promise<Prompt | null>
-  /** Presses the key of one option, only while exactly the same prompt is still on the screen. `still` as for interrupt. */
-  choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean): Promise<void>
+  /** Presses the key of one option, only while exactly the same prompt is still on the screen. `still` as for interrupt. `blocked`:
+   *  the prompt was auto mode's own question; without it that one is never answered, whatever its words. */
+  choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean, blocked?: boolean): Promise<void>
   /** Closes a panel BLUE itself opened; any other one is refused. */
   close(id: string): Promise<void>
 }
 /** send() throws this while the owner is typing or scrolling there, or the input line is not visible: worth trying again later. */
 export class PanelBusy extends Error {}
 
-/** choose() throws this when the keys went out and the question did not go away. */
+/** choose() throws this when the keys went out, but the question did not go away or could not be looked at any more. */
 export class NotTaken extends Error {}
 
 /** open() throws this for every failure after the new panel was opened: its agent may still run there. */
@@ -233,9 +234,10 @@ export function parsePrompt(screen: string): Prompt | null {
 /** The two answers to what auto mode has blocked. The second presses nothing: the command stays blocked. */
 export const RUN_ONCE = '1', LEAVE_IT = '2'
 const BLOCKED_OPTIONS = [{ key: RUN_ONCE, label: 'Futtatás most, csak egyszer' }, { key: LEAVE_IT, label: 'Ne fusson le' }]
-const BLOCKED_TOP = /^\s*╭[─\s]*(run anyway\?.*?)[─╮\s]*$/i
-/** Claude Code cut something: not the whole command. */
-const CUT = /…|\+\s*\d+\s+(?:more\s+)?lines?\b|\btruncated\b/i
+/** Claude Code cut something: not the whole command. Better one too many at the computer. */
+const CUT = /…|\.\.\.\s*$|\b\d+\s+(?:more|hidden)\b|\b\d+\s+(?:\w+\s+)?(?:lines?|char(?:acter)?s?)\b|\b(?:truncated|hidden|not shown)\b/im
+/** The part of the keys line that belongs to Ctrl+X O says "once", and nothing wider: the owner can give the keys other meanings. */
+const onceKey = (keys: string): boolean => keys.split(/[·•,|]|\s{2,}/).some((k) => /ctrl\+x o\b/i.test(k) && k.match(/ctrl\+/gi)?.length === 1 && /\bonce\b/i.test(k) && !/always|session|project/i.test(k))
 
 /**
  * Auto mode's own question, "Run anyway?", or null when it is not certainly there and whole. It has no numbers: a box above
@@ -245,21 +247,13 @@ const CUT = /…|\+\s*\d+\s+(?:more\s+)?lines?\b|\btruncated\b/i
 export function parseBlocked(screen: string): Prompt | null {
   if (busy(screen)) return null
   const lines = screen.split('\n').map((l) => l.trimEnd()).filter(Boolean)
-  const tops = lines.flatMap((l, i) => BLOCKED_TOP.test(l) ? [i] : [])
-  // Two of them: an agent can write one that looks like it.
-  if (tops.length !== 1) return null
-  const [top] = tops
-  let end = top + 1
-  while (/^\s*│/.test(lines[end] ?? '')) end++
-  const input = lines.map((l) => /^\s*[❯›]/.test(l)).lastIndexOf(true)
-  if (!/^\s*╰/.test(lines[end] ?? '') || input <= end || !RULE.test(lines[input - 1]) || !lines.slice(input + 1).some((l) => RULE.test(l))) return null
-  // Something was said after it: an old one.
-  if (lines.slice(end + 1, input).some((l) => /^\s*[●⏺❯›]/.test(l))) return null
-  const body = lines.slice(top + 1, end).map((l) => l.replace(/^\s*│/, '').replace(/│$/, '').trim()).filter(Boolean)
+  const box = blockedBox(lines)
+  // Two of them on one screen: an agent has written one that looks like it. The owner looks for themselves.
+  if (!box || box.top < 0 || lines.filter((l) => /╭.*run anyway\?/i.test(l)).length !== 1) return null
+  const body = lines.slice(box.top + 1, box.end).map((l) => l.replace(/^ ?│/, '').replace(/│$/, '').trim()).filter(Boolean)
   // A box with a bottom line of its own has the keys above it. They stay in the text: a line in there may be the command's.
-  const keys = /[\p{L}\d]/u.test(lines[end]) ? lines[end] : body.at(-1) ?? ''
-  if (!/ctrl\+x o\b/i.test(keys) || !/\bonce\b/i.test(keys)) return null
-  const text = [BLOCKED_TOP.exec(lines[top])![1], ...body].join('\n')
+  if (!onceKey(/[\p{L}\d]/u.test(lines[box.end]) ? lines[box.end] : body.at(-1) ?? '')) return null
+  const text = [BLOCKED_TOP.exec(lines[box.top])![1], ...body].join('\n')
   return body.length && !CUT.test(text) && whole(text, 4000) ? { text, options: BLOCKED_OPTIONS, blocked: true } : null
 }
 
@@ -511,18 +505,19 @@ export function createMachine(deps: MachineDeps): Machine {
     async prompt(id, blocked = false) {
       return (await find(id)).kind === 'worker' ? null : promptOf(id, blocked)
     },
-    choose: (id, key, text, still = () => true) => inTurn(async () => {
+    choose: (id, key, text, still = () => true, blocked = false) => inTurn(async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane)) throw new Error('Its owner is scrolling in that panel right now. Try later.')
-      const now = await promptOf(id, true)
-      if (!now || now.text !== text) throw new Error('That question is not on the screen any more. Look again.')
+      const now = await promptOf(id, blocked)
+      if (!now || now.text !== text || !!now.blocked !== blocked) throw new Error('That question is not on the screen any more. Look again.')
       if (!now.options.some((o) => o.key === key)) throw new Error('There is no such option in this question.')
       if (!still(agent)) throw new Error(STOPPED)
       if (now.blocked) {
         if (key !== RUN_ONCE) return
         await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o'])
-        for (const until = Date.now() + ANSWER_WAIT; (await promptOf(id, true))?.text === text;) {
+        const there = (): Promise<Prompt | null> => promptOf(id, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
+        for (const until = Date.now() + ANSWER_WAIT; (await there())?.text === text;) {
           if (Date.now() >= until) throw new NotTaken('The question still stands there.')
           await new Promise((done) => setTimeout(done, 150))
         }

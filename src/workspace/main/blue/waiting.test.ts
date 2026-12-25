@@ -45,6 +45,15 @@ test('a pipe at the start of a line of the command is not taken for the border',
   assert.equal(wants(screen('● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x 2>&1\n│ | tail -4\n╰ ctrl+x o once'))?.text, 'Run anyway? Auto mode blocked it\npnpm x 2>&1\n| tail -4')
 })
 
+test('what auto mode has blocked is seen however long the command is, also when its first lines are gone', () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `│ echo ${i}`).join('\n')
+  const long = screen(`● Futtatom.\n╭ Run anyway? Auto mode blocked it\n${rows}\n╰ ctrl+x o once`)
+  assert.match(wants(long)!.text, /^Run anyway\? Auto mode blocked it\necho 0\necho 1\n/)
+  assert.deepEqual([wants(long)!.kind, wants(long.split('\n').slice(6).join('\n'))?.kind], ['permission', 'permission'])
+  // Answered or passed by: the agent has gone on.
+  assert.equal(wants(screen(`● Futtatom.\n╭ Run anyway? Auto mode blocked it\n${rows}\n╰ ctrl+x o once\n● Kész.${'\n  sor'.repeat(20)}`)), null)
+})
+
 test('neither a suggestion nor a recap is part of the question', () => {
   assert.equal(wants(screen('● Futtatom.\n╭ Run anyway? Auto mode blocked it\n│ pnpm x', '❯ igen, mehet'))?.text, 'Run anyway? Auto mode blocked it\npnpm x')
   assert.equal(wants(screen('● Kiadjam most?\n※ recap: the goal was a release,\n  next you decide.'))?.text, 'Kiadjam most?')

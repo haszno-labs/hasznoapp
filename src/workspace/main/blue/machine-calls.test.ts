@@ -610,6 +610,9 @@ test('what auto mode has blocked is run once or left from the phone; left, it is
   r.knobs.skew += 60_000
   await until(t, () => r.phone.state?.questions?.[0]?.options !== undefined)
   const [q] = r.phone.state!.questions!
+  // BLUE's own tools do not see it.
+  assert.match((await r.tool('prompt_machine', { id: WANTS.id })).content[0]!.text!, /[Nn]o /)
+  assert.equal((await r.tool('choose_machine', { id: WANTS.id, key: '1', why: 'Mehet.' })).isError, true)
   // Only what the server takes: nothing says how it is answered.
   assert.deepEqual(q, { id: q!.id, name: q!.name, kind: 'permission', text: BLOCKED.text, options: BLOCKED.options })
   r.knobs.inbox.push({ id: id(61), kind: 'choose', text: '2', shop: null, ask: q!.id })
