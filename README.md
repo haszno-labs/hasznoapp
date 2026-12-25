@@ -86,6 +86,8 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - BLUE látja azokat a tmux-paneleket, amelyekben Claude Code vagy Codex fut, és a futó `fcc-worker` munkásokat, ha van ilyen a gépen.
   Üzenhet is nekik, de alapból minden üzenetét te hagyod jóvá; a **Kérdezés nélkül üzenhet** kapcsolóval ezt átadhatod neki. Csak annak az
   ügynöknek ír, amelyik épp a panel előterében fut, és csak üres beviteli sorba ír: engedélykérésre, sima terminálba és a te félbehagyott szövegedbe nem. Minden üzenete a naplóban látszik.
+- Ha van a gépen cue, minden Claude Code-nál látja a **cue-profilt és a Claude-fiókot**, az újat pedig a mappa profiljával indítja, menü nélkül. Kérésedre más profillal vagy fiókkal is; ez rajta van a jóváhagyó kártyán.
+- Ha van a gépen gx, BLUE megnézi, **mi fut és mi vár**: a szabad memóriát, a helyi és a szerveres ellenőrzések sorát, és hogy egy repóban mi áll beolvasztásra. Csak olvassa ezeket.
 - Ha telepítve van az [ego-browser](https://github.com/opencue/agenticbrowser), BLUE ott is főnök: látja, melyik ügynök milyen oldalon dolgozik, a saját ikonjával
   üzen nekik, és megállíthatja azt, amelyik rossz irányba megy. A kapcsoló ezt a jogot is adja és veszi el.
 - BLUE magától is szól: a **Nézd át** gombbal (vagy ha kéred, minden reggel) átnézi a webshopot, semmin nem változtat, és javaslatokat tesz. Csak az indul el, amire rábólintasz. Ilyenkor a gép többi részét nem látja.
