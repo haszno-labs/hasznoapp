@@ -12,7 +12,7 @@ import type { BlueMachineAsk, BlueState, BlueWaiting, ProviderUsage, WorkspaceMa
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import type { Shot } from './look'
-import { PanelBusy, type Machine, type MachineAgent } from './machine'
+import { PanelBusy, type Machine, type MachineAgent, type Prompt } from './machine'
 import type { PhoneState } from './phone'
 
 /** Kept from before any mock, so real programs and sockets get their time. */
@@ -95,7 +95,7 @@ esac
   mkdirSync(path.join(box, 'blue'))
   writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: free, ...o.state }))
 
-  const knobs: { /** What comes out of the filming; none: it is not possible here. */ film?: Buffer; shells: Shell[]; /** How the next command ends; null: it runs on. */ exit: number | null; /** What haszno.com has of the owner's picture. */ ownerPicture?: Buffer; /** What the agents ask, and what BLUE thinks of it. */ waiting: BlueWaiting[]; thought: string; /** Holds every thought back. */ thinking?: Promise<void>; agents: MachineAgent[]; busy: number; choice: typeof CHOICE | null; hold: Promise<void>; phone: boolean; broken: string; /** More projects in the app. */ projects: { name: string; path: string }[]; screen: string; /** Free bytes; null: not known. */ free: number | null; /** The plan usage the app itself knows. */ plans: ProviderUsage[]; /** What Haszno has of the Claude accounts: name and used %. */ accountUse: Record<string, number>; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string; picture?: true }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
+  const knobs: { /** What comes out of the filming; none: it is not possible here. */ film?: Buffer; shells: Shell[]; /** How the next command ends; null: it runs on. */ exit: number | null; /** What haszno.com has of the owner's picture. */ ownerPicture?: Buffer; /** What the agents ask, and what BLUE thinks of it. */ waiting: BlueWaiting[]; thought: string; /** Holds every thought back. */ thinking?: Promise<void>; agents: MachineAgent[]; busy: number; choice: Prompt | null; hold: Promise<void>; phone: boolean; broken: string; /** More projects in the app. */ projects: { name: string; path: string }[]; screen: string; /** Free bytes; null: not known. */ free: number | null; /** The plan usage the app itself knows. */ plans: ProviderUsage[]; /** What Haszno has of the Claude accounts: name and used %. */ accountUse: Record<string, number>; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string; picture?: true }[]; /** The agent browser is installed. */ ego: boolean; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
     { shells: [], exit: 0, waiting: [], thought: '', agents: [agent(1), agent(2)], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', projects: [], screen: 'első sor\nKész: három fájl', free: null, plans: [], accountUse: {}, skew: o.at ? o.at.getTime() - Date.now() : 0, token: 'haszno_kulcs', inbox: [], ego: false, pictureStatus: 204, shop: async () => undefined }
   /** What the phone's side got: the last state sent, and the answers to its commands. */
   const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[]; fetched: string[] } = { acks: [], pictures: [], fetched: [] }
@@ -127,8 +127,9 @@ esac
       calls.push(['interrupt', id])
     },
     stopWorker: async (id) => { calls.push(['stopWorker', id]) },
-    prompt: async () => knobs.choice,
-    choose: async (id, key, text, still) => {
+    prompt: async (_id, blocked) => knobs.choice?.blocked && !blocked ? null : knobs.choice,
+    choose: async (id, key, text, still, blocked) => {
+      if (!!knobs.choice?.blocked !== !!blocked) throw new Error('Not that kind of question.')
       await knobs.hold
       const there = knobs.agents.find((a) => a.id === id)
       if (still && !(there && still(there))) throw new Error('Stopped.')
@@ -175,6 +176,7 @@ esac
     fetch: (async (url: string, init: RequestInit) => {
       if (url.endsWith('/api/auth/ai-usage')) return Response.json({ usage: Object.entries(knobs.accountUse).map(([account, usedPct]) => ({ provider: 'claude', account, fiveHour: { usedPct, resetsAt: null }, weekly: null, reportedAt: '2026-12-25T10:00:00.000Z' })) })
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      if (url.endsWith('/api/blue/device/wait')) return new Response(null, { status: 404 })
       if (url.includes('/api/blue/device/picture/')) {
         phone.fetched.push(url)
         return knobs.ownerPicture ? new Response(new Uint8Array(knobs.ownerPicture)) : new Response(null, { status: 404 })

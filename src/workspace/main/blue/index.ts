@@ -23,10 +23,10 @@ import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
-  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
+  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
-import { createMachine, hideSecrets, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
+import { createMachine, hideSecrets, LEAVE_IT, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
@@ -47,13 +47,15 @@ import { createWatch } from './watch'
 import { createWork, forBlue, placeIn, type Stand } from './work'
 
 const TICK_MS = 1500
+/** While the phone page is open, BLUE's answer is looked for at these times too, between two looks at the panels. */
+const BETWEEN_MS = [500, 1000]
 const MESSAGES_MAX = 300
 const TOOLS_MS = 7000
 const GONE = 'Ez a kérés már nem érvényes.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
-/** How long the panels shown on the phone are good. */
-const FAR_MS = 5000
+/** How long the panels shown on the phone are good: less than the open phone page's three seconds, so every regular sync looks anew. */
+const FAR_MS = 2500
 const PROJECTS_MS = 60_000
 /** How often GitHub is asked for the owner's open pull requests while the phone may see them. */
 const PULLS_MS = 120_000
@@ -325,6 +327,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }))
     // The agents have no file tools; this also closes the way of a file named in a message.
     const settings = JSON.parse(claudeSettings(dir, null)) as { hooks: Record<string, unknown> }
+    settings.hooks.UserPromptSubmit = [{ hooks: [{ type: 'command', command: promptHook(dir), timeout: 60 }] }]
+    rmSync(path.join(dir, 'ready'), { force: true })
     // What BLUE wrote at the end of its turn: before "done", so that it is there when the app looks.
     if (agent.id === BLUE_ID) settings.hooks.Stop = [{ hooks: [{ type: 'command', command: answerHook(dir) }] }]
     put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
@@ -2204,6 +2208,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             await new Promise((done) => setTimeout(done, 1000))
           }
         }
+        // From here its first message may go on (promptHook).
+        const r = run()
+        if (r) try { writeFileSync(path.join(dirOf(r.id, id), 'ready'), '', { mode: 0o600 }) } catch (err) { main.log('blue: ready', err) }
         return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && mayLeaveShop() ? MACHINE_TOOLS : []), ...(id === BLUE_ID && mayLeaveShop() && mayUseTerminal() ? TERMINAL_TOOLS : []), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
       },
       async call(id, name, args) {
@@ -2293,9 +2300,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
     } catch (err) { main.log('blue: watch', err) } finally { looking = false }
   }
+  /** Only the time of one file is read. */
+  function answerSoon(): void {
+    const r = run()
+    if (r && r.state !== 'stopped' && !disposed && !looking && !starting && blueRuns() && !starts.has(BLUE_ID)) showAnswer(r)
+  }
   function watchPanels(): void {
     if (ticker) clearInterval(ticker)
-    ticker = setInterval(() => void look(), TICK_MS)
+    ticker = setInterval(() => {
+      void look()
+      if (phone?.watched()) for (const ms of BETWEEN_MS) setTimeout(answerSoon, ms).unref()
+    }, TICK_MS)
     ticker.unref()
   }
 
@@ -2768,26 +2783,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     return now() - seenPulls.okAt < PULLS_GOOD_MS ? seenPulls.list : []
   }
-  const standing = createStanding(now)
+  const standing = createStanding(now, () => phone?.watched() === true)
   const panelClock = createClock(now), teamClock = createClock(now)
+  /** The blocked commands the owner answered "Ne fusson le" on the phone: the panel, its questionId and its choiceId. */
+  const leftBlocked = new Map<string, { asked: string; choice: string }>()
   let seenFar: { at: number; words: boolean; picks: boolean; far: Far; agents: MachineAgent[] } | null = null
-  /** Looked at anew every few seconds only: the open phone page asks every three. Null when the computer cannot be seen. */
+  /** Looked at anew every few seconds only: while things change, the open phone page is told every second. Null when the computer cannot be seen. */
   async function far(words: boolean, mayPick: boolean): Promise<Far | null> {
     if (seenFar && seenFar.words === words && seenFar.picks === mayPick && now() - seenFar.at < FAR_MS) return seenFar.far
     try {
       const m = await machine()
       const [agents, waiting] = await Promise.all([m.list(), m.waiting()])
+      if (saved.machineAnswers && phone?.watched()) await answers.look(waiting)
       // What BLUE answers by itself goes to the owner only when it has left it to them.
       const left = new Set(answers.open().map((o) => o.id))
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
       // Their last words are read in the background; one of the next looks has them.
       if (words) { watch.refresh(agents.filter((a) => a.kind !== 'worker' || a.state === 'running').map((a) => a.id)); await projectNames() }
       const choices = new Map<string, Choice>()
-      if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id).catch(() => null); if (c) choices.set(w.id, c) }))
+      if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id, true).catch(() => null); if (c) choices.set(w.id, c) }))
+      // What the owner left blocked is no question any more, for as long as it stands there.
+      for (const [panel, left] of leftBlocked) {
+        const a = agents.find((x) => x.id === panel), c = choices.get(panel)
+        if (!a || !waiting.some((w) => w.id === panel && questionId(w) === left.asked) || (c && choiceId(a, c.text) !== left.choice)) leftBlocked.delete(panel)
+      }
+      const open = mine.filter((w) => !leftBlocked.has(w.id))
       const all = seenProjects?.all ?? []
       // An agent in a tree the app made works in the project the tree was made from.
       const known = [...all, ...(words ? await trees.list() : []).map((t) => ({ path: t.path, name: all.find((p) => p.path === t.root)?.name ?? path.basename(t.root) }))]
-      const seen = farOf(agents, waiting, mine, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
+      const seen = farOf(agents, waiting, open, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
       const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
       seenFar = { at: now(), words, picks: mayPick, agents, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
       return seenFar.far
@@ -2833,14 +2857,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [agents, waiting] = await Promise.all([m.list(), m.waiting()])
     for (const w of waiting.filter((x) => x.kind === 'permission')) {
       const agent = agents.find((a) => a.id === w.id)
-      const open = agent && await m.prompt(w.id).catch(() => null)
+      const open = agent && await m.prompt(w.id, true).catch(() => null)
       if (!agent || !open || !showsWhole(open) || choiceId(agent, open.text) !== id) continue
       if (!open.options.some((o) => o.key === digit)) throw new UserError('Ennél a kérdésnél nincs ilyen válasz.')
       const task = taskId(agent)
-      try { await m.choose(w.id, digit, open.text, (there) => may() && taskId(there) === task) } catch (err) {
+      try { await m.choose(w.id, digit, open.text, (there) => may() && taskId(there) === task, !!open.blocked) } catch (err) {
         main.log('blue: phone choice', err)
+        if (err instanceof NotTaken) throw new UserError('Elküldtem a választ, de nem látom, hogy elfogadta-e. Nézd meg a gépnél.')
         throw new UserError('Nem sikerült: lehet, hogy a kérdés már nincs ott, vagy valaki épp görget az ablakában.')
       }
+      if (open.blocked && digit === LEAVE_IT) leftBlocked.set(w.id, { asked: questionId(w), choice: id })
       seenFar = null
       return
     }

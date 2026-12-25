@@ -25,7 +25,12 @@ const SHOPS_MS = 10 * 60_000
 const POLL_MS = 20_000
 /** The phone page is open while the server asks for a sync this often. */
 const ACTIVE_MS = 5000
+/** Changes on the computer bring at most one sync in this time. */
 const SOON_MS = 1000
+/** The server holds a wait for about 25 seconds. */
+const WAIT_MS = 35_000
+/** A wait that ends sooner than this without news was not held: the next one is not sent at once. */
+const HELD_MS = 5000
 /** How often a changed key is looked for while there is nothing to ask the server. */
 const KEY_MS = 5000
 const BACKOFF_MAX = 60_000
@@ -266,6 +271,8 @@ export interface Phone {
   set(on: boolean): Promise<void>
   /** Something the phone shows may have changed. */
   poke(): void
+  /** The owner has the phone page open. */
+  watched(): boolean
   /** The app is closing: nothing more starts, the link stays. */
   dispose(): void
 }
@@ -279,8 +286,16 @@ export function createPhone(deps: PhoneDeps): Phone {
   let lastSent: string | null = null, syncedAt = -Infinity
   let started = false
   let pollMs = POLL_MS, fails = 0, refused = false
-  let inFlight = false, dirty = false
+  /** dirty: something changed during the sync. urgent: the next one must not wait at all. */
+  let inFlight = false, dirty = false, urgent = false, beganAt = -Infinity
   let cancel: (() => void) | null = null, dueAt = Infinity
+  /** The request the server holds until there is something to fetch. It carries no data: what comes is fetched by the sync. */
+  let held: AbortController | null = null
+  let waitFails = 0, waitAfter = -Infinity
+  /** The server had nobody to hold for: until this, or until the phone page is open. */
+  let againAt = -Infinity, cancelAgain: (() => void) | null = null
+  /** How often the server has called in a row without a new command, and how long it is not listened to for that. */
+  let calls = 0, calmUntil = -Infinity
   /** Handled ids whose answer the server has not got yet. */
   const due = new Set<string>()
   const queued = new Set<string>()
@@ -301,6 +316,7 @@ export function createPhone(deps: PhoneDeps): Phone {
 
   const url = (p: string): string => new URL(p, deps.origin).href
   function show(next: PhoneLink, why: string | null = null): void {
+    if (next !== 'connected') unhold()
     if (link === next && note === why) return
     link = next
     note = why
@@ -316,8 +332,20 @@ export function createPhone(deps: PhoneDeps): Phone {
     dueAt = deps.now() + ms
     cancel = deps.later(tick, ms)
   }
+  function unhold(): void {
+    held?.abort()
+    held = null
+    cancelAgain?.()
+    cancelAgain = null
+  }
   function reset(): void {
     epoch++
+    unhold()
+    waitFails = 0
+    waitAfter = -Infinity
+    againAt = -Infinity
+    calls = 0
+    calmUntil = -Infinity
     due.clear()
     queued.clear()
     lastSent = null
@@ -336,9 +364,58 @@ export function createPhone(deps: PhoneDeps): Phone {
     picturesAfter = -Infinity
   }
   function poke(): void {
-    if (!on || dead || link !== 'connected' || pollMs > ACTIVE_MS) return
+    if (!watched()) return
     if (inFlight) { dirty = true; return }
-    if (dueAt - deps.now() > SOON_MS) schedule(SOON_MS)
+    const ms = soon()
+    if (dueAt - deps.now() > ms) schedule(ms)
+  }
+  const watched = (): boolean => on && !dead && link === 'connected' && pollMs <= ACTIVE_MS
+  /** At once, unless the last sync began less than a second ago. */
+  const soon = (): number => Math.max(0, beganAt + SOON_MS - deps.now())
+  /** A sync now: the server has something, or waits for an answer. */
+  function hurry(): void {
+    if (!on || dead || link !== 'connected') return
+    if (inFlight) urgent = true
+    else schedule(0)
+  }
+
+  /** Begun by every sync that went well, unless one is held already. So the syncs are the clock of the pauses, and a
+   *  server that calls again and again cannot make a tight loop. */
+  function hold(): void {
+    const token = key
+    if (held || !on || dead || !token || deps.key() !== token || deps.now() < Math.max(waitAfter, calmUntil, againAt)) return
+    const mine = held = new AbortController(), began = deps.now()
+    void (async () => {
+      const res = await deps.fetch(url('/api/blue/device/wait'), {
+        method: 'POST', redirect: 'error', signal: AbortSignal.any([mine.signal, AbortSignal.timeout(WAIT_MS)]), headers: { authorization: `Bearer ${token}` }
+      })
+      const body: unknown = res.status === 200 ? await res.json() : null
+      if (mine.signal.aborted) return
+      if (res.status === 404) { held = null; waitAfter = deps.now() + NO_PICTURES_MS; return } // an older server
+      // A refused key is the sync's to notice.
+      if (!isObject(body) || typeof body.now !== 'boolean') throw new Error(`wait ${res.status}`)
+      held = null
+      waitFails = 0
+      if (body.now) {
+        if (++calls > 1) calmUntil = deps.now() + Math.min(BACKOFF_MAX, 1000 * 2 ** Math.min(calls, 10))
+        return hurry()
+      }
+      calls = 0
+      if (typeof body.again === 'number' && body.again > 0) {
+        // Asked again on a clock of its own: this costs the computer nothing, a sync looks at every panel.
+        const ms = Math.min(3600, Math.max(3, body.again)) * 1000
+        againAt = deps.now() + ms
+        cancelAgain?.()
+        cancelAgain = deps.later(() => { againAt = -Infinity; hold() }, ms)
+      }
+      else if (deps.now() - began < HELD_MS) waitAfter = deps.now() + HELD_MS
+      else hold()
+    })().catch((err) => {
+      if (mine.signal.aborted) return
+      held = null
+      waitAfter = deps.now() + Math.min(BACKOFF_MAX, 2500 * 2 ** Math.min(++waitFails, 10))
+      deps.log('blue: phone wait', err)
+    })
   }
 
   /** For ten minutes, and beside the sync: a list that is slow or fails holds up nothing. */
@@ -419,6 +496,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (link === 'off' || link === 'nokey' || link === 'refused') show('connecting')
     loadShops(token)
     dirty = false
+    urgent = false
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
     if (deps.now() < workUntil) delete state.work
@@ -485,13 +563,17 @@ export function createPhone(deps: PhoneDeps): Phone {
     lastSent = json
     syncedAt = deps.now()
     for (const a of acks) due.delete(a.id)
+    const wasOpen = pollMs <= ACTIVE_MS
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
+    if (!wasOpen && pollMs <= ACTIVE_MS) againAt = -Infinity
     show('connected')
     sendPictures(view.messages.flatMap((m) => m.picture ?? []), token)
     for (const raw of (body.commands as unknown[]).slice(0, COMMANDS_MAX)) {
       const c = parseCommand(raw)
-      if (c) take(c, token, askedAt)
+      if (c && take(c, token, askedAt)) { calls = 0; calmUntil = -Infinity }
     }
+    // Else the sync that follows at once does it.
+    if (!urgent) hold()
     return pollMs
   }
 
@@ -499,26 +581,28 @@ export function createPhone(deps: PhoneDeps): Phone {
     clear()
     if (!on || dead || inFlight) return
     inFlight = true
+    beganAt = deps.now()
     net = net.then(sync).catch((err) => { deps.log('blue: phone', err); return POLL_MS }).then((wait) => {
       inFlight = false
-      if (on && !dead) schedule(dirty && link === 'connected' && pollMs <= ACTIVE_MS ? Math.min(wait, SOON_MS) : wait)
+      if (on && !dead) schedule(urgent && link === 'connected' ? 0 : dirty && watched() ? Math.min(wait, soon()) : wait)
     })
   }
 
-  /** The server repeats a command until it has the answer; it runs once. */
-  function take(c: PhoneCommand, token: string, askedAt: number): void {
-    if (queued.has(c.id) || running === c.id) return
+  /** The server repeats a command until it has the answer; it runs once. True for one not seen before. */
+  function take(c: PhoneCommand, token: string, askedAt: number): boolean {
+    if (queued.has(c.id) || running === c.id) return false
     const known = deps.memory.find(c.id)
     if (known) {
       // Written down and never finished: the app stopped in the middle, and it must not run again.
       if (known.ok === null) deps.memory.remember({ id: c.id, ok: false, error: 'Az app közben leállt, ezért nem biztos, hogy BLUE megkapta. Nézd meg, és ha kell, küldd el újra.' })
       due.add(c.id) // goes with the next sync
-      return
+      return false
     }
     if (c.kind === 'stop') stops++
     const mine = epoch, seen = stops
     queued.add(c.id)
     work = work.then(() => execute(c, token, mine, seen, askedAt)).catch((err) => deps.log('blue: phone command', err))
+    return true
   }
 
   async function execute(c: PhoneCommand, token: string, mine: number, seen: number, askedAt: number): Promise<void> {
@@ -549,7 +633,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     deps.memory.remember(result)
     if (!same()) return
     due.add(c.id)
-    poke()
+    hurry()
   }
 
   return {
@@ -589,9 +673,11 @@ export function createPhone(deps: PhoneDeps): Phone {
       return net
     },
     poke,
+    watched,
     dispose() {
       dead = true
       clear()
+      unhold()
       dropUploads.abort()
     }
   }

@@ -23,15 +23,26 @@ function rig(disk: PhoneHandled[] = []) {
   let now = 0
   let timers: { at: number; fn: () => void }[] = []
   const sent: Sent[] = []
+  /** The waits the server was asked to hold; end answers one. Without `waits` the server is an older one that knows none. */
+  const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
-    { messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneState['messages']; panels?: PhoneState['panels']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
+    { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
     key: () => knobs.key,
     fetch: (async (url: string, init: RequestInit) => {
       assert.equal(init.redirect, 'error')
+      if (url.endsWith('/api/blue/device/wait')) {
+        assert.deepEqual([init.method, init.body], ['POST', undefined])
+        return new Promise<Response>((done, fail) => {
+          init.signal!.addEventListener('abort', () => fail(init.signal!.reason as Error))
+          const end = (body: unknown, status = 200): void => done(new Response(JSON.stringify(body), { status }))
+          held.push({ at: now, key: (init.headers as Record<string, string>).authorization.slice(7), signal: init.signal!, end })
+          if (!knobs.waits) end({}, 404)
+        })
+      }
       const s: Sent = { method: init.method!, url, key: (init.headers as Record<string, string>).authorization.slice(7), body: init.body ? JSON.parse(init.body as string) as Sent['body'] : undefined as never }
       sent.push(s)
       return knobs.respond(s)
@@ -65,7 +76,7 @@ function rig(disk: PhoneHandled[] = []) {
     now = end
     await settle()
   }
-  const t = Object.assign(knobs, { sent, ran, disk, phone, pass, on: async (): Promise<void> => { await phone.set(true); await pass(0) } })
+  const t = Object.assign(knobs, { sent, held, ran, disk, phone, pass, on: async (): Promise<void> => { await phone.set(true); await pass(0) } })
   return t
 }
 
@@ -371,6 +382,153 @@ test('the state goes only when it changed, soon only while the phone looks, and 
   assert.equal(t.sent.length, 6)
 })
 
+test('told by the server, the sync goes at once, brings the command, and its answer goes at once too', async () => {
+  const t = rig()
+  t.waits = true
+  t.respond = () => answer([], 20)
+  await t.on()
+  assert.deepEqual([t.sent.length, t.held.length, t.held[0].key], [1, 1, 'k1'])
+  await t.pass(7000)
+  t.respond = (s) => answer(s.body.acks.length ? [] : [say(A)], 20)
+  t.held[0].end({ now: true })
+  await t.pass(0)
+  assert.deepEqual([t.ran.map((r) => r.id), t.sent.length, t.sent[2].body.acks], [[A], 3, [{ id: A, ok: true }]])
+  // Held again, once; the polling goes on beside it.
+  assert.equal(t.held.length, 2)
+  await t.pass(20_000)
+  assert.deepEqual([t.sent.length, t.held.length, t.held[1].signal.aborted], [4, 2, false])
+})
+
+test('told while a sync is under way: another one follows it', async () => {
+  const t = rig()
+  t.waits = true
+  await t.on()
+  let release!: (r: Response) => void
+  t.respond = () => new Promise<Response>((done) => { release = done })
+  await t.pass(3000)
+  t.held[0].end({ now: true })
+  await t.pass(0)
+  assert.equal(t.sent.length, 2)
+  t.respond = () => answer([say(A)])
+  release(answer())
+  await t.pass(0)
+  assert.deepEqual(t.ran.map((r) => r.id), [A])
+})
+
+test('nothing for a while: waited again at once; not before the time the server gives', async () => {
+  const t = rig()
+  t.waits = true
+  await t.on()
+  await t.pass(25_000)
+  t.held[0].end({ now: false })
+  await t.pass(0)
+  assert.equal(t.held.length, 2)
+  t.held[1].end({ now: false, again: 60 })
+  await t.pass(59_000)
+  assert.equal(t.held.length, 2)
+  await t.pass(5000)
+  assert.equal(t.held.length, 3)
+})
+
+test('nobody to hold for: the page that opens ends that pause', async () => {
+  const t = rig()
+  t.waits = true
+  t.respond = () => answer([], 20)
+  await t.on()
+  t.held[0].end({ now: false, again: 5 })
+  await t.pass(5000)
+  // Asked again without a sync; told that the page is open, it syncs at once.
+  assert.deepEqual([t.held.length, t.sent.length], [2, 1])
+  t.held[1].end({ now: true })
+  await t.pass(0)
+  assert.deepEqual([t.held.length, t.sent.length], [3, 2])
+  t.held[2].end({ now: false, again: 60 })
+  await t.pass(15_000)
+  assert.equal(t.held.length, 3)
+  t.respond = () => answer([], 3)
+  await t.pass(20_000)
+  assert.equal(t.held.length, 4)
+  // While it is open, the time the server gives stands.
+  t.held[3].end({ now: false, again: 60 })
+  await t.pass(30_000)
+  assert.equal(t.held.length, 4)
+})
+
+test('an older server without waits is asked for one again after an hour; the polling stays as it was', async () => {
+  const t = rig()
+  await t.on()
+  await t.pass(3_590_000)
+  assert.deepEqual([t.held.length, t.sent.length, t.phone.status().link], [1, 1197, 'connected'])
+  await t.pass(20_000)
+  assert.equal(t.held.length, 2)
+})
+
+test('a server that calls or lets go all the time makes no tight loop', async () => {
+  for (const [body, status, most] of [[{ now: true }, 200, 15], [{ now: false }, 200, 101], [{}, 500, 15], [{}, 401, 15], ['x', 200, 15]] as const) {
+    const t = rig()
+    t.waits = true
+    await t.on()
+    for (let i = 0; i < 600; i++) {
+      t.held.at(-1)!.end(body, status)
+      await t.pass(1000)
+    }
+    assert.ok(t.held.length > 5 && t.held.length <= most, `${JSON.stringify(body)} ${status}: ${t.held.length}`)
+    assert.ok(t.sent.length < 215, String(t.sent.length))
+    assert.equal(t.phone.status().link, 'connected')
+  }
+})
+
+test('a new command ends the pause after calls that brought nothing', async () => {
+  const t = rig()
+  t.waits = true
+  await t.on()
+  for (const i of [0, 1]) { t.held[i].end({ now: true }); await t.pass(0) }
+  assert.equal(t.held.length, 2)
+  t.respond = (s) => answer(s.body.acks.length ? [] : [say(A)])
+  await t.pass(3000)
+  assert.deepEqual([t.ran.length, t.held.length], [1, 3])
+})
+
+test('off, closing, another key and a lost link let go of the wait', async () => {
+  const off = rig(), closed = rig(), other = rig(), lost = rig()
+  for (const t of [off, closed, other, lost]) { t.waits = true; await t.on() }
+  void off.phone.set(false)
+  closed.phone.dispose()
+  other.key = 'k2'
+  lost.respond = () => { throw new TypeError('fetch failed') }
+  for (const t of [off, closed]) assert.equal(t.held[0].signal.aborted, true)
+  for (const t of [off, closed, other, lost]) await t.pass(3000)
+  for (const t of [other, lost]) assert.equal(t.held[0].signal.aborted, true)
+  assert.deepEqual([off.held.length, closed.held.length, other.held.map((h) => h.key), lost.held.length], [1, 1, ['k1', 'k2'], 1])
+  // Too late: nothing comes of it.
+  const before = off.sent.length
+  off.held[0].end({ now: true })
+  closed.held[0].end({ now: true })
+  await off.pass(60_000)
+  await closed.pass(60_000)
+  assert.deepEqual([off.sent.length, closed.sent.length], [before, 1])
+  lost.respond = () => answer()
+  await lost.pass(5000)
+  assert.equal(lost.held.length, 2)
+})
+
+test('the first change goes at once, the ones after it together, at most one sync a second', async () => {
+  const t = rig()
+  await t.on()
+  await t.pass(1500)
+  t.goal = 'egy'
+  t.phone.poke()
+  t.phone.poke()
+  await t.pass(0)
+  assert.deepEqual([t.sent.length, t.sent[1].body.state?.goal], [2, 'egy'])
+  for (let i = 0; i < 20; i++) {
+    t.goal = `cél ${i}`
+    t.phone.poke()
+    await t.pass(100)
+  }
+  assert.deepEqual([t.sent.length, t.sent[3].body.state?.goal], [4, 'cél 19'])
+})
+
 test('without a write key nothing is asked', async () => {
   const t = rig()
   t.key = null
@@ -539,8 +697,9 @@ test('from the phone only drafts; after a phone message the computer is asked ab
     socket, access: { origin: 'https://haszno.test', get: () => ({ token: 'haszno_kulcs', scope: 'write' }), connect: async () => null, openEditor: () => undefined },
     find: async (p) => p === 'tmux' ? tmux : p === 'claude' ? claude : p === 'fcc-worker' ? fcc : null, command: '', isRunning: () => false, attach: () => Promise.reject(new Error('unused')),
     haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], call: async (_t, name) => ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 }) },
-    fetch: (async (_url: string, init: RequestInit) => {
+    fetch: (async (url: string, init: RequestInit) => {
       if (init.method === 'DELETE') return new Response(null, { status: 204 })
+      if (url.endsWith('/api/blue/device/wait')) return new Response(null, { status: 404 })
       synced.push(init.body as string)
       const { acks } = JSON.parse(init.body as string) as Sent['body']
       waiting = waiting.filter((c) => !acks.some((a) => a.id === c.id))

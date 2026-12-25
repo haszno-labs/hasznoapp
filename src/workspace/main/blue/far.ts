@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type { BlueWaiting, BlueWork, BlueWorkPull } from '../../types'
 import { cleanText, oneLine, visible } from './logic'
-import { hideSecrets, type MachineAgent } from './machine'
+import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
   /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true
@@ -14,7 +14,7 @@ export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
 export interface FarQuestion { id: string; name: string; kind: BlueWaiting['kind']; text: string | null; /** What may be chosen from the phone; text is the whole question then. */ options?: Choice['options'] }
 /** An open choice as machine.prompt() reads it: whole, or not at all. */
-export interface Choice { text: string; options: { key: string; label: string }[] }
+export type Choice = Prompt
 export interface Far { panels: FarPanel[]; questions: FarQuestion[] }
 
 /** As many as the phone has squares for. */
@@ -22,6 +22,8 @@ export const PANELS_MAX = 38
 export const QUESTIONS_MAX = 10
 /** A question stands this long before it calls the owner: they may be sitting in front of it. */
 export const STANDS_MS = 60_000
+/** …and this long while the owner has the phone page open: long enough to be no screen in motion. */
+export const WATCHED_MS = 2000
 /** A longer question is not cut: it is answered at the computer. */
 export const CHOICE_MAX = 2000
 /** Characters that take no place on a screen: a prompt with one of them would not look like what it is. */
@@ -119,13 +121,13 @@ export function createClock(now: () => number): (list: readonly { id: string; bu
   }
 }
 
-/** Which questions have stood long enough. */
-export function createStanding(now: () => number): (waiting: readonly BlueWaiting[]) => BlueWaiting[] {
-  let since = new Map<string, number>()
+/** Which questions have stood long enough. One that has gone out stays, though the owner closes the phone page: it must not be news twice. */
+export function createStanding(now: () => number, watched: () => boolean = () => false): (waiting: readonly BlueWaiting[]) => BlueWaiting[] {
+  let since = new Map<string, { at: number; out: boolean }>()
   return (waiting) => {
-    const at = now()
-    since = new Map(waiting.map((w) => [questionId(w), since.get(questionId(w)) ?? at]))
-    return waiting.filter((w) => at - since.get(questionId(w))! >= STANDS_MS)
+    const at = now(), needed = watched() ? WATCHED_MS : STANDS_MS
+    since = new Map(waiting.map((w) => [questionId(w), since.get(questionId(w)) ?? { at, out: false }]))
+    return waiting.filter((w) => { const q = since.get(questionId(w))!; return q.out ||= at - q.at >= needed })
   }
 }
 
