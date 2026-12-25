@@ -384,7 +384,8 @@ function initUpdates(): void {
     },
     moved: () => autostart?.refresh(),
     mayQuit: async () => {
-      if (!win || win.isDestroyed() || !await keepsOpen(win.webContents)) return true
+      // A page that does not answer has nothing to save, and must not stop a click on „Újraindítás”.
+      if (!win || win.isDestroyed() || !await keepsOpen(win.webContents, false)) return true
       focusWindow()
       void dialog.showMessageBox(win, {
         type: 'info', message: 'Nem mentett módosítás van a megnyitott oldalon.',
