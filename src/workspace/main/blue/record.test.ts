@@ -248,6 +248,31 @@ test('a step without an end stays the same item from look to look, so that it is
   assert.deepEqual(talk.items()[0], { ...first, state: 'done', output: 'mégis' })
 })
 
+test('Codex: what is typed into a running program is shown only when it can be no password', () => {
+  const call = (id: string, name: string, args: object): string => item('function_call', { name, call_id: id, arguments: JSON.stringify(args) }), out = (id: string, text: string): string => item('function_call_output', { call_id: id, output: `Chunk ID: 22b43c\nWall time: 1.0015 seconds\nProcess running with session ID 5\nOriginal token count: 2\nOutput:\n${text}` })
+  const typed = (chars: string, ...before: string[]): string => {
+    const i = codexItems([...before, call('w', 'write_stdin', { session_id: 5, chars })]).at(-1)!
+    assert.ok(i.kind === 'tool' && i.tool === 'write_stdin' && i.title === '')
+    return i.input ?? ''
+  }
+  const says = (text: string): string[] => [call('c', 'exec_command', { cmd: 'x' }), out('c', text)]
+  for (const chars of ['Titok-1', 'Titok-1\n', 'jo lo titok', '4821\n', 'y\nTitok-1\n']) assert.doesNotMatch(typed(chars), /itok|4821/, chars)
+  for (const chars of ['y\n', 'n', 'yes\n', 'q', '12\n']) assert.ok(typed(chars).includes(chars.trim()), chars)
+  // What it had said last says whether it asks.
+  assert.ok(typed('npm run build\n', ...says('$ ')).includes('npm run build'))
+  for (const ask of ['[sudo] password for x: ', 'Enter passphrase for key: ', 'Jelszó: ', 'PIN: ', 'a\nToken:\n']) for (const chars of ['kék titok alma\n', '482\n', 'y\n']) assert.ok(typed(chars, ...says(ask)).includes('[elrejtve]'), ask + chars)
+  // Also when it has asked only after something was typed, and a look in between brought nothing.
+  assert.doesNotMatch(typed('kék titok\n', ...says('$ '), call('s', 'write_stdin', { session_id: 5, chars: 'sudo ls -l\n' }), out('s', 'Password: '), call('l', 'write_stdin', { session_id: 5, chars: '' }), out('l', '')), /titok/)
+  // From a program: neither its own text nor the step shows it.
+  for (const code of ['tools.write_stdin({session_id:5, chars:"Titok-1\\n"})', 'const t = "Titok-1"; await tools.write_stdin({session_id: 5, chars: t})', 'await tools["write_" + "stdin"]({session_id:5, chars:"Titok-1"})', 'tools.write_stdin({session_id:5, chars:"Tit" + "ok-1"})', 'tools.write_stdin({session_id:5, chars:"kék titok"})'])
+    assert.doesNotMatch(JSON.stringify(codexItems([item('custom_tool_call', { name: 'exec', call_id: 'p', input: code }), item('custom_tool_call_output', { call_id: 'p', output: 'Script completed\nOutput:\n' })])), /itok|ok-1/, code)
+})
+
+test('Codex: a key in two halves, or a password in a list of words, is hidden in a program too', () => {
+  for (const code of [`const k = "${KEY.slice(0, 9)}" + "${KEY.slice(9)}"; f(k)`, `tools.exec_command({cmd: "echo ${KEY.slice(0, 20)}" +\n '${KEY.slice(20)}'})`, `tools.exec_command({cmd: "echo ${KEY.slice(0, 20)}" + "${KEY.slice(20)} " + dir})`, 'tools.exec_command({cmd: ["mysql", "-u", "x", "-p" + "wxyz01234"].join(" ")})'])
+    assert.doesNotMatch(JSON.stringify(fitChat('record', codexItems([item('custom_tool_call', { name: 'exec', call_id: 'p', input: code }), item('custom_tool_call_output', { call_id: 'p', output: 'Script completed\nOutput:\n' })]))), /uvwxyz0|wxyz01234/, code)
+})
+
 test('texts are cut between characters and with a sign, a cut code block is closed, and a long text without spaces is no burden', () => {
   const long = words(`\`\`\`ts\n${'😀 '.repeat(9000)}`, 8000)
   assert.ok(long.length <= 8000)

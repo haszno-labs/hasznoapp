@@ -3,7 +3,7 @@
 // A text here may be megabytes long and hostile, in the app's main process: no pattern may look at the same place again and again.
 import { createHash } from 'node:crypto'
 import { same, TEXT_MAX, wholeWords, type ChatItem, type ChatTool } from './chat'
-import { callsOf, type Call } from './codex-calls'
+import { callsOf, joined, type Call } from './codex-calls'
 import { MESSAGE, REPLY, short } from './far'
 import { isObject } from './logic'
 import { hideSecrets } from './machine'
@@ -165,8 +165,22 @@ function answered(answers: Record<string, unknown>): string {
   return all.length === 1 ? all[0]![1] : all.map(([q, a]) => `${q}\n${a}`).join('\n')
 }
 
-/** What a tool of either program was asked, as its line in the chat says it. */
-function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' | 'added' | 'removed'> {
+/** Keys a program waits for that are nobody's secret, and signs that are no letters. */
+const KEYS = /^(?:y|n|yes|no|q|enter|igen|nem|quit|exit|\d{1,3})$/i
+// eslint-disable-next-line no-control-regex
+const SIGNS = /^(?:\x1b[[O]?[\d;]{0,8}[A-Za-z~]|[\x00-\x20\x7f])*$/
+/** The last words of a program that waits for a password or the like. */
+const ASKS = /password|passwd|passphrase|passcode|jelsz[oó]|jelmondat|\bpin\b|token|secret|\botp\b|\bcode\b|\bkód/i
+/** What Codex types into a program that runs. A password stands there bare, without a word that says so: it is told by what the
+ *  program said last, and by being one word. last: null when nobody knows what it had asked for. */
+function typedInto(chars: string, last: string | null): string {
+  const asks = last !== null && ASKS.test(last.trimEnd().split('\n').at(-1)!)
+  return front(chars).split('\n').map((l) => SIGNS.test(l) || (!asks && (KEYS.test(l.trim()) || (last !== null && /\S\s+\S/.test(l)))) ? l : '[elrejtve]').join('\n')
+}
+
+/** What a tool of either program was asked, as its line in the chat says it. last: what the program it types into had said. */
+function asked(name: string, given: unknown, last: string | null = null): Pick<ChatTool, 'title' | 'input' | 'added' | 'removed'> {
+  if (/(?:^|_)write_stdin$/.test(name)) return { title: '', input: isObject(given) ? others({ ...given, ...(given.chars ? { chars: typedInto(str(given.chars), last) } : {}) }) : '' }
   if (typeof given === 'string') {
     if (name !== 'apply_patch') return { title: rows(front(given))[0] ?? '', input: given }
     return { ...changes(filesOf(given)), ...patched(given) }
@@ -248,11 +262,11 @@ function createTools(items: ChatItem[]) {
     /** This item is not to be seen, or is again. */
     hide: (item: ChatItem, yes = true): void => { if (yes) gone.add(item); else gone.delete(item) },
     forget: (old: readonly ChatItem[]): void => { for (const i of old) if (known.has(i.id)) known.set(i.id, null) },
-    begin(raw: unknown, line: string, at: { at?: string }, tool: string, input: unknown, part = 0): void {
+    begin(raw: unknown, line: string, at: { at?: string }, tool: string, input: unknown, last?: string | null, part = 0): void {
       const id = idOf(raw, line, `${tool}${part}`)
       // The same line twice in a file is one step.
       if (known.has(id)) return
-      const item: ChatItem & ChatTool = { id, ...at, kind: 'tool', tool, state: 'working', ...asked(tool, input) }
+      const item: ChatItem & ChatTool = { id, ...at, kind: 'tool', tool, state: 'working', ...asked(tool, input, last) }
       known.set(id, item)
       item.input &&= front(item.input)
       items.push(item)
@@ -453,7 +467,7 @@ export const claudeTalk = talk((items, tools, waiting) => {
           if (type === 'text') { if (str(b.text).trim() && !(isObject(d.message) && d.message.model === '<synthetic>' && b.text === 'No response requested.')) items.push({ id: id(), ...at, kind: 'agent', text: front(str(b.text)) }) }
           else if (/tool_use$/.test(type)) {
             if (b.name === 'ExitPlanMode' && isObject(b.input) && str(b.input.plan).trim()) items.push({ id: id(), ...at, kind: 'agent', text: front(str(b.input.plan)) })
-            tools.begin(b.id, line, at, str(b.name), b.input, n)
+            tools.begin(b.id, line, at, str(b.name), b.input, null, n)
           } else if (/tool_result$/.test(type)) tools.end(b.tool_use_id, b.is_error === true, textOf(b.content))
         }
       }
@@ -543,6 +557,10 @@ export const codexTalk = talk((items, tools) => {
     if (!session) { for (const [n, i] of behind) if (i === item) behind.delete(n); item.state = failed ? 'failed' : 'done' }
     return true
   }
+  /** What each of them said last, by its number, and the calls that typed into one: whether it asks for a password. */
+  const lastWords = new Map<string, string>(), typing = new Map<string, string>()
+  const keep = (all: Map<string, string>, key: string, v: string): void => { all.delete(key); all.set(key, v); if (all.size > 100) all.delete(all.keys().next().value!) }
+  const saidLast = (session: string | undefined, text: string): void => { if (session && text.trim()) keep(lastWords, session, text.slice(-500)) }
   const programs: Program[] = [], running = new Map<string, Program>()
   /** The item of a program shows what is left of it. */
   const show = (p: Program, calls: readonly Call[]): void => {
@@ -553,11 +571,13 @@ export const codexTalk = talk((items, tools) => {
     Object.assign(p.item, { tool: known ? first.tool : 'exec', title: known && more.length ? `${title} (+${more.length})`.trim() : title, input: front(input ?? ''), ...(added === undefined ? {} : { added, removed }) })
   }
   const begin = (raw: unknown, js: string, line: string, at: { at?: string }): void => {
-    const own = front(js).replace(/^\s*\/\/ *@exec:[^\n]*\n/, '')
+    const code = front(js).replace(/^\s*\/\/ *@exec:[^\n]*\n/, '')
+    // What it types into another program may be a password, and it may stand anywhere in the text.
+    const whole = joined(code), own = whole.includes('write_stdin') ? '' : whole
     tools.begin(raw, line, at, 'exec', own)
     const item = tools.get(raw)
     if (!item || item !== items.at(-1)) return
-    const left = callsOf(own).filter((c) => !isLook(c.tool, c.input)).map((c) => ({ ...c, key: keyOf(c.tool, c.input) }))
+    const left = callsOf(code).filter((c) => !isLook(c.tool, c.input)).map((c) => ({ ...c, key: keyOf(c.tool, c.input) }))
     const p: Program = { raw, js: own, item, left, from: Date.parse(at.at ?? '') || 0, to: Infinity, steps: 0 }
     show(p, left)
     running.set(str(raw), p)
@@ -650,13 +670,19 @@ export const codexTalk = talk((items, tools) => {
         const looksAt = !space && isObject(input) && isLook(name, input) ? behind.get(String(input.session_id)) : undefined
         if (waits) running.set(str(p.call_id), waits)
         else if (looksAt) looks.set(str(p.call_id), looksAt)
-        else if (space || !isLook(name, input)) tools.begin(p.call_id, line, at, space ? `${space}${/_$/.test(space) || name.startsWith('_') ? '' : '__'}${name}` : name, input)
+        else if (space || !isLook(name, input)) {
+          const session = !space && name === 'write_stdin' && isObject(input) ? String(input.session_id) : undefined
+          tools.begin(p.call_id, line, at, space ? `${space}${/_$/.test(space) || name.startsWith('_') ? '' : '__'}${name}` : name, input, session === undefined ? null : lastWords.get(session) ?? null)
+          if (session !== undefined) keep(typing, str(p.call_id), session)
+        }
       } else if (type === 'custom_tool_call' && p.name === 'exec') begin(p.call_id, str(p.input), line, at)
       else if (type === 'custom_tool_call') tools.begin(p.call_id, line, at, str(p.name), str(p.input))
       else if (type === 'local_shell_call') tools.begin(p.call_id, line, at, 'shell', p.action)
       else if (type === 'web_search_call' && isObject(p.action)) items.push({ id: idOf(null, line), ...at, kind: 'tool', tool: 'web_search', title: str(p.action.query) || str(p.action.url), state: 'done' })
       else if ((type === 'function_call_output' || type === 'custom_tool_call_output') && !back(p.call_id, p.output, p.name, at)) {
         const out = outcome(p.output)
+        saidLast(out.session ?? typing.get(str(p.call_id)), out.text)
+        typing.delete(str(p.call_id))
         if (looked(p.call_id, out)) return
         tools.end(p.call_id, out.failed, out.text)
         const item = out.session ? tools.get(p.call_id) : undefined
