@@ -9,7 +9,7 @@ const WAIT = 3
 const TIMEOUT = 8000
 
 /** The message may have reached the agent or not, and it cannot be found out: it is not sent again by itself. */
-export class NotSure extends Error {}
+export class NotSure extends Error { /** As sent.ts has it. */ readonly why = 'unsure' }
 
 /** True: the agent's Claude Code has it. False: it has not, and will not get it either, so it may be sent another way. */
 export type Mail = (pid: number, text: string, alive?: () => boolean) => Promise<boolean>

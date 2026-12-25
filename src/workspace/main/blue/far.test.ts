@@ -120,6 +120,7 @@ test('no folder of the computer goes out in a last line, and a web address stays
     ['cwd:/home/x/ugyfelek/titkos-kft', '…/titkos-kft'], ['at file:///home/x/ugyfelek/a.js:3', 'at …/a.js:3'], ['Read(~/munka/titok/b.ts)', 'Read(…/b.ts)'],
     ['error in /home/x/a.ts:1:2', 'error in …/a.ts:1:2'], ['nézd: https://haszno.com/app/blue és api/src/blue', 'nézd: https://haszno.com/app/blue és …/blue'], ['http://localhost:5173/a/b', 'http://localhost:5173/a/b'],
   ] as const) assert.equal(withoutPlaces(line), told)
+  // Text of a conversation or a step (chat.ts) keeps the words around a path.
   for (const [line, told] of [
     ['cwd:/home/x/ugyfelek/titkos-kft', 'cwd:…/titkos-kft'], ['at file:///home/x/ugyfelek/a.js:3', 'at …/a.js:3'], ['Read(~/munka/titok/b.ts)', 'Read(…/b.ts)'],
     ['error in /home/x/a.ts:1:2', 'error in …/a.ts:1:2'], ['nézd: https://haszno.com/app/blue és api/src/blue', 'nézd: https://haszno.com/app/blue és api/src/blue'], ['http://localhost:5173/a/b', 'http://localhost:5173/a/b'],

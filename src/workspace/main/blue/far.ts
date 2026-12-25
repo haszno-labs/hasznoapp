@@ -55,6 +55,8 @@ const nameOf = (a: MachineAgent, words: boolean): string =>
   // The sign Claude Code puts before its title goes; a path or a name of the home folder keeps its beginning, so that it is seen as one.
   (words && outwardName(a.title.replace(/^[^\p{L}\p{N}[~/\\.]+/u, ''), 80)) || KIND[a.kind]
 
+/** The button is only for one that can be told from the next one in the same panel (taskId). */
+const canStop = (a: MachineAgent, state: FarPanel['state']): boolean => a.kind === 'worker' ? state === 'working' || a.state === 'queued' : state === 'working' && a.pid !== undefined
 /** The owner's home folder, where its name says something: /root does not. */
 const HOME = /^\/[^/]+\/.*[^/]/.exec(homedir())?.[0] ?? null
 /** …and as Claude Code names a project's folder (-home-x-project). */
@@ -76,8 +78,6 @@ export function short(text: string): string {
   // Where it is left after the paths: in a web address, or in the name of another folder.
   return HOMES.reduce((t, home) => t.split(home).reduce((all, rest) => all + (/^[\p{L}\p{N}_]/u.test(rest) ? home : '~') + rest), out)
 }
-/** The button is only for one that can be told from the next one in the same panel (taskId). */
-const canStop = (a: MachineAgent, state: FarPanel['state']): boolean => a.kind === 'worker' ? state === 'working' || a.state === 'queued' : state === 'working' && a.pid !== undefined
 const told = (text: string | undefined, max: number): string => hideSecrets(oneLine(visible(cleanText(text ?? '', 500)))).trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
 
 /** The project a folder belongs to: the nearest known one, else the folder's own name. Nothing for the home folder and what is above it. */

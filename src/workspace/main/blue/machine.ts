@@ -180,7 +180,7 @@ const MORE = /^[─━]{2,} [↑↓] (\d+) more [─━]/
 
 // tmux joins what ends the cursor and what begins the dim part into one (0;2), and a colour may stand between the cursor and its letter.
 // eslint-disable-next-line no-control-regex
-const HINT_CURSOR = /\x1b\[(?:0;)?7m(?:\x1b\[[0-9;:]*m)*[^\x1b]*(?=\x1b\[(?:0|27)?m\x1b\[(?:0;)?2m|\x1b\[(?:0|27);2m)/g
+const HINT_CURSOR = /\x1b\[(?:0;)?7m(?:\x1b\[[0-9;:]*m)*[^\x1b]*(?=(?:\x1b\[(?:0|27)?m)?\x1b\[(?:(?:0|27);)?2m)/g
 // eslint-disable-next-line no-control-regex
 const HINT_REST = /\x1b\[(?:(?:0|27);)?2m[^\x1b]*/g
 
@@ -576,7 +576,7 @@ export function createMachine(deps: MachineDeps): Machine {
     if (problem) throw problem === QUESTION ? because('question', new PanelAsks(problem)) : new PanelBusy(problem)
     const buffer = `haszno-blue-${randomUUID()}`
     await tmux(server, ['load-buffer', '-b', buffer, '-', ';', 'paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane], message)
-      .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); return as('unsure')(err) })
+      .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); throw because('left', err instanceof Error ? err : new Error(String(err))) })
     // The program needs a moment to take the text in: it goes when two looks in a row see it, on a busy computer later.
     const until = Date.now() + TYPE_WAIT
     if (kind === 'codex') await pause(CODEX_WAIT - 2 * LOOK)

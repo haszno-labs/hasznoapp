@@ -100,13 +100,27 @@ test('what git ignores and nobody can make again keeps the tree, by name; it goe
   put('web', 'dist', 'x')
   const { text, lost } = await trees.remove(made.path)
   assert.equal(text, 'A munkafa megmarad: ezek csak itt vannak meg, mert a git nem követi őket: out/, web/dist/.')
+  // Something changed deep inside: that is a new question too.
+  put('out', 'mely', 'jegyzet')
+  const deep = await trees.remove(made.path, lost)
+  put('out', 'mely', 'masik')
+  const deeper = await trees.remove(made.path, deep.lost)
+  assert.deepEqual([deep.removed, deeper.removed, new Set([lost, deep.lost, deeper.lost]).size], [false, false, 3])
   // Something else has come since: that is a new question.
   put('.env')
   const now = await trees.remove(made.path, lost)
   assert.deepEqual([now.removed, now.text.includes('.env, out/, web/dist/'), now.lost !== lost], [false, true, true])
-  for (let n = 0; n < 9; n++) put(`${n}.log`)
+  for (let n = 0; n < 8; n++) put(`${n}.log`)
+  put('utolso.log')
   const many = await trees.remove(made.path, now.lost)
   assert.match(many.text, /: \.env, 0\.log, .*4\.log és még 6\.$/)
+  // The yes covers nothing the owner was not shown, and what a build made comes last.
+  assert.deepEqual(many.names, ['.env', ...Array.from({ length: 8 }, (_, n) => `${n}.log`), 'utolso.log', 'out/ (3 fájl)', 'web/dist/ (1 fájl)'])
+  for (let n = 0; n < 200; n++) put(`sok-${n}.log`)
+  const tooMany = await trees.remove(made.path, many.lost)
+  assert.deepEqual([tooMany.removed, tooMany.lost, tooMany.names], [false, undefined, undefined])
+  assert.match(tooMany.text, /212 olyan fájl és mappa van csak itt/)
+  for (let n = 0; n < 200; n++) rmSync(path.join(made.path, `sok-${n}.log`))
   // Nothing but these files may be lost with that yes.
   writeFileSync(path.join(made.path, 'note'), 'x\n')
   const more = await trees.remove(made.path, many.lost)
@@ -114,6 +128,72 @@ test('what git ignores and nobody can make again keeps the tree, by name; it goe
   rmSync(path.join(made.path, 'note'))
   assert.equal((await trees.remove(made.path, many.lost)).removed, true)
   assert.ok(!existsSync(made.path))
+}))
+
+test('a tree stays with another work tree or repository in it, and no yes covers that', sandbox(async ({ repo, git, trees }) => {
+  mkdirSync(path.join(repo, 'web'))
+  writeFileSync(path.join(repo, 'web', 'b.txt'), 'x\n')
+  writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n.worktrees/\ntmp/\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'more')
+  const made = await trees.create(repo, 'film')
+  const at = (...p: string[]): string => path.join(made.path, ...p)
+  mkdirSync(at('tmp'))
+  writeFileSync(at('tmp', 'jegyzet'), 'x\n')
+  const { lost } = await trees.remove(made.path)
+  assert.equal(typeof lost, 'string')
+  /** Refused with the reason, with a yes from before and without one, and nothing is offered. */
+  const stays = async (where: string): Promise<void> => {
+    for (const yes of [undefined, lost]) {
+      const r = await trees.remove(made.path, yes)
+      assert.deepEqual([r.removed, r.lost, r.names, r.text.includes(`egy másik git-munkafa vagy repó van benne: ${where}.`)], [false, undefined, undefined, true], r.text)
+    }
+  }
+  // Agents make their own like this. Its commits are in no branch, and its files in no commit.
+  git(made.path, 'worktree', 'add', '-q', '--detach', '.worktrees/javitas')
+  writeFileSync(at('.worktrees', 'javitas', 'a.txt'), 'only here\n')
+  await stays(path.join('.worktrees', 'javitas'))
+  git(made.path, 'worktree', 'remove', '--force', '.worktrees/javitas')
+  rmSync(at('.worktrees'), { recursive: true, force: true })
+  // Also in a folder that can be made again.
+  git(made.path, 'worktree', 'add', '-q', '--detach', 'node_modules/x')
+  await stays(path.join('node_modules', 'x'))
+  git(made.path, 'worktree', 'remove', '--force', 'node_modules/x')
+  git(made.path, 'clone', '-q', repo, at('tmp', 'a', 'masik'))
+  await stays('tmp/a/masik')
+  rmSync(at('tmp', 'a'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  // git status says nothing about this one.
+  git(at('web'), 'init', '-q')
+  assert.equal(git(made.path, 'status', '--porcelain', '--untracked-files=all'), '')
+  await stays('web')
+  rmSync(at('web', '.git'), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  const again = await trees.remove(made.path)
+  assert.deepEqual(again.names, ['tmp/ (1 fájl)'])
+  assert.equal((await trees.remove(made.path, again.lost)).removed, true)
+}))
+
+test('one that comes while the tree is looked through is seen before it goes', { skip: process.platform === 'win32' ? 'the stand-in is a shell script' : false }, sandbox(async ({ box, repo, env, file, trees }) => {
+  const made = await trees.create(repo, 'film')
+  const slow = path.join(box, 'slow-git'), lists = path.join(box, 'lists')
+  writeFileSync(slow, `#!/bin/sh
+case "$*" in *'worktree list'*)
+  echo x >> '${lists}'
+  [ "$(grep -c x '${lists}')" = 2 ] && git worktree add -q --detach node_modules/x ;;
+esac
+exec git "$@"
+`, { mode: 0o755 })
+  const r = await createTrees({ git: slow, env, file }).remove(made.path)
+  assert.match(r.line, /another git work tree or repository lies in it: node_modules\/x/)
+  assert.ok(existsSync(path.join(made.path, 'node_modules', 'x', 'a.txt')))
+}))
+
+test('a tree with more in it than can be looked through stays', sandbox(async ({ repo, env, file, trees }) => {
+  const made = await trees.create(repo, 'film')
+  writeFileSync(path.join(made.path, '.env'), 'x\n')
+  const r = await createTrees({ git: 'git', env, file, most: 0 }).remove(made.path)
+  assert.deepEqual([r.removed, r.lost], [false, undefined])
+  assert.match(r.text, /túl sok fájl van abban, amit a git nem követ/)
+  assert.equal(typeof (await trees.remove(made.path)).lost, 'string')
 }))
 
 test('a tree of a sparse checkout can be removed, but not with a hidden file in it that is there', sandbox(async ({ repo, git, trees }) => {
