@@ -1,7 +1,7 @@
 // The short video BLUE puts into the chat: the agent browser walks through a saved draft, and the walk is filmed. The film
 // is made in film.ts. A saved draft is read-only (no order, no form, no way out), so a click in it changes nothing.
 
-/** In one run; the oldest gives way. The server keeps no more either. */
+/** In one run; the oldest gives way. */
 export const VIDEOS_MAX = 3
 /** As base64 it must fit into one request to haszno.com, which takes 4.5 MB. */
 export const VIDEO_BYTES_MAX = 2_500_000
@@ -98,7 +98,8 @@ try {
     const camera = (async () => {
       while (rolling) {
         const at = Date.now() - began
-        const shot = await page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 72, captureBeyondViewport: false }).catch(() => null)
+        // One that never comes must not hold the walk, or the space would stay open.
+        const shot = await Promise.race([page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 72, captureBeyondViewport: false }).catch(() => null), wait(5000)])
         if (shot?.data) { say({ at, jpeg: shot.data }); frames++ }
         await wait(Math.max(10, 90 - (Date.now() - began - at)))
       }
@@ -139,7 +140,9 @@ try {
             await page.mouse.click(at.x, at.y, mark(step.say || step.click || step.scroll_to))
             await wait(400)
             if (!await open(8000)) { left = true; break }
-            await settled()
+            // A slow link may load its page only now, which ends whatever runs in the old one.
+            await settled().catch(() => {})
+            if (!await open(8000)) { left = true; break }
           }
         }
         await wait(1100)

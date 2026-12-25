@@ -1610,6 +1610,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return ok(`Shown to the owner.${screen && saved.phone && !phoneWords() ? ' At the computer only: the phone gets a line instead of this picture until the owner switches on „A telefonon BLUE válaszai is olvashatók” in BLUE\'s settings, at the computer.' : ''}`)
   }
 
+  let filming: Promise<unknown> = Promise.resolve()
   async function showVideo(args: Record<string, unknown>): Promise<ToolResult> {
     const r = open()
     const caption = oneLine(visible(cleanText(args.caption, CAPTION_MAX))).trim()
@@ -1627,11 +1628,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (over()) throw new UserError(GONE)
       const recording = await (await browser()).record({ ...draft, phone: size === 'phone', steps })
       if (over()) throw new UserError(GONE)
-      return { mp4: await film(recording, VIDEO_BYTES_MAX), recording }
+      return recording
     })
     checking = job.catch(() => undefined)
-    const { mp4, recording } = await job
-    if (!isMp4(mp4) || mp4.length > VIDEO_BYTES_MAX) return refused('The video is not usable, or it became too big. Try fewer steps.')
+    const recording = await job
+    // One film at a time, but the browser is free for the others meanwhile.
+    const made = filming.then(() => { if (over()) throw new UserError(GONE); return film(recording, VIDEO_BYTES_MAX) })
+    filming = made.catch(() => undefined)
+    const mp4 = await made
+    if (!isMp4(mp4) || mp4.length > VIDEO_BYTES_MAX) return refused('The video is not usable, or it became too big. Give a few steps to what matters most, so that it is shorter.')
     if (over()) return refused('This run is over.')
     const id = randomUUID()
     pictures.save(r.id, id, mp4, true)
