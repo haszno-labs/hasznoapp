@@ -69,6 +69,10 @@ export interface BlueAgent { id: string; name: string; page: string | null; stat
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string; /** Written after BLUE had worked on the computer for the phone: the words stay here, unless the owner's second switch lets them go. */ local?: boolean
   /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean
   /** …and it is a video (MP4), not a picture. */ video?: boolean }
+/** A finished piece of work the owner can try on the phone (main/blue/tries.ts). Its words are data. to: who gets the owner's „Jó” or „Hibás”: a
+ *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
+export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
+  steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean

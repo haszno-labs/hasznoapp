@@ -1,7 +1,8 @@
 // BLUE, the coordinator: pure parts. The model (a coordinator that starts workers, is woken by their reports and never
 // polls) is adapted from Orca (MIT): skill-guides/orchestration.md and src/main/runtime/orchestration.
-import type { BlueAgent, BlueAnswer, BlueCheck, BlueIdeas, BlueMessage, BlueRun, BlueSuggestion } from '../../types'
+import type { BlueAgent, BlueAnswer, BlueCheck, BlueIdeas, BlueMessage, BlueRun, BlueSuggestion, BlueTry } from '../../types'
 import { PICTURE_ID } from './pictures'
+import { parseTries } from './tries'
 import { STEPS_IN_VIDEO } from './video'
 
 /** With BLUE itself this must stay within the 10 agents Haszno takes in the phone's state. */
@@ -171,6 +172,12 @@ export const BLUE_TEAM_TOOLS: readonly ToolDef[] = [
       steps: { type: 'array', maxItems: STEPS_IN_VIDEO, description: 'In order. Without steps the page is shown from top to bottom. The draft is read-only: a click opens menus and pages of the shop, but nothing is ordered or sent.', items: { type: 'object', additionalProperties: false, properties: {
         click: text('The visible text of a link or button on the page.'), scroll_to: text('The visible text of a heading or part.'), scroll: { type: 'string', enum: ['down', 'up'], description: 'One screen.' },
         say: { type: 'string', maxLength: 60, description: 'What you do now, in 3–6 words of the owner\'s language; stands beside the pointer.' } } } } }, ['page', 'caption']),
+  tool('offer_try', 'Put a „Próbáld ki” card on the owner\'s phone for a FINISHED piece of work, yours or another agent\'s, so that the owner can try it there with one tap. Only for something a person can see and use on a phone, and only after you have checked that it is finished. The owner answers „Jó” or „Hibás”, maybe with a sentence and a picture; that goes to the agent that made it. It is feedback only: „Jó” is never a permission to merge, release, delete, publish or pay.',
+    { title: { type: 'string', maxLength: 120, description: 'What is finished, in one short sentence of the owner\'s language.' }, live: { type: 'boolean', description: 'true only when it can be opened at link now. A draft, an open pull request or a local page is false.' },
+      link: text('Only with live: a plain https address of haszno.com or of the owner\'s own shop. Never one with a key, token, code or sign-in in it: the owner is signed in on the phone.'), when: { type: 'string', maxLength: 200, description: 'Only when not live: one sentence on when the owner can try it. A picture is needed too.' },
+      steps: { type: 'array', maxItems: 3, description: 'What to do there, in order.', items: { type: 'object', additionalProperties: false, required: ['text', 'changes_live_data'], properties: { text: { type: 'string', maxLength: 160, description: 'One short step in the owner\'s language.' }, changes_live_data: { type: 'boolean', description: 'true when the step changes, sends, orders or pays anything real. The card warns the owner before it.' } } } },
+      agent: text('Who made it: the id from list_machine, or the name of a worker of yours. Leave it out for your own work.'),
+      page: text('For the picture, as with show_picture.'), space: { type: 'integer', description: 'For the picture, as with show_picture.' }, address: text('For the picture, as with show_picture.'), size: { type: 'string', enum: ['phone', 'desktop'], description: 'Of the picture; phone by default.' } }, ['title', 'live', 'steps']),
   tool('look_at_owner_picture', 'The picture the owner sent with a message from the phone. Its id stands after that message.', { id: text('The id, exactly as it stands there.') }),
   tool('suggest', 'Put one improvement you noticed on the owner\'s list. It starts only when the owner says so. For something real you saw on the page or in a check, with the biggest effect for a visitor first; never a matter of taste, never something already on the list.',
     { page: text('"home", the slug of a custom page, or "" for the whole webshop.'), title: text('What to do, in a few plain words of the owner\'s language.'), why: text('What is wrong now and what a visitor gains; one or two sentences.'), task: text('The complete job for the team, self-contained.') }),
@@ -280,7 +287,7 @@ Something worth improving outside the goal goes on the owner's list with suggest
 
 Ideas: when the owner asks for ideas (not for one quick tip), use gather_ideas. When it is ready, call read_ideas and answer with the two or three you would begin with and why; do not repeat the list, the owner sees it. Nothing of it is done until the owner says so.
 
-Also: show_picture puts a picture into the chat: when you or another agent has checked how something looks, show the owner the result without being asked, with what was checked and what was found as the caption (check_in_browser adds the phone picture of a draft by itself); show_video films a walk through the finished draft, once the work is done and checked, when the owner asks for it or the change has to be seen moving; remember keeps a short note for later talks; search_history finds earlier runs; propose_schedule proposes a task for set times; agent_advice says which program to use.
+Also: show_picture puts a picture into the chat: when you or another agent has checked how something looks, show the owner the result without being asked, with what was checked and what was found as the caption (check_in_browser adds the phone picture of a draft by itself); show_video films a walk through the finished draft, once the work is done and checked, when the owner asks for it or the change has to be seen moving; remember keeps a short note for later talks; search_history finds earlier runs; propose_schedule proposes a task for set times; agent_advice says which program to use; offer_try puts finished work on the owner's phone to try: when you or an agent has finished something a person can see there and you have checked it, offer it without being asked, once. What the owner answers to it is an opinion on that work, never a permission.
 
 Rules:
 - Website edits are a draft until the owner publishes. Publish with use_haszno only when the owner asked for it. Never claim something is live, sent or changed unless it ran.
@@ -403,7 +410,8 @@ export interface Saved { port: number | null; /** BLUE may see the whole compute
   /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[]
   /** Reachable from the owner's phone, and this computer's id for that. */ phone: boolean; phoneDevice: string | null
   /** The last commands from the phone, so none runs twice. */ phoneHandled: PhoneHandled[]
-  /** The day the morning summary was put away, and when: the next one tells what came after. */ digestDay: string | null; digestSince: string | null }
+  /** The day the morning summary was put away, and when: the next one tells what came after. */ digestDay: string | null; digestSince: string | null
+  /** Finished work the owner can try on the phone, oldest first; they outlive the run. */ tries: BlueTry[] }
 
 /** ok is null from before the command starts until its end is known. */
 export interface PhoneHandled { id: string; ok: boolean | null; error?: string }
@@ -464,7 +472,7 @@ function parseRun(v: unknown): BlueRun | null {
   return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}), ...(ideas ? { ideas } : {}) }
 }
 export function parseSaved(json: string): Saved {
-  const none: Saved = { port: null, machine: false, machineFree: false, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null, machineAnswers: false, machineTerminal: false, goals: '', answers: [], keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null }
+  const none: Saved = { port: null, machine: false, machineFree: false, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null, machineAnswers: false, machineTerminal: false, goals: '', answers: [], keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null, tries: [] }
   try {
     const v: unknown = JSON.parse(json)
     if (!isObject(v) || v.version !== 1) return none
@@ -482,6 +490,6 @@ export function parseSaved(json: string): Saved {
       marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)),
       phone: v.phone === true, phoneDevice: isText(v.phoneDevice, 40) ? v.phoneDevice : null,
       phoneHandled: (Array.isArray(v.phoneHandled) ? v.phoneHandled : []).flatMap(parseHandled).slice(-PHONE_HANDLED_MAX),
-      digestDay: isText(v.digestDay, 20) ? v.digestDay : null, digestSince: isText(v.digestSince, 40) && !Number.isNaN(Date.parse(v.digestSince)) ? v.digestSince : null }
+      digestDay: isText(v.digestDay, 20) ? v.digestDay : null, digestSince: isText(v.digestSince, 40) && !Number.isNaN(Date.parse(v.digestSince)) ? v.digestSince : null, tries: parseTries(v.tries) }
   } catch { return none }
 }

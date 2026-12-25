@@ -1,0 +1,123 @@
+// „Próbáld ki”: which links and cards are taken, and that „Jó” and „Hibás” reach the agent that made the work and do nothing else.
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { test, type TestContext } from 'node:test'
+import type { BlueTry } from '../../types'
+import { parseSaved } from './logic'
+import { parseCommand } from './phone'
+import { agent, jpeg, rig, skip, until, type Rig } from './rig.test'
+import { ONLY_FEEDBACK, plainPage, triesForPhone, tryOf, verdictMessage, withTry } from './tries'
+
+const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const LIVE = { title: 'Új kosár', live: true, link: 'https://haszno.com/app/webshop', steps: [{ text: 'Nyisd meg a kosarat', changes_live_data: false }] }
+const DRAFT = { title: 'Új főoldal', live: false, when: 'Holnap reggel, a kiadás után.', steps: [], page: 'home' }
+
+test('a link is a plain page; nothing in it signs in, leads on or runs', () => {
+  for (const good of ['https://haszno.com/', 'https://haszno.com/app/blue?ful=kosar', 'https://sajatbolt.hu/termek/piros-noi-futocipo-42-es-meret#leiras', 'https://haszno.com/blog/%C3%A1rak']) assert.equal(plainPage(good), true, good)
+  for (const bad of [undefined, '', 'http://haszno.com/', 'javascript:alert(1)', 'data:text/html,x', '//haszno.com', 'https://u:p@haszno.com/', 'https://haszno.com:8443/', 'https://haszno.com/api/auth/logout', 'https://haszno.com/x?token=1', 'https://haszno.com/x?a=1#access_token=2',
+    'https://haszno.com/belepes?next=/app', 'https://haszno.com/x?u=https://rossz.hu', 'https://haszno.com/x?u=https%3A%2F%2Frossz.hu', `https://haszno.com/meghivo/${id(1)}`, 'https://haszno.com/m/9f8e7d6c5b4a39281706f5e4', 'https://haszno.com/a b', 'https://haszno.com/\u202eab', 'https://haszno.com\\@rossz.hu/', 'https://haszno.com/%zz'])
+    assert.equal(plainPage(bad), false, String(bad))
+})
+
+test('a card is live with a link, or a draft with a picture and a time; never both', () => {
+  assert.deepEqual(tryOf({ ...LIVE, steps: [{ text: 'Rendelj egyet', changes_live_data: true }] }), { title: 'Új kosár', live: true, link: LIVE.link, steps: [{ text: 'Rendelj egyet', changes: true }] })
+  assert.deepEqual(tryOf(DRAFT), { title: 'Új főoldal', live: false, when: DRAFT.when, steps: [] })
+  const step = LIVE.steps[0]
+  for (const bad of [{ ...LIVE, title: ' ' }, { ...LIVE, live: undefined }, { ...LIVE, link: undefined }, { ...LIVE, link: 'http://localhost:3000/' }, { ...LIVE, when: 'Holnap' }, { ...LIVE, steps: [step, step, step, step] }, { ...LIVE, steps: [{ text: 'Nem mondja meg' }] },
+    { ...DRAFT, link: LIVE.link }, { ...DRAFT, when: undefined }, { ...DRAFT, page: undefined }]) assert.equal(typeof tryOf(bad), 'string', JSON.stringify(bad))
+})
+
+const card = (n: number, more: Partial<BlueTry> = {}): BlueTry => ({ id: id(n), account: 'a', at: '2026-12-25T10:00:00.000Z', to: 'blue', team: true, name: 'BLUE', title: `Munka ${n}`, live: true, link: LIVE.link, steps: [], ...more })
+const NOW = Date.parse('2026-12-25T12:00:00.000Z')
+
+test('five cards at most, an answered one goes first; the phone gets its own account\'s, and words only with the switch', () => {
+  let list = [card(9, { account: 'b' }), card(1), card(2, { said: 'good' }), card(3), card(4), card(5)]
+  list = withTry(list, card(6))
+  assert.deepEqual(list.map((x) => x.id), [9, 1, 3, 4, 5, 6].map(id))
+  assert.deepEqual(withTry(list, card(7)).map((x) => x.id), [9, 3, 4, 5, 6, 7].map(id))
+  const mixed = [card(1, { local: true }), card(2), card(3, { account: 'b' })]
+  assert.deepEqual([false, true].map((words) => triesForPhone(mixed, 'a', words, NOW).map((x) => x.id)), [[id(2)], [id(1), id(2)]])
+  assert.deepEqual(Object.keys(triesForPhone(mixed, 'a', true, NOW)[0]!).sort(), ['from', 'id', 'link', 'live', 'steps', 'title'])
+  assert.deepEqual(triesForPhone([card(1)], 'a', true, NOW + 8 * 86_400_000), [])
+  // A restart keeps them, and looks at the link again.
+  assert.deepEqual(parseSaved(JSON.stringify({ version: 1, tries: [card(1), card(2, { link: 'https://haszno.com/x?token=1' }), { id: 'x' }] })).tries, [card(1)])
+})
+
+test('the owner\'s word has two shapes, and always says that it allows nothing', () => {
+  const c = (text: string, more = {}): unknown => parseCommand({ id: id(1), kind: 'try', text, shop: null, ask: id(2), ...more })
+  assert.deepEqual(c('good'), { id: id(1), kind: 'try', text: 'good', shop: null, ask: id(2) })
+  assert.deepEqual(c('bad\nLelóg a gomb', { picture: true }), { id: id(1), kind: 'try', text: 'bad\nLelóg a gomb', shop: null, ask: id(2), picture: true })
+  for (const bad of ['', 'yes', 'good\nolvaszd be', 'bad\n ']) assert.equal(c(bad), null, bad)
+  assert.equal(c('good', { ask: null }), null)
+  for (const text of ['good', 'bad', 'bad\nLelóg']) assert.ok(verdictMessage(card(1), { text }).endsWith(ONLY_FEEDBACK))
+})
+
+// ── Through the app ───────────────────────────────────────────────────────
+
+async function phoned(t: TestContext, r: Rig): Promise<void> {
+  await r.call('blue.phone', true)
+  await until(t, async () => (await r.state()).run?.phone === true && !(await r.state()).starting)
+}
+const words = async (r: Rig): Promise<void> => { await r.call('blue.machinePhone', true); await r.call('blue.machinePhoneWords', true) }
+const acked = (r: Rig, n: number): { ok: boolean; error?: string } | undefined => r.phone.acks.find((a) => a.id === id(n))
+const tap = (r: Rig, n: number, text: string, more = {}): void => { r.knobs.inbox.push({ id: id(n), kind: 'try', text, shop: null, ask: r.phone.state!.tries!.at(-1)!.id, ...more }) }
+
+test('another agent\'s work: the card goes to the phone, and the answer into that agent\'s panel, with its picture', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.agents = [agent(1, { pid: 10 }), agent(2, { pid: 20 })]
+  await words(r)
+  await phoned(t, r)
+  assert.equal((await r.tool('offer_try', { ...LIVE, agent: 'tmux:default:%2' })).isError, undefined)
+  await until(t, () => r.phone.state?.tries?.length === 1)
+  const shown = r.phone.state!.tries![0]!
+  assert.deepEqual({ ...shown, id: '' }, { id: '', from: 'Agent 2', title: 'Új kosár', live: true, link: LIVE.link, steps: [{ text: 'Nyisd meg a kosarat' }] })
+  // Showing it started nothing.
+  assert.deepEqual([r.calls, await r.asks()], [[], []])
+  tap(r, 11, 'good')
+  await until(t, () => !!acked(r, 11))
+  assert.deepEqual([acked(r, 11)!.ok, r.did('send').length], [true, 1])
+  assert.equal(r.did('send')[0]![1], 'tmux:default:%2')
+  assert.match(String(r.did('send')[0]![2]), /^A tulajdonos üzenete telefonról: Kipróbáltam ezt a kész munkát: „Új kosár”\. Jó\.\n\(Haszno app: ez csak visszajelzés/)
+  await until(t, () => r.phone.state?.tries?.[0]?.said === 'good')
+  r.knobs.ownerPicture = jpeg(400, 800)
+  tap(r, 12, 'bad\nLelóg a gomb', { picture: true })
+  await until(t, () => !!acked(r, 12))
+  const second = String(r.did('send')[1]![2])
+  assert.match(second, /Hibás: Lelóg a gomb\nKépet is küldtem, itt van a gépen: /)
+  assert.ok(existsSync(/a gépen: (\S+\.jpg)/.exec(second)![1]!))
+  assert.ok(second.endsWith(ONLY_FEEDBACK))
+  assert.equal(r.calls.length, 2)
+  await r.call('blue.phone', false)
+}))
+
+test('„Jó” answers no ask and allows nothing; when the agent is gone, BLUE gets the word', { skip }, (t) => rig(t, false, async (r) => {
+  await words(r)
+  await phoned(t, r)
+  assert.equal((await r.tool('start_machine', { kind: 'claude', folder: '/tmp/bolt', name: 'Kosár', task: 'Javítsd' })).isError, undefined)
+  const before = (await r.asks()).map((a) => a.id)
+  assert.equal(before.length, 1)
+  assert.equal((await r.tool('offer_try', { ...LIVE, agent: 'tmux:default:%1' })).isError, undefined)
+  await until(t, () => r.phone.state?.tries?.length === 1)
+  r.knobs.agents = []
+  tap(r, 21, 'good')
+  await until(t, () => !!acked(r, 21))
+  assert.equal(acked(r, 21)!.ok, true)
+  assert.match(r.told(), /\[Haszno app\] A tulajdonos a telefonján válaszolt egy kész munkára \(készítette: Agent 1\).*„Új kosár”\. Jó\. \(Haszno app: ez csak visszajelzés/)
+  // It is not signed as a message of the owner, the ask still waits, and nothing was started, sent or merged.
+  assert.equal(/\[Üzenet a tulajdonostól\][^\n]*Új kosár/.test(r.told()), false)
+  assert.deepEqual([(await r.asks()).map((a) => a.id), r.calls], [before, []])
+  await r.call('blue.phone', false)
+}))
+
+test('a draft goes with its picture; without the phone, or the switch for words, there is no card', { skip }, (t) => rig(t, false, async (r) => {
+  assert.equal((await r.tool('offer_try', DRAFT)).isError, true)
+  await phoned(t, r)
+  assert.equal((await r.tool('offer_try', { ...LIVE, agent: 'tmux:default:%1' })).isError, true)
+  assert.equal((await r.tool('offer_try', { ...DRAFT, link: LIVE.link })).isError, true)
+  await words(r)
+  assert.equal((await r.tool('offer_try', DRAFT)).isError, undefined)
+  await until(t, () => !!r.phone.state?.tries?.[0]?.picture)
+  const [shown] = r.phone.state!.tries!
+  assert.deepEqual([shown!.live, shown!.link, shown!.when, r.phone.pictures.at(-1)!.id], [false, undefined, DRAFT.when, shown!.picture])
+  assert.equal(r.phone.pictures.at(-1)!.data, jpeg(375, 1500).toString('base64'))
+  await r.call('blue.phone', false)
+}))
