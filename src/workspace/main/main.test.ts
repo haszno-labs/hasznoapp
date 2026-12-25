@@ -190,6 +190,8 @@ test('follows an agent through its hooks, and knows when only the shell is left'
   const activity = (): unknown[] => events.filter((e) => e[0] === 'terminals.activity' && e[1] === t.id).map((e) => e[2])
   await until(() => activity().includes('done'))
   assert.deepEqual(activity(), ['working', 'done'])
+  // Where it stands counts too, an agent's terminal like any other; shells() leaves these out.
+  assert.deepEqual([[...new Set(terminals.folders())], terminals.shells().length], [[repo], 0])
   assert.deepEqual(notes.at(-1), ['Claude Code elkészült', 'bolt'])
   assert.equal(existsSync(path.join(box, 'feltort')), false)
   assert.ok((await call<string>('terminals.history', t.id)).includes(JSON.stringify(` ${goal}`)))
@@ -202,6 +204,10 @@ test('follows an agent through its hooks, and knows when only the shell is left'
   await until(() => events.some((e) => e[0] === 'terminals.activity' && e[1] === t.id && e[3] === false))
   const [now] = await call<TerminalInfo[]>('terminals.list')
   assert.deepEqual([now!.running, now!.agent], [true, false])
+  if (process.platform === 'linux') {
+    await call('terminals.write', t.id, 'cd src\r')
+    await until(() => terminals.folders().includes(path.join(repo, 'src')))
+  }
   await call('terminals.close', t.id)
 })
 

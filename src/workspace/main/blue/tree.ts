@@ -1,47 +1,62 @@
 // A work tree of its own for a step, next to the repository. Only trees written down here are ever removed, only with
 // git's own unforced remove, and only when nothing in them would be lost. Branches are never deleted.
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { unfinishedOperation } from './check'
 import { createSafeGit } from './collide'
+import { cleanText, oneLine, visible } from './logic'
 
 export interface OwnTree { path: string; branch: string }
 /** The tree to build on has changes that are in no commit. */
 export class DirtyTree extends Error {}
-export interface Removed { removed: boolean; /** For the owner. */ text: string; /** For BLUE. */ line: string }
-interface Made extends OwnTree { /** The repository's shared git folder and the folder git is asked from. */ common: string; root: string; /** The commit it began at. */ base?: string }
+export interface Removed { removed: boolean; /** For the owner. */ text: string; /** For BLUE. */ line: string
+  /** Only this keeps it: ignored files that exist nowhere else, named in the text. The owner may remove it with them by handing this back. */ lost?: string }
+/** A tree as it is written down. An older app wrote down less. */
+export interface MadeTree extends OwnTree { /** The repository's shared git folder and the folder git is asked from. */ common: string; root: string; /** The commit it began at. */ base?: string
+  /** What the work is called, when it began, and which program it was given to. */ name?: string; at?: string; kind?: 'claude' | 'codex'
+  /** It was made for this folder of the repository, not for its top. */ below?: string
+  /** The owner started it: BLUE does not remove it. */ owners?: true }
 
+/** Past this many the ones whose folder is gone are forgotten. */
 const MAX_RECORDS = 200
-const MAX_BYTES = 500_000
-/** Ignored folders that can be made again. Any other ignored file (a .env, notes) exists only there. */
-const REBUILT = /^(?:.*\/)?(?:node_modules|dist|build|out|coverage|target|\.next|\.turbo|\.venv|__pycache__)\/$/
+const MAX_BYTES = 5_000_000
+/** Ignored folders that can be made again: dependencies and caches. Anything else (a .env, notes, hours of rendering in out/) may exist only there. */
+const REBUILT = /^(?:.*\/)?(?:node_modules|\.venv|__pycache__|\.next|\.turbo|\.parcel-cache|\.pytest_cache|\.mypy_cache|\.ruff_cache)\/$/
+/** So many of them are named. */
+const NAMED_MAX = 6
+/** File names are strangers' words. */
+const named = (files: readonly string[], more: (n: number) => string): string =>
+  files.slice(0, NAMED_MAX).map((f) => oneLine(visible(cleanText(f, 120))) || '?').join(', ') + (files.length > NAMED_MAX ? more(files.length - NAMED_MAX) : '')
 
 export const shortName = (name: string): string =>
   name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24).replace(/^-+|-+$/g, '') || 'step'
 
 export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The app's own list of the trees it made. */ file: string }): {
   /** on: an earlier tree of the same repository whose commits this one begins with (anyway: although it has uncommitted changes). */
-  create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }): Promise<OwnTree>
-  remove(tree: string): Promise<Removed>
+  create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }, kind?: MadeTree['kind'], owners?: true): Promise<MadeTree>
+  /** lost: what the owner has read would go with it (Removed.lost), and said yes to. */
+  remove(tree: string, lost?: string): Promise<Removed>
   /** As remove, and only when nothing was done in the tree since it was made. */
   removeUntouched(tree: string): Promise<Removed>
-  list(): Promise<OwnTree[]>
+  /** The oldest first. */
+  list(): Promise<MadeTree[]>
 } {
   const git = createSafeGit(deps)
 
-  async function load(): Promise<Made[]> {
+  async function load(): Promise<MadeTree[]> {
     try {
       if ((await stat(deps.file)).size > MAX_BYTES) return []
       const v: unknown = JSON.parse(await readFile(deps.file, 'utf8'))
-      return Array.isArray(v) ? v.filter((m): m is Made => !!m && ['path', 'branch', 'common', 'root'].every((k) => typeof (m as Record<string, unknown>)[k] === 'string')).slice(-MAX_RECORDS) : []
+      return Array.isArray(v) ? v.filter((m): m is MadeTree => !!m && ['path', 'branch', 'common', 'root'].every((k) => typeof (m as Record<string, unknown>)[k] === 'string')) : []
     } catch { return [] }
   }
-  async function save(all: Made[]): Promise<void> {
+  async function save(all: MadeTree[]): Promise<void> {
     await mkdir(path.dirname(deps.file), { recursive: true })
     const tmp = `${deps.file}.${randomUUID()}.tmp`
-    await writeFile(tmp, JSON.stringify(all.slice(-MAX_RECORDS)), { mode: 0o600 })
+    // One that is still there is never forgotten: the app could not remove it any more.
+    await writeFile(tmp, JSON.stringify(all.length > MAX_RECORDS ? all.filter((m) => existsSync(m.path)) : all), { mode: 0o600 })
     await rename(tmp, deps.file)
   }
 
@@ -56,7 +71,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
 
   /** mkdir takes the name only when nothing is there, so nothing is ever written over. */
   async function claim(base: string): Promise<string> {
-    for (let n = 1; n <= 20; n++) {
+    for (let n = 1; n <= MAX_RECORDS; n++) {
       const dir = n === 1 ? base : `${base}-${n}`
       try { await mkdir(dir); return dir } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
@@ -74,7 +89,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
     return (await git.run(on.path, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
   }
 
-  async function create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }): Promise<OwnTree> {
+  async function create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }, kind?: MadeTree['kind'], owners?: true): Promise<MadeTree> {
     const cwd = await realpath(folder)
     const top = await realpath((await git.run(cwd, ['rev-parse', '--show-toplevel'])).trim())
     const common = await commonOf(cwd)
@@ -93,12 +108,14 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
       dir = await claim(path.join(path.dirname(root), `${path.basename(root)}-blue-${short}`))
       await git.run(top, [...off, 'worktree', 'add', '--quiet', '--no-checkout', '-b', branch, '--', dir, head], { hooks, timeout: 60_000 })
       added = true
-      const made = { path: await realpath(dir), branch, common, root, base: head }
+      const made: MadeTree = { path: await realpath(dir), branch, common, root, base: head, name: name.slice(0, 80), at: new Date().toISOString(), ...(kind ? { kind } : {}), ...(owners ? { owners } : {}) }
+      const below = path.relative(top, cwd)
       // Asked again inside the new tree: config can be included for one branch or one folder only.
       const inside = await git.off(made.path)
       await git.run(made.path, [...inside, 'reset', '--hard', '--quiet'], { hooks, timeout: 300_000 })
+      if (below && existsSync(path.join(made.path, below))) made.below = below
       await save([...(await load()).filter((m) => m.path !== made.path), made])
-      return { path: made.path, branch }
+      return made
     } catch (err) {
       // Only what this very call has just made.
       if (added) {
@@ -113,7 +130,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
 
   const stays = (text: string, line: string): Removed => ({ removed: false, text: `A munkafa megmarad: ${text}`, line: `The work tree stays: ${line}.` })
 
-  async function remove(tree: string): Promise<Removed> {
+  async function remove(tree: string, lost?: string): Promise<Removed> {
     const all = await load()
     const dir = await realpath(tree).catch(() => path.resolve(tree))
     const made = all.find((m) => m.path === dir)
@@ -129,9 +146,8 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
       const off = await git.off(dir)
       const status = (await git.run(dir, [...off, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'])).split('\0').filter(Boolean)
       if (status.some((l) => !l.startsWith('!! '))) return stays('nem commitolt módosítás van benne.', 'it has uncommitted changes')
-      if (status.some((l) => !REBUILT.test(l.slice(3)))) return stays('olyan figyelmen kívül hagyott fájl van benne, amely csak itt létezik (például .env).', 'it holds ignored files that exist only there')
-      // status says nothing about files git was told not to look at.
-      const hidden = (await git.run(dir, ['ls-files', '-v', '-z'])).split('\0').some((l) => /^[a-zS] /.test(l))
+      // status says nothing about files git was told not to look at. One that a sparse checkout left out is not there at all.
+      const hidden = (await git.run(dir, ['ls-files', '-v', '-z'])).split('\0').some((l) => /^[a-z] /.test(l) || (l.startsWith('S ') && existsSync(path.join(dir, l.slice(2)))))
       if (hidden) return stays('van benne a git elől elrejtett fájl.', 'some files are hidden from git status')
 
       const own = `refs/heads/${made.branch}`
@@ -143,6 +159,13 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
         const holders = (await git.run(dir, ['for-each-ref', '--contains', tip, '--format=%(refname)', 'refs/heads', 'refs/remotes'])).split('\n').filter((r) => r && r !== own)
         if (!holders.length) return stays(`a(z) ${made.branch} ág munkája nincs sem feltöltve, sem másik ágban.`, `the work of ${made.branch} is neither pushed nor in another branch`)
       }
+
+      // The last question, so that a yes to it is a yes to the removal.
+      const only = status.map((l) => l.slice(3)).filter((f) => !REBUILT.test(f)).sort()
+      const times = await Promise.all(only.map((f) => lstat(path.join(dir, f)).then((s) => s.mtimeMs, () => 0)))
+      const these = createHash('sha256').update(JSON.stringify([only, times])).digest('hex')
+      // Only what the owner has read of may go with it, nothing that came since.
+      if (only.length && lost !== these) return { ...stays(`ezek csak itt vannak meg, mert a git nem követi őket: ${named(only, (n) => ` és még ${n}`)}.`, `it holds ignored files that exist only there: ${named(only, (n) => ` and ${n} more`)}`), lost: these }
       // Without --force: git looks once more and refuses what is not clean.
       await git.run(made.root, [...off, 'worktree', 'remove', '--', dir], { timeout: 60_000 })
     } catch {
@@ -163,9 +186,9 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
   }
 
   return {
-    create: (folder, name, on) => inTurn(() => create(folder, name, on)),
-    remove: (tree) => inTurn(() => remove(tree)),
+    create: (folder, name, on, kind, owners) => inTurn(() => create(folder, name, on, kind, owners)),
+    remove: (tree, lost) => inTurn(() => remove(tree, lost)),
     removeUntouched: (tree) => inTurn(() => removeUntouched(tree)),
-    list: async () => (await load()).map(({ path, branch }) => ({ path, branch }))
+    list: load
   }
 }
