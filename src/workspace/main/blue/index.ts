@@ -51,6 +51,8 @@ const START_MS = 90_000
 /** How long the panels shown on the phone are good. */
 const FAR_MS = 5000
 const PROJECTS_MS = 60_000
+/** How long the phone may answer `blue phone on`, and how long it is not asked again after a no. */
+const GRANT_MS = 10 * 60_000
 /** The arguments of a tool call, one to a line. */
 const stepInput = (args: unknown): string => isObject(args)
   ? stepWords(Object.entries(args).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n')) : ''
@@ -2343,7 +2345,34 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (r?.sawShopData) return { state, shop: r.shop, summary: null, agents: r.agents, lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
       return { state, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last, steps: r?.plan?.steps.map((s) => ({ name: s.name, state: s.state })) ?? [] }
     },
-    stop: (): Promise<void> => stop()
+    stop: (): Promise<void> => stop(),
+    phone: (): string => {
+      const on = (yes: boolean): string => yes ? 'be' : 'ki'
+      return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(switches().lead)}`, `A telefonon BLUE válaszai is olvashatók: ${on(switches().words)}`,
+        ...(grantNow() ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n')
+    },
+    async setPhone(to: 'on' | 'off'): Promise<string> {
+      await ready
+      if (to === 'off') {
+        grant = null
+        await setPhoneLead(false)
+        return 'Kikapcsolva: a telefon nem irányíthatja a gépet.'
+      }
+      if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
+      if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
+      const key = activeAccount()
+      if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
+      if (switches().words) return 'Már mindkettő be van kapcsolva.'
+      if (now() < noGrantUntil) throw new UserError('Nemrég nemet mondtál erre. Próbáld újra később, vagy kapcsold be az appban.')
+      if (!grantNow()) {
+        // Each new one can bring a notification: a loop of off and on must not ring the phone.
+        if (now() < nextGrantAt) throw new UserError('Az előbb már kérted. Próbáld újra egy perc múlva.')
+        nextGrantAt = now() + 60_000
+        grant = { id: randomUUID(), account: key, at: now() }
+      }
+      phone.poke()
+      return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
+    }
   }
   let switching: Promise<void> = ready
   let appointing: Promise<void> = Promise.resolve()
@@ -2499,15 +2528,44 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
   })
-  // Only the window calls this: no tool of BLUE, no command of the phone and no `blue` command leads here.
-  main.handle('blue.machinePhone', async (on): Promise<void> => {
+  // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
+  /** Asked with `blue phone on`: both switches, once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
+  let grant: { id: string; account: string; at: number } | null = null
+  let noGrantUntil = 0, nextGrantAt = 0
+  /** As the settings show them, with or without a run. */
+  const switches = (): { lead: boolean; words: boolean } => {
+    const key = activeAccount()
+    const lead = saved.machine && !!key && saved.machinePhone === key
+    return { lead, words: lead && saved.machinePhoneWords === key }
+  }
+  const grantNow = (): typeof grant => grant && now() - grant.at < GRANT_MS && saved.machine && saved.phone && grant.account === activeAccount() ? grant : null
+  const grantAsk = (id: string): PhoneAsk => ({
+    id, title: 'A telefonod irányíthassa a gépedet?', risk: 'high',
+    why: 'Valaki a gépeden futtatta ezt: blue phone on. Csak akkor mondj igent, ha te kérted.',
+    details: [
+      { label: 'Telefonról is irányíthatja a gépet', value: 'BLUE a telefonos üzeneted után is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást és leállítást te hagysz jóvá.' },
+      { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott.' },
+      { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue phone off' }
+    ]
+  })
+  async function answerGrant(yes: boolean): Promise<void> {
+    const asked = grantNow()
+    grant = null
+    if (!asked) throw new UserError(GONE)
+    if (!yes) { noGrantUntil = now() + GRANT_MS; return }
+    await setPhoneLead(true)
+    await setPhoneWords(true)
+    main.notify('BLUE', 'A telefonod mostantól irányíthatja a gépet. Kikapcsolás: BLUE beállításai.')
+  }
+  const setPhoneLead = async (on: unknown): Promise<void> => {
     await ready
     const next = on === true && saved.machine ? activeAccount() : null
     // The second switch belongs to this very yes: off, or for another key, it must be switched on anew.
     saved = { ...saved, machinePhone: next, machinePhoneWords: next === saved.machinePhone ? saved.machinePhoneWords : null }
     changed()
-  })
-  main.handle('blue.machinePhoneWords', async (on): Promise<void> => {
+  }
+  main.handle('blue.machinePhone', setPhoneLead)
+  const setPhoneWords = async (on: unknown): Promise<void> => {
     await ready
     const before = phoneWords()
     const key = activeAccount()
@@ -2515,7 +2573,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // What the phone was told when BLUE began here is no longer so.
     if (run()?.keptHere && afar() && phoneWords() !== before) note('app', 'owner', phoneWords() ? WORKED_WORDS : WORKED_HERE, 'message', { local: false })
     changed()
-  })
+  }
+  main.handle('blue.machinePhoneWords', setPhoneWords)
   // ── The "Gépem" screen: the owner, not BLUE ─────────────────────────────
 
   /** The owner's own messages that wait for a busy panel; stopping BLUE does not drop them. */
@@ -2629,10 +2688,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
       const shown = mine ? asks.flatMap((a) => phoneAsk(a) ?? []) : []
+      const wish = grantNow()
+      const granting = wish?.account === account(key) ? [grantAsk(wish.id)] : []
       const others = mine && fromAfar() ? await far() : null
       // Names like those of the panels: with the second switch only.
       const projects = mine && phoneWords() ? await projectNames() : []
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: shown, steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...phoneView({ run: mine ? saved.run : null, words: mine && phoneWords(), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length - shown.length + starts.size : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...others }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -2647,6 +2708,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       if (c.kind === 'answer') {
         // What concerns the computer's agents is approved at the computer, unless the owner's switch says otherwise.
+        if (c.ask === grantNow()?.id) return answerGrant(c.text === 'yes')
         expire()
         const ask = asks.find((a) => a.id === c.ask)
         const shown = ask && phoneAsk(ask)
