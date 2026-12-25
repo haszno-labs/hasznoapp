@@ -24,7 +24,7 @@ export interface PlanDeps {
   /** BLUE still leads this run. */
   leads(): boolean
   room(program: BluePlanStep['program'], pending: number): Promise<{ ok: boolean }>
-  /** Opens the step's agent and follows it; the task must not be given once alive() is false. Returns the agent's id.
+  /** Opens the step's agent, or gives the task to the free one it names, and follows it; the task must not be given once alive() is false. Returns the agent's id.
    *  before: the steps it waited for. anyway: the owner's new yes came after it was Unsettled. */
   open(step: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string>
   /** A step could not be started. */
@@ -128,7 +128,8 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       const old = stale(f)
       if (old) { await hold(f, old); break }
       const step = f.steps[i]
-      const room = await deps.room(step.program, opened)
+      // A free agent that is open already takes no room.
+      const room = step.agent ? { ok: true } : await deps.room(step.program, opened)
       if (!current(f)) return
       if (stale(f)) continue
       if (!room.ok) {
@@ -141,7 +142,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
         if (!current(f)) return
         setStep(i, { agent: id, state: 'working' })
         f.started.push(`${step.name}, id ${id}`)
-        opened++
+        if (!step.agent) opened++
       } catch (err) {
         if (!current(f)) return
         // Stopped because the yes no longer holds: it waits for a new one.

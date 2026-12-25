@@ -98,7 +98,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
       {steps && steps.length > 0 && <div className="mt-3"><Picture steps={steps} small /></div>}
       {steps && <ol className="mt-3 flex flex-col gap-2 select-text">{steps.map((s, i) => <li key={i} className="rounded-lg bg-background px-3 py-2">
         <h3 dir="auto" className="font-semibold">{i + 1}. {s.name}</h3>
-        <p className="text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.folder}</p>
+        <p className="text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.panel ? <>már nyitott panel: <bdi>{s.panel}</bdi> · </> : 'új panel · '}{s.folder}</p>
         <p dir="auto" className="mt-1 whitespace-pre-wrap">{s.task}</p>
       </li>)}</ol>}
     </div>

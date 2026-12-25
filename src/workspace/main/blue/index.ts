@@ -76,7 +76,7 @@ const farSpace = (id: number | string): string => `ügynök-böngésző, ${id}. 
 const CROWDED = ' Figyelem: ebben a mappában már dolgozik valaki.'
 /** A plan's steps as rows, so that the phone shows every one whole. */
 const farSteps = (steps: readonly BluePlanStep[]): PhoneAsk['details'] => steps.flatMap((s, i) => [
-  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}), ${s.folder}${s.ownTree ? ', saját munkafában' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
+  { label: `${i + 1}. lépés`, value: `${s.name} (${s.program}), ${s.folder}${s.agent ? ', már nyitott panelben' : ''}${s.ownTree ? ', saját munkafában' : ''}${s.after ? `, ezek után: ${s.after.map((n) => steps[n]?.name ?? n + 1).join(', ')}` : ''}` },
   { label: `${i + 1}. feladat`, value: s.task }
 ])
 /** A panel id or a worker's. */
@@ -733,14 +733,29 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const raw: unknown[] = Array.isArray(args.steps) ? args.steps : []
     if (!title || raw.length < 2 || raw.length > 6) return refused('title and 2 to 6 steps are required.')
     const steps: BluePlanStep[] = []
+    const there = raw.some((s) => isObject(s) && s.agent !== undefined) ? await m.list() : []
+    const targets = new Map<BluePlanStep, MachineAgent>()
     for (const s of raw) {
-      const { program, ...rest } = isObject(s) ? s : {}
-      const [name, folder, task] = [cleanName(rest.name), short(rest.folder, 500), visible(cleanText(rest.task, 4000))]
-      if ((program !== 'claude' && program !== 'codex') || !name || !folder || !task) return refused('Every step needs name, program (claude or codex), folder and task.')
+      const { program: asked, ...rest } = isObject(s) ? s : {}
+      const [name, task] = [cleanName(rest.name), visible(cleanText(rest.task, 4000))]
+      let [program, folder] = [asked, short(rest.folder, 500)]
+      let to: MachineAgent | undefined
+      if (rest.agent !== undefined) {
+        to = there.find((a) => a.id === rest.agent)
+        if (!to || !isFree(to)) return refused('agent must be the id of an idle Claude Code or Codex panel. Look at list_machine again.')
+        if (rest.ownTree === true) return refused('An agent that is open already works in the folder it is in: leave out ownTree, or leave out agent for a new panel.')
+        if (steps.some((x) => x.agent === to!.id)) return refused('Two steps name the same agent. Put them into one task, or give one of them to another agent.')
+        if (!to.folder) return refused('The folder of that agent is not known.')
+        program = to.kind
+        folder = to.folder
+      }
+      if ((program !== 'claude' && program !== 'codex') || !name || !folder || !task) return refused('Every step needs name and task, and either agent, or program (claude or codex) and folder.')
       const after = rest.after ?? []
       if (!Array.isArray(after) || !after.every((n): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < steps.length)) return refused('after holds indexes (from 0) of earlier steps only.')
-      steps.push({ name, program, folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}) })
+      steps.push({ name, program, folder, task, ...(after.length ? { after: [...new Set(after)] } : {}), ...(rest.ownTree === true ? { ownTree: true } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
+      if (to) targets.set(steps.at(-1)!, to)
     }
+    if (targets.size) heardOthers()
     const began = era
     // A step with a work tree of its own shares none.
     const { shared, warning, told } = await crowd(m, steps.filter((s) => !s.ownTree).map((s) => s.folder))
@@ -754,6 +769,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const covers = !run()?.phone && !run()?.sawShopData ? ' Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.' : ''
     const notes = steps.flatMap((s) => {
       const what = [
+        ...(s.panel ? [`a már nyitott „${s.panel}” panel kapja`] : []),
         ...(s.ownTree ? [`saját munkafát kap (${path.basename(s.folder)}-blue-${shortName(s.name)})`] : []),
         ...(s.after ? [`csak ezek sikeres ellenőrzése után indul: ${s.after.map((n) => steps[n].name).join(', ')}`] : []),
         ...(s.ownTree && waited(s).length ? [`a munkafája ${waited(s)[0].name} commitjaiból indul (ha ugyanaz a repó)`] : [])
@@ -762,9 +778,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }).join('')
     const late = steps.some((s) => s.after) ? ' A későbbi indításokra az igened legfeljebb 12 órán át szól, és telefonos üzenet vagy bolti adat után újra megkérdezlek.' : ''
     const heading = `Terv ${steps.length} ügynökkel: ${title}`
-    const why = 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
+    const fresh = steps.length - targets.size
+    const why = !targets.size ? 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
+      : `BLUE ${targets.size} szabad, már nyitott paneledben futó ügynöknek üzenetben adná ki a feladatát${fresh ? `, és ${fresh} új panelt nyitna a tmuxodban` : ''}. Ami azokban a beszélgetésekben eddig volt, az megmarad.`
     return warned(await actOut({ action: 'plan', title: heading, why: `${why}${notes}${late}${told}${covers}`, risk: 'normal', details: [], steps },
-      `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}, ${s.folder}`).join('; ')})`, () => runPlan(title, steps), undefined,
+      `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}, ${s.folder}`).join('; ')})`, () => {
+        for (const [s, to] of targets) targetOf.set(s, to)
+        return runPlan(title, steps)
+      }, undefined,
       { title: heading, why: `${why}${late}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps) }), warning)
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
@@ -772,13 +793,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (plan) patch({ plan: { ...plan, steps: plan.steps.map(change) } })
   }
   const settle = (id: string, state: 'done' | 'failed', check?: BlueCheck): void => setSteps((s) => s.agent === id && s.state === 'working' ? { ...s, state, ...(check ? { check } : {}) } : s)
+  /** BLUE has been sent back once to a goal it had given up, or called met against the app's check. */
+  let urged = false
   /** Once, when nothing of the plan is waiting or working any more. */
   async function closePlan(): Promise<void> {
     const plan = run()?.plan
     if (!planOpen || !plan || planRuns()) return
     planOpen = false
     const failed = plan.steps.filter((s) => s.state === 'failed').map((s) => s.name)
-    await toldByApp(`A terv minden ügynöke megállt (${plan.title}).${failed.length ? ` Nem sikerült: ${failed.join(', ')}.` : ''} Ellenőrizd az eredményt, és adj a tulajdonosnak EGY összefoglalót (finish_run).`)
+    await toldByApp(`A terv minden ügynöke megállt (${plan.title}).${failed.length ? ` Nem sikerült: ${failed.join(', ')}.` : ''} Nézd meg te is, elérték-e a tulajdonos célját. Ha hiányzik valami, küldd el az ügynöknek a pontos következő feladatot (message_machine), és várd meg. Ha megvan, adj a tulajdonosnak EGY összefoglalót (finish_run: goal, proof).`)
   }
   /** Exactly the approved steps; what waits for nothing starts now, one after another. A drop (stop, switch off) ends it. */
   async function runPlan(title: string, steps: BluePlanStep[]): Promise<string> {
@@ -786,6 +809,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const began = era
     crew.clear()
     planOpen = true
+    urged = false
     patch({ plan: { title, steps: steps.map((s) => ({ name: s.name, agent: null, state: 'waiting' as const, ...(s.after ? { after: s.after } : {}) })) } })
     const started = await planned.start(title, steps)
     if (era !== began) return ''
@@ -812,9 +836,38 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { text } = await trees.removeUntouched(dir)
     if (era === began) note('app', 'owner', `${text} (${dir})`)
   }
+  /** The very agent the owner's yes was for. */
+  const targetOf = new WeakMap<BluePlanStep, MachineAgent>()
+  /** Codex says nothing of its state in its title: send() looks at its input line. */
+  const isFree = (a: MachineAgent): boolean => (a.kind === 'claude' && a.state === 'idle') || (a.kind === 'codex' && (a.state === 'idle' || a.state === 'unknown'))
+  /** The task goes to an agent that is open already. While it is busy the step waits for a new yes. */
+  async function handStep(m: Machine, s: BluePlanStep, to: MachineAgent, alive: () => boolean): Promise<string> {
+    const began = era
+    const busy = (): Unsettled => new Unsettled(`A(z) ${s.name} lépést kapó panel most foglalt: dolgozik, kérdez valamit, vagy épp te írsz bele. Ha igent mondasz, újra megpróbálom.`)
+    const found = (await m.list()).find((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid)
+    if (!found) throw new UserError('That agent is gone.')
+    if (found.folder !== to.folder) throw new UserError('That agent works in another folder by now.')
+    if (!isFree(found)) throw busy()
+    const mark = await (await checker()).mark(atHome(s.folder))
+    if (!alive()) throw new UserError(GONE)
+    note(BLUE_ID, 'machine', `${s.name}: ${s.task}`)
+    try { await m.send(to.id, `[BLUE üzenete] A tulajdonos által jóváhagyott terv feladata neked: ${s.task}`, alive) } catch (err) {
+      note(BLUE_ID, 'machine', `Nem ment el: ${s.name}`)
+      if (err instanceof PanelBusy) throw busy()
+      throw err
+    }
+    if (era !== began) return to.id
+    halted.delete(to.id)
+    crew.set(to.id, to)
+    marks.set(to.id, mark)
+    follow(to.id, `${s.name} (${s.folder})`, 2)
+    return to.id
+  }
   async function openStep(s: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string> {
     const began = era
     const m = await machine()
+    const target = targetOf.get(s)
+    if (target) return handStep(m, s, target, alive)
     let folder = treeOf.get(s)?.path ?? s.folder
     const fresh = !!s.ownTree && !treeOf.has(s)
     if (fresh) {
@@ -1382,8 +1435,25 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (asks.some((a) => a.kind === 'haszno' || (a.kind === 'machine' && a.action === 'plan' && !(r.phone && !fromAfar() && a.id === card?.id)))) return refused('The owner has not answered yet. End your turn; the outcome arrives here as a message.')
         // After a phone message BLUE cannot reach them any more, so it need not wait for them either.
         if (planRuns() && !(r.phone && !fromAfar())) return refused('Agents of the plan are still at work. End your turn; you are told when all have stopped. One that is not needed: close_machine.')
-        const summary = cleanText(args.summary, 4000)
+        let summary = cleanText(args.summary, 4000)
         if (!summary) return refused('summary is required.')
+        const plan = run()?.plan
+        // Out of reach after a phone message: then BLUE can neither check nor go on.
+        if (plan && !(r.phone && !fromAfar())) {
+          const proof = visible(cleanText(args.proof, 1000))
+          if ((args.goal !== 'met' && args.goal !== 'not_met') || !proof) return refused('After a plan goal (met or not_met) and proof are required: check the result against the owner\'s goal first.')
+          const wrong = plan.steps.filter((s) => s.check?.ok === false).map((s) => s.name)
+          // Once only: a step that had nothing to change (looking something up) is no mistake, and some goals need the owner.
+          if (!urged && !tooMany() && args.goal === 'met' && wrong.length) {
+            urged = true
+            return refused(`The app's own check found a problem in: ${wrong.join(', ')}. Look at it, and send that agent what to fix. If it is no mistake (its task changed nothing on purpose), call finish_run again and say so in proof.`)
+          }
+          if (!urged && !tooMany() && args.goal === 'not_met') {
+            urged = true
+            return refused('Not yet: send the agent that can do it the exact next task (message_machine), or propose a new plan for what is missing. If only the owner can help, call finish_run with not_met again.')
+          }
+          summary = `${args.goal === 'met' ? 'A cél megvan' : 'A cél még nincs meg'}: ${proof}${wrong.length ? `\nAz app ellenőrzése itt problémát látott: ${wrong.join(', ')}.` : ''}\n\n${summary}`.slice(0, 4000)
+        }
         // Nothing of a plan starts after the run is over.
         planned.abandon()
         for (const a of activeWorkers(r)) await stopWorker(a)
@@ -2023,7 +2093,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && last) ? 'waiting' : 'running'
       // What BLUE read about customers and orders is for the owner, not for whichever agent asks.
       if (r?.sawShopData) return { state, shop: r.shop, summary: null, agents: r.agents, lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
-      return { state, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last }
+      return { state, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last, steps: r?.plan?.steps.map((s) => ({ name: s.name, state: s.state })) ?? [] }
     },
     stop: (): Promise<void> => stop()
   }

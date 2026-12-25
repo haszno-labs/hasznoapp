@@ -3,6 +3,7 @@
 set -u
 usage() { cat <<'EOF'
 blue "feladat"               átadja BLUE-nak (ha már dolgozik, üzenetként kapja meg)
+blue plan "cél"              tervet készít, szétosztja a szabad paneleid között, és addig megy, amíg a cél megvan
 blue --shop NÉV "feladat"    egy adott webshopon
 blue --wait "feladat"        megvárja a végét, és kiírja az összegzést
 blue status                  ki min dolgozik most
@@ -48,7 +49,8 @@ case ${1:-help} in
   wait) wait_done; exit ;;
   stop) say POST /stop </dev/null; exit ;;
 esac
-shop='' wait=''
+shop='' wait='' plan=''
+if [ "$1" = plan ]; then plan=1; shift; fi
 while :; do
   case ${1:-} in
     --shop) [ $# -ge 2 ] || { usage >&2; exit 2; }; shop=$2; shift 2 ;;
@@ -59,5 +61,9 @@ while :; do
 done
 case $shop in *[!A-Za-z0-9._-]*) echo 'Hibás webshopnév.' >&2; exit 2 ;; esac
 [ $# -ge 1 ] || { usage >&2; exit 2; }
-if [ "$*" = - ]; then say POST "/ask?shop=$shop"; else printf '%s' "$*" | say POST "/ask?shop=$shop"; fi || exit $?
+if [ -n "$plan" ]; then
+  if [ "$*" = - ]; then goal=$(cat); else goal=$*; fi
+  [ -n "$goal" ] || { usage >&2; exit 2; }
+  printf 'Tervezd meg ezt a célt, és oszd szét a gépen futó ügynökök között (propose_plan): először a szabad, már nyitott panelek kapjanak feladatot, új panel csak akkor nyíljon, ha nincs megfelelő. Ha megálltak, nézd meg, elérték-e a célt, és ha nem, menj tovább. A cél: %s' "$goal" | say POST "/ask?shop=$shop"
+elif [ "$*" = - ]; then say POST "/ask?shop=$shop"; else printf '%s' "$*" | say POST "/ask?shop=$shop"; fi || exit $?
 [ -z "$wait" ] || { sleep 2; wait_done; }

@@ -12,6 +12,8 @@ export interface ControlStatus {
   agents: { name: string; page: string | null; state: string }[]
   /** BLUE's last message to the owner; may be a question. */
   lastToOwner: string | null
+  /** Of the plan under way. */
+  steps?: { name: string; state: string }[]
 }
 export interface ControlHandlers {
   /** Starts BLUE with this goal, or passes it on when BLUE is already at work. */
@@ -21,7 +23,7 @@ export interface ControlHandlers {
 }
 
 const BODY_MAX = 64_000
-const STATE: Record<string, string> = { working: 'dolgozik', waiting: 'a tulajdonosra vár', done: 'kész', blocked: 'elakadt', idle: 'várakozik', stopped: 'leállt' }
+const STATE: Record<string, string> = { working: 'dolgozik', waiting: 'a tulajdonosra vár', done: 'kész', blocked: 'elakadt', idle: 'várakozik', stopped: 'leállt', failed: 'nem sikerült' }
 
 /** assets/blue-cli.sh waits as long as this begins with "BLUE dolgozik". */
 export function statusText(s: ControlStatus): string {
@@ -29,6 +31,7 @@ export function statusText(s: ControlStatus): string {
   return [
     `${{ running: 'BLUE dolgozik', waiting: 'BLUE a tulajdonosra vár', finished: 'BLUE elkészült', stopped: 'BLUE leállt' }[s.state]}${s.shop ? ` (${s.shop})` : ''}.`,
     ...s.agents.filter((a) => a.state !== 'stopped').map((a) => `- ${a.name}${a.page ? ` (${a.page})` : ''}: ${STATE[a.state] ?? a.state}`),
+    ...(s.steps ?? []).map((x) => `- terv, ${x.name}: ${x.state === 'waiting' ? 'sorra vár' : STATE[x.state] ?? x.state}`),
     ...(s.state === 'finished' && s.summary ? ['', s.summary] : s.lastToOwner ? ['', `BLUE üzenete: ${s.lastToOwner}`] : [])
   ].join('\n')
 }

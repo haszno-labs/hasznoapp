@@ -59,6 +59,58 @@ test('a step behind another starts only after the app\'s check of that one passe
   assert.match(r.told(), /App check: no problem seen/)
 }))
 
+const free = (n: number, folder: string, more = {}) => agent(n, { state: 'idle', folder, ...more })
+test('a plan gives its steps to free panels that are open, and opens one only where none is named', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  const a = repo(r, 'a')
+  r.knobs.agents = [free(1, a), agent(2, { folder: '/tmp/masik' })]
+  const given = { name: 'Egy', agent: ONE.id, task: 'Írd meg.' }
+  const other = step('Kettő', repo(r, 'b'))
+  const propose = async (...steps: unknown[]): Promise<boolean> => (await r.tool('propose_plan', { title: 'Cél', steps })).isError === true
+  for (const wrong of [{ ...given, agent: 'tmux:default:%2' }, { ...given, agent: 'tmux:default:%9' }, { ...given, ownTree: true }]) assert.equal(await propose(wrong, other), true)
+  assert.equal(await propose(given, { ...given, name: 'Kettő' }), true)
+  assert.equal(await propose(given, other), false)
+  const ask = (await card(r))!
+  assert.deepEqual([ask.steps![0]!.folder, ask.steps![0]!.panel, r.did('send').length], [a, 'Agent 1', 0])
+  assert.match(ask.why, /1 szabad, már nyitott paneledben futó ügynöknek .* és 1 új panelt nyitna/)
+  await r.call('blue.answer', ask.id, true)
+  await until(t, () => r.told().includes('Jóváhagyva'), 250)
+  assert.deepEqual([r.did('send').map((c) => c[1]), opened(r), await states(r)], [[ONE.id], ['Kettő'], ['working', 'working']])
+  assert.match(String(r.did('send')[0]![2]), /jóváhagyott terv feladata neked: Írd meg\./)
+}))
+
+test('a panel that got busy, or belongs to another agent by now, does not get the task', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  r.knobs.agents = [free(1, repo(r, 'a'), { pid: 11 }), free(2, repo(r, 'b'), { pid: 12 })]
+  const steps = [1, 2].map((n) => ({ name: `L${n}`, agent: `tmux:default:%${n}`, task: 'Csináld.' }))
+  assert.equal((await r.tool('propose_plan', { title: 'Cél', steps })).isError, undefined)
+  const first = (await card(r))!.id
+  r.knobs.agents = [{ ...r.knobs.agents[0]!, pid: 99 }, { ...r.knobs.agents[1]!, state: 'working' }]
+  await r.call('blue.answer', first, true)
+  await until(t, () => r.told().includes('foglalt'), 250)
+  assert.deepEqual([r.did('send').length, await states(r)], [0, ['failed', 'waiting']])
+  r.knobs.agents = r.knobs.agents.map((x) => ({ ...x, state: 'idle' }))
+  void r.call('blue.answer', (await card(r))!.id, true)
+  await until(t, () => r.did('send').length === 1, 250)
+  assert.equal(r.did('send')[0]![1], 'tmux:default:%2')
+}))
+
+test('a run with a plan ends with a word on the goal, and BLUE is sent back to it once', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  await approve(t, r, [step('Egy', repo(r, 'a')), step('Kettő', repo(r, 'b'))])
+  work(r)
+  allIdle(r) // and nothing changed for the second one
+  await until(t, () => r.told().includes('minden ügynöke megállt'), 10_000)
+  const end = async (more: Record<string, unknown>): Promise<string | null> => {
+    const x = await r.tool('finish_run', { summary: 'Kész.', ...more })
+    return x.isError ? JSON.stringify(x.content) : null
+  }
+  assert.match((await end({}))!, /goal .* and proof are required/)
+  assert.match((await end({ goal: 'met', proof: 'Lefutott.' }))!, /found a problem in: Kettő/)
+  assert.equal(await end({ goal: 'met', proof: 'A második csak utánanézett.' }), null)
+  assert.equal((await r.state()).run!.summary, 'A cél megvan: A második csak utánanézett.\nAz app ellenőrzése itt problémát látott: Kettő.\n\nKész.')
+}))
+
 test('a check that found a problem stops the steps behind it', { skip }, (t) => rig(t, false, async (r) => {
   mockClock(t)
   await approve(t, r, chain(r))
