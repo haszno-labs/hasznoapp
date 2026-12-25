@@ -486,7 +486,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const r = run()
     if (!r || !saved.machine) return false
     // Asked from the phone, with the owner's switch, the computer needs no webshop to be chosen.
-    return (r.shop !== null && r.shopOnly === false) || (afar() && r.ownWords === true && !r.survey && !r.scheduled)
+    return (r.shop != null && r.shopOnly === false) || (afar() && r.ownWords === true && !r.survey && !r.scheduled)
   }
   async function browserCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const b = await browser()
