@@ -8,7 +8,7 @@ import type { BlueRun, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import { parseSaved, type PhoneHandled } from './logic'
-import { createPhone, fitState, parseCommand, KEPT_HERE, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
+import { createPhone, fitState, parseCommand, KEPT_HERE, phoneDetails, phoneView, PICTURE_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
 
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const DEVICE = '00000000-0000-4000-8000-0000000000dd'
@@ -551,4 +551,23 @@ test('a very long text without spaces does not hold the app up, and the key wher
   stepWords('a-'.repeat(200_000))
   assert.ok(performance.now() - began < 2000)
   assert.doesNotMatch(stepWords(`${'token: x '.repeat(888)}ghp_abcdefghijklmnopqrstuvwxyz0123456789`), /ghp_/)
+})
+
+test('a long ask goes to the phone whole, in rows the server takes; a key in it keeps it at the computer', () => {
+  const task = Array.from({ length: 300 }, (_, i) => `szó${i}`).join(' ')
+  const rows = phoneDetails({ details: [{ label: 'Mappa', value: '~/bolt' }, { label: '1. feladat', value: task }] }, true)!
+  assert.deepEqual([rows[0], rows[1]!.label], [{ label: 'Mappa', value: '~/bolt' }, `1. feladat (1/${rows.length - 1})`])
+  assert.equal(rows.slice(1).map((r) => r.value).join(''), task)
+  assert.ok(rows.every((r) => r.value.length <= 500 && r.label.length <= 60))
+  // Ten steps make more than twenty rows: they go as one text.
+  const steps = Array.from({ length: 24 }, (_, i) => ({ label: `${i + 1}. lépés`, value: 'x'.repeat(200) }))
+  const joined = phoneDetails({ details: steps }, true)!
+  assert.ok(joined.length <= 20)
+  assert.equal(joined.map((r) => r.value).join(''), steps.map((d) => `${d.label}: ${d.value}`).join('\n\n'))
+  assert.equal(phoneDetails({ details: [{ label: 'Feladat', value: 'x'.repeat(10_001) }] }, true), null)
+  // The key stands where the text would be cut: no half of it goes out.
+  const secret = `${'a '.repeat(240)}token=ghp_${'Ab1'.repeat(12)} vége`
+  assert.equal(phoneDetails({ details: [{ label: 'Feladat', value: secret }] }, true), null)
+  const emoji = phoneDetails({ details: [{ label: 'Feladat', value: `${'x'.repeat(499)}😀${'y'.repeat(20)}` }] }, true)!
+  assert.deepEqual(emoji.map((r) => r.value.length), [499, 22])
 })

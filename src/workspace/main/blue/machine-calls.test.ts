@@ -566,3 +566,43 @@ test('the words BLUE ends its turn with come into the chat, once, and not beside
   await until(t, async () => (await said()).length === 4)
   assert.deepEqual(await said(), ['Két ügynök dolgozik.', 'Megnézem.', 'Kész vagyok.', 'Kész vagyok.'])
 }))
+
+test('a plan with long tasks is read whole and allowed on the phone', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  const long = STEPS.map((s) => ({ ...s, task: `${s.name}: ${'hosszú feladat '.repeat(90)}` }))
+  const told = (await r.tool('propose_plan', { title: 'Nagy cél', steps: long })).content[0]!.text!
+  assert.match(told, /Go on now with everything that does not need this answer/)
+  await until(t, () => r.phone.state?.asks.length === 1)
+  const [ask] = r.phone.state!.asks
+  assert.equal(r.phone.state!.approvals, 0)
+  const words = ask!.details.map((d) => d.value).join('')
+  for (const s of long) assert.ok(words.includes(s.task.trim()), s.name)
+  r.knobs.inbox.push(answer(11, ask!.id))
+  await until(t, () => r.phone.acks.some((a) => a.id === id(11)))
+  assert.equal(r.phone.acks.find((a) => a.id === id(11))!.ok, true)
+  await until(t, () => r.did('open').length === 3)
+  await r.call('blue.phone', false)
+}))
+
+test('an answer to another agent\'s prompt is allowed on the phone only while the second switch is on', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  r.knobs.choice = CHOICE
+  await phoned(t, r)
+  assert.equal((await r.tool('choose_machine', { ...ONE, key: '1', why: 'Kell.' })).isError, undefined)
+  await until(t, () => r.phone.state?.asks.length === 1)
+  const [ask] = r.phone.state!.asks
+  assert.deepEqual([ask!.risk, ask!.details.map((d) => d.label)], ['high', ['Ügynök', 'Amit kérdez', 'BLUE válasza']])
+  await r.call('blue.machinePhoneWords', false)
+  await until(t, () => r.phone.state?.asks.length === 0 && r.phone.state.approvals === 1)
+  r.knobs.inbox.push(answer(11, ask!.id))
+  await until(t, () => r.phone.acks.some((a) => a.id === id(11)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(11))!.ok, r.did('choose').length], [false, 0])
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => r.phone.state?.asks.length === 1)
+  r.knobs.inbox.push(answer(12, ask!.id))
+  await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
+  assert.deepEqual([r.phone.acks.find((a) => a.id === id(12))!.ok, r.did('choose').length], [true, 1])
+  await r.call('blue.phone', false)
+}))

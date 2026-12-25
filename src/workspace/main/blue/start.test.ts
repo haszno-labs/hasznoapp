@@ -123,6 +123,29 @@ test('no sign of life for a while is told with the last lines, and it can be tri
   assert.deepEqual([run!.id, run!.goal, run!.agents.map((a) => [a.id, a.state]), starts], [before, 'Nézd át a webshopot', [['blue', 'working']], []])
 }))
 
+test('while the switch holds, an agent that has not begun is started again from the phone; otherwise only at the computer', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.phone', true)
+  await until(t, async () => (await r.state()).run?.phone === true && !(await r.state()).starting)
+  r.screen('Loading…\n')
+  await r.call('blue.stop')
+  r.knobs.inbox.push({ id: id(21), kind: 'say', text: 'Nézd át a webshopot', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(21)))
+  r.knobs.skew += 100_000
+  const start = await card(t, r)
+  await until(t, () => r.phone.state?.approvals === 1)
+  assert.equal(r.phone.state!.asks.length, 0)
+  await r.call('blue.machinePhone', true)
+  await until(t, () => r.phone.state?.asks.length === 1)
+  assert.deepEqual([r.phone.state!.asks[0]!.id, r.phone.state!.approvals], [start.id, 0])
+  assert.doesNotMatch(JSON.stringify(r.phone.state!.asks), /Loading/)
+  r.screen(null)
+  r.knobs.inbox.push({ id: id(22), kind: 'answer', text: 'yes', shop: null, ask: start.id })
+  await until(t, () => r.phone.acks.some((a) => a.id === id(22)))
+  assert.equal(r.phone.acks.find((a) => a.id === id(22))!.ok, true)
+  assert.deepEqual((await r.state()).starts, [])
+  await r.call('blue.phone', false)
+}))
+
 test('a Claude Code that ended before the goal reached it is told the same way', { skip }, (t) => rig(t, false, async (r) => {
   r.screen("Claude Code didn't start because this folder isn't trusted.\n")
   await again(r)
