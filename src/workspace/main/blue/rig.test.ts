@@ -101,7 +101,7 @@ esac
   mkdirSync(path.join(box, 'blue'))
   writeFileSync(path.join(box, 'blue', 'state.json'), JSON.stringify({ version: 1, freeAll: true, machine: true, machineFree: free, ...o.state }))
 
-  const knobs: { /** What comes out of the filming; none: it is not possible here. */ film?: Buffer; shells: Shell[]; /** How the next command ends; null: it runs on. */ exit: number | null; /** What haszno.com has of the owner's picture. */ ownerPicture?: Buffer; /** What the agents ask, and what BLUE thinks of it. */ waiting: BlueWaiting[]; /** The new version needs the owner at the computer. */ updateHere?: boolean; thought: string; /** Holds every thought back. */ thinking?: Promise<void>; agents: MachineAgent[]; /** Where more panels stand; null: tmux does not say. */ folders: string[] | null; /** Where the app's own terminals stand. */ terminals: string[]; busy: number; choice: Prompt | null; hold: Promise<void>; phone: boolean; broken: string; /** More projects in the app. */ projects: { name: string; path: string }[]; screen: string; /** Free bytes; null: not known. */ free: number | null; /** The plan usage the app itself knows. */ plans: ProviderUsage[]; /** What Haszno has of the Claude accounts: name and used %. */ accountUse: Record<string, number>; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string; picture?: true }[]; /** The agent browser is installed. */ ego: boolean; /** The fcc-worker program (workflow.test.ts). */ fcc: string | null; /** Seconds until the phone's next sync; a long one: nobody has the page open. */ poll: number; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
+  const knobs: { /** What comes out of the filming; none: it is not possible here. */ film?: Buffer; shells: Shell[]; /** How the next command ends; null: it runs on. */ exit: number | null; /** What haszno.com has of the owner's picture. */ ownerPicture?: Buffer; /** What the agents ask, and what BLUE thinks of it. */ waiting: BlueWaiting[]; /** The new version needs the owner at the computer. */ updateHere?: boolean; thought: string; /** Holds every thought back. */ thinking?: Promise<void>; agents: MachineAgent[]; /** Where more panels stand; null: tmux does not say. */ folders: string[] | null; /** Where the app's own terminals stand. */ terminals: string[]; busy: number; /** The panels' input lines are taken, and cue has a mailbox for them. */ mail?: true; choice: Prompt | null; hold: Promise<void>; phone: boolean; broken: string; /** More projects in the app. */ projects: { name: string; path: string }[]; screen: string; /** Free bytes; null: not known. */ free: number | null; /** The plan usage the app itself knows. */ plans: ProviderUsage[]; /** What Haszno has of the Claude accounts: name and used %. */ accountUse: Record<string, number>; /** Added to the app's clock. */ skew: number; /** The active Haszno key. */ token: string; /** More commands of the phone; an answered one is taken out. */ inbox: { id: string; kind: string; text: string; shop: string | null; ask?: string; picture?: true }[]; /** The agent browser is installed. */ ego: boolean; /** The fcc-worker program (workflow.test.ts). */ fcc: string | null; /** Seconds until the phone's next sync; a long one: nobody has the page open. */ poll: number; /** What the server says to a picture. */ pictureStatus: number; /** Runs before each answer of Haszno's tools: it can hold the answer back, or throw. */ shop: () => Promise<void> } =
     { shells: [], exit: 0, waiting: [], thought: '', agents: [agent(1), agent(2)], folders: [], terminals: [], busy: 0, choice: CHOICE, hold: Promise.resolve(), phone: false, broken: '', projects: [], screen: 'első sor\nKész: három fájl', free: null, plans: [], accountUse: {}, skew: o.at ? o.at.getTime() - Date.now() : 0, token: 'haszno_kulcs', inbox: [], ego: false, fcc: null, poll: 2, pictureStatus: 204, shop: async () => undefined }
   /** What the phone's side got: the last state sent, and the answers to its commands. */
   const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[]; fetched: string[]; chats: { agent: string; chat: Chat }[]; /** The panels whose chat is open there. */ wanted?: string[] } = { acks: [], pictures: [], fetched: [], chats: [] }
@@ -117,7 +117,12 @@ esac
     read: async () => knobs.screen,
     waiting: async () => knobs.waiting.map((w) => ({ ...w })),
     show: async () => undefined,
-    send: async (id, text) => { calls.push(['send', id, text]); if (knobs.busy-- > 0) throw new PanelBusy('Its owner is typing there.') },
+    same: async (to) => knobs.agents.some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
+    send: async (id, text, _alive, mail) => {
+      calls.push(['send', id, text])
+      if (mail && knobs.mail) return 'mail'
+      if (knobs.busy-- > 0) throw new PanelBusy('Its owner is typing there.')
+    },
     open: async (o, alive) => {
       calls.push(['open', o])
       await knobs.hold
@@ -181,6 +186,7 @@ esac
       await knobs.shop()
       return ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 })
     }, report: async (token, events) => { reports.push({ token, events }) } },
+    spaceOwners: async (spaces) => spaces.map(() => ({ state: 'orphan', why: 'Az ügynök panelje bezárult.' })),
     film: async () => knobs.film ?? Promise.reject(new Error('no film')),
     eyes: { shoot: async (_url, _version, part): Promise<Shot[]> => [{ name: 'phone', jpeg: part > 1 ? null : jpeg(375, 1500).toString('base64'), parts: 1 }, { name: 'desktop', jpeg: part > 1 ? null : jpeg(1280, 1500).toString('base64'), parts: 1 }] },
     fetch: (async (url: string, init: RequestInit) => {
