@@ -6,8 +6,9 @@ const GONE = '[elrejtve]'
 
 /** The sign that a command goes on in the next line, to the first word there: also where the line end has become a space or stands
  *  as \n in code, and past the number, frame or sign of a difference before that line. It is no value itself; and a line that
- *  begins with an option or a name of its own is none either. */
-export const NEXT = String.raw`(?:\\{1,8}\s+(?:(?:[│┃]|\d{1,6}[→\t]|[-+](?=[ \t]))\s*)?|\\{3,8}n\s*)(?!\s|--?[A-Za-z]|(?:bearer|basic|Bearer|Basic)\s|[\w-]{1,60}\\{0,8}["'\x60]?\s{0,3}[:=]{1,3}>?\s)`
+ *  begins with an option or a name of its own is none either. But a key may end in "==" or begin with "-": an equals sign makes
+ *  a name only behind a space or a quote, and a long word behind one dash is no option. */
+export const NEXT = String.raw`(?:\\{1,8}\s+(?:(?:[│┃]|\d{1,6}[→\t]|[-+](?=[ \t]))\s*)?|\\{3,8}n\s*)(?!\s|--[A-Za-z]|-(?:[A-Za-z][^\s"'\\]{0,10})?(?:[\s"'\\]|$)|(?:bearer|basic|Bearer|Basic)\s|[\w-]{1,60}(?:\\{0,8}["'\x60]?:|\\{0,8}["'\x60]\s{0,3}[:=]{1,3}>?|\s{1,3}[:=]{1,3}>?)\s)`
 
 /** A value that only names where the secret is kept: "$DB_PASSWORD". Strict, for a password may begin with that sign too. */
 export const ELSEWHERE = /^\\{0,8}["']?\$(?:[A-Z0-9_]{0,60}(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|KEY)|\{[A-Z0-9_]{0,60}(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|KEY)\})\\{0,8}["']?[;,)]{0,3}$/
@@ -45,7 +46,7 @@ const RULES: [RegExp, number][] = [
   behind(NAMES + IS, 'gi'),
   behind(`${PASS}${IS}(?!\\d{1,4}[,;)]?(?:\\s|$))`, 'g'),
   behind(String.raw`[A-Z\d]_(?:KEYS?|SALT|PIN|OTP|CREDS)\d{0,4}${IS}`, 'g'),
-  behind(String.raw`--?(?:\w{1,20}-){0,3}(?:${NAMES}|pass|auth)(?:=|\s+)(?:${NEXT})?(?!-)`, 'gi', ''),
+  behind(String.raw`--?(?:\w{1,20}-){0,3}(?:${NAMES}|pass|auth)(?:=|\s+)(?:${NEXT}|(?!-))`, 'gi', ''),
   behind(String.raw`\$\w{0,20}pass\d?${SIGN}`, 'gi'),
   behind(String.raw`(?<![A-Za-z\d])_auth${SIGN}`, 'g'),
   behind(String.raw`["']auth["']\s*:\s*(?=["'])`, 'g'),

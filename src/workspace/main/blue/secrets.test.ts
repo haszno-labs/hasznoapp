@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { screenChat, words } from './chat'
 import { claudeItems, codexItems } from './record-parse'
+import { hideSecrets } from './hide'
 import { hideMore } from './secrets'
 
 const S = 'Hunter2-x'
@@ -47,6 +48,16 @@ test('a value in the next line of a command, or the one for when nothing is ther
   // What stands there is no value: the name of a database or a file, the next option, where the secret is kept, an empty text.
   for (const text of ['mysql -h a -p \\\n  bolt', 'unzip -p \\\n  a.zip', '7z a -p \\\n  a.7z', 'tool --password \\\n  --host a', 'tool --token \\\n  "$API_TOKEN"', 'curl -u \\\n  "$API_TOKEN" x', 'curl -s \\\n  https://a.hu \\\n  -o b', 'docker run \\\n  -p 80:80 \\\n  nginx']) assert.equal(words(text, 4000), text)
   for (const [text, shown] of [['token = process.env.TOKEN || ""', '|| ""'], ['if (token === a) return b || "Nincs"', '"Nincs"'], ['{ token: a, "name": "x" }', '"name": "x"'], ['token = h("name", "utf8")', '"utf8"'], ['Password: yes or "no"', '"no"']] as const) assert.ok(words(text, 4000).includes(shown), words(text, 4000))
+})
+
+test('a key in the next line may end in equals signs or begin with a dash', () => {
+  for (const key of ['gCUdrzFMfXPoHZM148HKuQ==', 'abcdefghijklmnopqrstuvwxyzABCDEFGH1=', '-Zq7tR2mXw9LkPv4', '-aBcDeFgHiJkLmNoPqRs'])
+    for (const [before, after] of [['docker login -u a --password', 'registry.hu'], ['tool --token', '--host a'], ['x: Bearer', ''], ['TOKEN=', ''], ['redis-cli -a', 'ping'], ['sshpass -p', 'ssh a']] as const) {
+      const text = `${before} \\\n  ${key}${after ? ` \\\n  ${after}` : ''}`
+      assert.ok(!hideSecrets(text).includes(key), hideSecrets(text))
+      assert.ok(!words(text, 4000).includes(key), words(text, 4000))
+    }
+  for (const text of ['tool --password \\\n  --host a', 'tool --password \\\n  -o b', 'tool --token \\\n  -Xmx2g a', 'curl -s \\\n  -o b https://a.hu']) assert.equal(hideSecrets(text), text)
 })
 
 test('ordinary words stay as they are', () => {

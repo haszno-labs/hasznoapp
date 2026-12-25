@@ -17,7 +17,7 @@ const SECRETS = [
   // Only with a quoted text: "3 pass: …" is what tests say, and after a name in backquotes it is often explained.
   String.raw`(${SOUGHT}(?:${NAMED}|\b(?:pass|pwd))(?:[\\"'\`*]{1,8}\]?)?${IS})(?=\\{0,8}["'\`])${VALUE}`,
   // As an option of a command, but not in a sentence about the option, nor one that says there is none.
-  String.raw`(--(?!no-)(?:[\w-]{0,40}-)?(?:token|secret|password|passwd|passphrase|pass|(?:api|access|secret|private)-?key)(?:[ \t]*${NEXT}| |\\{0,8}["'\`]\s*,\s*))(?![-\s<>|&;)(]|(?:flag|option|opci|kapcsol|param|is|to|or|and|in|for|if|with|when|from|és|vagy|a|az|nélkül)(?![\w-]))${VALUE}`,
+  String.raw`(--(?!no-)(?:[\w-]{0,40}-)?(?:token|secret|password|passwd|passphrase|pass|(?:api|access|secret|private)-?key)(?:[ \t]*${NEXT}|(?: |\\{0,8}["'\`]\s*,\s*)(?!-)))(?![\s<>|&;)(]|(?:flag|option|opci|kapcsol|param|is|to|or|and|in|for|if|with|when|from|és|vagy|a|az|nélkül)(?![\w-]))${VALUE}`,
   String.raw`(\b(?:Bearer|Basic)\s+(?:${NEXT})?)(?!\\{1,8}(?:\s|$))\S+`
 ].map((r) => new RegExp(r, 'gi'))
 /** The words of a command up to its option. Where the command stands once more it begins anew: so each place is looked at once. */
