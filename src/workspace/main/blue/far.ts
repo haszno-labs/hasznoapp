@@ -7,12 +7,14 @@ import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent } from './machine'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
-  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true
+  /** Since when it is at work; absent when it rests, or when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
-export interface FarQuestion { id: string; name: string; kind: BlueWaiting['kind']; text: string | null }
+export interface FarQuestion { id: string; name: string; kind: BlueWaiting['kind']; text: string | null; /** What may be chosen from the phone; text is the whole question then. */ options?: Choice['options'] }
+/** An open choice as machine.prompt() reads it: whole, or not at all. */
+export interface Choice { text: string; options: { key: string; label: string }[] }
 export interface Far { panels: FarPanel[]; questions: FarQuestion[] }
 
 /** As many as the phone has squares for. */
@@ -22,12 +24,20 @@ export const QUESTIONS_MAX = 10
 export const STANDS_MS = 60_000
 /** …and this long while the owner has the phone page open: long enough to be no screen in motion. */
 export const WATCHED_MS = 2000
+/** A longer question is not cut: it is answered at the computer. */
+export const CHOICE_MAX = 2000
+/** Characters that take no place on a screen: a prompt with one of them would not look like what it is. */
+const UNSEEN = /\p{Default_Ignorable_Code_Point}/u
+/** May be answered from the phone, as far as its words go. */
+export const showsWhole = (c: Choice): boolean => c.text.length <= CHOICE_MAX && !UNSEEN.test(c.text)
 const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
 /** The same while the same words stand in the same panel; it tells the server nothing of either. */
 export const questionId = (w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string => idOf([w.id, w.kind, w.text.replace(/\s+/g, ' ')])
 /** Of an agent, for the phone's stop button. Another agent in the same panel has another one. */
 export const taskId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>): string => idOf(['task', a.id, a.kind, a.pid ?? null])
+/** Of an open choice: another word in it, or another agent there, and it is another one. */
+export const choiceId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>, text: string): string => idOf(['choice', taskId(a), text])
 /** …and of a member of BLUE's own team. */
 export const memberId = (run: string, agent: string): string => idOf(['member', run, agent])
 function idOf(what: unknown[]): string {
@@ -51,7 +61,7 @@ export function projectOf(folder: string | undefined, known: readonly { name: st
 }
 
 /** questions: those that go to the owner now. waiting: everything that stands on a screen. */
-export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWaiting[], questions: readonly BlueWaiting[], words: boolean, about: About = () => ({})): Far {
+export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWaiting[], questions: readonly BlueWaiting[], words: boolean, about: About = () => ({}), choices: ReadonlyMap<string, Choice> = new Map()): Far {
   const asking = new Set(waiting.map((w) => w.id))
   const stateOf = (a: MachineAgent): FarPanel['state'] => asking.has(a.id) || a.state === 'question' || a.state === 'permission' ? 'waiting' : a.state === 'working' || a.state === 'running' ? 'working' : 'idle'
   // A worker that is done is no panel any more.
@@ -59,7 +69,7 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
     const known = words ? about(a) : {}
     const project = told(known.project, 80), doing = told(short(known.doing ?? ''), 160)
     const state = stateOf(a)
-    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(state === 'working' || a.state === 'queued' ? { stops: true as const } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(state === 'working' || a.state === 'queued' ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
@@ -67,6 +77,8 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
     panels: shown,
     questions: questions.flatMap((w): FarQuestion[] => {
       const a = agents.find((x) => x.id === w.id)
+      const open = words ? choices.get(w.id) : undefined
+      if (a && open && showsWhole(open)) return [{ id: choiceId(a, open.text), name: nameOf(a, words), kind: w.kind, text: open.text, options: open.options }]
       return a ? [{ id: questionId(w), name: nameOf(a, words), kind: w.kind, text: words ? w.text.slice(0, 900).replace(/[\ud800-\udbff]$/, '') : null }] : []
     }).slice(0, QUESTIONS_MAX)
   }
@@ -98,3 +110,4 @@ export function createStanding(now: () => number, watched: () => boolean = () =>
 
 /** Never the first character of the input line is the phone's own: / ! or # would be a command there. */
 export const REPLY = 'A tulajdonos válasza telefonról: '
+export const MESSAGE = 'A tulajdonos üzenete telefonról: '

@@ -80,7 +80,7 @@ export interface PhoneState {
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -212,16 +212,21 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   // Last, the newest asks: they can still be answered at the computer.
   state.asks = [...state.asks]
   while (state.asks.length && tooBig()) { state.asks.pop(); state.approvals++ }
+  // Too big, the server takes nothing, and not even a stop would get here. These can be answered at the computer as well.
+  for (let i = (state.questions?.length ?? 0) - 1; i >= 0 && tooBig(); i--) state.questions = state.questions!.map(({ options, ...q }, j) => j === i ? { ...q, text: q.text && cut(q.text, 300) } : options ? { ...q, options } : q)
+  if (state.panels && tooBig()) state.panels = state.panels.map(({ project: _project, doing: _doing, ...p }) => p)
   return state
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop') return { id: v.id, kind: 'stop', text: '', shop: null }
   if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
+  // ask: the open choice; text: the number of one of its options.
+  if (v.kind === 'choose') return typeof v.text === 'string' && /^[1-9]$/.test(v.text) && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'choose', text: v.text, shop: null, ask: v.ask.toLowerCase() } : null
   const text = cleanText(v.text, 4000)
-  if (v.kind === 'reply') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'reply', text, shop: null, ask: v.ask.toLowerCase() } : null
+  if (v.kind === 'reply' || v.kind === 'tell') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: v.kind, text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
   return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
 }
@@ -284,6 +289,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** The request the server holds until there is something to fetch. It carries no data: what comes is fetched by the sync. */
   let held: AbortController | null = null
   let waitFails = 0, waitAfter = -Infinity
+  /** The server had nobody to hold for: until this, or until the phone page is open. */
+  let againAt = -Infinity
   /** How often the server has called in a row without a new command, and how long it is not listened to for that. */
   let calls = 0, calmUntil = -Infinity
   /** Handled ids whose answer the server has not got yet. */
@@ -296,7 +303,7 @@ export function createPhone(deps: PhoneDeps): Phone {
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
   const videos = new Set<string>()
-  let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity
+  let untimedUntil = -Infinity, leanUntil = -Infinity, plainUntil = -Infinity, handsUntil = -Infinity
   /** The same for the pull requests alone: a title or name the server refuses must not cost the rest. */
   let pullsUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
@@ -331,6 +338,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     unhold()
     waitFails = 0
     waitAfter = -Infinity
+    againAt = -Infinity
     calls = 0
     calmUntil = -Infinity
     due.clear()
@@ -347,7 +355,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     uploaded.clear()
     missed.clear()
     noPicturesUntil = -Infinity
-    pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity
+    pullsUntil = -Infinity; untimedUntil = -Infinity; leanUntil = -Infinity; plainUntil = -Infinity; handsUntil = -Infinity
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -370,7 +378,7 @@ export function createPhone(deps: PhoneDeps): Phone {
    *  server that calls again and again cannot make a tight loop. */
   function hold(): void {
     const token = key
-    if (held || !on || dead || !token || deps.key() !== token || deps.now() < Math.max(waitAfter, calmUntil)) return
+    if (held || !on || dead || !token || deps.key() !== token || deps.now() < Math.max(waitAfter, calmUntil, againAt)) return
     const mine = held = new AbortController(), began = deps.now()
     void (async () => {
       const res = await deps.fetch(url('/api/blue/device/wait'), {
@@ -388,7 +396,7 @@ export function createPhone(deps: PhoneDeps): Phone {
         return hurry()
       }
       calls = 0
-      if (typeof body.again === 'number' && body.again > 0) waitAfter = deps.now() + Math.min(3600, body.again) * 1000
+      if (typeof body.again === 'number' && body.again > 0) againAt = deps.now() + Math.min(3600, body.again) * 1000
       else if (deps.now() - began < HELD_MS) waitAfter = deps.now() + HELD_MS
       else hold()
     })().catch((err) => {
@@ -481,6 +489,11 @@ export function createPhone(deps: PhoneDeps): Phone {
     const view = await deps.view(token)
     const state = fitState(pictured(view), shops)
     if (deps.now() < pullsUntil) delete state.pulls
+    if (deps.now() < Math.max(handsUntil, untimedUntil, leanUntil, plainUntil)) {
+      state.panels &&= state.panels.map(({ takes: _takes, ...p }) => p)
+      // An older server cuts off longer words, and its page cannot answer a choice.
+      state.questions &&= state.questions.map(({ options, ...q }) => options ? { ...q, text: q.text && cut(q.text, 900) } : q)
+    }
     if (deps.now() < Math.max(untimedUntil, leanUntil, plainUntil)) {
       state.agents = state.agents.map(({ name, page, state }) => ({ name, page, state }))
       if (state.panels) state.panels = state.panels.map(({ name, state, project, doing }) => ({ name, state, ...(project ? { project } : {}), ...(doing ? { doing } : {}) }))
@@ -528,6 +541,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // An older server refuses a field it does not know: the rest must still get there.
     // The newest fields first, so an only slightly older server keeps the panels, the questions and the pictures.
     if (status === 400 && state.pulls) { pullsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
+    if (status === 400 && (state.panels?.some((p) => p.takes) || state.questions?.some((q) => q.options))) { handsUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && [...state.agents, ...state.panels ?? []].some((a) => a.id)) { untimedUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.chats || state.ideas || state.panels?.some((p) => p.project || p.doing))) { leanUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
     if (status === 400 && (state.panels || state.questions || state.takesPictures || state.steps || state.projects || state.chats)) { plainUntil = deps.now() + NO_PICTURES_MS; lastSent = null; return 0 }
@@ -536,7 +550,9 @@ export function createPhone(deps: PhoneDeps): Phone {
     lastSent = json
     syncedAt = deps.now()
     for (const a of acks) due.delete(a.id)
+    const wasOpen = pollMs <= ACTIVE_MS
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
+    if (!wasOpen && pollMs <= ACTIVE_MS) againAt = -Infinity
     show('connected')
     sendPictures(view.messages.flatMap((m) => m.picture ?? []), token)
     for (const raw of (body.commands as unknown[]).slice(0, COMMANDS_MAX)) {
@@ -581,7 +597,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }

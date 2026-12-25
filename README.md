@@ -90,6 +90,7 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Minden egyes parancsot előbb te olvasol el és hagysz jóvá, a **Kérdezés nélkül irányíthat** mellett is; ha BLUE telefonról is irányíthatja a gépet, a telefonon is megteheted. Pontosan a kiírt parancs fut le, egyszer, a te jogaiddal,
   külön „BLUE parancs” tmux-ablakban; a te ablakaidba BLUE nem ír. Ha a parancs jelszót vagy választ kér, azt te írod be abban az ablakban. BLUE megkapja, hogyan ért véget, és az utolsó sorait (a kulcsnak látszó részek nélkül).
   Egyszerre legfeljebb 4 parancsa futhat. A már elindult parancs BLUE leállítása után is fut tovább, az ablakában tudod leállítani. Időzített futásban, és ha egy másik ügynök adta a feladatot, nem kérhet parancsot.
+  Terminálból: `blue terminal` kiírja, be van-e kapcsolva, `blue terminal off` kikapcsolja; a `blue terminal on` csak kér, bekapcsolni a telefonodon tudod, a jóváhagyó kártyán. Ehhez az **Egész gép** és a **Telefonról is elérhető** kapcsoló kell.
 - Ha van a gépen cue, minden Claude Code-nál látja a **cue-profilt és a Claude-fiókot**, az újat pedig a mappa profiljával indítja, menü nélkül. Kérésedre más profillal vagy fiókkal is; ez rajta van a jóváhagyó kártyán.
 - **Több Claude-fiók ([authmux](https://github.com/opencue/authmux)):** ha több fiókkal is be vagy jelentkezve (pl. `claude4`, `claude5`), BLUE látja őket, és azt is, melyik keretéből mennyi fogyott el.
   Új ügynököt vagy egy terv lépését bármelyikkel elindíthatja: ha megnevezed, vagy ha az alapértelmezett fiók kerete fogytán van. A fiók neve rajta van a kártyán, és mindig te hagyod jóvá.
@@ -139,9 +140,12 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 - **A telefonon BLUE válaszai is olvashatók** (az előző kapcsoló alatt, csak azzal együtt, alapból ki, ugyanahhoz a kulcshoz kötve). Bekapcsolva ezek, a többi ügynök neve, a projektjük neve és a képernyőjük utolsó sora
   a telefonon is látszanak, így a haszno.com-on át olyan szöveg is kikerülhet, amit BLUE a gépeden olvasott.
   Látod a többi ügynök nevét és azt a kérdésüket is, amely legalább egy perce áll, és válaszolni is tudsz rá: a válaszod annak az ügynöknek a beviteli
-  sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. Engedélykérésre a telefonról nem lehet válaszolni. A **+** gombbal projektet is
+  sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. A telefonról olyan panelnek is írhatsz, amelyik nem kérdez: az „A tulajdonos üzenete telefonról:” kezdetet kap. Engedélykérésre csak a következő kapcsolóval lehet a telefonról válaszolni. A **+** gombbal projektet is
   választhatsz: a telefon csak a projektek nevét kapja meg, a mappájukat nem.
-- **Terminálból:** `blue phone` kiírja a két kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
+- **Telefonról engedélyt is adhatok** (az előző kettő alatt, csak azokkal együtt, alapból ki, ugyanahhoz a kulcshoz kötve; csak az appban kapcsolható be, a `blue phone on` nem nyúl hozzá).
+  Bekapcsolva a telefon a többi ügynök számozott engedélykéréseit egészben mutatja, és te választasz a válaszok közül, akkor is, ha BLUE épp nem dolgozik. Az app csak a kiválasztott számot nyomja le, Entert nem, és csak akkor,
+  ha pontosan ugyanaz a kérdés áll még ott. Ami 2000 karakternél hosszabb, vagy kulcsnak látszó szöveg van benne, a gépnél vár.
+- **Terminálból:** `blue phone` kiírja a három kapcsoló állását, `blue phone off` kikapcsolja őket. A `blue phone on` csak kér: bekapcsolni a telefonodon,
   bejelentkezve, egy jóváhagyó kártyán tudod, a parancs maga semmit nem kapcsol be. Ha egy ügynököd a bejelentkezett böngésződet is használja, elvileg ott ő is megnyomhatja az Igent.
 - **Lépések:** a telefon megmutatja, melyik ügynök milyen műveletet végzett (például „Oldal szerkesztése”). Hogy mi ment be és mi jött ki, azt csak
   **A telefonon BLUE válaszai is olvashatók** kapcsolóval, a legutóbbi 12 lépésnél, rövidítve (a gép többi ügynökének képernyőjét és a nekik írt üzenetet így sem); ami kulcsnak vagy jelszónak látszik, azt az app kitakarja.

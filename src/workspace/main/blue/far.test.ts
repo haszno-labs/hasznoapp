@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
-import { createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
+import { CHOICE_MAX, choiceId, createClock, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
 import type { MachineAgent } from './machine'
 
 const agent = (n: number, more: Partial<MachineAgent> = {}): MachineAgent => ({ id: `tmux:default:%${n}`, kind: 'claude', title: `✳ Ablak ${n}`, where: `a:0.${n} titkos-mappa`, folder: '/home/x/titkos-mappa', state: 'idle', ...more })
@@ -11,9 +11,19 @@ test('a panel goes out as a name and a state; folder, place and panel id stay', 
   const agents = [agent(1, { state: 'working' }), agent(2), agent(3, { state: 'permission' }), agent(4, { kind: 'worker', state: 'running', title: 'fordítás' }), agent(5, { kind: 'worker', state: 'done' })]
   const far = farOf(agents, [asks(2)], [asks(2)], true)
   const claude = (n: number) => ({ id: taskId(agent(n)), kind: 'claude' })
-  assert.deepEqual(far.panels, [{ name: 'Ablak 1', state: 'working', ...claude(1), stops: true }, { name: 'Ablak 2', state: 'waiting', ...claude(2) }, { name: 'Ablak 3', state: 'waiting', ...claude(3) }, { name: 'fordítás', state: 'working', id: taskId(agent(4, { kind: 'worker' })), kind: 'worker', stops: true }])
+  assert.deepEqual(far.panels, [{ name: 'Ablak 1', state: 'working', ...claude(1), stops: true, takes: true }, { name: 'Ablak 2', state: 'waiting', ...claude(2) }, { name: 'Ablak 3', state: 'waiting', ...claude(3) }, { name: 'fordítás', state: 'working', id: taskId(agent(4, { kind: 'worker' })), kind: 'worker', stops: true }])
   assert.deepEqual(far.questions, [{ id: questionId(asks(2)), name: 'Ablak 2', kind: 'question', text: 'Kék legyen?' }])
   assert.doesNotMatch(JSON.stringify(far), /titkos|tmux|%\d/)
+})
+
+test('an open choice goes out whole with its options, or not as a choice at all', () => {
+  const open = { text: 'Fusson?\n1. Igen\n2. Nem', options: [{ key: '1', label: 'Igen' }, { key: '2', label: 'Nem' }] }
+  const asked = [asks(1, { kind: 'permission' })]
+  const far = (text = open.text, words = true) => farOf([agent(1)], asked, asked, words, undefined, new Map([[asked[0]!.id, { ...open, text }]])).questions[0]!
+  assert.deepEqual(far(), { id: choiceId(agent(1), open.text), name: 'Ablak 1', kind: 'permission', text: open.text, options: open.options })
+  assert.notEqual(far().id, far(`${open.text}!`).id)
+  assert.notEqual(choiceId(agent(1), open.text), choiceId(agent(1, { pid: 7 }), open.text))
+  for (const no of [far('x'.repeat(CHOICE_MAX + 1)), far('Fusson?\nrm -rf \u200dbuild'), far(open.text, false)]) assert.deepEqual([no.id, no.options], [questionId(asked[0]!), undefined])
 })
 
 test('without the second switch neither names nor words go out', () => {

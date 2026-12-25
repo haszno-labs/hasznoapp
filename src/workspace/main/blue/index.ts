@@ -18,7 +18,7 @@ import { installCommand, openControl, removeCommand, type ControlStatus } from '
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { historyForBlue, searchRuns } from './history'
-import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far } from './far'
+import { createClock, createStanding, farOf, memberId, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, type Choice } from './far'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
@@ -237,6 +237,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const afar = (): boolean => run()?.phone === true && fromAfar()
   /** …and the second one: what BLUE has seen here may go to the phone. It never holds without the first, nor for another key. */
   const phoneWords = (): boolean => fromAfar() && saved.machinePhoneWords === saved.machinePhone
+  /** …and the third: the phone may press the key of another agent's prompt. `key` is a hash; needs no run, and never holds without the two above. */
+  const picks = (key: string): boolean => saved.machine && saved.machinePhone === key && saved.machinePhoneWords === key && saved.machinePhonePicks === key
   const pictures = createPictures(path.join(root, 'pictures'), main.log)
   const dirOf = (runId: string, agentId: string): string => path.join(root, 'runs', runId, agentId)
   const liveOf = (id: string): Live => {
@@ -301,7 +303,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), mini: deps.extra?.state().mini ?? false,
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machinePhone: saved.machine && !!key && saved.machinePhone === key, machinePhoneWords: saved.machine && !!key && saved.machinePhone === key && saved.machinePhoneWords === key, machinePhonePicks: !!key && picks(key), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -2575,31 +2577,48 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     stop: (): Promise<void> => stop(),
     phone: (): string => {
       const on = (yes: boolean): string => yes ? 'be' : 'ki'
-      return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(switches().lead)}`, `A telefonon BLUE válaszai is olvashatók: ${on(switches().words)}`,
-        ...(grantNow() ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n')
+      return [`Telefonról is elérhető: ${on(saved.phone)}`, `Telefonról is irányíthatja a gépet: ${on(switches().lead)}`, `A telefonon BLUE válaszai is olvashatók: ${on(switches().words)}`, `Telefonról engedélyt is adhatok: ${on(!!activeAccount() && picks(activeAccount()!))}`,
+        ...(grantNow()?.what === 'phone' ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n')
     },
     async setPhone(to: 'on' | 'off'): Promise<string> {
       await ready
       if (to === 'off') {
-        grant = null
+        if (grant?.what === 'phone') grant = null
         await setPhoneLead(false)
         return 'Kikapcsolva: a telefon nem irányíthatja a gépet.'
       }
-      if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
-      if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
-      const key = activeAccount()
-      if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
-      if (switches().words) return 'Már mindkettő be van kapcsolva.'
-      if (now() < noGrantUntil) throw new UserError('Nemrég nemet mondtál erre. Próbáld újra később, vagy kapcsold be az appban.')
-      if (!grantNow()) {
-        // Each new one can bring a notification: a loop of off and on must not ring the phone.
-        if (now() < nextGrantAt) throw new UserError('Az előbb már kérted. Próbáld újra egy perc múlva.')
-        nextGrantAt = now() + 60_000
-        grant = { id: randomUUID(), account: key, at: now() }
+      if (saved.machine && switches().words) return 'Már mindkettő be van kapcsolva.'
+      return askGrant('phone')
+    },
+    terminal: (): string => [`Terminált is használhat: ${mayUseTerminal() ? 'be' : 'ki'}`, ...(grantNow()?.what === 'terminal' ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n'),
+    async setTerminal(to: 'on' | 'off'): Promise<string> {
+      await ready
+      if (to === 'off') {
+        if (grant?.what === 'terminal') grant = null
+        setTerminal(false)
+        return 'Kikapcsolva: BLUE nem látja a terminálokat, és nem kérhet parancsot.'
       }
-      phone.poke()
-      return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
+      if (mayUseTerminal()) return 'Már be van kapcsolva.'
+      return askGrant('terminal')
     }
+  }
+  /** Any program of this user can ask for a switch: the yes comes from the owner's phone. */
+  function askGrant(what: 'phone' | 'terminal'): string {
+    if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
+    if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
+    const key = activeAccount()
+    if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
+    const waits = grantNow()
+    if (waits && waits.what !== what) throw new UserError('Egy másik kapcsoló már jóváhagyásra vár a telefonodon. Előbb arra válaszolj.')
+    if (now() < noGrantUntil) throw new UserError('Nemrég nemet mondtál erre. Próbáld újra később, vagy kapcsold be az appban.')
+    if (!waits) {
+      // Each new one can bring a notification: a loop of off and on must not ring the phone.
+      if (now() < nextGrantAt) throw new UserError('Az előbb már kérted. Próbáld újra egy perc múlva.')
+      nextGrantAt = now() + 60_000
+      grant = { id: randomUUID(), account: key, at: now(), what }
+    }
+    phone.poke()
+    return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
   }
   let switching: Promise<void> = ready
   let appointing: Promise<void> = Promise.resolve()
@@ -2622,7 +2641,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   if (saved.machine) void applySwitch().catch(() => undefined)
   main.handle('blue.machine', async (on, free): Promise<void> => {
     await ready
-    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null }
+    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
     if (!saved.machine) {
       outside = 0
       dropAnswers()
@@ -2699,10 +2718,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   const standing = createStanding(now, () => phone?.watched() === true)
   const panelClock = createClock(now), teamClock = createClock(now)
-  let seenFar: { at: number; words: boolean; far: Far } | null = null
+  let seenFar: { at: number; words: boolean; picks: boolean; far: Far } | null = null
   /** Looked at anew every few seconds only: while things change, the open phone page is told every second. Null when the computer cannot be seen. */
-  async function far(words: boolean): Promise<Far | null> {
-    if (seenFar && seenFar.words === words && now() - seenFar.at < FAR_MS) return seenFar.far
+  async function far(words: boolean, mayPick: boolean): Promise<Far | null> {
+    if (seenFar && seenFar.words === words && seenFar.picks === mayPick && now() - seenFar.at < FAR_MS) return seenFar.far
     try {
       const m = await machine()
       const [agents, waiting] = await Promise.all([m.list(), m.waiting()])
@@ -2712,17 +2731,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
       // Their last words are read in the background; one of the next looks has them.
       if (words) { watch.refresh(agents.filter((a) => a.kind !== 'worker' || a.state === 'running').map((a) => a.id)); await projectNames() }
+      const choices = new Map<string, Choice>()
+      if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id).catch(() => null); if (c) choices.set(w.id, c) }))
       const known = seenProjects?.all ?? []
-      const seen = farOf(agents, waiting, mine, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }))
+      const seen = farOf(agents, waiting, mine, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
       const since = panelClock(seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })))
-      seenFar = { at: now(), words, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
+      seenFar = { at: now(), words, picks: mayPick, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
       return seenFar.far
     } catch (err) {
       main.log('blue: panels for the phone', err)
       // One look that failed must not make the same questions news again.
-      return seenFar?.words === words ? seenFar.far : null
+      return seenFar?.words === words && seenFar.picks === mayPick ? seenFar.far : null
     }
   }
+  const BUSY_THERE = 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.'
   /** The owner's own words, from the phone, to the agent that asked. Into its input line only: never as the key of a prompt. */
   async function replyTo(id: string, text: string, alive: () => boolean): Promise<void> {
     const may = (): boolean => alive() && fromAfar() && phoneWords()
@@ -2736,13 +2758,52 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await m.send(w.id, REPLY + text, may)
     } catch (err) {
       main.log('blue: phone reply', err)
-      throw new UserError(err instanceof PanelBusy ? 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.' : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
     }
     seenFar = null
   }
 
   /** Between two tasks the phone still sees the panels, while the owner's switch holds for this key. */
   const idleAfar = (key: string): boolean => !saved.account && saved.machine && saved.machinePhone === account(key)
+  /** The owner chose an option of another agent's prompt on the phone: its one digit, and only while the very same words stand there. */
+  async function chooseThere(id: string, digit: string, alive: () => boolean): Promise<void> {
+    const key = access.get()?.token
+    const may = (): boolean => alive() && !!key && access.get()?.token === key && (fromAfar() || idleAfar(key)) && picks(account(key))
+    if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról adj engedélyt az ügynököknek.')
+    const m = await machine()
+    const [agents, waiting] = await Promise.all([m.list(), m.waiting()])
+    for (const w of waiting.filter((x) => x.kind === 'permission')) {
+      const agent = agents.find((a) => a.id === w.id)
+      const open = agent && await m.prompt(w.id).catch(() => null)
+      if (!agent || !open || !showsWhole(open) || choiceId(agent, open.text) !== id) continue
+      if (!open.options.some((o) => o.key === digit)) throw new UserError('Ennél a kérdésnél nincs ilyen válasz.')
+      const task = taskId(agent)
+      try { await m.choose(w.id, digit, open.text, (there) => may() && taskId(there) === task) } catch (err) {
+        main.log('blue: phone choice', err)
+        throw new UserError('Nem sikerült: lehet, hogy a kérdés már nincs ott, vagy valaki épp görget az ablakában.')
+      }
+      seenFar = null
+      return
+    }
+    throw new UserError('Ez a kérdés már nem vár válaszra.')
+  }
+  /** The owner's own message from the phone to one panel, past BLUE. Into its input line only, like replyTo. */
+  async function tellThere(id: string, text: string, alive: () => boolean): Promise<void> {
+    const key = access.get()?.token
+    const may = (): boolean => alive() && !!key && access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
+    if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról írj az ügynököknek.')
+    const m = await machine()
+    const to = (await m.list()).find((a) => a.kind !== 'worker' && taskId(a) === id)
+    if (!to) throw new UserError('Ez az ügynök már nincs ott.')
+    try {
+      await sameAgent(m, to)
+      await m.send(to.id, MESSAGE + text, may)
+    } catch (err) {
+      main.log('blue: phone message', err)
+      throw new UserError(err instanceof PanelBusy ? BUSY_THERE : 'Nem sikerült átadni az ügynöknek. Nézd meg a gépnél.')
+    }
+    seenFar = null
+  }
   /** The owner's stop button beside one agent on the phone. A panel gets one Escape and stays open; an fcc-worker and a member of the team end. */
   async function haltOne(id: string, alive: () => boolean): Promise<void> {
     const gone = 'Ez az ügynök már nem dolgozik.'
@@ -2802,21 +2863,21 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!saved.machineAnswers) dropAnswers()
     changed()
   })
-  main.handle('blue.machineTerminal', async (on): Promise<void> => {
-    await ready
-    saved = { ...saved, machineTerminal: on === true && saved.machine }
+  function setTerminal(on: boolean): void {
+    saved = { ...saved, machineTerminal: on && saved.machine }
     // A yes to a card from before must not run anything any more.
     if (!saved.machineTerminal) dropAsks((a) => a.kind === 'machine' && a.action === 'command')
     changed()
-  })
+  }
+  main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
   main.handle('blue.goals', async (text): Promise<void> => {
     await ready
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
   })
   // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
-  /** Asked with `blue phone on`: both switches, once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
-  let grant: { id: string; account: string; at: number } | null = null
+  /** Asked with `blue phone on` (both phone switches) or `blue terminal on`; it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
+  let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal' } | null = null
   let noGrantUntil = 0, nextGrantAt = 0
   /** As the settings show them, with or without a run. */
   const switches = (): { lead: boolean; words: boolean } => {
@@ -2825,7 +2886,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return { lead, words: lead && saved.machinePhoneWords === key }
   }
   const grantNow = (): typeof grant => grant && now() - grant.at < GRANT_MS && saved.machine && saved.phone && grant.account === activeAccount() ? grant : null
-  const grantAsk = (id: string): PhoneAsk => ({
+  const grantAsk = ({ id, what }: NonNullable<typeof grant>): PhoneAsk => what === 'terminal' ? {
+    id, title: 'BLUE használhassa a terminált?', risk: 'high',
+    why: 'Valaki a gépeden futtatta ezt: blue terminal on. Csak akkor mondj igent, ha te kérted.',
+    details: [
+      { label: 'Terminált is használhat', value: 'BLUE látja a sima terminálablakaidat, és parancsot futtathat a gépeden, a te jogaiddal. Minden egyes parancsot előbb te olvasol el és hagysz jóvá.' },
+      { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue terminal off' }
+    ]
+  } : ({
     id, title: 'A telefonod irányíthassa a gépedet?', risk: 'high',
     why: 'Valaki a gépeden futtatta ezt: blue phone on. Csak akkor mondj igent, ha te kérted.',
     details: [
@@ -2839,6 +2907,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     grant = null
     if (!asked) throw new UserError(GONE)
     if (!yes) { noGrantUntil = now() + GRANT_MS; return }
+    if (asked.what === 'terminal') {
+      setTerminal(true)
+      main.notify('BLUE', 'BLUE mostantól terminált is használhat. Minden parancs előtt kérdez. Kikapcsolás: BLUE beállításai.')
+      return
+    }
     await setPhoneLead(true)
     await setPhoneWords(true)
     main.notify('BLUE', 'A telefonod mostantól irányíthatja a gépet. Kikapcsolás: BLUE beállításai.')
@@ -2847,7 +2920,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await ready
     const next = on === true && saved.machine ? activeAccount() : null
     // The second switch belongs to this very yes: off, or for another key, it must be switched on anew.
-    saved = { ...saved, machinePhone: next, machinePhoneWords: next === saved.machinePhone ? saved.machinePhoneWords : null }
+    saved = { ...saved, machinePhone: next, machinePhoneWords: next === saved.machinePhone ? saved.machinePhoneWords : null, machinePhonePicks: next === saved.machinePhone ? saved.machinePhonePicks : null }
     changed()
   }
   main.handle('blue.machinePhone', setPhoneLead)
@@ -2856,11 +2929,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const before = phoneWords()
     const key = activeAccount()
     saved = { ...saved, machinePhoneWords: on === true && saved.machine && key !== null && saved.machinePhone === key ? key : null }
+    // Nobody may allow what they cannot read; switched on again, it takes a new yes.
+    if (!saved.machinePhoneWords) saved = { ...saved, machinePhonePicks: null }
     // What the phone was told when BLUE began here is no longer so.
     if (run()?.keptHere && afar() && phoneWords() !== before) note('app', 'owner', phoneWords() ? WORKED_WORDS : WORKED_HERE, 'message', { local: false })
     changed()
   }
   main.handle('blue.machinePhoneWords', setPhoneWords)
+  // Only from the window: `blue phone on` does not switch this on.
+  main.handle('blue.machinePhonePicks', async (on): Promise<void> => {
+    await ready
+    const key = activeAccount()
+    saved = { ...saved, machinePhonePicks: on === true && saved.machine && key !== null && saved.machinePhone === key && saved.machinePhoneWords === key ? key : null }
+    changed()
+  })
   // ── The "Gépem" screen: the owner, not BLUE ─────────────────────────────
 
   /** The owner's own messages that wait for a busy panel; stopping BLUE does not drop them. */
@@ -2984,22 +3066,24 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       expire()
       // A run of another account is nothing this key may hear of.
       const mine = saved.account === account(key)
-      // Between two tasks the list of the panels stays; what they ask can be answered only while BLUE has one.
+      // Between two tasks the list of the panels stays, and the choices the phone may answer; other questions only while BLUE has a task.
       const idle = (): boolean => idleAfar(key)
       const maySee = (): boolean => (mine && fromAfar()) || idle()
       const mayRead = (): boolean => mine ? phoneWords() : idle() && saved.machinePhoneWords === saved.machinePhone
       const asked = mayRead()
-      const looked = maySee() ? await far(asked) : null
+      const mayPick = (): boolean => mayRead() && picks(account(key))
+      const picking = mayPick()
+      const looked = maySee() ? await far(asked, picking) : null
       // Names like those of the panels: with the second switch only.
       const names = mine && phoneWords() ? await projectNames() : []
       // The owner may have switched off while the computer was looked at: what was read before stays here.
       const words = mayRead()
-      const seen = maySee() && words === asked ? looked : null
+      const seen = maySee() && words === asked && mayPick() === picking ? looked : null
       const others = mine ? seen : null
       const projects = mine && words ? names : []
       const shown = mine ? [...[...starts.values()].flatMap((s) => startForPhone(s) ?? []), ...asks.flatMap((a) => phoneAsk(a) ?? [])] : []
       const wish = grantNow()
-      const granting = wish?.account === account(key) ? [grantAsk(wish.id)] : []
+      const granting = wish?.account === account(key) ? [grantAsk(wish)] : []
       const pulls = mine && words ? ownPulls() : []
       const r = mine ? saved.run : null
       const since = teamClock((r?.agents ?? []).map((a) => ({ id: memberId(r!.id, a.id), busy: r!.state === 'running' && ['working', 'waiting', 'blocked'].includes(a.state) })))
@@ -3007,7 +3091,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const its = memberId(r!.id, id), at = since(its)
         return { id: its, ...(at ? { since: at } : {}) }
       }
-      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels })) }
+      return { takesPictures: true, ...(projects.length ? { projects } : {}), ...(pulls.length ? { pulls } : {}), ...phoneView({ run: r, member, words, past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] }), ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
     },
     shops: shopsOf,
     picture(key, id) {
@@ -3039,6 +3123,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         })
       }
       if (c.kind === 'reply') return replyTo(c.ask!, c.text, alive)
+      if (c.kind === 'choose') return chooseThere(c.ask!, c.text, alive)
+      if (c.kind === 'tell') return tellThere(c.ask!, c.text, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
