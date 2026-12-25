@@ -3,6 +3,7 @@
 import { short } from './far'
 import { oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
+import { hideMore, homeless } from './secrets'
 
 export type ChatItem = { /** The same between two readings. */ id: string; at?: string } & (
   | { kind: 'owner' | 'blue' | 'agent' | 'screen'; text: string }
@@ -37,7 +38,7 @@ export function words(text: string, max: number): string {
   let t = plain(text.slice(0, 3 * look))
   const cut = text.length > 3 * look || t.length > look
   if (cut) t = wholeWords(t.slice(0, look))
-  t = short(hideSecrets(t.replace(RUN, (r) => /\d/.test(r) && /[a-z]/i.test(r) ? '[elrejtve]' : `${r.slice(0, 100)}…`))).replace(/^(?: *\n)+/, '').trimEnd()
+  t = short(homeless(hideSecrets(hideMore(t.replace(RUN, (r) => /\d/.test(r) && /[a-z]/i.test(r) ? '[elrejtve]' : `${r.slice(0, 100)}…`))))).replace(/^(?: *\n)+/, '').trimEnd()
   if (!cut && t.length <= max) return t
   t = t.slice(0, max - 6).replace(/[\ud800-\udbff]$/, '')
   // A code block that is cut must not take the rest of the page with it.
@@ -83,9 +84,9 @@ export function fitChat(source: Chat['source'], raw: readonly ChatItem[], more =
   return { source, items: items.slice(gone), ...(more || from > 0 || gone ? { more: true as const } : {}) }
 }
 
-/** What stands on the panel's screen, its end. Its keys were hidden when it was read. */
+/** What stands on the panel's screen, its end. */
 export function screenChat(screen: string): Chat {
-  const text = short(plain(screen)).replace(/^(?: *\n)+/, '').trimEnd()
+  const text = short(homeless(hideMore(plain(screen)))).replace(/^(?: *\n)+/, '').trimEnd()
   const end = text.length > TEXT_MAX.screen ? text.slice(-TEXT_MAX.screen).replace(/^[^\n]*\n/, '').replace(/^[\udc00-\udfff]/, '') : text
   return { source: 'screen', items: end.trim() ? [{ id: 'screen', kind: 'screen', text: end }] : [] }
 }
