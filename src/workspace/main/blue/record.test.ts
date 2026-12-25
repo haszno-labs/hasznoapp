@@ -203,6 +203,67 @@ test('a chat keeps the limits: the words of the oldest tools go first, then the 
   assert.deepEqual(fitChat('record', [{ id: 'x', kind: 'agent', text: ' \u200b\n' }]).items, [])
 })
 
+test('a to-do list goes out as it stands after each step, one line for each', () => {
+  const inputs = (lines: string[], parse = claudeItems): (string | undefined)[] => fitChat('record', parse(lines)).items.map((i) => i.kind === 'tool' ? i.input : undefined)
+  const task = (nr: number, subject: string): string[] => [use(`c${nr}`, 'TaskCreate', { subject, description: 'hosszan' }), result(`c${nr}`, `Task #${nr} created successfully: ${subject}`)]
+  let k = 0
+  const update = (more: object): string[] => { const id = `u${++k}`; return [use(id, 'TaskUpdate', more), result(id, 'Updated task')] }
+  // An older Claude Code and Codex send the whole list each time.
+  const todos = [{ content: 'Mérés  a\nboltban', status: 'completed' }, { content: `Kulcs: ${KEY}`, status: 'in_progress' }, { content: 'ls /home/x/ugyfel/bolt…', status: 'pending' }]
+  assert.deepEqual(inputs([use('t', 'TodoWrite', { todos }), result('t', 'Todos have been modified')]), ['[x] Mérés a boltban\n[>] Kulcs: [elrejtve]\n[ ] ls …/bolt...'])
+  assert.deepEqual(inputs([item('function_call', { name: 'update_plan', arguments: JSON.stringify({ plan: [{ step: 'Mérés', status: 'in_progress' }] }), call_id: 'p' })], codexItems), ['[>] Mérés'])
+  // The present one tells what has changed. Done with all of them, a new list begins.
+  const lines = [...task(1, 'Mérés'), ...task(2, 'Javítás'), ...update({ taskId: '1', status: 'completed' }), ...update({ taskId: '2', status: 'in_progress', subject: 'Javítás és próba' })]
+  assert.deepEqual(inputs(lines), ['[ ] Mérés', '[ ] Mérés\n[ ] Javítás', '[x] Mérés\n[ ] Javítás', '[x] Mérés\n[>] Javítás és próba'])
+  assert.deepEqual(inputs([...lines, ...update({ taskId: '1', status: 'deleted' }), ...update({ taskId: '2', status: 'completed' }), ...task(3, 'Új')]).slice(-3), ['[>] Javítás és próba', '[x] Javítás és próba', '[ ] Új'])
+  // What failed, or is about a task nobody knows here, changes no list.
+  assert.deepEqual(inputs([...lines, use('f', 'TaskUpdate', { taskId: '1', status: 'pending' }), result('f', 'nem', {}, true), ...update({ taskId: '9', status: 'completed' })]).slice(-2), ['taskId: 1\nstatus: pending', 'taskId: 9\nstatus: completed'])
+  // Read from the middle of a conversation the list may lack some: it ends with the sign of that.
+  assert.deepEqual(inputs([...task(5, 'Ötödik'), ...update({ taskId: '5', status: 'in_progress' })]), ['[ ] Ötödik\n…', '[>] Ötödik\n…'])
+  // A long list keeps all its lines, each shorter; no half key stands in one.
+  const [long] = inputs([use('l', 'TodoWrite', { todos: Array.from({ length: 12 }, (_, i) => ({ content: `${i + 1}. feladat: ${'a '.repeat(12)}${KEY} ${'hosszú szöveg '.repeat(9)}`, status: 'pending' })) })])
+  assert.ok(long!.length <= TEXT_MAX.input && !long!.endsWith('…'))
+  assert.deepEqual([long!.split('\n').length, long!.includes('ghp_')], [12, false])
+})
+
+test('of the to-do lists the newest one keeps its words in a chat that is too long', () => {
+  const list = (id: string): string[] => [use(id, 'TodoWrite', { todos: [{ content: id, status: 'pending' }] }), result(id, 'Todos have been modified')]
+  const lines = [...list('régi'), ...list('mostani'), ...Array.from({ length: 120 }, (_, i) => [use(`b${i}`, 'Bash', { command: 'be '.repeat(300) }), result(`b${i}`, 'ki '.repeat(900))]).flat()]
+  const { items } = fitChat('record', claudeItems(lines))
+  assert.ok(Buffer.byteLength(JSON.stringify(items)) <= CHAT_MAX)
+  assert.deepEqual(items.slice(0, 3).map((i) => i.kind === 'tool' && [i.tool, i.input, i.output]), [['TodoWrite', undefined, undefined], ['TodoWrite', '[ ] mostani', 'Todos have been modified'], ['Bash', undefined, undefined]])
+})
+
+test('a long output keeps its beginning and its end, and no key at either cut', () => {
+  const out = (text: string, parse = 'claude'): string => {
+    const items = parse === 'claude' ? claudeItems([use('b', 'Bash', { command: 'x' }), result('b', text)]) : codexItems([item('function_call', { name: 'exec_command', arguments: '{"cmd":"x"}', call_id: 'c' }), item('function_call_output', { call_id: 'c', output: text })])
+    const [only] = fitChat('record', items).items
+    return only!.kind === 'tool' ? only!.output! : ''
+  }
+  // Short, long, and longer than what is looked at.
+  for (const rows of [100, 400, 20_000]) for (const parse of ['claude', 'codex']) {
+    const text = out(`eleje\n${'ok 1 - egy próba\n'.repeat(rows)}# fail 1\nvége`, parse)
+    assert.ok(text.length <= TEXT_MAX.output && text.length > 1200, `${text.length}`)
+    assert.ok(text.startsWith('eleje\nok 1 - egy próba\n') && text.endsWith('ok 1 - egy próba\n# fail 1\nvége') && text.split('\n…\n').length === 2)
+    // Only whole lines after the sign.
+    assert.match(text.split('\n…\n')[1]!, /^ok 1 - egy próba\n/)
+  }
+  const near = 'x '.repeat(700)
+  assert.equal(out(near), near.trim())
+  // Wherever the cuts are: neither a key, nor a private key whose beginning is in what is left out, nor a folder.
+  const pem = `-----BEGIN PRIVATE KEY-----\n${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n'.repeat(60)}-----END PRIVATE KEY-----`
+  for (let i = 0; i < 90; i++) for (const secret of [KEY, '/home/x/ugyfel/bolt', `DB_PASSWORD=${'titkos'.repeat(5)}`]) {
+    const text = out(`${'a '.repeat(230 + i / 2)}${secret} ${'b\n'.repeat(3000)}${secret} ${'c '.repeat(470 + i / 2)}`)
+    assert.ok(!/ghp_|[a-z]\d{3}|x\/ugyfel|titkos/.test(text), text)
+  }
+  for (const rows of [10, 400, 40_000]) assert.ok(!/[A-Za-z0-9+/]{30}/.test(out(`${'sor\n'.repeat(rows)}${pem}\nkész`)))
+  // What the program told the model at the end is not the output's end.
+  for (const rows of [10, 1000, 20_000]) {
+    const text = out(`${'sor\n'.repeat(rows)}<system-reminder>\n${'csak neki\n'.repeat(rows / 2)}</system-reminder>\nvége`)
+    assert.ok(text.startsWith('sor\nsor\n') && text.endsWith('\nvége') && !text.includes('neki'), text)
+  }
+})
+
 test('of a screen its end goes, without folders', () => {
   const { source, items } = screenChat(`\n${'sor\n'.repeat(3000)}❯ cd /home/x/ugyfel/bolt\n`)
   assert.equal(source, 'screen')

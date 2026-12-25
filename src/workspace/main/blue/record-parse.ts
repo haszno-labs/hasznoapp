@@ -2,7 +2,7 @@
 // few that go out; here only what cannot be judged once it is taken apart is hidden. A line this file does not know is left out.
 // A text here may be megabytes long and hostile, in the app's main process: no pattern may look at the same place again and again.
 import { createHash } from 'node:crypto'
-import type { ChatItem, ChatTool } from './chat'
+import { TEXT_MAX, wholeWords, type ChatItem, type ChatTool } from './chat'
 import { MESSAGE, REPLY, short } from './far'
 import { isObject } from './logic'
 import { hideSecrets } from './machine'
@@ -18,6 +18,14 @@ const timeOf = (v: unknown): { at?: string } => { const t = typeof v === 'string
 /** So much of one text is looked at; what goes out is far shorter. */
 const LONG = 64 * 1024
 const front = (t: string): string => t.length > LONG ? t.slice(0, LONG) : t
+const REMINDED = '</system-reminder>'
+/** The same of an output, with its end: the result of a test run stands there. */
+function ends(t: string): string {
+  if (t.length <= LONG) return t
+  const last = t.slice(16 - LONG / 2).replace(/^\S*/, ''), [opens, closes] = [last.indexOf('<system-reminder>'), last.indexOf(REMINDED)]
+  // Of a reminder that began in what is left out nothing stays.
+  return `${wholeWords(t.slice(0, LONG / 2)).trimEnd()}\n…${closes >= 0 && !(opens >= 0 && opens < closes) ? last.slice(closes + REMINDED.length) : last}`
+}
 /** What the program adds for the model. */
 const noReminder = (t: string): string => t.replace(/<system-reminder\b[^<>]{0,300}>[^]*?(?:<\/system-reminder\b[^<>]{0,300}>|$)/g, '')
 /** The text of blocks, or a plain string. A picture is only named. */
@@ -87,6 +95,17 @@ const titleOf = (input: Record<string, unknown>): string => {
   return ''
 }
 
+interface Todo { text: string; status: string }
+const TODOS_MAX = 200
+/** Hidden and shortened here already: in a long list the texts are cut, and half a key looks like none. */
+const todoOf = (text: unknown, status: unknown): Todo => { const t = str(text); return { text: short(hideSecrets(t.length > 500 ? wholeWords(t.slice(0, 500)) : t)).replace(/\s+/g, ' ').trim(), status: str(status) } }
+/** A to-do list as the phone reads it, one to a line: [x] done, [>] at work, [ ] still to do. A … at its very end says that some are missing. */
+function todoLines(todos: Todo[], part = false): string {
+  const room = Math.max(20, Math.floor((TEXT_MAX.input - 5) / todos.length) - 5), fits = todos.reduce((n, t) => n + t.text.length + 5, 5) <= TEXT_MAX.input
+  const text = (t: string): string => (fits || t.length <= room ? t : `${t.slice(0, room - 3).replace(/[\ud800-\udbff]$/, '').trimEnd()}...`).replace(/…$/, '...')
+  return `${todos.map((t) => `[${t.status === 'completed' ? 'x' : t.status === 'in_progress' ? '>' : ' '}] ${text(t.text)}`).join('\n').slice(0, 2 * TEXT_MAX.input)}${part ? '\n…' : ''}`
+}
+
 /** What a tool of either program was asked, as its line in the chat says it. */
 function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' | 'added' | 'removed'> {
   if (typeof given === 'string') {
@@ -113,6 +132,7 @@ function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' |
   if (name === 'Task' || name === 'Agent') return { title: str(i.description), input: str(i.prompt) }
   if (name === 'WebFetch') return { title: URL.parse(str(i.url))?.host ?? '', input: others(i) }
   if (name === 'WebSearch') return { title: str(i.query), input: others(i, 'query') }
+  if (name === 'TodoWrite' || name === 'update_plan') return { title: '', input: todoLines(list(i.todos ?? i.plan).filter(isObject).slice(0, TODOS_MAX).map((o) => todoOf(o.content ?? o.step, o.status))) }
   if (name === 'Skill') return { title: str(i.skill) || command, input: others(i, 'skill') }
   return { title: titleOf(i), input: others(i) }
 }
@@ -120,8 +140,29 @@ function asked(name: string, given: unknown): Pick<ChatTool, 'title' | 'input' |
 type Tools = ReturnType<typeof createTools>
 /** The tools of a record. One without an answer is at work only while its turn goes on. */
 function createTools(items: ChatItem[]) {
-  const open = new Map<string, { item: ChatItem & ChatTool; turn: number }>(), known = new Set<string>()
+  const open = new Map<string, { item: ChatItem & ChatTool; turn: number; given: unknown }>(), known = new Set<string>()
   let turn = 0
+  /** The present Claude Code changes its list one by one, by number. Seen from the first one on, or only a part of it. */
+  const tasks = new Map<string, Todo>()
+  let fromFirst = false
+  /** The whole list after such a change; null: it was none, or of one nobody knows here. */
+  function listed(tool: string, given: unknown, output: string): string | null {
+    if (!isObject(given)) return null
+    if (tool === 'TaskCreate') {
+      const nr = /^Task #(\d{1,9}) created/.exec(output)?.[1]
+      if (!nr) return null
+      if (nr === '1') fromFirst = true
+      // After a list that is done a new one begins.
+      if (nr === '1' || tasks.size >= TODOS_MAX || [...tasks.values()].every((t) => t.status === 'completed')) tasks.clear()
+      tasks.set(nr, todoOf(given.subject, 'pending'))
+    } else {
+      const nr = str(given.taskId), task = tasks.get(nr)
+      if (tool !== 'TaskUpdate' || !task) return null
+      if (given.status === 'deleted') tasks.delete(nr)
+      else tasks.set(nr, { text: str(given.subject) ? todoOf(given.subject, '').text : task.text, status: str(given.status) || task.status })
+    }
+    return todoLines([...tasks.values()], !fromFirst)
+  }
   return {
     next: (): void => { turn++ },
     begin(raw: unknown, line: string, at: { at?: string }, tool: string, input: unknown): void {
@@ -131,18 +172,20 @@ function createTools(items: ChatItem[]) {
       known.add(item.id)
       item.input &&= front(item.input)
       items.push(item)
-      if (typeof raw === 'string') open.set(raw, { item, turn })
+      if (typeof raw === 'string') open.set(raw, { item, turn, given: input })
     },
     /** patch: the changed lines as the program has counted them. */
     end(raw: unknown, failed: boolean, output: string, patch: unknown[] = []): void {
-      const item = open.get(str(raw))?.item
+      const { item, given } = open.get(str(raw)) ?? {}
       if (!item) return
       open.delete(str(raw))
       item.state = failed ? 'failed' : 'done'
       const edit = EDITS.test(item.tool) || item.tool === 'apply_patch'
       if (failed) { delete item.added; delete item.removed } else if (edit && patch.length) Object.assign(item, patched(patch.flatMap((h) => isObject(h) ? list(h.lines) : []).map((l) => str(l).slice(0, 1)).join('\n')))
       // That a file was written says the item itself.
-      if (failed || !edit) item.output = front(output)
+      if (failed || !edit) item.output = ends(output)
+      const all = failed ? null : listed(item.tool, given, output)
+      if (all !== null) { item.title = ''; item.input = all; delete item.output }
     },
     /** The items as they stand now. */
     shown(): ChatItem[] {
@@ -195,7 +238,7 @@ export const claudeTalk = talk((items, tools) => (line) => {
     // The program loads a skill in the owner's place too: that belongs to a tool.
     const words = d.sourceToolUseID || !byPerson(d.origin) ? [] : blocks.filter((b) => b.type === 'text')
     const results = blocks.filter((b) => b.type === 'tool_result')
-    for (const b of results) tools.end(b.tool_use_id, b.is_error === true, noReminder(front(textOf(b.content))).replace(/<\/?tool_use_error>/g, ''), results.length === 1 && isObject(d.toolUseResult) ? list(d.toolUseResult.structuredPatch) : [])
+    for (const b of results) tools.end(b.tool_use_id, b.is_error === true, noReminder(ends(textOf(b.content))).replace(/<\/?tool_use_error>/g, ''), results.length === 1 && isObject(d.toolUseResult) ? list(d.toolUseResult.structuredPatch) : [])
     if (!results.length) tools.next()
     say(...words.map((b) => str(b.text)))
     if (!results.length && !words.length && blocks.some((b) => b.type === 'image')) say('[kép]')
