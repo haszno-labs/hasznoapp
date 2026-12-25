@@ -32,6 +32,8 @@ export function Shell() {
   const [tabs, dispatch] = useReducer(tabReducer, emptyTabs)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [page, setPage] = useState<'work' | 'artifacts' | 'races' | 'blue'>(location.hash === '#blue' ? 'blue' : 'work')
+  /** Projects and terminals may load: that starts git and the saved terminals' programs, so BLUE's page, when the window opens on it, is shown before. */
+  const [rest, setRest] = useState(page !== 'blue')
   const [left, setLeft] = useState(true)
   const [right, setRight] = useState<Panel | null>('files')
   const [previews, setPreviews] = useState<Record<string, string>>({})
@@ -68,7 +70,10 @@ export function Shell() {
     api.worktrees.changes(w.id).then((changes) => setWorktrees((all) => ({ ...all, [w.projectId]: (all[w.projectId] ?? []).map((x) => x.id === w.id ? { ...x, changes } : x) })), () => undefined)
   }, [])
 
+  const blueShown = useCallback(() => setRest(true), [])
+  useEffect(() => { if (page !== 'blue') setRest(true) }, [page])
   useEffect(() => {
+    if (!rest) return
     void (async () => {
       const [list, every] = await Promise.all([api.projects.list(), api.terminals.list()])
       const live = every.filter((t) => t.worktreeId !== 'blue') // BLUE's page shows its own
@@ -78,6 +83,8 @@ export function Shell() {
       const loaded = await Promise.all(list.map((p) => loadWorktrees(p).catch((err) => { fail(new Error(`${p.name}: ${errorText(err)}`)); setWorktrees((all) => ({ ...all, [p.id]: [] })); return [] })))
       setSelectedId((id) => id ?? live[0]?.worktreeId ?? loaded.flat()[0]?.id ?? null)
     })().catch(fail)
+  }, [rest, loadWorktrees, fail])
+  useEffect(() => {
     const offs = [
       api.onPage(setPage),
       api.terminals.onExit((id) => setTerminals((list) => list.map((t) => t.id === id ? { ...t, running: false, agent: false, activity: 'idle' } : t))),
@@ -87,7 +94,7 @@ export function Shell() {
       })
     ]
     return () => { for (const off of offs) off() }
-  }, [loadWorktrees, fail, bump])
+  }, [bump])
   const projectId = project?.id
   useEffect(() => {
     setRaces([])
@@ -323,7 +330,7 @@ export function Shell() {
       {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
         onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove}>
         {!!projects?.length && <HasznoProjects {...haszno} />}</Sidebar></div>}
-      {page === 'blue' && <BluePage />}
+      {page === 'blue' && <BluePage onShown={blueShown} />}
       {page === 'artifacts' && project && <ArtifactsPage projectId={project.id} />}
       {page === 'races' && project && <Races races={races} activeId={raceId} worktrees={all} terminals={terminals} version={version} onPick={setRaceId}
         onNew={() => setDialog({ type: 'race', project })} onOpen={select} onCompare={(w) => { select(w); setRight('changes') }}

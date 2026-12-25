@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
 // A command on the owner's computer: only with the switch, only after the owner has read this very one, and exactly as read.
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
@@ -63,6 +65,15 @@ test('a long command is reported when it ends', { skip }, (t) => rig(t, false, a
   await until(t, () => r.did('command').length === 1)
   r.knobs.skew += 60_000
   await until(t, () => /still running/.test(r.told()))
+  // BLUE rests, but it was promised the end: a restart now would lose that.
+  const activity = path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'activity')
+  // Again each time: what BLUE was just told sets it to work once more.
+  await until(t, async () => {
+    writeFileSync(activity, 'done')
+    return (await r.state()).run!.agents.find((a) => a.id === 'blue')!.state !== 'working'
+  })
+  r.knobs.skew += 5 * 60_000
+  assert.deepEqual([r.busy(), r.busy(true)], [true, true])
   assert.equal((await r.tool('close_terminal', { id: 'shell:default:%99' })).isError, true)
   Object.assign(r.knobs.shells[0], { ended: true, exit: 1 })
   await until(t, () => /Befejeződött a parancs: git status.*exit code 1/.test(r.told()))

@@ -7,22 +7,26 @@ import * as path from 'node:path'
 import type { DirEntry, FileContent, Project, WorkspaceMainContext, Worktree, WorktreeLookup } from '../types'
 import type { HasznoProjectsDeps } from './haszno-projects'
 import { searchFileContents } from './file-content-search'
+import { programFile } from './program'
 
 const READ_MAX = 512 * 1024
 const FIND_MAX = 100
 
 /** A message written for the user; everything else git prints is shown only as its last line. */
 export class UserError extends Error {}
+const NO_GIT = 'A git nincs telepítve, vagy a mappa már nem létezik.'
 
 /** No shell, no prompts, and no fsmonitor helper from the repository's own config. `ok` lists accepted exit codes. */
 export function git(cwd: string, args: string[], opts: { input?: string; ok?: number[]; timeout?: number } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-c', 'core.fsmonitor=false', ...args], {
+    const file = programFile('git')
+    if (!file) return reject(new UserError(NO_GIT))
+    const child = execFile(file, ['-c', 'core.fsmonitor=false', ...args], {
       cwd, timeout: opts.timeout ?? 30_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }
     }, (err, stdout, stderr) => {
       if (!err || (typeof err.code === 'number' && opts.ok?.includes(err.code))) return resolve(stdout)
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new UserError('A git nincs telepítve, vagy a mappa már nem létezik.'))
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new UserError(NO_GIT))
       if (err.killed) return reject(new UserError('A git nem válaszolt időben.'))
       const last = stderr.trim().split('\n').filter(Boolean).pop()?.replace(/^(?:fatal|error): /, '') ?? `kód: ${err.code}`
       reject(new Error(`A git művelet nem sikerült: ${last}`))

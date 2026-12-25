@@ -64,10 +64,10 @@ export function lastSentence(log: string): string {
   return line.replace(/^release: \S+ → \S+ \((.+)\)$/, 'Készül a $1 verzió.').replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, '$1').slice(0, 300)
 }
 
-const day = new Intl.DateTimeFormat('hu-HU', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const when = (value: string): string => {
   const t = new Date(value)
-  return Number.isNaN(t.getTime()) ? '' : day.format(t)
+  // Not a formatter made once: that costs every start of the app more than the window it is for.
+  return Number.isNaN(t.getTime()) ? '' : t.toLocaleString('hu-HU', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export function describeRelease(i: ReleaseInput): ReleaseView {

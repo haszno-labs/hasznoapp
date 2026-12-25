@@ -287,6 +287,9 @@ export function createUpdater(opts: UpdaterOptions = {}): Updater {
     async checkNow() {
       await runCheck(true)
     },
+    async checkQuietly() {
+      await runCheck(false)
+    },
     download() {
       if (!autoUpdater || status.state !== 'available' || quitRequested) return
       // The card stays as it is: it holds the instructions, and the button can be pressed again.
