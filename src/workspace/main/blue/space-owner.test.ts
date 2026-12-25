@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { judge, lookAtPane, parseProc, readProcs, type Opened, type Proc } from './space-owner'
+import { judge, judgeSpace, lookAtPane, parseProc, readProcs, type Opened, type Proc } from './space-owner'
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222'
 const T = 1_800_000_000_000, MIN = 60_000
@@ -54,6 +54,20 @@ test('another agent may have worked in it since: unknown, whoever opened it', ()
   assert.equal(state([], 'gone', reused), 'unknown')
   assert.equal(state([shell], there, reused), 'unknown')
   assert.equal(state(agent(10, A), 'gone', reused), 'alive')
+})
+
+test('with a list of its users a space is left behind only when all of them are gone', async () => {
+  const one = (session: string | null, id: string | null, at = T) => ({ session, pane: id ? { ...pane, id } : null, at })
+  const of = async (users: ReturnType<typeof one>[] | null, procs: Proc[], reused = true): Promise<string> => (await judgeSpace({ ...space, reused, users }, procs, async () => 'gone')).state
+  assert.equal(await of([one(A, '%7'), one(A, '%8', T + MIN)], []), 'orphan', 'its own agent in two rounds')
+  // The one who opened it is gone, the one who carried on is not.
+  assert.equal(await of([one(A, '%7'), one(B, '%8', T + MIN)], agent(10, B, { pane: { ...pane, id: '%8' } })), 'alive')
+  assert.equal(await of([one(B, '%8'), one(A, '%7', T + MIN)], agent(10, B, { pane: { ...pane, id: '%8' } })), 'alive')
+  assert.equal(await of([one(A, '%7'), one(null, null)], []), 'unknown', 'somebody without a name')
+  // An agent that began after the space was opened, but before its own last use.
+  assert.equal(await of([one(A, '%7', T + 9 * MIN)], agent(10, B, { startedAt: T + 5 * MIN })), 'alive')
+  assert.equal(await of(null, []), 'unknown')
+  assert.equal(await of([], []), 'unknown')
 })
 
 test('whatever stays open is unknown, never left behind', () => {

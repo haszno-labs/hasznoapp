@@ -111,7 +111,8 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - **Gazdátlan böngészőfelületek (Linuxon):** BLUE 10 percenként megnézi, maradt-e nyitva az ego-browserben olyan felület, amelynek az ügynöke már nem fut, és legalább 10 perce senki nem nyúlt hozzá.
   Listát kapsz róluk: név, domain és oldalcím, mióta áll, és miért tűnik gazdátlannak. Csak az záródik be, amit kijelölsz, és bezárás előtt BLUE újra megnézi; ha közben valaki használatba vette, nyitva marad.
   A belépett, belépésre váró, félig kitöltött, átvett vagy megállított lap jelölést kap, és nincs előre kijelölve; ha ez nem állapítható meg, azt is kiírja. Aminek a gazdája nem biztos, azt nem ajánlja bezárásra.
-  Ilyen minden felület, amelyet a megnyitása után egy másik futás is használt: az ego-browser csak a megnyitóját jegyzi fel, az utolsó használóját nem.
+  Az újabb ego-browser feljegyzi, kik használták a felületet, és BLUE csak akkor ajánlja fel, ha már egyikük sem fut.
+  Régebbi ego-browsernél, vagy a frissítése előtt nyitott felületnél ez nem látszik: ha a megnyitása után egy másik futás is használta, akkor „nem tudni”.
   Ha nemet mondasz, egy napig nem kérdezi újra. A telefonon felületenként egy kártya jön, egyszerre legfeljebb három, és csak ha a gép irányítása és BLUE válaszai is engedélyezve vannak a telefonra.
   A bezárások naplója: `blue/closed-spaces.jsonl` az app adatmappájában. (Az ego-browsernek ettől független saját szabálya is van: a 30 perce nem használt ügynökfelületeket magától zárja.)
 - BLUE magától is szól: a **Nézd át** gombbal (vagy ha kéred, minden reggel) átnézi a webshopot, semmin nem változtat, és javaslatokat tesz. Csak az indul el, amire rábólintasz. Ilyenkor a gép többi részét nem látja.
