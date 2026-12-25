@@ -32,8 +32,22 @@ function wholeWords(t: string): string {
   for (end = t.length; end > 0 && !/["',;{}]/.test(t[end - 1]!);) end--
   return t.slice(0, end)
 }
+/** An open chat is read again every few seconds and most of it is the same: what was cleaned lately is not cleaned again. */
+const cleaned = new Map<string, { max: number; out: string; round: number }>()
+const ROUNDS = 6
+let round = 0
+function forgetOld(): void {
+  round++
+  for (const [text, c] of cleaned) if (c.round < round - ROUNDS) cleaned.delete(text)
+}
 /** A text as it may leave: no control characters, no key, no folder. Lines and Markdown stay; one that was cut ends with a sign. */
 export function words(text: string, max: number): string {
+  if (text.length < 100) return cleanWords(text, max)
+  const before = cleaned.get(text), out = before?.max === max ? before.out : cleanWords(text, max)
+  cleaned.set(text, { max, out, round })
+  return out
+}
+function cleanWords(text: string, max: number): string {
   const look = max + MORE
   let t = plain(text.slice(0, 3 * look))
   const cut = text.length > 3 * look || t.length > look
@@ -64,6 +78,7 @@ function clean(item: ChatItem): ChatItem | null {
 const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v)) + 1
 /** The newest items, cleaned, as many as the server takes: first the words of the oldest tools give way, then the oldest items. */
 export function fitChat(source: Chat['source'], raw: readonly ChatItem[], more = false): Chat {
+  forgetOld()
   const items: ChatItem[] = []
   let from = raw.length
   while (from > 0 && items.length < ITEMS_MAX) {
