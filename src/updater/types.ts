@@ -16,11 +16,13 @@ export type UpdateStatus =
 export type LinuxPackageType = 'AppImage' | 'nsis' | 'deb' | 'rpm' | 'unknown'
 
 export interface Updater {
-  /** Starts the background schedule (first check shortly after launch, then every 24h). */
+  /** Starts the background schedule (first check shortly after launch, then every ten minutes). */
   start(): void
   stop(): void
   /** Menu/tray "Frissítések keresése". Resolves when the check settles. */
   checkNow(): Promise<void>
+  /** The same as the background check, right now: nothing is shown unless there is something new. */
+  checkQuietly(): Promise<void>
   /** Orca flow: the card's "Frissítés" button. Downloads, then restarts into the update (AppImage, Windows). */
   download(): void
   /** State 'downloaded': AppImage and Windows quit and installs; deb installs through pkexec, then restarts on the next call. */

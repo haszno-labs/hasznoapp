@@ -60,6 +60,15 @@ export const screenText = (history: string, max = 40_000): string => history.sli
     // eslint-disable-next-line no-control-regex
     .replace(/[^\x08]\x08/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trimEnd()).filter(Boolean).slice(-80).join('\n')
 
+/** Whether a line that is not sent yet stands in the terminal after this input. null: nobody typed, the terminal itself
+ *  answered (focus, cursor place, arrow keys). */
+export function typedDraft(data: string): boolean | null {
+  // eslint-disable-next-line no-control-regex
+  const keys = data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1bO./g, '')
+  if (!keys || keys === '\x1b') return null
+  return !/[\r\x03\x04]$/.test(keys)
+}
+
 const size = (v: unknown, max: number, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(2, Math.floor(v))) : fallback
 
@@ -73,6 +82,9 @@ interface Running {
   watcher: FSWatcher | null
   outputAt: number
   inputAt: number
+  /** Something was typed into it since it started, and since the last Enter. */
+  used: boolean
+  draft: boolean
 }
 interface StartOptions { worktreeId: string; kind: TerminalKind; cwd: string; cols?: unknown; rows?: unknown; prompt?: string; resume?: SavedTerminal; attach?: { title: string; file: string; args: string[] } }
 
@@ -80,6 +92,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   hasRunning(worktreeId: string): boolean
   /** A shell runs a program, or an agent is in the middle of something. A resting agent's conversation is resumed. */
   working(): boolean
+  /** A restart would lose something: a shell the owner used (its screen, folder and history), or words not sent yet to an agent. */
+  holds(): boolean
   dispose(): void
   start(o: { worktreeId: string; kind: 'claude' | 'codex'; prompt: string }): Promise<TerminalInfo>
   /** A view of a tmux session. It belongs to no worktree and is not restored. */
@@ -98,6 +112,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   let usage: ProviderUsage | null = null
   const all = new Map<string, Running>()
   const numbers = new Map<string, number>()
+  let restored: Promise<void> | null = null
 
   const flush = (t: Running): void => {
     if (t.timer) clearTimeout(t.timer)
@@ -116,7 +131,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   }
 
   function save(): void {
-    if (disposed) return
+    // Before the saved ones are back, the file is the only place that knows them: BLUE's own terminal may start earlier.
+    if (disposed || !restored) return
     const list = [...all.values()].filter((t) => t.info.running && t.info.worktreeId !== ATTACHED).map((t): SavedTerminal => ({ worktreeId: t.info.worktreeId, path: t.cwd, kind: t.info.agent || process.platform === 'win32' ? t.info.kind : 'shell', title: t.info.title, sessionId: t.info.agent ? t.sessionId : null }))
     try {
       writeFileSync(`${file}.tmp`, stringifySavedTerminals(list))
@@ -174,7 +190,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
     numbers.set(key, n)
     const t: Running = {
       info: { id, worktreeId, kind, title: o.attach ? o.attach.title : n > 1 ? `${TITLE[kind]} ${n}` : TITLE[kind], running: true, activity: 'idle', agent: kind !== 'shell' && !windows },
-      pty, history: '', pending: '', timer: null, cwd, sessionId: resume ? newSessionId : null, newSessionId, dir, watcher: null, outputAt: 0, inputAt: 0
+      pty, history: '', pending: '', timer: null, cwd, sessionId: resume ? newSessionId : null, newSessionId, dir, watcher: null, outputAt: 0, inputAt: 0, used: false, draft: false
     }
     all.set(id, t)
     if (settingsFile) {
@@ -224,7 +240,6 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
   }, 1000)
   ticker.unref()
 
-  let restored: Promise<void> | null = null
   async function restore(): Promise<void> {
     let saved: SavedTerminal[] = []
     try { saved = parseSavedTerminals(readFileSync(file, 'utf8')) } catch { /* first start */ }
@@ -272,6 +287,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
     const t = typeof id === 'string' ? all.get(id) : undefined
     if (t?.info.running && typeof data === 'string' && data.length <= 1_000_000) {
       t.inputAt = Date.now()
+      const typed = typedDraft(data)
+      if (typed !== null) { t.used = true; t.draft = typed }
       t.pty.write(data)
     }
   })
@@ -292,6 +309,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
       // What it left running in the background (Linux tells).
       try { return readFileSync(`/proc/${t.pty.pid}/task/${t.pty.pid}/children`, 'utf8').trim() !== '' } catch { return false }
     }),
+    holds: () => [...all.values()].some((t) => t.info.running && t.info.worktreeId !== ATTACHED && (t.info.agent ? t.draft : t.used)),
     attach: ({ cwd, ...attach }) => start({ worktreeId: ATTACHED, kind: 'shell', cwd, attach }),
     shells: () => [...all.values()].filter((t) => t.info.running && !t.info.agent && t.info.worktreeId !== ATTACHED)
       .map((t) => ({ id: t.info.id, title: t.info.title, folder: t.cwd, program: path.basename(t.pty.process), text: screenText(t.history) })),

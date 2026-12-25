@@ -513,6 +513,7 @@ function renderPanel(bridge: AgentPanelBridge, markdown: typeof renderAgentMarkd
         endText()
         const card = add(messages, 'div', 'card ask')
         add(card, 'strong', '', event.title)
+        if (event.detail && event.detail.length > 2000) add(card, 'p', '', 'Hosszú kérés: görgesd végig, mielőtt engedélyezed.')
         if (event.detail) add(card, 'p', 'detail', event.detail)
         const actions = add(card, 'div', 'actions')
         permissions.set(event.id, card)
@@ -735,6 +736,7 @@ button:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outli
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .card,#setup{border:1px solid var(--border);border-radius:10px;padding:10px}
 .detail{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:4px 0 0}
+.ask .detail{max-height:40vh;overflow:auto}
 .actions{display:flex;flex-wrap:wrap;gap:8px}.card .actions{margin-top:8px}
 #ads,#summary{border:1px solid var(--border);border-radius:10px;padding:10px}#ads .actions,#summary .actions{margin-top:8px}#adsHint{font-size:13px;color:var(--muted)}#summary summary{cursor:pointer;font-weight:600}#summaryText{max-height:30vh;overflow:auto}
 #adsCommandRow{display:flex;align-items:center;gap:6px;margin-top:6px}
