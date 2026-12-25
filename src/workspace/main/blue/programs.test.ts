@@ -46,6 +46,7 @@ test('a tool that is missing or fails leaves the rest standing', { skip: process
     assert.deepEqual(await createPrograms({ gx: null, cue: null, env }).state(), { gx: 'gx is not installed.', accounts: [] })
     // What the owner has switched off for a repository stays off in the folders below it.
     mkdirSync(path.join(box, '.config', 'cue'), { recursive: true })
+    mkdirSync(path.join(box, 'repo', 'api'), { recursive: true })
     writeFileSync(path.join(box, '.config', 'cue', 'mcp-overrides.json'), JSON.stringify({ [path.join(box, 'repo')]: { disabled: ['context7'], fingerprint: 'x' } }))
     assert.deepEqual(await createPrograms({ gx: null, cue, env }).launchOf(path.join(box, 'repo', 'api'), {}), { profile: 'core', account: undefined, off: ['context7'] })
     await assert.rejects(createPrograms({ gx: null, cue: program('bad', 'exit 1'), env }).launchOf(box, {}), /did not say/)
