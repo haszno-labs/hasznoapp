@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { test } from 'node:test'
 import { createMachine } from './machine'
 import { commandFolder, MAX_COMMANDS, wholeCommand } from './shells'
+import { whyOf } from './sent'
 
 const tmux = ['/usr/bin/tmux', '/usr/local/bin/tmux', '/opt/homebrew/bin/tmux'].find((p) => existsSync(p)) ?? null
 
@@ -21,7 +22,7 @@ test('a command starts in the home or a plain folder of it only', { skip: proces
     for (const d of ['bolt', '.ssh', 'bolt/.git']) mkdirSync(path.join(home, d))
     symlinkSync(path.join(home, 'bolt'), path.join(home, 'link'))
     assert.deepEqual([commandFolder('~', home), commandFolder('~/bolt', home), commandFolder(`${home}/bolt/`, home)], [home, `${home}/bolt`, `${home}/bolt`])
-    for (const bad of ['bolt', '/', '~/..', '~/.ssh', '~/bolt/.git', '~/link', '~/nincs']) assert.throws(() => commandFolder(bad, home), bad)
+    for (const bad of ['bolt', '/', '~/..', '~/.ssh', '~/bolt/.git', '~/link', '~/nincs']) assert.throws(() => commandFolder(bad, home), (err) => whyOf(err) === 'folder', bad)
   } finally { rmSync(home, { recursive: true, force: true }) }
 })
 

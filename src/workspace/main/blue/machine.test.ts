@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
+import { whyOf } from './sent'
 
 test('Codex is told to keep its conversation to itself only when it knows how', { skip: process.platform === 'win32' ? 'no such shells on Windows' : false }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'hcodex-')), file = path.join(dir, 'codex')
@@ -625,7 +626,9 @@ esac`)
 
     // Two of the refused openings are still BLUE's; fill up to the limit.
     for (let i = 2; i < MAX_OWN_PANELS; i++) on('set-option', '-p', '-t', on('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'a:', 'cat'), '@haszno_blue', '1')
-    await assert.rejects(m.open({ ...task, folder: work }), /open already/)
+    await assert.rejects(m.open({ ...task, folder: work }), (err: Error) => /open already/.test(err.message) && whyOf(err) === 'many')
+    // Refused before that: what the phone may read about it.
+    await assert.rejects(m.open({ ...task, folder: '/' }), (err) => whyOf(err) === 'folder')
   } finally {
     try { on('kill-server') } catch { /* already gone */ }
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })

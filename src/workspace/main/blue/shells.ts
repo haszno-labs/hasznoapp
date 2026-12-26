@@ -4,6 +4,7 @@ import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { cleanText, COMMAND_MAX, oneLine, TMUX_SEP, tmuxFields, visible } from './logic'
+import { as, because } from './sent'
 
 export interface Shell {
   /** "shell:<tmux server>:%12", or "app:<id>" for a terminal of the Haszno app. */
@@ -56,6 +57,9 @@ export function wholeCommand(v: unknown): string | null {
 
 /** Where a command may start: a real folder, the owner's home or inside it, and none of the hidden ones there. */
 export function commandFolder(folder: string, home = homedir()): string {
+  try { return ownFolder(folder, home) } catch (err) { return as('folder')(err) }
+}
+function ownFolder(folder: string, home: string): string {
   const top = realpathSync(home)
   const asked = folder === '~' ? top : folder.startsWith('~/') ? path.join(top, folder.slice(2)) : folder
   if (!path.isAbsolute(asked)) throw new Error('Give the folder as an absolute path or starting with ~/.')
@@ -110,12 +114,12 @@ export function createShells(deps: ShellDeps): Shells {
     },
     runCommand: ({ command, folder, keep }, alive = () => true) => deps.inTurn(async () => {
       const { tmux } = deps
-      if (!tmux) throw new Error('tmux is not installed on this computer.')
+      if (!tmux) throw because('tmux', new Error('tmux is not installed on this computer.'))
       const text = wholeCommand(command)
       if (!text) throw new Error('The command cannot be run as it is.')
       const cwd = commandFolder(folder, deps.env.HOME)
       const mine = (await all()).filter((s) => s.own)
-      if (mine.filter((s) => !s.ended).length >= MAX_COMMANDS) throw new Error(`${MAX_COMMANDS} commands are running already. Wait for one or close it with close_terminal.`)
+      if (mine.filter((s) => !s.ended).length >= MAX_COMMANDS) throw because('many', new Error(`${MAX_COMMANDS} commands are running already. Wait for one or close it with close_terminal.`))
       if (!alive()) throw new Error('Stopped before the command ran.')
       // A panel whose command has ended is used again: nobody can work in it.
       const old = mine.find((s) => s.ended && !keep?.has(s.id))

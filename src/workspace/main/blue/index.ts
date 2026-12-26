@@ -85,6 +85,9 @@ const BETWEEN_MS = [500, 1000]
 const MESSAGES_MAX = 300
 const TOOLS_MS = 7000
 const GONE = 'Ez a kérés már nem érvényes.'
+/** A yes from the phone is answered within this time: a start that fails at once says so on its card. The phone's next command
+ *  waits meanwhile, and Haszno lets one expire after five minutes. */
+const ANSWER_MS = 4000
 const STILL_OPEN = 'A kérés nyitva maradt a tulajdonosnál, aki újra engedheti: ne küldd újra.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
@@ -1202,7 +1205,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // The yes may have come much later.
       const use = anyAccount() ? await accountFor(kind, named) : chosen
       const still = await roomFor(kind, 0, false, use.account)
-      if (!still.ok) throw new UserError(still.told)
+      if (!still.ok) throw because('room', new UserError(still.told))
       if (era !== began) throw new UserError(GONE)
       const tree = !ownTree ? null : await trees.create(atHome(folder), name, undefined, kind).catch((err: unknown) => {
         main.log('blue: tree', err)
@@ -1459,11 +1462,31 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     planOpen = true
     urged = false
     patch({ plan: { title, steps: steps.map((s) => ({ name: s.name, agent: null, state: 'waiting' as const, ...(s.after ? { after: s.after } : {}) })) } })
-    const started = await planned.start(title, steps)
+    let started: string[] = []
+    try { await startSteps(async () => { started = await planned.start(title, steps) }) } finally { if (era === began) await closePlan() }
     if (era !== began) return ''
-    await closePlan()
     const later = run()?.plan?.steps.filter((s) => s.state === 'waiting').length ?? 0
     return `Started ${started.length} of ${steps.length}${started.length ? `: ${started.join('; ')}` : ''}.${later ? ` ${later} wait for earlier steps, for room or for the owner; the app starts them.` : ''} You will be told when each stops working; do not poll.`
+  }
+  /** The last yes to the plan came from the phone, where nothing else shows a step that did not start. */
+  let planAfar = false
+  /** The steps that did not start while a yes is being carried out. */
+  let notBegun: { name: string; err: unknown }[] | null = null
+  function tellStep({ name, err }: { name: string; err: unknown }): void {
+    if (!planAfar) return
+    // By its number, as the card on the phone called it.
+    const which = `A terv ${(run()?.plan?.steps.findIndex((s) => s.name === name) ?? -1) + 1}.`
+    tellAfar(notSure(err) ? `${which} lépéséről nem tudni, hogy elindult-e.` : `${which} lépése nem indult el.`, err)
+  }
+  /** What the yes covers starts now. When not one step could and none is left, the yes has failed, whoever gave it. */
+  async function startSteps(go: () => Promise<void>): Promise<void> {
+    const began = era, mine: NonNullable<typeof notBegun> = notBegun = []
+    const begun = (): number => run()?.plan?.steps.filter((s) => s.state === 'working' || s.state === 'done').length ?? 0
+    const before = begun()
+    try { await go() } finally { if (notBegun === mine) notBegun = null }
+    if (era !== began || !mine.length) return
+    if (begun() === before && !planRuns()) throw (mine.find((s) => notSure(s.err)) ?? mine[0]!).err
+    mine.forEach(tellStep)
   }
   /** What may start now starts; nobody waits for it. */
   function goOn(): void {
@@ -1578,6 +1601,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     },
     open: openStep,
     async failed(name, err) {
+      if (notBegun) notBegun.push({ name, err }); else tellStep({ name, err })
       note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy elindult' : 'Nem indult el'}: ${name}`)
       await toldByApp(`${notSure(err) ? 'A terv egyik lépéséről nem tudni, hogy elindult-e' : 'A terv egyik lépése nem indult el'}: ${name}.${!run()?.phone && err instanceof Error ? ` ${err.message.split(' On its screen:')[0]}` : ''}`)
     },
@@ -1724,9 +1748,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const yes = era
         // The yes may have come much later: only what the owner saw is merged.
         const now = (await r.pull(atHome(folder), number))
-        if (now.repo !== repo || !sameAsShown(now.pull, pull)) throw new UserError('The pull request has changed since the owner saw it. Look at it again and ask again.')
+        if (now.repo !== repo || !sameAsShown(now.pull, pull)) throw because('pull', new UserError('The pull request has changed since the owner saw it. Look at it again and ask again.'))
         const late = blocker(now.pull)
-        if (late) throw new UserError(late)
+        if (late) throw because('pull', new UserError(late))
         // A stop, or the switch turned off, while GitHub was asked again.
         if (era !== yes) throw new UserError(GONE)
         await r.merge(repo, number, pull.head, method)
@@ -1897,20 +1921,42 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       throw err
     }
   }
+  /** One sentence of the app's own for the owner in the chat. It says no more of the computer than the card on the phone did, so the
+   *  phone may always read it. */
+  const tellAfar = (what: string, err: unknown): void => note('app', 'owner', `${what} ${(!notSure(err) && reasonOf(err, 'act')) || 'Nézd meg a gépnél.'}`, 'message', { local: false })
+  /** The yes on the phone: whether it still counts, and what its card is called there. */
+  interface Afar { alive(): boolean; title: string }
+  /** Its card hears how the work has ended, when that is known soon; a stop ends the wait. What fails later is told in the chat. */
+  function soon(doing: Promise<unknown>, { alive, title }: Afar): Promise<void> {
+    const began = era
+    return new Promise((done, fail) => {
+      let left = ANSWER_MS / 100
+      const look = setInterval(() => { if (!--left || !alive()) over() }, 100)
+      const over = (): void => { left = 0; clearInterval(look); done() }
+      doing.then(over, (err: unknown) => {
+        clearInterval(look)
+        if (left) return fail(err)
+        if (era === began) tellAfar(`${notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'}: ${title}.`, err)
+      })
+    })
+  }
   /** The owner said yes or no to a machine ask. */
-  async function decideMachine(ask: BlueMachineAsk, act: Act, yes: boolean, back: () => boolean): Promise<void> {
+  async function decideMachine(ask: BlueMachineAsk, act: Act, yes: boolean, back: () => boolean, afar?: Afar): Promise<void> {
     if (!yes) return toldByApp(`A tulajdonos nem engedte: ${ask.title}. Ne kérd újra.`)
-    const job = hold(() => trace.work(ask.id, () => perform(act)).then(
+    const doing = trace.work(ask.id, () => perform(act))
+    const job = hold(() => doing.then(
       async (said) => { if (era === act.era) await toldByApp(ask.action === 'command' ? `Jóváhagyva: ${short(ask.details[0].value, 200)}. ${said}` : `Jóváhagyva, lefutott: ${ask.title}. ${said}`) },
       async (err: unknown) => {
-        const open = staysOpen(err) && back() ? ` ${STILL_OPEN}` : '', how = notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'
+        // A plan has taken its steps already, and some may have gone further than the one that says why.
+        const open = ask.action !== 'plan' && staysOpen(err) && back() ? ` ${STILL_OPEN}` : '', how = notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'
         if (era === act.era) await toldByApp((run()?.phone ? `${how}: ${ask.title}.` : `${how} (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}`) + open)
         const why = whyOf(err), said = new UserError(`${how}: ${ask.title}. ${(!notSure(err) && reasonOf(err, 'act')) || 'Nézd meg a paneljét.'}`)
         throw why ? because(why, said) : said
       }))
     if (ask.action !== 'start' && ask.action !== 'plan' && ask.action !== 'merge' && ask.action !== 'command') return job
     // These can take a minute: neither the window's call nor a stop from the phone waits for it.
-    void job.catch(() => main.notify(ask.action === 'merge' ? 'BLUE: a beolvasztás nem sikerült' : ask.action === 'command' ? 'BLUE: a parancs nem indult el' : 'BLUE: az ügynök nem indult el', ask.title))
+    void job.catch((err: unknown) => main.notify(ask.action === 'merge' ? 'BLUE: a beolvasztás nem sikerült' : ask.action === 'command' ? 'BLUE: a parancs nem indult el' : 'BLUE: az ügynök nem indult el', [ask.title, reasonOf(err, 'act')].filter(Boolean).join('. ')))
+    if (afar) return soon(doing, afar)
   }
 
   // ── Following the computer's agents ─────────────────────────────────────
@@ -4458,10 +4504,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (!ask || !shown || !fitsPhone(shown, run()?.sawMachine === true)) throw new UserError(GONE)
         if (ask.kind === 'haszno') return answerAsk(ask.id, c.text === 'yes', 'phone')
         // Its errors name the other agent by its title, which stays here.
-        return answerAsk(ask.id, c.text === 'yes', 'phone').catch((err) => {
+        return answerAsk(ask.id, c.text === 'yes', 'phone', { alive, title: shown.title }).catch((err) => {
           main.log('blue: phone answer', err)
           if (err instanceof UserError && err.message === GONE) throw err
-          throw new UserError(reasonOf(err, ask.kind === 'message' ? 'message' : 'act') ?? `Nem sikerült: ${shown.title}. Nézd meg a gépnél.`)
+          throw new UserError(reasonOf(err, ask.kind === 'message' ? 'message' : 'act') ?? `${notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'}: ${shown.title}. Nézd meg a gépnél.`)
         })
       }
       if (c.kind === 'reply') return replyTo(c.ask!, c.text, alive)
@@ -4529,8 +4575,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await phone?.set(saved.phone)
   })
 
-  const answerAsk = (id: string, yes: boolean, from: 'computer' | 'phone' = 'computer'): Promise<void> => hold(() => answerNow(id, yes, from))
-  async function answerNow(id: string, yes: boolean, from: 'computer' | 'phone'): Promise<void> {
+  const answerAsk = (id: string, yes: boolean, from: 'computer' | 'phone' = 'computer', afar?: Afar): Promise<void> => hold(() => answerNow(id, yes, from, afar))
+  async function answerNow(id: string, yes: boolean, from: 'computer' | 'phone', afar?: Afar): Promise<void> {
     expire()
     const ask = asks.find((a) => a.id === id)
     if (!ask) throw new UserError(GONE)
@@ -4559,18 +4605,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // As the run stands now: a phone message or shop data since the card counts for no rule.
     if (rule && saved.account) keeper[yes ? 'yes' : 'no'](saved.account, { ...rule, phone: run()?.phone === true, sawShopData: run()?.sawShopData === true })
     if (rule) changed()
+    if (yes && ask.kind === 'machine' && ask.action === 'plan') planAfar = from === 'phone'
     if (rest) {
       if (yes) {
         note(BLUE_ID, 'machine', ask.kind === 'machine' ? ask.title : '')
         // Starting can take a minute: the window's call does not wait for it.
-        void hold(() => trace.work(ask.id, () => planned.renew()).then(closePlan)).catch((err) => main.log('blue: plan', err))
-        return
+        const doing = trace.work(ask.id, () => startSteps(() => planned.renew()))
+        void hold(() => doing.catch((err) => main.log('blue: plan', err)).then(closePlan)).catch((err) => main.log('blue: plan', err))
+        return afar && soon(doing, afar)
       }
       planned.abandon()
       await toldByApp('A tulajdonos nem engedte a terv hátralévő lépéseit. Ne kérd újra.')
       return closePlan()
     }
-    if (ask.kind === 'machine') return decideMachine(ask, act!, yes, back)
+    if (ask.kind === 'machine') return decideMachine(ask, act!, yes, back, afar)
     if (!yes) return toldByApp(`A tulajdonos nem engedte elküldeni ezt az üzenetet: ${ask.to}. Ne küldd újra.`)
     let way: keyof typeof SENT
     try { way = await deliver(ask) } catch (err) {
