@@ -2,7 +2,7 @@
 // minutes, so the app looks after one BLUE has asked for: when it is ready it goes into the chat, and BLUE never polls.
 import { randomUUID } from 'node:crypto'
 import type { BlueMadeVideo } from '../../types'
-import { download } from './download'
+import { download, storeAddress } from './download'
 import type { ToolResult } from './gate'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import { isMp4, VIDEO_BYTES_MAX } from './video'
@@ -39,11 +39,11 @@ export function lookOf(answer: ToolResult): Look | null {
   return { id: v.id, state: v.state, wait, url: v.videoUrl, title: words(v.title, 120), error: words(v.error, 300), sample: v.provider === 'mock' }
 }
 
-/** Haszno keeps finished videos in its store at Vercel Blob; its sample lies on its own site. No other address is opened. */
+/** Finished videos are in Haszno's store; its sample lies on its own site. No other address is opened. */
 export function videoAddress(url: unknown, origin: string): string | null {
   if (url === '/videos/marketing-video-sample.mp4') return new URL(url, origin).href
-  const u = typeof url === 'string' ? URL.parse(url) : null
-  return u && u.protocol === 'https:' && !u.username && !u.password && !u.port && !u.search && !u.hash && /^[a-z0-9-]+\.public\.blob\.vercel-storage\.com$/.test(u.hostname) && /^\/marketing-videos\/[\w./-]+\.mp4$/.test(u.pathname) ? u.href : null
+  const u = storeAddress(url)
+  return u && /^\/marketing-videos\/[\w./-]+\.mp4$/.test(u.pathname) ? u.href : null
 }
 
 /** One a phone plays and the chat can carry goes in as it is. */

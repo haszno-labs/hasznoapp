@@ -2643,7 +2643,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // A tool that takes the webshop by number, or a change by address: the webshop of the run too, and the owner reads its name.
     const byAddress = isWebshopChange(name, args)
     let article: unknown = null
-    if (name === MAKE_VIDEO) facts.push({ label: 'költség', value: 'A bolt saját Higgsfield-kreditjéből megy, vagy ha az nincs bekötve, a Haszno havi videókeretéből.' })
+    if (name === MAKE_VIDEO) facts.push({ label: 'költség', value: 'A bolt saját Higgsfield-kreditjéből megy, vagy ha az nincs bekötve, a Haszno videókeretéből.' })
     if (byAddress || name === 'haszno_webshop_blog_save' || (name.startsWith('haszno_webshop_') && isObject(tool.inputSchema.properties) && 'webshopId' in tool.inputSchema.properties)) {
       const id = webshopIdOf(await readHaszno('haszno_webshop_list').catch(() => null), r.shop)
       if (byAddress) {

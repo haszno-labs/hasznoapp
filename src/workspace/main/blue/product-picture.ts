@@ -56,13 +56,13 @@ export function createProductPictures(o: {
     if (typeof address !== 'string') return address
     const uploaded = UPLOADED.test(address)
     if (!uploaded && URL.parse(address)?.protocol !== 'https:') return { no: `The picture of product ${id} has an address that cannot be used. Draw it without the picture.` }
-    // An uploaded one is mostly kept in Haszno's store, and then its own address only leads there: the picture service may still have it.
+    // An uploaded one is mostly kept in Haszno's store, and its own address leads there. The picture service may still have it when that fails.
     const own = new URL(address, o.origin).href
     // Only an address that is a number alone needs the owner's key.
-    const ways: { url: string; key?: boolean }[] = uploaded ? [{ url: own, key: !address.includes('-') }, { url: resized(own) }] : [{ url: resized(address) }]
-    for (const { url, key } of ways) {
+    const ways: { url: string; toStore?: boolean; key?: boolean }[] = uploaded ? [{ url: own, toStore: true, key: !address.includes('-') }, { url: resized(own) }] : [{ url: resized(address) }]
+    for (const { url, toStore, key } of ways) {
       try {
-        const bytes = await download(o.fetch, url, { max: BYTES_MAX, ms: WAIT_MS, headers: key ? { authorization: `Bearer ${o.token()}` } : {} })
+        const bytes = await download(o.fetch, url, { max: BYTES_MAX, ms: WAIT_MS, toStore, headers: key ? { authorization: `Bearer ${o.token()}` } : {} })
         const type = imageType(bytes)
         if (type) return { data: `data:${type};base64,${bytes.toString('base64')}` }
         o.log('blue: product picture', new Error('not a picture'))

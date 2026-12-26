@@ -35,10 +35,24 @@ test('an uploaded picture comes from Haszno itself; the key goes only where the 
   const s = shop({ 1: KEYED, 2: '/api/shop/images/12' }, () => new Response(new Uint8Array(jpg)))
   assert.deepEqual(Object.keys(await s.get([1, 2]) as object), ['p1', 'p2'])
   assert.deepEqual(s.fetched.map((f) => [f.url, f.init.headers]).sort(), [[`https://haszno.test${KEYED}`, {}], ['https://haszno.test/api/shop/images/12', { authorization: 'Bearer TITOK' }]].sort())
-  // Kept in the store, its address only leads there: that is not followed, the picture service is asked instead.
-  const led = shop({ 1: KEYED }, (url) => { if (url.pathname !== '/api/img') throw new TypeError('redirect'); return new Response(new Uint8Array(webp)) })
-  assert.deepEqual(Object.keys(await led.get([1]) as object), ['p1'])
-  assert.equal(new URL(led.fetched[1]!.url).searchParams.get('u'), `https://haszno.test${KEYED}`)
+})
+
+const leadsTo = (location: string) => (url: URL): Response => url.pathname.startsWith('/api/shop/images/') ? new Response(null, { status: 302, headers: { location } }) : new Response(new Uint8Array(webp))
+
+test('an uploaded picture kept in Haszno\'s store is taken from there, without the key and only one step far', async () => {
+  const store = 'https://abc123.public.blob.vercel-storage.com/shop-images/12.jpg'
+  const s = shop({ 1: '/api/shop/images/12' }, leadsTo(store))
+  assert.deepEqual(Object.keys(await s.get([1]) as object), ['p1'])
+  assert.deepEqual(s.fetched.map((f) => [f.url, f.init.redirect, f.init.headers]), [['https://haszno.test/api/shop/images/12', 'manual', { authorization: 'Bearer TITOK' }], [store, 'error', undefined]])
+})
+
+test('a picture whose address leads anywhere else is not followed; the picture service is asked instead', async () => {
+  for (const to of ['https://evil.test/a.jpg', 'http://abc.public.blob.vercel-storage.com/a.jpg', 'https://abc.public.blob.vercel-storage.com.evil.test/a.jpg', 'https://x@abc.public.blob.vercel-storage.com/a.jpg', 'https://abc.public.blob.vercel-storage.com:8443/a.jpg', 'http://127.0.0.1/a.jpg', '/api/tokens', '']) {
+    const s = shop({ 1: KEYED }, leadsTo(to))
+    assert.deepEqual(Object.keys(await s.get([1]) as object), ['p1'], to)
+    assert.deepEqual(s.fetched.map((f) => new URL(f.url).pathname), [KEYED, '/api/img'], to)
+    assert.equal(new URL(s.fetched[1]!.url).searchParams.get('u'), `https://haszno.test${KEYED}`)
+  }
 })
 
 test('BLUE hears why there is no picture, and nothing outside Haszno is ever asked', async () => {
