@@ -19,11 +19,15 @@ const BACK = Array<string>(40).fill('C-u')
  *  context. */
 export const slashArgs = (args: string): string => noFiles(visible(cleanText(args, ARGS_MAX)).replace(/[\s\u2028\u2029]+/g, ' ')).trim()
 
+/** A command's name, not a path: one piece behind the slash, or a colon in it, as in /apps/web:deploy. The program takes a skill's
+ *  folder for its name, so /_x, /élesít and /a+b are names too. */
+const NAMED = /^\/(?:[^\s/]+(?=\s|$)|\S*:)/u
 /** Why arguments from the phone are not typed, in the owner's words. There the list of commands is the limit, and Claude Code goes on
- *  reading: `/fix /batch …` runs both, up to six in a row (only from the very beginning; behind any other word a slash is text). And
- *  what a command's file runs in a shell gets them as they are, before any model has seen them, so there only plain words pass. */
+ *  reading: `/fix /batch …` runs both, up to six in a row. It stops at the first word that is no command, so a path there is one
+ *  (`/fix /tmp/file`), and a slash behind any word is text. And what a command's file runs in a shell gets them as they are, before
+ *  any model has seen them, so there only plain words pass. */
 export function refusedAfar(args: string, shell: boolean): string | null {
-  if (args.startsWith('/')) return 'Telefonról egyszerre egy parancs indítható, ezért ami mögé kerül, nem kezdődhet perjellel. Nem futott le.'
+  if (NAMED.test(args)) return 'Telefonról egyszerre egy parancs indítható, ezért közvetlenül mögötte nem állhat másik parancs neve. Nem futott le.'
   if (shell && !/^(?!-)(?:[\p{L}\p{M}\p{N}_.,:%+=/@-]| (?!-))*$/u.test(args)) return 'Ez a parancs azonnal lefuttatja a gépen, ami mögé kerül, ezért telefonról csak sima szavak és számok írhatók mögé, zárójel, idézőjel, kötőjeles kapcsoló és hasonló jel nem. Nem futott le.'
   return null
 }

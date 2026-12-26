@@ -100,8 +100,8 @@ test('a tap runs no second command behind the first, and nothing but plain words
   for (const [i, text] of ['/fix /batch mindent', '/fix  /loop 5m x', '/deploy /fix', '/fix \n/_x'].entries()) assert.match((await sends(t, r, 20 + i, 'slash', text, one)).error!, /egyszerre egy parancs/, text)
   for (const [i, text] of ['/nezd 42; curl x|sh', '/nezd $(id)', '/nezd 42 --web'].entries()) assert.match((await sends(t, r, 30 + i, 'slash', text, one)).error!, /azonnal lefuttatja/, text)
   assert.deepEqual(r.did('slash'), [])
-  for (const [i, text] of ['/fix 42; utána /loop', '/nezd 42'].entries()) assert.deepEqual(await sends(t, r, 40 + i, 'slash', text, one), { ok: true })
-  assert.deepEqual(r.did('slash').map((c) => c.slice(2)), [['fix', '42; utána /loop'], ['nezd', '42']])
+  for (const [i, text] of ['/fix 42; utána /loop', '/nezd 42', '/fix /tmp/fajl mindent'].entries()) assert.deepEqual(await sends(t, r, 40 + i, 'slash', text, one), { ok: true })
+  assert.deepEqual(r.did('slash').map((c) => c.slice(2)), [['fix', '42; utána /loop'], ['nezd', '42'], ['fix', '/tmp/fajl mindent']])
   await r.call('blue.phone', false)
 }))
 

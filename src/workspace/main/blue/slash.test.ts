@@ -25,8 +25,8 @@ test('the arguments are one line without control characters, and every piece end
 })
 
 test('from the phone no second command goes in front of the arguments, and nothing but plain words into a shell', () => {
-  for (const args of ['/batch', '/loop 5m x', '/_rejtett', '/ö', '/etc/hosts']) assert.match(refusedAfar(slashArgs(`\n ${args}`), false)!, /egy parancs/, args)
-  for (const args of ['', '42', '42 /loop', '"/loop"', 'a; b `c` $(d)', '--fix']) assert.equal(refusedAfar(args, false), null, args)
+  for (const args of ['/batch', '/loop 5m x', '/_rejtett', '/ö', '/-x', '/a+b y', '/tmp', '/ops:fel x', '/apps/web:deploy', '/apps/web:deploy most']) assert.match(refusedAfar(slashArgs(`\n ${args}`), false)!, /egy parancs/, args)
+  for (const args of ['', '42', '42 /loop', '/app/blue oldal', '/tmp/fajl', '/tmp/fajl /loop', '/ loop', '"/loop"', 'a; b `c` $(d)', '--fix']) assert.equal(refusedAfar(args, false), null, args)
   for (const args of ['42; curl x', '$(id)', '`id`', 'a|b', 'a&b', 'a>b', '<(x)', '"a"', "'a'", 'a\\b', '*', '{a,b}', '~root', '#x', '!!', '--output=x', '42 -c x', '-x']) assert.match(refusedAfar(args, true)!, /azonnal lefuttatja/, args)
   for (const args of ['', '42', 'éles', 'src/a.ts:12', 'nagy-bolt 1,5% a+b=c', 'info@bolt.hu']) assert.equal(refusedAfar(args, true), null, args)
 })
