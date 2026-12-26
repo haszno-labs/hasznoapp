@@ -197,6 +197,9 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   A gép többi ügynökének ellenőrzéséről BLUE külön kérés nélkül küld képet.
   **Videó:** ha van ego-browser a gépen, BLUE a kész vázlatról legfeljebb 40 másodperces videót is tud küldeni: végigkattint a mentett vázlaton, a mutató mellett pár szóval, hogy éppen mit csinál.
   A vázlat ilyenkor is csak olvasható, rendelés vagy űrlap nem megy el. A videó a beszélgetésben és a telefonon is lejátszható; futásonként a legutóbbi három, a haszno.com-on a legutóbbi öt marad meg, ott legfeljebb 48 óráig.
+  **Rajz és animáció:** BLUE maga is rajzol: diagramot a valódi számaidból, folyamatábrát, összehasonlítást, termékbemutatót, vagy két-három látványtervet (termék, csomagolás, oldal) egymás mellett, és 2–15 másodperces, hang nélküli animációt is.
+  Ehhez semmit nem kell telepíteni: az app egy rejtett ablakban rajzolja ki, amelyben semmilyen program nem fut, és amelyből az internet nem érhető el. Ha egy szöveg levágva látszik vagy egy kép hiányzik, a rajz nem kerül eléd, BLUE előbb kijavítja.
+  A rajz a telefonra is átmegy; ha viszont BLUE abban a futásban a gépedet is nézte, csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval, mert olyan szó is lehet rajta, amit a gépen olvasott.
   A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.
