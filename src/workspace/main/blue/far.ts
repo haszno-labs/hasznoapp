@@ -119,11 +119,10 @@ export const WORK_MAX = 30
 /** What the server takes as a repository and a number. */
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 const NUMBER_MAX = 99_999_999
-/** A branch has slashes of its own, so each part is judged alone. The app makes its own ones of the name, so they go with that. */
-function branchOf(w: BlueWork, named: boolean): string {
-  if (!named && w.branch.startsWith('blue/')) return 'blue/…'
-  return told(w.branch.split('/').map((part) => outwardName(part, 120) ?? '…').join('/'), 120)
-}
+/** A branch has slashes of its own, so each part is judged alone. */
+export const outwardBranch = (branch: string): string => told(branch.split('/').map((part) => outwardName(part, 120) ?? '…').join('/'), 120)
+/** The app makes its own ones of the name, so they go with that. */
+const branchOf = (w: BlueWork, named: boolean): string => !named && w.branch.startsWith('blue/') ? 'blue/…' : outwardBranch(w.branch)
 /** Only with the words. panels: what the phone is shown of the agents at the same time. */
 export function workOf(list: readonly { work: BlueWork; agent: MachineAgent | null; tree: { root: string } }[], panels: readonly FarPanel[], known: readonly { name: string; path: string }[]): FarWork[] {
   return list.slice(0, WORK_MAX).map(({ work: w, agent, tree }): FarWork => {

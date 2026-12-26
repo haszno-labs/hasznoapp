@@ -7,10 +7,11 @@ import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWork, BlueWorkPull, BlueWorkView } from '../../types'
 import { UserError } from '../repos'
-import { checksOf, githubRepo } from './check'
+import { checksOn, githubRepo, plainChecks } from './check'
 import { createSafeGit } from './collide'
 import { projectId, workId } from './far'
 import type { MayStart } from './limits'
+import { line } from './line'
 import { cleanName, cleanText, oneLine, visible } from './logic'
 import { notSure, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { namesPlace } from './outward'
@@ -90,22 +91,6 @@ export interface WorkDeps {
   changed(): void
   log(message: string, err?: unknown): void
   now?: () => number
-}
-
-/** As many run at once as `most`; the others stand in line. */
-function line(most: number): <T>(job: () => Promise<T>) => Promise<T> {
-  let running = 0
-  const queue: (() => void)[] = []
-  return async (job) => {
-    if (running < most) running++
-    else await new Promise<void>((go) => queue.push(go))
-    try { return await job() } finally {
-      // The place goes straight to the next one in the line.
-      const next = queue.shift()
-      if (next) next()
-      else running--
-    }
-  }
 }
 
 /** The lines of a file nobody vouched for: no link is followed, and a binary or a large one has none. */
@@ -273,7 +258,7 @@ export function createWork(deps: WorkDeps): {
     const own = (Array.isArray(all) ? all as Record<string, unknown>[] : []).filter((p) => p?.isCrossRepository === false && Number.isInteger(p.number) && (p.number as number) > 0)
       .sort((a, b) => Number(b.state === 'OPEN') - Number(a.state === 'OPEN') || (b.number as number) - (a.number as number))[0]
     if (!own) return null
-    return { repo, number: own.number as number, state: own.state === 'MERGED' ? 'merged' : own.state !== 'OPEN' ? 'closed' : own.isDraft === true ? 'draft' : 'open', checks: checksOf(own.statusCheckRollup).state }
+    return { repo, number: own.number as number, state: own.state === 'MERGED' ? 'merged' : own.state !== 'OPEN' ? 'closed' : own.isDraft === true ? 'draft' : 'open', checks: plainChecks((await checksOn(gh, repo, [own.statusCheckRollup]))[0]!) }
   }
   /** What is known now; GitHub is asked beside it, and the last answer stays when it gives none. */
   function pullOf(repo: string, branch: string, look: boolean): BlueWorkPull | null {
