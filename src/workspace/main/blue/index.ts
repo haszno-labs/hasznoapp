@@ -3403,6 +3403,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const undone = (r: BlueRun): BlueRun => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r
     saved = { ...saved, run: saved.run && undone(saved.run), past: saved.past.map(undone) }
     changed()
+    // The morning summary must not go on asking for a look at it.
+    void keeper.look(true).catch((err) => main.log('blue: digest', err))
   })
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready

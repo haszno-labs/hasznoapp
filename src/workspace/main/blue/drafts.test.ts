@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { BluePictures } from '../../types'
-import { madeDrafts, runTitle } from '../../timed-drafts'
+import { blogDrafts, madeDrafts, runTitle } from '../../timed-drafts'
 import { savesTimedDraft, teamDraftRefusal } from './drafts'
 import { ok, type ToolResult } from './gate'
 import { BLUE_TEAM_TOOLS, isWrite, MACHINE_TOOLS, parseSaved, TERMINAL_TOOLS, type ToolDef } from './logic'
@@ -134,6 +134,7 @@ test('with the permission a scheduled run saves drafts, and the owner finds them
   await r.call('blue.stop')
   const past = (await r.state()).past.at(-1)!
   assert.deepEqual([past.drafts, past.title, past.draft!.before, past.draft!.after, madeDrafts(past)], [true, 'Reggeli kör', 7, 9, true])
+  assert.deepEqual(blogDrafts(past), ['Friss termékek', 'Friss termékek a boltban'])
   // The existing view and the existing way back.
   assert.ok((await r.call<{ before: BluePictures; after: BluePictures }>('blue.pictures', past.id, 'home')).after.phone)
   await until(t, async () => !!(await r.state()).digest)

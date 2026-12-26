@@ -1,6 +1,7 @@
 // The conversation: the owner's words in a bubble, BLUE's answer as formatted text, the team's own talk folded away.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronRight, Copy, Save } from 'lucide-react'
+import { BLOG_SAVED, blogDrafts } from '../../timed-drafts'
 import type { BlueMessage, BlueRun, BlueState } from '../../types'
 import { cx } from '../shell/ui'
 import { Ideas } from './Ideas'
@@ -92,6 +93,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
     <div>
       <p className="flex min-h-8 items-center text-muted-foreground">{outcome(run)}{hasChanges(run) && ` · módosult: ${changedPages(run).map(pageName).join(', ')}`}</p>
       {run.summary ? <Answer>{run.summary}</Answer> : <p className="text-muted-foreground">Ehhez a beszélgetéshez nincs összefoglaló.</p>}
+      {blogDrafts(run).length > 0 && <p className="mt-3">{blogDrafts(run).map((title) => <span key={title} dir="auto" className="block">{BLOG_SAVED}{title}</span>)}</p>}
       {run.ideas && <div className="mt-4"><Ideas ideas={run.ideas} /></div>}
       {run.workflow && <div className="mt-4"><Workflow workflow={run.workflow} /></div>}
       {run.messages.some((m) => m.picture) && <div className="mt-4 flex flex-col gap-4">{run.messages.map((m) => m.picture && <Shot key={m.picture} runId={run.id} id={m.picture} caption={m.from === 'owner' ? 'A képed' : m.text} video={m.video} />)}</div>}

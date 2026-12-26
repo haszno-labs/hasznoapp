@@ -91,7 +91,7 @@ function Full({ state, pastId, onNew, screen, onMachine, onWork, working, onTime
         {proposed > 0 && <span className="min-w-5 rounded-full bg-identity px-1.5 text-center text-2xs leading-5 font-semibold text-foreground">{proposed}<span className="sr-only"> jegyzet vár rád</span></span>}</button>
       {waiting.length > 0 && <section aria-label="Rád vár" className="mt-3 rounded-lg ring-1 ring-claude/50"><h2 className="px-3 pt-2 text-xs font-semibold text-claude">Rád vár ({waiting.length})</h2><Waiting list={waiting} onError={onError} /></section>}
       {run && <button type="button" onClick={onCurrent} aria-current={talk && !pastId ? 'page' : undefined} title={run.goal}
-        className={cx(row, 'mt-3', talk && !pastId && 'bg-secondary')}><span aria-hidden className={cx('mx-1 size-2 shrink-0 rounded-full', run.state === 'running' ? 'bg-identity' : 'bg-ok')} /><span className="sr-only">{run.state === 'running' ? 'Folyamatban: ' : 'Kész: '}</span><span dir="auto" className="min-w-0 truncate">{run.goal}</span></button>}
+        className={cx(row, 'mt-3', talk && !pastId && 'bg-secondary')}><span aria-hidden className={cx('mx-1 size-2 shrink-0 rounded-full', run.state === 'running' ? 'bg-identity' : 'bg-ok')} /><span className="sr-only">{run.state === 'running' ? 'Folyamatban: ' : 'Kész: '}</span><span dir="auto" className="min-w-0 truncate">{runTitle(run)}</span></button>}
       {shown.length > 0 && <section aria-label="BLUE csapata"><h2 className={title}>Csapat</h2>
         <ul>{shown.map((a) => <AgentRow key={a.id} agent={a} onShow={(zoom) => onShow(a.id, zoom)} />)}</ul>
         {closed > 0 && <p className="px-3 py-1 text-xs text-muted-foreground">{closed} ügynök már végzett</p>}
