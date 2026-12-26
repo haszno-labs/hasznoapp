@@ -8,7 +8,7 @@ import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
 import { BlueMark, moodOf, type Mood } from './BlueMark'
 import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
-import { clock, hasChanges, turns, whoName } from './model'
+import { clock, hasChanges, outcome, turns, whoName } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, ContextLine, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
 import { Ideas } from './Ideas'
@@ -69,8 +69,8 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const goalShown = messages.some((m) => m.from === 'owner' && m.text === run.goal)
   const talk = turns(messages)
   const now = unborn ? unborn.kind === 'none' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
-    : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
-      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' || run.workflow?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
+    : finished ? run.drafts ? outcome(run) : run.survey ? 'Átnézte a webshopod' : 'Kész'
+      : run.drafts ? 'Időzített feladaton dolgozik, csak vázlatot menthet' : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' || run.workflow?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
   const mood = alive ? moodOf(state) : 'rest'
   const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 

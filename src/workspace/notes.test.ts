@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueMemory, BlueState } from './types'
 import { missing } from './renderer/blue/model'
-import { appendHeard, daysText, firstScreen, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
+import { appendHeard, daysText, editSchedule, firstScreen, NEW_SCHEDULE, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
 const base: BlueState = {
@@ -74,4 +74,18 @@ test('a refused key is told as such, and connecting again is offered', () => {
   assert.match(missing({ ...none, keyTrouble: 'unreadable' })!.title, /nem olvasható/)
   assert.match(missing({ ...none, keyTrouble: 'revoked' })!.text, /megmaradnak/)
   assert.match(missing({ ...none, keyTrouble: 'revoked', keyForgets: true })!.text, /nem jelennek meg/)
+})
+
+test('the yes to drafts goes with the text and the webshop it was given for', () => {
+  const allowed = editSchedule({ ...NEW_SCHEDULE, title: 'Reggel', task: 'Nézd át' }, { drafts: true })
+  assert.equal(NEW_SCHEDULE.drafts, false)
+  assert.equal(allowed.drafts, true)
+  assert.equal(editSchedule(allowed, { title: 'Este', time: '20:00', days: [1] }).drafts, true)
+  assert.equal(editSchedule(allowed, { task: 'Nézd át!' }).drafts, false)
+  assert.equal(editSchedule(allowed, { shop: 'masik' }).drafts, false)
+  assert.equal(editSchedule(editSchedule(allowed, { task: 'Nézd át!' }), { drafts: true }).drafts, true)
+})
+test('a drafted run in the summary is not told again as the last one', () => {
+  const digest = { waiting: [{ id: 'r1', kind: 'draft' as const, text: 'Vázlat kész, nézd át' }] }
+  assert.deepEqual(firstScreen({ ...base, digest }, []).items.map((i) => i.kind), ['suggestion'])
 })

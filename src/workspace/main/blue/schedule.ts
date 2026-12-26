@@ -1,7 +1,9 @@
 // Tasks at a time. A schedule is a standing instruction, so only the owner makes one count: what BLUE proposes is off
-// until the owner turns it on. A scheduled run has nobody at the screen; the caller starts it as a run that only looks.
+// until the owner turns it on. A scheduled run has nobody at the screen; the caller starts it as a run that only looks, and that
+// may save drafts only where the owner has said so for exactly this text and webshop.
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
+import { draftMark } from './drafts'
 import { cleanText, dayOf, isObject, noFiles, oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
 import { isAccount, readJson, writeJson } from './memory'
@@ -12,10 +14,14 @@ export interface Schedule { id: string; title: string; task: string; shop: strin
   /** The time of the last slot that was run. */ lastAt: string | null
   /** When it was last switched on or changed: earlier slots are not caught up. */ since: string
   by: 'owner' | 'blue'
-  /** BLUE had read strangers' words when it proposed this; its runs have then seen them too. */ sawMachine: boolean }
+  /** BLUE had read strangers' words when it proposed this; its runs have then seen them too. */ sawMachine: boolean
+  /** The owner's yes to saving drafts: the mark of the text and the webshop it was given for (draftMark). */ drafts?: string }
 export interface Due { schedule: Schedule; /** Give it back to ran(). */ at: string }
 export type ScheduleResult = { ok: true; schedule: Schedule } | { ok: false; error: string }
-export interface ScheduleInput { title?: unknown; task?: unknown; shop?: unknown; days?: unknown; time?: unknown }
+export interface ScheduleInput { title?: unknown; task?: unknown; shop?: unknown; days?: unknown; time?: unknown; /** true: the owner's yes to drafts for exactly the text and webshop that come with it. */ drafts?: unknown }
+
+/** Never a mere switch: a yes given for another text or webshop counts for nothing, however the text was changed. */
+export const mayDraft = (s: Pick<Schedule, 'task' | 'shop' | 'drafts'>): boolean => s.drafts !== undefined && s.drafts === draftMark(s.task, s.shop)
 
 export const SCHEDULES_MAX = 20
 /** So that a misled BLUE cannot fill the list. */
@@ -96,8 +102,9 @@ export function pendingToday(items: Schedule[], now: Date): { schedule: Schedule
 }
 
 /** The goal of the run. BLUE's own proposal stays marked as that. */
-export const scheduledGoal = (s: Schedule): string =>
-  `[Időzített feladat${s.by === 'blue' ? ', a saját javaslatod, amit a tulajdonos bekapcsolt' : ''}: ${s.title}] A tulajdonos most nincs a gépnél. Most csak nézz körül és javasolj: módosítani és jóváhagyást kérni nem tudsz.\n${s.task}`
+export const scheduledGoal = (s: Pick<Schedule, 'by' | 'title' | 'task'>, drafts = false): string =>
+  `[Időzített feladat${s.by === 'blue' ? ', a saját javaslatod, amit a tulajdonos bekapcsolt' : ''}: ${s.title}] A tulajdonos most nincs a gépnél. ${drafts
+    ? 'Vázlatot menthetsz: hozzáadhatsz és átírhatsz, de eltávolítani, élesíteni és jóváhagyást kérni nem tudsz.' : 'Most csak nézz körül és javasolj: módosítani és jóváhagyást kérni nem tudsz.'}\n${s.task}`
 
 // ── The store ───────────────────────────────────────────────────────────────
 
@@ -130,10 +137,12 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
     return (v.items as unknown[]).flatMap((s): Schedule[] => {
       if (!isObject(s) || typeof s.id !== 'string' || !isTime(s.since)) return []
       const c = check(s)
-      return 'why' in c ? [] : [{ id: s.id, ...c, on: s.on === true, lastAt: isTime(s.lastAt) ? s.lastAt : null, since: s.since, by: s.by === 'owner' ? 'owner' : 'blue', sawMachine: s.sawMachine === true }]
+      return 'why' in c ? [] : [{ id: s.id, ...c, on: s.on === true, lastAt: isTime(s.lastAt) ? s.lastAt : null, since: s.since, by: s.by === 'owner' ? 'owner' : 'blue', sawMachine: s.sawMachine === true, ...(s.drafts === draftMark(c.task, c.shop) ? { drafts: s.drafts } : {}) }]
     }).slice(0, SCHEDULES_MAX)
   }
   const save = (account: string, items: Schedule[]): void => writeJson(file(account), { version: 1, items }, FILE_MAX)
+
+  const asked = (input: ScheduleInput, c: Fields): { drafts?: string } => input.drafts === true ? { drafts: draftMark(c.task, c.shop) } : {}
 
   function create(account: string, input: ScheduleInput, by: Schedule['by'], sawMachine: boolean): ScheduleResult {
     const no = (why: Why): ScheduleResult => ({ ok: false, error: (by === 'owner' ? SHOWN : TOLD)[why] })
@@ -146,7 +155,8 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
       if (items.filter((s) => s.by === 'blue' && !s.on).length >= PROPOSALS_MAX) return no('waiting')
       if (items.some((s) => s.title.toLocaleLowerCase('hu') === c.title.toLocaleLowerCase('hu'))) return no('same')
     }
-    const schedule: Schedule = { id: id(), ...c, on: by === 'owner', lastAt: null, since: now().toISOString(), by, sawMachine }
+    // BLUE can propose a time and a task, never this: whatever it sends in the field is dropped.
+    const schedule: Schedule = { id: id(), ...c, on: by === 'owner', lastAt: null, since: now().toISOString(), by, sawMachine, ...(by === 'owner' ? asked(input, c) : {}) }
     save(account, [...items, schedule])
     return { ok: true, schedule }
   }
@@ -167,7 +177,11 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
     propose: (account, input, sawMachine) => create(account, input, 'blue', sawMachine),
     edit: (account, scheduleId, to) => change(account, scheduleId, (old) => {
       const c = check({ title: to.title ?? old.title, task: to.task ?? old.task, shop: to.shop === undefined ? old.shop : to.shop, days: to.days ?? old.days, time: to.time ?? old.time })
-      return 'why' in c ? c : { ...old, ...c, since: now().toISOString() }
+      if ('why' in c) return c
+      const { drafts, ...rest } = old
+      // Said again with these words, or kept only while text and webshop are the same.
+      const kept = to.drafts === undefined && drafts === draftMark(c.task, c.shop) ? { drafts } : asked(to, c)
+      return { ...rest, ...c, since: now().toISOString(), ...kept }
     }),
     turn: (account, scheduleId, on) => change(account, scheduleId, (old) => old.on === on ? old : { ...old, on, since: now().toISOString() }),
     remove(account, scheduleId) {

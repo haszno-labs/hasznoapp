@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { createSchedule, nextDue, pendingToday, PROPOSALS_MAX, SCHEDULES_MAX, scheduledGoal, type Schedule, type ScheduleStore } from './schedule'
+import { createSchedule, mayDraft, nextDue, pendingToday, PROPOSALS_MAX, SCHEDULES_MAX, scheduledGoal, type Schedule, type ScheduleStore } from './schedule'
 
 // Every test file is its own process; the daylight-saving tests need a zone that has the changes.
 process.env.TZ = 'Europe/Budapest'
@@ -107,4 +107,41 @@ test('the file is private, and a broken one reads as empty', box((store, _clock,
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
   writeFileSync(file, '{broken')
   assert.deepEqual(store.list(ME), [])
+}))
+
+test('the yes to drafts belongs to one text and one webshop', box((store, _clock, dir) => {
+  const made = store.add(ME, { ...input(), shop: 'bolt', drafts: true })
+  assert.ok(made.ok)
+  const id = made.schedule.id, may = (): boolean => mayDraft(store.list(ME)[0]!)
+  const edit = (change: Record<string, unknown>): boolean => { assert.ok(store.edit(ME, id, change).ok); return may() }
+  assert.equal(may(), true)
+  // Another title, day or time asks nothing new.
+  assert.equal(edit({ title: 'Reggel', days: [1], time: '07:00' }), true)
+  assert.equal(edit({ task: 'Írd át az egész boltot' }), false)
+  // The old words again are no yes: the owner has to say it.
+  assert.equal(edit({ task: 'Nézd át' }), false)
+  assert.equal(edit({ task: 'Nézd át', drafts: true }), true)
+  assert.equal(edit({ shop: 'masik' }), false)
+  assert.equal(edit({ shop: 'bolt', drafts: true }), true)
+  assert.equal(edit({ drafts: false }), false)
+  // Only a plain true is a yes.
+  for (const drafts of ['true', 1, {}, null]) assert.equal(edit({ drafts }), false)
+  assert.equal(edit({ drafts: true }), true)
+  assert.ok(store.turn(ME, id, false).ok && store.turn(ME, id, true).ok)
+  assert.equal(may(), true)
+  // The text changed in the file, past the app.
+  const file = path.join(dir, readdirSync(dir)[0]!)
+  writeFileSync(file, readFileSync(file, 'utf8').replace('Nézd át', 'Tedd közzé'))
+  assert.equal(may(), false)
+}))
+
+test('BLUE cannot propose the yes to drafts, and switching its proposal on does not give it', box((store) => {
+  const made = store.propose(ME, { ...input(), drafts: true }, false)
+  assert.ok(made.ok)
+  assert.ok(store.turn(ME, made.schedule.id, true).ok)
+  assert.equal(mayDraft(store.list(ME)[0]!), false)
+  assert.match(scheduledGoal(made.schedule), /módosítani és jóváhagyást kérni nem tudsz/)
+  assert.doesNotMatch(scheduledGoal(made.schedule), /Vázlatot menthetsz/)
+  assert.ok(store.add(ME, input('Másik')).ok)
+  assert.equal(mayDraft(store.list(ME)[1]!), false)
 }))

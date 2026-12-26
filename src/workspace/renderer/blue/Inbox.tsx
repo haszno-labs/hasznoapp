@@ -4,7 +4,8 @@ import { ArrowRight, History, Lightbulb, MessageCircleQuestion, Smartphone, X, t
 import type { BlueState, BlueSuggestion, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
-import { changedPages, day, hasChanges, pageName, PHONE_LINK, type TodayItem } from './model'
+import { runTitle } from '../../timed-drafts'
+import { changedPages, day, hasChanges, outcome, pageName, PHONE_LINK, type TodayItem } from './model'
 import { Btn, IconBtn, type OnError } from './parts'
 
 /** The open questions of the owner's other agents; empty while the whole-computer switch is off. */
@@ -67,8 +68,8 @@ export function Today({ items, more, state, waiting, disabled, onMachine, onPast
         </Item>
           : item.kind === 'suggestion' ? suggestion(item.suggestion)
             : <Item key="last" icon={History}>
-              <Text><p dir="auto" className="line-clamp-2 font-medium">{item.run.survey ? 'Webshop átnézése' : item.run.goal}</p>
-                <p className="text-muted-foreground">Legutóbb, {day(item.run.createdAt)} · {item.run.state === 'finished' ? 'Kész' : 'Leállítva'}{hasChanges(item.run) && ` · ${item.run.draft!.undone ? 'visszavonva' : `módosult: ${changedPages(item.run).map(pageName).join(', ')}`}`}</p></Text>
+              <Text><p dir="auto" className="line-clamp-2 font-medium">{runTitle(item.run)}</p>
+                <p className="text-muted-foreground">Legutóbb, {day(item.run.createdAt)} · {outcome(item.run)}{hasChanges(item.run) && ` · ${item.run.draft!.undone ? 'visszavonva' : `módosult: ${changedPages(item.run).map(pageName).join(', ')}`}`}</p></Text>
               <Btn quiet onClick={() => onPast(item.run.id)} className="ml-auto">Megnyitom<ArrowRight aria-hidden /></Btn>
             </Item>)}
       {all && more.map(suggestion)}

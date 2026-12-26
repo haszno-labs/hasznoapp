@@ -37,3 +37,18 @@ test('next is at most three: today\'s schedules by time, then the newest suggest
   const d = digest(facts({ schedules: [schedule('délután', '15:00'), schedule('reggel', '09:00')], suggestions: [suggestion('régi', at(7, 1)), suggestion('új', at(9, 1))] }))
   assert.deepEqual(d.next?.map((i) => i.id), ['reggel', 'délután', 'új'])
 })
+
+test('a draft made while nobody was there waits for the owner, by the name of its schedule', () => {
+  const save = { at: at(9, 20).toISOString(), from: 'blue', to: 'owner', kind: 'save' as const, text: 'home' }
+  const timed = { survey: true, scheduled: true, title: 'Reggeli kör', messages: [save] }, draft = { slug: 'bolt', webshopId: 1, before: 1, after: 2, undone: false }
+  const d = digest(facts({ runs: [
+    run('kész', at(9, 20), { ...timed, drafts: true, draft }), run('félbe', at(9, 19), { ...timed, drafts: true, draft, state: 'stopped' }),
+    run('blog', at(9, 18), { ...timed, drafts: true, messages: [{ ...save, from: 'app', kind: 'message', text: 'Blogvázlat mentve: Cikk' }] }),
+    run('fut', at(9, 17), { ...timed, drafts: true, draft, state: 'running' }), run('vissza', at(9, 16), { ...timed, drafts: true, draft: { ...draft, undone: true } }),
+    run('nézett', at(9, 15), { ...timed, messages: [] }), run('üres', at(9, 14), { ...timed, drafts: true, messages: [] })
+  ] }))
+  assert.deepEqual(d.waiting, [
+    { id: 'kész', kind: 'draft', text: 'Vázlat kész, nézd át: „Reggeli kör”' }, { id: 'félbe', kind: 'draft', text: 'Félbemaradt vázlat, nézd át: „Reggeli kör”' }, { id: 'blog', kind: 'draft', text: 'Vázlat kész, nézd át: „Reggeli kör”' }
+  ])
+  assert.deepEqual(d.done?.map((i) => [i.id, i.text]), [['vissza', 'Körülnéztem: „Reggeli kör”'], ['nézett', 'Körülnéztem: „Reggeli kör”'], ['üres', 'Körülnéztem: „Reggeli kör”']])
+})

@@ -1,6 +1,7 @@
 // BLUE's sidebar: a new conversation, the team, what waits, earlier runs and the settings. Narrow windows get icons that open it.
 import { useState, type ReactNode } from 'react'
 import { BookOpen, CalendarClock, FolderGit2, History, Inbox, Monitor, Plus, Settings as Gear, Users, X } from 'lucide-react'
+import { runTitle } from '../../timed-drafts'
 import type { BlueState, BlueWaiting } from '../../types'
 import { Modal, cx } from '../shell/ui'
 import { AgentRow } from './Agents'
@@ -98,7 +99,7 @@ function Full({ state, pastId, onNew, screen, onMachine, onWork, working, onTime
       {state.past.length > 0 && <section aria-label="Korábbiak"><h2 className={title}>Korábbiak</h2>
         <ul>{[...state.past].reverse().map((r) => <li key={r.id}>
           <button type="button" onClick={() => onPast(r.id)} aria-current={talk && r.id === pastId ? 'page' : undefined} title={r.goal}
-            className={cx(row, talk && r.id === pastId ? 'bg-secondary' : 'text-muted-foreground hover:text-foreground')}><span dir="auto" className="min-w-0 truncate">{r.survey ? 'Webshop átnézése' : r.goal}</span></button>
+            className={cx(row, talk && r.id === pastId ? 'bg-secondary' : 'text-muted-foreground hover:text-foreground')}><span dir="auto" className="min-w-0 truncate">{runTitle(r)}</span></button>
         </li>)}</ul>
       </section>}
     </div>

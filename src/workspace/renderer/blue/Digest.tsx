@@ -12,7 +12,7 @@ export function Digest({ state, parts, onCurrent, onPast, onAgent, onKnowledge, 
   const [sent, setSent] = useState(false)
   /** What a line leads to; null when there is nothing left to open. */
   const opens = ({ id, kind }: BlueDigestItem): (() => void) | null => {
-    if (kind === 'run' || kind === 'failed') return state.run?.id === id ? onCurrent : state.past.some((r) => r.id === id) ? () => onPast(id) : null
+    if (kind === 'run' || kind === 'draft' || kind === 'failed') return state.run?.id === id ? onCurrent : state.past.some((r) => r.id === id) ? () => onPast(id) : null
     if (kind === 'ask') return state.run ? onCurrent : null
     if (kind === 'agent') return state.machine ? () => onAgent(id) : null
     if (kind === 'schedule') return onKnowledge

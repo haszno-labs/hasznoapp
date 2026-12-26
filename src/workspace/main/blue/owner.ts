@@ -8,7 +8,7 @@ import { searchRuns } from './history'
 import { cleanText, dayOf, isObject } from './logic'
 import { createMemory, type MemoryResult } from './memory'
 import { createRules, type RuleAsk } from './rules'
-import { createSchedule, type ScheduleResult } from './schedule'
+import { createSchedule, mayDraft, type ScheduleResult } from './schedule'
 
 /** The summary of a new day is made from this hour on. */
 export const MORNING_HOUR = 5
@@ -89,7 +89,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
         memories: account ? memory.list(account) : [],
         rules: account ? rules.list(account).map(({ id, action, program, folder, ownTree, used, until }) => ({ id, action, program, folder, ...(ownTree ? { ownTree } : {}), used, until })) : [],
         offers: [...offers].flatMap(([id, o]) => o.account === account ? [{ id, action: o.ask.action as BlueRule['action'], program: o.ask.program as BlueRule['program'], folder: o.ask.folder, ...(o.ask.ownTree ? { ownTree: true as const } : {}) }] : []),
-        schedules: account ? schedules.list(account).map(({ id, title, task, shop, days, time, on, by, lastAt }) => ({ id, title, task, shop, days, time, on, by, lastAt })) : [],
+        schedules: account ? schedules.list(account).map((s) => ({ id: s.id, title: s.title, task: s.task, shop: s.shop, days: s.days, time: s.time, on: s.on, by: s.by, lastAt: s.lastAt, drafts: mayDraft(s) })) : [],
         digest: morning && morning.day === today && morning.account === account && deps.seen().day !== today ? morning.digest : null
       }
     },
@@ -102,12 +102,12 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
       rules.no(account, ask)
       for (const [id, o] of offers) if (o.account === account && o.ask.action === ask.action && o.ask.program === ask.program && o.ask.folder === ask.folder) offers.delete(id)
     },
-    /** The owner looks: once a day, from the morning on, the summary is made. */
-    async look(): Promise<void> {
+    /** The owner looks: once a day, from the morning on, the summary is made. again: something came that must stand in today's. */
+    async look(again = false): Promise<void> {
       const account = deps.account()
       const now = date()
       const today = dayOf(now)
-      if (looking || !account || now.getHours() < MORNING_HOUR || (morning?.day === today && morning.account === account) || deps.seen().day === today) return
+      if (looking || !account || now.getHours() < MORNING_HOUR || (!again && morning?.day === today && morning.account === account) || deps.seen().day === today) return
       looking = true
       try {
         const { since } = deps.seen()

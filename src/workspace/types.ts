@@ -109,8 +109,11 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   account?: string
   /** false until a tool has shown BLUE anything that others wrote; missing counts as true. */
   readElse?: boolean
-  /** Started by a schedule the owner switched on: it only looks. */
+  /** Started by a schedule the owner switched on: it only looks. title: the schedule's. */
   scheduled?: boolean
+  title?: string
+  /** …and may save drafts besides (main/blue/drafts.ts): the owner has allowed it for that task. Only ever beside survey and scheduled. */
+  drafts?: true
   /** The last ideas the owner asked for. */
   ideas?: BlueIdeas
   /** The last workflow, or free swarm, on the computer. */
@@ -253,9 +256,10 @@ export interface BlueMemory { id: string; at: string; kind: 'preference' | 'proj
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
 export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string; ownTree?: true }
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
-export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null }
-export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string }
-export type BlueDigestKind = 'orders' | 'run' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
+export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null; /** „Vázlatot is készíthet”: the owner's yes to this text and webshop. */ drafts: boolean }
+/** drafts: true is a yes for exactly the text and webshop beside it. */
+export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean }
+export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
 /** One earlier conversation that fits a search. */
@@ -507,7 +511,8 @@ export interface WorkspaceMainContext {
   /** Moves a file to the system trash. */
   trash(absolutePath: string): Promise<void>
   /** A system notification, only while the window is not in front; clicking it brings the window back. */
-  notify(title: string, body: string): void
+  /** away: also while the window is closed; a click opens it. */
+  notify(title: string, body: string, away?: boolean): void
   log(message: string, err?: unknown): void
 }
 /** Implemented by main/repos.ts, used by the other main modules. */

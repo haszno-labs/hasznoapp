@@ -4,14 +4,14 @@ import { Check, Plus } from 'lucide-react'
 import type { BlueSchedule, BlueScheduleInput, BlueShop } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
-import { WEEK, daysText, scheduleShop, toggleDay } from './notes'
+import { NEW_SCHEDULE, WEEK, daysText, editSchedule, scheduleInput, scheduleShop, toggleDay } from './notes'
 import { clock, day } from './model'
 import { Btn, Part, Switch, type OnError } from './parts'
 
 export function Schedules({ list, shops, onError }: { list: BlueSchedule[]; shops: BlueShop[]; onError: OnError }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const [adding, setAdding] = useState(false)
-  return <Part id="schedules" headingRef={heading} title="Időzített feladatok" note="Az időzített futás csak körülnéz és javasol: nem ülsz a gépnél, ezért semmin nem változtat. Akkor fut, ha az app be van kapcsolva.">
+  return <Part id="schedules" headingRef={heading} title="Időzített feladatok" note="Ilyenkor nem ülsz a gépnél, ezért BLUE csak körülnéz és javasol. Amelyik feladatnál megengeded, ott vázlatot is készíthet. Akkor fut, ha az app be van kapcsolva.">
     {list.length > 0 ? <ul className="mt-2 divide-y divide-border">{list.map((s) => <Schedule key={s.id} schedule={s} shops={shops} onGone={() => heading.current?.focus()} onError={onError} />)}</ul>
       : !adding && <p className="mt-3 text-muted-foreground">Még nincs időzített feladat.</p>}
     {adding ? <Form label="Új időzített feladat" send="Hozzáadás" shops={shops} save={(input) => api.blue.scheduleAdd(input)} onClose={() => { setAdding(false); heading.current?.focus() }} onError={onError} />
@@ -30,7 +30,7 @@ function Schedule({ schedule: s, shops, onGone, onError }: { schedule: BlueSched
     {editing ? <Form label={`Szerkesztés: ${s.title}`} send="Mentés" shops={shops} from={s} save={(input) => api.blue.scheduleEdit(s.id, input)} onClose={close} onError={onError} /> : <>
       {s.by === 'blue' && <p className="text-xs font-semibold text-identity-fg">BLUE javaslata{!s.on && ' · bekapcsolásig nem fut'}</p>}
       <h3 dir="auto" className="font-medium">{s.title}</h3>
-      <p className="text-xs text-muted-foreground">{daysText(s.days)}, {s.time}{shop && <> · <span dir="auto">{shop}</span></>}{s.lastAt && ` · legutóbb: ${day(s.lastAt)} ${clock(s.lastAt)}`}</p>
+      <p className="text-xs text-muted-foreground">{daysText(s.days)}, {s.time}{shop && <> · <span dir="auto">{shop}</span></>}{s.drafts && ' · vázlatot is készíthet'}{s.lastAt && ` · legutóbb: ${day(s.lastAt)} ${clock(s.lastAt)}`}</p>
       <p dir="auto" className="mt-1 whitespace-pre-wrap text-muted-foreground select-text">{s.task}</p>
       <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
         <label className="mr-auto flex min-h-11 cursor-pointer items-center gap-3">
@@ -45,9 +45,16 @@ function Schedule({ schedule: s, shops, onGone, onError }: { schedule: BlueSched
 }
 
 function Form({ label, send, shops, from, save, onClose, onError }: { label: string; send: string; shops: BlueShop[]; from?: BlueSchedule; save: (input: BlueScheduleInput) => Promise<void>; onClose: () => void; onError: OnError }) {
-  const [input, setInput] = useState<BlueScheduleInput>(() => from ? { title: from.title, task: from.task, shop: from.shop, days: from.days, time: from.time } : { title: '', task: '', shop: null, days: [1, 2, 3, 4, 5], time: '08:00' })
+  const [input, setInput] = useState<BlueScheduleInput>(() => from ? scheduleInput(from) : NEW_SCHEDULE)
+  /** The yes to drafts went away with the text it was for. */
+  const [taken, setTaken] = useState(false)
   const [busy, setBusy] = useState(false)
-  const set = (change: Partial<BlueScheduleInput>): void => setInput((old) => ({ ...old, ...change }))
+  const set = (change: Partial<BlueScheduleInput>): void => {
+    const next = editSchedule(input, change)
+    if (change.drafts !== undefined) setTaken(false)
+    else if (input.drafts && !next.drafts) setTaken(true)
+    setInput(next)
+  }
   const ready = !!input.title.trim() && !!input.task.trim() && input.days.length > 0 && !!input.time
   const field = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg bg-card px-3 text-read ring-1 ring-input'
   // A shop that is not on the list any more stays choosable, so saving does not move the task elsewhere.
@@ -71,6 +78,14 @@ function Form({ label, send, shops, from, save, onClose, onError }: { label: str
       })}</div>
     </fieldset>
     <label className="w-40">Időpont<input type="time" required value={input.time} onChange={(e) => set({ time: e.target.value })} className={field} /></label>
+    <div>
+      <label className="flex cursor-pointer items-start gap-4 py-2">
+        <span className="min-w-0 flex-1"><span className="font-medium">Vázlatot is készíthet</span>
+          <span id="drafts-note" className="mt-1 block text-muted-foreground">A weboldal vázlatába írhat, és új blogvázlatot menthet. Nem töröl, nem tesz közzé, és mást nem változtat. Az engedély csak erre a szövegre szól.</span></span>
+        <Switch checked={input.drafts} aria-label="Vázlatot is készíthet" aria-describedby="drafts-note" onChange={(e) => set({ drafts: e.target.checked })} />
+      </label>
+      <p role="status" className={taken ? 'text-busy' : 'sr-only'}>{taken && 'Megváltozott a feladat, ezért a vázlatkészítést kikapcsoltam. Ha az új szövegre is megengeded, kapcsold be újra.'}</p>
+    </div>
     <div className="flex flex-wrap justify-end gap-2"><Btn onClick={onClose}>Mégse</Btn><Btn primary type="submit" disabled={!ready || busy}>{send}</Btn></div>
   </form>
 }

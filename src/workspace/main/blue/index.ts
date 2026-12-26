@@ -31,7 +31,7 @@ import { createLogins, type Logins } from './login'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
-  activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
+  activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
@@ -59,7 +59,9 @@ import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cl
 import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
-import { scheduledGoal } from './schedule'
+import { savesTimedDraft, teamDraftRefusal } from './drafts'
+import { BLOG_SAVED, madeDrafts } from '../../timed-drafts'
+import { mayDraft, scheduledGoal, type Schedule } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
 import { isBusy, startAsk } from './waiting'
@@ -712,9 +714,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const name = cleanName(args.name)
       const task = cleanText(args.task, 8000)
       if (!name || !task) return refused('name and task are required.')
-      if (r.survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
+      if (r.survey && !r.drafts) return refused('This run only looks. Put it on the owner\'s list with suggest.')
       if (!isPage(args.page)) return refused('page must be "home" or the slug of a page.')
       const now = activeWorkers(r)
+      if (r.drafts && now.length >= DRAFT_WORKERS) return refused(`Nobody is at the computer in this run: at most ${DRAFT_WORKERS} workers at once. Wait for a report.`)
+      if (r.drafts && r.agents.filter((a) => a.id !== BLUE_ID).length >= DRAFT_WORKERS_RUN) return refused(`This run has had its ${DRAFT_WORKERS_RUN} workers. Put what is left on the owner's list with suggest.`)
       if (now.length >= MAX_WORKERS) return refused(`Already ${MAX_WORKERS} workers. Stop one that has finished, or wait for a report.`)
       // One worker always fits in; more only while there is room for them.
       if (now.length) {
@@ -726,7 +730,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (now.some((a) => a.page === args.page)) return refused(`"${args.page}" already has a worker: ${now.find((a) => a.page === args.page)!.name}. Use message_agent.`)
       if (name.toLocaleLowerCase('hu') === 'blue' || now.some((a) => a.name.toLocaleLowerCase('hu') === name.toLocaleLowerCase('hu'))) return refused('This name is taken.')
       const agent: BlueAgent = { id: `w-${randomUUID().slice(0, 8)}`, name, page: args.page, state: 'working', pane: null }
-      await launch(agent, { system: workerPrompt({ name, page: args.page, shop: r.shop }), task: fromBlue(task) })
+      await launch(agent, { system: workerPrompt({ name, page: args.page, shop: r.shop, drafts: r.drafts }), task: fromBlue(task) })
       note(BLUE_ID, agent.id, task)
       return ok(`Started "${name}" on "${args.page}". Its report arrives here as a message; end your turn when nothing else is left to start.`)
     })
@@ -887,6 +891,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const heardOthers = (): void => { if (run() && run()!.readElse !== true) patch({ readElse: true }) }
   const toldByApp = (text: string): Promise<void> => tell(BLUE_ID, fromApp(oneLine(text))).catch((err) => main.log('blue: answer', err))
   function newAsk(ask: BlueAsk): void {
+    // Each way to an ask is closed before this. Should one be forgotten, a scheduled run still puts nothing before the owner.
+    if (run()?.scheduled) throw new UserError('Nobody is at the computer in this run, so nothing can be asked.')
     asks = [...asks, ask]
     changed()
     main.notify('BLUE jóváhagyást kér', (ask.kind === 'message' ? `Üzenne neki: ${ask.to}` : ask.title).slice(0, 200))
@@ -2638,7 +2644,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           summary = `${args.goal === 'met' ? 'A cél megvan' : 'A cél még nincs meg'}: ${proof}${wrong.length ? `\nEzek a lépések nem készültek el, vagy az app ellenőrzése problémát látott bennük: ${wrong.join(', ')}.` : ''}\n\n${summary}`.slice(0, 4000)
         }
         // Without a save of the team the difference would be the owner's own work.
-        const now = r.draft && r.messages.some((m) => m.kind === 'save') ? await draftNow(r.shop) : null
+        // (A scheduled run has noted its own last version with each save.)
+        const now = r.draft && !r.drafts && r.messages.some((m) => m.kind === 'save') ? await draftNow(r.shop) : null
         // That can take a while: stopped, or written into, meanwhile.
         if (run()?.id !== r.id) return refused('This run is over.')
         const late = unread()
@@ -2654,7 +2661,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const draft = run()?.draft
         patch({ state: 'finished', summary, prompts: r.survey ? undefined : cleanPrompts(args.prompts, access.origin), ...(draft && now && now.webshopId === draft.webshopId ? { draft: { ...draft, after: now.version } } : {}) })
         pulls.look(true)
-        main.notify(r.scheduled ? 'BLUE elvégezte az időzített feladatot' : r.survey ? 'BLUE átnézte a webshopodat' : 'BLUE elkészült', summary.slice(0, 200))
+        main.notify(madeDrafts(run()!) ? 'Vázlat kész, nézd át' : r.scheduled ? 'BLUE elvégezte az időzített feladatot' : r.survey ? 'BLUE átnézte a webshopodat' : 'BLUE elkészült', summary.slice(0, 200), madeDrafts(run()!))
         // Nothing is left to say to it, and a waiting Claude Code holds memory.
         if (r.survey) setTimeout(() => { if (run()?.id === r.id && run()?.survey && run()?.state === 'finished') void end() }, 5000).unref()
         return ok('The owner sees the summary. End your turn.')
@@ -2681,15 +2688,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** What the saves of one run have made; another run starts with nothing. */
   let own = { run: '', ...noSaves() }
   const ownSaves = (runId: string): typeof own => own.run === runId ? own : own = { run: runId, ...noSaves() }
+  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without an outside address, and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
+  /** A scheduled run may end without finish_run, and its owner may work on the draft later: what "before and after" and the undo
+   *  are about is the last version this run made itself, noted with each save. */
+  function draftSaved(runId: string): void {
+    const r = run(), last = Math.max(0, ...ownSaves(runId).versions)
+    if (r?.id === runId && r.drafts && r.draft && last > r.draft.before) patch({ draft: { ...r.draft, after: last } })
+  }
   async function hasznoCall(agent: BlueAgent, name: string, raw: unknown): Promise<ToolResult> {
     const verdict = guardCall(agent, open().shop, name, raw)
     if (!verdict.ok) return refused(verdict.error)
     // An address can carry what BLUE has read in the owner's other panels, and a picture in the draft would send it off.
-    const { sawMachine, sawShopData } = open()
-    const strange = sawMachine || sawShopData ? outsideAddress(verdict.args, new URL(access.origin).origin, ownerSaid) : null
+    const { sawMachine, sawShopData, drafts } = open()
+    const strange = sawMachine || sawShopData || drafts ? outsideAddress(verdict.args, new URL(access.origin).origin, ownerSaid) : null
     if (strange) return refused(`Refused: "${strange.slice(0, 120)}" holds an outside address or code. In a run that has looked at the owner's other agents or at shop data, only addresses of Haszno, or ones the owner has written, may be used; send such an address alone, not inside a text. If it is needed, ask the owner to write the address in a message.`)
     if (!isWrite(name)) return haszno.call(token(), name, verdict.args)
-    if (open().survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
+    if (open().survey && !drafts) return refused('This run only looks. Put it on the owner\'s list with suggest.')
     const runId = open().id
     const job = writing.then(async () => {
       if (verdict.ids.length) {
@@ -2698,10 +2712,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const foreign = verdict.ids.find((id) => !own.has(id))
         if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
       }
+      // In line: a page this run makes is its own only once that save is through.
+      const no = drafts ? run()?.id !== runId || !blueRuns() ? 'This run is over.' : teamDraftRefusal(name, verdict.args, ownSaves(runId)) : null
+      if (no) return refused(no)
       markShop()
       const result = await haszno.call(token(), name, verdict.args)
       if (!result.isError && verdict.args.dryRun !== true) note(agent.id, 'owner', agent.page ?? saveLabel(name, verdict.args), 'save')
-      if (!result.isError && run()?.id === runId) noteSave(ownSaves(runId), name, verdict.args, textOf(result), true)
+      if (!result.isError && run()?.id === runId) { noteSave(ownSaves(runId), name, verdict.args, textOf(result), true); draftSaved(runId) }
       return result
     })
     writing = job.catch(() => undefined)
@@ -2761,7 +2778,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     // Whatever the server calls the generic tool, a change through it is a change.
     if (isRead(tool) && !isApiChange(name, args)) return callShop(name, args)
-    if (r.survey) return refused('This run only looks. Put it on the owner\'s list with suggest.')
+    if (r.survey && !r.drafts) return refused('This run only looks. Put it on the owner\'s list with suggest.')
+    // Before anything is looked up for an ask that will not come.
+    if (r.drafts && !savesTimedDraft(tool, args, ownSaves(r.id))) return refused(NO_ASK)
     // What the owner must know besides the arguments.
     const facts: BlueHasznoAsk['details'] = []
     // A tool that takes the webshop by number, or a change by address: the webshop of the run too, and the owner reads its name.
@@ -2801,6 +2820,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Looking those up took a moment.
     if (run()?.id !== r.id) return refused('This run is over.')
     if (free && !carriesOut(name, args)) return saveDraft(r.id, tool, args)
+    if (r.drafts) return refused(NO_ASK)
     const why = visible(cleanText(input.why, 600))
     if (!why) return refused('why is required: one Hungarian sentence for the owner.')
     expire()
@@ -2817,8 +2837,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** A draft save that could take out what BLUE has read: the owner reads it first. An outside address is loaded by whoever opens
    *  the draft, and an article is a new way for the words of the owner's other agents. */
   function carriesOut(name: string, args: Record<string, unknown>): boolean {
-    const { sawMachine, sawShopData } = open()
-    return (sawMachine && isBlog(name)) || ((sawMachine || sawShopData === true) && outsideAddress(args, new URL(access.origin).origin, ownerSaid) !== null)
+    const { sawMachine, sawShopData, drafts } = open()
+    return (sawMachine && isBlog(name)) || ((sawMachine || sawShopData === true || drafts === true) && outsideAddress(args, new URL(access.origin).origin, ownerSaid) !== null)
   }
   /** Without a yes, but never unseen: each save is in the run's messages. In line with the other draft writes. */
   function saveDraft(runId: string, tool: ToolDef, args: Record<string, unknown>): Promise<ToolResult> {
@@ -2828,7 +2848,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const result = await callShop(tool.name, args)
       if (result.isError || outcomeOf(textOf(result)) !== 'ran' || run()?.id !== runId) return result
       noteSave(ownSaves(runId), tool.name, args, textOf(result), true)
-      if (isBlog(tool.name)) note('app', 'owner', `Blogvázlat mentve: ${cleanText(args.title, 120) || `${cleanText(String(args.id), 20)}. cikk`}`)
+      draftSaved(runId)
+      if (isBlog(tool.name)) note('app', 'owner', `${BLOG_SAVED}${cleanText(args.title, 120) || `${cleanText(String(args.id), 20)}. cikk`}`)
       else note(BLUE_ID, 'owner', cleanText(args.page, 40) || titleOf(tool), 'save')
       return result
     })
@@ -3083,6 +3104,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, past: [...saved.past, { ...done, ...(r.account || !saved.account ? {} : { account: saved.account }) }].slice(-20) }
     }
     saved = { ...saved, run: null, keys: {}, account: null }
+    if (r && madeDrafts(r)) void keeper.look(true).catch((err) => main.log('blue: digest', err))
     pictures.keepRuns(saved.past.map((x) => x.id))
     files.keepRuns(saved.past.map((x) => x.id))
     live.clear()
@@ -3230,9 +3252,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     files.only(r.id, kept)
   }
   /** from 'phone': the owner's own words, but never more than drafts. alive: false when a phone command may no longer be delivered. */
-  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photo?: Photo, sent?: SentFile): Promise<void> => {
+  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photo?: Photo, sent?: SentFile, timed?: Schedule): Promise<void> => {
     await ready
-    const goal = cleanText(goalArg, 4000)
+    let goal = cleanText(goalArg, 4000)
     const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg.toLowerCase() : null // as Haszno compares them
     if (!goal) throw new UserError('Írd le BLUE-nak, mit szeretnél.')
     if (starting || saved.run) throw new UserError('BLUE már dolgozik. Előbb állítsd le a mostani futást.')
@@ -3255,22 +3277,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const before = await draftNow(shop)
       const limited = sawMachine || await stillMarked(shop ?? before?.slug ?? null)
       if (cancelled || !alive()) throw new UserError('Leállítottad, mielőtt elindult.')
+      // Without the version it began from there is neither "before and after" nor an undo: then it only looks.
+      const drafts = !!timed && mayDraft(timed) && !!before
+      if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: false, ...(from === 'schedule' ? { scheduled: true } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'phone' || from === 'schedule', sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(from === 'owner' || from === 'phone' ? { ownWords: true } : {}),
-        draft: before && !survey ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
+      saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: false, ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'phone' || from === 'schedule', sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(from === 'owner' || from === 'phone' ? { ownWords: true } : {}),
+        draft: before && (!survey || drafts) ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       await ensureGate()
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       sent = writeDown(sent)
       note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
       if (photo) pictures.save(open().id, photo.id, photo.jpeg)
+      if (timed && mayDraft(timed) && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
       // Not after a phone message: BLUE's answers go to the phone.
       const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
       const as = from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'schedule' ? fromSchedule : fromOther
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', mayUseTerminal()), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', mayUseTerminal(), drafts), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
     } catch (err) {
       await end()
@@ -3290,7 +3316,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     open()
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
-    if (open().survey) throw new UserError('BLUE most csak átnézi a webshopot, semmit nem változtat. Ha végzett, indíts új feladatot.')
+    if (open().survey) throw new UserError(open().drafts ? 'BLUE most egy időzített feladaton dolgozik. Ha végzett, indíts új feladatot.' : 'BLUE most csak átnézi a webshopot, semmit nem változtat. Ha végzett, indíts új feladatot.')
     // A message that cannot go now changes nothing in the run.
     await openPane(BLUE_ID)
     if (from === 'owner') for (const u of ownerAddresses(text)) ownerSaid.add(u)
@@ -3404,7 +3430,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     const s = due?.schedule
     void (r ? end() : Promise.resolve())
-      .then(() => s ? start(scheduledGoal(s), s.shop, 'schedule', true, s.sawMachine) : start(SURVEY_TASK, saved.dailyShop, 'owner', true))
+      .then(() => s ? start(scheduledGoal(s), s.shop, 'schedule', true, s.sawMachine, undefined, undefined, undefined, s) : start(SURVEY_TASK, saved.dailyShop, 'owner', true))
       .catch((err) => main.log('blue: daily', err))
   }, 10 * 60_000)
   daily.unref()

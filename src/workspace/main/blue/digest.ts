@@ -1,11 +1,12 @@
 // The morning summary, from facts the app has; nothing is made up. It is for the owner's screen only: titles and goals
 // in it may be strangers' words, so they are short, quoted, secrets hidden, and never an instruction.
+import { madeDrafts, runTitle } from '../../timed-drafts'
 import type { BlueAsk, BlueRun, BlueSuggestion, BlueWaiting } from '../../types'
 import { oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
 import { pendingToday, type Schedule } from './schedule'
 
-export type DigestKind = 'orders' | 'run' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
+export type DigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 /** id: what a click opens (a run, ask, agent, schedule or suggestion; 'orders' for the orders page). */
 export interface DigestItem { id: string; kind: DigestKind; text: string }
 /** A part with nothing in it is absent. */
@@ -40,12 +41,15 @@ export function digest(facts: DigestFacts): Digest {
   const since = facts.since?.getTime() ?? facts.now.getTime() - DAY_MS
   const recent = facts.runs.map((r) => ({ r, at: endedAt(r) })).filter((x) => x.at > since).sort((a, b) => b.at - a.at)
 
-  const done: DigestItem[] = recent.filter((x) => x.r.state === 'finished').slice(0, DONE_MAX)
-    .map(({ r }) => ({ id: r.id, kind: 'run', text: r.survey ? `Körülnéztem: ${quoted(r.goal)}` : `Elkészült: ${quoted(r.goal)}` }))
+  // A draft made while nobody was there waits for the owner, also when the run did not get to its end; taken back, it is only a run.
+  const unseen = (r: BlueRun): boolean => r.state !== 'running' && madeDrafts(r) && !r.draft?.undone
+  const done: DigestItem[] = recent.filter((x) => x.r.state === 'finished' && !unseen(x.r)).slice(0, DONE_MAX)
+    .map(({ r }) => ({ id: r.id, kind: 'run', text: `${r.survey ? 'Körülnéztem' : 'Elkészült'}: ${quoted(r.scheduled ? runTitle(r) : r.goal)}` }))
   if (facts.orders !== undefined && Number.isInteger(facts.orders) && facts.orders > 0) done.unshift({ id: 'orders', kind: 'orders', text: `Új rendelés: ${facts.orders}` })
 
-  // What needs an answer first, then what waits at another agent, then what went wrong.
+  // What was made in the night, what needs an answer, then what waits at another agent, then what went wrong.
   const waiting: DigestItem[] = [
+    ...recent.filter((x) => unseen(x.r)).map(({ r }): DigestItem => ({ id: r.id, kind: 'draft', text: `${r.state === 'finished' ? 'Vázlat kész, nézd át' : 'Félbemaradt vázlat, nézd át'}: ${quoted(runTitle(r))}` })),
     ...facts.asks.map((a): DigestItem => ({ id: a.id, kind: 'ask', text: `Jóváhagyásra vár: ${quoted(a.kind === 'message' ? `üzenet neki: ${a.to}` : a.title)}` })),
     ...facts.agents.map((a): DigestItem => ({ id: a.id, kind: 'agent', text: `${a.kind === 'permission' ? 'Engedélyt kér' : 'Kérdez'}: ${quoted(a.title)}` })),
     ...recent.flatMap(({ r }) => (r.plan?.steps ?? []).filter((s) => s.state === 'failed' || s.check?.ok === false)

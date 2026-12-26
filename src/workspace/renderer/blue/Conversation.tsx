@@ -6,7 +6,7 @@ import { cx } from '../shell/ui'
 import { Ideas } from './Ideas'
 import { Workflow } from './Workflow'
 import { Markdown } from './Markdown'
-import { changedPages, clock, day, hasChanges, pageName, whoName } from './model'
+import { changedPages, clock, day, hasChanges, outcome, pageName, whoName } from './model'
 import { Btn, Flags, IconBtn, TopBar, type OnError } from './parts'
 import { Changes } from './Result'
 import { Shot } from './Shot'
@@ -90,7 +90,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
   return <div className={cx(COLUMN, 'flex flex-col gap-4 py-8')}>
     <Bubble meta={`${day(run.createdAt)} ${clock(run.createdAt)}`}>{run.goal}</Bubble>
     <div>
-      <p className="flex min-h-8 items-center text-muted-foreground">{run.state === 'finished' ? 'Kész' : 'Leállítva'}{hasChanges(run) && ` · módosult: ${changedPages(run).map(pageName).join(', ')}`}</p>
+      <p className="flex min-h-8 items-center text-muted-foreground">{outcome(run)}{hasChanges(run) && ` · módosult: ${changedPages(run).map(pageName).join(', ')}`}</p>
       {run.summary ? <Answer>{run.summary}</Answer> : <p className="text-muted-foreground">Ehhez a beszélgetéshez nincs összefoglaló.</p>}
       {run.ideas && <div className="mt-4"><Ideas ideas={run.ideas} /></div>}
       {run.workflow && <div className="mt-4"><Workflow workflow={run.workflow} /></div>}

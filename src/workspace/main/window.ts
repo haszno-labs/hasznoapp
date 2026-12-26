@@ -62,10 +62,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       if (problem) throw new Error('A fájlt nem sikerült megnyitni.')
     },
     trash: (p) => shell.trashItem(p),
-    notify: (title, body) => {
-      if (!win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return
+    notify: (title, body, away) => {
+      const there = !!win && !win.isDestroyed()
+      if ((there ? win!.isFocused() : !away) || !Notification.isSupported()) return
       const n = new Notification({ title, body })
-      n.on('click', () => open())
+      n.on('click', () => there ? open() : open('blue'))
       n.show()
     },
     log: ctx.log
