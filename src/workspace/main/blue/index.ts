@@ -17,7 +17,7 @@ import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, 
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, createGh, type CheckMark, type Checked } from './check'
 import { createFixes, createSites, fixPrompt, fixTask, fixRules, fromFix, sameFolder, type Fix, type Fixes } from './fix'
-import { modesIn, readFacts } from './fix-merge'
+import { linkedIn, modesIn, readFacts } from './fix-merge'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import type { Chat } from './chat'
 import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
@@ -1854,7 +1854,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     },
     pulls: async (repo, branch, since) => (await repos()).onBranch(repo, branch, since),
     pull: async (folder, number) => (await repos()).pull(folder, number),
-    facts: async ({ repo, folder, base }, number) => readFacts(await ghNow(), repo, number, base, (commit, names) => modesIn(fixGit, folder, commit, names)),
+    facts: async ({ repo, folder, base }, number) => readFacts(await ghNow(), repo, number, base, (commit, names) => modesIn(fixGit, folder, commit, names), (commit, paths) => linkedIn(fixGit, folder, commit, paths)),
     begun: (action, b) => sites.begin(saved.account!, action, b, now()),
     settled: (action) => sites.settle(saved.account!, action, now()),
     cardUp: (repo, number) => asks.some((a) => a.kind === 'machine' && a.action === 'merge' && a.title.includes(`${repo} #${number}`)),
