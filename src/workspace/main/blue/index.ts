@@ -16,8 +16,8 @@ import { createAllRepos } from './all-repos'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, createGh, type CheckMark, type Checked } from './check'
-import { createFixes, createSites, fixPrompt, fixRules, fromFix, sameFolder, type Fix, type Fixes } from './fix'
-import { readFacts } from './fix-merge'
+import { createFixes, createSites, fixPrompt, fixTask, fixRules, fromFix, sameFolder, type Fix, type Fixes } from './fix'
+import { modesIn, readFacts } from './fix-merge'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import type { Chat } from './chat'
 import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
@@ -524,6 +524,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** To BLUE; what comes while it is at work is kept until it has surely read it, so that finish_run does not pass over it. */
   async function tellBlue(text: string, sending?: () => () => void): Promise<void> {
+    // The tap was for the to-do alone, not for what is said now.
+    fixes?.spend()
     await tell(BLUE_ID, text, (busy) => {
       const missed = { at: Date.now(), text }
       if (busy) patch({ unread: [...run()?.unread ?? [], missed].slice(-UNREAD_MAX) })
@@ -1840,16 +1842,21 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const mine = activeAccount()
     if (mine && typeof domain === 'string') { sites.remove(mine, domain); changed() }
   })
+  const fixGit = createSafeGit({ git: 'git', env: teamEnv(process.env) })
+  /** The phone is linked: not switched off here, and the computer not unlinked over there, which ends its key. */
+  const phoneLinked = (): boolean => saved.phone && !['refused', 'other'].includes(phone?.status().link ?? 'off')
   fixes = createFixes({
     now, merged: (repo, number) => pulls.merged(repo, number), over: (id, how) => tasks.over(id, how), trouble: (err) => main.log('blue: fix', err),
-    holds: (id, site) => !disposed && !saved.looksOnly && fromAfar() && run()?.id === id && (!site || sites.get(saved.account, site.domain)?.folder === site.folder),
+    holds: (id, site) => !disposed && !saved.looksOnly && phoneLinked() && fromAfar() && run()?.id === id && (!site || sites.get(saved.account, site.domain)?.folder === site.folder),
     async agent(id) {
       const a = (await (await machine()).list()).find((x) => x.id === id)
-      return !a || (fixer?.id === id && fixer.pid !== a.pid) ? 'gone' : OPEN_STATES.has(a.state) ? 'busy' : 'rests'
+      return !a || (fixer?.id === id && fixer.pid !== a.pid) ? 'gone' : a.state === 'question' || a.state === 'permission' ? 'asks' : OPEN_STATES.has(a.state) ? 'busy' : 'rests'
     },
     pulls: async (repo, branch, since) => (await repos()).onBranch(repo, branch, since),
     pull: async (folder, number) => (await repos()).pull(folder, number),
-    facts: async (repo, number) => readFacts(await ghNow(), repo, number),
+    facts: async ({ repo, folder, base }, number) => readFacts(await ghNow(), repo, number, base, (commit, names) => modesIn(fixGit, folder, commit, names)),
+    settled: (action) => sites.settle(saved.account!, action, now()),
+    cardUp: (repo, number) => asks.some((a) => a.kind === 'machine' && a.action === 'merge' && a.title.includes(`${repo} #${number}`)),
     merge: async (repo, number, head) => (await repos()).merge(repo, number, head, 'squash'),
     log(card) { const id = randomUUID(); return trace.free({ id, kind: 'machine', ...card }, 'fix') ? id : null },
     outcome: (id, how) => trace.outcome(id, how),
@@ -1876,8 +1883,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { domain } = fix
     if (!domain) return refused('This to-do is about no website whose code could be repaired. Use Haszno\'s own tools, or tell the owner what only they can do.')
     if (fixes!.active()) return refused('The one agent of this tap has begun already. The app follows it; end your turn.')
-    const task = visible(cleanText(args.task, 3000))
-    if (!task) return refused('task is required.')
+    const extra = visible(cleanText(args.note, 1500)), task = fixTask(fixes!.text(), extra)
     keepHere()
     const all = (await deps.projects?.().catch((err) => { main.log('blue: projects', err); return [] }) ?? []).filter((p) => short(p.path, 500) === p.path)
     const kept = sites.get(mine, domain)
@@ -1923,15 +1929,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         throw err
       }
     }
-    const own = needsOwner(task)
+    // The to-do is what the owner tapped; only what BLUE adds is looked at.
+    const own = needsOwner(extra)
     const title = known ? `Javítás indítása: ${domain}` : `Ebből a projektből készül a(z) ${domain}?`
     const why = known ? `BLUE egy ügynököt indítana a weboldal projektjében.${own ? BECAUSE(own) : ''}` : 'Még nem mondtad meg, melyik projektből készül ez a weboldal. Ha igent mondasz, megjegyzem, és elindul benne a javítás. A Beállításokban visszavonhatod.'
     const details = [{ label: 'Weboldal', value: domain }, { label: 'Projekt', value: site.name }, { label: 'Tároló', value: site.repo }, { label: 'Mappa', value: `${site.folder} (saját munkafát kap)` }, { label: 'Feladat', value: task }]
     const ask = { action: 'start' as const, title, why, risk: 'normal' as const, details }, said = `${name} (${site.folder}): ${task}`
-    if (known && !own) {
+    if (known && !own && !fixes!.carded()) {
       const id = randomUUID()
       if (trace.free({ id, kind: 'machine', ...ask, why: 'A „Javítás BLUE-val” koppintásod engedte.' }, 'fix')) return ok(await trace.work(id, () => perform({ era, at: now(), same: '', title, said, go })))
     }
+    fixes!.card()
     return actOut(ask, said, go, undefined, { title, why, risk: 'normal', details }, true)
   }
   /** How the work tree of an agent the app started stood then. */
@@ -2934,6 +2942,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const last = unread()
         if (last) return last
         note(BLUE_ID, 'owner', summary)
+        fixes?.spend()
         const draft = run()?.draft
         patch({ state: 'finished', summary, prompts: r.survey ? undefined : cleanPrompts(args.prompts, access.origin), ...(draft && now && now.webshopId === draft.webshopId ? { draft: { ...draft, after: now.version } } : {}) })
         pulls.look(true)
@@ -3596,7 +3605,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: !!fix, ...(fix ? { fix: 'over' as const } : {}), ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' || !!fix, sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
         draft: before && (!survey || drafts) ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       // The tap: from here on, for this run alone.
-      if (fix) fixes!.begin(fix, open().id)
+      if (fix) fixes!.begin(fix, open().id, open().goal, sites.settled(saved.account, fix.action, now()))
       await ensureGate()
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       sent = writeDown(sent)
@@ -4701,7 +4710,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'fix') {
         if (!key || !switches().lead) throw new UserError('A gépen ki van kapcsolva a „Telefonról is irányíthatja a gépet”, ezért innen nem indítható javítás.')
         const r = run()
-        if (starting || fixes!.active() || flowRuns() || planOpen || (r && (asks.length > 0 || starts.size > 0 || followed.size > 0 || handlers.status().state === 'running'))) throw new UserError('BLUE most máson dolgozik, vagy a válaszodra vár. Ha végzett, küldd el újra.')
+        if (fixes!.alive(c.fix!.action)) throw new UserError('Ezen a javításon már dolgozik egy ügynök, vagy a pull requestje az ellenőrzésekre vagy a válaszodra vár.')
+        if (starting || fixes!.works() || flowRuns() || planOpen || (r && (asks.length > 0 || starts.size > 0 || followed.size > 0 || handlers.status().state === 'running'))) throw new UserError('BLUE most máson dolgozik, vagy a válaszodra vár. Ha végzett, küldd el újra.')
         if (r) await end()
         if (!alive() || !switches().lead) throw new UserError('Leállítottad, mielőtt elindult.')
         return start(c.text, c.shop, 'phone', false, false, alive, undefined, undefined, undefined, c.fix)
