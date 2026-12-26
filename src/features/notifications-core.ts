@@ -12,6 +12,7 @@ export interface OrderLite {
   customerName?: string
   totalGross?: number
   status?: string
+  shopId?: number
 }
 
 export interface ConversationLite {
@@ -57,6 +58,7 @@ export function parseOrders(json: unknown): OrderLite[] | null {
       customerName: typeof r.customerName === 'string' ? r.customerName : undefined,
       totalGross: typeof r.totalGross === 'number' ? r.totalGross : undefined,
       status: typeof r.status === 'string' ? r.status : undefined,
+      shopId: typeof r.shopId === 'number' ? r.shopId : undefined,
     })
   }
   return out
@@ -91,31 +93,19 @@ export interface OrdersDiff {
   failed: OrderLite[]
   /** The status of each order of the list. */
   seen: Map<number, string | undefined>
-  /** The list has nothing in common with the last one: the user moved to another shop. */
-  otherShop: boolean
 }
-
-/** So many orders do not come in this time that the list has none of the old ones; after a night asleep they may. */
-const SOON_MS = 15 * 60_000
 
 /**
  * What changed since the last poll. prev === null means baseline: nothing is new. The list holds the newest orders only,
- * so an older one can move up into it when another goes: new is what has a higher id than everything seen.
+ * so an older one can move up into it when another goes; one with a higher id than the oldest of the last list would
+ * have been in it. Not only above the newest: two that come together may be saved in the other order.
  */
-export function diffOrders(prev: ReadonlyMap<number, string | undefined> | null, current: OrderLite[], sinceMs = 0): OrdersDiff {
+export function diffOrders(prev: ReadonlyMap<number, string | undefined> | null, current: OrderLite[]): OrdersDiff {
   const seen = new Map(current.map((o) => [o.id, o.status] as const))
-  if (prev === null) return { fresh: [], failed: [], seen, otherShop: false }
-  // A shop without an order that suddenly has many: another shop too, or the first sync of a store.
-  if (sinceMs < SOON_MS && (prev.size ? current.length > 0 && !current.some((o) => prev.has(o.id)) : current.length > SUMMARY_THRESHOLD)) {
-    return { fresh: [], failed: [], seen, otherShop: true }
-  }
-  const newest = Math.max(0, ...prev.keys())
-  return {
-    fresh: current.filter((o) => o.id > newest),
-    failed: current.filter((o) => o.status === 'error' && prev.get(o.id) !== 'error' && (prev.has(o.id) || o.id > newest)),
-    seen,
-    otherShop: false,
-  }
+  if (prev === null) return { fresh: [], failed: [], seen }
+  const oldest = prev.size ? Math.min(...prev.keys()) : 0
+  const fresh = current.filter((o) => !prev.has(o.id) && o.id > oldest)
+  return { fresh, failed: current.filter((o) => o.status === 'error' && prev.get(o.id) !== 'error' && (prev.has(o.id) || fresh.includes(o))), seen }
 }
 
 /** What a conversation was like at the last poll. */
@@ -193,6 +183,18 @@ export function messageNotes(fresh: ConversationLite[]): Note[] {
     body: c.lastBody ? clip(c.lastBody, 120) : 'Nyisd meg az Üzeneteket.',
     route: MESSAGES_ROUTE,
   }))
+}
+
+/** Its buttons, the first one is the click on it too. A notification stays in the list of the system: the label prints once. */
+export function noteButtons(label: string | undefined, direct: boolean, act: { open(): void; label(url: string): void }): [string, () => void][] {
+  const buttons: [string, () => void][] = [['Megnyitás', act.open]]
+  let done = false
+  if (label) buttons.push([direct ? 'Címke nyomtatása' : 'Címke letöltése', () => {
+    if (done) return
+    done = true
+    act.label(label)
+  }])
+  return buttons
 }
 
 /** The finished labels in GET /api/fulfilment/one-click?ids=…: order -> the address of its PDF. */
