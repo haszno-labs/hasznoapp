@@ -762,3 +762,76 @@ within('Codex tells the size of its context itself', async (b) => {
   b.process(1, { cmd: ['codex'], files: [file] })
   assert.deepEqual(await b.records.context(panel(1, { kind: 'codex' })), { used: 64_600, max: 258_400 })
 })
+
+const tools = (items: readonly ChatItem[]): Extract<ChatItem, { kind: 'tool' }>[] => items.filter((i) => i.kind === 'tool')
+within('an edit says which file it was with a key and a bare folder, and the way there is in no field', async (b) => {
+  b.process(1); b.session(1, S1)
+  const at = path.join(b.home, 'titkos-ugyfel', 'bolt'), edit = (f: string): object => ({ file_path: f, old_string: 'a', new_string: 'b' })
+  b.record(S1, [
+    user('csináld', { cwd: at }), use('t1', 'Edit', edit(`${at}/web/Turn.json`)), result('t1', `The file ${at}/web/Turn.json has been updated.`), use('t2', 'Write', { file_path: `${at}/api/Turn.json`, content: 'x' }), result('t2', 'ok'),
+    use('t3', 'MultiEdit', { file_path: 'web/Turn.json', edits: [{ old_string: 'a', new_string: 'b' }] }), use('t4', 'NotebookEdit', { notebook_path: `${at}/n.ipynb`, new_source: 'x' }), use('t5', 'Edit', edit(`${b.home}/jegyzet.md`)),
+    use('t6', 'Read', { file_path: `${at}/web/Turn.json` }), use('t7', 'Write', { file_path: `${at}/token=${KEY}/x.md`, content: '' }), result('t5', `${at}/web nem írható`, {}, true)
+  ])
+  const chat = await b.records.chat(panel(1)), [one, two, three, book, own, read, key] = tools(chat.items)
+  assert.deepEqual([one, two, three, book].map((i) => [i!.title, i!.folder]), [['Turn.json', 'web'], ['Turn.json', 'api'], ['Turn.json', 'web'], ['n.ipynb', 'bolt']])
+  for (const i of [one, two, three, book, own, key]) assert.match(i!.file!, /^[0-9a-f]{12}$/)
+  assert.equal(one!.file, three!.file)
+  assert.equal(new Set([one, two, book, own, key].map((i) => i!.file)).size, 5)
+  assert.deepEqual([own!.folder, read!.file, read!.folder], [undefined, undefined, undefined])
+  for (const i of chat.items) for (const [field, v] of Object.entries(i)) assert.doesNotMatch(String(v), new RegExp(`titkos-ugyfel|${path.basename(b.root)}|[/\\\\]home\\b|ghp_`), field)
+  // The page before it gives the same file the same key.
+  assert.deepEqual(tools((await b.make().chat(panel(1))).items).map((i) => i.folder), tools(chat.items).map((i) => i.folder))
+  assert.notEqual(tools((await b.make().chat(panel(1))).items)[0]!.file, one!.file)
+})
+
+test('Codex: a patch of one file has its key, from its call and from its note; one of several has none', () => {
+  const keys: string[] = [], place = (file: string, cwd?: string): { file: string; folder: string } => { keys.push(`${cwd ?? ''} ${file}`); return { file: 'abcdefabcdef', folder: file.split('/').at(-2) ?? '' } }
+  const patch = (...files: string[]): string => `*** Begin Patch\n${files.map((f) => `*** Update File: ${f}\n@@\n-a\n+b`).join('\n')}\n*** End Patch`
+  const change = (id: string, ...files: string[]): string => event('item_completed', { item: { type: 'FileChange', id, status: 'completed', changes: Object.fromEntries(files.map((f) => [f, { type: 'update', unified_diff: '@@\n-a\n+b\n' }])) }, started_at_ms: Date.parse(AT) })
+  const of = (...lines: string[]): (string | undefined)[][] => tools(fitChat('record', codexItems([rollout('turn_context', { cwd: '/p' }), ...lines], false, place)).items).map((i) => [i.title, i.file, i.folder])
+  const call = (id: string, input: string): string => item('custom_tool_call', { call_id: id, name: 'apply_patch', input })
+  assert.deepEqual(of(call('a', patch('src/x.ts'))), [['x.ts', 'abcdefabcdef', 'src']])
+  assert.deepEqual(keys, ['/p src/x.ts'])
+  assert.deepEqual(of(call('a', patch('src/x.ts', 'src/y.ts'))), [['x.ts (+1)', undefined, undefined]])
+  // The note names the whole path.
+  assert.deepEqual(of(call('a', patch('x.ts')), change('a', '/p/web/x.ts')), [['x.ts', 'abcdefabcdef', 'web']])
+  assert.deepEqual(of(change('n', '/p/web/x.ts')), [['x.ts', 'abcdefabcdef', 'web']])
+  assert.deepEqual(of(change('n', '/p/web/x.ts', '/p/y.ts')), [['x.ts (+1)', undefined, undefined]])
+  // Out of a program: its item shows first the one patch, then what became of it.
+  const program = item('custom_tool_call', { call_id: 'p', name: 'exec', input: `await tools.apply_patch(${JSON.stringify(patch('web/x.ts'))})` })
+  assert.deepEqual(of(program), [['x.ts', 'abcdefabcdef', 'web']])
+  assert.deepEqual(of(program, change('n', '/p/web/x.ts', '/p/y.ts')).map((i) => i.slice(1)), [[undefined, undefined]])
+})
+
+within('a helper may have edited files, until its own record says that it has not', async (b) => {
+  b.process(1); b.session(1, S1)
+  const own = (agent: string, ...names: string[]): string => b.put(path.join(b.home, '.claude', 'projects', '-p', S1, 'subagents', `agent-${agent}.jsonl`), names.map((n) => `${use('h', n, { command: '"name":"Edit"' })}\n`).join(''))
+  own('olvas', 'Read', 'Bash'); own('ir', 'Read', 'Write'); own('oszt', 'Agent'); own('fut', 'Read')
+  const begun = (id: string, agent: string): string[] => [use(id, 'Agent', { description: agent, prompt: 'x' }), result(id, 'elindult', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: agent } })]
+  const over = (id: string): string => user(`<task-notification>\n<task-id>x</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>kész</result>\n</task-notification>`)
+  const lines = [user('nézd'), ...begun('a', 'olvas'), ...begun('b', 'ir'), ...begun('c', 'oszt'), ...begun('d', 'fut'), ...begun('e', 'nincs'), use('f', 'Task', { description: 'szamolt' }), result('f', 'kész', { toolUseResult: { agentId: 'szamolt', toolStats: { editFileCount: 0 } } }),
+    use('g', 'Bash', { command: 'ls' }), ...['a', 'b', 'c', 'e'].map(over)]
+  b.record(S1, lines)
+  const helpers = async (): Promise<string[]> => tools((await b.records.chat(panel(1))).items).filter((i) => i.helpers).map((i) => i.title)
+  assert.deepEqual(await helpers(), ['ir', 'oszt', 'fut', 'nincs'])
+  // Asked to go on, it has edited something after all.
+  own('olvas', 'Read', 'Bash', 'Edit')
+  assert.deepEqual(await helpers(), ['olvas', 'ir', 'oszt', 'fut', 'nincs'])
+})
+
+within('what an earlier process left running in the background is over once the program was started anew', async (b) => {
+  const begun = Date.parse(AT)
+  b.process(1); b.session(1, S1, { startedAt: begun - 1000 })
+  const back = (id: string): string[] => [use(id, 'Bash', { command: 'pnpm dev', description: id }), result(id, 'Command running in background with ID: x', { toolUseResult: { backgroundTaskId: `t-${id}` } })]
+  const file = b.record(S1, [user('indítsd'), ...back('szerver'), agent('fut')])
+  const now = async (records = b.records): Promise<string[]> => tools((await records.chat(panel(1))).items).map((i) => `${i.title} ${i.state} ${i.output ?? '-'}`)
+  assert.deepEqual(await now(), ['szerver working -'])
+  // Taken up again by a new process, which has written nothing yet.
+  b.session(1, S1, { startedAt: begun + 60_000 })
+  assert.deepEqual(await now(), ['szerver done -'])
+  assert.deepEqual(await now(b.make()), ['szerver done -'])
+  // What the program notes of it at the next start, and a new one of its own.
+  const late = (l: string): string => l.replaceAll(AT, '2026-12-25T10:05:00.000Z')
+  appendFileSync(file, `${[user('<task-notification>\n<task-id>t-szerver</task-id>\n<tool-use-id>szerver</tool-use-id>\n<status>stopped</status>\n<summary>Background shell command didn\'t finish before the previous session ended</summary>\n</task-notification>'), ...back('uj')].map(late).join('\n')}\n`)
+  for (const records of [b.records, b.make()]) assert.deepEqual(await now(records), ['szerver done -', 'uj working -'])
+})

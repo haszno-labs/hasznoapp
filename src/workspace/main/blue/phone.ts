@@ -3,7 +3,7 @@
 import type { OwnPull } from './repo'
 import type { BlueCommand, BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRepo, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
-import type { Chat } from './chat'
+import { withoutFiles, type Chat } from './chat'
 import { createChatSender, wantedBefore, wantedChats } from './chat-send'
 import { short, type FarPanel, type FarQuestion, type FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
@@ -498,6 +498,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   let sparing = createSparing(), sparedUntil = -Infinity
   /** The server's last answer said that it takes the lists of commands. */
   let slash = false
+  /** …and that an edit's file has a key and a folder. */
+  let files = false
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   const chats = createChatSender({ now: deps.now, log: deps.log })
@@ -553,7 +555,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     missed.clear()
     noPicturesUntil = -Infinity
     sparing = createSparing()
-    slash = false
+    slash = files = false
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -755,6 +757,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // The first answer that takes the commands: they follow at once.
     const oneMore = more || (takes && !slash)
     slash = takes
+    files = body.files === true
     for (const a of acks) due.delete(a.id)
     const wasOpen = pollMs <= ACTIVE_MS
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
@@ -765,7 +768,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Only what the phone was offered with this very state.
     const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), wantedBefore(body.older), {
       same: current,
-      read: async (id, before) => await deps.chat?.(token, id, before, slash) ?? null,
+      read: async (id, before) => { const chat = await deps.chat?.(token, id, before, slash) ?? null; return chat && !files ? withoutFiles(chat) : chat },
       send: async (agent, chat, signal, before) => {
         const { status } = await deps.fetch(url('/api/blue/device/chat'), {
           method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
