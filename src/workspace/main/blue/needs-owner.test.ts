@@ -20,13 +20,13 @@ test('a task that asks for what is always the owner\'s is found, in Hungarian an
 test('other ways of saying it, and of writing it, are found as well', () => {
   const found: Record<string, string[]> = {
     'kód feltöltése vagy beolvasztása': ['Küldd fel a GitHubra', 'Vidd fel a kódot a távoli tárolóba', 'Upload the build to the server', 'Then upload it', 'Fel kell tölteni a szerverre', 'Told fel a branchet', 'Rakd fel a szerverre', 'Másold át a szerverre a fájlokat', 'Küldd el a kódot Péternek', 'Küldjétek most fel',
-      'Copy the build to our server', 'Sync it to the bucket', 'rsync -a dist/ web:', 'Move the commits to origin', 'Fésüld össze az ágakat', 'Felküldöd, ha kész?', 'Send the build to Peter',
+      'Copy the build to our server', 'Sync it to the bucket', 'rsync -a dist/ web:', 'Move the commits to origin', 'Fésüld össze az ágakat', 'Felküldöd, ha kész?', 'Send the build to Peter', 'Get it onto GitHub', 'Get the branch into main', 'Land it on main', 'Vond össze a main ággal', 'Vond össze a kosár ágat a mainnel',
       'Töltsd\u00a0fel', 'Töltsd\tfel', 'Töltsd\nfel', 'Töltsd \u2003 fel', 'Tö\u00adltsd fel', 'pu\u200bsh', 'p\u2060u\ufeffsh', '\uff50\uff55\uff53\uff48', 'To\u0308ltsd fel'],
     'közzététel vagy élesítés': ['Állítsd át az árakat az éles boltban', 'Írd át a címet az éles oldalon', 'Change the prices in the live shop', 'Update the production database', 'Set the price on prod', 'Az éles webshopban cseréld le a képet', 'Tedd ki a honlapra', 'Oszd meg a Facebookon', 'Post it on Instagram'],
-    'fizetés vagy kreditköltés': ['Utald át az összeget', 'Átutaljátok holnap?'],
-    'üzenet vevőnek vagy beszállítónak': ['Send an email to john@x.hu', 'Küldj egy e-mailt Jánosnak', 'Írj a kovacs.bela@pelda.hu címre', 'Email him about it', 'Küldj neki SMS-t', 'Send her a WhatsApp', 'Hívd fel Jánost'],
+    'fizetés vagy kreditköltés': ['Utald át az összeget', 'Átutaljátok holnap?', 'Cancel their subscription', 'Mondd le az előfizetését'],
+    'üzenet vevőnek vagy beszállítónak': ['Send an email to john@x.hu', 'Küldj egy e-mailt Jánosnak', 'Írj a kovacs.bela@pelda.hu címre', 'Email him about it', 'Küldj neki SMS-t', 'Send her a WhatsApp', 'Hívd fel Jánost', 'Írj Kovács Jánosnak', 'Szólj Kovács Jánosnak, hogy kész', 'Kovács Jánosnak írj pár sort', 'Mondd meg Nagy-Kiss Annának', 'Küldd el a képet dr. Szabó Évának', 'Szólj Péternek', 'Írj egy levelet Annának', 'Let the supplier know it is late', 'Let our customers know', 'Tell the buyer it is late', 'Szólj a beszállítónak'],
     'törlés': ['Törli a régieket, ha kész', 'Get rid of the old files'],
-    'rendelés': ['Order 10 more', 'Please order more labels', 'Check the stock, then order the missing ones', 'Reorder 20', 'You should order another box', 'Restock the blue shirts', 'Rendeld le a dobozokat', 'Rendeljetek utána']
+    'rendelés': ['Order 10 more', 'Please order more labels', 'Check the stock, then order the missing ones', 'Reorder 20', 'You should order another box', 'Restock the blue shirts', 'Rendeld le a dobozokat', 'Rendeljetek utána', 'Mondj le minden rendelést', 'Mondjátok le a mai rendeléseket']
   }
   for (const [what, texts] of Object.entries(found)) for (const t of texts) assert.equal(needsOwner(t), what, JSON.stringify(t))
 })
@@ -34,7 +34,9 @@ test('other ways of saying it, and of writing it, are found as well', () => {
 test('work that only sounds like it goes on as well', () => {
   for (const t of ['Javítsd a tesztet', 'Rename the variable in order to make it clear', 'Rendezd sorba a listát', 'Order the list by name', 'Sort the rows, then order them by date', 'Keep them in order', 'Look at order 1234', 'Rendeld hozzá a kategóriát a termékhez', 'Javítsd a feltöltés gombot',
     'A feltöltött képek mérete rossz, javítsd', 'Fix the upload button', 'Fix the image upload', 'Tedd fel a kérdést a végén', 'Mi a feltétele?', 'Vidd feljebb a gombot', 'Fix the live preview', 'Add an aria-live region', 'Fix the production build', 'Javítsd az éles képek méretét', 'Send the form to the server with fetch',
-    'Küldd el az űrlapot a szerverre', 'Set the allowed origin of the request', 'Update the level of the headings', 'Hívd fel a figyelmet a hibára', 'Add a Facebook share button', 'Javítsd a vevő oldalt\nÍrj tesztet hozzá', 'Fix the client page\n- Send fewer requests', 'Nézd meg az e-mail-sablont', 'Vegyél fel egy új tesztesetet']) assert.equal(needsOwner(t), null, t)
+    'Küldd el az űrlapot a szerverre', 'Set the allowed origin of the request', 'Update the level of the headings', 'Hívd fel a figyelmet a hibára', 'Add a Facebook share button', 'Javítsd a vevő oldalt\nÍrj tesztet hozzá', 'Fix the client page\n- Send fewer requests', 'Nézd meg az e-mail-sablont', 'Vegyél fel egy új tesztesetet',
+    'Vond össze a két függvényt', 'Vond össze a main.ts két importját', 'Land the user on the main page', 'Get the list of issues from GitHub', 'Get the numbers into the main menu', 'Let me know when it is done', 'Fix the cancel subscription button', 'Mondj egy példát', 'Írj tesztet a React Querynek', 'Írj leírást a Login Formnak',
+    'Szólj, ha a Kovács oldal kész', 'Szólj BLUE-nak, ha kész', 'Szólj Claude-nak', 'Szólj, ha kész a vevő oldal', 'Tell Vite to skip it', 'Mondd el, mit láttál', 'Írj Playwright tesztet a kosárnak']) assert.equal(needsOwner(t), null, t)
 })
 
 test('plain work goes on without it', () => {

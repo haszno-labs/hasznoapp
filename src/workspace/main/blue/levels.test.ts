@@ -14,7 +14,7 @@ import { createLevelChange, YES_MS } from './level-change'
 import { BLUE_TEAM_TOOLS, isTeamTool, MACHINE_TOOLS, parseSaved, TERMINAL_TOOLS, WORKER_TEAM_TOOLS } from './logic'
 import { taskId } from './far'
 import { mayGoFree, needsOwner } from './needs-owner'
-import { agent, repoIn, rig, skip, until, type Rig } from './rig.test'
+import { agent, repoIn, rig, settle, skip, until, type Rig } from './rig.test'
 
 const ACCOUNT = createHash('sha256').update('haszno_kulcs').digest('hex').slice(0, 32)
 const KEYS = Object.keys(LEVEL_SWITCHES.ask) as (keyof Switches)[]
@@ -326,4 +326,31 @@ test('a member of the team whose start is under way does not begin on „look”
   assert.equal((await under).isError, true)
   await lowered
   assert.equal((await r.state()).run!.agents.length, before)
+}))
+
+test('a level chosen while the one before still stops the agents is the last word', { skip }, (t) => rig(t, false, async (r) => {
+  await level(r, 'free')
+  await r.tool('start_agent', { name: 'Regi', page: 'home', task: 'Írd át a címet' })
+  r.knobs.agents = [agent(1), agent(3, { own: true }), agent(4, { own: true })]
+  let go = (): void => undefined
+  r.knobs.hold = new Promise((done) => { go = done })
+  const before = r.told().length
+  const lowered = r.call('blue.level', 'look')
+  await until(t, async () => (await r.state()).looksOnly)
+  // The first Esc still waits; what comes now does not.
+  await settle()
+  r.knobs.hold = Promise.resolve()
+  await level(r, 'free')
+  await r.tool('start_agent', { name: 'Uj', page: 'rolunk', task: 'Írd át a címet' })
+  r.knobs.agents.push(agent(9, { own: true }))
+  await until(t, () => r.told().slice(before).includes('„Önálló”'))
+  go()
+  await lowered
+  for (let i = 0; i < 5; i++) await settle()
+  assert.deepEqual(switchesOf(await r.state()), LEVEL_SWITCHES.free)
+  // Those that ran when it was lowered are stopped, those that came after the raise go on.
+  assert.deepEqual(r.did('interrupt').map((c) => c[1]).sort(), [agent(3).id, agent(4).id])
+  const team = (await r.state()).run!.agents
+  assert.deepEqual(['Regi', 'Uj'].map((name) => team.find((a) => a.name === name)!.state === 'stopped'), [true, false])
+  assert.deepEqual([...r.told().slice(before).matchAll(/A tulajdonos a(?:\(z\))? „([^”]+)” szintre/g)].map((x) => x[1]), ['Önálló'])
 }))

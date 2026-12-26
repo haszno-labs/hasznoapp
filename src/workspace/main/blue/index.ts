@@ -7,7 +7,7 @@ import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
-import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
+import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
 import type { ApprovalFrom, BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
@@ -4067,7 +4067,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { lead, words } = switches()
     return { looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineTerminal: mayUseTerminal(), machineAccounts: anyAccount(), machineAnswers: saved.machine && saved.machineAnswers, machinePhone: lead, machinePhoneWords: words, machinePhonePicks: picks() }
   }
+  /** Stopping takes a while, and the owner may choose another level meanwhile: only the last one goes on from there. */
+  let levelChanges = 0
   async function setLevel(level: BlueLevel): Promise<void> {
+    const mine = ++levelChanges, latest = (): boolean => mine === levelChanges && levelOf(switchesNow()) === level
     const next = LEVEL_SWITCHES[level], before = switchesNow(), more = raises(before, level)
     const entry = more ? trace.answered({ title: `BLUE szintje: ${LEVEL_WORD[level]}`, why: LEVEL_ABOUT[level], details: rowsOf(before, level).map((x) => ({ label: x.name, value: `${x.on ? 'Be' : 'Ki'}. ${x.text}` })), after: 'Ha igent mondasz, BLUE kapcsolói így állnak be.' }, true, 'computer') : undefined
     // First what stands in the state: from here on every call goes by it.
@@ -4078,18 +4081,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const theirs = before.machine && !next.machine ? machine().catch((err) => { main.log('blue: level', err); return null }) : null
     const switched = setMachine(next.machine, next.machineFree)
     switched.catch(() => undefined)
+    // Whatever is chosen meanwhile: who works or starts at this moment is stopped.
     const under = [...openings], stopped = new Set<string>()
+    const team = next.looksOnly && run() ? activeWorkers(run()!).map((a) => stopWorker(a).catch((err) => main.log('blue: level', err))) : []
     const m = await theirs
     if (m) await stopOwn(m, stopped)
-    if (next.looksOnly) for (const a of run() ? activeWorkers(run()!) : []) await stopWorker(a).catch((err) => main.log('blue: level', err))
-    await switched
-    // What got its message or its task in that very moment. A start may take a minute more, and is stopped when it is there.
-    if (m && !saved.machine) {
-      await stopOwn(m, stopped)
-      for (const job of under) void job.then((a) => a.id, (err: unknown) => err instanceof PanelLeft && err.unsure ? err.id : null).then((id) => id && !saved.machine ? stopOne(m, id, stopped, 10) : undefined)
+    await Promise.all([...team, switched])
+    if (m) {
+      // What got its message in that very moment.
+      if (latest()) await stopOwn(m, stopped)
+      // A start may take a minute more, and is stopped when it is there.
+      for (const job of under) void job.then((a) => a.id, (err: unknown) => err instanceof PanelLeft && err.unsure ? err.id : null).then((id) => id ? stopOne(m, id, stopped, 10) : undefined)
     }
     trace.outcome(entry, 'done')
-    if (blueRuns()) void toldByApp(next.looksOnly ? 'A tulajdonos a „Csak néz” szintre állított: mostantól csak nézhetsz, válaszolhatsz és javasolhatsz. A csapatod leállt, a függő kéréseid lekerültek.' : `A tulajdonos a(z) „${LEVEL_WORD[level]}” szintre állított.${next.machine ? '' : ' A gép többi ügynökéhez most nem férsz hozzá.'}`)
+    if (latest() && blueRuns()) void toldByApp(next.looksOnly ? 'A tulajdonos a „Csak néz” szintre állított: mostantól csak nézhetsz, válaszolhatsz és javasolhatsz. A csapatod leállt, a függő kéréseid lekerültek.' : `A tulajdonos a(z) „${LEVEL_WORD[level]}” szintre állított.${next.machine ? '' : ' A gép többi ügynökéhez most nem férsz hozzá.'}`)
   }
   /** What BLUE has started works for nobody any more: one Esc each, their panels stay open. */
   async function stopOwn(m: Machine, stopped: Set<string>): Promise<void> {
