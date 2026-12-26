@@ -47,7 +47,7 @@ const NEVER = new Set(('access add-dir advisor agents allowed-tools android ant-
   'keybindings limit-reset list-agents login logout loop marketplace mcp memory mobile model name new notifications output-style passes pause-memory peers permissions plan plugin plugins powerup ' +
   'privacy-settings proactive project quit radio rate-limit-options rc recap release-notes reload-plugins reload-skills remote remote-control remote-env rename reset restart resume rewind routines ' +
   'sandbox schedule scroll-speed send-to-project session settings settings-review setup-bedrock setup-vertex share ship ship-local skill-doctor skills stats status statusline steward stickers stop ' +
-  'subtask tags tasks teleport terminal-setup theme threads tp tui ultraplan ultrareview undo update update-config upgrade usage usage-credits vim voice web-setup workflows').split(' '))
+  'subtask tags tasks teleport terminal-setup theme threads tp tui ultraplan ultrareview undo update update-config upgrade usage usage-credits use-case vim voice web-setup workflow-launch-exec workflows').split(' '))
 /** With the second names of /ship, all with a colon. */
 const never = (name: string): boolean => NEVER.has(name) || name.startsWith('ship:')
 
