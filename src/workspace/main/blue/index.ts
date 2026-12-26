@@ -490,14 +490,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await panels!.type(pane, noFiles(text), () => {
         const before = run()?.id === r ? run()!.agents.find((a) => a.id === id) : undefined
         if (!before || before.pane !== pane) throw new UserError('Ez az ügynök már nem fut.')
-        const l = liveOf(id), { toldAt, reported, nudged, failed } = l, busy = midTurn(), at = Date.now()
+        const l = liveOf(id), { toldAt, reported, nudged, failed, again } = l, busy = midTurn(), at = Date.now()
         Object.assign(l, { toldAt: at, reported: false, nudged: false, failed: false, again: false })
         patchAgent(id, { state: 'working' })
         const more = sending?.(busy)
         undo = () => {
           if (run()?.id !== r) return
           // Unless its turn has ended or it has reported meanwhile: that is newer than what was there before.
-          if (l.toldAt === at && run()!.agents.find((a) => a.id === id)?.state === 'working') { Object.assign(l, { toldAt, reported, nudged, failed }); patchAgent(id, { state: before.state }) }
+          if (l.toldAt === at && run()!.agents.find((a) => a.id === id)?.state === 'working') { Object.assign(l, { toldAt, reported, nudged, failed, again }); patchAgent(id, { state: before.state }) }
           more?.()
         }
       })
@@ -572,7 +572,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function goalGiven(id: string): boolean {
     const l = liveOf(id)
     const activity = l.given ? null : activityOf(id)?.activity
-    return l.given ||= activity === 'working' || activity === 'done'
+    // A notification may have come over the end of BLUE's turn: its answer still stands.
+    return l.given ||= activity === 'working' || activity === 'done' || (id === BLUE_ID && turnEnded() > 0)
   }
   /** The folder is the owner's home folder, or one around it. */
   const holdsHome = (folder: string | null): boolean => {
@@ -602,7 +603,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Before the screen, so that what the agent ended with is on it.
     const given = goalGiven(a.id), activity = activityOf(a.id)?.activity
     // Its first turn ended with an error, and the chat tells which: it takes the next message.
-    if (a.id === BLUE_ID && l.failed && activity === 'done') { l.given = l.begun = true; return startOver(a.id) }
+    if (a.id === BLUE_ID && l.failed && activity !== 'working') { l.given = l.begun = true; return startOver(a.id) }
     const screen = await panels.read(a.pane, 40).catch(() => null)
     const still = run()?.agents.find((x) => x.id === a.id)
     if (screen === null || l.begun || live.get(a.id) !== l || still?.pane !== a.pane || still.state === 'stopped') return
@@ -658,7 +659,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // The first task is kept: after one retry task.txt holds the later messages too, and each must be there once.
     if (!existsSync(path.join(dir, 'first.txt'))) copyFileSync(path.join(dir, 'task.txt'), path.join(dir, 'first.txt'))
     const [system, first] = ['system.txt', 'first.txt'].map((f) => readFileSync(path.join(dir, f), 'utf8'))
-    rmSync(path.join(dir, 'activity'), { force: true })
+    for (const f of ['activity', 'answer.json']) rmSync(path.join(dir, f), { force: true })
     // BLUE that has not begun has no workers yet, so the whole session may go.
     const lead = a.id === BLUE_ID
     // The first message to BLUE is the goal itself.
@@ -2849,6 +2850,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (l.reported) continue
         if (activity === 'working' && at > l.answeredAt) Object.assign(l, { failed: false, again: false })
         if (activity === 'working') { if (a.state !== 'working') patchAgent(a.id, { state: 'working' }); continue }
+        // What its hooks say is of the turn that failed; it is at work on the next one.
+        if (l.again) {
+          // Unless that one has just ended as well: its answer comes first, then this once more.
+          if (turnEnded() > l.answeredAt) l.seenAt = 0
+          continue
+        }
         // Claude Code also "notifies" when it has been idle for a while after its turn: that is no question.
         if (activity === 'waiting' && a.state === 'working') {
           patchAgent(a.id, { state: 'waiting' })

@@ -86,6 +86,32 @@ test('a first turn that meets the used-up plan is told in the chat, and the next
   await r.call('blue.say', 'Folytasd')
 }))
 
+test('a message that waited when the turn failed: BLUE is at work on it all the while', { skip }, (t) => rig(t, true, async (r) => {
+  const dir = await dirOf(r), lead = async (): Promise<string> => (await r.state()).run!.agents[0]!.state
+  r.screen(BUSY)
+  end(dir, failed('server_error'))
+  await until(t, async () => (await told(r)).length === 1)
+  let looks = 0
+  await until(t, async () => ++looks > 8)
+  assert.equal(await lead(), 'working')
+  r.screen(RESTING)
+  await until(t, async () => await lead() === 'idle')
+}))
+
+test('after a restart of the app, too, BLUE whose first turn failed takes the next message', { skip }, (t) => rig(t, true, async (r) => {
+  const dir = await dirOf(r), said = "You've hit your 5-hour limit · resets 6:51am (UTC)"
+  r.screen(`❯ Munka\n  ⎿  ${said}\n`)
+  end(dir, failed('rate_limit', said))
+  await until(t, async () => (await r.state()).run!.agents[0]!.state === 'idle')
+  // Claude Code notifies when it has been idle for a while.
+  writeFileSync(path.join(dir, 'activity'), 'waiting')
+  await r.restart()
+  let looks = 0
+  await until(t, async () => ++looks > 8)
+  assert.deepEqual([(await r.state()).starts, (await told(r)).filter((m) => m === turnError(failed('rate_limit', said))).length], [[], 1])
+  await r.call('blue.say', 'Folytasd')
+}))
+
 test('an error is not told again when the app starts anew while BLUE works on the next message', { skip }, (t) => rig(t, true, async (r) => {
   const dir = await dirOf(r)
   end(dir, failed('server_error'))
