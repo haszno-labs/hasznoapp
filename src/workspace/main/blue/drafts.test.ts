@@ -137,17 +137,17 @@ const FORBIDDEN = [
 ]
 const DRAFTS = ['haszno_webshop_apply_theme_patch', 'haszno_webshop_add_section', 'haszno_webshop_undo', 'haszno_blog_save', 'haszno_webshop_blog_save']
 
-interface Night { r: Rig; /** The changes that reached Haszno, by name. */ sent: string[]; use: (name: string, args?: Record<string, unknown>) => Promise<ToolResult>; tick: () => void }
+interface Night { r: Rig; /** The changes that reached Haszno, by name. */ sent: string[]; /** The owner saves the draft in the browser. */ elsewhere: () => void; use: (name: string, args?: Record<string, unknown>) => Promise<ToolResult>; tick: () => void }
 /** The app at nine in the morning, with one schedule of the owner's that has just started. */
-async function night(t: TestContext, o: { drafts?: boolean; noDraft?: boolean; edit?: Record<string, unknown> }, check: (n: Night) => Promise<void>): Promise<void> {
+async function night(t: TestContext, o: { drafts?: boolean; noDraft?: boolean; edit?: Record<string, unknown>; /** The webshop Haszno answers with. */ answers?: string; /** What the owner does while the run is starting. */ during?: (r: Rig, id: string) => unknown }, check: (n: Night) => Promise<void>): Promise<void> {
   t.mock.timers.enable({ apis: ['setInterval'] })
   await rig(t, true, async (r) => {
     const sent: string[] = []
     let version = 7, article = 19
     r.knobs.tools = [...FORBIDDEN.map((n) => tool(n, false, /publish|cancel/.test(n))), ...DRAFTS.map((n) => tool(n)), tool('haszno_webshop_blog_get', true), tool('haszno_blog_get', true)]
     r.knobs.answer = (name, args) => {
-      if (name === 'haszno_webshop_list') return ok({ items: [{ id: 3, slug: 'bolt' }] })
-      if (name === 'haszno_webshop_inspect') return ok({ slug: 'bolt', draftVersion: o.noDraft ? 'x' : version })
+      if (name === 'haszno_webshop_list') return ok({ items: [{ id: 3, slug: 'bolt' }, { id: 4, slug: 'masik' }] })
+      if (name === 'haszno_webshop_inspect') return ok({ slug: o.answers ?? 'bolt', draftVersion: o.noDraft ? 'x' : version })
       if (name === 'haszno_webshop_inspect_page') return ok({ widgets: [{ id: 'a' }] })
       if (/_blog_get$/.test(name)) return ok({ id: (args as { id: number }).id, webshopId: 3, title: 'Cikk', state: 'draft', updatedAt: 'v1' })
       if (/list_orders$/.test(name)) return undefined
@@ -158,12 +158,15 @@ async function night(t: TestContext, o: { drafts?: boolean; noDraft?: boolean; e
     await r.call('blue.stop')
     const input = { title: 'Reggeli kör', task: 'Írj a főoldalra a friss termékekről', shop: 'bolt', days: [0, 1, 2, 3, 4, 5, 6], time: '09:00', drafts: o.drafts ?? true }
     await r.call('blue.scheduleAdd', input)
-    if (o.edit) await r.call('blue.scheduleEdit', (await r.state()).schedules[0]!.id, { ...input, drafts: undefined, ...o.edit })
+    const id = (await r.state()).schedules[0]!.id
+    if (o.edit) await r.call('blue.scheduleEdit', id, { ...input, drafts: undefined, ...o.edit })
+    let done = !o.during
+    r.knobs.shop = async () => { if (!done) { done = true; await o.during!(r, id) } }
     r.knobs.skew += HOUR
     const tick = (): void => t.mock.timers.tick(10 * 60_000)
     tick()
-    await until(t, async () => !!(await r.state()).run && !(await r.state()).starting)
-    await check({ r, sent, tick, use: (name, args = {}) => r.tool('use_haszno', { name, args, why: 'Mert kell.' }) })
+    await until(t, async () => { const s = await r.state(); return done && !s.starting && (!!s.run || !!o.during) })
+    await check({ r, sent, tick, elsewhere: () => { version++ }, use: (name, args = {}) => r.tool('use_haszno', { name, args, why: 'Mert kell.' }) })
     // Whatever was tried: the owner has no card, and nobody was asked.
     assert.deepEqual((await r.state()).asks, [])
     assert.equal(r.notices.includes('BLUE jóváhagyást kér'), false)
@@ -243,7 +246,12 @@ test('its workers: two at once, three in all, each only adding to its own page',
 }))
 
 test('without the permission, after the text was changed, or without a draft to go back to, it only looks', { skip }, async (t) => {
-  for (const o of [{ drafts: false }, { edit: { task: 'Írd át az egész boltot' } }, { edit: { shop: 'masik' } }, { noDraft: true }]) await t.test(JSON.stringify(o), (s) => night(s, o, async ({ r, sent, use }) => {
+  const edit = (more: Record<string, unknown>) => (r: Rig, id: string) => r.call('blue.scheduleEdit', id, more)
+  for (const [name, o] of Object.entries({
+    'not allowed': { drafts: false }, 'another text': { edit: { task: 'Írd át az egész boltot' } }, 'another webshop': { edit: { shop: 'masik' } }, 'no webshop by name': { edit: { shop: null } }, 'no draft': { noDraft: true }, 'the answer is about another webshop': { answers: 'masik' },
+    // While Haszno is asked for the draft: taken back, or given for other words than this run has.
+    'taken back in the last moment': { during: edit({ drafts: false }) }, 'given for other words in the last moment': { during: edit({ task: 'Írd át az egész boltot', drafts: true }) }
+  })) await t.test(name, (s) => night(s, o, async ({ r, sent, use }) => {
     const run = (await r.state()).run!
     assert.deepEqual([run.survey, run.scheduled, run.drafts, run.draft], [true, true, undefined, null])
     assert.match(run.goal, /módosítani és jóváhagyást kérni nem tudsz/)
@@ -252,6 +260,17 @@ test('without the permission, after the text was changed, or without a draft to 
     await refusedBy(r.tool('haszno_webshop_create_page', { page: 'friss', title: 'Friss' }))
     await refusedBy(r.tool('start_agent', { name: 'Főoldal', page: 'home', task: 'x' }))
     assert.deepEqual(sent, [])
+  }))
+})
+
+test('switched off, deleted, or another account while it starts: it does not begin', { skip }, async (t) => {
+  for (const [name, during] of Object.entries({
+    off: (r: Rig, id: string) => r.call('blue.scheduleTurn', id, false), deleted: (r: Rig, id: string) => r.call('blue.scheduleRemove', id), 'another account': (r: Rig) => { r.knobs.token = 'masik-kulcs' }
+  })) await t.test(name, (s) => night(s, { during }, async ({ r, sent, tick }) => {
+    assert.deepEqual([(await r.state()).run, sent], [null, []])
+    tick()
+    await new Promise((done) => setTimeout(done, 100))
+    assert.equal((await r.state()).run, null)
   }))
 })
 

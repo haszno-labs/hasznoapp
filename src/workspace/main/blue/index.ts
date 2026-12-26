@@ -3277,8 +3277,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const before = await draftNow(shop)
       const limited = sawMachine || await stillMarked(shop ?? before?.slug ?? null)
       if (cancelled || !alive()) throw new UserError('Leállítottad, mielőtt elindult.')
-      // Without the version it began from there is neither "before and after" nor an undo: then it only looks.
-      const drafts = !!timed && mayDraft(timed) && !!before
+      // The owner may have switched it off, deleted it or gone to another account while Haszno was asked: then it does not begin.
+      const still = timed && keeper.schedules.list(account(a.token)).find((s) => s.id === timed.id)
+      if (timed && (activeAccount() !== account(a.token) || !still?.on)) throw new UserError('Az időzített feladatot közben kikapcsolták, törölték, vagy másik fiók lett aktív.')
+      // The yes as it stands now, for the words and the webshop this run has. Without the version it began from there is neither
+      // "before and after" nor an undo: then it only looks.
+      const allowed = !!still && mayDraft(still) && still.drafts === timed!.drafts
+      const drafts = allowed && !!before && before.slug === still.shop
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
@@ -3289,7 +3294,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       sent = writeDown(sent)
       note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
       if (photo) pictures.save(open().id, photo.id, photo.jpeg)
-      if (timed && mayDraft(timed) && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
+      if (allowed && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)

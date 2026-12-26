@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
+import { draftMark } from './drafts'
 import { createSchedule, mayDraft, nextDue, pendingToday, PROPOSALS_MAX, SCHEDULES_MAX, scheduledGoal, type Schedule, type ScheduleStore } from './schedule'
 
 // Every test file is its own process; the daylight-saving tests need a zone that has the changes.
@@ -129,6 +130,12 @@ test('the yes to drafts belongs to one text and one webshop', box((store, _clock
   assert.equal(edit({ drafts: true }), true)
   assert.ok(store.turn(ME, id, false).ok && store.turn(ME, id, true).ok)
   assert.equal(may(), true)
+  // Never for whichever webshop is the default one that night.
+  assert.equal(edit({ shop: null }), false)
+  for (const made of [store.edit(ME, id, { drafts: true }), store.edit(ME, id, { shop: null, drafts: true }), store.add(ME, { ...input('Másik'), shop: null, drafts: true })]) assert.deepEqual(made, { ok: false, error: 'Válaszd ki, melyik webshop vázlatába írhat.' })
+  assert.equal(store.list(ME).length, 1)
+  assert.equal(mayDraft({ task: 'x', shop: null, drafts: draftMark('x', null) }), false)
+  assert.equal(edit({ shop: 'bolt', drafts: true }), true)
   // The text changed in the file, past the app.
   const file = path.join(dir, readdirSync(dir)[0]!)
   writeFileSync(file, readFileSync(file, 'utf8').replace('Nézd át', 'Tedd közzé'))

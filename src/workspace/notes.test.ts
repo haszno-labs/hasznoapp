@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueMemory, BlueState } from './types'
 import { missing } from './renderer/blue/model'
-import { appendHeard, daysText, editSchedule, firstScreen, NEW_SCHEDULE, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
+import { allowDrafts, appendHeard, daysText, editSchedule, firstScreen, NEW_SCHEDULE, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
 const base: BlueState = {
@@ -77,13 +77,20 @@ test('a refused key is told as such, and connecting again is offered', () => {
 })
 
 test('the yes to drafts goes with the text and the webshop it was given for', () => {
-  const allowed = editSchedule({ ...NEW_SCHEDULE, title: 'Reggel', task: 'Nézd át' }, { drafts: true })
+  const allowed = editSchedule({ ...NEW_SCHEDULE, title: 'Reggel', task: 'Nézd át', shop: 'bolt' }, { drafts: true })
   assert.equal(NEW_SCHEDULE.drafts, false)
   assert.equal(allowed.drafts, true)
   assert.equal(editSchedule(allowed, { title: 'Este', time: '20:00', days: [1] }).drafts, true)
   assert.equal(editSchedule(allowed, { task: 'Nézd át!' }).drafts, false)
   assert.equal(editSchedule(allowed, { shop: 'masik' }).drafts, false)
   assert.equal(editSchedule(editSchedule(allowed, { task: 'Nézd át!' }), { drafts: true }).drafts, true)
+})
+test('the yes to drafts always names its webshop: the only one by itself, of more the owner picks', () => {
+  const bolt = { slug: 'bolt', name: 'Bolt' }, masik = { slug: 'masik', name: 'Másik' }, none = { ...NEW_SCHEDULE, title: 'Reggel', task: 'Nézd át' }
+  assert.deepEqual([allowDrafts(none, [bolt]), allowDrafts(none, [bolt, masik]), allowDrafts({ ...none, shop: 'masik' }, [bolt, masik]), allowDrafts(none, [])].map((x) => [x.drafts, x.shop]), [[true, 'bolt'], [true, null], [true, 'masik'], [true, null]])
+  // Picking it completes the yes; picking another one afterwards takes it back.
+  const picked = editSchedule(allowDrafts(none, [bolt, masik]), { shop: 'bolt' })
+  assert.deepEqual([picked.drafts, editSchedule(picked, { shop: 'masik' }).drafts, editSchedule(picked, { shop: null }).drafts], [true, false, false])
 })
 test('a drafted run in the summary is not told again as the last one', () => {
   const digest = { waiting: [{ id: 'r1', kind: 'draft' as const, text: 'Vázlat kész, nézd át' }] }
