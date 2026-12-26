@@ -2334,10 +2334,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The address rule outlives the run that needed it: it holds for a shop until the owner has published the draft. */
   const stillMarked = async (shop: string | null): Promise<boolean> => {
     if (shop === null) return saved.marked.length > 0
-    if (!saved.marked.includes(shop)) return false
+    const slug = shop.toLowerCase()
+    if (!saved.marked.some((x) => x.toLowerCase() === slug)) return false
     const outline = await readHaszno('haszno_webshop_inspect', { slug: shop }).catch(() => null)
-    if (!isObject(outline) || outline.slug !== shop || outline.draftVersion !== null) return true
-    saved = { ...saved, marked: saved.marked.filter((x) => x !== shop) }
+    if (!isObject(outline) || String(outline.slug).toLowerCase() !== slug || outline.draftVersion !== null) return true
+    saved = { ...saved, marked: saved.marked.filter((x) => x.toLowerCase() !== slug) }
     return false
   }
 
@@ -3025,7 +3026,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   /** What BLUE read may now stand in the draft as plain text, for a later run to find. */
   function markShop(named?: string): void {
-    const { sawMachine, sawShopData } = open(), shop = named ?? open().shop
+    const { sawMachine, sawShopData } = open(), shop = (named ?? open().shop)?.toLowerCase()
     if ((sawMachine || sawShopData) && shop && !saved.marked.includes(shop)) { saved = { ...saved, marked: [...saved.marked, shop] }; changed() }
   }
 
@@ -3038,7 +3039,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function findHaszno(args: Record<string, unknown>): Promise<ToolResult> {
     const query = cleanText(args.query, 200)
     if (!query) return refused('query is required.')
-    const found = findTools(await catalogue(), query, (name) => (isTeamTool(name) && !open().store) || name === LOOK_AT_VIDEO)
+    const tools = await catalogue(), { store } = open()
+    const found = findTools(tools, query, (name) => (isTeamTool(name) && !store) || name === LOOK_AT_VIDEO)
+      .map((f) => store ? { ...f, needsApproval: !isRead(tools.find((t) => t.name === f.name)!) } : f)
     return ok(found.length ? found : 'No tool matches. Try other English words.')
   }
   /** From here on what BLUE writes may carry what strangers wrote. */
@@ -3088,6 +3091,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (name.startsWith('haszno_webshop_') && !name.startsWith('haszno_webshop_blog_') && isObject(tool.inputSchema.properties) && 'slug' in tool.inputSchema.properties) {
       if (r.store) {
         if (typeof args.slug !== 'string' || !/^[\w.-]{1,40}$/.test(args.slug)) return refused(NAME_SLUG)
+        // Haszno takes any case; here one webshop has one name.
+        args.slug = args.slug.toLowerCase()
       } else if (r.shop) args.slug = r.shop
       else delete args.slug
     }
@@ -3123,7 +3128,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (r.store) reached = slug ?? undefined
       facts.push({ label: 'webshop', value: slug ?? '' })
     }
-    let free = !(r.store && name.startsWith('haszno_webshop_')) && savesDraft(tool, args, ownSaves(r.id))
+    // About a connected store nothing goes without a yes, a new article on haszno.com neither.
+    let free = !r.store && savesDraft(tool, args, ownSaves(r.id))
     if (name === 'haszno_blog_save' && args.id !== undefined) {
       article = await readHaszno('haszno_blog_get', { id: args.id }).catch(() => null)
       if (!isObject(article)) return refused('This article could not be read, so nothing was saved. Check its id with haszno_blog_list.')
@@ -3754,8 +3760,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (take === true) {
       const r = run()
       if (r && (r.state === 'running' || starting)) throw new UserError('BLUE most dolgozik. Várd meg, míg végez, vagy állítsd le.')
+      // It may be from before a change of key: the shop must be one of the account there is now.
+      const store = s.store && await storeOf(s.store.id)
+      if (s.shop !== null) {
+        const key = access.get()?.token, theirs = key ? await shopsOf(key).catch(() => null) : null
+        if (theirs && !theirs.some((x) => x.slug.toLowerCase() === s.shop!.toLowerCase())) throw new UserError('Ez a webshop nincs a mostani Haszno-fiókodban, ezért a javaslat nem indítható.')
+      }
+      // Asking took a moment.
+      if (run()?.id !== r?.id || run()?.state === 'running' || starting) throw new UserError('BLUE most dolgozik. Várd meg, míg végez, vagy állítsd le.')
       if (r) await end()
-      await start(`${s.title}${s.page ? ` (oldal: ${s.page})` : ''}\n${s.task}`, s.shop, 'suggestion', false, s.sawMachine, undefined, undefined, undefined, undefined, undefined, s.store)
+      await start(`${s.title}${s.page ? ` (oldal: ${s.page})` : ''}\n${s.task}`, s.shop, 'suggestion', false, s.sawMachine, undefined, undefined, undefined, undefined, undefined, store)
     }
     saved = { ...saved, suggestions: saved.suggestions.filter((x) => x.id !== id) }
     changed()
@@ -3845,12 +3859,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function pass(text: string, shop: string | null, from: 'machine' | 'phone', alive: () => boolean = () => true, photo?: Photo, sent?: SentFile, loaded = false, store?: BlueStore): Promise<void> {
     // Never fall back to the default webshop when another one was meant.
     if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
+    shop = shop && shop.toLowerCase()
     if (starting) throw new UserError('BLUE épp indul. Próbáld újra egy perc múlva.')
     const r = run()
     if (r?.survey && r.state === 'running' && blueRuns()) throw new UserError('BLUE épp átnézi a webshopot. Próbáld újra pár perc múlva.')
     if (r && (r.survey || !blueRuns())) {
-      // Its panel was closed: start afresh, with the same store where nothing else is named.
-      if (shop === null) store ??= r.store
+      // Its panel was closed: start afresh, with the same store where nothing else is named. Not with that of another account.
+      if (shop === null && (r.account ?? saved.account) === activeAccount()) store ??= r.store
       await end()
     } else if (r && (store ? store.id !== r.store?.id : shop !== null && shop !== r.shop)) {
       if (r.state === 'running') throw new UserError(`BLUE most egy másik ${r.store || store ? 'bolton' : 'webshopon'} dolgozik (${r.store?.name ?? r.shop ?? 'alapértelmezett'}).`)
