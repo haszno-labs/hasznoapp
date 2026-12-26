@@ -20,7 +20,7 @@ const MESSAGES: Partial<Record<SwitchResult, string>> = {
 
 const nameOf = (a: Account): string => (a.shopName ? `${a.email} (${a.shopName})` : a.email)
 
-export function installAccounts(ctx: AppContext, userData: string, deps: { resetSignIn(): void; accountChanged(): void }) {
+export function installAccounts(ctx: AppContext, userData: string, deps: { resetSignIn(): void; accountChanged(id: number | null): void }) {
   const win = ctx.getWindow()
   if (!win) throw new Error('A fiókokhoz szükség van a főablakra.')
   const ses = win.webContents.session
@@ -83,7 +83,7 @@ export function installAccounts(ctx: AppContext, userData: string, deps: { reset
     },
     changed(account) {
       try { if (account) adoptAgentToken(userData, account.id) } catch (err) { ctx.log('agent key of the account', err) }
-      deps.accountChanged()
+      deps.accountChanged(account?.id ?? null)
       ctx.refreshMenus()
     }
   })

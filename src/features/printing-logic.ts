@@ -29,6 +29,11 @@ export function isLabelDownload(
   return pdf && urlChain.some((u) => isLabelUrl(u, appOrigin))
 }
 
+/** The server's error in place of the label: only a download that no page started (a notification's button) gets this far. */
+export function isLabelError(urlChain: readonly string[], mimeType: string, appOrigin: string): boolean {
+  return /^(application\/json|text\/html)\b/i.test(mimeType.trim()) && urlChain.some((u) => isLabelUrl(u, appOrigin))
+}
+
 /** Filesystem-safe PDF name (no path parts, no odd characters, always .pdf). */
 export function safeLabelFilename(name: string, fallback = 'cimke'): string {
   const base = name.replace(/^.*[\\/]/, '').replace(/\.pdf$/i, '')

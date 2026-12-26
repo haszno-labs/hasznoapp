@@ -11,7 +11,7 @@ import { app, Notification, session, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './context'
 import { printLabelPdf } from './label-print/print'
-import { isKnownPrinter, isLabelDownload, lpArgs, safeLabelFilename } from './printing-logic'
+import { isKnownPrinter, isLabelDownload, isLabelError, lpArgs, safeLabelFilename } from './printing-logic'
 
 const LP = '/usr/bin/lp'
 
@@ -94,10 +94,16 @@ export function installLabelPrinting(ctx: AppContext, { platform = process.platf
     },
   )
 
-  const onWillDownload = (_e: Electron.Event, item: Electron.DownloadItem): void => {
+  const onWillDownload = (e: Electron.Event, item: Electron.DownloadItem): void => {
     const s = ctx.settings.get()
+    const urls = [...item.getURLChain(), item.getURL()]
+    if (isLabelError(urls, item.getMimeType(), ctx.appOrigin)) {
+      e.preventDefault()
+      notify('A címke letöltése nem sikerült.')
+      return
+    }
     if (!s.directLabelPrint) return
-    if (!isLabelDownload([...item.getURLChain(), item.getURL()], item.getMimeType(), item.getFilename(), ctx.appOrigin)) {
+    if (!isLabelDownload(urls, item.getMimeType(), item.getFilename(), ctx.appOrigin)) {
       return
     }
     if (!s.labelPrinter) {
