@@ -263,3 +263,11 @@ test('a Codex start with a commit and a long branch name is read whole on the ph
   await until(t, () => !!ack(r, 11))
   assert.deepEqual([ack(r, 11)!.ok, r.did('open').length], [true, 1])
 }))
+
+test('a word for a password counts behind the run too, and "kód" and "login" only where they mean one', () => {
+  const pass = 'correct-horse-battery-staple-tower-42', branch = 'koronakert-storefront-2026-12-26-17-05'
+  for (const t of [`${pass} a jelszó`, `commit ${HASH} (ez a jelszó)`, `pw: ${pass}`, `pwd ${pass}`, `a pass ${pass}`, `login admin / ${pass}`, `belépés: anna, ${pass}`, `a belépőm ${pass}`, `a wifi kódja ${pass}`, `kód: ${pass}`, `${pass} a wifi kódja`, `${pass} (ez a kód)`])
+    assert.match(read(t), /\[elrejtve\]/, t)
+  for (const t of [`a kód ága: ${branch}`, `a forráskód ${branch} mappában van`, `Nézd át a kódot az agent/codex/${branch} ágon`, `Javítsd a login oldalt az agent/codex/${branch} ágon`, `Javítsd a belépést a ${branch} ágon`, `A login hibája: commit ${HASH}`,
+    `Élesítsd a commit ${HASH} állapotot az agent/codex/${branch} ágról, a kódja kész.`, `commit ${HASH}\nA jelszó mezőt is nézd át.`]) assert.equal(read(t), t)
+})

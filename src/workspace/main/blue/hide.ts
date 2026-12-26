@@ -69,7 +69,7 @@ function shortOnes(t: string, hide: Hide, keep: (run: string, before: string, af
   out = out.replace(/(:\/\/)([^\s/@]+)@/g, (_all, before: string, user: string) => `${before}${hide(user)}@`)
   // The commit a merge is tied to is no key, and the owner has to see which one it is.
   return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all: string, flag: string | undefined, run: string, at: number, text: string) =>
-    !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) || keep(run, text.slice(Math.max(0, at - 200), at), text[at + all.length] ?? '') ? all : `${flag ?? ''}${hide(run)}`)
+    !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) || keep(run, text.slice(Math.max(0, at - 200), at), text.slice(at + all.length, at + all.length + 80)) ? all : `${flag ?? ''}${hide(run)}`)
 }
 
 // ── On a card of a start, a message or a plan ───────────────────────────────
@@ -83,12 +83,21 @@ function plainName(run: string): boolean {
     && parts.every((p) => words.includes(p) || /^(?:\d{1,4}|20\d{6}|v\d{1,3})$/.test(p)) && words.join('').length * 2 >= run.length - parts.length
 }
 /** A word for a secret, in Hungarian with any ending; a "kulcsszó" is none. */
-const SECRET_WORD = /jelsz|jelmondat|kulcs(?!sz[óoa])|kulcc|tit(?:ok|k(?!ár))|passw|passz?phrase|passcode|secret|token|credential|(?<!\p{L})(?:pass|pwd|pin|auth|hiteles\p{L}*)(?!\p{L})|(?<!\p{L})(?:\p{L}{2,12}[ _-]?)?keys?(?!\p{L})|(?<=\p{Ll})Keys?(?!\p{Ll})/iu
+const SECRET_WORD = /jelsz|jelmondat|kulcs(?!sz[óoa])|kulcc|tit(?:ok|k(?!ár))|passw|passz?phrase|passcode|secret|token|credential|(?<!\p{L})(?:(?:pass|pwd?|pin)(?:-\p{L}{1,6}|j[ae]\p{L}{0,3}|[aeo]?t)?|auth|hiteles\p{L}*)(?!\p{L})|(?<!\p{L})(?:\p{L}{2,12}[ _-]?)?keys?(?!\p{L})|(?<=\p{Ll})Keys?(?!\p{Ll})/iu
+/** These also stand in plain sentences about the work ("a login oldal ága"), so they count only where the run is not plainly a commit, a path or a branch. */
+const SIGN_IN = /(?<!\p{L})(?:login|bel[ée]p[éeőo])\p{L}*/iu
+/** "kód" is mostly the source: a secret only right beside the run, as in "a wifi kódja x", "kód: x" and "x a kódja". */
+const CODE_BEFORE = /(?<!forrás)kód\p{L}{0,6}[ \t]{0,3}[:=]?[ \t]{0,3}[`'"(]?$/iu, CODE_BEHIND = /^[`'")]?[ \t]{0,3}[-–(,:]?[ \t]{0,3}(?:(?:ez )?az? )?(?:\p{L}{1,12}[ -])?kód(?:ja|om|od|unk|)(?!\p{L})/iu
+const IN_PATH = /[\w.-]\/[\w.-]+\/$/, BRANCH_BEFORE = /(?<!\p{L})(?:branch|ág)\p{L}{0,4}[ \t]{0,3}:?[ \t]{0,3}[`'"(]?$/iu, BRANCH_BEHIND = /^[`'")]?[ \t]{0,3}(?:branch|ág)(?:a|at|on|ban|ból|ról|ra|ba|en|)(?!\p{L})/iu
 const KEY_PREFIX = /(?:^|[-_])(?:sk[-_]|[pr]k_|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|xapp-|npm_|whsec_|re_|hf_|dop_v1_)|^(?:A[KS]IA|AIza|eyJ)/i
 /** A header of a request, or a value given to a name. */
 const GIVEN = /(?:\bcurl\b|(?:^|\s)(?:-H|--header)\b|(?<![\w-])(?:x-[\w-]+|authorization|cookie)["']?\s*:)[^\n]*$|[\w\])]["']?\s?=\s?(?:["'`][^"'`\n]*|\S*)$/i
 function knownName(run: string, before: string, after: string): boolean {
-  if (after === '@' || KEY_PREFIX.test(run) || GIVEN.test(before) || SECRET_WORD.test(before.slice(-80))) return false
+  const behind = /^[^\n]*/.exec(after)![0]
+  if (after.startsWith('@') || KEY_PREFIX.test(run) || GIVEN.test(before) || SECRET_WORD.test(before.slice(-80)) || SECRET_WORD.test(behind)) return false
+  if (CODE_BEFORE.test(before) || CODE_BEHIND.test(behind)) return false
+  const plainly = COMMIT.test(before) || IN_PATH.test(before) || BRANCH_BEFORE.test(before) || BRANCH_BEHIND.test(behind)
+  if (!plainly && (SIGN_IN.test(before.slice(-80)) || SIGN_IN.test(behind))) return false
   return (/^[0-9a-f]{40}$/.test(run) && COMMIT.test(before)) || (/^[0-9a-f]{64}$/.test(run) && /\bsha-?256:$/i.test(before)) || (plainName(run) && !SECRET_WORD.test(run))
 }
 
