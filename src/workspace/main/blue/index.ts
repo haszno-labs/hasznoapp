@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { readFile as readNote, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
@@ -54,6 +54,7 @@ import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, setupOf, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
+import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
@@ -3554,6 +3555,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const mine = saved.machineAnswers ? waiting.filter((w) => left.has(w.id)) : standing(waiting)
       // Their last words are read in the background; one of the next looks has them.
       if (words) { watch.refresh(agents.filter((a) => a.kind !== 'worker' || a.state === 'running').map((a) => a.id)); await projectNames() }
+      contexts.refresh(agents.filter((a) => a.kind !== 'worker').map((agent) => ({ key: taskId(agent), agent })))
       const choices = new Map<string, Choice>()
       if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id, true).catch(() => null); if (c) choices.set(w.id, c) }))
       // What the owner left blocked is no question any more, for as long as it stands there.
@@ -3569,7 +3571,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const seen = farOf(agents.filter((a) => !flows.owns(a.id)), waiting, open, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
       const busy = seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })), work = panelClock(busy), rest = panelRest(busy)
       const since = (id: string): string | undefined => work(id) ?? rest(id)
-      seenFar = { at: now(), words, picks: mayPick, agents, far: { ...seen, panels: seen.panels.map((p) => ({ ...p, ...(since(p.id) ? { since: since(p.id) } : {}) })) } }
+      seenFar = { at: now(), words, picks: mayPick, agents, far: { ...seen, panels: seen.panels.map((p) => { const context = contexts.last(p.id); return { ...p, ...(since(p.id) ? { since: since(p.id) } : {}), ...(context ? { context } : {}) } }) } }
       return seenFar.far
     } catch (err) {
       main.log('blue: panels for the phone', err)
@@ -3647,7 +3649,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     seenFar = null
   }
-  const records = createRecords({ home: homedir(), read: async (id) => (await machine()).read(id) })
+  /** Where the status line Haszno has set up notes how large each Claude Code's context window is. */
+  const windows = path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), '.config'), 'haszno', 'context-window')
+  const contexts = createContexts<MachineAgent>({ read: (a) => records.context(a), now })
+  const ownContext = createContextReader(windows)
+  /** Of BLUE itself. The hook at the end of its turns notes which record is its own; before the first one there is no telling. */
+  async function blueContext(r: BlueRun): Promise<ContextUse | undefined> {
+    try {
+      const dir = dirOf(r.id, BLUE_ID), noted: unknown = JSON.parse(await readNote(path.join(dir, 'answer.json'), 'utf8')), file = isObject(noted) ? noted.transcript_path : null
+      return typeof file === 'string' && path.isAbsolute(file) && file.endsWith('.jsonl') ? await ownContext(file, 'claude', path.join(dir, 'status.json')) : undefined
+    } catch { return undefined }
+  }
+  const records = createRecords({ home: homedir(), windows, read: async (id) => (await machine()).read(id) })
   /** The conversation of one panel, for the owner's phone: with the switches a message to it needs, asked again once it was read. */
   async function chatThere(key: string, id: string, before?: string): Promise<Chat | null> {
     const may = (): boolean => access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
@@ -3993,6 +4006,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const names = mine && phoneWords() ? await projectNames() : []
       const apart = mine && looked && phoneWords() ? await farWork() : []
       // The owner may have switched off while the computer was looked at: what was read before stays here.
+      const context = mine && saved.run ? await blueContext(saved.run) : undefined
       const words = mayRead()
       const seen = maySee() && words === asked && mayPick() === picking ? looked : null
       const others = mine ? seen : null
@@ -4008,7 +4022,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const its = memberId(r!.id, id), at = since(its)
         return { id: its, ...(at ? { since: at } : {}), ...(theirs ? { account: theirs } : {}) }
       }
-      const view = phoneView({ run: r && !fromAfar() ? { ...r, workflow: undefined } : r, member, words, pulls: mine && phoneWords(), past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown, ...(tidyAfar(key) ? tidy.forPhone(PHONE_ASKS - granting.length - shown.length) : [])], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] })
+      const view = phoneView({ run: r && !fromAfar() ? { ...r, workflow: undefined } : r, member, ...(context ? { context } : {}), words, pulls: mine && phoneWords(), past: saved.past.filter((r) => r.account === account(key)), status: starting ? 'starting' : mine ? handlers.status().state : 'none', approvals: mine ? asks.length + starts.size - shown.length : 0, asks: [...granting, ...shown, ...(tidyAfar(key) ? tidy.forPhone(PHONE_ASKS - granting.length - shown.length) : [])], steps, questions: !others && (mine || !saved.account) ? answers.open() : [] })
       // Nothing lies ready to be sent while an agent asks something.
       if (seen?.questions.length) delete view.prompts
       const { lead, words: read } = switches()

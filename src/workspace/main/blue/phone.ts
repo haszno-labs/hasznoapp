@@ -9,6 +9,7 @@ import { short, type FarPanel, type FarQuestion, type FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
 import { outwardName, withoutPlaces } from './outward'
+import type { ContextUse } from './context'
 import type { Open } from './answers'
 import { CAPTION_MAX, PICTURES_MAX } from './pictures'
 import { parseOffer, type FileOffer } from './phone-file'
@@ -63,7 +64,7 @@ export interface PhoneState {
   goal: string | null
   summary: string | null
   /** id, since and stops: of the team's members, not of BLUE itself (it has its own stop button). */
-  agents: { name: string; page: string | null; state: string; id?: string; since?: string; stops?: true; /** The further Claude account it runs with. */ account?: string }[]
+  agents: { name: string; page: string | null; state: string; id?: string; since?: string; stops?: true; /** The further Claude account it runs with. */ account?: string; /** How full its context is; only BLUE's. */ context?: ContextUse }[]
   /** The other agents of the computer and what they ask, while the owner lets the phone lead it (far.ts). */
   panels?: (Pick<FarPanel, 'name' | 'state'> & Partial<FarPanel>)[]
   questions?: FarQuestion[]
@@ -174,7 +175,7 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
 /** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
  *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. pulls: the names of the repositories may go.
  *  past: runs of this account that are over, oldest first. */
-export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; pulls?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string; account?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[] }): PhoneView {
+export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; pulls?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string; account?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[]; /** Of BLUE itself. */ context?: ContextUse }): PhoneView {
   const r = o.run
   const here = (o.asks ?? []).flatMap((a) => {
     const details = phoneDetails(a, r?.sawMachine === true)
@@ -215,6 +216,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     summary: r?.summary ? kept ? KEPT_HERE : out(r.summary, 4000) : null,
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
       .map((a) => ({ name: kept ? nameOf(a.id) : out(a.name, 80), page: a.page === null || kept ? null : out(a.page, 80), state: a.state,
+        ...(o.context && a.id === BLUE_ID ? { context: o.context } : {}),
         ...(o.member && a.id !== BLUE_ID ? { ...o.member(a.id), ...(r?.state === 'running' ? { stops: true as const } : {}) } : {}) })),
     messages,
     ...(r?.ideas ? { ideas: { ...r.ideas, topic: kept ? null : out(r.ideas.topic, 300), thinkers: r.ideas.thinkers.map((x) => ({ name: kept ? 'Ügynök' : out(x.name, 40), state: x.state })),
@@ -340,6 +342,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  (s) => ({ ...s, agents: s.agents.map(({ context: _context, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ context: _context, place: _place, ...p }) => p) } : {}) }),
   ({ tries: _tries, ...s }) => s,
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ chat: _chat, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ agent: _agent, ...q }) => q) } : {}) }),
   ({ workflow: _workflow, ...s }) => s,
@@ -357,9 +360,9 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first ten came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first eleven came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 10
+const FREE = 11
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { open, readdir, readFile, readlink, stat, type FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
 import { cleanFirst, fitChat, ITEMS_MAX, screenChat, type Chat, type ChatItem } from './chat'
+import { createContextReader, type ContextUse } from './context'
 import { isObject } from './logic'
 import type { MachineAgent } from './machine'
 import { accountsDir } from './programs'
@@ -39,12 +40,16 @@ export interface RecordDeps {
   proc?: string | null
   /** When a process began; null: there is no telling. */
   born?(pid: number): Promise<number | null>
+  /** Where the sizes of Claude Code's context windows are noted (context.ts). */
+  windows?: string
 }
 export interface Records {
   /** Throws only when not even the screen can be read. The same object while nothing has changed. */
   chat(a: MachineAgent): Promise<Chat>
   /** What stands before that mark (`before` of a chat of this agent), as much as makes a chat. */
   older(a: MachineAgent, mark: string): Promise<Chat>
+  /** How full its context is; undefined: there is no telling. */
+  context(a: MachineAgent): Promise<ContextUse | undefined>
 }
 
 const bornBy = (pid: number): Promise<number | null> => new Promise((done) => {
@@ -93,6 +98,7 @@ interface Reading { file: string; ino: number; size: number; at: number; /** Up 
 export function createRecords(deps: RecordDeps): Records {
   const { home, now = Date.now, proc = process.platform === 'linux' ? '/proc' : null, born = bornBy } = deps
   const found = new Map<string, { at: number; file: string }>()
+  const contextOf = createContextReader(deps.windows ?? path.join(home, '.config', 'haszno', 'context-window'))
   const kept = new Map<string, Reading>()
   const turns = new Map<string, Promise<unknown>>()
   /** What was read of a panel is one state: two that ask at the same time read it one after the other. */
@@ -286,17 +292,23 @@ export function createRecords(deps: RecordDeps): Records {
     } finally { await f.close() }
   }
 
+  async function fileOf({ pid, kind }: MachineAgent): Promise<{ file: string; since: number | null } | null> {
+    return pid === undefined || kind === 'worker' ? null : await (kind === 'codex' ? codexRecord(pid).then((file) => file ? { file, since: null } : null) : claudeRecord(pid)).catch(() => null)
+  }
   /** Null: there is no telling which one it is, or it cannot be read. */
   async function look(a: MachineAgent, read: (file: string, since: () => Promise<number | null>) => Promise<Chat>): Promise<Chat | null> {
-    const { pid } = a
-    const record = pid === undefined || a.kind === 'worker' ? null : await (a.kind === 'codex' ? codexRecord(pid).then((file) => file && { file, since: null }) : claudeRecord(pid)).catch(() => null)
-    return record ? await read(record.file, async () => record.since || await born(pid!)).catch(() => null) : null
+    const record = await fileOf(a)
+    return record ? await read(record.file, async () => record.since || await born(a.pid!)).catch(() => null) : null
   }
   return {
     async chat(a) {
       const chat = await inTurn(a.id, () => look(a, (file, since) => fromRecord(a, file, since)))
       return chat && chat.items.length ? chat : screenChat(await deps.read(a.id))
     },
-    older: async (a, mark) => await look(a, (file, since) => before(a, file, since, mark)) ?? NO_WAY_BACK
+    older: async (a, mark) => await look(a, (file, since) => before(a, file, since, mark)) ?? NO_WAY_BACK,
+    async context(a) {
+      const record = await fileOf(a)
+      return record && a.kind !== 'worker' ? contextOf(record.file, a.kind) : undefined
+    }
   }
 }
