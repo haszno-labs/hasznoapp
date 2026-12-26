@@ -414,9 +414,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first fourteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first fifteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 14
+const FREE = 15
+/** Which of them is the switch for terminals. */
+const TERMINAL = 1
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -473,7 +475,7 @@ function createSparing(): { /** What is left out of the next state. */ out(): nu
         const { base, end } = search, left = out.filter((i) => !base.includes(i))
         // After the end it was no group at all. A server that lacks an older one lacks all before it.
         // The switch for terminals is a part of the permissions: it says something only once they are back.
-        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== 0), ...left.filter((i) => i === 0)]
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== TERMINAL), ...left.filter((i) => i === TERMINAL)]
       }
       return addOne()
     }
