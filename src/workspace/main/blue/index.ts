@@ -1228,7 +1228,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!(err instanceof UserError)) throw err
       return refused(`Terminals are switched off, and the owner cannot be asked now: ${err.message}`)
     }
-    return ok('Nothing has run: terminals are switched off. The owner now sees a card on the phone, with this command, that switches them on; the card stays for 10 minutes, the switch until the owner turns it off. Go on with what needs no command, then end your turn; do not finish the run. You are told the answer; after a yes send the command again, and the owner decides about that one too.')
+    return ok('Nothing has run: terminals are switched off. The owner now sees one card on the phone that switches them on, with the first command you asked for; the card stays for 10 minutes, the switch until the owner turns it off. Go on with what needs no command, then end your turn; do not finish the run. You are told the answer; after a yes send the command again, and the owner decides about that one too.')
   }
   /** Always asked, whatever else the owner has allowed, and only for a goal in the owner's own words. */
   function askCommand(args: Record<string, unknown>): Promise<ToolResult> | ToolResult {
