@@ -57,7 +57,7 @@ import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
-import { startAsk } from './waiting'
+import { isBusy, startAsk } from './waiting'
 import { createWatch } from './watch'
 import { createWork, forBlue, noTree, placeIn, type Stand } from './work'
 
@@ -223,7 +223,8 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** When it was started, or its last start question went away. */ since: number
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean
-  /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean }
+  /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
+  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean }
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
@@ -400,8 +401,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // ── Agents ──────────────────────────────────────────────────────────────
 
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
-    const claude = await deps.find('claude'), tells = claude !== null && await tellsFailure(claude)
+    const mine = saved.run?.id, claude = await deps.find('claude'), tells = claude !== null && await tellsFailure(claude)
     const r = saved.run
+    if (r?.id !== mine) throw new UserError('Ez a feladat közben véget ért.')
     if (!claude || !panels || !gate || !r) throw new UserError('A Claude Code nem található ezen a gépen.')
     const dir = dirOf(r.id, agent.id)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -445,7 +447,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** When BLUE last ended a turn; 0: not yet. What came before that has reached it since. */
   const turnEnded = (): number => { try { return statSync(path.join(dirOf(run()?.id ?? '', BLUE_ID), 'answer.json')).mtimeMs } catch { return 0 } }
-  const midTurn = (): boolean => activityOf(BLUE_ID)?.activity === 'working' || liveOf(BLUE_ID).toldAt > turnEnded()
+  const midTurn = (): boolean => activityOf(BLUE_ID)?.activity === 'working' || !!liveOf(BLUE_ID).again || liveOf(BLUE_ID).toldAt > turnEnded()
   /** Those BLUE may have missed, each only once: then it has read them here. */
   function missed(): string[] {
     const ended = turnEnded(), all = run()?.unread ?? [], list = all.filter((m) => m.at > ended)
@@ -489,7 +491,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const before = run()?.id === r ? run()!.agents.find((a) => a.id === id) : undefined
         if (!before || before.pane !== pane) throw new UserError('Ez az ügynök már nem fut.')
         const l = liveOf(id), { toldAt, reported, nudged, failed } = l, busy = midTurn(), at = Date.now()
-        Object.assign(l, { toldAt: at, reported: false, nudged: false, failed: false })
+        Object.assign(l, { toldAt: at, reported: false, nudged: false, failed: false, again: false })
         patchAgent(id, { state: 'working' })
         const more = sending?.(busy)
         undo = () => {
@@ -524,19 +526,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const json = readFileSync(file, 'utf8')
       error = turnError(json)
       text = error === null ? lastWords(json) : ''
-      if (error !== null) main.log('blue: turn failed', json.slice(-600))
+      if (error !== null) main.log('blue: turn failed', error)
     } catch { return }
     // Not the time of the file: the last answer itself came into the chat a moment after its file.
     const since = l.shownAt
     Object.assign(l, { answeredAt: at, shownAt: Date.now() })
     if (error !== null) {
       // It was written to meanwhile: that turn is still to come.
-      l.failed = at >= l.toldAt
-      // Known already before the app was started again.
-      if (r.messages.at(-1)?.text === error) return
+      Object.assign(l, { failed: at >= l.toldAt, again: false })
+      // Known already before the app was started again, or the same once more with nothing between.
+      if (r.messages.some((m, i) => m.from === 'app' && m.text === error && (i === r.messages.length - 1 || Date.parse(m.at) >= Math.floor(at)))) return
       note('app', 'owner', error, 'message', { local: false })
       return main.notify('BLUE megállt', error)
     }
+    Object.assign(l, { failed: false, again: false })
     if (!text || r.survey) return
     // Of this turn only: the same short answer may come again. After a start of the app (since is 0) the last ones, whatever their turn.
     const said = r.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && Date.parse(m.at) > since)
@@ -545,6 +548,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     note(BLUE_ID, 'owner', text)
     l.shownAt = Date.now()
     main.notify('BLUE', text.slice(0, 200))
+  }
+  /** After an error Claude Code may go on by itself: with a message that was typed meanwhile, or when the plan is there again. No hook
+   *  tells of it before its first tool, only its screen. */
+  async function lookAgain(a: BlueAgent): Promise<void> {
+    const l = liveOf(a.id)
+    if (a.id !== BLUE_ID || !(l.failed || l.again) || !a.pane || !panels) return
+    const { answeredAt, toldAt } = l, screen = await panels.read(a.pane, 40).catch(() => null)
+    const still = run()?.agents.find((x) => x.id === a.id)
+    // Meanwhile it was written to, or has ended another turn: that is newer than this screen.
+    if (screen === null || live.get(a.id) !== l || still?.pane !== a.pane || still.state === 'stopped' || l.answeredAt !== answeredAt || l.toldAt !== toldAt || turnEnded() > answeredAt) return
+    const again = isBusy(screen)
+    if (again === !!l.again) return
+    Object.assign(l, { failed: !again, again })
+    patchAgent(a.id, { state: again ? 'working' : 'idle' })
   }
   /** What its hooks have last written; null while Claude Code has run none. */
   function activityOf(id: string): { at: number; activity: ReturnType<typeof parseActivity> } | null {
@@ -584,6 +601,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (l.begun || !a.pane || !panels) return
     // Before the screen, so that what the agent ended with is on it.
     const given = goalGiven(a.id), activity = activityOf(a.id)?.activity
+    // Its first turn ended with an error, and the chat tells which: it takes the next message.
+    if (a.id === BLUE_ID && l.failed && activity === 'done') { l.given = l.begun = true; return startOver(a.id) }
     const screen = await panels.read(a.pane, 40).catch(() => null)
     const still = run()?.agents.find((x) => x.id === a.id)
     if (screen === null || l.begun || live.get(a.id) !== l || still?.pane !== a.pane || still.state === 'stopped') return
@@ -2818,13 +2837,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           continue
         }
         const l = liveOf(a.id)
+        // First: an error it ended with is no question at its start.
+        if (a.id === BLUE_ID && goalGiven(a.id)) showAnswer(run()!)
         if (!answering) await lookAtStart(a)
         if (starts.has(a.id)) continue
         if (a.id === BLUE_ID) showAnswer(run()!)
+        await lookAgain(a)
         const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
         if (at <= l.seenAt || at < l.toldAt || !activity) continue
         l.seenAt = at
         if (l.reported) continue
+        if (activity === 'working' && at > l.answeredAt) Object.assign(l, { failed: false, again: false })
         if (activity === 'working') { if (a.state !== 'working') patchAgent(a.id, { state: 'working' }); continue }
         // Claude Code also "notifies" when it has been idle for a while after its turn: that is no question.
         if (activity === 'waiting' && a.state === 'working') {
@@ -3423,7 +3446,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (words) { watch.refresh(agents.filter((a) => a.kind !== 'worker' || a.state === 'running').map((a) => a.id)); await projectNames() }
       contexts.refresh(agents.filter((a) => a.kind !== 'worker').map((agent) => ({ key: taskId(agent), agent })))
       // With the last words: a name of a tool can hold that of a server of the owner's.
-      if (words && phone?.watched()) tools.refresh(agents.filter((a) => a.kind !== 'worker' && a.state === 'working').map((agent) => ({ key: taskId(agent), agent })))
+      // With nobody looking none is kept: it would be an old one when the page is opened again.
+      tools.refresh(words && phone?.watched() ? agents.filter((a) => a.kind !== 'worker' && a.state === 'working').map((agent) => ({ key: taskId(agent), agent })) : [])
       const choices = new Map<string, Choice>()
       if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id, true).catch(() => null); if (c) choices.set(w.id, c) }))
       // What the owner left blocked is no question any more, for as long as it stands there.

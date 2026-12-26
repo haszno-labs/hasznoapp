@@ -14,7 +14,7 @@ import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from
 import { hideSecrets } from './hide'
 import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
-import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
+import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
 import { as, because, whyOf } from './sent'
 
 export { hideSecrets }
@@ -291,7 +291,6 @@ function shownOf(screen: string): string {
   return [main.slice(0, cut), main.slice(cut)].filter((part) => part.length).map((part) => hideOnScreen(part.join('\n'))).join('\n')
 }
 
-const busy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
 const OPTION = /^(\s*)([❯›]\s*)?(\d+)[.)]\s+(\S.*)$/
 const EDGE = /^\s*[╭╰]?[─━╌]{8,}[╮╯]?\s*$/

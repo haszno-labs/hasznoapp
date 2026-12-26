@@ -748,7 +748,11 @@ within('Codex: the tool it is in now', async (b) => {
   b.process(1, { cmd: ['codex'], files: [b.put(file, `${call}\n`)] })
   const now = () => b.records.tool(panel(1, { kind: 'codex' }))
   assert.equal(await now(), 'exec_command')
-  b.put(file, `${call}\n${item({ type: 'function_call_output', call_id: 'c1', output: 'x' })}\n`)
+  // Two at once: the newer one is back, the older one not yet.
+  const both = `${call}\n${item({ type: 'function_call', call_id: 'c2', name: 'view_image', arguments: '{}' })}\n${item({ type: 'function_call_output', call_id: 'c2', output: 'x' })}\n`
+  b.put(file, both)
+  assert.equal(await now(), 'exec_command')
+  b.put(file, `${both}${item({ type: 'function_call_output', call_id: 'c1', output: 'x' })}\n`)
   assert.equal(await now(), undefined)
 })
 

@@ -13,11 +13,12 @@ test('the reason is told in plain words; an ordinary end is no error', () => {
   assert.equal(turnError(JSON.stringify({ hook_event_name: 'Stop', last_assistant_message: 'Kész.' })), null)
   for (const no of ['', 'null', '{}', '[]']) assert.equal(turnError(no), null)
   assert.match(turnError(failed('rate_limit', "You've hit your session limit · resets 3pm"))!, /kerete\. A Claude Code üzenete: „You've hit your session limit · resets 3pm”/)
-  assert.match(turnError(failed('rate_limit', 'API Error: Server is temporarily limiting requests (not your usage limit) · You have hit your usage limit'))!, /túl sok kérést kap\. Az üzenetedre/)
+  assert.match(turnError(failed('rate_limit', 'API Error: Server is temporarily limiting requests (not your usage limit) · You have hit your usage limit'))!, /túl sok kérést kap\. Ha nem/)
   assert.match(turnError(failed('server_error'))!, /nem elérhető/)
   assert.match(turnError(failed('authentication_failed'))!, /\/login/)
   // What a server says goes no further than the log.
-  assert.equal(turnError(failed('unknown', 'API Error: 400 bad')), 'BLUE hiba miatt megállt. Az üzenetedre ezért nem jött válasz: írj neki újra.')
+  assert.equal(turnError(failed('unknown', 'API Error: 400 bad')), 'BLUE hiba miatt megállt. Ha nem folytatja magától, írj neki újra.')
+  for (const out of ["You're out of extra usage · resets 3pm", 'Your organization is out of usage credits.']) assert.match(turnError(failed('rate_limit', out))!, /kerete/)
 })
 
 test('only a Claude Code that knows the event gets it: an older one would lose all hooks', { skip }, async () => {
@@ -56,4 +57,45 @@ test('BLUE that has stopped with an error waits for the owner, on the phone too,
   end(dir, failed('server_error'))
   await until(t, async () => (await told(r)).length === 2)
   await r.call('blue.phone', false)
+}))
+
+const BUSY = '❯ Mizu\n✽ Actualizing… (29s)\n────\n❯ \n────\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt\n', RESTING = '❯ Mizu\n∷ API Error: 529\n────\n❯ \n────\n  ⏵⏵ auto mode on (shift+tab to cycle)\n'
+test('Claude Code that goes on by itself after an error is at work again, until its screen or its hook says otherwise', { skip }, (t) => rig(t, true, async (r) => {
+  const dir = await dirOf(r), lead = async (): Promise<string> => (await r.state()).run!.agents[0]!.state
+  r.screen(RESTING)
+  end(dir, failed('server_error'))
+  await until(t, async () => await lead() === 'idle')
+  // A message that was typed during the turn: its hook ran before the error.
+  r.screen(BUSY)
+  await until(t, async () => await lead() === 'working')
+  r.screen(RESTING)
+  await until(t, async () => await lead() === 'idle')
+  r.screen(BUSY)
+  await until(t, async () => await lead() === 'working')
+  end(dir, JSON.stringify({ hook_event_name: 'Stop', last_assistant_message: 'Kész vagyok.' }))
+  await until(t, async () => await lead() === 'idle')
+  assert.ok((await r.state()).run!.messages.some((m) => m.from === 'blue' && m.text === 'Kész vagyok.'))
+}))
+
+test('a first turn that meets the used-up plan is told in the chat, and the next message goes in', { skip }, (t) => rig(t, true, async (r) => {
+  const dir = await dirOf(r), said = "You've hit your 5-hour limit · resets 6:51am (UTC)"
+  r.screen(`❯ Munka\n  ⎿  ${said}\n`)
+  end(dir, failed('rate_limit', said))
+  await until(t, async () => (await r.state()).run!.agents[0]!.state === 'idle')
+  assert.deepEqual([(await r.state()).starts, await told(r)], [[], [turnError(failed('rate_limit', said))]])
+  await r.call('blue.say', 'Folytasd')
+}))
+
+test('an error is not told again when the app starts anew while BLUE works on the next message', { skip }, (t) => rig(t, true, async (r) => {
+  const dir = await dirOf(r)
+  end(dir, failed('server_error'))
+  await until(t, async () => (await r.state()).run!.agents[0]!.state === 'idle')
+  await r.call('blue.say', 'Mizu')
+  await settle()
+  writeFileSync(path.join(dir, 'activity'), 'working')
+  await r.restart()
+  for (let i = 0; i < 100; i++) await settle()
+  let looks = 0
+  await until(t, async () => ++looks > 8)
+  assert.deepEqual([(await told(r)).filter((m) => m === turnError(failed('server_error'))).length, (await r.state()).run!.agents[0]!.state], [1, 'working'])
 }))

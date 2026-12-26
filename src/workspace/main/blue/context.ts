@@ -114,7 +114,7 @@ export function toolIn(lines: readonly string[], kind: 'claude' | 'codex'): stri
       const p = isObject(d.payload) ? d.payload : null, type = p?.type
       if (!p || typeof type !== 'string') continue
       if (/^(?:function|custom_tool)_call_output$/.test(type)) back.add(p.call_id)
-      else if (/^(?:function|custom_tool|local_shell)_call$/.test(type)) return back.has(p.call_id) ? undefined : nameOf(type === 'local_shell_call' ? 'shell' : p.name)
+      else if (/^(?:function|custom_tool|local_shell)_call$/.test(type)) { if (!back.has(p.call_id)) return nameOf(type === 'local_shell_call' ? 'shell' : p.name) }
       else if (type === 'message' || /^(?:user_message|agent_message|(?:task|turn)_(?:started|complete|aborted))$/.test(type)) return undefined
     }
   }
