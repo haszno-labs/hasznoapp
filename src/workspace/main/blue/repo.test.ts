@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -78,6 +78,42 @@ test('one of many folders: the last commit, the default branch, and the same sha
   await assert.rejects(g.open('haszno-labs/bolt --web', 1), RepoError)
   assert.deepEqual(asked.map((a) => a.slice(0, 5)), [['pr', 'list', '--repo=haszno-labs/bolt', '--state=open', '--limit=1']])
   await assert.rejects(r.open('haszno-labs/bolt', 1), RepoError)
+}))
+
+test('the work trees of a repository, the one made last first, and what is in no commit there', sandbox(async ({ repo, env, git }) => {
+  const r = createRepo({ git: 'git', env, gh: null }), at = (name: string): string => path.join(repo, '.worktrees', name)
+  for (const [i, name] of ['a', 'c', 'b', 'gone'].entries()) {
+    git('worktree', 'add', '-q', ...(name === 'b' ? ['--detach'] : ['-b', `agent/${name}`]), at(name))
+    utimesSync(path.join(at(name), '.git'), 2e9 + i, 2e9 + i)
+  }
+  git('worktree', 'lock', '--reason', 'branch refs/heads/hamis', at('c'))
+  rmSync(at('gone'), { recursive: true })
+  writeFileSync(path.join(at('a'), 'uj.txt'), 'x')
+  const list = await r.trees(repo)
+  assert.deepEqual(list.filter((t) => t.path !== repo && !t.prunable), [{ path: at('b'), branch: null, locked: false, prunable: false }, { path: at('c'), branch: 'agent/c', locked: true, prunable: false }, { path: at('a'), branch: 'agent/a', locked: false, prunable: false }])
+  assert.deepEqual(list.filter((t) => t.prunable).map((t) => t.branch), ['agent/gone'])
+  // From a linked one it is the same list.
+  assert.equal((await r.trees(at('a'))).length, list.length)
+  assert.deepEqual(await r.uncommitted([at('a'), at('c'), at('gone')], 10_000), [1, 0, null])
+  await assert.rejects(r.trees(path.dirname(repo)), RepoError)
+}))
+
+test('checks GitHub never started are no failure, wherever a pull request is looked at', sandbox(async ({ repo, env, git }) => {
+  git('remote', 'add', 'origin', 'https://github.com/haszno-labs/fizetes.git')
+  const job = (id: number, over: object = {}): object => ({ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://github.com/haszno-labs/fizetes/actions/runs/1/job/${id}`, ...over })
+  const p = raw({ statusCheckRollup: [job(1), job(2), { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SKIPPED' }], additions: 1, deletions: 0 })
+  let asked = 0
+  const r = createRepo({ git: 'git', env, gh: null, runGh: async (args) => {
+    if (args[0] === 'api') { asked++; return JSON.stringify([{ annotation_level: 'failure', message: 'The job was not started because recent account payments have failed.' }]) }
+    return JSON.stringify(args[1] === 'list' ? [p] : p)
+  } })
+  const seen = [(await r.pulls(repo, 'open')).pulls[0]!, (await r.open('haszno-labs/fizetes', 5))[0]!, (await r.pull(repo, 7)).pull]
+  assert.deepEqual(seen.map((x) => [x.checks, x.failed, x.unstarted, blocker(x)]), Array(3).fill(['no-checks', 0, 2, null]))
+  assert.deepEqual((await r.own([repo])).map((x) => x.checks), ['no-checks'])
+  assert.equal(asked, 2)
+  // The other guards of a merge stay, and the yes covers what was said of the checks.
+  assert.equal(typeof blocker({ ...seen[2]!, review: 'CHANGES_REQUESTED' }), 'string')
+  assert.equal(sameAsShown(seen[2]!, { ...seen[2]!, unstarted: undefined }), false)
 }))
 
 test('a folder that is no work tree is said so, not thrown as a fault', sandbox(async ({ repo, env }) => {

@@ -1544,7 +1544,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const checker = (): Promise<ReturnType<typeof createCheck>> => inspector ??= deps.find('gh').catch(() => null).then((gh) => createCheck({ git: 'git', env: teamEnv(process.env), gh }))
   let repoLook: Promise<ReturnType<typeof createRepo>> | null = null
   const repos = (): Promise<ReturnType<typeof createRepo>> => repoLook ??= deps.find('gh').catch(() => null).then((gh) => createRepo({ git: 'git', env: teamEnv(process.env), gh }))
-  const CHECKS: Record<Pull['checks'], string> = { passed: 'zöldek', failed: 'hibásak', pending: 'még futnak', 'no-checks': 'nincsenek' }
+  const CHECKS = { passed: 'zöldek', failed: 'hibásak', pending: 'még futnak' }
+  /** The owner decides knowing it: a check that never ran proves nothing. */
+  const checksText = ({ checks, unstarted }: Pull): string => checks === 'no-checks'
+    ? unstarted ? `egyetlen ellenőrzés sem futott le rajta: a GitHub ${unstarted} ellenőrzést el sem indított (például kifizetetlen számla miatt)` : 'nincsenek, egyetlen ellenőrzés sem futott le rajta'
+    : `${CHECKS[checks]}${unstarted ? `, de ${unstarted} ellenőrzést a GitHub el sem indított` : ''}`
   const REVIEWS: Record<string, string> = { APPROVED: 'jóváhagyva', REVIEW_REQUIRED: 'még nincs meg a kért jóváhagyás', CHANGES_REQUESTED: 'változtatást kértek' }
   /** git and GitHub for BLUE: looking runs at once, a merge only after the owner's yes, whatever else is allowed. */
   async function repoCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
@@ -1581,7 +1585,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const details = [
         { label: 'Tároló', value: repo }, { label: 'Pull request', value: `#${number} ${pull.title}` }, { label: 'Ág', value: `${pull.branch} → ${pull.base}` },
         { label: 'Szerző', value: pull.author || 'ismeretlen' }, { label: 'Honnan', value: !pull.from ? 'ismeretlen tároló' : pull.from.toLowerCase() === repo.toLowerCase() ? 'ugyanebből a tárolóból' : `MÁSIK tárolóból (fork): ${pull.from}` },
-        { label: 'GitHub-ellenőrzések', value: CHECKS[pull.checks] }, { label: 'Review', value: REVIEWS[pull.review] ?? 'nem kért a tároló' }, { label: 'Mód', value: method === 'squash' ? 'squash (egy commit lesz belőle)' : 'merge commit' }, { label: 'Commit', value: pull.head.slice(0, 12) }
+        { label: 'GitHub-ellenőrzések', value: checksText(pull) }, { label: 'Review', value: REVIEWS[pull.review] ?? 'nem kért a tároló' }, { label: 'Mód', value: method === 'squash' ? 'squash (egy commit lesz belőle)' : 'merge commit' }, { label: 'Commit', value: pull.head.slice(0, 12) }
       ]
       // The phone may decide it too, with every one of these facts, but only while the owner's switch lets it lead the computer.
       return await actOut({ action: 'merge', title, why, risk: 'high', details }, `Beolvasztás: ${repo} #${number} (${method})`, async () => {

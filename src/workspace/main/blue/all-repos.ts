@@ -4,10 +4,11 @@
 import * as path from 'node:path'
 import type { BlueRepo } from '../../types'
 import { outwardBranch } from './far'
+import { inTime, line } from './line'
 import { cleanText, oneLine, visible } from './logic'
 import { outwardName } from './outward'
-import { RepoError, type createRepo, type Pull, type RepoStand } from './repo'
-import { line, type Work } from './work'
+import { RepoError, type createRepo, type Pull, type RepoStand, type RepoTree } from './repo'
+import type { Work } from './work'
 
 /** As many as list_machine names. */
 const PROJECTS_MAX = 50
@@ -17,6 +18,8 @@ const ASKED_MAX = 20
 const ASKED_AT_ONCE = 4
 /** For all of them together; Claude Code waits a minute for a tool. */
 const GIT_MS = 15_000, GITHUB_MS = 25_000
+/** Of that, for the uncommitted files in the work trees of one project. */
+const TREES_MS = 10_000
 /** Rows of one project, among all of them and when only that one is asked for. */
 const ROWS = 8, ROWS_ALONE = 30
 
@@ -32,7 +35,7 @@ const GOOD_MS = 30 * 60_000
 
 interface Project { name: string; path: string }
 export interface AllReposDeps {
-  repo(): Promise<Pick<ReturnType<typeof createRepo>, 'stand' | 'open'>>
+  repo(): Promise<Pick<ReturnType<typeof createRepo>, 'stand' | 'open' | 'trees' | 'uncommitted'>>
   /** The owner's projects in the app. */
   projects(): Promise<Project[]>
   /** The pieces of work in work trees of their own (work.ts). */
@@ -49,18 +52,9 @@ const short = (v: unknown, max: number): string => oneLine(visible(cleanText(v, 
 /** A folder whose name would have to be cleaned is left out: a changed path leads nowhere. */
 const usable = (all: readonly Project[]): Project[] => all.filter((p) => short(p.path, 500) === p.path).slice(0, PROJECTS_MAX)
 
-/** Runs a job for each, so many at once. null: no answer by the end of the time; what has not begun by then does not begin any more. */
-async function inTime<T, R>(list: readonly T[], most: number, ms: number, job: (x: T) => Promise<R>): Promise<(R | null)[]> {
-  const found: (R | null)[] = list.map(() => null), next = line(most)
-  let over = false, timer: NodeJS.Timeout | undefined
-  const all = Promise.all(list.map((x, i) => next(async () => { if (!over) found[i] = await job(x) })))
-  await Promise.race([all, new Promise((done) => { timer = setTimeout(done, ms) })]).finally(() => { over = true; clearTimeout(timer) })
-  return [...found]
-}
-
 const pullRow = (p: Pull, repo: string): Record<string, unknown> => ({
   number: p.number, title: p.title, branch: p.branch, base: p.base, author: p.author, updated: p.updated,
-  ...(p.draft ? { draft: true } : {}), checks: p.checks, ...(p.failed ? { failed: p.failed } : {}),
+  ...(p.draft ? { draft: true } : {}), checks: p.checks, ...(p.failed ? { failed: p.failed } : {}), ...(p.unstarted ? { unstarted: p.unstarted } : {}),
   /** null: GitHub has not worked it out yet. */
   conflict: p.mergeable === 'CONFLICTING' ? true : p.mergeable === 'MERGEABLE' ? false : null, ...(p.review ? { review: p.review } : {}),
   ...(p.from.toLowerCase() === repo.toLowerCase() ? {} : { fork: p.from || 'unknown' })
@@ -96,7 +90,22 @@ export function createAllRepos(deps: AllReposDeps): {
     // Two projects can be folders of one repository: GitHub is asked once.
     const names = [...new Map(stands.flatMap((s) => s && typeof s === 'object' && s.repo ? [[s.repo.toLowerCase(), s.repo] as const] : []))]
     // One more than is shown tells that there are more.
-    const answers = await inTime(names.slice(0, ASKED_MAX), ASKED_AT_ONCE, GITHUB_MS, ([, name]) => repo.open(name, rows + 1).catch(why))
+    // The owner's agents work in trees made by other tools too. The projects' own folders and the app's trees are told of already.
+    const shared = [...new Map(stands.flatMap((s) => s && typeof s === 'object' ? [[s.common, s.top] as const] : []))]
+    const told = new Set([...stands.flatMap((s) => s && typeof s === 'object' ? s.top : []), ...(works ?? []).map((w) => w.tree.path)])
+    const [answers, others] = await Promise.all([
+      inTime(names.slice(0, ASKED_MAX), ASKED_AT_ONCE, GITHUB_MS, ([, name]) => repo.open(name, rows + 1).catch(why)),
+      inTime(shared, GIT_AT_ONCE, GIT_MS, async ([, top]) => {
+        const trees = await repo.trees(top).then((all) => all.filter((t) => !told.has(t.path)), () => null)
+        // Counting is one git status in each: only for a project asked for alone.
+        const look = all.length === 1 ? trees?.slice(0, rows).filter((t) => !t.prunable) ?? [] : []
+        const counts = look.length ? await repo.uncommitted(look.map((t) => t.path), TREES_MS) : []
+        return trees && { trees, counts: new Map(look.map((t, i) => [t, counts[i] ?? null])) }
+      })
+    ])
+    const otherTrees = new Map(shared.map(([common], i) => [common, others[i]]))
+    const otherRow = (t: RepoTree, counts: Map<RepoTree, number | null>): Record<string, unknown> =>
+      ({ folder: t.path, branch: t.branch, ...(t.branch ? {} : { detached: true }), ...(t.locked ? { locked: true } : {}), ...(t.prunable ? { prunable: true } : {}), ...(counts.has(t) ? { uncommitted: counts.get(t) } : {}) })
     const asked = new Map(names.map(([key], i) => [key, i < ASKED_MAX ? answers[i] ?? 'GitHub gave no answer in time.' : 'Not asked, there are too many repositories: name the project.']))
     const first = new Map<string, string>()
     const pullsOf = (name: string, project: string): Record<string, unknown> => {
@@ -108,8 +117,11 @@ export function createAllRepos(deps: AllReposDeps): {
     const treesOf = (common: string): Record<string, unknown> => {
       if (first.has(common)) return {}
       first.set(common, '')
-      const own = works?.filter((w) => w.tree.common === common) ?? []
-      return own.length ? { workTrees: own.slice(0, rows).map(workRow), ...(own.length > rows ? { moreWorkTrees: own.length - rows } : {}) } : {}
+      const own = works?.filter((w) => w.tree.common === common) ?? [], other = otherTrees.get(common)
+      return {
+        ...(own.length ? { workTrees: own.slice(0, rows).map(workRow), ...(own.length > rows ? { moreWorkTrees: own.length - rows } : {}) } : {}),
+        ...(!other ? { otherWorkTrees: 'git did not list them.' } : other.trees.length ? { otherWorkTrees: other.trees.slice(0, rows).map((t) => otherRow(t, other.counts)), ...(other.trees.length > rows ? { moreOtherWorkTrees: other.trees.length - rows } : {}) } : {})
+      }
     }
     return {
       projects: all.map((p, i) => {

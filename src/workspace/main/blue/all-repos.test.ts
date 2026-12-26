@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAllRepos, type AllReposDeps } from './all-repos'
-import { RepoError, type Pull, type RepoStand } from './repo'
+import { RepoError, type Pull, type RepoStand, type RepoTree } from './repo'
 import type { Work } from './work'
 
-const stand = (over: Partial<RepoStand> = {}): RepoStand => ({ repo: null, branch: 'main', head: 'abc1234', ahead: 0, behind: 0, uncommitted: 0, unfinished: null, main: 'main', common: '/p/x/.git',
+const stand = (over: Partial<RepoStand> = {}): RepoStand => ({ repo: null, branch: 'main', head: 'abc1234', ahead: 0, behind: 0, uncommitted: 0, unfinished: null, main: 'main', top: '/p/x', common: '/p/x/.git',
   commits: [{ id: 'abc1234', at: '2026-12-25T10:00:00+01:00', subject: 'Kosár' }], ...over })
 const pull = (over: Partial<Pull> = {}): Pull => ({ number: 7, title: 'Kosár gomb', branch: 'kosar', base: 'main', state: 'OPEN', draft: false, mergeable: 'MERGEABLE', checks: 'passed', failed: 0, review: '', author: 'pelda', from: 'pelda/bolt', updated: '2026-12-25T10:00:00Z', head: 'a'.repeat(40), ...over })
 const tree = (common: string, n: number): Work => ({ agent: null, tree: { path: `/p/fa-${n}`, root: '/p/bolt', common, branch: `blue/fa-${n}` }, work: { id: `w${n}`, name: 'Fa', repo: 'bolt', branch: `blue/fa-${n}`, path: `/p/fa-${n}`, madeAt: null, state: 'closed', agent: null, looked: n !== 2, added: 1, removed: 0, files: 1, uncommitted: n,
@@ -12,7 +12,7 @@ const tree = (common: string, n: number): Work => ({ agent: null, tree: { path: 
 
 /** Projects by name in /p, what git says of each folder, and what GitHub says of each repository. */
 function setUp(stands: Record<string, RepoStand | (() => Promise<RepoStand>)>, pulls: Record<string, Pull[]> = {}, more: Partial<AllReposDeps> = {}) {
-  const k = { now: 0, watched: false, changes: 0, git: [] as string[], github: [] as [string, number][], names: Object.keys(stands), running: 0, most: 0 }
+  const k = { now: 0, watched: false, changes: 0, trees: {} as Record<string, RepoTree[]>, listed: [] as string[], counted: [] as (readonly string[])[], git: [] as string[], github: [] as [string, number][], names: Object.keys(stands), running: 0, most: 0 }
   const repos = createAllRepos({
     repo: async () => ({
       async stand(folder) {
@@ -29,7 +29,13 @@ function setUp(stands: Record<string, RepoStand | (() => Promise<RepoStand>)>, p
         const list = pulls[repo]
         if (!list) throw new RepoError('GitHub gave no answer.')
         return list.slice(0, most)
-      }
+      },
+      async trees(folder) {
+        k.listed.push(folder)
+        if (folder === '/p/rossz') throw new RepoError('no')
+        return k.trees[folder] ?? []
+      },
+      async uncommitted(folders) { k.counted.push(folders); return folders.map((_, i) => i || null) }
     }),
     projects: async () => k.names.map((name) => ({ name, path: `/p/${name}` })), works: async () => [], watched: () => k.watched, changed: () => { k.changes++ }, now: () => k.now, log: () => undefined, ...more
   })
@@ -57,6 +63,25 @@ test('all projects in one answer: git, the work trees and the pull requests, and
   assert.deepEqual(sima, { name: 'sima', folder: '/p/sima', unknown: 'That folder is not a readable git work tree.' })
   assert.deepEqual(titkos, { name: 'titkos', folder: '/p/titkos', unknown: 'It could not be read.' })
   assert.deepEqual([zart!.pulls, zart!.onDefaultBranch, zart!.workTrees], ['GitHub gave no answer.', true, undefined])
+})
+
+const other = (n: number, over: Partial<RepoTree> = {}): RepoTree => ({ path: `/p/bolt/.worktrees/${n}`, branch: `agent/${n}`, locked: false, prunable: false, ...over })
+test('the work trees other tools made are told too, without the projects\' own folders and the app\'s, asked once for a repository', async () => {
+  const at = stand({ top: '/p/bolt', common: '/p/bolt/.git' })
+  const k = setUp({ bolt: at, masik: { ...at, top: '/p/masik' }, rossz: stand({ top: '/p/rossz', common: '/p/rossz/.git' }) }, {}, { works: async () => [tree('/p/bolt/.git', 1)] })
+  k.trees['/p/masik'] = k.trees['/p/bolt'] = [other(1), other(2, { branch: null, locked: true }), other(3, { prunable: true }), other(0, { path: '/p/fa-1' }), other(0, { path: '/p/bolt' }), other(0, { path: '/p/masik' })]
+  const [bolt, masik, rossz] = await rows(k)
+  assert.deepEqual(bolt!.otherWorkTrees, [{ folder: '/p/bolt/.worktrees/1', branch: 'agent/1' }, { folder: '/p/bolt/.worktrees/2', branch: null, detached: true, locked: true }, { folder: '/p/bolt/.worktrees/3', branch: 'agent/3', prunable: true }])
+  assert.deepEqual([masik!.otherWorkTrees, rossz!.otherWorkTrees, k.listed.length, k.counted], [undefined, 'git did not list them.', 2, []])
+  // One project alone: more of them, and what is in no commit there; a folder that is gone is not looked at.
+  k.trees['/p/bolt'] = [other(100, { prunable: true }), ...Array.from({ length: 40 }, (_, i) => other(i))]
+  const [one] = await rows(k, 'bolt')
+  assert.deepEqual([(one!.otherWorkTrees as unknown[]).slice(0, 3), (one!.otherWorkTrees as unknown[]).length, one!.moreOtherWorkTrees, k.counted.map((c) => c.length)],
+    [[{ folder: '/p/bolt/.worktrees/100', branch: 'agent/100', prunable: true }, { folder: '/p/bolt/.worktrees/0', branch: 'agent/0', uncommitted: null }, { folder: '/p/bolt/.worktrees/1', branch: 'agent/1', uncommitted: 1 }], 30, 11, [29]])
+  // Nothing of them is for the phone.
+  k.repos.forPhone()
+  await settle()
+  assert.doesNotMatch(JSON.stringify(k.repos.forPhone()), /worktrees|agent/)
 })
 
 test('two folders of one repository are one question to GitHub, and their trees are told once', async () => {

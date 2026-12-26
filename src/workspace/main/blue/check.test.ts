@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, w
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { createCheck, githubRepo } from './check'
+import { checksOn, createCheck, githubRepo } from './check'
 
 interface Box { box: string; repo: string; env: NodeJS.ProcessEnv; git: (...args: string[]) => string; write: (file: string, text?: string) => void }
 
@@ -90,6 +90,12 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   assert.equal((await checker.check(mark)).check.ok, false)
   pr([{ status: 'IN_PROGRESS', conclusion: '' }])
   assert.equal((await checker.check(mark)).check.ok, null)
+  // One GitHub never started is no result: nothing speaks against the work, and it is said.
+  answer = () => asked.at(-1)![0] === 'api' ? JSON.stringify([NEVER]) : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 1)] })
+  const never = await checker.check(mark)
+  assert.equal(never.check.ok, true)
+  assert.match(never.check.text, /1 GitHub-ellenőrzést a GitHub el sem indított/)
+  assert.match(never.line, /pr_checks=no-checks pr_checks_github_never_started=1\./)
   pr([{ status: 'COMPLETED', conclusion: 'FAILURE' }], '0'.repeat(40))
   assert.match((await checker.check(mark)).line, /pr_checks=stale/)
   answer = () => { throw Object.assign(new Error('gh'), { stderr: 'no pull requests found for branch "main"' }) }
@@ -100,6 +106,47 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   await checker.check(mark)
   assert.equal(asked.length, before)
 }))
+
+const NEVER = { path: '.github', annotation_level: 'failure', message: 'The job was not started because recent account payments have failed or your spending limit needs to be increased.' }
+const job = (repo: string, id: number, over: Record<string, unknown> = {}): Record<string, unknown> => ({ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://github.com/${repo}/actions/runs/9/job/${id}`, ...over })
+test('a job GitHub never started is left out, by its one note alone; everything else that failed stays failed', async () => {
+  const ran = { annotation_level: 'failure', message: 'Process completed with exit code 1.' }, repo = 'pelda/a'
+  const notes: Record<string, unknown> = { 1: [NEVER], 2: [NEVER], 3: [ran], 4: [NEVER, ran], 5: [], 6: { message: 'Not Found' }, 7: [{ ...NEVER, annotation_level: 'notice' }], 8: [{ ...NEVER, message: `Error: ${NEVER.message}` }] }
+  const asked: string[] = []
+  const gh = async (args: string[]): Promise<string> => { asked.push(args.join(' ')); return JSON.stringify(notes[/check-runs\/(\d+)/.exec(args[1]!)![1]!]) }
+  const of = async (...rollup: unknown[]): Promise<unknown[]> => { const c = (await checksOn(gh, repo, [rollup]))[0]!; return [c.state, c.failed, c.unstarted] }
+  assert.deepEqual(await of(job(repo, 1), job(repo, 2)), ['no-checks', 0, 2])
+  assert.deepEqual(asked, ['api repos/pelda/a/check-runs/1/annotations', 'api repos/pelda/a/check-runs/2/annotations'])
+  // What waited for it was skipped, and that is no green light; what did run counts.
+  assert.deepEqual(await of(job(repo, 1), { status: 'COMPLETED', conclusion: 'SKIPPED' }), ['no-checks', 0, 1])
+  assert.deepEqual(await of(job(repo, 1), { status: 'COMPLETED', conclusion: 'SUCCESS' }), ['passed', 0, 1])
+  assert.deepEqual(await of(job(repo, 1), { state: 'PENDING' }), ['pending', 0, 1])
+  assert.deepEqual(await of(job(repo, 1), job(repo, 3)), ['failed', 1, 1])
+  assert.equal(asked.length, 3)
+  for (const id of [4, 5, 6, 7, 8]) assert.deepEqual(await of(job(repo, id)), ['failed', 1, undefined], String(id))
+  // The answer about a finished run is kept, one that could not be read is asked for again.
+  const before = asked.length
+  await of(job(repo, 3)); await of(job(repo, 4)); await of(job(repo, 6))
+  assert.equal(asked.length, before + 1)
+  // Not a job of Actions in this very repository, or not a plain failure: never asked about.
+  const others = [job('masvalaki/a', 1), job(repo, 1, { detailsUrl: 'https://ci.invalid/pelda/a/actions/runs/9/job/1' }), job(repo, 1, { __typename: 'StatusContext' }), job(repo, 1, { conclusion: 'TIMED_OUT' }), job(repo, 1, { detailsUrl: null })]
+  for (const x of others) assert.deepEqual(await of(x), ['failed', 1, undefined])
+  assert.equal(asked.length, before + 1)
+  assert.deepEqual((await checksOn(null, repo, [[job(repo, 1)], 'x']))[0], { state: 'failed', failed: 1 })
+})
+
+test('many failed checks: a few questions at a time and not more than a limit, and GitHub that hangs holds up nobody for long', async (t) => {
+  let running = 0, most = 0, asked = 0
+  const gh = async (): Promise<string> => { asked++; most = Math.max(most, ++running); await new Promise((done) => setImmediate(done)); running--; return JSON.stringify([NEVER]) }
+  const pull = (n: number): unknown[] => Array.from({ length: 25 }, (_, i) => job('pelda/sok', n * 100 + i))
+  const all = await checksOn(gh, 'pelda/sok', Array.from({ length: 8 }, (_, n) => pull(n)))
+  assert.deepEqual([asked, most, all[0], all[7]], [100, 6, { state: 'failed', failed: 5, unstarted: 20 }, { state: 'failed', failed: 25 }])
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const answer = checksOn(() => new Promise(() => undefined), 'pelda/lassu', [[job('pelda/lassu', 1)]])
+  await new Promise((done) => setImmediate(done))
+  t.mock.timers.tick(8000)
+  assert.deepEqual(await answer, [{ state: 'failed', failed: 1 }])
+})
 
 test('only github.com addresses name a repository', () => {
   assert.equal(githubRepo('https://github.com/acme/bolt.git\n'), 'acme/bolt')

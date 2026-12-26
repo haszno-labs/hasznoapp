@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueCheck } from '../../types'
 import { createSafeGit } from './collide'
+import { inTime, line } from './line'
 
 /** A merge, rebase or the like that was begun and not finished, in this work tree's own git folder. */
 export function unfinishedOperation(gitDir: string): 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null {
@@ -45,13 +46,65 @@ export function createGh(deps: GhDeps, timeout = 20_000): ((args: string[]) => P
   }))
 }
 
-/** What the checks of a pull request say together, from gh's statusCheckRollup. */
-export function checksOf(rollup: unknown): { state: 'passed' | 'failed' | 'pending' | 'no-checks'; failed: number } {
+/** unstarted: so many never began (checksOn), which is no result; they are in neither the state nor `failed`. */
+export interface Checks { state: 'passed' | 'failed' | 'pending' | 'no-checks'; failed: number; unstarted?: number }
+/** What the checks of a pull request say together, from gh's statusCheckRollup. checksOn is the one to use: it knows more. */
+export function checksOf(rollup: unknown): Checks {
   const all = (Array.isArray(rollup) ? rollup : []) as { status?: string; conclusion?: string; state?: string }[]
   if (!all.length) return { state: 'no-checks', failed: 0 }
   const failed = all.filter((c) => FAILED.has(c.conclusion || c.state || '')).length
   if (failed) return { state: 'failed', failed }
   return { state: all.some((c) => (c.status ? c.status !== 'COMPLETED' : c.state !== 'SUCCESS')) ? 'pending' : 'passed', failed: 0 }
+}
+
+type Gh = (args: string[]) => Promise<string>
+/** Of one pull request, and of all in one call. */
+const FAILED_ASKED = 20, FAILED_ASKED_ALL = 100
+/** For all questions about failed checks in one call; what has no answer by then stays failed until the next one. */
+const FAILED_MS = 8000
+const failedLine = line(6)
+/** By repository and check run. A finished run does not change, a new try of it is another run, so an answer is good for ever. */
+const began = new Map<string, Promise<boolean | null>>()
+const BEGAN_MAX = 5000
+/** The check run of a failed job of GitHub Actions in this repository, or null: no other kind is ever left out. */
+function failedJob(repo: string, check: unknown): string | null {
+  const { __typename: kind, status, conclusion, detailsUrl } = (check ?? {}) as Record<string, unknown>
+  const m = kind === 'CheckRun' && status === 'COMPLETED' && conclusion === 'FAILURE' && typeof detailsUrl === 'string' ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/\d+\/job\/(\d+)$/.exec(detailsUrl) : null
+  return m && m[1]!.toLowerCase() === repo.toLowerCase() ? m[2]! : null
+}
+/** Whether GitHub refused to start the job, for example over an unpaid bill. It says so in one note, and that is all there is of such
+ *  a job: one that ran and failed has notes of its own, so a job cannot make itself look like this. null: unreadable, asked again. */
+function neverBegan(gh: Gh, repo: string, id: string): Promise<boolean | null> {
+  const key = `${repo.toLowerCase()}#${id}`, known = began.get(key)
+  if (known) return known
+  const answer = failedLine(async () => {
+    const notes = JSON.parse(await gh(['api', `repos/${repo}/check-runs/${id}/annotations`])) as unknown
+    if (!Array.isArray(notes)) throw new Error('no list')
+    const [note, ...more] = notes as ({ annotation_level?: unknown; message?: unknown } | null)[]
+    return !more.length && note?.annotation_level === 'failure' && typeof note.message === 'string' && note.message.startsWith('The job was not started because')
+  }).catch(() => { began.delete(key); return null })
+  began.set(key, answer)
+  if (began.size > BEGAN_MAX) began.delete(began.keys().next().value!)
+  return answer
+}
+/** checksOf for pull requests of one repository, without the checks GitHub never started: those say nothing about the work. What was
+ *  skipped beside them (mostly because it waited for one of them) is no result either. */
+export async function checksOn(gh: Gh | null, repo: string, rollups: readonly unknown[]): Promise<Checks[]> {
+  let left = FAILED_ASKED_ALL
+  const jobs = rollups.map((rollup) => (Array.isArray(rollup) ? rollup as unknown[] : []).flatMap((check) => { const id = failedJob(repo, check); return id ? [{ check, id }] : [] }).slice(0, FAILED_ASKED).filter(() => left-- > 0))
+  const gone = !gh || !jobs.some((j) => j.length) ? [] : await inTime(jobs, Infinity, FAILED_MS, async ([first, ...rest]) => {
+    const one = first ? await neverBegan(gh, repo, first.id) : null
+    // Where one cannot be read the others cannot either, and this comes round every few minutes.
+    if (!first || one === null) return []
+    const never = [one, ...await Promise.all(rest.map((j) => neverBegan(gh, repo, j.id)))]
+    return [first, ...rest].filter((_, i) => never[i]).map((j) => j.check)
+  })
+  return rollups.map((rollup, i) => {
+    const out = new Set(gone[i] ?? [])
+    if (!out.size) return checksOf(rollup)
+    const ran = (rollup as { conclusion?: string }[]).filter((c) => !out.has(c) && c.conclusion !== 'SKIPPED' && c.conclusion !== 'NEUTRAL')
+    return { ...checksOf(ran), unstarted: out.size }
+  })
 }
 
 async function fingerprint(file: string): Promise<string> {
@@ -86,7 +139,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     return out.split('\0').filter(Boolean).map((l) => ({ file: l.slice(3), unmerged: /^(DD|AU|UD|UA|DU|AA|UU) /.test(l) }))
   }
 
-  async function ci(top: string, head: string | null): Promise<{ state: Ci; failed: number }> {
+  async function ci(top: string, head: string | null): Promise<{ state: Ci; failed: number; unstarted?: number }> {
     const none = (state: Ci): { state: Ci; failed: number } => ({ state, failed: 0 })
     const branch = (await git.run(top, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: [1] })).trim()
     const repo = githubRepo(await git.run(top, ['config', '--get', 'remote.origin.url'], { ok: [1] }))
@@ -100,7 +153,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     if (pr?.state === 'CLOSED') return none('no-pr')
     // Checks of another commit say nothing about this work.
     if (pr?.headRefOid !== head) return none('stale')
-    return checksOf(pr.statusCheckRollup)
+    return (await checksOn(runGh, repo, [pr.statusCheckRollup]))[0]!
   }
 
   const unchecked = (why: string, line: string): Checked => ({ check: { ok: null, files: 0, text: `${why} A munkát nem tudtam ellenőrizni.` }, line: `Check not possible: ${line}. Nothing is verified; do not call it done on the agent's word alone.` })
@@ -161,9 +214,10 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
           operation ? `Befejezetlen ${OPERATION[operation]} van a mappában.` : '',
           { passed: 'A pull request GitHub-ellenőrzései zöldek.', failed: `A pull request ${checks.failed} GitHub-ellenőrzése hibás.`, pending: 'A pull request GitHub-ellenőrzései még futnak.',
             stale: 'A pull request nem ezen a commiton áll, az ellenőrzései nem erre a munkára vonatkoznak.', 'no-pr': 'Nincs pull request.', 'no-checks': 'A pull requesthez nincs GitHub-ellenőrzés.', unknown: 'A GitHub-ellenőrzéseket nem tudtam megnézni.' }[checks.state],
+          checks.unstarted ? `${checks.unstarted} GitHub-ellenőrzést a GitHub el sem indított, ezek nem számítanak.` : '',
           'A projekt tesztjeit az app nem futtatta.'
         ].filter(Boolean).join(' ')
-        const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}. The project's tests and code were not run by the app.`
+        const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}${checks.unstarted ? ` pr_checks_github_never_started=${checks.unstarted}` : ''}. The project's tests and code were not run by the app.`
         return { check: { ok, files, text: hu }, line }
       } catch {
         return unchecked('A git nem adott választ, vagy a mappa beállításai nem biztonságosak.', 'git failed or the folder\'s git config is unsafe')

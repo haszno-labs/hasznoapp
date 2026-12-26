@@ -583,6 +583,30 @@ test('the phone never waits for git', { skip }, async (t) => {
   }
 })
 
+test('a pull request whose checks GitHub never started may be merged, and the question says that none has run', { skip }, async (t) => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hgh-')), gh = path.join(box, 'gh')
+  const pull = { number: 7, title: 'Kosár', headRefName: 'kosar', baseRefName: 'main', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: '', updatedAt: '', headRefOid: 'a'.repeat(40), author: { login: 'pelda' }, headRepository: { name: 'szamla' }, headRepositoryOwner: { login: 'pelda' },
+    statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/pelda/szamla/actions/runs/1/job/5' }] }
+  writeFileSync(gh, `#!/bin/sh\necho "$1 $2" >> '${box}/asked'\ncase "$1 $2" in\n  api*) echo '${JSON.stringify([{ annotation_level: 'failure', message: 'The job was not started because recent account payments have failed.' }])}' ;;\n  'pr view') echo '${JSON.stringify(pull)}' ;;\n  'pr list') echo '${JSON.stringify([pull])}' ;;\nesac\n`)
+  chmodSync(gh, 0o755)
+  try {
+    await rig(t, true, async (r) => {
+      const folder = repo(r)
+      git(folder, 'remote', 'add', 'origin', 'https://github.com/pelda/szamla.git')
+      git(folder, 'worktree', 'add', '-q', '-b', 'agent/gx', path.join(folder, '.worktrees', 'gx'))
+      r.knobs.projects = [{ name: 'Bolt', path: folder }]
+      const { projects } = JSON.parse(said(await r.tool('list_repos', { project: 'Bolt' }))) as { projects: Record<string, unknown>[] }
+      assert.deepEqual([(projects[0]!.pulls as Record<string, unknown>[]).map((p) => [p.checks, p.failed, p.unstarted]), projects[0]!.otherWorkTrees], [[['no-checks', undefined, 1]], [{ folder: path.join(folder, '.worktrees', 'gx'), branch: 'agent/gx', uncommitted: 0 }]])
+      await r.tool('merge_pull', { folder, number: 7, why: 'Kész.' })
+      const [ask] = await r.asks()
+      assert.match(ask!.details.find((d) => d.label === 'GitHub-ellenőrzések')!.value, /^egyetlen ellenőrzés sem futott le rajta: a GitHub 1 ellenőrzést el sem indított/)
+      assert.doesNotMatch(readFileSync(path.join(box, 'asked'), 'utf8'), /pr merge/)
+      await r.call('blue.answer', ask!.id, true)
+      await until(t, () => readFileSync(path.join(box, 'asked'), 'utf8').includes('pr merge'))
+    }, { gh })
+  } finally { rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
+})
+
 test('BLUE looks at all repositories at once, and its tools for them are there in the same runs as git_folder', () => {
   const names = MACHINE_TOOLS.map((x) => x.name)
   assert.ok(names.includes('list_repos') && names.includes('git_folder'))
