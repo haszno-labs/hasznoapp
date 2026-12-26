@@ -1,7 +1,7 @@
 // "Tudástár": what BLUE remembers, what it may do unasked and what it does at a time. All of it is the owner's to remove.
 import { useRef, useState } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
-import type { BlueMemory, BlueRule, BlueShop, BlueState } from '../../types'
+import type { BlueMemory, BlueRule, BlueScheduleInput, BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { COLUMN } from './Conversation'
@@ -10,7 +10,7 @@ import { day } from './model'
 import { Btn, Flags, IconBtn, Part, TopBar, type OnError } from './parts'
 import { Schedules } from './Schedules'
 
-export function Knowledge({ state, shops, onSettings, onError }: { state: BlueState; shops: BlueShop[]; onSettings: () => void; onError: OnError }) {
+export function Knowledge({ state, shops, plan, onSettings, onError }: { state: BlueState; shops: BlueShop[]; /** The new schedule it opens with. */ plan: BlueScheduleInput | null; onSettings: () => void; onError: OnError }) {
   return <>
     <TopBar><Flags state={state} onSettings={onSettings} /></TopBar>
     <div tabIndex={0} role="region" aria-label="Tudástár" className="min-h-0 flex-1 overflow-y-auto">
@@ -18,7 +18,7 @@ export function Knowledge({ state, shops, onSettings, onError }: { state: BlueSt
         <h1 className="-mb-4 text-2xl font-semibold tracking-tight">Tudástár</h1>
         <Memories list={state.memories} onError={onError} />
         <Rules list={state.rules} onError={onError} />
-        <Schedules list={state.schedules} shops={shops} onError={onError} />
+        <Schedules list={state.schedules} own={state.recipes} plan={plan} shops={shops} onError={onError} />
       </div>
     </div>
   </>

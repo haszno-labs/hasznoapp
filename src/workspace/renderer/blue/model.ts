@@ -87,16 +87,6 @@ export function today(s: BlueState, waiting: number): { items: TodayItem[]; more
   return { items: [...first, ...s.suggestions.slice(0, room).map((suggestion): TodayItem => ({ kind: 'suggestion', suggestion })), ...last], more: s.suggestions.slice(room) }
 }
 
-export type Area = 'Weboldal' | 'Rendelések' | 'Árak' | 'Vásárlók' | 'Statisztika'
-/** One real request for each thing BLUE can reach. */
-export const EXAMPLES: readonly { area: Area; text: string }[] = [
-  { area: 'Weboldal', text: 'Frissítsd a főoldalt és a Rólunk oldalt karácsonyi hangulatúra. Az árakhoz ne nyúlj.' },
-  { area: 'Rendelések', text: 'Mely rendelések várnak még feladásra? Írd össze, melyik a legsürgősebb.' },
-  { area: 'Árak', text: 'Melyik terméken keresek a legkevesebbet? Javasolj új árat, de csak a jóváhagyásom után írd át.' },
-  { area: 'Vásárlók', text: 'Nézd meg a megválaszolatlan vásárlói üzeneteket, és írj mindegyikre választervet.' },
-  { area: 'Statisztika', text: 'Hogyan alakult a forgalmam az elmúlt 30 napban, és mi esett vissza?' }
-]
-
 /** "13:45" in local time. */
 export function clock(iso: string): string {
   const d = new Date(iso)

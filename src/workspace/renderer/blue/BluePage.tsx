@@ -1,6 +1,6 @@
 // BLUE's page: the sidebar and one reading column — the start screen, the running team or an earlier conversation.
 import { memo, useEffect, useRef, useState } from 'react'
-import type { BlueShop, BlueState } from '../../types'
+import type { BlueScheduleInput, BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Modal, cx, errorText } from '../shell/ui'
 import { COLUMN, Past } from './Conversation'
@@ -33,6 +33,8 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   const [settings, setSettings] = useState(false)
   const [screen, setScreen] = useState<Screen>('talk')
   const [query, setQuery] = useState('')
+  /** „Időzítés” at a recipe: the new schedule "Tudástár" opens with. */
+  const [plan, setPlan] = useState<BlueScheduleInput | null>(null)
   /** The earlier conversation was opened from "Idővonal": "Vissza" leads there. */
   const fromTimeline = useRef(false)
   /** The agent that is open on "Gépem". */
@@ -106,7 +108,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => setScreen('knowledge')} waiting={waiting}
+      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} waiting={waiting}
       onCurrent={openCurrent} onPast={openPast}
       onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}
@@ -114,7 +116,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
       {error && <div role="alert" className="flex items-center gap-3 border-b border-border bg-destructive/15 px-4 py-2 text-destructive">
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span><Btn onClick={() => setError('')}>Rendben</Btn></div>}
       {screen === 'timeline' && state && <Timeline state={state} query={query} setQuery={setQuery} onCurrent={openCurrent} onPast={openPast} onSettings={() => setSettings(true)} />}
-      {screen === 'knowledge' && state && <Knowledge state={state} shops={shops} onSettings={() => setSettings(true)} onError={fail} />}
+      {screen === 'knowledge' && state && <Knowledge state={state} shops={shops} plan={plan} onSettings={() => setSettings(true)} onError={fail} />}
       {screen === 'machine' && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
       {screen === 'work' && state && <Work state={state} work={work} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
       {/* Only hidden under the other screens: what was typed or read there stays. */}
@@ -122,7 +124,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
       {!state ? !error && <div role="status" className={cx(COLUMN, 'pt-[12vh]')}><span className="sr-only">BLUE betöltése…</span><div className="flex flex-col items-center gap-4"><Skeleton className="size-20 rounded-full" /><Skeleton className="h-7 w-64 max-w-full" /><Skeleton className="h-36 w-full rounded-[30px]" /></div></div>
         : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={back} onStop={() => ask('stop')} onAgent={openAgent} onSettings={() => setSettings(true)} onError={fail} />
           : past ? <Past run={past} state={state} onBack={back} onSettings={() => setSettings(true)} onError={fail} />
-            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onAgent={openAgent} onKnowledge={() => setScreen('knowledge')} onCurrent={openCurrent} onSettings={() => setSettings(true)} onError={fail} />}
+            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onAgent={openAgent} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onPlan={(next) => { setPlan(next); setScreen('knowledge') }} onCurrent={openCurrent} onSettings={() => setSettings(true)} onError={fail} />}
       </div></MicShown.Provider>
     </div>
     {settings && state && <Settings state={state} shop={state.run?.shop ?? (shop || null)} onClose={() => setSettings(false)} onError={fail} />}

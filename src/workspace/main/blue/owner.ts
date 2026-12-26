@@ -1,12 +1,13 @@
-// What BLUE keeps for one Haszno account and what only the owner may do with it: notes, "do not ask again" rules, times,
+// What BLUE keeps for one Haszno account and what only the owner may do with it: notes, "do not ask again" rules, times, recipes,
 // the search of earlier work and the morning summary. The calls here come from the owner's window alone: none of them is a
 // tool of BLUE, and neither the phone nor the `blue` command reaches them.
-import type { BlueDigest, BlueHistoryHit, BlueRule, BlueRuleOffer, BlueRun, BlueSchedule, WorkspaceMainContext } from '../../types'
+import type { BlueDigest, BlueHistoryHit, BlueRecipe, BlueRule, BlueRuleOffer, BlueRun, BlueSchedule, WorkspaceMainContext } from '../../types'
 import { UserError } from '../repos'
 import { digest, type DigestFacts } from './digest'
 import { searchRuns } from './history'
 import { cleanText, dayOf, isObject } from './logic'
 import { createMemory, type MemoryResult } from './memory'
+import { createRecipes, type RecipeResult } from './recipes'
 import { createRules, type RuleAsk } from './rules'
 import { createSchedule, mayDraft, type ScheduleResult } from './schedule'
 
@@ -33,6 +34,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   const memory = createMemory({ dir: deps.dir, now: date })
   const rules = createRules({ dir: deps.dir, now: date })
   const schedules = createSchedule({ dir: deps.dir, now: date })
+  const recipes = createRecipes({ dir: deps.dir })
   /** Offers of a rule wait for the owner's click; after a restart the next yes offers again. */
   const offers = new Map<string, { account: string; ask: RuleAsk }>()
   let morning: { day: string; account: string; digest: BlueDigest | null } | null = null
@@ -49,7 +51,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
       return fn(account, ...args)
     })
   }
-  function done(result: MemoryResult | ScheduleResult): void {
+  function done(result: MemoryResult | ScheduleResult | RecipeResult): void {
     if (!result.ok) throw new UserError(result.error)
     deps.changed()
   }
@@ -71,6 +73,9 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   handle('blue.scheduleEdit', (account, id, v) => done(schedules.edit(account, String(id), input(v))))
   handle('blue.scheduleTurn', (account, id, on) => done(schedules.turn(account, String(id), on === true)))
   handle('blue.scheduleRemove', (account, id) => { schedules.remove(account, String(id)); deps.changed() })
+  handle('blue.recipeAdd', (account, v) => done(recipes.add(account, input(v))))
+  handle('blue.recipeRename', (account, id, title) => done(recipes.rename(account, String(id), title)))
+  handle('blue.recipeRemove', (account, id) => { recipes.remove(account, String(id)); deps.changed() })
   handle('blue.history', (account, query): BlueHistoryHit[] =>
     searchRuns(mine(account), cleanText(query, 200), { now: date }).map(({ id, at, goal, extracts }) => ({ id, at, goal, extracts })))
   main.handle('blue.digestSeen', async () => {
@@ -83,13 +88,14 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
     memory,
     rules,
     schedules,
-    state(account: string | null): { memories: ReturnType<typeof memory.list>; rules: BlueRule[]; offers: BlueRuleOffer[]; schedules: BlueSchedule[]; digest: BlueDigest | null } {
+    state(account: string | null): { memories: ReturnType<typeof memory.list>; rules: BlueRule[]; offers: BlueRuleOffer[]; schedules: BlueSchedule[]; recipes: BlueRecipe[]; digest: BlueDigest | null } {
       const today = dayOf(date())
       return {
         memories: account ? memory.list(account) : [],
         rules: account ? rules.list(account).map(({ id, action, program, folder, ownTree, used, until }) => ({ id, action, program, folder, ...(ownTree ? { ownTree } : {}), used, until })) : [],
         offers: [...offers].flatMap(([id, o]) => o.account === account ? [{ id, action: o.ask.action as BlueRule['action'], program: o.ask.program as BlueRule['program'], folder: o.ask.folder, ...(o.ask.ownTree ? { ownTree: true as const } : {}) }] : []),
         schedules: account ? schedules.list(account).map((s) => ({ id: s.id, title: s.title, task: s.task, shop: s.shop, days: s.days, time: s.time, on: s.on, by: s.by, lastAt: s.lastAt, drafts: mayDraft(s) })) : [],
+        recipes: account ? recipes.list(account) : [],
         digest: morning && morning.day === today && morning.account === account && deps.seen().day !== today ? morning.digest : null
       }
     },

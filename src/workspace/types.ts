@@ -243,6 +243,8 @@ export interface BlueState {
   /** The owner said yes three times to the same narrow thing: may it stop asking? */
   offers: BlueRuleOffer[]
   schedules: BlueSchedule[]
+  /** The owner's own ones; the ready ones are in the window. */
+  recipes: BlueRecipe[]
   /** The morning summary; null when there is nothing new or the owner has put it away. */
   digest: BlueDigest | null
   /** What holds back new agents right now, for the owner; null when nothing does. */
@@ -261,6 +263,8 @@ export interface BlueRuleOffer { id: string; action: BlueRule['action']; program
 export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null; /** „Vázlatot is készíthet”: the owner's yes to this text and webshop. */ drafts: boolean }
 /** drafts: true is a yes for exactly the text and webshop beside it. */
 export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean }
+/** A task the owner has saved to use again: the text goes into the field, nothing starts by itself. */
+export interface BlueRecipe { id: string; title: string; task: string }
 export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
@@ -484,6 +488,9 @@ export interface WorkspaceApi {
     scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
     scheduleTurn(id: string, on: boolean): Promise<void>
     scheduleRemove(id: string): Promise<void>
+    recipeAdd(recipe: { title: string; task: string }): Promise<void>
+    recipeRename(id: string, title: string): Promise<void>
+    recipeRemove(id: string): Promise<void>
     digestSeen(): Promise<void>
     /** Finds earlier conversations: "mit csináltunk múlt héten a kosárral". */
     history(query: string): Promise<BlueHistoryHit[]>

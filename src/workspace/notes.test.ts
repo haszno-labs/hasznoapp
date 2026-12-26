@@ -8,7 +8,7 @@ const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state:
 const base: BlueState = {
   supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machineAccounts: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false, machineAnswers: false, machineTerminal: false, goals: '', answers: [], asks: [], starts: [], tidy: null,
   suggestions: [{ id: 's1', at: '2026-12-24T06:00:00Z', shop: null, page: null, title: 'Képek', why: 'Nagyok.', task: 'Kicsinyítsd.', sawMachine: false }],
-  daily: false, phone: { on: false, link: 'off', note: null, address: '' }, attachCommand: '', memories: [], rules: [], offers: [], schedules: [], digest: null, limit: null, mini: false, awake: true
+  daily: false, phone: { on: false, link: 'off', note: null, address: '' }, attachCommand: '', memories: [], rules: [], offers: [], schedules: [], recipes: [], digest: null, limit: null, mini: false, awake: true
 }
 const agent = { id: 'w1', title: 'bolt', where: '~/bolt', kind: 'question' as const, text: 'Mehet?' }
 

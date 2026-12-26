@@ -27,8 +27,8 @@ export const SCHEDULES_MAX = 20
 /** So that a misled BLUE cannot fill the list. */
 export const PROPOSALS_MAX = 5
 export const CATCH_UP_MS = 3 * 3_600_000
-const TITLE_MAX = 80
-const TASK_MAX = 2000
+export const TITLE_MAX = 80
+export const TASK_MAX = 2000
 const FILE_MAX = 200_000
 
 type Why = 'title' | 'task' | 'long' | 'secret' | 'shop' | 'days' | 'time' | 'full' | 'waiting' | 'same' | 'gone' | 'account'
@@ -50,20 +50,26 @@ const SHOWN: Record<Why, string> = {
 type Fields = Pick<Schedule, 'title' | 'task' | 'shop' | 'days' | 'time'>
 const tidy = (v: unknown): string => noFiles(visible(cleanText(v, 10_000))).trim()
 
-function check(input: ScheduleInput): { why: Why } | Fields {
+/** A title and a task as they may be kept, or why not. */
+export function checkWords(input: { title?: unknown; task?: unknown }): { why: 'title' | 'task' | 'long' | 'secret' } | { title: string; task: string } {
   const title = oneLine(tidy(input.title)).trim()
   if (!title) return { why: 'title' }
   const task = tidy(input.task)
   if (!task) return { why: 'task' }
   if (title.length > TITLE_MAX || task.length > TASK_MAX) return { why: 'long' }
   const plain = `${title}\n${task}`.normalize('NFKC').replace(/\p{Cf}/gu, '')
-  if (hideSecrets(plain) !== plain) return { why: 'secret' }
+  return hideSecrets(plain) !== plain ? { why: 'secret' } : { title, task }
+}
+
+function check(input: ScheduleInput): { why: Why } | Fields {
+  const words = checkWords(input)
+  if ('why' in words) return words
   const none = input.shop === null || input.shop === undefined || input.shop === ''
   if (!none && !(typeof input.shop === 'string' && /^[\w.-]{1,40}$/.test(input.shop))) return { why: 'shop' }
   const days = input.days
   if (!Array.isArray(days) || !days.length || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return { why: 'days' }
   if (typeof input.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(input.time)) return { why: 'time' }
-  return { title, task, shop: none ? null : (input.shop as string).toLowerCase(), days: [...new Set(days as number[])].sort(), time: input.time }
+  return { ...words, shop: none ? null : (input.shop as string).toLowerCase(), days: [...new Set(days as number[])].sort(), time: input.time }
 }
 
 // ── When ────────────────────────────────────────────────────────────────────
