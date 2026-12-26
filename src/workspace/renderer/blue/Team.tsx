@@ -10,7 +10,7 @@ import { BlueMark, moodOf, type Mood } from './BlueMark'
 import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
 import { clock, hasChanges, turns, whoName } from './model'
 import { Offers } from './Offer'
-import { Btn, Composer, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
+import { Btn, Composer, ContextLine, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
 import { Ideas } from './Ideas'
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
@@ -133,6 +133,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       {!past && !state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}
       {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <Limit text={state.limit} />}
+      {!past && <ContextLine context={state.context} />}
       {/* Next messages BLUE offers. They only go into the box, and never stand beside an ask, whose yes is on its card. */}
       {!past && alive && !unborn && !state.asks.length && !!run.prompts?.length && <div role="group" aria-label="BLUE javasolt üzenetei" className="flex flex-wrap gap-2">
         {run.prompts.map((p) => <Btn key={p} quiet title="Az üzenetmezőbe teszi, nem küldi el" className="h-auto! py-2 text-left whitespace-normal ring-1 ring-input [overflow-wrap:anywhere]"

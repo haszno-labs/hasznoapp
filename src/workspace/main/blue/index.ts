@@ -14,6 +14,7 @@ import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type Sho
 import { createCheck, createGh, type CheckMark, type Checked } from './check'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
 import type { Chat } from './chat'
+import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type Shrink } from './made-video'
@@ -394,7 +395,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), mini: deps.extra?.state().mini ?? false,
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -415,6 +416,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     rmSync(path.join(dir, 'ready'), { force: true })
     // What BLUE wrote at the end of its turn: before "done", so that it is there when the app looks.
     if (agent.id === BLUE_ID) settings.hooks.Stop = [{ hooks: [{ type: 'command', command: answerHook(dir) }] }]
+    Object.assign(settings.hooks, compactHooks(dir))
+    put('compact.txt', summaryWords(agent.id === BLUE_ID))
     put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
     put('system.txt', o.system)
     put('task.txt', noFiles(o.task))
@@ -2871,6 +2874,40 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
     } catch (err) { main.log('blue: watch', err) } finally { looking = false }
   }
+  /** The state up to which the records are written (compact.ts), and what was last seen of BLUE's conversation. */
+  let briefed = -1, context: BlueState['context'] = null
+  /** BLUE was told to compact, and the figure has not dropped since. */
+  let compacted = false
+  /** For the owner: only once it says something. */
+  const contextNow = (): BlueState['context'] => context && (context.compacting || context.used >= FULL_PCT) ? context : null
+  function lookAtContext(): void {
+    const r = run()
+    if (!r || r.state === 'stopped' || starting || disposed) return
+    try {
+      if (briefed !== changes) {
+        for (const a of r.agents) if (a.state !== 'stopped') writeBrief(dirOf(r.id, a.id), a.id === BLUE_ID ? blueBrief({ run: r, asks, saves: ownSaves(r.id) }) : workerBrief(r, a))
+        briefed = changes
+      }
+    } catch (err) { main.log('blue: brief', err) }
+    const shown = JSON.stringify(contextNow())
+    context = contextIn(dirOf(r.id, BLUE_ID), context ?? null)
+    if (JSON.stringify(contextNow()) !== shown) show()
+    if (context.used < FULL_PCT) compacted = false
+    else if (!compacted && !context.compacting && inHand === 0 && rests()) compactNow(r)
+  }
+  /** Nobody waits for BLUE and it waits for nobody's answer. Someone on the phone page is about to write. The wait is shorter than the
+   *  five minutes a prompt cache lives, so that the summary is still made from it. */
+  const rests = (): boolean => run()?.state === 'running' && !asks.length && !starts.size && !thinkingUp && !phone?.watched() && run()?.agents.find((a) => a.id === BLUE_ID)?.state === 'idle' && !midTurn()
+    && now() - Math.max(turnEnded(), liveOf(BLUE_ID).toldAt) >= QUIET_MS
+  /** Not by tell(): no turn begins, so nothing would ever put "working" right again. A message on its way goes first (inHand); one that
+   *  comes later is typed as always, and Claude Code answers it when it is done. */
+  function compactNow(r: BlueRun): void {
+    const pane = r.agents.find((a) => a.id === BLUE_ID)?.pane
+    if (!pane || !panels) return
+    compacted = true
+    // Not the moment: it is tried again. Not taken: only once the figure has dropped.
+    void hold(() => panels!.command(pane, '/compact', () => run()?.id === r.id && inHand === 1 && rests())).then((typed) => { if (!typed) compacted = false }, (err) => main.log('blue: compact', err))
+  }
   /** Only the time of one file is read. */
   function answerSoon(): void {
     const r = run()
@@ -2880,6 +2917,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (ticker) clearInterval(ticker)
     ticker = setInterval(() => {
       void look()
+      lookAtContext()
       if (phone?.watched()) for (const ms of BETWEEN_MS) setTimeout(answerSoon, ms).unref()
     }, TICK_MS)
     ticker.unref()
@@ -2898,6 +2936,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     upstream = null
     terminal = null
     ideaRounds = 0
+    context = null
+    compacted = false
     const r = saved.run
     if (r) {
       rmSync(path.join(root, 'runs', r.id), { recursive: true, force: true })

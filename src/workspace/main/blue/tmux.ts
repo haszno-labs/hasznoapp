@@ -1,7 +1,7 @@
 // The team's panels: one tmux session on our own server (`tmux -L haszno-blue`), so the owner can also attach from any terminal.
 import { spawn } from 'node:child_process'
 import { layoutFor, parsePanes, TMUX_SOCKET } from './logic'
-import { inputText, standing } from './machine'
+import { cannotType, inputText, standing } from './machine'
 
 const SESSION = 'blue'
 const TIMEOUT = 5000
@@ -18,6 +18,9 @@ export interface Panels {
   list(): Promise<Map<string, boolean>>
   /** Pastes the text as one message and presses Enter. sending runs right before that key: what fails until then was surely not sent. */
   type(pane: string, text: string, sending?: () => void): Promise<void>
+  /** Types a command of the program itself, such as /compact, and sends it off: only into an empty input line, while nothing is asked there,
+   *  nobody reads back and `may` holds. False: this was not the moment. Throws when the panel did not take it. It never stays in the line. */
+  command(pane: string, text: string, may: () => boolean): Promise<boolean>
   /** One key, for a choice on the screen. */
   press(pane: string, key: 'Up' | 'Down' | 'Enter'): Promise<void>
   read(pane: string, lines: number): Promise<string>
@@ -65,7 +68,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
   }
   // One paste at a time in a panel: two messages must not run into each other in the same input line. The others need not wait.
   const typing = new Map<string, Promise<unknown>>()
-  function inTurn(pane: string, work: () => Promise<void>): Promise<void> {
+  function inTurn<T>(pane: string, work: () => Promise<T>): Promise<T> {
     const job = (typing.get(pane) ?? Promise.resolve()).then(work)
     const over = job.catch(() => undefined).then(() => { if (typing.get(pane) === over) typing.delete(pane) })
     typing.set(pane, over)
@@ -109,6 +112,32 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       await leaveScrollback(pane)
       sending?.()
       await run(['send-keys', '-t', pane, 'Enter'])
+    }),
+    command: (pane, text, may) => inTurn(pane, async () => {
+      const screen = (): Promise<string> => run(['capture-pane', '-p', '-e', '-t', pane])
+      const stands = async (): Promise<string> => standing(inputText('claude', await screen().catch(() => '')) ?? '', text)
+      // Left there it would swallow the next message as its own argument. A letter typed behind it just now goes with it.
+      const takeBack = (): Promise<string> => run(['send-keys', '-t', pane, 'C-u'])
+      if ((await run(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0' || cannotType('claude', await screen()) || !may()) return false
+      const buffer = `haszno-${++buffers}`
+      await run(['load-buffer', '-b', buffer, '-'], text)
+      await run(['paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane])
+      let seen = 0
+      for (const until = Date.now() + 1000; seen < 2 && Date.now() < until;) {
+        await pause(40)
+        seen = await stands() === 'only' ? seen + 1 : 0
+      }
+      const now = may()
+      if (seen === 2 && now) {
+        await run(['send-keys', '-t', pane, 'Enter'])
+        for (const until = Date.now() + 1000; Date.now() < until;) {
+          await pause(40)
+          if (await stands() === 'none') return true
+        }
+      }
+      await takeBack()
+      if (!now) return false
+      throw new Error(`tmux: the panel did not take ${text}`)
     }),
     press: (pane, key) => inTurn(pane, async () => {
       await leaveScrollback(pane)
