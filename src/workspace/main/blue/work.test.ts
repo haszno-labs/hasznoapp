@@ -361,6 +361,19 @@ test('the pull request of the checked-out branch comes from GitHub beside the li
   assert.equal(asked.length, 3)
 }))
 
+test('a check GitHub never started does not make a piece of work red', { skip }, sandbox(async ({ repo, git, write, commit, trees, work }) => {
+  git(repo, 'remote', 'add', 'origin', 'https://github.com/pelda/munka.git')
+  const t = await trees.create(repo, 'Egy')
+  write(t.path, 'c.txt')
+  commit(t.path)
+  const never = { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/pelda/munka/actions/runs/1/job/2' }
+  let changed = 0
+  const w = work({ gh: async () => async (args) => JSON.stringify(args[0] === 'api' ? { jobs: [{ id: 2, status: 'completed', conclusion: 'failure', steps: [], runner_id: 0, runner_name: '' }] } : [pr(7, { statusCheckRollup: [never] })]), changed: () => { changed++ } })
+  await w.list([], LONG)
+  await until(() => changed === 1)
+  assert.equal((await w.list([], LONG))[0]!.work.pull!.checks, 'no-checks')
+}))
+
 /** The computer's agents: what was opened, and how the next opening ends. */
 function computer(): { m: Machine; agents: MachineAgent[]; opened: Parameters<Machine['open']>[0][]; next: { fail?: Error; wait?: Promise<void>; folders?: () => string[] } } {
   const agents: MachineAgent[] = [], opened: Parameters<Machine['open']>[0][] = [], next: { fail?: Error; wait?: Promise<void>; folders?: () => string[] } = {}
