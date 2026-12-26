@@ -47,7 +47,7 @@ export function lpArgs(printer: string, file: string): string[] {
   return ['-d', printer, '--', file]
 }
 
-/** Printer must be one CUPS reported (names come from getPrintersAsync). */
+/** Printer must be one the system reported (names come from getPrintersAsync). */
 export function isKnownPrinter(printer: string | null, known: readonly string[]): printer is string {
   return !!printer && known.includes(printer)
 }

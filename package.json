@@ -12,7 +12,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build-workspace.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-workspace.mjs && node scripts/build-label-page.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p src/workspace/renderer/tsconfig.json",
     "test": "pnpm build && node --test \"dist/**/*.test.js\"",
     "start": "pnpm build && electron .",
@@ -35,6 +35,7 @@
     "electron-builder": "26.15.3",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.92.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
@@ -46,6 +47,9 @@
       "esbuild",
       "node-pty",
       "@parcel/watcher"
+    ],
+    "ignoredOptionalDependencies": [
+      "@napi-rs/canvas"
     ]
   },
   "desktopName": "hasznoapp.desktop"

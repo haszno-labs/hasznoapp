@@ -26,7 +26,8 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Értesítések** új rendelésről és új üzenetről, olvasatlan-számlálóval az ikonon.
   Linuxon a számláló a tálcaikonon is látszik (GNOME alatt a tálcához AppIndicator-bővítmény kell; Ubuntun alapból megvan).
 - **Indító-műveletek** (Linux): az ikonra jobb gombbal kattintva **Rendelések**, **Üzenetek**, **Termékek és árazás**.
-- **Címkenyomtatás:** a szállítási címke egyenesen a kiválasztott nyomtatóra megy (Linux és macOS, CUPS).
+- **Címkenyomtatás:** a szállítási címke mentés nélkül, egyenesen a kiválasztott nyomtatóra megy, a saját méretében (Windows, Linux, macOS).
+  Beállítások → **Címkék közvetlen nyomtatása** és **Címkenyomtató**. Ha nem sikerül, a címke megnyílik.
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
