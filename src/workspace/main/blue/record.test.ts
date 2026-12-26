@@ -691,3 +691,29 @@ within('Codex: the record its real program holds open, not a helper\'s; two that
   for (const [i, words] of [['-C', 'mcp-server'], ['--cd=mcp-server'], ['-m', 'x', 'javítsd', 'app-server']].entries()) { b.process(20 + i, { cmd: ['/x/codex', ...words], files: [other] }); assert.deepEqual(await codex(20 + i), ['owner: más'], words.join(' ')) }
   for (const pid of [4, 5, 6, 10, 11, 12, 13, 14]) assert.deepEqual(await codex(pid), ['screen: a képernyő'], String(pid))
 })
+
+within('how full the context is: the last step counts, not a helper; the size only where it was noted', async (b) => {
+  const step = (used: number, more: object = {}): string => agent('x', { message: { role: 'assistant', content: [], usage: { input_tokens: 2, cache_creation_input_tokens: 398, cache_read_input_tokens: used - 400, output_tokens: 900 } }, ...more })
+  const compact = line({ type: 'system', subtype: 'compact_boundary' })
+  b.process(1); b.session(1, S1)
+  const at = (...lines: string[]) => { b.record(S1, lines); return b.records.context(panel(1)) }
+  assert.deepEqual(await at(user('a'), step(50_000), step(90_400), step(7000, { isSidechain: true }), user('"usage": "compact_boundary"')), { used: 90_400 })
+  const noted = path.join(b.home, '.config', 'haszno', 'context-window', S1)
+  b.put(noted, '400000\n')
+  assert.deepEqual(await b.records.context(panel(1)), { used: 90_400, max: 400_000 })
+  // Of another model: less than what is in it.
+  b.put(noted, '1000')
+  assert.deepEqual(await b.records.context(panel(1)), { used: 90_400 })
+  assert.equal(await at(step(90_400), compact, user('tovább')), undefined)
+  assert.deepEqual(await at(step(90_400), compact, step(12_000), user('x'.repeat(600_000))), { used: 12_000 })
+  assert.equal(await at(user('a')), undefined)
+  assert.equal(await b.records.context(panel(undefined)), undefined)
+  assert.deepEqual(b.seen, [])
+})
+
+within('Codex tells the size of its context itself', async (b) => {
+  const count = (total: number): string => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 9_000_000 }, last_token_usage: { total_tokens: total }, model_context_window: 258_400 } } })
+  const file = b.put(path.join(b.root, 'rollout-1.jsonl'), `${count(10)}\n${count(64_600)}\n${JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: null } })}\n`)
+  b.process(1, { cmd: ['codex'], files: [file] })
+  assert.deepEqual(await b.records.context(panel(1, { kind: 'codex' })), { used: 64_600, max: 258_400 })
+})

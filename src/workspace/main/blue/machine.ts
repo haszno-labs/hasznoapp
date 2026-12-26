@@ -36,7 +36,11 @@ export interface MachineAgent {
   /** The cue profile and the account a Claude Code runs with; absent when unknown. */
   profile?: string
   account?: string
+  /** Where its work runs now, when that is not this computer. */
+  place?: Place
 }
+/** cloud: a session in Anthropic's cloud that the panel only shows. server, vercel: a check or a worker it has started runs there. */
+export type Place = 'cloud' | 'server' | 'vercel'
 export interface MachineDeps {
   tmux: string | null
   fcc: string | null
@@ -134,8 +138,17 @@ export function codexWords(shell: string): string[] {
 
 export const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{session_name}:#{window_index}.#{pane_index}', '#{b:pane_current_path}', '#{pane_current_path}', '#{@haszno_blue}', '#{pane_title}'].join(TMUX_SEP)
 
+/** Haszno's own scripts that wait here while the work runs elsewhere. remote-check.sh goes on to vercel-check.sh when the server is full. */
+const ELSEWHERE: Record<string, Place | undefined> = { 'remote-check.sh': 'server', 'server-worker.sh': 'server', 'vercel-check.sh': 'vercel' }
+/** Only among the options before the first other word: a task may have the same letters in it. */
+function inCloud(args: string): boolean {
+  const words = args.split(/\s+/), at = words.findIndex((w) => w.split('/').at(-1) === 'claude') + 1, end = words.findIndex((w, i) => i >= at && !w.startsWith('-'))
+  return words.slice(at, end < 0 ? undefined : end).some((w) => w === '--cloud' || w.startsWith('--cloud='))
+}
+
 /** Which agent has the terminal of a panel right now. One in the background or suspended leaves the shell in front, and a shell would run our text. */
-export function agentsByProcess(ps: string): (pid: number) => { kind: 'claude' | 'codex'; pid: number } | null {
+export function agentsByProcess(ps: string): (pid: number) => { kind: 'claude' | 'codex'; pid: number; place?: Place } | null {
+  const places = new Map<number, Place>()
   const children = new Map<number, number[]>()
   const kinds = new Map<number, 'claude' | 'codex'>()
   for (const line of ps.split('\n')) {
@@ -148,6 +161,21 @@ export function agentsByProcess(ps: string): (pid: number) => { kind: 'claude' |
     const program = /^(node|bun|sh|bash)$/.test(first ?? '') ? second : first
     const kind = program === 'claude' || program === 'codex' ? program : null
     if (kind && m[3].includes('+') && !m[3].startsWith('T')) kinds.set(pid, kind)
+    const place = kind === 'claude' ? inCloud(m[4]) ? 'cloud' : undefined : ELSEWHERE[program ?? '']
+    if (place) places.set(pid, place)
+  }
+  /** What it has started is looked through too: of several places the one that is reached last counts. */
+  const placeOf = (root: number): { place?: Place } => {
+    const seen = new Set<number>(), next = [root], all = new Set<Place>()
+    for (let pid = next.shift(); pid !== undefined; pid = next.shift()) {
+      if (seen.has(pid)) continue
+      seen.add(pid)
+      const place = places.get(pid)
+      if (place && (place !== 'cloud' || pid === root)) all.add(place)
+      next.push(...children.get(pid) ?? [])
+    }
+    const place = (['cloud', 'vercel', 'server'] as const).find((p) => all.has(p))
+    return place ? { place } : {}
   }
   return (root) => {
     const seen = new Set<number>()
@@ -156,7 +184,7 @@ export function agentsByProcess(ps: string): (pid: number) => { kind: 'claude' |
       if (seen.has(pid)) continue
       seen.add(pid)
       const kind = kinds.get(pid)
-      if (kind) return { kind, pid }
+      if (kind) return { kind, pid, ...placeOf(pid) }
       next.push(...children.get(pid) ?? [])
     }
     return null

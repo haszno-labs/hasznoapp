@@ -4,13 +4,15 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { BlueWaiting, BlueWork, BlueWorkPull } from '../../types'
+import type { ContextUse } from './context'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 import { accountName, outwardName, withoutPlaces } from './outward'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
   /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
-  /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string }
+  /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string
+  /** How full its context is. */ context?: ContextUse; /** Where its work runs, when not on this computer. */ place?: MachineAgent['place'] }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
@@ -96,7 +98,7 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
     const known = words ? about(a) : {}
     const project = outwardName(known.project, 80), doing = told(withoutPlaces(short(oneLine(visible(cleanText(known.doing ?? '', 500))))), 160), account = words ? accountName(a.account) : null
     const state = stateOf(a)
-    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' ? { chat: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}) }
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' ? { chat: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}), ...(a.place ? { place: a.place } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
