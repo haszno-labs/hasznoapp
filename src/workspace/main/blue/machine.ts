@@ -14,6 +14,7 @@ import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from
 import { hideSecrets } from './hide'
 import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
+import { typeSlash, type SlashTo } from './slash'
 import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
 import { as, because, whyOf } from './sent'
 
@@ -69,6 +70,9 @@ export interface Machine extends Shells {
    *  cue's mailbox instead, when it has one ('mail'): at once, and what stands in the line stays. Not for the owner's own words:
    *  Claude Code tells the agent that such a message is not from its user. */
   send(id: string, text: string, alive?: () => boolean, mail?: boolean): Promise<void | 'mail'>
+  /** Runs a slash command in that very agent, once (slash.ts). Only the owner's own tap or key may lead here: never BLUE, another
+   *  agent, the `blue` command or a schedule. args as slashArgs() gives them. */
+  slash(to: SlashTo, name: string, args: string, alive: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
   open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
@@ -122,7 +126,7 @@ const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 /** Printed after the new panel's program has left; a shell stays, so that what it said can still be read. */
 const ENDED = '[haszno: program ended]'
 const STOPPED = 'Stopped before the task was given.'
-const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
+export const QUESTION = 'It is asking its owner a question; only the owner may answer that.'
 
 /**
  * How Codex is started, as words for the owner's shell. Its newer versions keep the conversations of all panels in one
@@ -204,7 +208,7 @@ export function parseWorkers(status: string): MachineAgent[] {
 }
 
 // eslint-disable-next-line no-control-regex
-const plain = (s: string): string => s.replace(/\x1b\[[0-9;:]*m/g, '')
+export const plain = (s: string): string => s.replace(/\x1b\[[0-9;:]*m/g, '')
 const INPUT = { claude: /^\s*[│|]?\s*❯/, codex: /^\s*[│|]?\s*›/ }
 /** From the first column on: what an agent shows, such as another box, is indented. */
 const RULE = /^[─━╭╰]{8}/
@@ -243,7 +247,7 @@ function inputBox(kind: 'claude' | 'codex', screen: string): { shown: string[]; 
   const shown = lines.slice(at, end).map((l) => plain(l.replace(HINT_CURSOR, '').replace(HINT_REST, '')))
   return { shown, hidden }
 }
-const rowsOf = (kind: 'claude' | 'codex', screen: string): number => {
+export const rowsOf = (kind: 'claude' | 'codex', screen: string): number => {
   const box = inputBox(kind, screen)
   return box ? box.shown.length + box.hidden : 0
 }
@@ -686,6 +690,24 @@ export function createMachine(deps: MachineDeps): Machine {
     },
     same: async (to) => (await (to.kind === 'worker' ? workers() : panels())).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
     send,
+    slash: (to, name, args, alive) => inTurnOf(`${dir} ${to.id} send`, () => inPanel(to.id, async () => {
+      const there = async (): Promise<MachineAgent | undefined> => (await panels()).find((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid)
+      const agent = await there().catch(as('unseen'))
+      if (!agent || agent.kind !== 'claude' || !agent.pid) throw because('gone', new Error('There is no such agent on this computer now.'))
+      const { server, pane } = split(agent.id)
+      await typeSlash({
+        screen: () => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]),
+        scrolled: () => scrolling(server, pane),
+        state: async () => (await withState(agent)).state,
+        same: async () => !!await there(),
+        async paste(text) {
+          const buffer = `haszno-blue-${randomUUID()}`
+          await tmux(server, ['load-buffer', '-b', buffer, '-', ';', 'paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane], text)
+            .catch(async (err) => { await tmux(server, ['delete-buffer', '-b', buffer]).catch(() => undefined); throw err })
+        },
+        keys: async (...keys) => { await tmux(server, ['send-keys', '-t', pane, ...keys]) }
+      }, name, args, alive, (line, rows) => lastTyped.set(`${dir} ${agent.id}`, { pid: agent.pid, line: inOneLine(line), rows }))
+    })),
     folder: workFolder,
     async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')

@@ -265,6 +265,8 @@ export interface BlueSchedule { id: string; title: string; task: string; shop: s
 export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean }
 /** A task the owner has saved to use again: the text goes into the field, nothing starts by itself. */
 export interface BlueRecipe { id: string; title: string; task: string }
+/** What the owner can run with a slash. from: a skill, a command file, the program's own, or a recipe of BLUE's. */
+export interface BlueCommand { /** Without the slash. */ name: string; /** One line. */ what?: string; /** For the arguments. */ hint?: string; from: 'skill' | 'command' | 'program' | 'recipe' }
 export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
@@ -453,6 +455,8 @@ export interface WorkspaceApi {
     machineRead(id: string): Promise<string>
     /** The owner's own words, sent as they are. queued: the panel is busy, it is tried again. */
     machineSay(id: string, text: string): Promise<'sent' | 'queued'>
+    /** What can be run with a slash: in the panel of that agent, or null for BLUE's own box. */
+    commands(agent: string | null): Promise<BlueCommand[]>
     machineInterrupt(id: string): Promise<void>
     /** Brings the panel to the owner's terminal. */
     machineShow(id: string): Promise<void>

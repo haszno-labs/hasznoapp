@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { readFile as readNote, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
@@ -56,6 +56,9 @@ import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, setupOf, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
+import { createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
+import { ARGS_MAX, slashArgs, slashError } from './slash'
+import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
@@ -3351,7 +3354,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (photo) keepNewest()
     if (file) keepFiles()
   }
-  main.handle('blue.start', (goal, shop) => start(goal, shop))
+  // ── What the owner runs with a slash ────────────────────────────────────
+  // Three things lead here, all of them the owner's own tap or keys: the phone's 'slash', the two fields of BLUE in this window, and
+  // the field of one agent there. Never what BLUE, another agent, the `blue` command or a schedule says: their words are words.
+
+  const commands = createCommands({ home: homedir(), config: teamEnv(process.env).CLAUDE_CONFIG_DIR })
+  /** BLUE's own list: the recipes, and with the whole-computer switch the skills it can have an agent started for. */
+  async function ownCommands(maxAge?: number): Promise<OwnCommand[]> {
+    await ready
+    if (saved.machine) await projectNames()
+    const mine = activeAccount(), projects = (seenProjects?.all ?? []).flatMap((p) => { const name = short(p.path, 500) === p.path ? outwardName(p.name, 80) : null; return name ? [{ name, path: p.path }] : [] })
+    return commands.own({ recipes: [...mine ? keeper.recipes.list(mine) : [], ...RECIPES], projects: saved.machine ? projects : null, maxAge })
+  }
+  /** What BLUE gets in place of /name args: the words of the recipe, or a task to start an agent with the skill. BLUE has no commands
+   *  itself. Null: there is no such command now. */
+  async function ownWords(text: string): Promise<string | null> {
+    const asked = parseSlash(text), its = asked && (await ownCommands(0)).find((c) => c.name === asked.name)
+    if (!its) return null
+    const words = its.message(asked.args)
+    if (words.length > 4000) throw new UserError('Ez így túl hosszú. Írj kevesebbet a parancs után.')
+    return words
+  }
+  const typedHere = async (text: unknown): Promise<unknown> => typeof text === 'string' ? await ownWords(text) ?? text : text
+  main.handle('blue.commands', async (id): Promise<BlueCommand[]> => {
+    if (id === null) return (await ownCommands()).map(({ message: _message, ...c }) => c)
+    const which = agentId(id), to = (await (await ownersMachine()).list()).find((a) => a.id === which)
+    return to ? commands.of(to) : []
+  })
+
+  main.handle('blue.start', async (goal, shop) => start(await typedHere(goal), shop))
   main.handle('blue.survey', (shop) => start(SURVEY_TASK, shop, 'owner', true))
   main.handle('blue.suggestion', async (id, take): Promise<void> => {
     await ready
@@ -3436,7 +3467,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       .catch((err) => main.log('blue: daily', err))
   }, 10 * 60_000)
   daily.unref()
-  main.handle('blue.say', (text) => say(text))
+  main.handle('blue.say', async (text) => say(await typedHere(text)))
 
   // The `blue` command of the owner's other agents; open only while the owner allows it.
   let control: { close(): void } | null = null
@@ -3746,6 +3777,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     seenFar = null
   }
+  const NO_COMMAND = 'Ez a parancs már nincs meg a gépen, ezért nem futott le.'
+  /** A command the owner picked on the phone from the list the app has sent. To an agent it goes as it is, so its name must still be
+   *  on the disk; for BLUE it becomes a message. */
+  async function runThere(id: string, text: string, alive: () => boolean): Promise<void> {
+    const key = access.get()?.token
+    const may = (): boolean => alive() && !!key && access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
+    if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról írj az ügynököknek.')
+    const m = await machine(), asked = parseSlash(text)
+    const to = (await m.list()).find((a) => a.kind === 'claude' && taskId(a) === id)
+    if (!to) throw new UserError('Ez az ügynök már nincs ott.')
+    if (!asked || !(await commands.of(to, 0)).some((c) => c.name === asked.name)) throw new UserError(NO_COMMAND)
+    try { await m.slash(to, asked.name, slashArgs(asked.args), may) } catch (err) {
+      main.log('blue: phone slash', err)
+      throw new UserError(slashError(err))
+    }
+    seenFar = null
+  }
   /** Where the status line Haszno has set up notes how large each Claude Code's context window is. */
   const windows = path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), '.config'), 'haszno', 'context-window')
   const contexts = createContexts<MachineAgent>({ read: (a) => records.context(a), now })
@@ -3761,14 +3809,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   const records = createRecords({ home: homedir(), windows, read: async (id) => (await machine()).read(id) })
   /** The conversation of one panel, for the owner's phone: with the switches a message to it needs, asked again once it was read. */
-  async function chatThere(key: string, id: string, before?: string): Promise<Chat | null> {
+  async function chatThere(key: string, id: string, before: string | undefined, listed: boolean): Promise<Chat | null> {
     const may = (): boolean => access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
     if (!may()) return null
     // The sync before this has just looked at the panels.
     const a = (seenFar && now() - seenFar.at < FAR_MS ? seenFar.agents : await (await machine()).list()).find((x) => x.kind !== 'worker' && taskId(x) === id)
     if (!a || !may()) return null
     const chat = before === undefined ? await records.chat(a) : await records.older(a, before)
-    return may() ? chat : null
+    const can = chat && listed && before === undefined ? await commands.of(a) : []
+    return !may() ? null : can.length ? { ...chat!, commands: can } : chat
   }
   /** The owner's stop button beside one agent on the phone. A panel gets one Escape and stays open; an fcc-worker and a member of the team end. */
   async function haltOne(id: string, alive: () => boolean): Promise<void> {
@@ -3997,6 +4046,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const to = (await m.list()).find((a) => a.id === which)
     if (!to) throw new UserError(NOT_SENT)
     const began = ownerEra
+    // Any command, not only those of the list: it is their own computer. But exactly the one they wrote, and never later, when nobody looks.
+    const asked = to.kind === 'claude' && to.pid !== undefined ? parseSlash(text) : null
+    if (asked) {
+      const args = slashArgs(asked.args)
+      if (asked.args.length > ARGS_MAX) throw new UserError(`A parancs után legfeljebb ${ARGS_MAX} karakter fér el.`)
+      try { await hold(() => m.slash(to, asked.name, args, () => ownerEra === began)) } catch (err) { main.log('blue: slash', err); throw new UserError(slashError(err)) }
+      return 'sent'
+    }
     try {
       await hold(() => m.send(which, text, () => ownerEra === began))
       return 'sent'
@@ -4088,7 +4145,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     fetch: deps.fetch ?? access.fetch ?? fetch,
     now: Date.now,
     later: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => clearTimeout(t) },
-    async view(key) {
+    async view(key, listed) {
       await ready
       expire()
       // A run of another account is nothing this key may hear of.
@@ -4104,6 +4161,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Names like those of the panels: with the second switch only.
       const names = mine && phoneWords() ? await projectNames() : []
       const apart = mine && looked && phoneWords() ? await farWork() : []
+      // Nobody has the page open: then the disk is looked at rarely.
+      const can = listed && asked ? ownForPhone(await ownCommands(phone?.watched() ? undefined : 5 * 60_000)) : []
       // The owner may have switched off while the computer was looked at: what was read before stays here.
       const context = mine && saved.run ? await blueContext(saved.run) : undefined
       const words = mayRead()
@@ -4130,7 +4189,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const own = words ? ownPulls() : []
       const standings = mine && words ? allRepos.forPhone() : []
       const tries = triesForPhone(saved.tries, account(key), words, now())
-      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesFiles: true, ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesFiles: true, ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...(words && can.length ? { commands: can } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
       // Also between two tasks, and before the other questions: nobody but the owner can help here.
       const signIns = saved.machine ? logins.questions(account(key), { lead, words: read, watched: phone?.watched() === true }) : []
       if (signIns.length) delete state.prompts
@@ -4189,6 +4248,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       if (c.kind === 'choose') return chooseThere(c.ask!, c.text, alive)
       if (c.kind === 'tell') return tellThere(c.ask!, c.text, alive)
+      if (c.kind === 'slash' && c.ask) return runThere(c.ask, c.text, alive)
       if (c.kind === 'try') return answerTry(c, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
       if (c.kind === 'update') {
@@ -4199,6 +4259,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
       if (c.kind === 'stop') return stop()
+      if (c.kind === 'slash') {
+        if (!key || !tidyAfar(key)) throw new UserError('A gépen ki van kapcsolva, hogy telefonról parancsot indíts.')
+        const words = await ownWords(c.text)
+        if (words === null) throw new UserError(NO_COMMAND)
+        return pass(words, null, 'phone', () => alive() && tidyAfar(key))
+      }
       let photo: Photo | undefined
       if (c.picture) {
         if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')

@@ -1,5 +1,6 @@
 // A panel's own conversation as the owner's phone shows it: what may stand in it, and what is taken out of its words before
 // they leave the computer. Its words come from the program's own record (record.ts), or from its screen.
+import type { BlueCommand } from '../../types'
 import { short } from './far'
 import { oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
@@ -10,7 +11,8 @@ export type ChatItem = { /** The same between two readings. */ id: string; at?: 
   | ChatTool)
 export interface ChatTool { kind: 'tool'; tool: string; title: string; state: 'working' | 'done' | 'failed'; /** Lines. */ added?: number; removed?: number; input?: string; output?: string }
 export interface Chat { source: 'record' | 'screen'; /** Oldest first. */ items: ChatItem[]; /** Earlier ones were left out. */ more?: true
-  /** …and can be asked for with this mark (record.ts). */ before?: string }
+  /** …and can be asked for with this mark (record.ts). */ before?: string;
+  /** What the owner can run there with a slash (commands.ts); only for a server that takes it. */ commands?: BlueCommand[] }
 
 export const ITEMS_MAX = 200
 /** Of the whole chat as JSON, in bytes; the server takes a little more. */

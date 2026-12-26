@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; commands?: PhoneState['commands']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}) }),
+    view: async (_key, listed) => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}), ...(listed && knobs.commands ? { commands: knobs.commands } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -736,6 +736,68 @@ test('without a write key nothing is asked', async () => {
   await t.on()
   await t.pass(60_000)
   assert.deepEqual([t.sent.length, t.phone.status().link], [0, 'nokey'])
+})
+
+test('a slash command is taken in its own shape only, on one line', () => {
+  const of = (text: unknown, ask: unknown = B): PhoneCommand | null => parseCommand({ id: A, kind: 'slash', text, shop: null, ask })
+  assert.deepEqual(of('/dep  éles  most '), { id: A, kind: 'slash', text: '/dep éles  most', shop: null, ask: B })
+  assert.deepEqual(of('/dep\néles\tmost'), { id: A, kind: 'slash', text: '/dep éles most', shop: null, ask: B })
+  assert.deepEqual(of('/plug:deep:er', null), { id: A, kind: 'slash', text: '/plug:deep:er', shop: null, ask: null })
+  assert.equal(of(`/dep ${'x'.repeat(2000)}`)?.text.length, 2005)
+  for (const no of ['dep', '', ' ', '/', '/ dep', '/../x', '/dep\u001b[A', '/dep\u0003', `/dep ${'x'.repeat(2100)}`, 5, null]) assert.equal(of(no), null, String(no))
+  for (const no of [undefined, 'x', 5, false]) assert.equal(parseCommand({ id: A, kind: 'slash', text: '/dep', shop: null, ask: no }), null)
+})
+
+const RECIPE = { name: 'esti-zaras', what: 'Zárd le a napot.', from: 'recipe' as const }
+test('the list of commands goes only to a server that has said it takes it, and then at once', async () => {
+  const t = rig()
+  t.commands = [RECIPE]
+  await t.on()
+  await t.pass(10_000)
+  assert.ok(t.sent.length > 2 && t.sent.every((s) => !s.body.state?.commands))
+  const before = t.sent.length
+  t.respond = () => new Response(JSON.stringify({ commands: [], pollSeconds: 3, slash: true }), { status: 200 })
+  await t.pass(3000)
+  assert.equal(t.sent.length, before + 2)
+  assert.deepEqual(t.sent.at(-1)!.body.state!.commands, [RECIPE])
+  await t.pass(3000)
+  assert.equal(t.sent.at(-1)!.body.state, undefined)
+  // Another key may talk to another server.
+  t.key = 'k2'
+  t.respond = () => answer()
+  await t.pass(10_000)
+  assert.ok(t.sent.filter((s) => s.key === 'k2').every((s) => !s.body.state?.commands))
+})
+
+test('while an old and a new server answer in turn, a refused list costs nothing else', async () => {
+  const t = rig()
+  t.commands = [RECIPE]
+  t.panels = [{ name: 'Ablak', state: 'working' }]
+  t.respond = (s) => s.body.state?.commands ? new Response('{}', { status: 400 }) : new Response(JSON.stringify({ commands: [], pollSeconds: 3, slash: true }), { status: 200 })
+  await t.on()
+  await t.pass(5000)
+  assert.equal(t.phone.status().link, 'connected')
+  const last = t.sent.filter((s) => s.body.state).at(-1)!.body.state!
+  assert.deepEqual([last.commands, last.panels?.length, last.pairsAgain], [undefined, 1, true])
+  assert.ok(t.sent.length < 12)
+})
+
+test('a stop overtakes what BLUE was to run, not what an agent was', async () => {
+  const t = rig()
+  let release!: () => void
+  t.command = (c) => c.kind === 'slash' && c.id === A ? new Promise((done) => { release = done }) : Promise.resolve()
+  const slash = (n: string, ask: string | null): object => ({ id: `${A.slice(0, -1)}${n}`, kind: 'slash', text: '/dep', shop: null, ask })
+  t.respond = () => answer([slash('a', B), slash('1', B), slash('2', null), { id: `${A.slice(0, -1)}3`, kind: 'stop', text: '', shop: null }])
+  await t.on()
+  release()
+  await t.pass(10)
+  assert.deepEqual(t.disk.map((h) => [h.id.at(-1), h.ok]), [['a', true], ['1', true], ['2', false], ['3', true]])
+})
+
+test('a state that is too big goes without the list of commands before anything is lost', () => {
+  const messages = Array.from({ length: 30 }, (_, i) => ({ at: 'x', from: 'BLUE', kind: 'message' as const, text: `${i} ${'a'.repeat(1900)}` }))
+  const state = fitState({ status: 'running', shop: null, goal: 'x', summary: null, agents: [], messages, approvals: 0, asks: [], commands: Array.from({ length: 40 }, (_, i) => ({ name: `c${i}`, what: 'á'.repeat(100), from: 'skill' as const })) }, [])
+  assert.deepEqual([state.commands, state.messages.length], [undefined, 30])
 })
 
 test('a malformed command is no command', () => {

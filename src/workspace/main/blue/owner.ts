@@ -88,6 +88,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
     memory,
     rules,
     schedules,
+    recipes,
     state(account: string | null): { memories: ReturnType<typeof memory.list>; rules: BlueRule[]; offers: BlueRuleOffer[]; schedules: BlueSchedule[]; recipes: BlueRecipe[]; digest: BlueDigest | null } {
       const today = dayOf(date())
       return {
