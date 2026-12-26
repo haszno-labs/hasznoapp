@@ -840,14 +840,14 @@ export function createPhone(deps: PhoneDeps): Phone {
       // After the request under way, so that it cannot bring the link back.
       net = net.then(async () => {
         const token = deps.key()
-        if (!token) return
+        if (!token) throw new Error('unlink without a key')
         const res = await deps.fetch(url(`/api/blue/device?id=${encodeURIComponent(deps.memory.device())}`), {
           method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { authorization: `Bearer ${token}` }
         })
         if (!res.ok) throw new Error(`unlink ${res.status}`)
       }).catch((err) => {
         deps.log('blue: phone off', err)
-        if (!on) show('off', 'A haszno.com-on most nem sikerült törölni a kapcsolatot. A gép már nem fogad üzenetet, a várakozók 5 percen belül lejárnak. A mentett beszélgetések legfeljebb 10 napig maradhatnak ott; ha előbb törölnéd őket, kapcsold be, majd ha már van kapcsolat, kapcsold ki újra.')
+        if (!on) show('off', 'A haszno.com-on most nem sikerült törölni a kapcsolatot. A gép már nem fogad üzenetet, a várakozók 5 percen belül lejárnak. A mentett beszélgetések legfeljebb 10 napig maradhatnak ott; ha előbb törölnéd őket, kapcsold be, majd, ha már van internet, kapcsold ki újra.')
       })
       return net
     },
