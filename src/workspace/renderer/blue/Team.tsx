@@ -139,7 +139,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
         {run.prompts.map((p) => <Btn key={p} quiet title="Az üzenetmezőbe teszi, nem küldi el" className="h-auto! py-2 text-left whitespace-normal ring-1 ring-input [overflow-wrap:anywhere]"
           onClick={() => { setText((t) => t.trim() ? `${t.trimEnd()}\n${p}` : p); box.current?.focus() }}>{p}</Btn>)}
       </div>}
-      {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}
+      {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1} commands={() => api.blue.commands(null)}
         placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
     </div>
   </>

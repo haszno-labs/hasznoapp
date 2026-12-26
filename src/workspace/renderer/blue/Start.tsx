@@ -27,6 +27,8 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
   const [replaced, setReplaced] = useState('')
   const [saved, setSaved] = useState(false)
   const working = busy || state.starting
+  /** What stands there is the owner's own words: neither a recipe as it is nor a command. */
+  const savable = !!goal.trim() && !goal.startsWith('/') && !isRecipe(goal, state.recipes)
   const start = (): void => {
     if (need || working || !goal.trim()) return
     setBusy(true)
@@ -73,15 +75,15 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
         </div>}
         <div>
           <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
-          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4}
+          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4} commands={() => api.blue.commands(null)}
             placeholder="Írd le, mit szeretnél a boltodban.">
             {shops.length > 1 ? <select aria-label="Webshop" value={shop} onChange={(e) => setShop(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
               {shops.map((s) => <option key={s.slug} value={s.slug} className="bg-popover">{s.name}</option>)}</select>
               : <span className="min-w-0 truncate px-2 text-muted-foreground">{shops[0]?.name}</span>}
           </Composer>
-          {!working && (replaced || goal.trim() && !isRecipe(goal, state.recipes)) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+          {!working && (replaced || savable) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
             {replaced && <Btn quiet onClick={() => { fill(replaced); setReplaced('') }} className="flex items-center gap-2 [&_svg]:size-4"><Undo2 aria-hidden />Vissza az előző szöveghez</Btn>}
-            {goal.trim() && !isRecipe(goal, state.recipes) && <SaveRecipe task={goal} onSaved={() => { setSaved(true); box.current?.focus() }} onError={onError} />}
+            {savable && <SaveRecipe task={goal} onSaved={() => { setSaved(true); box.current?.focus() }} onError={onError} />}
           </div>}
           <p role="status" className={saved && goal ? 'mt-2 text-right text-muted-foreground' : 'sr-only'}>{saved && goal && 'Elmentettem a receptjeid közé.'}</p>
           {working && <p role="status" className="mt-2 flex items-center justify-center gap-2 text-muted-foreground"><span aria-hidden className="size-2 rounded-full bg-identity motion-safe:animate-pulse" />BLUE indul, ez eltarthat pár másodpercig.</p>}

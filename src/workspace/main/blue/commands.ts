@@ -351,7 +351,7 @@ export function createCommands(deps: { home: string; /** Of a new agent. */ conf
     /** BLUE's own: the recipes, then the skills a new agent would have, everywhere or in one of the projects. The first of a name counts. */
     async own(o: { recipes: readonly (BlueRecipe & { about?: string })[]; projects: readonly { name: string; path: string }[] | null; maxAge?: number }): Promise<OwnCommand[]> {
       const out = new Map<string, OwnCommand>()
-      for (const [name, r] of recipeNames(o.recipes)) out.set(name, { ...clean({ name, what: r.about ?? (r.task === r.title ? undefined : r.task.trim().split('\n')[0]), hint: '[kiegészítés]', from: 'recipe' }), message: (args) => recipeTask(r.task, args) })
+      for (const [name, r] of recipeNames(o.recipes)) out.set(name, { ...clean({ name, what: r.about ?? (r.task === r.title ? undefined : r.task.trim().split('\n')[0]), from: 'recipe' }), message: (args) => recipeTask(r.task, args) })
       if (!o.projects) return [...out.values()]
       const config = deps.config && path.isAbsolute(deps.config) ? deps.config : standard
       const everywhere = await look(null, config, o.maxAge), theirs = new Map<string, { c: BlueCommand; projects: string[] }>()
