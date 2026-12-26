@@ -1,4 +1,4 @@
-import { BrowserWindow, Notification, dialog, ipcMain, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, Notification, dialog, ipcMain, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
@@ -8,6 +8,7 @@ import { installBlue, type BlueDeps } from './blue'
 import { createEyes } from './blue/eyes'
 import { createFilm } from './blue/film'
 import { createShrink } from './blue/shrink'
+import { linuxOnBattery } from './blue/awake'
 import { createExtras } from './blue/extras'
 import { createStage } from './blue/stage'
 import { installChanges } from './changes'
@@ -96,7 +97,21 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
         }
       }
     },
-    open: () => open('blue')
+    open: () => open('blue'),
+    awake: {
+      blocker: powerSaveBlocker,
+      power: {
+        onBattery: () => process.platform === 'linux' ? linuxOnBattery() : powerMonitor.isOnBatteryPower(),
+        onChange: (listener) => {
+          powerMonitor.on('on-ac', listener)
+          powerMonitor.on('on-battery', listener)
+          return () => {
+            powerMonitor.removeListener('on-ac', listener)
+            powerMonitor.removeListener('on-battery', listener)
+          }
+        }
+      }
+    }
   })
   const blue = installBlue(main, { app, projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, appFolders: terminals.folders, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
   const preview = installPreview(main, () => win, ctx.openExternal)

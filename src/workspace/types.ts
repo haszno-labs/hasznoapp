@@ -249,6 +249,8 @@ export interface BlueState {
   limit: string | null
   /** The small window on top of the screen. */
   mini: boolean
+  /** „Ne aludjon el a gép, amíg BLUE dolgozik”. */
+  awake: boolean
   /** How full BLUE's conversation is, in percent of what fits in before it is summarized, and whether that is happening now. Null while there is nothing to say. */
   context?: { used: number; compacting: boolean } | null
 }
@@ -486,6 +488,7 @@ export interface WorkspaceApi {
     /** Finds earlier conversations: "mit csináltunk múlt héten a kosárral". */
     history(query: string): Promise<BlueHistoryHit[]>
     mini(on: boolean): Promise<void>
+    awake(on: boolean): Promise<void>
     /** null: ready; otherwise what is missing, for the owner. */
     voiceStatus(): Promise<string | null>
     /** WAV, 16 kHz mono, at most 60 s. The text is only for the composer. */

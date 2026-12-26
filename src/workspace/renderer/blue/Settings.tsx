@@ -29,6 +29,11 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
             <span className="mt-1 block text-muted-foreground">Látod, dolgozik-e BLUE, és hány dolog vár rád. Jóváhagyni itt nem lehet.</span></span>
           <Switch checked={state.mini} disabled={!state.supported} onChange={(e) => void api.blue.mini(e.target.checked).catch(onError)} />
         </label>
+        <label className="flex cursor-pointer items-start gap-4 py-4">
+          <span className="min-w-0 flex-1"><span className="font-medium">Ne aludjon el a gép, amíg BLUE dolgozik</span>
+            <span className="mt-1 block text-muted-foreground">A képernyő közben kikapcsolhat. Akkumulátorról nem tartja ébren a gépet, és ha lehajtod a laptop fedelét, az így is elalszik.</span></span>
+          <Switch checked={state.awake} disabled={!state.supported} onChange={(e) => void api.blue.awake(e.target.checked).catch(onError)} />
+        </label>
         <Appearance />
       </div>
     </div>

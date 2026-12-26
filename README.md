@@ -126,6 +126,7 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Ezzel a weboldal vázlatához hozzáadhat és átírhat benne (új oldal, szakasz, szöveg, kép, szín), és új blogvázlatot menthet. Eltávolítani, elrejteni, lecserélni, kiüríteni ilyenkor semmit nem tud, a menühöz, a sablonhoz és meglévő cikkhez nem nyúl, és külső cím nem kerülhet a mentésbe.
   Amihez a jóváhagyásod kellene, azt az app elutasítja, kérdés nélkül: nincs közzététel, ár, rendelés, üzenet, kredit, és a gép, a terminál és a többi ügynök panelje is zárva marad. Legfeljebb 3 munkást indíthat egy futásban, egyszerre kettőt.
   Ha elkészült, értesítést kapsz, és a reggeli összefoglalóban ez áll: **Vázlat kész, nézd át**. Onnan megnyitva látod, **mi változott**, és a weboldal vázlatát vissza is vonhatod; az új blogvázlatot a Hasznóban törölheted.
+- **Ne aludjon el a gép, amíg BLUE dolgozik** (BLUE beállításai, alapból be): amíg BLUE vagy a csapata dolgozik, az app nem hagyja elaludni a gépet; a képernyő közben kikapcsolhat. Ha mindenki pihen vagy rád vár, és ha a laptop akkumulátorról megy, nem tartja ébren. Lehajtott fedéllel a laptop így is elalszik.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
   előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.
 - **Válaszol az ügynökök kérdéseire** (külön kapcsoló, alapból ki): ha egy ügynök kérdez, és egy percig nem felelsz neki, BLUE válaszol a beállításokban

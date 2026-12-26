@@ -214,7 +214,7 @@ export interface BlueDeps {
   /** The app itself: its version, and the owner's wish from the phone for the newer one. */
   app?: { info(): PhoneApp; update(): Promise<void> }
   /** The small window: its state, and what it shows. */
-  extra?: { state(): { mini: boolean }; changed(state: BlueState, waiting: number): void }
+  extra?: { state(): { mini: boolean; awake: boolean }; changed(state: BlueState, waiting: number): void }
 }
 
 /** The user's environment without keys, and without a tmux that happens to surround this app. */
@@ -405,7 +405,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, claude] = process.platform === 'win32' ? [null, null] : await Promise.all([deps.find('tmux'), deps.find('claude')])
     const key = activeAccount()
     return {
-      ...keeper.state(key), limit: limitNow(), mini: deps.extra?.state().mini ?? false,
+      ...keeper.state(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
       run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
