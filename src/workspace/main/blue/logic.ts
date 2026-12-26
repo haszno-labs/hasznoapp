@@ -294,9 +294,9 @@ export const TERMINAL_TOOLS: readonly ToolDef[] = [
 ]
 /** Only in a run that began with „Javítás BLUE-val” (fix.ts), while the owner's tap holds. */
 export const FIX_TOOLS: readonly ToolDef[] = [
-  tool('start_fix', 'Start the ONE agent that repairs the website of the to-do this run began with, in the project of that website and in a work tree of its own. The app adds the rules of the work (own branch, one pull request, no merge) and follows it; do not poll.',
-    { task: { type: 'string', maxLength: 3000, description: 'What is wrong, on which addresses, and what the result should be, in Hungarian. Nothing about pushing, merging or releasing.' },
-      project: { type: 'string', maxLength: 200, description: 'The exact name of the project the website is made from; only when start_fix has said that it is not known. The owner confirms it.' } }, ['task'])
+  tool('start_fix', 'Start the ONE agent that repairs the website of the to-do this run began with, in the project of that website and in a work tree of its own. It gets the to-do as Haszno wrote it. The app adds the rules of the work (own branch, one pull request, no merge) and follows it; do not poll.',
+    { note: { type: 'string', maxLength: 1500, description: 'What helps the agent beyond the to-do, in Hungarian. It is marked as yours. No other task, and nothing about pushing, merging or releasing.' },
+      project: { type: 'string', maxLength: 200, description: 'The exact name of the project the website is made from; only when start_fix has said that it is not known. The owner confirms it.' } })
 ]
 const TEAM_NAMES = new Set([...BLUE_TEAM_TOOLS, ...FIX_TOOLS, ...MACHINE_TOOLS, ...TERMINAL_TOOLS, ...WORKER_TEAM_TOOLS].map((t) => t.name))
 /** A tool an agent of the team can really have; any other name is the agent's own words. */
