@@ -34,6 +34,8 @@ export interface Settings {
   autoUpdate: boolean
   /** Last app version whose „Újdonságok” card was shown ('' = never). */
   lastSeenVersion: string
+  /** A new installation: „Bemutató” still has to come after the first sign-in (features/intro.ts). */
+  introDue: boolean
   /** Weekly unattended Google Ads review (read scope) via the local agent. Off by default. */
   adsWeeklyEnabled: boolean
   /** 0 = vasárnap … 6 = szombat. */
@@ -69,6 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   updateChannel: 'stable',
   autoUpdate: true,
   lastSeenVersion: '',
+  introDue: false,
   adsWeeklyEnabled: false,
   adsWeeklyDay: 1,
   adsWeeklyHour: 8,

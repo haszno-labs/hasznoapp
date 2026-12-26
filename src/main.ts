@@ -31,6 +31,7 @@ import { getLockedMarker, getSavedLoginStore, getSignedOutMarker, installSavedLo
 import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
 import { installAutoLock } from './features/auto-lock'
 import { installDiagnostics } from './features/diagnostics'
+import { isFreshInstall } from './features/intro-logic'
 import type { SettingsStore } from './features/context'
 import { openComputer } from './features/agent/computer'
 import { detectAdapter, detectAds, findProgram } from './features/agent/detect'
@@ -469,6 +470,7 @@ let lastUpdateStatus: UpdateStatus | null = null
 let autoRestart: ReturnType<typeof installAutoRestart> | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
+let intro: { open(): void } | null = null
 /** „Mi hiányzik?”; over: the window it was opened from. */
 let needs: { open(over?: BrowserWindow | null): void } | null = null
 /** Only on the machine that releases Haszno. */
@@ -646,6 +648,7 @@ function refreshMenus(): void {
       settingsItems: () => settingsItems(),
       openWhatsNew: () => whatsNew?.open(),
       openDiagnostics: () => diagnostics?.open(),
+      openIntro: () => intro?.open(),
       openNeeds: () => needs?.open(),
       openRelease: releaseWindow ? () => releaseWindow?.open() : undefined,
       toggleAgent: () => agentPanel?.toggle(),
@@ -726,6 +729,7 @@ function paletteActions(): PaletteAction[] {
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
     ...(releaseWindow ? [{ id: 'release', title: 'Kiadás', subtitle: 'Mi van élesben a haszno.com-on, és mi vár kiadásra', keywords: ['kiadás', 'release', 'deploy', 'élesítés'], run: () => releaseWindow?.open() }] : []),
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
+    { id: 'intro', title: 'Bemutató', subtitle: 'Értesítések, címkenyomtató és BLUE, három lépésben', keywords: ['bemutató', 'első', 'beállítás', 'segítség'], run: () => intro?.open() },
     { id: 'needs', title: 'Mi hiányzik BLUE-hoz?', subtitle: 'Ami a gépedre kell, és hogyan pótold', keywords: ['blue', 'tmux', 'claude', 'telepítés', 'hiányzik', 'gh'], run: () => needs?.open() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'blue-team', title: 'BLUE csapata', subtitle: 'Több ügynök szerkeszti a weboldalad, külön panelekben', keywords: ['blue', 'swarm', 'csapat', 'tmux', 'weboldal', 'szerkesztő', 'ügynök'], run: () => workspace?.open('blue') },
@@ -755,8 +759,11 @@ function makeContext(owner: string, base: Omit<AppContext, 'registerSettingsItem
 }
 
 function installFeatures(): void {
+  // Looked at before anything writes there.
+  const fresh = isFreshInstall((file) => fs.existsSync(path.join(app.getPath('userData'), file)))
   const settings = createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))
   settingsStore = settings
+  if (fresh) settings.set({ introDue: true })
   const base: Omit<AppContext, 'registerSettingsItems'> = {
     appUrl: APP_URL,
     appOrigin: new URL(APP_URL).origin,
@@ -879,6 +886,11 @@ function installFeatures(): void {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { installNeeds } = require('./features/needs') as typeof import('./features/needs')
       needs = installNeeds(makeContext('needs', base), { blue: blueState, connect, isSignedIn: () => checkSignedIn(0) })
+    }],
+    ['intro', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installIntro } = require('./features/intro') as typeof import('./features/intro')
+      intro = installIntro(makeContext('intro', base), { blue: blueState, isSignedIn: () => checkSignedIn(5000), openNeeds: () => needs?.open(), openBlue: () => workspace?.open('blue') })
     }],
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {
