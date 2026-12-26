@@ -72,6 +72,11 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
   Ugyanígy zárva vannak az integrációk, a webhookok, az új titkos kulcs készítése és a modulok vagy csomagok bekapcsolása. Az API válaszaiban a kulcsnak látszó mezők értékét az app kitakarja, mielőtt BLUE megkapná. A munkások csak a saját oldalukat érik el.
 - **Több feladat egyszerre:** munka közben is írhatsz újabb, független feladatot; BLUE a futó munka mellett, külön ügynökkel kezdi el. Két ügynök sosem dolgozik ugyanazon az oldalon vagy fájlon,
   és a futás csak akkor zárul le, ha minden ügynök végzett. A végén BLUE legfeljebb három következő üzenetet is felajánlhat: egy kattintás a mezőbe teszi, elküldeni neked kell.
+- **Terméket is bemutat, képpel és videóval:** a Hasznóban lévő valódi adatokból és fotóból indul ki, ebből rajzol vagy animál a chatbe (ez ingyenes, és azonnal megvan), a termék vagy a csomagolás kinézetére pedig több irányt is mutat, „Látványterv” felirattal.
+  Ha valódi mozgás vagy videóhirdetés kell, a termékfotóból **AI-videót** kér a Hasznótól (Higgsfield). Ez kreditbe vagy a Haszno videókeretébe kerül, ezért előtte mindig jóváhagyást kér. A videó percekig készül: az app figyeli, és magától beteszi a chatbe, az app újraindítása után is, amíg a futás tart.
+  A chatbe legfeljebb 2,5 MB-os videó fér: a nagyobbat az app a gépeden kicsinyíti le, és annak ott nincs hangja. Az eredeti a Haszno **Marketingvideók** oldalán van. Egy korábbi kész videót is megmutat, ha kéred.
+- **Hosszú munkában sem veszti el a fonalat:** ha a beszélgetés betelik, a Claude Code összefoglalja, az app pedig mellé teszi a saját feljegyzését: a célodat és az üzeneteidet, ki min dolgozik, mi vár a válaszodra, és mit láttál már. Ez csak emlékeztető, engedélyt nem ad semmire.
+  70% felett a BLUE oldalán látod, mennyire telt meg. Ha BLUE ilyenkor már 2 perce pihen, és semmi nem vár rád, az app magától kéri az összefoglalást; amit közben írsz, arra utána válaszol.
 - **A weboldal változásai vázlatba kerülnek.** Közzétenni BLUE csak a jóváhagyásoddal tud, a munkások egyáltalán nem.
 - Ha BLUE bolti adatot (rendelést, üzenetet, ügyfelet) olvasott, onnantól abban a futásban a vázlatba nem kerülhet új külső cím.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.
@@ -199,6 +204,9 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   A gép többi ügynökének ellenőrzéséről BLUE külön kérés nélkül küld képet.
   **Videó:** ha van ego-browser a gépen, BLUE a kész vázlatról legfeljebb 40 másodperces videót is tud küldeni: végigkattint a mentett vázlaton, a mutató mellett pár szóval, hogy éppen mit csinál.
   A vázlat ilyenkor is csak olvasható, rendelés vagy űrlap nem megy el. A videó a beszélgetésben és a telefonon is lejátszható; futásonként a legutóbbi három, a haszno.com-on a legutóbbi öt marad meg, ott legfeljebb 48 óráig.
+  **Rajz és animáció:** BLUE maga is rajzol: diagramot a valódi számaidból, folyamatábrát, összehasonlítást, termékbemutatót vagy látványtervet, állóképen vagy 2–15 másodperces, hang nélküli animációban.
+  Ehhez semmit nem kell telepíteni: az app egy rejtett ablakban rajzolja ki, amelyben semmilyen program nem fut, és amelyből az internet nem érhető el. Ha egy szöveg levágva látszik vagy egy kép hiányzik, a rajz nem kerül eléd, BLUE előbb kijavítja.
+  A rajz a telefonra is átmegy; ha viszont BLUE abban a futásban a gépedet is nézte, csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval, mert olyan szó is lehet rajta, amit a gépen olvasott.
   A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
 - **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
   Egy üzenet legfeljebb egyszer fut le.
