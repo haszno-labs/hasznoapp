@@ -47,7 +47,7 @@ const SHOWN: Record<Why, string> = {
   gone: 'Ez az időzített feladat már nincs meg.', account: 'Nincs aktív Haszno-fiók.'
 }
 
-type Fields = Pick<Schedule, 'title' | 'task' | 'shop' | 'days' | 'time'>
+export type Fields = Pick<Schedule, 'title' | 'task' | 'shop' | 'days' | 'time'>
 const tidy = (v: unknown): string => noFiles(visible(cleanText(v, 10_000))).trim()
 
 /** A title and a task as they may be kept, or why not. */
@@ -61,7 +61,8 @@ export function checkWords(input: { title?: unknown; task?: unknown }): { why: '
   return hideSecrets(plain) !== plain ? { why: 'secret' } : { title, task }
 }
 
-function check(input: ScheduleInput): { why: Why } | Fields {
+/** A schedule as it may be kept, or why not. */
+export function check(input: ScheduleInput): { why: Why } | Fields {
   const words = checkWords(input)
   if ('why' in words) return words
   const none = input.shop === null || input.shop === undefined || input.shop === ''
@@ -118,6 +119,8 @@ export interface ScheduleStore {
   list(account: string): Schedule[]
   /** The owner's way; on at once. The errors of the owner's calls are for the owner. */
   add(account: string, input: ScheduleInput): ScheduleResult
+  /** From a file the owner loads: as if a stranger had written it. Off, without the yes to drafts, and its runs count as having read strangers' words. */
+  bring(account: string, input: ScheduleInput): ScheduleResult
   /** BLUE's way; always off. The error is for BLUE. */
   propose(account: string, input: ScheduleInput, sawMachine: boolean): ScheduleResult
   edit(account: string, id: string, change: ScheduleInput): ScheduleResult
@@ -150,7 +153,7 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
 
   const asked = (input: ScheduleInput, c: Fields): { drafts?: string } => input.drafts === true ? { drafts: draftMark(c.task, c.shop) } : {}
 
-  function create(account: string, input: ScheduleInput, by: Schedule['by'], sawMachine: boolean): ScheduleResult {
+  function create(account: string, input: ScheduleInput, by: Schedule['by'], sawMachine: boolean, own = by === 'owner'): ScheduleResult {
     const no = (why: Why): ScheduleResult => ({ ok: false, error: (by === 'owner' ? SHOWN : TOLD)[why] })
     if (!isAccount(account)) return no('account')
     const c = check(input)
@@ -162,7 +165,7 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
       if (items.some((s) => s.title.toLocaleLowerCase('hu') === c.title.toLocaleLowerCase('hu'))) return no('same')
     }
     // BLUE can propose a time and a task, never this: whatever it sends in the field is dropped.
-    const schedule: Schedule = { id: id(), ...c, on: by === 'owner', lastAt: null, since: now().toISOString(), by, sawMachine, ...(by === 'owner' ? asked(input, c) : {}) }
+    const schedule: Schedule = { id: id(), ...c, on: own, lastAt: null, since: now().toISOString(), by, sawMachine, ...(own ? asked(input, c) : {}) }
     save(account, [...items, schedule])
     return { ok: true, schedule }
   }
@@ -180,6 +183,7 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
   return {
     list,
     add: (account, input) => create(account, input, 'owner', false),
+    bring: (account, input) => create(account, input, 'owner', true, false),
     propose: (account, input, sawMachine) => create(account, input, 'blue', sawMachine),
     edit: (account, scheduleId, to) => change(account, scheduleId, (old) => {
       const c = check({ title: to.title ?? old.title, task: to.task ?? old.task, shop: to.shop === undefined ? old.shop : to.shop, days: to.days ?? old.days, time: to.time ?? old.time })

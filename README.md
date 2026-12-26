@@ -34,6 +34,9 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Bemutató:** új telepítésnél, az első belépés után egyszer, három rövid lépésben beállíthatod az értesítéseket, a csendes órákat, az
   indulást, a címkenyomtatót (ha van nyomtatód) és BLUE-t. Bármelyik lépés kihagyható. Később: **Súgó → Bemutató**.
 - **Hiba jelentése** (Súgó): leírod, mi történt, és a Haszno csapata az **Üzenetek** oldalon válaszol. Küldés előtt látod, mi megy vele.
+- **Beállítások másik gépre** (Beállítások → **Beállítások mentése fájlba…** és **Beállítások betöltése…**): az app beállításai, BLUE
+  megjelenése, a céljaid, a saját receptjeid és az időzített feladataid. Betöltés előtt látod, mi változna, és te hagyod jóvá.
+  Ami BLUE-nak több jogot ad, és minden időzített feladat, kikapcsolva érkezik.
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
@@ -283,6 +286,10 @@ fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
 kapcsolat, a főbb beállítások, a nyomtató neve, a megnyitott oldal útvonala számok és kódok nélkül). Kulcs, jelszó, e-mail-cím, hálózati cím, a gép és a felhasználó
 neve az app adataiból kimarad, és a szövegedből is elrejti, ami kulcsnak vagy jelszónak látszik. A képet a Haszno ablakáról az app nem küldi el: csak akkor készül, ha
 kéred, és te mented el.
+
+**A beállítások fájlja** olvasható JSON, a saját szövegeiddel (célok, receptek, feladatok): csak annak add oda, akinek megmutatnád. Kulcs, jelszó, belépés, BLUE jegyzetei,
+engedélyei és a beszélgetések nincsenek benne. Betöltéskor az app úgy kezeli, mint egy idegen fájlját: amit nem ismer, eldobja, a belépést csak szigoríthatja, a
+meglévő receptjeidet és feladataidat nem írja felül, a betöltött időzített feladat pedig bekapcsolás után is a szigorúbb szabályok szerint fut, mintha BLUE mások szövegét is látta volna.
 
 ## Fejlesztés
 

@@ -474,6 +474,7 @@ let intro: { open(): void } | null = null
 /** „Mi hiányzik?”; over: the window it was opened from. */
 let needs: { open(over?: BrowserWindow | null): void } | null = null
 let problemReport: { open(): void } | null = null
+let transfer: { save(): void; load(): void } | null = null
 /** Only on the machine that releases Haszno. */
 let releaseWindow: { open(): void } | null = null
 let workspace: ReturnType<typeof InstallWorkspace> | null = null
@@ -734,6 +735,8 @@ function paletteActions(): PaletteAction[] {
     { id: 'problem', title: 'Hiba jelentése', subtitle: 'A Haszno csapatának, az app adataival', keywords: ['hiba', 'bejelentés', 'support', 'segítség', 'ügyfélszolgálat'], run: () => problemReport?.open() },
     { id: 'intro', title: 'Bemutató', subtitle: 'Értesítések, címkenyomtató és BLUE, három lépésben', keywords: ['bemutató', 'első', 'beállítás', 'segítség'], run: () => intro?.open() },
     { id: 'needs', title: 'Mi hiányzik BLUE-hoz?', subtitle: 'Ami a gépedre kell, és hogyan pótold', keywords: ['blue', 'tmux', 'claude', 'telepítés', 'hiányzik', 'gh'], run: () => needs?.open() },
+    { id: 'settings-save', title: 'Beállítások mentése fájlba', keywords: ['beállítás', 'mentés', 'export', 'másik gép'], run: () => transfer?.save() },
+    { id: 'settings-load', title: 'Beállítások betöltése', keywords: ['beállítás', 'betöltés', 'import', 'másik gép'], run: () => transfer?.load() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'blue-team', title: 'BLUE csapata', subtitle: 'Több ügynök szerkeszti a weboldalad, külön panelekben', keywords: ['blue', 'swarm', 'csapat', 'tmux', 'weboldal', 'szerkesztő', 'ügynök'], run: () => workspace?.open('blue') },
     { id: 'agent', title: 'BLUE', subtitle: 'A Haszno ügynöke: a saját Claude-oddal dolgozik a boltodon', keywords: ['blue', 'agent', 'ügynök', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
@@ -900,6 +903,19 @@ function installFeatures(): void {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { installProblemReport } = require('./features/problem') as typeof import('./features/problem')
       problemReport = installProblemReport(makeContext('problem', base), diagnosticsOptions)
+    }],
+    ['transfer', () => {
+      const w = workspace
+      if (!w) return
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installTransfer } = require('./features/transfer') as typeof import('./features/transfer')
+      const transferCtx = makeContext('transfer', base)
+      const t = transfer = installTransfer(transferCtx, { look: w.look, setLook: w.setLook, blue: w.blue, applied: () => updater?.setChannel(settings.get().updateChannel) })
+      transferCtx.registerSettingsItems(() => [
+        { type: 'separator' },
+        { label: 'Beállítások mentése fájlba…', click: () => t.save() },
+        { label: 'Beállítások betöltése…', click: () => t.load() }
+      ])
     }],
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {

@@ -39,7 +39,7 @@ import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
-import { createOwner } from './owner'
+import { createOwner, type Taken } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { createFiles, fetchOwnerFile, FILES_MAX, fileNote, handedNote, lostNote, lostWords, PART_CHARS, readFile, type SentFile } from './phone-file'
@@ -239,7 +239,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
   /** …and Claude Code went on by itself; so says its screen. */ again?: boolean }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void>; state(): Promise<BlueState> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href, access.fetch)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -3853,11 +3853,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed()
   }
   main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
-  main.handle('blue.goals', async (text): Promise<void> => {
-    await ready
+  const setGoals = (text: unknown): void => {
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
-  })
+  }
+  main.handle('blue.goals', async (text): Promise<void> => { await ready; setGoals(text) })
   // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
   /** Asked with `blue phone on` (both phone switches) or `blue terminal on`; it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
   let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal' } | null = null
@@ -4339,6 +4339,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     ready,
     /** For the app's own windows (features/needs.ts, intro.ts, transfer.ts). */
     state: async (): Promise<BlueState> => { await ready; return state() },
+    /** What the owner loads from a file; account: the one it was shown for. */
+    take: async (account: string | null, v: Taken & { goals?: string }): Promise<string[]> => {
+      await ready
+      if (activeAccount() !== account) throw new UserError('Közben másik Haszno-fiók lett aktív. Töltsd be újra a fájlt.')
+      if (v.goals !== undefined) setGoals(v.goals)
+      const refused = account ? keeper.take(account, v) : []
+      changed()
+      return refused
+    },
     /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
      *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
     busy: (asked = false): boolean => {
