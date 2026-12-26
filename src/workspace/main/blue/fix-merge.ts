@@ -5,7 +5,7 @@ import type { SafeGit } from './collide'
 import { placed, unfit, type Asked, type FixFile } from './fix-files'
 import { blocker, RepoError, type Pull } from './repo'
 
-export const FILES_MAX = 30, LINES_MAX = 800, COMMITS_MAX = 30
+export const FILES_MAX = 40, LINES_MAX = 200, COMMITS_MAX = 30
 /** One check of the pull request, by its workflow and name. ok: it ran, and passed. Skipped, neutral and cancelled are none of it. */
 export interface FixCheck { name: string; ok: boolean; /** A preview the host says it has really built. */ built?: true }
 export interface Facts {

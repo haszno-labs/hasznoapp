@@ -9,7 +9,7 @@ export function FixSites({ list, onError }: { list: BlueSite[]; onError: OnError
   if (!list.length) return null
   return <section aria-labelledby="fix-sites" className="py-4">
     <h3 id="fix-sites" ref={heading} tabIndex={-1} className="font-medium outline-none!">Weboldalak projektjei</h3>
-    <p className="mt-1 text-muted-foreground">A „Javítás BLUE-val” ezekben a projektekben indíthat ügynököt, és ha minden feltétel teljesül, be is olvasztja a pull requestjét. Ha törlöd, legközelebb újra megkérdez.</p>
+    <p className="mt-1 text-muted-foreground">A „Javítás BLUE-val” ezekben a projektekben indíthat ügynököt. Az egyszerű linkjavítást zöld ellenőrzések után magától beolvasztja, minden másnál megkérdez. Ha törlöd, legközelebb újra megkérdez.</p>
     <ul className="mt-2 divide-y divide-border">{list.map((s) => <li key={s.domain} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 [overflow-wrap:anywhere]">
       <div className="min-w-[180px] flex-1">
         <p className="font-medium">{s.domain}</p>
