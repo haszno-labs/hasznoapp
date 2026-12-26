@@ -154,6 +154,7 @@ const TITLES: Readonly<Record<string, string>> = {
   haszno_shop_make_chat_offer: 'Ajánlat küldése', haszno_shop_respond_chat_offer: 'Válasz egy ajánlatra', haszno_shop_delete_inquiry: 'Érdeklődés törlése',
   haszno_modules_enable: 'Modul bekapcsolása', haszno_modules_disable: 'Modul kikapcsolása', haszno_modules_activate: 'Modul előfizetése', haszno_modules_cancel: 'Modul lemondása',
   haszno_memory_remember: 'Megjegyzés elmentése', haszno_memory_forget: 'Megjegyzés törlése', haszno_data_put: 'Adat mentése', haszno_data_delete: 'Adat törlése', haszno_data_delete_collection: 'Adatgyűjtemény törlése',
+  haszno_marketing_video_create: 'AI-videó készítése', haszno_marketing_video_register: 'Kész videó felvétele a Marketingvideók közé',
   haszno_list_approvals: 'Jóváhagyásra váró tételek', haszno_api_call: 'Lekérdezés a Haszno API-ból'
 }
 export const titleOf = (tool: ToolDef): string => TITLES[tool.name]

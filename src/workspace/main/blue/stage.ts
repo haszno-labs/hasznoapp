@@ -19,7 +19,29 @@ const LOOKS = 6
 const SCHEME = 'blue-stage'
 const ADDRESS = `${SCHEME}://board/`
 
-// The next four run in the window, called from here only: the page's own scripts are off, and nothing in them may wait.
+/** Characters of a data: address. Haszno's picture service gives less. */
+const BIG = 700_000
+
+// The next six run in the window, called from here only: the page's own scripts are off, and nothing in them may wait.
+
+/** A photo as the owner uploaded it may have forty times the points of the frame, and every frame would pay for them. Here
+ *  and not with nativeImage, which forgets that a phone's photo is to be turned. */
+function bring(data: string): void {
+  const i = (globalThis as { photo?: HTMLImageElement }).photo = new Image()
+  i.src = data
+}
+/** The photo brought in, not longer than this; null while it is on its way. */
+function smaller(longest: number): string | null {
+  const i = (globalThis as { photo?: HTMLImageElement }).photo!
+  if (!i.complete) return null
+  const scale = longest / Math.max(i.naturalWidth, i.naturalHeight)
+  if (!(scale < 1)) return i.src
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(i.naturalWidth * scale)
+  canvas.height = Math.round(i.naturalHeight * scale)
+  canvas.getContext('2d')!.drawImage(i, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/webp', 0.9)
+}
 
 /** What BLUE wrote is read in a document that is shown nowhere, loses what could reach out, and only then comes in. This is
  *  needed beside the policy and the session: a <link> asks the DNS for a name before either of them, and so does one in a frame. */
@@ -113,7 +135,6 @@ export function createStage(log: (message: string, err?: unknown) => void): Stag
 
   interface Board { run<A extends unknown[], T>(fn: (...args: A) => T, ...args: A): Promise<T>; shot(quality: number): Promise<string>; missing: string[] }
   async function draw<T>(d: Drawing, scale: number, limit: number, work: (b: Board) => Promise<T>): Promise<T> {
-    const html = withPictures(d)
     // offscreen: a window that is only hidden never gives a picture.
     const win = new BrowserWindow({ show: false, width: d.width, height: d.height, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, webviewTag: false, backgroundThrottling: false, session: closed() } })
     const wc = win.webContents
@@ -138,10 +159,18 @@ export function createStage(log: (message: string, err?: unknown) => void): Stag
         const shot = async (quality: number): Promise<string> => (await cdp('Page.captureScreenshot', { format: 'jpeg', quality })).data as string
         await cdp('Emulation.setDeviceMetricsOverride', { width: d.width, height: d.height, deviceScaleFactor: scale, mobile: false })
         await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'no-preference' }] })
-        await run(put, html)
         const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
-        let missing = await run(ready)
-        for (const until = Date.now() + READY_MS; !missing && Date.now() < until; missing = await run(ready)) await wait(50)
+        const there = async <T>(look: () => Promise<T | null>): Promise<T | null> => {
+          for (const until = Date.now() + READY_MS; ; await wait(50)) { const it = await look(); if (it !== null || Date.now() > until) return it }
+        }
+        const pictures = { ...d.pictures }
+        for (const [name, data] of Object.entries(pictures)) {
+          if (data.length < BIG) continue
+          await run(bring, data)
+          pictures[name] = await there(() => run(smaller, LONGEST_MAX)) ?? data
+        }
+        await run(put, withPictures({ html: d.html, pictures }))
+        const missing = await there(() => run(ready))
         // Big pictures are unpacked beside the drawing of a frame: the first one may still be without them.
         for (let i = 0; i < 2; i++) { await shot(10); await wait(100) }
         return await work({ run, shot, missing: missing ?? ['one that takes too long'] })

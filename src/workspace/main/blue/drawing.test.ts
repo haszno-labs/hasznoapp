@@ -5,6 +5,7 @@ import { readdirSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueMessage } from '../../types'
+import { ok } from './gate'
 import { BOARD, HTML_MAX, POLICY, readable, SIZES, whyNot, withPictures, type Word } from './drawing'
 import { BLUE_TEAM_TOOLS, parseSaved, WORKER_TEAM_TOOLS } from './logic'
 import { PICTURE_HERE, VIDEO_HERE } from './phone'
@@ -35,7 +36,7 @@ test('what cannot work is refused with what to do instead', () => {
   no('<img src="picture:p9">', /no picture „p9”.*Give the ids/)
   no('<img src="picture:p9">', /There are: p12/, { p12: P12 })
   no('<img src="picture:constructor">', /no picture/)
-  no('<img src="picture:p12">', /too big/, { p12: `data:image/jpeg;base64,${'A'.repeat(9_000_000)}` })
+  no('<img src="picture:p12">', /too big/, { p12: `data:image/jpeg;base64,${'A'.repeat(41_000_000)}` })
 })
 
 test('an ordinary drawing is not refused for what only looks like an address', () => {
@@ -112,7 +113,8 @@ test('what is refused, and what the app finds wrong, leaves nothing in the chat'
   await refused('show_drawing', { size: 'A4' }, /landscape, square, portrait, tall/)
   await refused('show_drawing', { html: '<script>1</script>' }, /Without <script>/)
   await refused('show_drawing', { html: 7 }, /html is required/)
-  await refused('show_drawing', { products: [12] }, /not available|products/i)
+  await refused('show_drawing', { products: 12 }, /products must be a list/)
+  await refused('show_drawing', { products: [12] }, /did not give product 12/)
   await refused('show_drawing', { replaces: 'x' }, /replaces/)
   for (const seconds of [undefined, 1, 16, '5', NaN]) await refused('show_animation', { seconds }, /seconds must be/)
   // BLUE sees what went wrong: Claude Code keeps pictures only of an answer that is no error.
@@ -128,6 +130,19 @@ test('what is refused, and what the app finds wrong, leaves nothing in the chat'
   r.knobs.drawn = async () => { throw new Error('The drawing took too long.') }
   await refused('show_drawing', {}, /too long/)
   assert.equal((await shown(r)).length, 0)
+}))
+
+test('the photo of a product goes into the drawing; from then on BLUE has seen what others made', { skip }, (t) => rig(t, false, async (r) => {
+  const photo = `/api/shop/images/12-${'ab'.repeat(16)}`
+  r.knobs.answer = (name) => name === 'haszno_api_read' ? ok({ status: 200, ok: true, data: { items: [{ id: 12, name: 'Lámpa', imageUrl: photo }], total: 1 } }) : undefined
+  r.knobs.files = { [`https://haszno.test${photo}`]: jpeg(800, 800) }
+  const drawnOf: string[] = []
+  r.knobs.drawn = async (d) => void drawnOf.push(withPictures(d))
+  assert.match((await r.tool('show_drawing', { html: '<img src="picture:p13">', caption: 'Lámpa', products: [12] })).content[0]!.text!, /There are: p12/)
+  assert.equal((await r.tool('show_drawing', { html: '<img src="picture:p12">', caption: 'Lámpa', products: [12] })).isError, undefined)
+  assert.deepEqual(drawnOf, [`<img src="data:image/jpeg;base64,${jpeg(800, 800).toString('base64')}">`])
+  const run = (await r.state()).run!
+  assert.deepEqual([run.readElse, run.sawShopData, (await shown(r)).map((m) => m.text)], [true, true, ['Lámpa']])
 }))
 
 test('a corrected drawing takes the place of the earlier one', { skip }, (t) => rig(t, false, async (r) => {

@@ -26,8 +26,10 @@ export const SIZES = { landscape: { width: 960, height: 540 }, square: { width: 
 export type Size = keyof typeof SIZES
 export const isSize = (v: unknown): v is Size => typeof v === 'string' && Object.hasOwn(SIZES, v)
 export const HTML_MAX = 60_000
-/** With its pictures. */
-const PAGE_MAX = 8_000_000
+/** So many products may give their photo to one drawing. */
+export const PRODUCTS_MAX = 4
+/** With its pictures in their places. Four photos as a phone takes them fit; the stage makes them smaller. */
+const PAGE_MAX = 40_000_000
 /** Of an animation. A longer one takes minutes to draw and loses its sharpness in the size a phone gets. */
 export const SECONDS_MIN = 2
 export const SECONDS_MAX = 15
