@@ -33,7 +33,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
   const start = (): void => {
     if (need || working || !goal.trim()) return
     setBusy(true)
-    api.blue.start(goal, shop || null, picked?.id, picked?.loaded).then(() => { setGoal(''); setPicked(null); setReplaced(null) }, onError).finally(() => setBusy(false))
+    api.blue.start(goal, shop || null, picked?.id, picked?.loaded).then(() => { setGoal(''); setReplaced(null) }, onError).finally(() => setBusy(false))
   }
   const survey = (): void => {
     if (need || working) return
@@ -43,9 +43,9 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
   const { parts, items, more } = firstScreen(state, waiting)
   const known = parts.length > 0 || items.length > 0 || more.length > 0
   /** The owner's own words are not lost under a recipe. */
-  const pick = (task: string, from: Picked): void => {
+  const pick = (from: Picked): void => {
     if (goal.trim() && !isRecipe(goal, state.recipes)) setReplaced({ text: goal, picked })
-    fill(task, from)
+    fill(from.task, from)
   }
   const fill = (text: string, from: Picked | null): void => {
     setSaved(false)
@@ -79,7 +79,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
         </div>}
         <div>
           <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
-          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false); if (!text.trim()) setPicked(null) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4} commands={() => api.blue.commands(null)}
+          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4} commands={() => api.blue.commands(null)}
             placeholder="Írd le, mit szeretnél a boltodban.">
             {shops.length > 1 ? <select aria-label="Webshop" value={shop} onChange={(e) => setShop(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
               {shops.map((s) => <option key={s.slug} value={s.slug} className="bg-popover">{s.name}</option>)}</select>
@@ -87,7 +87,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
           </Composer>
           {!working && (replaced || savable) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
             {replaced && <Btn quiet onClick={() => { fill(replaced.text, replaced.picked); setReplaced(null) }} className="flex items-center gap-2 [&_svg]:size-4"><Undo2 aria-hidden />Vissza az előző szöveghez</Btn>}
-            {savable && <SaveRecipe task={goal} onSaved={() => { setSaved(true); box.current?.focus() }} onError={onError} />}
+            {savable && <SaveRecipe task={goal} picked={picked} onSaved={() => { setSaved(true); box.current?.focus() }} onError={onError} />}
           </div>}
           <p role="status" className={loaded ? 'mt-2 text-busy' : 'sr-only'}>{loaded && 'Ez a szöveg betöltött fájlból jött, ezért BLUE most csak a boltodat látja, és külső címhez vagy blogcikkhez a jóváhagyásodat kéri. Ha átírod és receptként elmented, a sajátod lesz.'}</p>
           <p role="status" className={saved && goal ? 'mt-2 text-right text-muted-foreground' : 'sr-only'}>{saved && goal && 'Elmentettem a receptjeid közé.'}</p>

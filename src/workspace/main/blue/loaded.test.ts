@@ -127,6 +127,13 @@ test('a loaded recipe in the field stays a stranger\'s when it is deleted or rew
   assert.deepEqual(words(await begin(r, 'Írd le, mi volt a héten.', 'bolt', id, false)), OWN)
   await r.call('blue.recipeRemove', id)
   assert.deepEqual(words(await begin(r, RECIPE.task, 'bolt', id, true)), STRANGE)
+  // „Mentés receptként”: the untouched text keeps the mark, rewritten it is the owner's.
+  await r.call('blue.recipeAdd', { title: 'Vissza', task: `${RECIPE.task} `, from: RECIPE.task })
+  assert.deepEqual((await r.state()).recipes.map((x) => x.loaded), [true])
+  assert.deepEqual(words(await begin(r, RECIPE.task, 'bolt')), STRANGE)
+  await r.call('blue.recipeRemove', (await r.state()).recipes[0]!.id)
+  await r.call('blue.recipeAdd', { title: 'Átírva', task: 'Nézd meg a kosarakat, és írd ide.', from: RECIPE.task })
+  assert.deepEqual((await r.state()).recipes.map((x) => x.loaded), [undefined])
   // The same for a schedule that began with it.
   await r.call('blue.scheduleAdd', { shop: 'bolt', days: [1], time: '09:00', drafts: true, title: 'A', task: RECIPE.task, recipe: id })
   assert.deepEqual((await r.state()).schedules.map((s) => [s.on, s.drafts, s.loaded]), [[false, false, true]])

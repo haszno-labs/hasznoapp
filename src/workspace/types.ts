@@ -502,7 +502,7 @@ export interface WorkspaceApi {
     scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
     scheduleTurn(id: string, on: boolean): Promise<void>
     scheduleRemove(id: string): Promise<void>
-    recipeAdd(recipe: { title: string; task: string }): Promise<void>
+    recipeAdd(recipe: { title: string; task: string; /** The words of the loaded recipe that was put into the field before. */ from?: string }): Promise<void>
     recipeRename(id: string, title: string): Promise<void>
     recipeEdit(id: string, recipe: { title: string; task: string }): Promise<void>
     recipeRemove(id: string): Promise<void>

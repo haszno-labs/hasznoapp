@@ -10,7 +10,7 @@ import { Machine } from './Machine'
 import { Btn, Skeleton } from './parts'
 import { Settings } from './Settings'
 import { Side } from './Side'
-import type { Picked } from './ready-recipes'
+import { stillPicked, type Picked } from './ready-recipes'
 import { Start } from './Start'
 import { Team, type Tab } from './Team'
 import { Timeline } from './Timeline'
@@ -27,9 +27,10 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   const [error, setError] = useState('')
   const [shops, setShops] = useState<BlueShop[]>([])
   const [shop, setShop] = useState('')
-  const [goal, setGoal] = useState('')
+  const [goal, setText] = useState('')
   /** The recipe that was put into the field; its words may have been changed since. */
   const [picked, setPicked] = useState<Picked | null>(null)
+  const setGoal = (text: string): void => { setText(text); setPicked((p) => stillPicked(p, text)) }
   const [fresh, setFresh] = useState(0)
   const [tab, setTabState] = useState<Tab>(savedTab)
   const [pastId, setPastId] = useState<string | null>(null)

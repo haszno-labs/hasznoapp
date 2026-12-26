@@ -5,7 +5,7 @@ import type { BlueDigest, BlueHistoryHit, BlueRecipe, BlueRule, BlueRuleOffer, B
 import { UserError } from '../repos'
 import { digest, type DigestFacts } from './digest'
 import { searchRuns } from './history'
-import { fromFile } from '../../loaded'
+import { fromFile, rewritten } from '../../loaded'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { cleanText, dayOf, isObject } from './logic'
 import { createMemory, type MemoryResult } from './memory'
@@ -83,7 +83,12 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   handle('blue.scheduleEdit', (account, id, v) => done(schedules.edit(account, String(id), input(v), loaded(account, input(v).task))))
   handle('blue.scheduleTurn', (account, id, on) => done(schedules.turn(account, String(id), on === true)))
   handle('blue.scheduleRemove', (account, id) => { schedules.remove(account, String(id)); deps.changed() })
-  handle('blue.recipeAdd', (account, v) => done(recipes.add(account, input(v))))
+  handle('blue.recipeAdd', (account, v) => {
+    const r = input(v)
+    // As it was put into the field, also when it is not in the list any more.
+    const same = typeof r.from === 'string' && typeof r.task === 'string' && !rewritten(r.from, r.task) && loaded(account, r.task, undefined, true)
+    done(same ? recipes.bring(account, r) : recipes.add(account, r))
+  })
   handle('blue.recipeRename', (account, id, title) => done(recipes.rename(account, String(id), title)))
   handle('blue.recipeEdit', (account, id, v) => done(recipes.edit(account, String(id), input(v))))
   handle('blue.recipeRemove', (account, id) => { recipes.remove(account, String(id)); deps.changed() })

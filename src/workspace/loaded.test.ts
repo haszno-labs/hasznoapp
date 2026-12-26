@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { collapse, fromFile } from './loaded'
 import { followKept, toKeep } from './renderer/blue/notes'
-import { isLoaded, planOf, RECIPES } from './renderer/blue/ready-recipes'
+import { isLoaded, planOf, RECIPES, stillPicked } from './renderer/blue/ready-recipes'
 
 test('nothing pushes the rest of a loaded text out of sight', () => {
   assert.equal(collapse(`Több vevő.${'\n'.repeat(1500)}És ezt is.`), 'Több vevő.\n\nÉs ezt is.')
@@ -36,6 +36,11 @@ test('a file cannot make the app\'s ready recipes a stranger\'s', () => {
   assert.equal(isLoaded(RECIPES[0]!.task, [twin]), false)
   assert.equal(isLoaded(twin.task, [twin]), true)
   assert.deepEqual([planOf(twin, null).recipe, planOf(RECIPES[0]!, null).recipe], ['x', undefined])
+})
+
+test('an emptied field forgets the recipe that stood in it', () => {
+  const picked = { id: 'x', loaded: true, task: loaded.task }
+  assert.deepEqual([stillPicked(picked, 'Átírva'), stillPicked(picked, ''), stillPicked(picked, ' \n'), stillPicked(null, 'a')], [picked, null, null, null])
 })
 
 test('open settings do not write the old goals back over new ones', () => {

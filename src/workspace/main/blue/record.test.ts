@@ -806,17 +806,18 @@ test('Codex: a patch of one file has its key, from its call and from its note; o
 within('a helper may have edited files, until its own record says that it has not', async (b) => {
   b.process(1); b.session(1, S1)
   const own = (agent: string, ...names: string[]): string => b.put(path.join(b.home, '.claude', 'projects', '-p', S1, 'subagents', `agent-${agent}.jsonl`), names.map((n) => `${use('h', n, { command: '"name":"Edit"' })}\n`).join(''))
-  own('olvas', 'Read', 'Bash'); own('ir', 'Read', 'Write'); own('oszt', 'Agent'); own('fut', 'Read')
+  own('olvas', 'Read', 'Grep'); own('ir', 'Read', 'Write'); own('oszt', 'Agent'); own('fut', 'Read')
+  own('hej', 'Read', 'Bash'); own('kulso', 'mcp__fajlok__write_file'); own('uj', 'Ismeretlen')
   const begun = (id: string, agent: string): string[] => [use(id, 'Agent', { description: agent, prompt: 'x' }), result(id, 'elindult', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: agent } })]
   const over = (id: string): string => user(`<task-notification>\n<task-id>x</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>kész</result>\n</task-notification>`)
-  const lines = [user('nézd'), ...begun('a', 'olvas'), ...begun('b', 'ir'), ...begun('c', 'oszt'), ...begun('d', 'fut'), ...begun('e', 'nincs'), use('f', 'Task', { description: 'szamolt' }), result('f', 'kész', { toolUseResult: { agentId: 'szamolt', toolStats: { editFileCount: 0 } } }),
-    use('g', 'Bash', { command: 'ls' }), ...['a', 'b', 'c', 'e'].map(over)]
+  const lines = [user('nézd'), ...begun('a', 'olvas'), ...begun('b', 'ir'), ...begun('c', 'oszt'), ...begun('d', 'fut'), ...begun('e', 'nincs'), ...begun('h', 'hej'), ...begun('i', 'kulso'), ...begun('j', 'uj'), use('f', 'Task', { description: 'szamolt' }), result('f', 'kész', { toolUseResult: { agentId: 'szamolt', toolStats: { editFileCount: 0 } } }),
+    use('g', 'Bash', { command: 'ls' }), ...['a', 'b', 'c', 'e', 'h', 'i', 'j'].map(over)]
   b.record(S1, lines)
   const helpers = async (): Promise<string[]> => tools((await b.records.chat(panel(1))).items).filter((i) => i.helpers).map((i) => i.title)
-  assert.deepEqual(await helpers(), ['ir', 'oszt', 'fut', 'nincs'])
+  assert.deepEqual(await helpers(), ['ir', 'oszt', 'fut', 'nincs', 'hej', 'kulso', 'uj'])
   // Asked to go on, it has edited something after all.
-  own('olvas', 'Read', 'Bash', 'Edit')
-  assert.deepEqual(await helpers(), ['olvas', 'ir', 'oszt', 'fut', 'nincs'])
+  own('olvas', 'Read', 'Grep', 'Edit')
+  assert.deepEqual(await helpers(), ['olvas', 'ir', 'oszt', 'fut', 'nincs', 'hej', 'kulso', 'uj'])
 })
 
 within('what an earlier process left running in the background is over once the program was started anew', async (b) => {

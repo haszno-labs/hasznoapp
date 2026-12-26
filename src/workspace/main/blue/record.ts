@@ -30,8 +30,11 @@ const HOLD_MS = 40
 const KEPT = 4
 /** A helper's own record is read whole, up to this size; of a longer one it is assumed that it has edited files. */
 const HELPER_MAX = 8 * PIECE
-/** In such a record: a call that edits a file, or that begins a helper of its own. In a text the quotes would have a sign before them. */
-const HELPER_EDITS = /"name":"(?:Edit|MultiEdit|Write|NotebookEdit|Agent|Task)"/
+/** The calls in such a record, and those of them that only look. Any other may have edited a file: a shell, a connected server, a helper
+ *  of its own, a tool that is not known here. In a text the quotes would have a sign before them. */
+const CALLS = /"type"\s*:\s*"tool_use"/g
+const LOOKS = /"type":"tool_use","id":"[^"]*","name":"(?:Read|Grep|Glob|LS|LSP|NotebookRead|WebFetch|WebSearch|ToolSearch|TodoWrite|TaskCreate|TaskGet|TaskList|TaskUpdate|SubagentHandback|StructuredOutput)"/g
+const onlyLooked = (record: string): boolean => record.match(CALLS)?.length === record.match(LOOKS)?.length
 /** What Codex calls its records. */
 const ROLLOUT = /(?:^|\/)rollout-[^/]+\.jsonl$/
 
@@ -252,7 +255,7 @@ export function createRecords(deps: RecordDeps): Records {
       if (size <= HELPER_MAX && idle.get(its) !== size) {
         // One that was asked to go on may still edit something: it is read again when it has grown.
         idle.delete(its)
-        if (!HELPER_EDITS.test(await readFile(its, 'utf8').catch(() => '"name":"Edit"'))) idle.set(its, size)
+        if (await readFile(its, 'utf8').then(onlyLooked, () => false)) idle.set(its, size)
         if (idle.size > 500) idle.delete(idle.keys().next().value!)
       }
       const may = idle.get(its) !== size

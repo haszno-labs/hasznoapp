@@ -133,7 +133,9 @@ export const isRecipe = (text: string, own: readonly BlueRecipe[]): boolean => {
 /** Words of a settings file (../../loaded.ts), beside the app's ready recipes. */
 export const isLoaded = (text: string, own: readonly BlueRecipe[], picked?: string | null, wasLoaded?: boolean): boolean => fromFile(text, [...own, ...RECIPES], picked, wasLoaded)
 /** What was put into the field. loaded: it was one from a settings file at that moment; the list below can change since. */
-export interface Picked { id: string; loaded: boolean }
+export interface Picked { id: string; loaded: boolean; task: string }
+/** Once the field is empty, what comes into it has nothing to do with the recipe that stood there. */
+export const stillPicked = (picked: Picked | null, text: string): Picked | null => text.trim() ? picked : null
 
 /** The name offered for an own recipe: the beginning of its first line, up to a whole word. */
 export function recipeTitle(task: string, max = 50): string {

@@ -250,7 +250,8 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   Ehhez semmit nem kell telepíteni: az app egy rejtett ablakban rajzolja ki, amelyben semmilyen program nem fut, és amelyből az internet nem érhető el. Ha egy szöveg levágva látszik vagy egy kép hiányzik, a rajz nem kerül eléd, BLUE előbb kijavítja.
   A rajz a telefonra is átmegy; ha viszont BLUE abban a futásban a gépedet is nézte, csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval, mert olyan szó is lehet rajta, amit a gépen olvasott.
   A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
-- **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
+- **Semmi nem indul el órákkal később:** a haszno.com csak akkor küld tovább üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
+  Ha a gép nem elérhető, kérheted, hogy az üzeneted a haszno.com-on várjon, legfeljebb 24 óráig (perjeles parancs nem várhat). Az sem indul el magától: amikor a gép újra elérhető, te küldöd el egy újabb koppintással.
   Egy üzenet legfeljebb egyszer fut le.
 - Egyszerre egy gép lehet összekötve. Kikapcsoláskor az app törli a kapcsolatot a haszno.com-ról, és a még el nem indult üzeneteket eldobja.
 
