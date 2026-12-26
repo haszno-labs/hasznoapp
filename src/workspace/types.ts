@@ -100,6 +100,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   keptHere?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
+  /** It began with „Javítás BLUE-val”: the goal is a to-do of Haszno's. open: the app waits for the pull request of its agent. */
+  fix?: 'open' | 'over'
   /** The pull requests it worked on, the newest last; asked only while the phone may see them. */
   pulls?: BluePull[]
   /** The agents that worked on it, oldest first; for the phone (tasks.ts). */
@@ -253,6 +255,8 @@ export interface BlueState {
   memories: BlueMemory[]
   /** Narrow things BLUE may do without asking, each accepted by the owner's own click. */
   rules: BlueRule[]
+  /** Which project a website is made from, as the owner confirmed it (main/blue/fix.ts). */
+  sites?: BlueSite[]
   /** The owner said yes three times to the same narrow thing: may it stop asking? */
   offers: BlueRuleOffer[]
   schedules: BlueSchedule[]
@@ -271,6 +275,7 @@ export interface BlueState {
 }
 export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
+export interface BlueSite { domain: string; name: string; folder: string; /** owner/name on github.com */ repo: string }
 export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string; ownTree?: true }
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
 export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null; /** „Vázlatot is készíthet”: the owner's yes to this text and webshop. */ drafts: boolean; /** From a settings file: its runs count as having read strangers' words. */ loaded?: true }
@@ -512,6 +517,7 @@ export interface WorkspaceApi {
     memoryRemove(id: string): Promise<void>
     ruleAnswer(offerId: string, yes: boolean): Promise<void>
     ruleRemove(id: string): Promise<void>
+    siteRemove(domain: string): Promise<void>
     scheduleAdd(input: BlueScheduleInput): Promise<void>
     scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
     scheduleTurn(id: string, on: boolean): Promise<void>

@@ -22,7 +22,7 @@ const DAY = 86_400_000
 const NOBODY = '0'.repeat(32)
 
 const ANSWERS: readonly ApprovalAnswer[] = ['waiting', 'yes', 'no', 'expired', 'gone', 'free']
-const FROMS: readonly ApprovalFrom[] = ['computer', 'phone', 'schedule', 'machine', 'switch', 'answers', 'rule', 'plan']
+const FROMS: readonly ApprovalFrom[] = ['computer', 'phone', 'schedule', 'machine', 'switch', 'answers', 'rule', 'plan', 'fix']
 const OUTCOMES: readonly ApprovalOutcome[] = ['started', 'later', 'done', 'failed', 'unsure', 'queued', 'dry', 'dropped', 'undone', 'unknown']
 const one = <T extends string>(all: readonly T[], v: unknown): T | null => all.find((x) => x === v) ?? null
 const text = (v: unknown): string => typeof v === 'string' ? v : ''

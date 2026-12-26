@@ -13,6 +13,7 @@ import { followKept, toKeep } from './notes'
 import { Levels, More } from './Levels'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
 import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
+import { FixSites } from './FixSites'
 import { SpentSums } from './Spent'
 
 export function Settings({ state, shop, onClose, onError }: { state: BlueState; shop: string | null; onClose: () => void; onError: OnError }) {
@@ -28,6 +29,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
         {state.supported && <MachineSwitch state={state} onError={onError} />}
         <Reconnect state={state} onError={onError} />
         {state.supported && <PhoneSwitch state={state} onError={onError} />}
+        <FixSites list={state.sites ?? []} onError={onError} />
         <label className="flex cursor-pointer items-start gap-4 py-4">
           <span className="min-w-0 flex-1"><span className="font-medium">Reggeli átnézés</span>
             <span className="mt-1 block text-muted-foreground">BLUE minden reggel magától átnézi (holnaptól, a Claude-keretedből, ha fut az app)</span></span>
