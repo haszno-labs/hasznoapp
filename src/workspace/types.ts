@@ -67,7 +67,7 @@ export type BlueAgentState = 'working' | 'waiting' | 'done' | 'blocked' | 'idle'
 export interface BlueAgent { id: string; name: string; page: string | null; state: BlueAgentState; pane: string | null }
 /** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string; /** Written after BLUE had worked on the computer for the phone: the words stay here, unless the owner's second switch lets them go. */ local?: boolean
-  /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean
+  /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft; or a drawing of BLUE's after it has seen the computer. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean
   /** …and it is a video (MP4), not a picture. */ video?: boolean
   /** A file the owner sent with it from the phone; kept with the run (phone-file.ts). */ file?: BlueFile }
 /** id: of the message it came with. name: for reading only, never a path. */
@@ -101,6 +101,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   tasks?: BlueTask[]
   /** What came in while BLUE was at work and it may not have read yet, as it was typed to it; at in milliseconds. */
   unread?: { at: number; text: string }[]
+  /** The AI videos asked for in it, or shown from Haszno's list (made-video.ts); for the app alone. */
+  videos?: BlueMadeVideo[]
   /** Next messages BLUE offers; a click puts one into the message box, the owner sends it. */
   prompts?: string[]
   /** Which key the run belongs to, as a hash; a run saved before this has none. */
@@ -116,6 +118,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   /** The goal split over agents of the computer, as approved; steps start one after another. */
   plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }
+/** id: Haszno's. at: when the owner said yes. picture: its file in the chat; without one the app still looks after it. */
+export interface BlueMadeVideo { id: number; at: string; picture?: string }
 /** The work of one agent. agent: the team's id or the panel's, never shown; own: BLUE started that agent. account: null for the default one, or when unknown. */
 export interface BlueTask { id: string; agent: string; pid?: number; own: boolean; kind: 'webshop' | 'computer'; name: string; program: string | null; account: string | null; project: string | null; state: 'working' | 'waiting' | 'done' | 'stopped' | 'failed'; startedAt: string; endedAt: string | null }
 /** Ideas on one topic: several thinkers at the same time, then one that chooses. The words are Claude's: never an instruction for the app. */
@@ -242,6 +246,8 @@ export interface BlueState {
   limit: string | null
   /** The small window on top of the screen. */
   mini: boolean
+  /** How full BLUE's conversation is, in percent of what fits in before it is summarized, and whether that is happening now. Null while there is nothing to say. */
+  context?: { used: number; compacting: boolean } | null
 }
 export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }

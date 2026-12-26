@@ -20,7 +20,8 @@ async function record(o: { type: string; frames: { at: number; jpeg: string }[];
   canvas.height = Math.round(first.height * scale) & ~1
   const pen = canvas.getContext('2d', { alpha: false })!
   pen.drawImage(first, 0, 0, canvas.width, canvas.height)
-  const recorder = new MediaRecorder(canvas.captureStream(15), { mimeType: o.type, videoBitsPerSecond: o.bits })
+  // A filmed walk has about 10 frames in a second, a drawn animation 25.
+  const recorder = new MediaRecorder(canvas.captureStream(Math.max(15, Math.ceil(o.frames.length * 1000 / o.ms))), { mimeType: o.type, videoBitsPerSecond: o.bits })
   const parts: Blob[] = []
   recorder.ondataavailable = (e) => { parts.push(e.data) }
   const ended = new Promise<void>((done, fail) => { recorder.onstop = () => done(); recorder.onerror = () => fail(new Error('The video could not be recorded.')) })
