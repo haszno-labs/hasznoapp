@@ -157,6 +157,8 @@ A többi ügynök parancsokat futtathat a gépeden, BLUE pedig idegen szövegeke
 
 ### Telefonról is elérhető (alapból kikapcsolva)
 
+BLUE beállításaiban, a kapcsoló alatt egy QR-kód nyitja meg a telefonodon a [haszno.com/app/blue](https://haszno.com/app/blue) oldalt. A kódban csak ez a cím van: ugyanazzal a fiókkal be kell lépned.
+
 A kapcsoló a **BLUE csapata** oldalon van, az **Egész gép** kapcsolótól külön. Bekapcsolva a [haszno.com/app/blue](https://haszno.com/app/blue)
 oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot.
 

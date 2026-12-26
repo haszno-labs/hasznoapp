@@ -5,7 +5,9 @@ import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
 import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
+import { phoneUrl } from '../../qr'
 import { look, onLook, setLook } from './look'
+import { Qr } from './Qr'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
 import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
 
@@ -153,6 +155,12 @@ function PhoneSwitch({ state, onError }: { state: BlueState; onError: OnError })
       <Switch checked={on} onChange={(e) => void api.blue.phone(e.target.checked).catch(onError)} />
     </label>
     {(on || note) && <p role="status" className="mt-3 text-muted-foreground">{note ?? PHONE_LINK[link]}</p>}
-    {on && <div className="mt-2"><CopyLine text={address.replace(/^https:\/\//, '')} /></div>}
+    {on && <>
+      <div className="mt-2"><CopyLine text={address.replace(/^https:\/\//, '')} /></div>
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        <Qr text={phoneUrl(address)} label={`QR-kód: ${address.replace(/^https:\/\//, '')}`} />
+        <p className="min-w-40 flex-1 text-muted-foreground">Olvasd be a telefonoddal, és lépj be ugyanazzal a fiókkal. A kódban csak ez a cím van.</p>
+      </div>
+    </>}
   </div>
 }
