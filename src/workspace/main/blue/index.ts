@@ -59,8 +59,8 @@ import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cl
 import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
-import { savesTimedDraft, teamDraftRefusal } from './drafts'
-import { BLOG_SAVED, madeDrafts } from '../../timed-drafts'
+import { othersBetween, savesTimedDraft, teamDraftRefusal } from './drafts'
+import { BLOG_SAVED, madeDrafts, waitsForLook } from '../../timed-drafts'
 import { mayDraft, scheduledGoal, type Schedule } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
@@ -2688,12 +2688,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** What the saves of one run have made; another run starts with nothing. */
   let own = { run: '', ...noSaves() }
   const ownSaves = (runId: string): typeof own => own.run === runId ? own : own = { run: runId, ...noSaves() }
-  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without an outside address, and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
+  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without a whole address: a theme patch with baseVersion and one path per wording, brand colour or font, or new widget or list item, nothing hidden; and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
   /** A scheduled run may end without finish_run, and its owner may work on the draft later: what "before and after" and the undo
    *  are about is the last version this run made itself, noted with each save. */
   function draftSaved(runId: string): void {
-    const r = run(), last = Math.max(0, ...ownSaves(runId).versions)
-    if (r?.id === runId && r.drafts && r.draft && last > r.draft.before) patch({ draft: { ...r.draft, after: last } })
+    const r = run(), mine = ownSaves(runId).versions, last = Math.max(0, ...mine)
+    const from = r?.draft ? r.draft.after ?? r.draft.before : 0
+    if (r?.id === runId && r.drafts && r.draft && last > from) patch({ draft: { ...r.draft, after: last, ...(othersBetween(from, last, mine) ? { mixed: true as const } : {}) } })
   }
   async function hasznoCall(agent: BlueAgent, name: string, raw: unknown): Promise<ToolResult> {
     const verdict = guardCall(agent, open().shop, name, raw)
@@ -3277,8 +3278,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const before = await draftNow(shop)
       const limited = sawMachine || await stillMarked(shop ?? before?.slug ?? null)
       if (cancelled || !alive()) throw new UserError('Leállítottad, mielőtt elindult.')
-      // Without the version it began from there is neither "before and after" nor an undo: then it only looks.
-      const drafts = !!timed && mayDraft(timed) && !!before
+      // The owner may have switched it off, deleted it or gone to another account while Haszno was asked: then it does not begin.
+      const still = timed && keeper.schedules.list(account(a.token)).find((s) => s.id === timed.id)
+      if (timed && (activeAccount() !== account(a.token) || !still?.on)) throw new UserError('Az időzített feladatot közben kikapcsolták, törölték, vagy másik fiók lett aktív.')
+      // The yes as it stands now, for the words and the webshop this run has. Without the version it began from there is neither
+      // "before and after" nor an undo: then it only looks.
+      const allowed = !!still && mayDraft(still) && still.drafts === timed!.drafts
+      const drafts = allowed && !!before && before.slug === still.shop
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
@@ -3289,7 +3295,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       sent = writeDown(sent)
       note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
       if (photo) pictures.save(open().id, photo.id, photo.jpeg)
-      if (timed && mayDraft(timed) && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
+      if (allowed && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
@@ -3371,6 +3377,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!r?.draft?.after) throw new UserError('Ehhez a futáshoz nincs előtte–utána kép.')
     return { ...r, draft: r.draft }
   }
+  /** The owner has dealt with what a run left: the morning summary must not go on asking for a look at it. */
+  function dealtWith(of: (r: BlueRun) => BlueRun): void {
+    saved = { ...saved, run: saved.run && of(saved.run), past: saved.past.map(of) }
+    changed()
+    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+  }
+  const lookedAt = (id: unknown): void => {
+    if ([saved.run, ...saved.past].some((r) => r && r.id === id && r.state !== 'running' && waitsForLook(r))) dealtWith((r) => r.id === id ? { ...r, seen: true } : r)
+  }
   main.handle('blue.pictures', async (id, page): Promise<{ before: BluePictures; after: BluePictures }> => {
     const { draft } = runOf(id)
     if (!isPage(page) || !deps.eyes) throw new UserError('Erről az oldalról most nem készíthető kép.')
@@ -3383,6 +3398,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // A new page has no "before".
     const none = (): BluePictures => ({ phone: null, desktop: null })
     const [after, before] = await Promise.all([shoot(draft.after!), shoot(draft.before).catch(none)])
+    lookedAt(id)
     return { before, after }
   })
   main.handle('blue.picture', async (runId, id): Promise<string> => {
@@ -3400,11 +3416,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (a?.scope !== 'write') throw new UserError('Ehhez írási jogú Haszno-kulcs kell.')
     if (!haszno.restore || draft.undone || draft.after === draft.before) return
     try { await haszno.restore(a.token, draft.webshopId, draft.before, draft.after!) } catch (err) { throw new UserError(err instanceof Error ? err.message : 'A visszavonás nem sikerült.') }
-    const undone = (r: BlueRun): BlueRun => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r
-    saved = { ...saved, run: saved.run && undone(saved.run), past: saved.past.map(undone) }
-    changed()
-    // The morning summary must not go on asking for a look at it.
-    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+    dealtWith((r) => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r)
   })
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready

@@ -1,6 +1,6 @@
 // The morning summary, from facts the app has; nothing is made up. It is for the owner's screen only: titles and goals
 // in it may be strangers' words, so they are short, quoted, secrets hidden, and never an instruction.
-import { madeDrafts, runTitle } from '../../timed-drafts'
+import { endedAt, runTitle, waitsForLook } from '../../timed-drafts'
 import type { BlueAsk, BlueRun, BlueSuggestion, BlueWaiting } from '../../types'
 import { oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
@@ -33,16 +33,14 @@ const quoted = (t: string): string => {
   const plain = oneLine(visible(hideSecrets(t))).trim()
   return `„${plain.length > 80 ? `${plain.slice(0, 79)}…` : plain}”`
 }
-/** A run keeps no time of its end; the last thing written into it is the nearest. */
-const endedAt = (r: BlueRun): number => Math.max(Date.parse(r.createdAt), ...r.messages.map((m) => Date.parse(m.at)).filter(Number.isFinite))
 const two = (n: number): string => String(n).padStart(2, '0')
 
 export function digest(facts: DigestFacts): Digest {
   const since = facts.since?.getTime() ?? facts.now.getTime() - DAY_MS
   const recent = facts.runs.map((r) => ({ r, at: endedAt(r) })).filter((x) => x.at > since).sort((a, b) => b.at - a.at)
 
-  // A draft made while nobody was there waits for the owner, also when the run did not get to its end; taken back, it is only a run.
-  const unseen = (r: BlueRun): boolean => r.state !== 'running' && madeDrafts(r) && !r.draft?.undone
+  // A draft made while nobody was there waits for the owner, also when the run did not get to its end; looked at or taken back, it is only a run.
+  const unseen = (r: BlueRun): boolean => r.state !== 'running' && waitsForLook(r)
   const done: DigestItem[] = recent.filter((x) => x.r.state === 'finished' && !unseen(x.r)).slice(0, DONE_MAX)
     .map(({ r }) => ({ id: r.id, kind: 'run', text: `${r.survey ? 'Körülnéztem' : 'Elkészült'}: ${quoted(r.scheduled ? runTitle(r) : r.goal)}` }))
   if (facts.orders !== undefined && Number.isInteger(facts.orders) && facts.orders > 0) done.unshift({ id: 'orders', kind: 'orders', text: `Új rendelés: ${facts.orders}` })

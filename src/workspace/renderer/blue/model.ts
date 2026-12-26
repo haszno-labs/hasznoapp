@@ -1,11 +1,17 @@
 // Texts and small rules of BLUE's page; no React here.
-import { madeDrafts } from '../../timed-drafts'
+import { endedAt, waitsForLook } from '../../timed-drafts'
 import type { BlueAgentState, BlueMessage, BlueRun, BlueState, BlueSuggestion, KeyTrouble, PhoneLink } from '../../types'
 
 export const hasChanges = (run: BlueRun): boolean => !!run.draft?.after && run.draft.after !== run.draft.before
-/** How an ended run stands. What was drafted while nobody was there still waits for the owner's look. */
-export const outcome = (run: BlueRun): string =>
-  madeDrafts(run) && !run.draft?.undone ? run.state === 'finished' ? 'Vázlat kész, nézd át' : 'Félbemaradt vázlat, nézd át' : run.state === 'finished' ? 'Kész' : 'Leállítva'
+/** How an ended run stands. What was drafted while nobody was there waits for the owner's look; a day later that is no news any more:
+ *  the app does not see whether it was looked at or published in the browser. */
+export const outcome = (run: BlueRun, now = Date.now()): string =>
+  waitsForLook(run) && now - endedAt(run) < 24 * 3_600_000 ? run.state === 'finished' ? 'Vázlat kész, nézd át' : 'Félbemaradt vázlat, nézd át' : run.state === 'finished' ? 'Kész' : 'Leállítva'
+
+/** What going back takes away, before the owner says yes to it. */
+export const undoWarning = ({ drafts, draft }: Pick<BlueRun, 'drafts' | 'draft'>): string =>
+  draft?.mixed ? 'Amíg BLUE dolgozott, te is mentettél a vázlatba: a visszavonás azt is elvinné. Biztos?'
+    : drafts ? 'Minden visszaáll a feladat indulása előttire. Biztos?' : 'Minden visszaáll a csapat indulása előttire, az is, amit közben te mentettél a vázlatba. Biztos?'
 
 /** One request and what followed it. steps: the team's own talk and saves; answers: what was said to the owner. */
 export interface Turn { ask: BlueMessage | null; steps: BlueMessage[]; answers: BlueMessage[] }

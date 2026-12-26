@@ -4,7 +4,7 @@ import { ChevronsLeftRight, ExternalLink, Images, Undo2 } from 'lucide-react'
 import type { BluePictures, BlueRun } from '../../types'
 import { api } from '../api'
 import { Modal, cx, errorText } from '../shell/ui'
-import { changedPages, hasChanges, pageName } from './model'
+import { changedPages, hasChanges, pageName, undoWarning } from './model'
 import { Btn, type OnError } from './parts'
 
 export const UNDONE = 'Visszavontad, a vázlat a korábbi állapotában van.'
@@ -71,7 +71,7 @@ export function Compare({ run, askUndo = false, canUndo, onClose, onError }: { r
           </>}
     </div>
     <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border p-3">
-      <p className="min-w-[200px] flex-1 text-muted-foreground">{!canUndo ? 'Amíg BLUE dolgozik a vázlaton, nem lehet visszavonni.' : sure ? 'Minden visszaáll a csapat indulása előttire, az is, amit közben te mentettél a vázlatba. Biztos?' : 'A visszavonás a vázlatot állítja vissza. Amit már közzétettél, azt nem változtatja meg.'}</p>
+      <p className="min-w-[200px] flex-1 text-muted-foreground">{!canUndo ? 'Amíg BLUE dolgozik a vázlaton, nem lehet visszavonni.' : sure ? undoWarning(run) : 'A visszavonás a vázlatot állítja vissza. Amit már közzétettél, azt nem változtatja meg.'}</p>
       {canUndo && sure ? <><Btn onClick={() => setSure(false)}>Mégse</Btn><Btn danger disabled={busy} onClick={undo}>Igen, visszavonom</Btn></>
         : <>{canUndo && <Btn onClick={() => setSure(true)}>Visszavonom</Btn>}<Btn primary onClick={() => { onClose?.(); void api.blue.openEditor().catch(onError) }}>Jó lett, megnyitom a szerkesztőben</Btn></>}
     </footer>

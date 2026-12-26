@@ -20,8 +20,9 @@ export interface Due { schedule: Schedule; /** Give it back to ran(). */ at: str
 export type ScheduleResult = { ok: true; schedule: Schedule } | { ok: false; error: string }
 export interface ScheduleInput { title?: unknown; task?: unknown; shop?: unknown; days?: unknown; time?: unknown; /** true: the owner's yes to drafts for exactly the text and webshop that come with it. */ drafts?: unknown }
 
-/** Never a mere switch: a yes given for another text or webshop counts for nothing, however the text was changed. */
-export const mayDraft = (s: Pick<Schedule, 'task' | 'shop' | 'drafts'>): boolean => s.drafts !== undefined && s.drafts === draftMark(s.task, s.shop)
+/** Never a mere switch: a yes given for another text or webshop counts for nothing, however the text was changed. And never without
+ *  a webshop by name: which one is the account's default can change between two runs. */
+export const mayDraft = (s: Pick<Schedule, 'task' | 'shop' | 'drafts'>): boolean => s.shop !== null && s.drafts !== undefined && s.drafts === draftMark(s.task, s.shop)
 
 export const SCHEDULES_MAX = 20
 /** So that a misled BLUE cannot fill the list. */
@@ -31,18 +32,18 @@ export const TITLE_MAX = 80
 export const TASK_MAX = 2000
 const FILE_MAX = 200_000
 
-type Why = 'title' | 'task' | 'long' | 'secret' | 'shop' | 'days' | 'time' | 'full' | 'waiting' | 'same' | 'gone' | 'account'
+type Why = 'title' | 'task' | 'long' | 'secret' | 'shop' | 'which' | 'days' | 'time' | 'full' | 'waiting' | 'same' | 'gone' | 'account'
 /** For BLUE. */
 const TOLD: Record<Why, string> = {
   title: 'title is required.', task: 'task is required.', long: `The title has at most ${TITLE_MAX} characters, the task at most ${TASK_MAX}.`,
-  secret: 'Refused: it holds a key, a password or a token.', shop: 'shop must be a shop slug or left out.', days: 'days must be a list of numbers 0-6 (0 is Sunday).',
+  secret: 'Refused: it holds a key, a password or a token.', shop: 'shop must be a shop slug or left out.', which: 'Drafts need a shop by name.', days: 'days must be a list of numbers 0-6 (0 is Sunday).',
   time: 'time must be HH:MM.', full: `The list is full (${SCHEDULES_MAX}).`, waiting: 'Too many proposals wait for the owner already.',
   same: 'There is a schedule with this title already.', gone: 'There is no such schedule.', account: 'No account is active.'
 }
 /** For the owner. */
 const SHOWN: Record<Why, string> = {
   title: 'Adj címet a feladatnak.', task: 'Írd le, mi legyen a feladat.', long: `A cím legfeljebb ${TITLE_MAX}, a feladat legfeljebb ${TASK_MAX} karakter lehet.`,
-  secret: 'Kulcsot, jelszót vagy tokent ne írj időzített feladatba.', shop: 'Ismeretlen webshop.', days: 'Válassz legalább egy napot.', time: 'Az időpont óra:perc alakú legyen.',
+  secret: 'Kulcsot, jelszót vagy tokent ne írj időzített feladatba.', shop: 'Ismeretlen webshop.', which: 'Válaszd ki, melyik webshop vázlatába írhat.', days: 'Válassz legalább egy napot.', time: 'Az időpont óra:perc alakú legyen.',
   full: `Legfeljebb ${SCHEDULES_MAX} időzített feladat lehet. Előbb törölj egyet.`, waiting: 'Már több javasolt időzítés vár rád.', same: 'Ilyen című időzített feladat már van.',
   gone: 'Ez az időzített feladat már nincs meg.', account: 'Nincs aktív Haszno-fiók.'
 }
@@ -143,18 +144,20 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
     return (v.items as unknown[]).flatMap((s): Schedule[] => {
       if (!isObject(s) || typeof s.id !== 'string' || !isTime(s.since)) return []
       const c = check(s)
-      return 'why' in c ? [] : [{ id: s.id, ...c, on: s.on === true, lastAt: isTime(s.lastAt) ? s.lastAt : null, since: s.since, by: s.by === 'owner' ? 'owner' : 'blue', sawMachine: s.sawMachine === true, ...(s.drafts === draftMark(c.task, c.shop) ? { drafts: s.drafts } : {}) }]
+      return 'why' in c ? [] : [{ id: s.id, ...c, on: s.on === true, lastAt: isTime(s.lastAt) ? s.lastAt : null, since: s.since, by: s.by === 'owner' ? 'owner' : 'blue', sawMachine: s.sawMachine === true, ...(typeof s.drafts === 'string' && mayDraft({ ...c, drafts: s.drafts }) ? { drafts: s.drafts } : {}) }]
     }).slice(0, SCHEDULES_MAX)
   }
   const save = (account: string, items: Schedule[]): void => writeJson(file(account), { version: 1, items }, FILE_MAX)
 
   const asked = (input: ScheduleInput, c: Fields): { drafts?: string } => input.drafts === true ? { drafts: draftMark(c.task, c.shop) } : {}
+  const nowhere = (input: ScheduleInput, c: Fields): boolean => input.drafts === true && c.shop === null
 
   function create(account: string, input: ScheduleInput, by: Schedule['by'], sawMachine: boolean): ScheduleResult {
     const no = (why: Why): ScheduleResult => ({ ok: false, error: (by === 'owner' ? SHOWN : TOLD)[why] })
     if (!isAccount(account)) return no('account')
     const c = check(input)
     if ('why' in c) return no(c.why)
+    if (by === 'owner' && nowhere(input, c)) return no('which')
     const items = list(account)
     if (items.length >= SCHEDULES_MAX) return no('full')
     if (by === 'blue') {
@@ -184,6 +187,7 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
     edit: (account, scheduleId, to) => change(account, scheduleId, (old) => {
       const c = check({ title: to.title ?? old.title, task: to.task ?? old.task, shop: to.shop === undefined ? old.shop : to.shop, days: to.days ?? old.days, time: to.time ?? old.time })
       if ('why' in c) return c
+      if (nowhere(to, c)) return { why: 'which' }
       const { drafts, ...rest } = old
       // Said again with these words, or kept only while text and webshop are the same.
       const kept = to.drafts === undefined && drafts === draftMark(c.task, c.shop) ? { drafts } : asked(to, c)

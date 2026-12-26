@@ -60,7 +60,7 @@ A válaszban:
 
 Csak ezekből dolgozz: a saját boltom árszabálya, a saját beszerzési áram, és a nyilvános piaci árak, amelyek már megvannak a Hasznóban. Más boltok beállításait és költségeit ne keresd. Fizetős piaci lekérdezést ne indíts.
 
-A javasolt ár soha ne legyen a beszerzési ár és a beállított legkisebb hasznom összege alatt, akkor sem, ha a piac olcsóbb. Ha emiatt nem lehetek versenyképes, ezt írd ki.
+A javasolt ár soha ne legyen a beszerzési ár és a beállított legkisebb hasznom összege alatt, nettóban számolva, akkor sem, ha a piac olcsóbb: a bruttó eladási árból előbb vond le az áfát. Ha emiatt nem lehetek versenyképes, ezt írd ki.
 
 A válaszban, legfeljebb 15 termékkel, a legnagyobb hatásúval kezdve:
 - termék, mostani ár, a legolcsóbb és a jellemző piaci ár, hány ajánlatból és mikori adatból,
@@ -87,9 +87,9 @@ Amihez nincs adatod (például a hirdetések költése vagy a látogatók száma
 
 Ha nem írok ide alkalmat vagy terméket, te válassz 3–6 terméket: legyen belőlük elég készlet, fogyjanak lassabban, mint szeretném, és maradjon rajtuk haszon.
 
-1. Termékenként: mostani ár, akciós ár, mennyi haszon marad. Az akciós ár ne menjen a beszerzési ár és a beállított legkisebb hasznom összege alá.
+1. Termékenként: mostani ár, akciós ár, mennyi haszon marad. Az akciós ár ne menjen a beszerzési ár és a beállított legkisebb hasznom összege alá, nettóban számolva: a bruttó eladási árból előbb vond le az áfát.
 2. Nézd meg az elmúlt 30 nap legalacsonyabb árát. Az áthúzott ár csak ez lehet; ha az akciós ár nem olcsóbb nála, a termék nem kerülhet az akcióba.
-3. A weboldal vázlatába tegyél egy szakaszt a főoldalra vagy egy új oldalt az akciónak: cím, két mondat, a termékek, meddig tart. Amit nem tudsz (például a záró napot), azt kérdezd meg, ne találd ki.
+3. A weboldal vázlatába tegyél egy szakaszt a főoldalra vagy egy új oldalt az akciónak: cím, két mondat, a termékek, meddig tart. Amit nem tudsz (például a záró napot), azt hagyd ki, és írd a végén a hiányzó adatokhoz, ne találd ki.
 4. Írj hozzá egy rövid hírlevél- és egy közösségi szöveget, de ne küldd el.
 
 Az árakat ne írd át, kupont ne hozz létre, semmit ne tegyél közzé. A meglévő szakaszokat hagyd meg. Ha most nem menthetsz vázlatot, a szövegeket írd a válaszodba.
@@ -105,9 +105,9 @@ Mindegyiknél:
 - Előtte: a mostani leírás eleje,
 - Utána: az új leírás teljes szövege, és az új keresőcím meg keresőleírás.
 
-Csak olyat írj, ami a termék adataiban, a mostani szövegében vagy a beszállító leírásában benne van. Méretet, anyagot, garanciát és vevői véleményt ne találj ki; ami hiányzik, azt kérdésként sorold fel nekem. Kerüld az üres dicséretet.
+Csak olyat írj, ami a termék adataiban, a mostani szövegében vagy a beszállító leírásában benne van. Méretet, anyagot, garanciát és vevői véleményt ne találj ki; ami hiányzik, azt sorold fel a végén. Kerüld az üres dicséretet.
 
-A bolt szövegeit most ne írd át. A végén kérdezd meg, melyikeket mentsd el.` },
+A bolt szövegeit most ne írd át. A végén írd le, melyikeket cserélnéd le először, és miért.` },
 
   { id: 'buy', icon: 'buy', title: 'Próbavásárlás a fizetés előttig', about: 'Végig a vásárló útján, rendelés nélkül.', days: MONDAY, time: '07:10', task: `Nézd végig a boltomat úgy, mint egy vásárló, a fizetés előttig. Rendelés nem jöhet létre.
 
