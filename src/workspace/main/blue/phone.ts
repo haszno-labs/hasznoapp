@@ -196,7 +196,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     const text = m.local && !words ? KEPT_HERE : out(m.text, 2000)
     if (!from || !text) return []
     const goes = pictureCaption(m, words) !== null
-    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
+    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${m.video ? VIDEO_HERE : PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
   }), ...asked].slice(-MESSAGES_MAX)
   // The run keeps no more either; the server refuses a state with more.
   for (const m of messages.filter((x) => x.picture && !x.file).slice(0, -PICTURES_MAX)) delete m.picture

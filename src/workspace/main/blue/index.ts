@@ -33,6 +33,7 @@ import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
+import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { commandFolder, wholeCommand } from './shells'
@@ -110,7 +111,7 @@ const OPEN_STATES = new Set([...BUSY_STATES, 'question', 'permission'])
 const LIMIT_SHOWN_MS = 5 * 60_000
 /** BLUE's tools whose answer holds nothing that others wrote. After any other one, and after an error of these, what it keeps
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
-const OWN_RESULTS = new Set(['remember', 'tell_owner', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
+const OWN_RESULTS = new Set(['remember', 'tell_owner', 'show_drawing', 'show_animation', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
   'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
 /** For BLUE, when the phone closes the computer to it. */
 const PHONE_SWITCH = ' The owner can allow this with the switch „Telefonról is irányíthatja a gépet” in BLUE\'s settings, at the computer only. Tell the owner so in one sentence with tell_owner.'
@@ -175,6 +176,8 @@ export interface BlueDeps {
   eyes?: Eyes
   /** Makes a video file of what the agent browser filmed. */
   film?: Film
+  /** Draws what BLUE wrote. */
+  stage?: Stage
   /** Makes a finished video small enough for the chat. */
   shrink?: Shrink
   haszno?: Omit<Haszno, 'restore' | 'report'> & Partial<Pick<Haszno, 'restore' | 'report'>>
@@ -2318,6 +2321,61 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return 'ok' in shown ? ok(shown.ok) : refused(shown.no)
   }
 
+  // ── What BLUE draws itself (drawing.ts, stage.ts) ───────────────────────
+
+  async function drawingOf(args: Record<string, unknown>): Promise<Drawing | ToolResult> {
+    const size = args.size === undefined ? 'landscape' : args.size
+    if (!isSize(size)) return refused(`size must be one of ${Object.keys(SIZES).join(', ')}.`)
+    const pictures = await productPictures(args.products)
+    if (typeof pictures === 'string') return refused(pictures)
+    // BLUE gets the drawing back, and what stands on the picture of a product is somebody else's.
+    if (Object.keys(pictures).length) heardOthers()
+    const d: Drawing = { html: typeof args.html === 'string' ? args.html : '', ...SIZES[size], pictures }
+    const no = whyNot(d)
+    return no ? refused(no) : d
+  }
+  async function showDrawn(args: Record<string, unknown>, moving: boolean): Promise<ToolResult> {
+    const r = open()
+    const over = (): boolean => run()?.id !== r.id
+    const { replaces, seconds } = args, { stage, film } = deps
+    const caption = oneLine(visible(cleanText(args.caption, CAPTION_MAX))).trim()
+    if (!caption) return refused('caption is required: one short sentence in the owner\'s language.')
+    if (moving && !(typeof seconds === 'number' && seconds >= SECONDS_MIN && seconds <= SECONDS_MAX)) return refused(`seconds must be a number from ${SECONDS_MIN} to ${SECONDS_MAX}.`)
+    if (replaces !== undefined && !r.messages.some((m) => m.from === BLUE_ID && m.picture !== undefined && m.picture === replaces)) return refused('There is no drawing of yours with the id in replaces, or newer ones have pushed it out. Leave replaces out.')
+    if (!stage || (moving && !film)) return refused('Drawings are not available here.')
+    const d = await drawingOf(args)
+    if ('content' in d) return d
+    if (over()) return refused('This run is over.')
+    const made = moving ? await stage.play(d, Math.round(seconds as number * 1000)) : await stage.still(d)
+    const { smaller } = deps.eyes ?? {}
+    // Of a video four moments, small: BLUE sees what goes on, not each letter.
+    const looks = 'jpeg' in made ? [fitPicture(made.jpeg, smaller)] : [1, 2, 3, 4].map((i) => { const jpeg = Buffer.from(made.frames[Math.ceil(made.frames.length * i / 4) - 1]!.jpeg, 'base64'); return smaller?.(jpeg, 800, 60) ?? jpeg })
+    const seen = looks.flatMap((jpeg): ToolContent[] => jpeg ? [{ type: 'image', data: jpeg.toString('base64'), mimeType: 'image/jpeg' }] : [])
+    const notes = made.notes.length ? ` To see to: ${made.notes.join(' ')}` : ''
+    // No error, though the owner gets nothing: Claude Code drops the pictures of an error, and BLUE has to see what went wrong.
+    if (made.wrong.length) return { content: [{ type: 'text', text: `NOT shown to the owner. ${made.wrong.join(' ')}${notes} Correct it and call again. This is how it looks now:` }, ...seen] }
+    let file = looks[0]
+    if ('frames' in made) {
+      const job = filming.then(() => { if (over()) throw new UserError(GONE); return film!(made, VIDEO_BYTES_MAX) })
+      filming = job.catch(() => undefined)
+      file = await job
+      if (!isMp4(file) || file.length > VIDEO_BYTES_MAX) return refused('The video is not usable, or it became too big. Make it shorter, with less that moves at once.')
+    }
+    if (!file) return refused('The picture is not usable, or could not be made small enough.')
+    // Stopped, or another run, while it was drawn.
+    if (over()) return refused('This run is over.')
+    // It may hold words BLUE has read on this computer: then it goes where a picture of the screen goes.
+    const { sawMachine, keptHere, messages } = open()
+    const screen = sawMachine || keptHere === true
+    const id = randomUUID()
+    pictures.save(r.id, id, file, moving)
+    if (replaces !== undefined) patch({ messages: messages.filter((m) => m.picture !== replaces) })
+    note(BLUE_ID, 'owner', caption, 'message', { picture: id, ...(screen ? { screen: true } : {}), ...(moving ? { video: true } : {}) })
+    keepNewest()
+    main.notify(moving ? 'BLUE animációt küldött' : 'BLUE rajzot küldött', caption)
+    return { content: [{ type: 'text', text: `Shown to the owner. Its id: ${id}.${screen && saved.phone && !phoneWords() ? ' At the computer only: you have looked at the computer in this run, so the phone gets a line instead.' : ''}${notes} ${moving ? 'Four moments of it' : 'This is how it looks'}; when something is not good, send the corrected one with this id in replaces:` }, ...seen] }
+  }
+
   async function teamCall(agent: BlueAgent, name: string, args: Record<string, unknown>): Promise<ToolResult | null> {
     if (name === 'look_at_page') return lookAt(agent, args)
     if (name === 'check_in_browser') return checkIn(agent, args)
@@ -2377,6 +2435,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'show_picture': return showPicture(args)
       case 'show_video': return showVideo(args)
+      case 'show_drawing': return showDrawn(args, false)
+      case 'show_animation': return showDrawn(args, true)
       case 'show_made_video': return showMadeVideo(args)
       case 'offer_try': return offerTry(args)
       case 'look_at_owner_picture': {

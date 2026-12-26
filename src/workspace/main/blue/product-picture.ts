@@ -1,13 +1,13 @@
 // The pictures of the owner's products for a drawing of BLUE. BLUE names products, never addresses: what it has read
 // somewhere must not make the app open one. The address comes from Haszno's own answer, and only Haszno is asked for it.
 import { download } from './download'
+import { PRODUCTS_MAX } from './drawing'
 import type { ToolResult } from './gate'
 import { isObject } from './logic'
 
 /** Name (p<product id>) → data: address, or why not (for BLUE). */
 export type ProductPictures = (products: unknown) => Promise<Record<string, string> | string>
 
-export const PRODUCTS_MAX = 4
 /** One of the widths Haszno's picture service gives; sharp enough for a product that fills a phone. */
 const WIDTH = 960
 /** An uploaded picture comes as the owner sent it. */

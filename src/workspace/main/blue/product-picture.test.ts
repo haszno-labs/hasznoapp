@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ok, type ToolResult } from './gate'
-import { createProductPictures, imageType, PRODUCTS_MAX } from './product-picture'
+import { PRODUCTS_MAX } from './drawing'
+import { createProductPictures, imageType } from './product-picture'
 
 const webp = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBPVP8 '), Buffer.alloc(40, 1)])
 const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 1)])
