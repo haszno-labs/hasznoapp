@@ -53,6 +53,33 @@ test('a work tree is described from git alone: branch, sides, open files and the
   assert.match(look.commits[0]!.id, /^[0-9a-f]{7,}$/)
 }))
 
+test('one of many folders: the last commit, the default branch, and the same shared folder for all its work trees', sandbox(async ({ repo, env, git, write }) => {
+  const r = createRepo({ git: 'git', env, gh: null })
+  assert.deepEqual([(await r.stand(repo)).main, (await r.stand(repo)).ahead], [null, null])
+  const far = path.join(path.dirname(repo), 'tavoli.git'), linked = path.join(path.dirname(repo), 'fa')
+  git('clone', '-q', '--bare', '.', far)
+  git('remote', 'add', 'origin', far)
+  git('fetch', '-q', 'origin')
+  git('branch', '-q', '-u', 'origin/main')
+  git('remote', 'set-head', 'origin', 'main')
+  write('b.txt')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'second')
+  git('worktree', 'add', '-q', '-b', 'mas', linked)
+  const at = await r.stand(repo)
+  assert.deepEqual([at.branch, at.main, at.ahead, at.behind, at.commits.map((c) => c.subject), at.common], ['main', 'main', 1, 0, ['second'], path.join(repo, '.git')])
+  const other = await r.stand(linked)
+  assert.deepEqual([other.branch, other.ahead, other.common], ['mas', null, at.common])
+  await assert.rejects(r.stand(path.dirname(repo)), RepoError)
+  // GitHub is asked by the repository's name, and nothing else gets into its arguments.
+  const asked: string[][] = []
+  const g = createRepo({ git: 'git', env, gh: null, runGh: async (args) => { asked.push(args); return JSON.stringify([raw(), raw({ number: 8 })]) } })
+  assert.deepEqual((await g.open('haszno-labs/bolt', 1)).map((p) => p.number), [7])
+  await assert.rejects(g.open('haszno-labs/bolt --web', 1), RepoError)
+  assert.deepEqual(asked.map((a) => a.slice(0, 5)), [['pr', 'list', '--repo=haszno-labs/bolt', '--state=open', '--limit=1']])
+  await assert.rejects(r.open('haszno-labs/bolt', 1), RepoError)
+}))
+
 test('a folder that is no work tree is said so, not thrown as a fault', sandbox(async ({ repo, env }) => {
   await assert.rejects(createRepo({ git: 'git', env, gh: null }).look(path.dirname(repo)), RepoError)
 }))

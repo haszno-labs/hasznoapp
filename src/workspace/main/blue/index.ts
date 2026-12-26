@@ -9,6 +9,7 @@ import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, Blue
 import { claudeSettings, parseActivity } from '../agent-hooks'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
+import { createAllRepos } from './all-repos'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, createGh, type CheckMark, type Checked } from './check'
@@ -859,6 +860,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (name === 'stop_workflow') return flows.stop() ? ok('Stopped. What its agents have answered so far: read_workflow.') : refused('No workflow is running.')
     if (name === 'list_work') return ok((await works.list(await m.list())).slice(0, WORK_TOLD).map(forBlue))
     if (name === 'remove_work') return removeWork(m, args.id)
+    if (name === 'list_repos') return listRepos(args.project)
     if (name === 'git_folder' || name === 'list_pulls' || name === 'merge_pull') return repoCall(name, args)
     if (name === 'rig_machine') {
       const p = await programs()
@@ -1630,6 +1632,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed: () => phone?.poke(),
     log: main.log
   })
+  const allRepos = createAllRepos({
+    repo: repos, now, log: main.log,
+    projects: async () => await deps.projects?.() ?? [],
+    works: async () => works.list(await (await machine()).list()),
+    watched: () => phone?.watched() === true,
+    changed: () => phone?.poke()
+  })
+  async function listRepos(project: unknown): Promise<ToolResult> {
+    if (project !== undefined && typeof project !== 'string') return refused('project is the name of a project, or left out.')
+    try { return ok(await allRepos.list(short(project, 200) || undefined)) } catch (err) {
+      if (err instanceof RepoError) return refused(err.message)
+      // What failed may hold paths: BLUE gets a plain sentence.
+      main.log('blue: repositories', err)
+      return refused('The owner\'s projects could not be read just now.')
+    }
+  }
   /** How the work tree of an agent the app started stood then. */
   const marks = new Map<string, CheckMark | null>()
   /** Stopped in the middle: whatever its folder holds, it is not done. */
@@ -2502,7 +2520,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
-      case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
+      case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
         return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : TERMINAL_TOOLS.some((t) => t.name === name) ? terminalCall(name, args) : machineCall(name, args))
       default: return null
@@ -3881,8 +3899,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read }
       const done = tasks.done({ run: mine, panels: maySee(), words, kept: r?.keptHere === true && !words })
       const own = words ? ownPulls() : []
+      const standings = mine && words ? allRepos.forPhone() : []
       const tries = triesForPhone(saved.tries, account(key), words, now())
-      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesFiles: true, ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesFiles: true, ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
       // Also between two tasks, and before the other questions: nobody but the owner can help here.
       const signIns = saved.machine ? logins.questions(account(key), { lead, words: read, watched: phone?.watched() === true }) : []
       if (signIns.length) delete state.prompts

@@ -93,7 +93,7 @@ export interface WorkDeps {
 }
 
 /** As many run at once as `most`; the others stand in line. */
-function line(most: number): <T>(job: () => Promise<T>) => Promise<T> {
+export function line(most: number): <T>(job: () => Promise<T>) => Promise<T> {
   let running = 0
   const queue: (() => void)[] = []
   return async (job) => {

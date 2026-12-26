@@ -1,7 +1,7 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { OwnPull } from './repo'
-import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
+import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRepo, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import type { Chat } from './chat'
 import { createChatSender, wantedBefore, wantedChats } from './chat-send'
@@ -88,6 +88,8 @@ export interface PhoneState {
   tries?: PhoneTry[]
   /** The pieces of work that stand apart, newest first. */
   work?: FarWork[]
+  /** How the owner's projects stand in git (all-repos.ts). */
+  repos?: BlueRepo[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   /** …and files (phone-file.ts). */
@@ -225,7 +227,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
       agents: p.agents.map((a, i) => ({ name: (words && outwardName(a.name, 80)) || `${i + 1}. ügynök`, state: a.state, free: a.free, ...(a.startedAt ? { startedAt: a.startedAt } : {}), ...(a.endedAt ? { endedAt: a.endedAt } : {}), ...said(words ? a.said : undefined) })) })) } } : {}),
     ...(r && o.steps ? { steps: o.steps.slice(-STEPS_MAX).map(({ input, output, ...s }, i, all): PhoneStep => {
       // The words of the computer's other agents, and those to them, stay here with the second switch too.
-      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|remove_work|offer_try)$/.test(s.tool)
+      const told = words && i >= all.length - STEP_WORDS && !/_(?:machine|browser|terminals?)$|^(?:propose_plan|run_workflow|read_workflow|run_command|list_work|list_repos|remove_work|offer_try)$/.test(s.tool)
       const [asked, answered] = told ? [out(input, STEP_INPUT), out(output, STEP_OUTPUT)] : ['', '']
       return { ...s, from: nameOf(s.from), ...(asked ? { input: asked } : {}), ...(answered ? { output: answered } : {}) }
     }) } : {}),
@@ -250,6 +252,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
+  if (state.repos && tooBig()) delete state.repos
   if (state.work && tooBig()) delete state.work
   while (state.done?.length && tooBig()) state.done = state.done.slice(0, -1)
   if (state.done && !state.done.length) delete state.done
@@ -342,6 +345,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  ({ repos: _repos, ...s }) => s,
   (s) => ({ ...s, agents: s.agents.map(({ context: _context, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ context: _context, place: _place, ...p }) => p) } : {}) }),
   ({ tries: _tries, ...s }) => s,
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ chat: _chat, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ agent: _agent, ...q }) => q) } : {}) }),
@@ -360,9 +364,9 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first eleven came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first twelve came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 11
+const FREE = 12
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }

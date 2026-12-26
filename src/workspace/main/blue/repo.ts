@@ -2,6 +2,7 @@
 // merging a pull request. git only reads, with the protections of collide.ts; gh runs outside the folder, with
 // everything in its arguments. Commit subjects, branch names and titles are other people's words: data, never orders.
 import { realpath } from 'node:fs/promises'
+import * as path from 'node:path'
 import { checksOf, createGh, githubRepo, unfinishedOperation, type GhDeps } from './check'
 import { createSafeGit } from './collide'
 import { cleanText, oneLine, visible } from './logic'
@@ -20,6 +21,8 @@ export interface RepoLook {
   unfinished: ReturnType<typeof unfinishedOperation>
   commits: { id: string; at: string; subject: string }[]
 }
+/** One of many folders looked at together (all-repos.ts). */
+export interface RepoStand extends RepoLook { /** The branch origin begins with, as this clone knows it. */ main: string | null; /** The repository's shared git folder: the same for all its work trees. */ common: string }
 export interface Pull {
   number: number
   title: string
@@ -48,6 +51,8 @@ export class RepoError extends Error {}
 
 const FIELDS = 'number,title,headRefName,baseRefName,state,isDraft,mergeable,reviewDecision,statusCheckRollup,updatedAt,headRefOid,author,headRepository,headRepositoryOwner'
 const PULLS_MAX = 30
+/** For one git command, when many folders wait for their turn. */
+const STAND_MS = 5000
 const SIZES = 'number,title,state,isDraft,additions,deletions,changedFiles,headRefName,isCrossRepository'
 /** There is no such thing, or this gh may not see it: asking again changes nothing. */
 const unseen = (err: unknown): boolean => /could not resolve to a (?:pullrequest|repository)/i.test((err as { stderr?: string }).stderr ?? '')
@@ -99,6 +104,10 @@ export function blocker(p: Pull): string | null {
 
 export function createRepo(deps: GhDeps & { git: string }): {
   look(folder: string): Promise<RepoLook>
+  /** The same with the last commit only, and less patient. */
+  stand(folder: string): Promise<RepoStand>
+  /** The newest open pull requests of "owner/name", at most so many. */
+  open(repo: string, most: number): Promise<Pull[]>
   pulls(folder: string, state: 'open' | 'merged' | 'closed'): Promise<{ repo: string; pulls: Pull[] }>
   pull(folder: string, number: number): Promise<{ repo: string; pull: Pull }>
   /** The owner's own open pull requests in the repositories of these folders, the newest change first. */
@@ -113,41 +122,60 @@ export function createRepo(deps: GhDeps & { git: string }): {
   async function top(folder: string): Promise<string> {
     try { return await realpath((await git.run(await realpath(folder), ['rev-parse', '--show-toplevel'])).trim()) } catch { throw new RepoError('That folder is not a readable git work tree.') }
   }
-  async function github(folder: string): Promise<{ repo: string; ask: (args: string[]) => Promise<string> }> {
+  async function ask(args: string[]): Promise<string> {
+    if (!gh) throw new RepoError('The gh program is not on this computer, so GitHub cannot be asked.')
+    try { return await gh(args) } catch { throw new RepoError('GitHub gave no answer: gh is not signed in, the repository cannot be seen with it, or there is no such pull request.') }
+  }
+  async function list(repo: string, state: 'open' | 'merged' | 'closed', most: number): Promise<Pull[]> {
+    const found = parsed(await ask(['pr', 'list', `--repo=${repo}`, `--state=${state}`, `--limit=${most}`, '--json', FIELDS]))
+    return (Array.isArray(found) ? found : []).slice(0, most).map((p) => pullOf(p as Record<string, unknown>))
+  }
+  async function github(folder: string): Promise<string> {
     const at = await top(folder)
     const repo = githubRepo(await git.run(at, ['config', '--get', 'remote.origin.url'], { ok: [1] }).catch(() => ''))
     if (!repo) throw new RepoError('The origin of that folder is not a repository on github.com.')
-    if (!gh) throw new RepoError('The gh program is not on this computer, so GitHub cannot be asked.')
-    return { repo, ask: async (args) => { try { return await gh(args) } catch { throw new RepoError('GitHub gave no answer: gh is not signed in, the repository cannot be seen with it, or there is no such pull request.') } } }
+    return repo
+  }
+  async function read(at: string, commits: number, timeout?: number): Promise<RepoLook> {
+    try {
+      const one = async (args: string[], ok: number[] = [1]): Promise<string> => (await git.run(at, args, { ok, timeout })).trim()
+      const head = await one(['rev-parse', '--verify', '--quiet', '--short', 'HEAD']) || null
+      const sides = (await one(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}', '--'], [128])).split(/\s+/).map(Number)
+      const known = sides.length === 2 && sides.every(Number.isInteger)
+      const open = await git.run(at, [...await git.off(at), 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'], { timeout })
+      const log = head ? await git.run(at, ['log', '-n', String(commits), '--no-show-signature', '--format=%h%x1f%cI%x1f%s%x1e', 'HEAD', '--'], { timeout }) : ''
+      return {
+        repo: githubRepo(await one(['config', '--get', 'remote.origin.url'])),
+        branch: said(await one(['symbolic-ref', '--quiet', '--short', 'HEAD']), 200) || null,
+        head, ahead: known ? sides[0]! : null, behind: known ? sides[1]! : null,
+        uncommitted: open.split('\0').filter(Boolean).length,
+        unfinished: unfinishedOperation(await one(['rev-parse', '--absolute-git-dir'], [])),
+        commits: log.split('\x1e').map((l) => l.trim().split('\x1f')).filter((p) => p.length === 3).map(([id, at, subject]) => ({ id: id!, at: at!, subject: said(subject, 160) }))
+      }
+    } catch { throw new RepoError('git gave no answer, or the folder\'s git settings are not safe to read with.') }
   }
 
   return {
-    async look(folder) {
+    look: async (folder) => read(await top(folder), 10),
+    async stand(folder) {
       const at = await top(folder)
-      try {
-        const one = async (args: string[], ok: number[] = [1]): Promise<string> => (await git.run(at, args, { ok })).trim()
-        const head = await one(['rev-parse', '--verify', '--quiet', '--short', 'HEAD']) || null
-        const sides = (await one(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}', '--'], [128])).split(/\s+/).map(Number)
-        const known = sides.length === 2 && sides.every(Number.isInteger)
-        const open = await git.run(at, [...await git.off(at), 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'])
-        const log = head ? await git.run(at, ['log', '-n', '10', '--no-show-signature', '--format=%h%x1f%cI%x1f%s%x1e', 'HEAD', '--']) : ''
-        return {
-          repo: githubRepo(await one(['config', '--get', 'remote.origin.url'])),
-          branch: said(await one(['symbolic-ref', '--quiet', '--short', 'HEAD']), 200) || null,
-          head, ahead: known ? sides[0]! : null, behind: known ? sides[1]! : null,
-          uncommitted: open.split('\0').filter(Boolean).length,
-          unfinished: unfinishedOperation(await one(['rev-parse', '--absolute-git-dir'], [])),
-          commits: log.split('\x1e').map((l) => l.trim().split('\x1f')).filter((p) => p.length === 3).map(([id, at, subject]) => ({ id: id!, at: at!, subject: said(subject, 160) }))
-        }
-      } catch { throw new RepoError('git gave no answer, or the folder\'s git settings are not safe to read with.') }
+      const [look, main, common] = await Promise.all([
+        read(at, 1, STAND_MS),
+        git.run(at, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { ok: [1], timeout: STAND_MS }).catch(() => ''),
+        git.run(at, ['rev-parse', '--git-common-dir'], { timeout: STAND_MS }).then((dir) => realpath(path.resolve(at, dir.trim()))).catch(() => at)
+      ])
+      return { ...look, main: said(main.trim().replace(/^origin\//, ''), 200) || null, common }
+    },
+    async open(repo, most) {
+      if (!PLAIN_REPO.test(repo)) throw new RepoError('Not a repository that can be asked about.')
+      return list(repo, 'open', most)
     },
     async pulls(folder, state) {
-      const { repo, ask } = await github(folder)
-      const list = parsed(await ask(['pr', 'list', `--repo=${repo}`, `--state=${state}`, `--limit=${PULLS_MAX}`, '--json', FIELDS]))
-      return { repo, pulls: (Array.isArray(list) ? list : []).slice(0, PULLS_MAX).map((p) => pullOf(p as Record<string, unknown>)) }
+      const repo = await github(folder)
+      return { repo, pulls: await list(repo, state, PULLS_MAX) }
     },
     async pull(folder, number) {
-      const { repo, ask } = await github(folder)
+      const repo = await github(folder)
       const pull = pullOf((parsed(await ask(['pr', 'view', `--repo=${repo}`, '--json', FIELDS, '--', String(number)])) ?? {}) as Record<string, unknown>)
       if (pull.number !== number) throw new RepoError('GitHub answered about another pull request.')
       return { repo, pull }

@@ -8,7 +8,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueMachineAsk, BlueWorkView } from '../../types'
 import type { ToolResult } from './gate'
-import { bluePrompt } from './logic'
+import { bluePrompt, MACHINE_TOOLS } from './logic'
 import { agent, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/
@@ -390,7 +390,7 @@ test('after a phone message a removal is asked first', { skip }, (t) => rig(t, t
 test('without the owner\'s phone switch the new tools are closed after a phone message, like the others', { skip }, (t) => rig(t, true, async (r) => {
   await r.call('blue.phone', true)
   await until(t, async () => (await r.state()).run!.phone === true)
-  for (const name of ['list_work', 'remove_work']) assert.match(said(await r.tool(name, { id: 'x' })), /^Refused: the owner has written from the phone/)
+  for (const name of ['list_work', 'list_repos', 'remove_work']) assert.match(said(await r.tool(name, { id: 'x' })), /^Refused: the owner has written from the phone/)
   await r.call('blue.phone', false)
 }))
 
@@ -485,6 +485,33 @@ test('the phone gets the pieces of work only while it may show words, without a 
   await r.call('blue.phone', false)
 }))
 
+test('BLUE gets all projects at once, and the phone their numbers only while it may show words, without a path', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  const folder = repo(r)
+  git(folder, 'remote', 'add', 'origin', 'https://github.com/pelda/bolt.git')
+  writeFileSync(path.join(folder, 'uj.txt'), 'x')
+  r.knobs.projects = [{ name: 'A boltom', path: folder }]
+  await r.tool('start_machine', { ...START, folder })
+  const { projects } = JSON.parse(said(await r.tool('list_repos'))) as { projects: Record<string, unknown>[] }
+  assert.deepEqual(projects.map((p) => [p.name, p.folder, typeof p.unknown]), [['opus-5.6', '/home/teszt/trading/opus-5.6', 'string'], ['A boltom', folder, 'undefined']])
+  const bolt = projects[1]!
+  assert.deepEqual([bolt.repo, bolt.branch, bolt.uncommitted, bolt.ahead, (bolt.workTrees as { branch: string }[]).map((w) => w.branch.slice(0, 11))], ['pelda/bolt', 'main', 1, null, ['blue/kosar-']])
+  // There is no gh here.
+  assert.match(bolt.pulls as string, /gh program is not on this computer/)
+  assert.equal((JSON.parse(said(await r.tool('list_repos', { project: 'boltom' }))) as { projects: unknown[] }).projects.length, 1)
+  assert.match(said(await r.tool('list_repos', { project: 'nincs' })), /no such project.*A boltom/)
+  assert.equal((await r.tool('list_repos', { project: 7 })).isError, true)
+
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.state?.repos !== undefined)
+  assert.deepEqual(r.phone.state!.repos, [{ name: 'A boltom', repo: 'pelda/bolt', branch: 'main', uncommitted: 1, ahead: null, behind: null }])
+  assert.equal(JSON.stringify({ ...r.phone.state, messages: [], pulls: [] }).includes(home(r)), false)
+  await r.call('blue.machinePhoneWords', false)
+  await until(t, () => r.phone.state?.panels !== undefined && r.phone.state.repos === undefined)
+  await r.call('blue.phone', false)
+}))
+
 test('a task that has ended in a work tree is listed under the project the tree was made from', { skip }, (t) => rig(t, true, async (r) => {
   await r.call('blue.machinePhone', true)
   await r.call('blue.machinePhoneWords', true)
@@ -554,6 +581,14 @@ test('the phone never waits for git', { skip }, async (t) => {
     process.env.PATH = before
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
+})
+
+test('BLUE looks at all repositories at once, and its tools for them are there in the same runs as git_folder', () => {
+  const names = MACHINE_TOOLS.map((x) => x.name)
+  assert.ok(names.includes('list_repos') && names.includes('git_folder'))
+  assert.match(bluePrompt(null, true), /call list_repos once, not folder by folder/)
+  assert.match(bluePrompt(null, true), /Never a force-push, and never a merge without merge_pull/)
+  assert.doesNotMatch(bluePrompt(null), /list_repos/)
 })
 
 test('BLUE hears what a new tree does not have, and where the result has to be', () => {
