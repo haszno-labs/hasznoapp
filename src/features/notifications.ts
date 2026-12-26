@@ -1,37 +1,37 @@
-// Desktop notifications for new orders and customer/partner chat messages. Polls the haszno.com API from the
-// main process with the default session's login cookies, so it also works while the window is hidden in the tray.
+// Desktop notifications: polls the haszno.com API from the main process with the default session's login cookies, so it
+// also works while the window is hidden in the tray. What is news, and when it is told: notification-desk.ts.
+import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { Notification, session } from 'electron'
+import { app, Notification, session } from 'electron'
 import type { AppContext } from './context'
-import {
-  diffConversations,
-  diffOrders,
-  messageNotes,
-  nextDelay,
-  orderNotes,
-  parseConversations,
-  parseOrders,
-  totalUnread,
-  type Note,
-} from './notifications-core'
+import { createDesk, type Answer } from './notification-desk'
+import { KINDS, KIND_NAMES } from './notification-kinds'
+import { nextDelay, readyLabels, type Note } from './notifications-core'
+import { QUIET_CHOICES, quietLabel } from './quiet-hours'
 
 export interface NotificationsOptions {
   setBadgeCount: (n: number) => void
 }
 
+/** Kept for their buttons; the notification centre has them longer, but not without end. */
+const MAX_LIVE = 50
+
 export function installNotifications(ctx: AppContext, opts: NotificationsOptions): { dispose: () => void } {
   let timer: NodeJS.Timeout | null = null
   let failures = 0
   let running = false
+  /** Asked for while one was running, whose answers are dropped: the next one follows at once. */
+  let again = false
   let disposed = false
-  let seenOrders: Set<number> | null = null
-  let seenConvs: Map<number, string> | null = null
+  /** This account may not see labels (or this server has none). */
+  let noLabels = false
   const live = new Set<Notification>() // keep references so notifications are not GC'd before click
+  const file = path.join(app.getPath('userData'), 'quiet-hours.json')
 
-  async function getJson(apiPath: string): Promise<{ status: number; json: unknown }> {
+  async function getJson(apiPath: string, ms = 20_000): Promise<Answer> {
     const res = await session.defaultSession.fetch(ctx.appOrigin + apiPath, {
       headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(ms),
     })
     if (!res.ok) return { status: res.status, json: null }
     return { status: res.status, json: await res.json().catch(() => null) }
@@ -42,58 +42,77 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
     return !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized() && w.isFocused()
   }
 
-  function show(note: Note): void {
-    if (!Notification.isSupported()) return
-    const n = new Notification({ title: note.title, body: note.body, icon: path.join(ctx.assetsDir, 'icon.png') })
-    live.add(n)
-    n.on('click', () => {
-      live.delete(n)
-      ctx.navigate(ctx.appOrigin + note.route)
+  /** The labels that are ready among these orders. Only reads: a label is never ordered from here. */
+  async function labelsOf(ids: number[]): Promise<Map<number, string>> {
+    if (!ids.length || noLabels) return new Map()
+    const { status, json } = await getJson(`/api/fulfilment/one-click?ids=${ids.join(',')}`, 5000)
+    noLabels = [401, 403, 404].includes(status)
+    return readyLabels(json, ctx.appOrigin)
+  }
+
+  function show(note: Note, label: string | undefined): void {
+    const { directLabelPrint, labelPrinter } = ctx.settings.get()
+    const buttons: [string, () => void][] = [['Megnyitás', () => ctx.navigate(ctx.appOrigin + note.route)]]
+    // The page's own label download: printing.ts sends it to the printer, or it is saved as usual.
+    if (label) buttons.push([directLabelPrint && labelPrinter ? 'Címke nyomtatása' : 'Címke letöltése', () => session.defaultSession.downloadURL(label)])
+    const n = new Notification({
+      title: note.title, body: note.body, icon: path.join(ctx.assetsDir, 'icon.png'),
+      // A desktop that shows no buttons leaves them out; the click on the notification stays.
+      actions: buttons.map(([text]) => ({ type: 'button', text })),
     })
-    n.on('close', () => live.delete(n))
+    live.add(n)
+    if (live.size > MAX_LIVE) live.delete(live.values().next().value!)
+    // It may stay on the screen after the first button: „Megnyitás” still works after the label.
+    n.on('click', () => buttons[0]![1]())
+    n.on('action', (e) => buttons[e.actionIndex]?.[1]())
+    // Windows says „closed” also when it only moves to the notification centre: its buttons still work there.
+    n.on('close', (e) => { if (e.reason !== 'timedOut' && e.reason !== 'applicationHidden') live.delete(n) })
     n.show()
   }
 
-  let generation = 0
+  const desk = createDesk({
+    settings: ctx.settings.get,
+    get: getJson,
+    watching: windowActive,
+    show(notes) {
+      if (!Notification.isSupported()) return
+      void labelsOf(notes.flatMap((note) => note.orderId ?? [])).catch(() => new Map<number, string>()).then((labels) => {
+        for (const note of notes) show(note, labels.get(note.orderId ?? 0))
+      })
+    },
+    setBadge: opts.setBadgeCount,
+    now: () => new Date(),
+    keep: {
+      read() { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } },
+      write(kept) {
+        try {
+          if (kept) fs.writeFileSync(file, JSON.stringify(kept), { mode: 0o600 })
+          else fs.rmSync(file, { force: true })
+        } catch (err) {
+          ctx.log('notifications: the counts are not kept', err)
+        }
+      },
+    },
+  })
+
   async function poll(): Promise<void> {
-    if (running || disposed) return
-    const gen = generation
+    if (disposed || !ctx.settings.get().notifications) return
+    if (running) {
+      again = true
+      return
+    }
     running = true
+    again = false
     let ok = false
     try {
-      if (ctx.settings.get().notifications) {
-        const [o, c] = await Promise.all([getJson('/api/orders'), getJson('/api/chat/conversations')])
-        const orders = o.status === 200 ? parseOrders(o.json) : null
-        const convs = c.status === 200 ? parseConversations(c.json) : null
-        // Switched off (and re-baselined) while this poll was in flight: drop its results.
-        if (gen !== generation) return
-        const notes: Note[] = []
-        if (orders) {
-          const d = diffOrders(seenOrders, orders)
-          seenOrders = d.seen
-          notes.push(...orderNotes(d.fresh))
-        }
-        if (convs) {
-          const d = diffConversations(seenConvs, convs)
-          seenConvs = d.seen
-          notes.push(...messageNotes(d.fresh))
-          opts.setBadgeCount(totalUnread(convs))
-        }
-        if (!orders && !convs && [401, 403].includes(o.status) && [401, 403].includes(c.status)) {
-          // Signed out: forget the old account's baseline so a different sign-in starts fresh.
-          seenOrders = null
-          seenConvs = null
-          opts.setBadgeCount(0)
-        }
-        ok = !!orders || !!convs // 401/403 (signed out, demo) on both => back off quietly
-        if (ok && !windowActive() && ctx.settings.get().notifications) for (const n of notes) show(n)
-      }
+      ok = await desk.poll()
     } catch (err) {
       ctx.log('notifications: poll failed', err)
     } finally {
       running = false
       failures = ok ? 0 : failures + 1
-      schedule()
+      if (again) void poll()
+      else schedule()
     }
   }
 
@@ -104,42 +123,52 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
     timer = setTimeout(() => void poll(), nextDelay(failures))
   }
 
+  let on = ctx.settings.get().notifications
   const off = ctx.settings.onChange((s) => {
-    if (s.notifications) {
-      if (!timer && !running) {
-        failures = 0
-        void poll()
-      }
+    if (s.notifications === on) return
+    on = s.notifications
+    if (on) {
+      failures = 0
+      void poll()
     } else {
       if (timer) clearTimeout(timer)
       timer = null
-      generation += 1
-      seenOrders = null // re-baseline when switched on again, so nothing old pops up
-      seenConvs = null
-      opts.setBadgeCount(0)
+      desk.stop() // nothing old pops up when it is switched on again
     }
   })
 
-  const offAccount = ctx.onAccountChange(() => {
-    generation += 1
-    seenOrders = null
-    seenConvs = null
-    opts.setBadgeCount(0)
+  const offAccount = ctx.onAccountChange((id) => {
+    noLabels = false
+    desk.accountChanged(id)
     failures = 0
-    if (!running && ctx.settings.get().notifications) void poll()
+    void poll()
   })
 
-  ctx.registerSettingsItems(() => [
-    {
-      label: 'Értesítések (új rendelés, üzenet)',
-      type: 'checkbox',
-      checked: ctx.settings.get().notifications,
-      click: (item) => {
-        ctx.settings.set({ notifications: item.checked })
-        ctx.refreshMenus()
-      },
-    },
-  ])
+  ctx.registerSettingsItems(() => {
+    const s = ctx.settings.get()
+    return [{
+      label: 'Értesítések',
+      submenu: [
+        {
+          label: 'Értesítések bekapcsolva', type: 'checkbox', checked: s.notifications,
+          click: (item) => { ctx.settings.set({ notifications: item.checked }); ctx.refreshMenus() },
+        },
+        { type: 'separator' },
+        ...KIND_NAMES.map((kind) => ({
+          label: KINDS[kind].label, type: 'checkbox' as const, checked: s[KINDS[kind].setting], enabled: s.notifications,
+          click: (item: Electron.MenuItem) => { ctx.settings.set({ [KINDS[kind].setting]: item.checked }); ctx.refreshMenus() },
+        })),
+        { type: 'separator' },
+        {
+          label: `Csendes órák: ${quietLabel(s.quietHours).toLowerCase()}`, enabled: s.notifications,
+          submenu: QUIET_CHOICES.map((choice) => ({
+            label: quietLabel(choice), type: 'radio' as const, checked: s.quietHours === choice,
+            click: () => { ctx.settings.set({ quietHours: choice }); ctx.refreshMenus() },
+          })),
+        },
+      ],
+    }]
+  })
 
   void poll()
 

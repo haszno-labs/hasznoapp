@@ -619,7 +619,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   }
 }
 const navigateListeners = new Set<(url: string) => void>()
-const accountListeners = new Set<() => void>()
+const accountListeners = new Set<(accountId: number | null) => void>()
 let accounts: ReturnType<typeof installAccounts> | null = null
 type SettingsBuilder = { owner: string; build: () => MenuItemConstructorOptions[] }
 const settingsBuilders: SettingsBuilder[] = []
@@ -809,7 +809,7 @@ function installFeatures(): void {
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
     ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn, signedIn: () => accounts?.signedIn(), signedOut: () => accounts?.signedOut() })],
     ['accounts', () => {
-      accounts = installAccounts(makeContext('accounts', base), app.getPath('userData'), { resetSignIn, accountChanged: () => { for (const l of [...accountListeners]) l() } })
+      accounts = installAccounts(makeContext('accounts', base), app.getPath('userData'), { resetSignIn, accountChanged: (id) => { for (const l of [...accountListeners]) l(id) } })
     }],
     ['auto-lock', () => {
       const lock = installAutoLock(makeContext('auto-lock', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })

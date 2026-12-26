@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isKnownPrinter, isLabelDownload, isLabelUrl, lpArgs, safeLabelFilename } from './printing-logic'
+import { isKnownPrinter, isLabelDownload, isLabelError, isLabelUrl, lpArgs, safeLabelFilename } from './printing-logic'
 
 const O = 'https://haszno.com'
 
@@ -19,6 +19,15 @@ test('isLabelDownload needs PDF and a label URL in the chain', () => {
   assert.equal(isLabelDownload(chain, '', 'cimke-5.pdf', O), true)
   assert.equal(isLabelDownload(chain, 'text/html', 'x.html', O), false)
   assert.equal(isLabelDownload([`${O}/api/invoice/1.pdf`], 'application/pdf', 'szamla.pdf', O), false)
+})
+
+test('isLabelError: the answer of a label route that is no label', () => {
+  const chain = [`${O}/api/fulfilment/orders/5/label/download`]
+  assert.equal(isLabelError(chain, 'application/json; charset=UTF-8', O), true)
+  assert.equal(isLabelError(chain, 'text/html', O), true)
+  assert.equal(isLabelError(chain, 'application/pdf', O), false)
+  assert.equal(isLabelError(chain, 'application/octet-stream', O), false)
+  assert.equal(isLabelError([`${O}/api/orders/export`], 'application/json', O), false)
 })
 
 test('safeLabelFilename sanitises', () => {

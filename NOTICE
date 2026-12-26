@@ -21,3 +21,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Labels are printed on Windows with PDF.js (https://github.com/mozilla/pdf.js), Copyright Mozilla Foundation, Apache License 2.0.
+It comes with OpenJPEG, PDFium's JBIG2 and fax decoder, qcms, and the Foxit symbol fonts. Their licences are in the app's package,
+beside the files in dist/label-page. PDF.js's Liberation fonts are not part of the app.

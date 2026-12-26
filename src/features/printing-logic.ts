@@ -29,6 +29,11 @@ export function isLabelDownload(
   return pdf && urlChain.some((u) => isLabelUrl(u, appOrigin))
 }
 
+/** The server's error in place of the label: only a download that no page started (a notification's button) gets this far. */
+export function isLabelError(urlChain: readonly string[], mimeType: string, appOrigin: string): boolean {
+  return /^(application\/json|text\/html)\b/i.test(mimeType.trim()) && urlChain.some((u) => isLabelUrl(u, appOrigin))
+}
+
 /** Filesystem-safe PDF name (no path parts, no odd characters, always .pdf). */
 export function safeLabelFilename(name: string, fallback = 'cimke'): string {
   const base = name.replace(/^.*[\\/]/, '').replace(/\.pdf$/i, '')
@@ -47,7 +52,7 @@ export function lpArgs(printer: string, file: string): string[] {
   return ['-d', printer, '--', file]
 }
 
-/** Printer must be one CUPS reported (names come from getPrintersAsync). */
+/** Printer must be one the system reported (names come from getPrintersAsync). */
 export function isKnownPrinter(printer: string | null, known: readonly string[]): printer is string {
   return !!printer && known.includes(printer)
 }

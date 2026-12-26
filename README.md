@@ -23,10 +23,14 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 
 - **Saját ablak**, menüsor nélkül, Haszno-ikonnal és betöltőképernyővel.
 - **Tálca:** bezáráskor a háttérben fut tovább (kikapcsolható), és indulhat a gép bekapcsolásakor.
-- **Értesítések** új rendelésről és új üzenetről, olvasatlan-számlálóval az ikonon.
+- **Értesítések** új rendelésről, új üzenetről, hibás és elakadt rendelésről, visszaküldési kérelemről, fogyó készletről és
+  kifizetetlen Haszno-előfizetésről, olvasatlan-számlálóval az ikonon. A **Beállítások → Értesítések** menüben fajtánként kikapcsolhatók.
+  A **Megnyitás** gomb a rendelést nyitja meg; ha már kész a címkéje, egy másik gomb kinyomtatja (közvetlen nyomtatás nélkül letölti).
   Linuxon a számláló a tálcaikonon is látszik (GNOME alatt a tálcához AppIndicator-bővítmény kell; Ubuntun alapból megvan).
+- **Csendes órák** (ugyanott, alapból kikapcsolva): éjszaka nem szól, csak számol, és reggel egyetlen értesítésben összegzi, mi jött.
 - **Indító-műveletek** (Linux): az ikonra jobb gombbal kattintva **Rendelések**, **Üzenetek**, **Termékek és árazás**.
-- **Címkenyomtatás:** a szállítási címke egyenesen a kiválasztott nyomtatóra megy (Linux és macOS, CUPS).
+- **Címkenyomtatás:** a szállítási címke mentés nélkül, egyenesen a kiválasztott nyomtatóra megy, a saját méretében (Windows, Linux, macOS).
+  Beállítások → **Címkék közvetlen nyomtatása** és **Címkenyomtató**. Ha nem sikerül, a címke megnyílik.
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
@@ -260,7 +264,9 @@ Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** bille
 
 Az app csak egy vékony ablak: **minden üzleti logika és adat a Haszno szerverén** marad, az app nem tárol
 jelszót, kulcsot vagy rendelési adatot. Csak a haszno.com oldalait nyitja meg, minden más link a böngésződben
-nyílik. Az oldal elszigetelve fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
+nyílik. A csendes órák alatt csak a darabszámokat jegyzi meg. A közvetlenül nyomtatott címke ideiglenes
+fájlját egy perc múlva törli (ha a címke megnyílt, vagy közben kiléptél, egy nap után, indításkor). Az oldal elszigetelve
+fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
 
 ## Fejlesztés
 

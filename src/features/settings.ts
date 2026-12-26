@@ -2,17 +2,27 @@
 // so it is testable under plain node.
 import * as fs from 'node:fs'
 import type { SettingsStore } from './context'
+import { isQuietChoice, type QuietChoice } from './quiet-hours'
 
 export interface Settings {
   /** Closing the window hides it to the tray instead of quitting. */
   runInBackground: boolean
   /** Start Haszno (hidden, in the tray) when the user logs in. */
   launchAtLogin: boolean
-  /** Desktop notifications for new orders / messages. */
+  /** Desktop notifications, all of them; the kinds below only count while this is on. */
   notifications: boolean
+  notifyOrders: boolean
+  notifyMessages: boolean
+  notifyFailedOrders: boolean
+  notifyStuckOrders: boolean
+  notifyReturns: boolean
+  notifyStock: boolean
+  notifyPayment: boolean
+  /** Notifications are only counted in these hours (features/quiet-hours.ts). */
+  quietHours: QuietChoice
   /** Send shipping-label PDFs straight to labelPrinter instead of saving them. */
   directLabelPrint: boolean
-  /** CUPS printer name for labels; null = ask / save as usual. */
+  /** The system's name of the printer for labels; null = ask / save as usual. */
   labelPrinter: string | null
   /** Global shortcut for quick search, Electron accelerator syntax. */
   quickSearchShortcut: string
@@ -44,6 +54,14 @@ export const DEFAULT_SETTINGS: Settings = {
   runInBackground: true,
   launchAtLogin: false,
   notifications: true,
+  notifyOrders: true,
+  notifyMessages: true,
+  notifyFailedOrders: true,
+  notifyStuckOrders: true,
+  notifyReturns: true,
+  notifyStock: true,
+  notifyPayment: true,
+  quietHours: 'off',
   directLabelPrint: false,
   labelPrinter: null,
   quickSearchShortcut: 'CommandOrControl+Shift+H',
@@ -68,6 +86,8 @@ export function parseSettings(raw: unknown): Settings {
     const d = DEFAULT_SETTINGS[key]
     if (key === 'updateChannel') {
       if (v === 'stable' || v === 'beta') s.updateChannel = v
+    } else if (key === 'quietHours') {
+      if (isQuietChoice(v)) s.quietHours = v
     } else if (key === 'labelPrinter') {
       if (v === null || (typeof v === 'string' && v.length > 0 && v.length < 256)) s.labelPrinter = v as string | null
     } else if (key === 'autoLockMinutes') {
