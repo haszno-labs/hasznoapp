@@ -1,14 +1,13 @@
 // What has to hold before the app merges the pull request of a „Javítás BLUE-val” without a card. All of it, or the owner is asked.
 // Names, titles and patches are other people's words: they can only stop a merge, never bring one about.
 import type { Checks } from './check'
-import { hideSecrets } from './machine'
 import type { SafeGit } from './collide'
+import { placed, unfit, type Asked, type FixFile } from './fix-files'
 import { blocker, RepoError, type Pull } from './repo'
 
 export const FILES_MAX = 30, LINES_MAX = 800, COMMITS_MAX = 30
-export interface FixFile { name: string; /** Before a rename. */ was: string; status: string; added: number; removed: number; /** Null: GitHub did not show what changed in it. */ patch: string | null; /** As it stands in git's tree before and after: '' is not there, null could not be read. */ mode: [string, string] | null }
 /** One check of the pull request, by its workflow and name. ok: it ran, and passed. Skipped, neutral and cancelled are none of it. */
-export interface FixCheck { name: string; ok: boolean }
+export interface FixCheck { name: string; ok: boolean; /** A preview the host says it has really built. */ built?: true }
 export interface Facts {
   /** Where the pull request is open, where its branch lives, and that repository's default branch. */
   repo: string; from: string; main: string
@@ -29,7 +28,12 @@ const rows = (v: unknown): unknown[] | null => Array.isArray(v) ? v : null
 
 const nameOf = (c: unknown): string => `${str(at(c, 'workflowName')) || str(at(c, 'checkSuite', 'workflowRun', 'workflow', 'name'))}/${str(at(c, 'name')) || str(at(c, 'context'))}`
 /** What only goes out from the default branch is no check a pull request lacks. One that also builds or tests is. */
-const GOES_OUT = (name: string): boolean => { const job = name.slice(name.indexOf('/') + 1); return /^pages build and deployment\//i.test(name) || (/deploy|release|publish/i.test(job) && !/build|test|check|lint|type|e2e|verify|\bci\b/i.test(job)) }
+const GOES_OUT = (name: string): boolean => { const job = jobOf(name); return /^pages build and deployment\//i.test(name) || (/deploy|release|publish/i.test(job) && !/build|test|check|lint|type|e2e|verify|\bci\b/i.test(job)) }
+const jobOf = (name: string): string => name.slice(name.indexOf('/') + 1)
+/** A preview of the site: its green may only mean that there was nothing to build. */
+const PREVIEW = (name: string): boolean => /vercel|netlify|cloudflare|preview/i.test(name) && !/comment/i.test(name)
+/** By its name it builds or tests the work, not its label or its title. */
+const PROVES = (name: string): boolean => /test|teszt|build|check|verify|e2e|\bci\b/i.test(name) && !/label|title|assign|stale|greet|welcome|size|changelog|comment|\bcla\b/i.test(jobOf(name))
 /** Those that ran in at least half of these, or in the newest one. */
 function mostly(lists: string[][]): string[] {
   const ran = lists.filter((l) => l.length).map((l) => [...new Set(l)]), all = [...new Set(ran.flat())]
@@ -79,78 +83,18 @@ export async function readFacts(gh: Gh | null, repo: string, number: number, bas
   facts.whole = facts.files.length === files && facts.commits.length === commits && facts.files.every((f) => f.name !== '')
   if (facts.commits.at(-1) !== facts.head || at(checks, 'headRefOid') !== facts.head) facts.head = null
   // Only of files that may go at all: the names are plain then. What cannot be read stays null.
-  if (facts.head && facts.whole && facts.files.every((f) => !refused(f))) {
+  if (facts.head && facts.whole && facts.files.every((f) => !placed(f))) {
     const head = facts.head
     const read = await Promise.all([modes(base, facts.files.map((f) => f.was || f.name)), modes(head, facts.files.map((f) => f.name))]).catch(() => null)
     if (read) facts.files = facts.files.map((f) => ({ ...f, mode: [read[0].get(f.was || f.name) ?? '', read[1].get(f.name) ?? ''] }))
     if (facts.main) facts.usual = await usualChecks(gh, repo, facts.main)
+    if (facts.checks.some((c) => PREVIEW(c.name))) {
+      const own = rows(at(JSON.parse(await gh(['api', `repos/${repo}/commits/${head}/status?per_page=100`])) as unknown, 'statuses')) ?? []
+      const built = new Set(own.filter((x) => at(x, 'state') === 'success' && /complete|ready|success|built/i.test(str(at(x, 'description'))) && !/ignor|cancel|skip/i.test(str(at(x, 'description')))).map((x) => str(at(x, 'context'))))
+      facts.checks = facts.checks.map((c) => c.ok && PREVIEW(c.name) && built.has(jobOf(c.name)) ? { ...c, built: true as const } : c)
+    }
   }
   return facts
-}
-
-// ── The files ───────────────────────────────────────────────────────────────
-
-const CI = /^\.github\/|(?:^|\/)(?:\.gitlab-ci[^/]*|\.gitlab|\.circleci|\.buildkite|\.drone[^/]*|\.travis\.yml|\.woodpecker[^/]*|jenkinsfile[^/]*|azure-pipelines[^/]*|bitbucket-pipelines[^/]*|appveyor\.yml|\.husky|\.?lefthook[^/]*|\.pre-commit-config[^/]*|codeowners|\.gitattributes|\.gitmodules)(?:\/|$)/
-const RELEASE = /(?:^|\/)(?:vercel\.json|netlify\.toml|wrangler\.[^/]+|fly\.toml|render\.yaml|dockerfile[^/]*|docker-compose[^/]*|compose\.ya?ml|[^/]*deploy[^/]*\.(?:sh|ya?ml|mjs|js|ts))$/
-const SECRET = /(?:^|\/)(?:\.env[^/]*|[^/]*\.env|\.npmrc|\.netrc|\.pgpass|\.git-credentials|\.aws|\.ssh|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*(?:secret|credential|password)[^/]*\.(?:json|ya?ml|toml|txt|ini|env|properties)|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|asc|gpg))(?:\/|$)/
-const MIGRATION = /\.sql$|migrat|(?:^|\/)(?:drizzle|alembic|liquibase|flyway)(?:\/|$)/
-const TEST = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__snapshots__|tests?|specs?|e2e|cypress|fixtures?|mocks?|testdata)\/|[.-](?:test|spec|cy|stories)\.[^/]+$|_(?:test|spec)\.[^/]+$|(?:^|\/)(?:test_[^/]*|conftest\.py)$|\.snap$/
-/** How the checks are run: their own settings. */
-const CHECKING = /(?:^|\/)(?:\.eslintrc[^/]*|\.eslintignore|eslint\.config\.[^/]+|tsconfig[^/]*\.json|(?:vitest|jest|playwright|cypress|biome)(?:\.config)?\.[^/]+|\.?codecov\.yml|phpunit\.xml[^/]*|phpstan[^/]*|pytest\.ini|tox\.ini|makefile)$/
-const SKIPPED = /\b(?:describe|it|test|suite)\.(?:skip|only|todo|fixme|skipIf|runIf|failing)\b|\b(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|@(?:pytest\.mark\.)?(?:skip|Disabled|Ignore)\b|markTestSkipped|@ts-(?:ignore|nocheck|expect-error)|eslint-disable|phpstan-ignore|istanbul ignore|c8 ignore/
-/** Nobody can read a picture as lines, and nothing runs in one. */
-const PICTURE = /\.(?:png|jpe?g|webp|gif|avif|ico)$/
-
-// The site itself, and nothing else: a file goes without the owner only when it is known to be one of these.
-const PLAIN = /^[\p{L}\p{N} _.()[\]@+,&/-]+$/u
-/** In one of these folders, at any depth… */
-const SITE = /(?:^|\/)(?:src|app|pages|components|templates|views|layouts?|partials|sections|snippets|themes?|styles|css|content|posts|articles|public|static|assets|images|locales|i18n|lang)\//
-/** …and in none of these. */
-const NOT_SITE = /(?:^|\/)(?:\.[^/]*|scripts?|bin|tools?|tooling|ci|build|dist|out|vendor|node_modules|deploy[^/]*|infra[^/]*|ops|docker|terraform|k8s|helm|config[^/]*|settings|db|database|schemas?|prisma|supabase|functions|workers?|plugins?|mu-plugins)(?:\/|$)/
-const CODE = /\.(?:html?|css|scss|sass|less|jsx?|tsx?|vue|svelte|astro|php|twig|liquid|njk|hbs|handlebars|mustache|ejs|pug)$/
-const WORDS_IN = /(?:^|\/)(?:content|posts|articles|locales|i18n|lang)\/(?:.*\/)?[^/]+\.(?:mdx?|json)$/
-/** By its name it sets, starts, builds or releases something, or speaks to an agent. */
-const SETS = /(?:^|[._-])(?:config|configs|configuration|conf|settings?|setup[^/]*|env|environment|manifest|package(?:-lock)?|composer|lock|lockfile|schema|deploy[^/]*|release|publish|build|bootstrap|instrumentation|middleware|vercel|netlify|firebase|serverless|gulpfile|gruntfile|webpack|rollup|vite|turbo|babel|postcss|tailwind|eslint|prettier|stylelint|vitest|jest|playwright|cypress|mocha|karma)(?:[._-]|$)|\.d\.ts$|(?:claude|agents?|gemini|skill|codex|copilot-instructions)\.mdx?$/
-const TEST_CODE = /[.-](?:test|spec)\.[jt]sx?$/
-
-/** Why a file with this name is the owner's to look at, or null. */
-function refused(f: FixFile): string | null {
-  const names = [f.name, f.was].filter(Boolean).map((n) => n.toLowerCase()), any = (r: RegExp): boolean => names.some((n) => r.test(n))
-  if (any(CI)) return 'az ellenőrzések vagy a tároló szabályainak fájljához is hozzányúl.'
-  if (any(RELEASE)) return 'a kiadás beállításához is hozzányúl.'
-  if (any(SECRET)) return 'titkos beállítás (.env, kulcs) fájljához is hozzányúl.'
-  if (any(MIGRATION)) return 'adatbázis-migráció is van benne.'
-  if (any(CHECKING)) return 'átírja, hogyan futnak az ellenőrzések.'
-  if (any(TEST) && (f.status !== 'added' || !names.every((n) => TEST_CODE.test(n)))) return 'meglévő teszthez vagy a tesztek adataihoz nyúl.'
-  if (f.status === 'removed') return 'fájlt is töröl.'
-  // Every name there was: moving one out of its place is a change of that place too.
-  const fine = (n: string): boolean => {
-    const base = n.slice(n.lastIndexOf('/') + 1)
-    if (!PLAIN.test(n) || n.split('/').some((p) => p === '' || p.startsWith('.')) || NOT_SITE.test(n) || SETS.test(base)) return false
-    if (TEST.test(n)) return true
-    // In the top folder only a page or its style: everything else there steers the project.
-    if (!n.includes('/')) return /\.(?:html?|css)$/.test(n)
-    return SITE.test(n) && (CODE.test(n) || PICTURE.test(n) || WORDS_IN.test(n))
-  }
-  return names.every(fine) && ['added', 'modified', 'renamed'].includes(f.status) ? null : 'olyan fájlhoz is hozzányúl, amely nem biztosan a weboldal forrása, sablonja vagy tartalma.'
-}
-
-/** Why these files are the owner's to look at, or null. */
-export function unfit(files: readonly FixFile[]): string | null {
-  for (const f of files) {
-    const no = refused(f)
-    if (no) return no
-    if (!f.mode) return 'nem tudom megnézni a gépeden, milyen fájlok vannak benne.'
-    if (f.mode[1] !== '100644' || !(f.mode[0] === '100644' || (f.status === 'added' && f.mode[0] === ''))) return 'olyan fájl is van benne, amely nem közönséges (futtatható, hivatkozás vagy beágyazott tároló).'
-    if (f.patch === null) {
-      if (f.added + f.removed > 0 || (f.status !== 'renamed' && !PICTURE.test(f.name.toLowerCase()))) return 'olyan fájl is van benne, amelynek a változását a GitHub nem mutatja meg.'
-      continue
-    }
-    const added = f.patch.split('\n').filter((l) => l.startsWith('+')).map((l) => l.slice(1))
-    if (added.some((l) => SKIPPED.test(l))) return 'tesztet vagy ellenőrzést kapcsol ki.'
-    if (hideSecrets(added.join('\n')) !== added.join('\n')) return 'kulcsnak vagy jelszónak látszó szöveg is van benne.'
-  }
-  return null
 }
 
 // ── The verdict ─────────────────────────────────────────────────────────────
@@ -161,7 +105,7 @@ export const AGE_MS = 10 * 60_000
 export const MISSING_MS = 60 * 60_000
 /** merge: everything holds. wait: not known yet; with why it is a card once the commit has been there for ms. red: checks failed. ask: the usual card, with why. tell: nobody can merge it now. */
 export type Verdict = { is: 'merge' | 'red' } | { is: 'wait'; why?: string; ms?: number } | { is: 'ask' | 'tell'; why: string }
-export interface Bound { repo: string; branch: string; base: string; number: number }
+export interface Bound { asked: Asked; repo: string; branch: string; base: string; number: number }
 const SETTLES: ReadonlySet<Checks['state']> = new Set(['pending', 'unsure'])
 const same = (a: string, b: string): boolean => a !== '' && a.toLowerCase() === b.toLowerCase()
 
@@ -192,8 +136,9 @@ export function judge(of: Bound, { repo, pull }: { repo: string; pull: Pull }, f
   if (facts.held) return ask('a tároló egyik szabálya még visszatartja.')
   if (facts.files.length > FILES_MAX || facts.added + facts.removed > LINES_MAX || facts.commits.length > COMMITS_MAX || !facts.whole || !facts.files.length) return ask('túl nagy, vagy nem látom az egészet.')
   if (!of.base || facts.commits.includes(of.base)) return ask('olyan commit is van benne, amely már az ügynök előtt megvolt.')
-  const files = unfit(facts.files)
+  const files = unfit(facts.files, of.asked)
   if (files) return ask(files)
   if (!facts.usual.length) return ask('nem tudom, milyen ellenőrzések szoktak lefutni ebben a tárolóban.')
-  return facts.usual.every((n) => facts.checks.some((c) => c.name === n)) ? { is: 'merge' } : { is: 'wait', why: 'hiányzik róla olyan ellenőrzés, amely máskor le szokott futni.', ms: MISSING_MS }
+  if (!facts.usual.every((n) => facts.checks.some((c) => c.name === n))) return { is: 'wait', why: 'hiányzik róla olyan ellenőrzés, amely máskor le szokott futni.', ms: MISSING_MS }
+  return facts.checks.some((c) => facts.usual.includes(c.name) && (PREVIEW(c.name) ? c.built : PROVES(c.name))) ? { is: 'merge' } : ask('a szokásos ellenőrzések közül egyik sem látszik tesztnek vagy buildnek.')
 }

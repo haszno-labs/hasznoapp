@@ -1855,6 +1855,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     pulls: async (repo, branch, since) => (await repos()).onBranch(repo, branch, since),
     pull: async (folder, number) => (await repos()).pull(folder, number),
     facts: async ({ repo, folder, base }, number) => readFacts(await ghNow(), repo, number, base, (commit, names) => modesIn(fixGit, folder, commit, names)),
+    begun: (action, b) => sites.begin(saved.account!, action, b, now()),
     settled: (action) => sites.settle(saved.account!, action, now()),
     cardUp: (repo, number) => asks.some((a) => a.kind === 'machine' && a.action === 'merge' && a.title.includes(`${repo} #${number}`)),
     merge: async (repo, number, head) => (await repos()).merge(repo, number, head, 'squash'),
@@ -4709,8 +4710,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'stop') return stop()
       if (c.kind === 'fix') {
         if (!key || !switches().lead) throw new UserError('A gépen ki van kapcsolva a „Telefonról is irányíthatja a gépet”, ezért innen nem indítható javítás.')
-        const r = run()
         if (fixes!.alive(c.fix!.action)) throw new UserError('Ezen a javításon már dolgozik egy ügynök, vagy a pull requestje az ellenőrzésekre vagy a válaszodra vár.')
+        // After a restart of the app, or a no on the card, it may still be open over there.
+        const left = sites.begun(account(key), c.fix!.action)
+        if (left) {
+          const its = await repos().then((x) => x.onBranch(left.repo, left.branch, left.at)).catch((err: unknown) => { main.log('blue: fix', err); return null })
+          if (!its) throw new UserError('Ezt a teendőt már javította egy ügynök, de most nem tudom megnézni a GitHubon, nyitva van-e még a pull requestje. Próbáld újra később.')
+          const still = its.find((p) => p.state === 'open' || p.state === 'draft')
+          if (still) throw new UserError(`Ennek a teendőnek már van nyitott pull requestje (#${still.number}). Olvaszd be vagy zárd le, és utána indíts új javítást.`)
+        }
+        const r = run()
         if (starting || fixes!.works() || flowRuns() || planOpen || (r && (asks.length > 0 || starts.size > 0 || followed.size > 0 || handlers.status().state === 'running'))) throw new UserError('BLUE most máson dolgozik, vagy a válaszodra vár. Ha végzett, küldd el újra.')
         if (r) await end()
         if (!alive() || !switches().lead) throw new UserError('Leállítottad, mielőtt elindult.')

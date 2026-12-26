@@ -43,6 +43,8 @@ A Haszno app szabályai ehhez a javításhoz (a tulajdonos egy koppintással ké
 // ── Which project a website is made from ────────────────────────────────────
 
 const FILE_MAX = 100_000, SITES_MAX = 50
+const BEGUN_MS = 30 * 24 * 3_600_000
+interface Branch { repo: string; branch: string; at: number }
 /** The owner's own yes on a card, kept for each account. repo: with another origin in the folder it is asked again. */
 export function createSites(dir: string) {
   const file = (account: string): string => path.join(dir, `sites-${account}.json`)
@@ -53,15 +55,24 @@ export function createSites(dir: string) {
         ? [{ domain: s.domain, name: s.name.slice(0, 200), folder: s.folder, repo: s.repo }] : [])
   }
   const save = (account: string, sites: BlueSite[]): void => writeJson(file(account), { version: 1, sites: sites.slice(-SITES_MAX) }, FILE_MAX)
-  const settledFile = (account: string): string => path.join(dir, `fixed-${account}.json`)
-  const settled = (account: string | null): [string, number][] => {
-    const v = isAccount(account) ? readJson(settledFile(account), FILE_MAX) : null
-    return isObject(v) && v.version === 1 && isObject(v.fixed) ? Object.entries(v.fixed).filter((x): x is [string, number] => typeof x[1] === 'number') : []
+  interface Kept { /** Merged, or its merge went to the owner. */ fixed: Record<string, number>; /** The branch an agent was given for it. */ begun: Record<string, Branch> }
+  const keptFile = (account: string): string => path.join(dir, `fixed-${account}.json`)
+  const kept = (account: string | null): Kept => {
+    const v = isAccount(account) ? readJson(keptFile(account), FILE_MAX) : null, of = (x: unknown): [string, unknown][] => isObject(v) && v.version === 1 && isObject(x) ? Object.entries(x) : []
+    return {
+      fixed: Object.fromEntries(of(isObject(v) && v.fixed).filter((x): x is [string, number] => typeof x[1] === 'number')),
+      begun: Object.fromEntries(of(isObject(v) && v.begun).flatMap(([a, b]): [string, Branch][] => isObject(b) && typeof b.repo === 'string' && typeof b.branch === 'string' && typeof b.at === 'number' ? [[a, { repo: b.repo, branch: b.branch, at: b.at }]] : []))
+    }
   }
+  const write = (account: string, k: Kept, now: number): void => writeJson(keptFile(account), { version: 1,
+    fixed: Object.fromEntries(Object.entries(k.fixed).filter(([, at]) => now - at < FIX_MS).slice(-200)), begun: Object.fromEntries(Object.entries(k.begun).filter(([, b]) => now - b.at < BEGUN_MS).slice(-100)) }, FILE_MAX)
   return {
     /** This to-do was merged, or its merge went to the owner. Kept a day, over a restart too. */
-    settle(account: string, action: string, now: number): void { writeJson(settledFile(account), { version: 1, fixed: Object.fromEntries([...settled(account).filter(([a, at]) => a !== action && now - at < FIX_MS), [action, now]].slice(-200)) }, FILE_MAX) },
-    settled: (account: string | null, action: string, now: number): boolean => settled(account).some(([a, at]) => a === action && now - at < FIX_MS),
+    settle(account: string, action: string, now: number): void { const k = kept(account); write(account, { ...k, fixed: { ...k.fixed, [action]: now } }, now) },
+    settled: (account: string | null, action: string, now: number): boolean => now - (kept(account).fixed[action] ?? -Infinity) < FIX_MS,
+    /** An agent works on this to-do on that branch: as long as its pull request is open there is no second one. */
+    begin(account: string, action: string, b: { repo: string; branch: string }, now: number): void { const k = kept(account); write(account, { ...k, begun: { ...k.begun, [action]: { repo: b.repo, branch: b.branch, at: now } } }, now) },
+    begun: (account: string | null, action: string): Branch | null => kept(account).begun[action] ?? null,
     list,
     get: (account: string | null, domain: string): BlueSite | null => list(account).find((s) => s.domain === domain) ?? null,
     keep(account: string, site: BlueSite): void { if (isAccount(account)) save(account, [...list(account).filter((s) => s.domain !== site.domain), site]) },
@@ -124,6 +135,8 @@ export interface FixDeps {
   /** To the agent; throws when it does not get there. */
   send(agent: string, text: string): Promise<void>
   merged(repo: string, number: number): void
+  /** Kept over a restart: where its pull request will be. */
+  begun(action: string, b: Began): void
   /** Written down before its merge, or its card; throws when it cannot be. */
   settled(action: string): void
   /** The merge card of a fix is still up. */
@@ -232,7 +245,7 @@ export function createFixes(deps: FixDeps) {
     const facts = await deps.facts(o.began!, o.number)
     const seen = await deps.pull(folder, o.number)
     if (!holds(o)) return lose(o)
-    const verdict = judge({ ...o.began!, number: o.number }, seen, facts)
+    const verdict = judge({ ...o.began!, number: o.number, asked: { domain: o.fix.domain ?? '', text: o.text } }, seen, facts)
     const now = deps.now(), { head } = seen.pull
     if (o.seen?.head !== head) o.seen = { head, at: now }
     if (verdict.is !== 'merge') o.green = undefined
@@ -253,7 +266,7 @@ export function createFixes(deps: FixDeps) {
     o.still ??= deps.now()
     if (o.told || deps.now() - o.still < STILL_MS) return
     o.told = true
-    deps.say(`A javítás ügynöke (${o.fix.domain}) egy órája áll${o.number === undefined ? ', és még nem nyitott pull requestet' : ''}: kérdez valamit, vagy elakadt. Nézd meg a paneljén. Ha nem kell, indíthatsz helyette új javítást: az előző engedélye akkor megszűnik.`)
+    deps.say(`A javítás ügynöke (${o.fix.domain}) egy órája áll${o.number === undefined ? ', és még nem nyitott pull requestet' : ''}: kérdez valamit, vagy elakadt. Nézd meg a paneljén. ${o.number === undefined ? 'Ha nem kell, indíthatsz helyette új javítást: az előző engedélye akkor megszűnik.' : `A pull requestje nyitva van: ${linkOf(o.began!.repo, o.number)}`}`)
   }
   function late(o: Open): void {
     if (open === o && o.waiting !== undefined && deps.now() - o.waiting >= CHECKS_MS) end(o, 'failed', `${CHECKS_MS / 3_600_000} óra alatt sem lett kész minden ellenőrzés, ezért nem várok tovább. Ha zöld, te olvaszthatod be: ${linkOf(o.began!.repo, o.number!)}`)
@@ -286,6 +299,7 @@ export function createFixes(deps: FixDeps) {
         began(b) {
           if (open !== o) return
           Object.assign(o, { stage: 'working', began: b, lookedAt: deps.now() })
+          try { deps.begun(o.fix.action, b) } catch (err) { deps.trouble(err) }
           deps.mark(true)
           deps.say(`Elkezdtem a javítást (${o.fix.domain}): egy ügynök dolgozik rajta, külön ágon. Ha kész, pull requestet nyit.`, false)
         },
