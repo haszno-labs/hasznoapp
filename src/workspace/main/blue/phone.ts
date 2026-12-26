@@ -325,6 +325,8 @@ export interface PhoneDeps {
   refusedTries?(ids: string[]): void
   /** The conversation of a panel (its id in panels) that the phone may read at this very moment, or null. before: the page before that mark of it. commands: as in view. */
   chat?(key: string, id: string, before: string | undefined, commands: boolean): Promise<Chat | null>
+  /** The phone has this conversation of the panel now. */
+  chatSent?(id: string, chat: Chat): void
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
   /** The Hungarian words for the phone about a command that failed. */
@@ -350,6 +352,8 @@ export interface Phone {
   withdraw(): void
   /** Something the phone shows may have changed. */
   poke(): void
+  /** What the phone has of this panel's conversation is out of date, though it may read the same: it goes up once more. */
+  resend(id: string): void
   /** A command of the phone is being carried out, or waits for its turn. */
   busy(): boolean
   /** The owner has the phone page open. */
@@ -762,11 +766,15 @@ export function createPhone(deps: PhoneDeps): Phone {
     const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), wantedBefore(body.older), {
       same: current,
       read: async (id, before) => await deps.chat?.(token, id, before, slash) ?? null,
-      send: async (agent, chat, signal, before) => (await deps.fetch(url('/api/blue/device/chat'), {
-        method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ device: deps.memory.device(), agent, ...(before ? { before } : {}), chat })
-      })).status
+      send: async (agent, chat, signal, before) => {
+        const { status } = await deps.fetch(url('/api/blue/device/chat'), {
+          method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ device: deps.memory.device(), agent, ...(before ? { before } : {}), chat })
+        })
+        if (status === 204 && !before) deps.chatSent?.(agent, chat)
+        return status
+      }
     })
     // The server had called for it, as it does for a command. Not always believed: tabs that take each other's turn would make a loop.
     if (opened && deps.now() - openedAt >= OPENED_MS) { openedAt = deps.now(); calls = 0; calmUntil = -Infinity }
@@ -880,6 +888,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       hurry()
     },
     poke,
+    resend: (id) => chats.again(id),
     watched,
     dispose() {
       dead = true

@@ -36,8 +36,9 @@ export const COMMAND_MAX = 2000
 export const cleanName = (v: unknown): string =>
   typeof v === 'string' ? v.normalize('NFC').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 30).trim() : ''
 
-/** Claude Code attaches a file that a prompt names as @/path. No text from here may do that; an e-mail address stays as it is. */
-export const noFiles = (t: string): string => t.replace(/(^|[^\p{L}\p{N}_.+-])@(?=["'~]|[^\s@]*[/\\])/gu, '$1@ ')
+/** Claude Code attaches the file or folder a prompt names behind an @: @/path, and just as well @.env or @Makefile. No text from here
+ *  may do that, and whether such a file is there cannot be known, so no @ keeps its word. An e-mail address stays as it is. */
+export const noFiles = (t: string): string => t.replace(/(?<![\p{L}\p{N}_.+-])@(?=\S)/gu, '@ ')
 
 /** Without characters that hide or turn words around, and without control characters but the line break and tab. */
 export const visible = (t: string): string => t.replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ' ')

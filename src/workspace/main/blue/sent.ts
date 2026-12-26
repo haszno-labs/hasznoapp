@@ -1,6 +1,6 @@
 // Why something the owner allowed at another agent did not happen, in words that may go to the phone: no title, no path and
 // nothing from a screen. The errors themselves keep their own text, for BLUE and the log.
-export type Why = 'gone' | 'question' | 'scrolls' | 'idle' | 'changed' | 'works' | 'unseen' | 'left' | 'unsure' | 'mailed' | 'stopped' | 'browser'
+export type Why = 'gone' | 'question' | 'scrolls' | 'idle' | 'changed' | 'again' | 'works' | 'unseen' | 'left' | 'unsure' | 'mailed' | 'stopped' | 'browser'
 
 const MESSAGE: Partial<Record<Why, string>> = {
   gone: 'Az az ügynök már nem fut, így az üzenet nem ment el.',
@@ -17,6 +17,7 @@ const ACT: Partial<Record<Why, string>> = {
   scrolls: 'Valaki épp görget abban az ablakban, ezért nem történt semmi. Próbáld újra egy perc múlva.',
   idle: 'Az az ügynök most nem dolgozik, így nincs mit megállítani.',
   changed: 'Az a kérdés már nincs a képernyőn, így az app nem válaszolt rá.',
+  again: 'A Claude Code előbb figyelmeztetett valamire, ezért még nem történt semmi. Nézd meg a beszélgetésében.',
   works: 'Az az ügynök még dolgozik, ezért az ablaka nyitva maradt. Előbb állítsd meg.',
   unseen: 'A gép most nem éri el azt az ablakot, ezért nem történt semmi. Próbáld újra egy perc múlva.',
   unsure: 'Nem biztos, hogy sikerült. Nézd meg a gépnél.',

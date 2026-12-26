@@ -26,24 +26,28 @@ const FRESH_MS = 10_000
  * The program's own commands that may be run from afar. None opens a menu, signs out, quits, changes the model or a permission, or
  * loses the conversation; each was run in Claude Code 2.1.358.
  */
-const PROGRAM: readonly (BlueCommand & { /** One of its own skills: gone with the setting disableBundledSkills. */ bundled?: true })[] = [
+const PROGRAM: readonly (BlueCommand & { /** One of its own skills: gone with the setting disableBundledSkills. */ bundled?: true; /** It has shell lines. */ shell?: true })[] = [
   // Sums up the conversation to make room; the conversation itself stays in its record.
   { name: 'compact', what: 'Összefoglalja a beszélgetést, hogy legyen hely a folytatáshoz.', hint: '[mire figyeljen]', from: 'program' },
   // Tasks in words: they ask for permission like any other task.
   { name: 'init', what: 'Megírja vagy frissíti a projekt CLAUDE.md fájlját.', from: 'program' },
   { name: 'code-review', what: 'Hibákat keres a mostani változtatásokban.', hint: '[low|medium|high] [PR száma]', from: 'program', bundled: true },
-  { name: 'security-review', what: 'Biztonsági hibákat keres az ág változtatásaiban.', from: 'program' },
+  { name: 'security-review', what: 'Biztonsági hibákat keres az ág változtatásaiban.', from: 'program', shell: true },
   { name: 'simplify', what: 'Egyszerűbbre írja, amit most változtatott.', hint: '[mit]', from: 'program', bundled: true },
   { name: 'verify', what: 'Elindítja az appot, és megnézi, hogy a változtatás működik-e.', from: 'program', bundled: true },
   { name: 'run', what: 'Elindítja a projekt appját, és kipróbálja.', from: 'program', bundled: true }
 ]
-/** Its other commands with their second names. One's own skill may take such a name; an older Claude Code, or one that could not load
- *  it, would sign out or drop the conversation instead. So these are never offered, whoever has written them. */
-const NEVER = new Set(('access add-dir advisor agents android app artifacts auto-mode-setup autocompact autofix-pr background bashes batch bg branch btw buddy bug cd changelog checkpoint ' +
-  'chrome clear color config context copy cost desktop diff doctor checkup effort exit export extra-usage fast feedback fewer-permission-prompts focus fork goal heapdump help hooks ide import insights ' +
-  'install-github-app install-slack-app ios keybindings list-agents login logout mcp memory mobile model new notifications output-style passes peers permissions plan plugin powerup ' +
-  'privacy-settings project quit radio rate-limit-options rc recap release-notes reload-plugins reload-skills remote-control remote-env rename reset restart resume rewind routines sandbox schedule ' +
-  'scroll-speed setup-bedrock setup-vertex share skill-doctor skills stats status statusline stickers stop subtask tags tasks teleport terminal-setup theme tp tui undo update upgrade usage vim voice web-setup workflows').split(' '))
+/** Its other commands with their second names, and those of its own skills that work on and on, cost extra, publish something or change
+ *  what is allowed. One's own skill may take such a name; an older Claude Code, or one that could not load it, would sign out or drop
+ *  the conversation instead. So these are never offered, whoever has written them. */
+const NEVER = new Set(('access add-dir advisor agents allowed-tools android app artifacts auto-mode-setup autocompact autofix-pr background bashes batch bg big-bets branch btw buddy bug cd changelog checkpoint ' +
+  'chrome claude-approvals claude-in-chrome clear color config context continue copy cost deep-research design design-login design-sync desktop diff doctor checkup effort exit export extra-usage fast feedback ' +
+  'fewer-permission-prompts focus fork goal heapdump help hooks ide import insights install-github-app install-slack-app ios keybindings list-agents login logout loop mcp memory mobile model new notifications ' +
+  'output-style passes peers permissions plan plugin powerup privacy-settings proactive project quit radio rate-limit-options rc recap release-notes reload-plugins reload-skills remote-control remote-env rename ' +
+  'reset restart resume rewind routines sandbox schedule scroll-speed settings setup-bedrock setup-vertex share ship ship-local skill-doctor skills stats status statusline steward stickers stop subtask tags tasks ' +
+  'teleport terminal-setup theme tp tui ultraplan ultrareview undo update update-config upgrade usage usage-credits vim voice web-setup workflows').split(' '))
+/** With the second names of /ship, all with a colon. */
+const never = (name: string): boolean => NEVER.has(name) || name.startsWith('ship:')
 
 // ── The head of a file ──────────────────────────────────────────────────────
 
@@ -75,6 +79,9 @@ export function headOf(text: string): Partial<Record<'name' | 'description' | 'a
   return out
 }
 
+/** Claude Code runs what follows in a shell as it loads the file, and puts the arguments in there as they are. */
+const SHELL = /!`|```!/
+
 /** A stranger's words as they may be shown and sent: one line, no key, no folder. */
 const told = (text: string | undefined, max: number): string => text ? oneLine(words(text, max)).replace(/\s+/g, ' ').trim() : ''
 export function clean(c: BlueCommand): BlueCommand {
@@ -85,7 +92,9 @@ export function clean(c: BlueCommand): BlueCommand {
 // ── On the disk ─────────────────────────────────────────────────────────────
 
 export interface Where { /** The folder Claude Code was started in; null: only what is there in every folder. */ folder: string | null; /** Its settings folder. */ config: string; home: string }
-interface Entry { /** Runs it for certain. */ id: string; /** What its author calls it. */ alias?: string; what?: string; hint?: string; from: 'skill' | 'command'; hidden: boolean; /** The file itself: one in two places counts once. */ real: string; place: 'own' | 'project' | 'plugin' }
+interface Entry { /** Runs it for certain. */ id: string; /** What its author calls it. */ alias?: string; what?: string; hint?: string; from: 'skill' | 'command'; hidden: boolean; /** The file itself: one in two places counts once. */ real: string; place: 'own' | 'project' | 'plugin'; /** It has shell lines, or is too long to know. */ shell: boolean }
+/** Whose command it is: with the name it says exactly which one. */
+export interface Found extends BlueCommand { place: Entry['place'] | 'program'; real: string; shell: boolean }
 
 const inside = (root: string, file: string): boolean => { const way = path.relative(root, file); return way !== '..' && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way) }
 /** One look: it stops at its limits, and what it has by then is the answer. */
@@ -136,7 +145,7 @@ async function entryOf(look: Look, file: string, root: string | null, e: Pick<En
   if (!head) return null
   const alias = head.name && e.from === 'skill' ? head.name : undefined
   // With `paths` it is there only once a file it is for was opened.
-  return { ...e, ...(alias ? { alias } : {}), ...(head.description ? { what: head.description } : {}), ...(head['argument-hint'] ? { hint: head['argument-hint'] } : {}), hidden: FALSE.test(head['user-invocable'] ?? '') || !!head.paths, real }
+  return { ...e, ...(alias ? { alias } : {}), ...(head.description ? { what: head.description } : {}), ...(head['argument-hint'] ? { hint: head['argument-hint'] } : {}), hidden: FALSE.test(head['user-invocable'] ?? '') || !!head.paths, real, shell: !read.whole || SHELL.test(read.text) }
 }
 async function skillsIn(look: Look, dir: string, root: string | null, place: Entry['place'], prefix = ''): Promise<Entry[]> {
   const out: Entry[] = []
@@ -228,7 +237,7 @@ async function pluginEntries(look: Look, config: string, folders: readonly strin
         if (!isObject(c)) continue
         const file = typeof c.source === 'string' ? within(c.source) : null
         const e: Entry | null = file ? await entryOf(look, file, root, { id: prefix + key, from: 'command', place: 'plugin' })
-          : typeof c.content === 'string' ? { id: prefix + key, from: 'command', place: 'plugin', hidden: false, real: `${root}\n${key}` } : null
+          : typeof c.content === 'string' ? { id: prefix + key, from: 'command', place: 'plugin', hidden: false, real: `${root}\n${key}`, shell: SHELL.test(c.content) } : null
         if (e) commands.push({ ...e, ...(typeof c.description === 'string' ? { what: c.description } : {}), ...(typeof c.argumentHint === 'string' ? { hint: c.argumentHint } : {}) })
       }
     }
@@ -237,7 +246,7 @@ async function pluginEntries(look: Look, config: string, folders: readonly strin
 }
 
 /** All that is there for a folder, in the order in which Claude Code lets one name win over the other. only: what the project itself brings. */
-async function lookThere({ folder, config, home }: Where, only = false): Promise<(BlueCommand & { place: Entry['place'] | 'program' })[]> {
+async function lookThere({ folder, config, home }: Where, only = false): Promise<Found[]> {
   const look = createLook()
   const at = folder ? await projectRoots(look, folder, home) : { dirs: [], top: '', main: null }
   const settings = [await look.json(path.join(config, 'settings.json'))]
@@ -262,18 +271,19 @@ async function lookThere({ folder, config, home }: Where, only = false): Promise
   ]
   const files = new Set<string>(), ids = new Map<string, Entry>()
   for (const e of all) if (!files.has(e.real)) { files.add(e.real); if (!ids.has(e.id)) ids.set(e.id, e) }
-  const aliases = [...ids.values()].map((e) => e.alias), program = new Set(PROGRAM.map((c) => c.name)), out: Awaited<ReturnType<typeof lookThere>> = []
+  const aliases = [...ids.values()].map((e) => e.alias), program = new Set(PROGRAM.map((c) => c.name)), out: Found[] = []
   const off = (name: string): boolean => Object.hasOwn(overrides, name) && overrides[name] === 'off'
   for (const e of ids.values()) {
     // The name its author gives it is what Claude Code shows; when that could mean another one too, its folder's name is certain.
-    const own = e.alias && NAME.test(e.alias) && !ids.has(e.alias) && aliases.filter((a) => a === e.alias).length === 1 && !program.has(e.alias) && !NEVER.has(e.alias) ? e.alias : e.id
-    if (e.hidden || !NAME.test(own) || NEVER.has(own) || (e.place !== 'plugin' && (off(e.id) || off(own)))) continue
-    out.push({ name: own, ...(e.what ? { what: e.what } : {}), ...(e.hint ? { hint: e.hint } : {}), from: e.from, place: e.place })
+    const own = e.alias && NAME.test(e.alias) && !ids.has(e.alias) && aliases.filter((a) => a === e.alias).length === 1 && !program.has(e.alias) && !never(e.alias) ? e.alias : e.id
+    if (e.hidden || !NAME.test(own) || never(own) || (e.place !== 'plugin' && (off(e.id) || off(own)))) continue
+    const what = e.place === 'project' ? e.what ? `A projektből: ${e.what}` : 'A projektből.' : e.what
+    out.push({ name: own, ...(what ? { what } : {}), ...(e.hint ? { hint: e.hint } : {}), from: e.from, place: e.place, real: e.real, shell: e.shell })
   }
   const order = { project: 0, own: 1, plugin: 2, program: 3 }
   out.sort((a, b) => order[a.place] - order[b.place])
   const theirs = folder ? PROGRAM.filter((c) => !ids.has(c.name) && !off(c.name) && !(c.bundled && !bundled)) : []
-  return [...out.slice(0, COMMANDS_MAX - theirs.length), ...theirs.map(({ name, what, hint, from }) => ({ name, what, hint, from, place: 'program' as const }))].map((c) => ({ ...clean(c), place: c.place }))
+  return [...out.slice(0, COMMANDS_MAX - theirs.length), ...theirs.map(({ name, what, hint, from, shell }) => ({ name, what, hint, from, place: 'program' as const, real: '', shell: !!shell }))].map((c) => ({ ...clean(c), place: c.place, real: c.real, shell: c.shell }))
 }
 /** A folder on a disk that does not answer must hold up nothing. */
 const soon = <T>(work: Promise<T>, late: T): Promise<T> => {
@@ -318,6 +328,8 @@ export function ownForPhone(all: readonly BlueCommand[]): BlueCommand[] {
 }
 
 export interface OwnCommand extends BlueCommand { /** The message it becomes. */ message(args: string): string }
+interface Panel { kind: string; pid?: number; folder?: string; place?: string }
+const which = (c: Found): string => `${c.place}\n${c.real}`
 export type Commands = ReturnType<typeof createCommands>
 export function createCommands(deps: { home: string; /** Of a new agent. */ config?: string; now?: () => number; proc?: string }) {
   const now = deps.now ?? Date.now, proc = deps.proc ?? (process.platform === 'linux' ? '/proc' : ''), standard = path.join(deps.home, '.claude')
@@ -340,13 +352,34 @@ export function createCommands(deps: { home: string; /** Of a new agent. */ conf
     const dir = environ!.find((l) => l.startsWith('CLAUDE_CONFIG_DIR='))?.slice('CLAUDE_CONFIG_DIR='.length)
     return !dir ? standard : path.isAbsolute(dir) ? dir : null
   }
+  /** maxAge 0: from the disk as it is now. Codex has none here: how it finds its own could not be checked. Neither has a panel that only
+   *  shows a session in the cloud. */
+  async function there(a: Panel, maxAge?: number): Promise<Found[]> {
+    if (a.kind !== 'claude' || !a.pid || !a.folder || a.place === 'cloud') return []
+    const config = await configOf(a.pid).catch(() => null)
+    return config ? look(a.folder, config, maxAge) : []
+  }
+  /** Which ones the lists stand for that were given out, and those the phone has, by agent. */
+  const given = new WeakMap<readonly BlueCommand[], ReadonlyMap<string, string>>(), shown = new Map<string, ReadonlyMap<string, string>>()
   return {
-    /** Of one panel. maxAge 0: from the disk as it is now; that is asked before anything is typed. Codex has none here: how it finds its
-     *  own could not be checked. Neither has a panel that only shows a session in the cloud. */
-    async of(a: { kind: string; pid?: number; folder?: string; place?: string }, maxAge?: number): Promise<BlueCommand[]> {
-      if (a.kind !== 'claude' || !a.pid || !a.folder || a.place === 'cloud') return []
-      const config = await configOf(a.pid).catch(() => null)
-      return config ? (await look(a.folder, config, maxAge)).map(({ place: _place, ...c }) => c) : []
+    /** Of one panel. */
+    async of(a: Panel, maxAge?: number): Promise<BlueCommand[]> {
+      const found = await there(a, maxAge), list = found.map(({ place: _place, real: _real, shell: _shell, ...c }) => c)
+      given.set(list, new Map(found.map((c) => [c.name, which(c)])))
+      return list
+    },
+    /** The phone has this list for the agent now. */
+    shown(agent: string, list: readonly BlueCommand[] | undefined): void {
+      shown.delete(agent)
+      const its = list && given.get(list)
+      if (its) shown.set(agent, its)
+      if (shown.size > 50) shown.delete(shown.keys().next().value!)
+    },
+    /** The one the owner has tapped on the phone, from the disk as it is now. 'other': by that name the phone was shown another one, or
+     *  none, so nobody has chosen this one. */
+    async tapped(agent: string, a: Panel, name: string): Promise<Found | 'gone' | 'other'> {
+      const its = (await there(a, 0)).find((c) => c.name === name)
+      return !its ? 'gone' : shown.get(agent)?.get(name) === which(its) ? its : 'other'
     },
     /** BLUE's own: the recipes, then the skills a new agent would have, everywhere or in one of the projects. The first of a name counts. */
     async own(o: { recipes: readonly (BlueRecipe & { about?: string })[]; projects: readonly { name: string; path: string }[] | null; maxAge?: number }): Promise<OwnCommand[]> {
@@ -355,13 +388,13 @@ export function createCommands(deps: { home: string; /** Of a new agent. */ conf
       if (!o.projects) return [...out.values()]
       const config = deps.config && path.isAbsolute(deps.config) ? deps.config : standard
       const everywhere = await look(null, config, o.maxAge), theirs = new Map<string, { c: BlueCommand; projects: string[] }>()
-      for (const p of o.projects.slice(0, 30)) for (const { place, ...c } of await look(p.path, config, o.maxAge, true)) {
+      for (const p of o.projects.slice(0, 30)) for (const { place, real: _real, shell: _shell, ...c } of await look(p.path, config, o.maxAge, true)) {
         if (place === 'project') { const known = theirs.get(c.name); if (known) known.projects.push(p.name); else theirs.set(c.name, { c, projects: [p.name] }) }
       }
       const add = (c: BlueCommand, projects: string[]): void => { if (!out.has(c.name)) out.set(c.name, { ...c, message: (args) => skillTask(c.name, args, projects) }) }
-      for (const { place: _place, ...c } of everywhere.filter((x) => x.place === 'own')) add(c, [])
+      for (const { place: _place, real: _real, shell: _shell, ...c } of everywhere.filter((x) => x.place === 'own')) add(c, [])
       for (const { c, projects } of theirs.values()) add(c, projects)
-      for (const { place: _place, ...c } of everywhere.filter((x) => x.place === 'plugin')) add(c, [])
+      for (const { place: _place, real: _real, shell: _shell, ...c } of everywhere.filter((x) => x.place === 'plugin')) add(c, [])
       return [...out.values()].slice(0, COMMANDS_MAX)
     }
   }

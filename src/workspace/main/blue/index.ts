@@ -57,7 +57,7 @@ import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, setupOf, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
 import { createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
-import { ARGS_MAX, slashArgs, slashError } from './slash'
+import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
@@ -3778,8 +3778,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     seenFar = null
   }
   const NO_COMMAND = 'Ez a parancs már nincs meg a gépen, ezért nem futott le.'
-  /** A command the owner picked on the phone from the list the app has sent. To an agent it goes as it is, so its name must still be
-   *  on the disk; for BLUE it becomes a message. */
+  /** A command the owner picked on the phone from the list the app has sent. To an agent it goes as it is, so the very one
+   *  that was shown must still be on the disk; for BLUE it becomes a message. */
   async function runThere(id: string, text: string, alive: () => boolean): Promise<void> {
     const key = access.get()?.token
     const may = (): boolean => alive() && !!key && access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
@@ -3787,8 +3787,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await machine(), asked = parseSlash(text)
     const to = (await m.list()).find((a) => a.kind === 'claude' && taskId(a) === id)
     if (!to) throw new UserError('Ez az ügynök már nincs ott.')
-    if (!asked || !(await commands.of(to, 0)).some((c) => c.name === asked.name)) throw new UserError(NO_COMMAND)
-    try { await m.slash(to, asked.name, slashArgs(asked.args), may) } catch (err) {
+    const its = asked ? await commands.tapped(id, to, asked.name) : 'gone'
+    if (!asked || its === 'gone') throw new UserError(NO_COMMAND)
+    if (its === 'other') {
+      phone?.resend(id)
+      throw new UserError('Ez a parancs közben megváltozott a gépen, ezért nem futott le. Mindjárt itt a friss lista, onnan indítsd újra.')
+    }
+    const args = slashArgs(asked.args), no = refusedAfar(args, its.shell)
+    if (no) throw new UserError(no)
+    try { await m.slash(to, asked.name, args, may) } catch (err) {
       main.log('blue: phone slash', err)
       throw new UserError(slashError(err))
     }
@@ -4210,6 +4217,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     },
     refusedTries: triesRefused,
     chat: chatThere,
+    chatSent: (id, chat) => commands.shown(id, chat.commands),
     async command(c: PhoneCommand, alive) {
       await ready
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')

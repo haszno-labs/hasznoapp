@@ -104,6 +104,8 @@ export function createChatSender(deps: { now(): number; log(message: string, err
       if (busy) { if (opened || next) next = { ids, older, look } } else if (ids.length && at >= noneUntil && at >= restUntil) start(ids, older, look)
       return opened
     },
+    /** Goes up with the next look, also when it reads the same. */
+    again(id: string): void { sent.delete(id) },
     /** Another key, or a switch turned off: nothing on its way may arrive. */
     forget(): void {
       stop.abort()

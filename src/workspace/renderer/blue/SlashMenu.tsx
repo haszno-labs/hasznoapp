@@ -2,7 +2,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes, type ReactNode } from 'react'
 import type { BlueCommand } from '../../types'
 import { cx } from '../shell/ui'
-import { askedFor, commandsFor, FROM } from './slash-menu'
+import { askedFor, commandsFor, FROM, markedAt } from './slash-menu'
 
 /** load: asked each time the list opens; without it there is no list. onPick gets the new text of the box. */
 export function useSlashMenu({ value, load, onPick }: { value: string; load?: () => Promise<BlueCommand[]>; onPick: (text: string) => void }): {
@@ -12,7 +12,8 @@ export function useSlashMenu({ value, load, onPick }: { value: string; load?: ()
 } {
   const id = useId(), list = useRef<HTMLDivElement>(null)
   const [all, setAll] = useState<BlueCommand[] | null>(null)
-  const [at, setAt] = useState({ asked: '', index: 0 })
+  /** The marked one by its name: the list may come anew in between, with others before it. */
+  const [at, setAt] = useState({ asked: '', name: '' })
   const [here, setHere] = useState(false)
   /** Escape closes it for this slash; the next one opens it again. */
   const [closed, setClosed] = useState(false)
@@ -29,9 +30,11 @@ export function useSlashMenu({ value, load, onPick }: { value: string; load?: ()
 
   const items = begun && all ? commandsFor(all, asked) : []
   const open = begun && here && !closed && !!all?.length
-  // Another word, and the first one is marked again.
-  const index = at.asked === asked ? Math.min(at.index, items.length - 1) : 0
+  // Another word, or the marked one is gone, and the first one is marked again.
+  const index = markedAt(items, at.asked === asked ? at.name : null)
   const shown = open && items.length > 0
+  const marked = shown ? items[index]!.name : ''
+  useLayoutEffect(() => { if (marked && (at.asked !== asked || at.name !== marked)) setAt({ asked: asked!, name: marked }) }, [marked, asked, at])
   useLayoutEffect(() => { if (open) list.current?.showPopover() }, [open])
   useLayoutEffect(() => { if (shown) document.getElementById(`${id}-${index}`)?.scrollIntoView({ block: 'nearest' }) }, [shown, index, asked, id])
 
@@ -40,7 +43,7 @@ export function useSlashMenu({ value, load, onPick }: { value: string; load?: ()
     if (!open || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return false
     if (e.key === 'Escape') { setClosed(true); e.stopPropagation() }
     else if (!shown || e.shiftKey) return false
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setAt({ asked: asked!, index: (index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length })
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setAt({ asked: asked!, name: items[(index + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]!.name })
     else if (e.key === 'Enter' || e.key === 'Tab') pick(items[index]!)
     else return false
     e.preventDefault()
@@ -55,7 +58,7 @@ export function useSlashMenu({ value, load, onPick }: { value: string; load?: ()
         <div id={id} role="listbox" aria-label="Parancsok">
           {items.map((c, i) => <div key={c.name} id={`${id}-${i}`} role="option" aria-selected={i === index} title={c.what}
             // The box keeps the focus.
-            onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (i !== index) setAt({ asked: asked!, index: i }) }} onClick={() => pick(c)}
+            onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (i !== index) setAt({ asked: asked!, name: c.name }) }} onClick={() => pick(c)}
             className={cx('flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 py-1.5', i === index && 'bg-accent')}>
             <span className="min-w-0 flex-1">
               <span className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 truncate font-medium">/{c.name}</span>{c.hint && <span className="max-w-[60%] min-w-0 shrink-0 truncate text-xs text-muted-foreground">{c.hint}</span>}</span>

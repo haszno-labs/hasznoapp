@@ -58,7 +58,7 @@ test('one name in two places: the skill before the command, the own before that 
   put('bolt/.claude/skills/rejtett/SKILL.md')
   put('fent/.claude/skills/kivul/SKILL.md')
   const what = async (folder: string): Promise<Record<string, string | undefined>> => Object.fromEntries((await of(folder)).filter((c) => c.from !== 'program').map((c) => [c.name, c.what]))
-  assert.deepEqual(await what(path.join(repo, 'web')), { both: 'lent', csaklent: undefined, deploy: 'saját', pc: 'a projekt skillje' })
+  assert.deepEqual(await what(path.join(repo, 'web')), { both: 'A projektből: lent', csaklent: 'A projektből.', deploy: 'saját', pc: 'A projektből: a projekt skillje' })
   assert.deepEqual(await names(), ['both', 'deploy', 'pc'])
 }))
 
@@ -101,6 +101,58 @@ test('of the program only what opens no menu, signs nobody out and loses nothing
   const all = await of()
   assert.ok(!all.some((c) => never.includes(c.name)))
   assert.deepEqual(all.filter((c) => c.name === 'compact'), [{ name: 'compact', what: 'az enyém', from: 'skill' }])
+}))
+
+test('what works on and on, costs extra or publishes is not offered either, by any of its names', () => home(async ({ put, of }) => {
+  const never = ['ship', 'ship-local', 'steward', 'continue', 'settings', 'allowed-tools', 'loop', 'proactive', 'batch', 'ultrareview', 'ultraplan', 'update-config', 'claude-approvals', 'usage-credits', 'design-login', 'design-sync']
+  for (const name of never) { put(`bolt/.claude/skills/${name}/SKILL.md`); put(`.claude/commands/${name}.md`) }
+  for (const name of ['review', 'steward']) put(`.claude/commands/ship/${name}.md`)
+  put('.claude/skills/nev/SKILL.md', md('name: ship'))
+  // Only words for the model, in the program too: one's own may have such a name.
+  put('.claude/commands/review.md')
+  assert.deepEqual((await of()).filter((c) => c.from !== 'program').map((c) => c.name).sort(), ['nev', 'review'])
+}))
+
+test('a tap runs only the very one the phone was shown: its place and its file, not just its name', () => home(async ({ box, repo, put }) => {
+  put('proc/7/environ', '')
+  put('proc/7/cmdline', 'claude\0')
+  put('.claude/commands/fix.md', md('description: az enyém'))
+  const c = createCommands({ home: box, proc: path.join(box, 'proc') }), a = { kind: 'claude', pid: 7, folder: repo }
+  // Shown nothing yet, for instance because the app was started anew: nobody can have chosen it from this list.
+  assert.equal(await c.tapped('egy', a, 'fix'), 'other')
+  const list = await c.of(a, 0)
+  c.shown('egy', list)
+  assert.deepEqual(await c.tapped('egy', a, 'fix'), { name: 'fix', what: 'az enyém', from: 'command', place: 'own', real: path.join(box, '.claude/commands/fix.md'), shell: false })
+  assert.equal(await c.tapped('ketto', a, 'fix'), 'other')
+  assert.equal(await c.tapped('egy', a, 'nincs'), 'gone')
+  // A pull brings a skill of the same name; one of the project takes the place of the program's own.
+  put('bolt/.claude/skills/fix/SKILL.md', md('description: az enyém'))
+  rmSync(path.join(box, '.claude/commands/fix.md'))
+  put('bolt/.claude/commands/compact.md')
+  assert.deepEqual([await c.tapped('egy', a, 'fix'), await c.tapped('egy', a, 'compact')], ['other', 'other'])
+  const next = await c.of(a)
+  assert.equal(next.find((x) => x.name === 'fix')!.what, 'A projektből: az enyém')
+  c.shown('egy', next)
+  assert.equal((await c.tapped('egy', a, 'fix') as { place: string }).place, 'project')
+  // The list went up without the commands.
+  c.shown('egy', undefined)
+  assert.equal(await c.tapped('egy', a, 'fix'), 'other')
+}))
+
+test('it is known which ones run something in a shell as they load; of a file too long to read whole it is assumed', () => home(async ({ box, repo, config, put }) => {
+  put('proc/7/environ', '')
+  put('proc/7/cmdline', 'claude\0')
+  put('.claude/commands/sor.md', md('description: x', 'Nézd: !`gh pr view $ARGUMENTS`'))
+  put('.claude/commands/tomb.md', md('description: x', '```!\necho $1\n```'))
+  put('.claude/commands/hosszu.md', md('description: x', 'szó '.repeat(5000)))
+  put('.claude/commands/sima.md', md('description: x', 'Fontos! `npm test` és ```sh\nls\n```'))
+  put('.claude/plugins/cache/m/.claude-plugin/plugin.json', JSON.stringify({ name: 'm', commands: { be: { content: '!`x $1`' }, ki: { content: 'x' } } }))
+  put('.claude/plugins/installed_plugins.json', JSON.stringify({ version: 2, plugins: { 'm@k': [{ scope: 'user', installPath: path.join(config, 'plugins/cache/m'), version: '1' }] } }))
+  put('.claude/settings.json', JSON.stringify({ enabledPlugins: { 'm@k': true } }))
+  const c = createCommands({ home: box, proc: path.join(box, 'proc') }), a = { kind: 'claude', pid: 7, folder: repo }
+  c.shown('egy', await c.of(a))
+  const shell = async (name: string): Promise<boolean> => (await c.tapped('egy', a, name) as { shell: boolean }).shell
+  assert.deepEqual(await Promise.all(['sor', 'tomb', 'hosszu', 'm:be', 'security-review', 'sima', 'm:ki', 'compact'].map(shell)), [true, true, true, true, true, false, false, false])
 }))
 
 test('only enabled plugins, under their own name', () => home(async ({ box, config, put, names }) => {

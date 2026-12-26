@@ -11,12 +11,22 @@ import { isBusy } from './waiting'
 export const ARGS_MAX = 2000
 /** A longer paste becomes "[Pasted text #1]" in Claude Code, and in that a slash is no command any more. */
 const PIECE = 400
-const LOOK_MS = 40, BETWEEN_MS = 60, TYPE_MS = 2500, TAKE_MS = 5000
+const LOOK_MS = 40, BETWEEN_MS = 60, TYPE_MS = 2500, TAKE_MS = 5000, ANSWER_LOOKS = 10
 /** Each takes one row away. Eighty at once are taken for a paste, and do nothing. */
 const BACK = Array<string>(40).fill('C-u')
 
-/** The arguments as they are typed: one line, no control characters, no file named into the agent's context. */
+/** The arguments as they are typed: one line, no control characters, and an @ stands alone, so that no file is named into the agent's
+ *  context. */
 export const slashArgs = (args: string): string => noFiles(visible(cleanText(args, ARGS_MAX)).replace(/[\s\u2028\u2029]+/g, ' ')).trim()
+
+/** Why arguments from the phone are not typed, in the owner's words. There the list of commands is the limit, and Claude Code goes on
+ *  reading: `/fix /batch …` runs both, up to six in a row (only from the very beginning; behind any other word a slash is text). And
+ *  what a command's file runs in a shell gets them as they are, before any model has seen them, so there only plain words pass. */
+export function refusedAfar(args: string, shell: boolean): string | null {
+  if (args.startsWith('/')) return 'Telefonról egyszerre egy parancs indítható, ezért ami mögé kerül, nem kezdődhet perjellel. Nem futott le.'
+  if (shell && !/^(?!-)(?:[\p{L}\p{M}\p{N}_.,:%+=/@-]| (?!-))*$/u.test(args)) return 'Ez a parancs azonnal lefuttatja a gépen, ami mögé kerül, ezért telefonról csak sima szavak és számok írhatók mögé, zárójel, idézőjel, kötőjeles kapcsoló és hasonló jel nem. Nem futott le.'
+  return null
+}
 
 /** Every piece ends with a space. Behind it Claude Code closes its list of suggestions, whose marked one the Enter would run
  *  instead: /deploy for /dep, a file for @src. It takes the space off itself. */
@@ -55,6 +65,9 @@ const unbroken = (screen: string): string => plain(screen).replace(/\s+/g, '')
 /** Claude Code says so right above its input line, as soon as the name stands there; of some only once they were sent off. */
 const unknownThere = (screen: string, name: string): boolean => unbroken(screen).includes(`Nocommandsmatch"/${name}`)
 const refusals = (screen: string, name: string): number => unbroken(screen).split(`Unknowncommand:/${name}`).length
+/** Its answer in place of running: a warning, and that the same line runs it when it is sent once more. */
+const AGAIN = /(?:type|run|send|enter)(?:the)?same(?:line|command)again|(?:type|run|send|enter)(?:it|this|thecommand|\/[\w:.-]+)again(?:to(?:run|start|confirm|continue|goon)|ifyou)/gi
+const asksAgain = (screen: string): number => unbroken(screen).match(AGAIN)?.length ?? 0
 
 export interface SlashPanel {
   /** What is visible, with its colours. */
@@ -132,7 +145,16 @@ export async function typeSlash(p: SlashPanel, name: string, args: string, alive
     const typed = typedOn(now)
     // Without an input line something else has opened there, so the command has begun.
     gone = typed === null || !isOurs(typed, line) ? gone + 1 : 0
-    if (gone === 2 && refusals(now, name) > refusals(before, name)) throw unknown()
+    if (gone === 2) {
+      // Its answer comes a moment after the line is gone. Where it works by then, the command runs.
+      for (let i = 0, there = now; ; i++) {
+        if (refusals(there, name) > refusals(before, name)) throw unknown()
+        if (asksAgain(there) > asksAgain(before)) throw because('again', new Error('Claude Code wants the same line once more before it runs this.'))
+        if (i === ANSWER_LOOKS || isBusy(plain(there))) break
+        await pause(LOOK_MS)
+        there = await p.screen().catch(() => there)
+      }
+    }
     // An Enter that came too soon after the text was a line break. It is there to be seen, and only then there is another one.
     if (!again && gone === 0 && rowsOf('claude', now) > rows) { again = true; await enter(rows) }
   }
@@ -144,6 +166,7 @@ export function slashError(err: unknown): string {
   if (why === 'gone') return 'Ez az ügynök már nincs ott, a parancs nem ment el.'
   if (why === 'works') return 'Ez az ügynök épp dolgozik, ezért a parancs nem ment el. Küldd el újra, ha végzett, vagy előbb állítsd meg.'
   if (why === 'changed') return 'Ezt a parancsot ez az ügynök most nem ismeri, ezért nem futott le.'
+  if (why === 'again') return 'A Claude Code előbb figyelmeztetett valamire, ezért a parancs még nem futott le. Nézd meg a beszélgetésében, és ha mehet, küldd el újra ugyanezt.'
   if (why === 'left') return 'A parancs nem futott le, de ott maradhatott az ügynök beviteli sorában. Nézd meg a gépnél.'
   if (why === 'stopped') return 'Közben leállítottad, a parancs nem futott le.'
   if (why === 'unseen') return 'A gép most nem éri el azt az ablakot, ezért a parancs nem ment el. Próbáld újra egy perc múlva.'

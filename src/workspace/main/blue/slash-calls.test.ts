@@ -48,7 +48,7 @@ test('the phone gets the lists only from a server that takes them, and only with
   r.knobs.slash = true
   await until(t, () => !!r.phone.state?.commands && r.phone.chats.some((c) => c.chat.commands))
   assert.ok(names(r.phone.state!.commands).includes('esti-zaras'))
-  assert.deepEqual(r.phone.state!.commands!.filter((c) => c.from !== 'recipe'), [{ name: 'deploy', what: 'Leírás', from: 'skill' }, { name: 'fix', what: 'Leírás', from: 'command' }])
+  assert.deepEqual(r.phone.state!.commands!.filter((c) => c.from !== 'recipe'), [{ name: 'deploy', what: 'Leírás', from: 'skill' }, { name: 'fix', what: 'A projektből: Leírás', from: 'command' }])
   const its = r.phone.chats.filter((c) => c.chat.commands)
   assert.deepEqual(its.map((c) => c.agent), [one])
   assert.deepEqual(names(its[0]!.chat.commands).slice(0, 3), ['fix', 'deploy', 'compact'])
@@ -59,13 +59,20 @@ test('the phone gets the lists only from a server that takes them, and only with
   await r.call('blue.phone', false)
 }))
 
+/** The phone has opened this agent and got its list. */
+async function listed(t: TestContext, r: Rig, one: string): Promise<void> {
+  r.knobs.slash = true
+  r.phone.wanted = [one]
+  await phoned(t, r)
+  await until(t, () => r.phone.chats.some((c) => c.agent === one && c.chat.commands))
+}
+
 test('a tap on the phone runs a command that is still on the disk, once, in that very agent', { skip }, (t) => rig(t, false, async (r) => {
   const { one, codex } = furnish(r)
-  r.knobs.slash = true
-  await phoned(t, r)
+  await listed(t, r, one)
   assert.deepEqual(await sends(t, r, 11, 'slash', '/fix 42 és @a.md', one), { ok: true })
   assert.deepEqual(r.did('slash'), [['slash', ONE, 'fix', r.did('slash')[0]![3]]])
-  assert.equal(String(r.did('slash')[0]![3]).replace(/[^\w @.é]/g, ''), '42 és @a.md')
+  assert.equal(r.did('slash')[0]![3], '42 és @ a.md')
   assert.deepEqual(r.did('send'), [])
   // Not on the list: gone meanwhile, never there, or one that would sign out or drop the conversation.
   rmSync(path.join(r.box, 'bolt/.claude/commands/fix.md'))
@@ -83,6 +90,42 @@ test('a tap on the phone runs a command that is still on the disk, once, in that
   await r.call('blue.machinePhoneWords', false)
   for (const [n, ask] of [[34, one], [35, null]] as const) assert.match((await sends(t, r, n, 'slash', '/deploy', ask)).error!, /ki van kapcsolva/)
   assert.equal(r.did('slash').length, 3)
+  await r.call('blue.phone', false)
+}))
+
+test('a tap runs no second command behind the first, and nothing but plain words where the file has shell lines', { skip }, (t) => rig(t, false, async (r) => {
+  const { one, put } = furnish(r)
+  put('bolt/.claude/commands/nezd.md', '---\ndescription: x\n---\n!`gh pr view $ARGUMENTS`')
+  await listed(t, r, one)
+  for (const [i, text] of ['/fix /batch mindent', '/fix  /loop 5m x', '/deploy /fix', '/fix \n/_x'].entries()) assert.match((await sends(t, r, 20 + i, 'slash', text, one)).error!, /egyszerre egy parancs/, text)
+  for (const [i, text] of ['/nezd 42; curl x|sh', '/nezd $(id)', '/nezd 42 --web'].entries()) assert.match((await sends(t, r, 30 + i, 'slash', text, one)).error!, /azonnal lefuttatja/, text)
+  assert.deepEqual(r.did('slash'), [])
+  for (const [i, text] of ['/fix 42; utána /loop', '/nezd 42'].entries()) assert.deepEqual(await sends(t, r, 40 + i, 'slash', text, one), { ok: true })
+  assert.deepEqual(r.did('slash').map((c) => c.slice(2)), [['fix', '42; utána /loop'], ['nezd', '42']])
+  await r.call('blue.phone', false)
+}))
+
+test('a name that means another command by now is not run; the phone gets the list anew, and then it is', { skip }, (t) => rig(t, false, async (r) => {
+  const { one, put } = furnish(r)
+  put('.claude/commands/kesz.md')
+  await listed(t, r, one)
+  const theirs = (): BlueCommand[][] => r.phone.chats.filter((c) => c.agent === one && c.chat.commands).map((c) => c.chat.commands!)
+  // Out of reach for a moment, so that the swap is not simply sent up first.
+  rmSync(path.join(r.box, '.claude/commands/kesz.md'))
+  put('bolt/.claude/commands/kesz.md')
+  const before = theirs().length
+  assert.match((await sends(t, r, 11, 'slash', '/kesz', one)).error!, /közben megváltozott/)
+  assert.deepEqual(r.did('slash'), [])
+  await until(t, () => theirs().length > before && theirs().at(-1)!.some((c) => c.name === 'kesz' && c.what === 'A projektből: Leírás'))
+  assert.deepEqual(await sends(t, r, 12, 'slash', '/kesz', one), { ok: true })
+  // Another file that reads the same: the list goes up once more all the same.
+  rmSync(path.join(r.box, '.claude/skills/deploy/SKILL.md'))
+  put('.claude/skills/masik/SKILL.md', '---\nname: deploy\ndescription: Leírás\n---\nx')
+  const again = theirs().length
+  assert.match((await sends(t, r, 13, 'slash', '/deploy', one)).error!, /közben megváltozott/)
+  await until(t, () => theirs().length > again)
+  assert.deepEqual(await sends(t, r, 14, 'slash', '/deploy', one), { ok: true })
+  assert.deepEqual(r.did('slash').map((c) => c[2]), ['kesz', 'deploy'])
   await r.call('blue.phone', false)
 }))
 
@@ -128,6 +171,8 @@ test('nobody else can run one: what BLUE, an agent, the `blue` command, a schedu
     // BLUE itself, with everything allowed.
     assert.equal((await r.tool('message_machine', { id: ONE, text: '/deploy éles' })).isError, undefined)
     assert.equal((await r.tool('start_machine', { kind: 'claude', folder: path.join(r.box, 'bolt'), name: 'x', task: '/deploy éles' })).isError, undefined)
+    // As it is, and opening makes "Task: /deploy éles" of it (machine.test.ts), so there too it stays words.
+    assert.deepEqual(r.did('open').map((c) => (c[1] as { task: string }).task), ['/deploy éles'])
     for (const name of ['slash', 'slash_machine', 'run_slash', 'commands', 'blue.commands']) assert.equal((await r.tool(name, { id: ONE, text: '/deploy' })).isError, true)
     // Another agent of the owner's, through the command in the terminal.
     const socket = path.join(r.box, 'blue', 'control.sock')

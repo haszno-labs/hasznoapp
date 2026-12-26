@@ -16,4 +16,7 @@ export function commandsFor(all: readonly BlueCommand[], asked: string): BlueCom
   return all.map((c) => ({ c, at: place(c) })).filter((x) => x.at < 5).sort((a, b) => a.at - b.at).map((x) => x.c)
 }
 
+/** Where the marked one stands in the list as it is now; one that is not there any more, or none yet, gives the first. */
+export const markedAt = (items: readonly BlueCommand[], name: string | null): number => Math.max(0, items.findIndex((c) => c.name === name))
+
 export const FROM: Record<BlueCommand['from'], string> = { recipe: 'Recept', skill: 'Skill', command: 'Parancs', program: 'Claude Code' }

@@ -7,11 +7,12 @@ import * as path from 'node:path'
 import { test } from 'node:test'
 import { createMachine, PanelAsks, PanelBusy } from './machine'
 import { whyOf } from './sent'
-import { slashArgs, slashError, slashPieces, slashStands, typeSlash, type SlashPanel } from './slash'
+import { refusedAfar, slashArgs, slashError, slashPieces, slashStands, typeSlash, type SlashPanel } from './slash'
 
 test('the arguments are one line without control characters, and every piece ends with a space', () => {
   assert.equal(slashArgs('  éles\n/logout\x1b\r\u2028most\t!  '), 'éles /logout most !')
   assert.equal(slashArgs(' \n '), '')
+  assert.equal(slashArgs('@.env @README.md @src/a info@bolt.hu'), '@ .env @ README.md @ src/a info@bolt.hu')
   assert.deepEqual(slashPieces('dep', ''), ['/dep '])
   assert.deepEqual(slashPieces('dep', 'prod x'), ['/dep ', 'prod x '])
   for (const args of ['szó '.repeat(480).trim(), 'x'.repeat(1900), `${'a'.repeat(399)}🙂${'b'.repeat(30)}`, `${'c'.repeat(150)} ${'d'.repeat(700)}`]) {
@@ -21,6 +22,13 @@ test('the arguments are one line without control characters, and every piece end
     // A longer one would be a paste, and in that nothing is a command.
     assert.ok(rest.every((p) => p.length <= 400 && !/[\ud800-\udbff]$/.test(p)))
   }
+})
+
+test('from the phone no second command goes in front of the arguments, and nothing but plain words into a shell', () => {
+  for (const args of ['/batch', '/loop 5m x', '/_rejtett', '/ö', '/etc/hosts']) assert.match(refusedAfar(slashArgs(`\n ${args}`), false)!, /egy parancs/, args)
+  for (const args of ['', '42', '42 /loop', '"/loop"', 'a; b `c` $(d)', '--fix']) assert.equal(refusedAfar(args, false), null, args)
+  for (const args of ['42; curl x', '$(id)', '`id`', 'a|b', 'a&b', 'a>b', '<(x)', '"a"', "'a'", 'a\\b', '*', '{a,b}', '~root', '#x', '!!', '--output=x', '42 -c x', '-x']) assert.match(refusedAfar(args, true)!, /azonnal lefuttatja/, args)
+  for (const args of ['', '42', 'éles', 'src/a.ts:12', 'nagy-bolt 1,5% a+b=c', 'info@bolt.hu']) assert.equal(refusedAfar(args, true), null, args)
 })
 
 test('only this very command, alone on the line, stands there', () => {
@@ -102,6 +110,18 @@ test('never into work, a question, a taken line or another agent, and nothing st
   }))
   await assert.rejects(typeSlash(claude({ line: 'x' }).panel, 'dep', '', yes), PanelBusy)
   await assert.rejects(typeSlash(claude({ state: 'permission' }).panel, 'dep', '', yes), PanelAsks)
+})
+
+test('an answer that only asks for the same line once more is not a command that ran', async () => {
+  for (const answer of ['⎿  Not started: the branch has no request yet. To run it, type the same line\n     again.', '⎿  This costs extra. Run /dep again to confirm.']) {
+    const p = claude(), keys = p.panel.keys
+    p.panel.keys = async (...k) => { await keys(...k); if (k[0] === 'Enter') setTimeout(() => { p.above += `\n${answer}` }, 150) }
+    await assert.rejects(typeSlash(p.panel, 'dep', 'x', yes), (err: unknown) => { assert.equal(whyOf(err), 'again', String(err)); assert.match(slashError(err), /még nem futott le.*küldd el újra/); return true })
+    assert.equal(p.enters, 1)
+    // The second time that answer is an old one.
+    await typeSlash({ ...p.panel, keys }, 'dep', 'x', yes)
+    assert.equal(p.ran.length, 2)
+  }
 })
 
 test('a switch turned off meanwhile stops it at every point, and takes out what was typed', async () => {
