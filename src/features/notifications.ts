@@ -6,7 +6,7 @@ import { app, Notification, session } from 'electron'
 import type { AppContext } from './context'
 import { createDesk, type Answer } from './notification-desk'
 import { KINDS, KIND_NAMES } from './notification-kinds'
-import { nextDelay, readyLabels, type Note } from './notifications-core'
+import { nextDelay, noteButtons, readyLabels, type Note } from './notifications-core'
 import { QUIET_CHOICES, quietLabel } from './quiet-hours'
 
 export interface NotificationsOptions {
@@ -26,7 +26,7 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
   /** This account may not see labels (or this server has none). */
   let noLabels = false
   const live = new Set<Notification>() // keep references so notifications are not GC'd before click
-  const file = path.join(app.getPath('userData'), 'quiet-hours.json')
+  const file = path.join(app.getPath('userData'), 'notifications.json')
 
   async function getJson(apiPath: string, ms = 20_000): Promise<Answer> {
     const res = await session.defaultSession.fetch(ctx.appOrigin + apiPath, {
@@ -52,9 +52,11 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
 
   function show(note: Note, label: string | undefined): void {
     const { directLabelPrint, labelPrinter } = ctx.settings.get()
-    const buttons: [string, () => void][] = [['Megnyitás', () => ctx.navigate(ctx.appOrigin + note.route)]]
-    // The page's own label download: printing.ts sends it to the printer, or it is saved as usual.
-    if (label) buttons.push([directLabelPrint && labelPrinter ? 'Címke nyomtatása' : 'Címke letöltése', () => session.defaultSession.downloadURL(label)])
+    const buttons = noteButtons(label, directLabelPrint && labelPrinter !== null, {
+      open: () => ctx.navigate(ctx.appOrigin + note.route),
+      // The page's own label download: printing.ts sends it to the printer, or it is saved as usual.
+      label: (url) => session.defaultSession.downloadURL(url),
+    })
     const n = new Notification({
       title: note.title, body: note.body, icon: path.join(ctx.assetsDir, 'icon.png'),
       // A desktop that shows no buttons leaves them out; the click on the notification stays.
@@ -89,7 +91,7 @@ export function installNotifications(ctx: AppContext, opts: NotificationsOptions
           if (kept) fs.writeFileSync(file, JSON.stringify(kept), { mode: 0o600 })
           else fs.rmSync(file, { force: true })
         } catch (err) {
-          ctx.log('notifications: the counts are not kept', err)
+          ctx.log('notifications: nothing is kept', err)
         }
       },
     },

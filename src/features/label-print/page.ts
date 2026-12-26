@@ -1,17 +1,19 @@
 // Runs in the hidden window of print.ts (bundled into dist/label-page): draws the label's pages with pdf.js.
 // The file comes from outside, so this page can reach nothing but itself, and pdf.js runs none of a PDF's scripts.
 import * as pdfjs from 'pdfjs-dist'
-import { drawingDpi, readPageSize, type PageSize } from './layout'
+import { drawingDpi, leavesOut, readPageSize, type PageSize } from './layout'
 
-pdfjs.GlobalWorkerOptions.workerPort = new Worker('/worker.js', { type: 'module' })
-
-// pdf.js only mentions a picture it could not decode and goes on: a label must not be printed without its barcode.
+// pdf.js only mentions what it could not read and goes on: a label must not be printed without its barcode.
 let missing = ''
+const heard = (said: string): void => { if (leavesOut(said)) missing ||= said }
 const warn = console.warn
 console.warn = (...said: unknown[]) => {
-  if (/image/i.test(String(said[0]))) missing ||= String(said[0])
+  heard(String(said[0]))
   warn(...said)
 }
+const worker = new Worker('/worker.js', { type: 'module' })
+worker.addEventListener('message', ({ data }: MessageEvent<{ said?: unknown } | null>) => { if (typeof data?.said === 'string') console.warn(data.said) })
+pdfjs.GlobalWorkerOptions.workerPort = worker
 
 let doc: pdfjs.PDFDocumentProxy | null = null
 const drawn: { url: string; inches: { width: number; height: number } }[] = []
@@ -20,7 +22,7 @@ const labelPage = {
   async open(): Promise<number> {
     const data = new Uint8Array(await (await fetch('/label.pdf')).arrayBuffer())
     doc = await pdfjs.getDocument({
-      data, stopAtErrors: true, useWorkerFetch: true, disableWorkerRendering: true,
+      data, stopAtErrors: true, verbosity: pdfjs.VerbosityLevel.INFOS, useWorkerFetch: true, disableWorkerRendering: true,
       standardFontDataUrl: '/fonts/', wasmUrl: '/wasm/'
     }).promise
     return doc.numPages

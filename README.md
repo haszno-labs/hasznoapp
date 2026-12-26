@@ -26,11 +26,13 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Értesítések** új rendelésről, új üzenetről, hibás és elakadt rendelésről, visszaküldési kérelemről, fogyó készletről és
   kifizetetlen Haszno-előfizetésről, olvasatlan-számlálóval az ikonon. A **Beállítások → Értesítések** menüben fajtánként kikapcsolhatók.
   A **Megnyitás** gomb a rendelést nyitja meg; ha már kész a címkéje, egy másik gomb kinyomtatja (közvetlen nyomtatás nélkül letölti).
+  macOS-en a gombokhoz a rendszer aláírt appot kér, és ennek az appnak még nincs Apple-tanúsítványa: ott lehet, hogy nem látszanak,
+  ilyenkor magára az értesítésre kattints. Linuxon az asztali környezettől függ, hogy megjelennek-e.
   Linuxon a számláló a tálcaikonon is látszik (GNOME alatt a tálcához AppIndicator-bővítmény kell; Ubuntun alapból megvan).
 - **Csendes órák** (ugyanott, alapból kikapcsolva): éjszaka nem szól, csak számol, és reggel egyetlen értesítésben összegzi, mi jött.
 - **Indító-műveletek** (Linux): az ikonra jobb gombbal kattintva **Rendelések**, **Üzenetek**, **Termékek és árazás**.
-- **Címkenyomtatás:** a szállítási címke mentés nélkül, egyenesen a kiválasztott nyomtatóra megy, a saját méretében (Windows, Linux, macOS).
-  Beállítások → **Címkék közvetlen nyomtatása** és **Címkenyomtató**. Ha nem sikerül, a címke megnyílik.
+- **Címkenyomtatás:** a szállítási címke mentés nélkül, egyenesen a kiválasztott nyomtatóra megy, a saját méretében (Windows, Linux, macOS), a több címkét tartalmazó fájl is.
+  Beállítások → **Címkék közvetlen nyomtatása** és **Címkenyomtató**. Ha nem sikerül, vagy Windowson a fájl sérült, a címke megnyílik.
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
@@ -265,7 +267,8 @@ Kézzel: **Súgó → Frissítések keresése…** (a menüsort az **Alt** bille
 
 Az app csak egy vékony ablak: **minden üzleti logika és adat a Haszno szerverén** marad, az app nem tárol
 jelszót, kulcsot vagy rendelési adatot. Csak a haszno.com oldalait nyitja meg, minden más link a böngésződben
-nyílik. A csendes órák alatt csak a darabszámokat jegyzi meg. A közvetlenül nyomtatott címke ideiglenes
+nyílik. Az értesítésekhez csak számokat jegyez meg a gépeden: a fiók és a bolt azonosítóját,
+az utoljára látott tételek sorszámát, a már jelzett kifizetetlen időszakot, és hogy a csendes órák alatt miből mennyi jött. A közvetlenül nyomtatott címke ideiglenes
 fájlját egy perc múlva törli (ha a címke megnyílt, vagy közben kiléptél, egy nap után, indításkor). Az oldal elszigetelve
 fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
 

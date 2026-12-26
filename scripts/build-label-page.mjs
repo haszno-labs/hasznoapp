@@ -9,7 +9,7 @@ const pdfjs = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package
 const out = 'dist/label-page'
 for (const dir of ['', 'fonts', 'wasm']) mkdirSync(join(out, dir), { recursive: true })
 await build({
-  entryPoints: { page: 'src/features/label-print/page.ts', worker: join(pdfjs, 'build/pdf.worker.mjs') }, outdir: out,
+  entryPoints: { page: 'src/features/label-print/page.ts', worker: 'src/features/label-print/worker.ts' }, outdir: out,
   bundle: true, format: 'esm', platform: 'browser', target: 'chrome140', minify: true, legalComments: 'linked', logLevel: 'error'
 })
 copyFileSync('src/features/label-print/page.html', join(out, 'page.html'))
