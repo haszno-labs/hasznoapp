@@ -98,6 +98,15 @@ export function Limit({ text }: { text: string | null }) {
   return <p role="status" className={text ? 'flex items-center justify-center gap-2 text-center text-xs text-busy [overflow-wrap:anywhere]' : 'sr-only'}>{text && <><Hourglass aria-hidden className="size-3.5 shrink-0" /><span dir="auto" className="min-w-0">{text}</span></>}</p>
 }
 
+/** How full BLUE's conversation is, and that it is being summarized right now. The app sends it only when it matters; the figure is not read out at each change. */
+export function ContextLine({ context }: { context: BlueState['context'] }) {
+  const busy = context?.compacting === true
+  return <>
+    <p role="status" className={busy ? 'flex items-center justify-center gap-2 text-center text-xs text-muted-foreground' : 'sr-only'}>{busy && <><span aria-hidden className="size-2 shrink-0 rounded-full bg-identity motion-safe:animate-pulse" />BLUE most összefoglalja a beszélgetést. Írhatsz neki, utána válaszol.</>}</p>
+    {context && !busy && <p className="text-center text-xs text-muted-foreground">A beszélgetés {context.used}%-ban megtelt. Ha betelik, BLUE összefoglalja, és onnan folytatja.</p>}
+  </>
+}
+
 /** One part of a page. The heading takes the focus when a row it held is gone. */
 export function Part({ id, title, note, headingRef, children }: { id: string; title: string; note: string; headingRef?: Ref<HTMLHeadingElement>; children: ReactNode }) {
   return <section aria-labelledby={id}>
