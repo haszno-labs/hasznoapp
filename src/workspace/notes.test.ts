@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { BlueMemory, BlueState } from './types'
-import { missing } from './renderer/blue/model'
+import type { BlueMemory, BlueRun, BlueState } from './types'
+import { missing, outcome, undoWarning } from './renderer/blue/model'
 import { allowDrafts, appendHeard, daysText, editSchedule, firstScreen, NEW_SCHEDULE, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
@@ -91,6 +91,17 @@ test('the yes to drafts always names its webshop: the only one by itself, of mor
   // Picking it completes the yes; picking another one afterwards takes it back.
   const picked = editSchedule(allowDrafts(none, [bolt, masik]), { shop: 'bolt' })
   assert.deepEqual([picked.drafts, editSchedule(picked, { shop: 'masik' }).drafts, editSchedule(picked, { shop: null }).drafts], [true, false, false])
+})
+test('a draft of the night asks for a look until it was looked at or taken back, a day at most', () => {
+  const at = '2026-12-24T08:00:00.000Z', soon = Date.parse(at) + 3_600_000, later = Date.parse(at) + 25 * 3_600_000
+  const night: BlueRun = { id: 'a1', goal: 'g', createdAt: at, state: 'finished', shop: 'bolt', summary: null, agents: [], messages: [{ at, from: 'blue', to: 'owner', kind: 'save', text: 'home' }], survey: true, scheduled: true, drafts: true, shopOnly: true, sawMachine: false,
+    draft: { slug: 'bolt', webshopId: 3, before: 7, after: 8, undone: false } }
+  assert.deepEqual([outcome(night, soon), outcome({ ...night, state: 'stopped' }, soon), outcome(night, later), outcome({ ...night, state: 'stopped' }, later)], ['Vázlat kész, nézd át', 'Félbemaradt vázlat, nézd át', 'Kész', 'Leállítva'])
+  assert.deepEqual([outcome({ ...night, seen: true }, soon), outcome({ ...night, draft: { ...night.draft!, undone: true } }, soon)], ['Kész', 'Kész'])
+  // Going back says beforehand when it takes the owner's own save along.
+  assert.match(undoWarning({ ...night, draft: { ...night.draft!, mixed: true } }), /te is mentettél a vázlatba: a visszavonás azt is elvinné/)
+  assert.doesNotMatch(undoWarning(night), /te mentett/)
+  assert.match(undoWarning({ draft: night.draft }), /az is, amit közben te mentettél/)
 })
 test('a drafted run in the summary is not told again as the last one', () => {
   const digest = { waiting: [{ id: 'r1', kind: 'draft' as const, text: 'Vázlat kész, nézd át' }] }

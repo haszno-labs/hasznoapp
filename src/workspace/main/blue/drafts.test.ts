@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { BluePictures } from '../../types'
 import { blogDrafts, madeDrafts, runTitle } from '../../timed-drafts'
-import { savesTimedDraft, teamDraftRefusal } from './drafts'
+import { outcome } from '../../renderer/blue/model'
+import { othersBetween, savesTimedDraft, teamDraftRefusal } from './drafts'
 import { ok, type ToolResult } from './gate'
 import { BLUE_TEAM_TOOLS, isWrite, MACHINE_TOOLS, parseSaved, TERMINAL_TOOLS, type ToolDef } from './logic'
 import { noSaves, noteSave } from './reach'
@@ -118,12 +119,19 @@ test('of the other tools only the free draft saves, and of those none that hides
   for (const name of FORBIDDEN) assert.equal(saves(name, { title: 'x' }), false, name)
 })
 
+test('a version between this run\'s own ones is somebody else\'s', () => {
+  const between = (from: number, to: number, ...mine: number[]): boolean => othersBetween(from, to, new Set(mine))
+  assert.deepEqual([between(7, 8, 8), between(7, 9, 8, 9), between(7, 9, 9), between(8, 10, 8, 10), between(9, 10, 10), between(7, 1e12, 1e12)], [false, false, true, true, false, true])
+})
+
 test('the flag means something only on a scheduled run that looks', () => {
   const run = (more: Record<string, unknown>) => parseSaved(JSON.stringify({ version: 1, run: { id: 'a1', goal: 'g', createdAt: MORNING.toISOString(), state: 'running', shop: 'bolt', summary: null, agents: [], messages: [], ...more } })).run!
   assert.deepEqual([run({ survey: true, scheduled: true, drafts: true, title: 'Reggel' }).drafts, run({ survey: true, scheduled: true }).drafts, run({ scheduled: true, drafts: true }).drafts, run({ survey: true, drafts: true }).drafts, run({ drafts: true }).drafts],
     [true, undefined, undefined, undefined, undefined])
   assert.deepEqual([runTitle(run({ survey: true, scheduled: true, title: 'Reggel' })), runTitle(run({ survey: true })), runTitle(run({}))], ['Reggel', 'Webshop átnézése', 'g'])
   assert.equal(madeDrafts({ messages: [{ at: '', from: 'blue', to: 'owner', kind: 'save', text: 'home' }] }), false)
+  const draft = { slug: 'bolt', webshopId: 3, before: 7, after: 9, undone: false, mixed: true }
+  assert.deepEqual([run({ draft }).draft, run({ draft: { ...draft, mixed: 1 } }).draft!.mixed, run({ survey: true, scheduled: true, drafts: true, seen: true }).seen, run({ seen: true }).seen], [draft, undefined, true, undefined])
 })
 
 // ── The whole app ───────────────────────────────────────────────────────────
@@ -192,11 +200,33 @@ test('with the permission a scheduled run saves drafts, and the owner finds them
   const past = (await r.state()).past.at(-1)!
   assert.deepEqual([past.drafts, past.title, past.draft!.before, past.draft!.after, madeDrafts(past)], [true, 'Reggeli kör', 7, 9, true])
   assert.deepEqual(blogDrafts(past), ['Friss termékek', 'Friss termékek a boltban'])
-  // The existing view and the existing way back.
-  assert.ok((await r.call<{ before: BluePictures; after: BluePictures }>('blue.pictures', past.id, 'home')).after.phone)
   await until(t, async () => !!(await r.state()).digest)
   assert.deepEqual((await r.state()).digest!.waiting, [{ id: past.id, kind: 'draft', text: 'Vázlat kész, nézd át: „Reggeli kör”' }])
+  assert.equal(outcome(past, Date.parse(past.createdAt)), 'Vázlat kész, nézd át')
+  // The existing view and the existing way back. Once looked at, nothing asks for a look any more, also after a restart.
+  assert.ok((await r.call<{ before: BluePictures; after: BluePictures }>('blue.pictures', past.id, 'home')).after.phone)
+  await until(t, async () => !(await r.state()).digest?.waiting)
+  await r.restart()
+  assert.equal(outcome((await r.state()).past.at(-1)!, Date.parse(past.createdAt)), 'Kész')
 }))
+
+test('the owner\'s own save during the run is noted, so that going back does not take it along unsaid', { skip }, async (t) => {
+  const save = async ({ use }: Night, text: string): Promise<void> => { assert.equal((await use('haszno_webshop_apply_theme_patch', patchOf(text))).isError, undefined) }
+  const draft = async ({ r }: Night): Promise<unknown[]> => { const d = (await r.state()).run!.draft!; return [d.before, d.after, d.mixed] }
+  await t.test('nobody else', (s) => night(s, {}, async (n) => {
+    await save(n, 'Egy')
+    // What it knows of its own versions is gone with a restart; the last one is written down.
+    await n.r.restart()
+    await save(n, 'Kettő')
+    assert.deepEqual(await draft(n), [7, 9, undefined])
+  }))
+  await t.test('before its first save', (s) => night(s, {}, async (n) => { n.elsewhere(); await save(n, 'Egy'); assert.deepEqual(await draft(n), [7, 9, true]) }))
+  await t.test('between two of them, and it stays noted', (s) => night(s, {}, async (n) => {
+    await save(n, 'Egy'); n.elsewhere(); await save(n, 'Kettő'); await save(n, 'Három')
+    await n.r.restart()
+    assert.deepEqual(await draft(n), [7, 11, true])
+  }))
+})
 
 test('no other change goes through, and nothing is ever asked', { skip }, (t) => night(t, {}, async ({ r, sent, use }) => {
   for (const name of FORBIDDEN) assert.match(await refusedBy(use(name, name === 'haszno_api_call' ? { method: 'POST', path: '/api/webshop/theme/publish' } : { title: 'x' })), /nobody is at the computer|closed to BLUE/, name)

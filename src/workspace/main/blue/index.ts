@@ -59,8 +59,8 @@ import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cl
 import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
-import { savesTimedDraft, teamDraftRefusal } from './drafts'
-import { BLOG_SAVED, madeDrafts } from '../../timed-drafts'
+import { othersBetween, savesTimedDraft, teamDraftRefusal } from './drafts'
+import { BLOG_SAVED, madeDrafts, waitsForLook } from '../../timed-drafts'
 import { mayDraft, scheduledGoal, type Schedule } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
@@ -2692,8 +2692,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** A scheduled run may end without finish_run, and its owner may work on the draft later: what "before and after" and the undo
    *  are about is the last version this run made itself, noted with each save. */
   function draftSaved(runId: string): void {
-    const r = run(), last = Math.max(0, ...ownSaves(runId).versions)
-    if (r?.id === runId && r.drafts && r.draft && last > r.draft.before) patch({ draft: { ...r.draft, after: last } })
+    const r = run(), mine = ownSaves(runId).versions, last = Math.max(0, ...mine)
+    const from = r?.draft ? r.draft.after ?? r.draft.before : 0
+    if (r?.id === runId && r.drafts && r.draft && last > from) patch({ draft: { ...r.draft, after: last, ...(othersBetween(from, last, mine) ? { mixed: true as const } : {}) } })
   }
   async function hasznoCall(agent: BlueAgent, name: string, raw: unknown): Promise<ToolResult> {
     const verdict = guardCall(agent, open().shop, name, raw)
@@ -3376,6 +3377,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!r?.draft?.after) throw new UserError('Ehhez a futáshoz nincs előtte–utána kép.')
     return { ...r, draft: r.draft }
   }
+  /** The owner has dealt with what a run left: the morning summary must not go on asking for a look at it. */
+  function dealtWith(of: (r: BlueRun) => BlueRun): void {
+    saved = { ...saved, run: saved.run && of(saved.run), past: saved.past.map(of) }
+    changed()
+    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+  }
+  const lookedAt = (id: unknown): void => {
+    if ([saved.run, ...saved.past].some((r) => r && r.id === id && r.state !== 'running' && waitsForLook(r))) dealtWith((r) => r.id === id ? { ...r, seen: true } : r)
+  }
   main.handle('blue.pictures', async (id, page): Promise<{ before: BluePictures; after: BluePictures }> => {
     const { draft } = runOf(id)
     if (!isPage(page) || !deps.eyes) throw new UserError('Erről az oldalról most nem készíthető kép.')
@@ -3388,6 +3398,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // A new page has no "before".
     const none = (): BluePictures => ({ phone: null, desktop: null })
     const [after, before] = await Promise.all([shoot(draft.after!), shoot(draft.before).catch(none)])
+    lookedAt(id)
     return { before, after }
   })
   main.handle('blue.picture', async (runId, id): Promise<string> => {
@@ -3405,11 +3416,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (a?.scope !== 'write') throw new UserError('Ehhez írási jogú Haszno-kulcs kell.')
     if (!haszno.restore || draft.undone || draft.after === draft.before) return
     try { await haszno.restore(a.token, draft.webshopId, draft.before, draft.after!) } catch (err) { throw new UserError(err instanceof Error ? err.message : 'A visszavonás nem sikerült.') }
-    const undone = (r: BlueRun): BlueRun => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r
-    saved = { ...saved, run: saved.run && undone(saved.run), past: saved.past.map(undone) }
-    changed()
-    // The morning summary must not go on asking for a look at it.
-    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+    dealtWith((r) => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r)
   })
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready

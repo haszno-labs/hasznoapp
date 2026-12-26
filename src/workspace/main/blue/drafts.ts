@@ -93,3 +93,6 @@ export function savesTimedDraft(tool: ToolDef, args: Record<string, unknown>, ow
     default: return false
   }
 }
+
+/** Somebody else, so the owner, saved between two versions of this run's: going back takes that along. */
+export const othersBetween = (from: number, to: number, mine: ReadonlySet<number>): boolean => to - from - 1 > [...mine].filter((n) => n > from && n < to).length
