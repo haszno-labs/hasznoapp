@@ -152,6 +152,9 @@ export interface BlueWork {
   /** Files that are in no commit yet. */ uncommitted: number
   pull: BlueWorkPull | null
 }
+/** How a project of the owner stands in git, as the phone gets it: never its folder. branch null: none is checked out. ahead, behind:
+ *  against the upstream as last fetched; null without one. */
+export interface BlueRepo { name: string; /** owner/name on github.com */ repo?: string; branch: string | null; uncommitted: number; ahead: number | null; behind: number | null; unfinished?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' }
 /** projects: where the owner may start a new one; id goes back with workStart. */
 export interface BlueWorkView { at: string; works: BlueWork[]; projects: { id: string; name: string }[] }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */

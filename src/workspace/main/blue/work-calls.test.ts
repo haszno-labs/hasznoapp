@@ -8,7 +8,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueMachineAsk, BlueWorkView } from '../../types'
 import type { ToolResult } from './gate'
-import { bluePrompt } from './logic'
+import { bluePrompt, MACHINE_TOOLS } from './logic'
 import { agent, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/
@@ -390,7 +390,7 @@ test('after a phone message a removal is asked first', { skip }, (t) => rig(t, t
 test('without the owner\'s phone switch the new tools are closed after a phone message, like the others', { skip }, (t) => rig(t, true, async (r) => {
   await r.call('blue.phone', true)
   await until(t, async () => (await r.state()).run!.phone === true)
-  for (const name of ['list_work', 'remove_work']) assert.match(said(await r.tool(name, { id: 'x' })), /^Refused: the owner has written from the phone/)
+  for (const name of ['list_work', 'list_repos', 'remove_work']) assert.match(said(await r.tool(name, { id: 'x' })), /^Refused: the owner has written from the phone/)
   await r.call('blue.phone', false)
 }))
 
@@ -485,6 +485,33 @@ test('the phone gets the pieces of work only while it may show words, without a 
   await r.call('blue.phone', false)
 }))
 
+test('BLUE gets all projects at once, and the phone their numbers only while it may show words, without a path', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machinePhoneWords', true)
+  const folder = repo(r)
+  git(folder, 'remote', 'add', 'origin', 'https://github.com/pelda/bolt.git')
+  writeFileSync(path.join(folder, 'uj.txt'), 'x')
+  r.knobs.projects = [{ name: 'A boltom', path: folder }]
+  await r.tool('start_machine', { ...START, folder })
+  const { projects } = JSON.parse(said(await r.tool('list_repos'))) as { projects: Record<string, unknown>[] }
+  assert.deepEqual(projects.map((p) => [p.name, p.folder, typeof p.unknown]), [['opus-5.6', '/home/teszt/trading/opus-5.6', 'string'], ['A boltom', folder, 'undefined']])
+  const bolt = projects[1]!
+  assert.deepEqual([bolt.repo, bolt.branch, bolt.uncommitted, bolt.ahead, (bolt.workTrees as { branch: string }[]).map((w) => w.branch.slice(0, 11))], ['pelda/bolt', 'main', 1, null, ['blue/kosar-']])
+  // There is no gh here.
+  assert.match(bolt.pulls as string, /gh program is not on this computer/)
+  assert.equal((JSON.parse(said(await r.tool('list_repos', { project: 'boltom' }))) as { projects: unknown[] }).projects.length, 1)
+  assert.match(said(await r.tool('list_repos', { project: 'nincs' })), /no such project.*A boltom/)
+  assert.equal((await r.tool('list_repos', { project: 7 })).isError, true)
+
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.state?.repos !== undefined)
+  assert.deepEqual(r.phone.state!.repos, [{ name: 'A boltom', repo: 'pelda/bolt', branch: 'main', uncommitted: 1, ahead: null, behind: null }])
+  assert.equal(JSON.stringify({ ...r.phone.state, messages: [], pulls: [] }).includes(home(r)), false)
+  await r.call('blue.machinePhoneWords', false)
+  await until(t, () => r.phone.state?.panels !== undefined && r.phone.state.repos === undefined)
+  await r.call('blue.phone', false)
+}))
+
 test('a task that has ended in a work tree is listed under the project the tree was made from', { skip }, (t) => rig(t, true, async (r) => {
   await r.call('blue.machinePhone', true)
   await r.call('blue.machinePhoneWords', true)
@@ -554,6 +581,44 @@ test('the phone never waits for git', { skip }, async (t) => {
     process.env.PATH = before
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
+})
+
+test('a pull request whose checks GitHub never started may be merged, and the question says that none has run', { skip }, async (t) => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hgh-')), gh = path.join(box, 'gh')
+  const pull = { number: 7, title: 'Kosár', headRefName: 'kosar', baseRefName: 'main', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: '', updatedAt: '', headRefOid: 'a'.repeat(40), author: { login: 'pelda' }, headRepository: { name: 'szamla' }, headRepositoryOwner: { login: 'pelda' },
+    statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/pelda/szamla/actions/runs/1/job/5' }] }
+  writeFileSync(gh, `#!/bin/sh\necho "$1 $2" >> '${box}/asked'\ncase "$1 $2" in\n  *annotations) cat '${box}/note' ;;\n  api*) echo '${JSON.stringify({ jobs: [{ id: 5, status: 'completed', conclusion: 'failure', steps: [], runner_id: 0, runner_name: '' }] })}' ;;\n  'pr view') echo '${JSON.stringify(pull)}' ;;\n  'pr list') echo '${JSON.stringify([pull])}' ;;\nesac\n`)
+  const note = (...messages: string[]): void => writeFileSync(path.join(box, 'note'), JSON.stringify(messages.map((message) => ({ annotation_level: 'failure', message }))))
+  note()
+  chmodSync(gh, 0o755)
+  try {
+    await rig(t, true, async (r) => {
+      const folder = repo(r)
+      git(folder, 'remote', 'add', 'origin', 'https://github.com/pelda/szamla.git')
+      git(folder, 'worktree', 'add', '-q', '-b', 'agent/gx', path.join(folder, '.worktrees', 'gx'))
+      r.knobs.projects = [{ name: 'Bolt', path: folder }]
+      const { projects } = JSON.parse(said(await r.tool('list_repos', { project: 'Bolt' }))) as { projects: Record<string, unknown>[] }
+      assert.deepEqual([(projects[0]!.pulls as Record<string, unknown>[]).map((p) => [p.checks, p.failed, p.unstarted]), projects[0]!.otherWorkTrees], [[['no-checks', undefined, 1]], [{ folder: path.join(folder, '.worktrees', 'gx'), branch: 'agent/gx', uncommitted: 0 }]])
+      // Without GitHub's own word that it refused to start it, it failed: a deployment rule leaves no steps and no runner either.
+      assert.match(said(await r.tool('merge_pull', { folder, number: 7, why: 'Kész.' })), /1 of its GitHub checks failed\./)
+      assert.equal((await r.asks()).length, 0)
+      note('The job was not started because recent account payments have failed.')
+      await r.tool('merge_pull', { folder, number: 7, why: 'Kész.' })
+      const [ask] = await r.asks()
+      assert.match(ask!.details.find((d) => d.label === 'GitHub-ellenőrzések')!.value, /^egyetlen ellenőrzés sem futott le rajta: a GitHub 1 ellenőrzést el sem indított/)
+      assert.doesNotMatch(readFileSync(path.join(box, 'asked'), 'utf8'), /pr merge/)
+      await r.call('blue.answer', ask!.id, true)
+      await until(t, () => readFileSync(path.join(box, 'asked'), 'utf8').includes('pr merge'))
+    }, { gh })
+  } finally { rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
+})
+
+test('BLUE looks at all repositories at once, and its tools for them are there in the same runs as git_folder', () => {
+  const names = MACHINE_TOOLS.map((x) => x.name)
+  assert.ok(names.includes('list_repos') && names.includes('git_folder'))
+  assert.match(bluePrompt(null, true), /call list_repos once, not folder by folder/)
+  assert.match(bluePrompt(null, true), /Never a force-push, and never a merge without merge_pull/)
+  assert.doesNotMatch(bluePrompt(null), /list_repos/)
 })
 
 test('BLUE hears what a new tree does not have, and where the result has to be', () => {

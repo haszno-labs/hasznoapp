@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -321,6 +321,23 @@ test('pieces of work an older server refuses cost nothing else, not even the pul
   assert.deepEqual(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.work, [WORK])
 })
 
+const REPO = { name: 'bolt', repo: 'pelda/bolt', branch: 'main', uncommitted: 2, ahead: 1, behind: null }
+test('a server that does not know the repositories yet still takes the state, and gets them once it may know them', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working', context: { used: 1 } }]
+  t.work = [WORK]
+  t.repos = [REPO]
+  t.respond = (s) => s.body.state?.repos ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  // The newest field is the first one left out.
+  const { repos, work, pairsAgain, panels } = t.sent[1]!.body.state!
+  assert.deepEqual([t.sent.length, t.sent[0]!.body.state!.repos, repos, work, pairsAgain, panels, t.phone.status().link], [2, [REPO], undefined, [WORK], true, t.panels, 'connected'])
+  t.respond = () => answer()
+  await t.pass(61 * 60_000)
+  assert.deepEqual(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.repos, [REPO])
+})
+
 test('a field that comes up later and is refused too costs only itself; a word the server refuses always stops the tries', async () => {
   const t = rig()
   const bad: (keyof PhoneState)[] = ['work', 'pulls', 'pairsAgain']
@@ -343,7 +360,7 @@ test('a field that comes up later and is refused too costs only itself; a word t
 test('a field that comes up at any time during the search does not cut the phone off, and the server gets all it knows', async () => {
   const at = '2026-12-25T10:00:00.000Z'
   const all = {
-    work: [WORK], takesFiles: true as const, app: { version: '0.8.21', asked: false }, pulls: [{ repo: 'a/b', number: 1, title: 'x', added: 1, removed: 0, draft: false, checks: 'passed' as const }],
+    repos: [REPO], work: [WORK], takesFiles: true as const, app: { version: '0.8.21', asked: false }, pulls: [{ repo: 'a/b', number: 1, title: 'x', added: 1, removed: 0, draft: false, checks: 'passed' as const }],
     workflow: { id: 'w', title: null, state: 'done' as const, startedAt: at, endedAt: at, phases: [] }
   }
   type Field = keyof typeof all
@@ -393,6 +410,10 @@ test('a state that is too big goes without the pieces of work before a message i
   assert.equal(fitState({ ...view, messages: messages(10) }, []).work!.length, 30)
   const fitted = fitState({ ...view, messages: messages(900) }, [])
   assert.deepEqual([fitted.work, fitted.messages.length], [undefined, 30])
+  // The repositories go before them, and before the steps and their words.
+  const steps = [{ at: '2026-12-25T10:00:00.000Z', from: 'blue', tool: 'read_machine', state: 'done' as const, input: 'x', output: 'y' }]
+  const repos = Array.from({ length: 20 }, () => ({ ...REPO, name: 'á'.repeat(80), branch: 'á'.repeat(120) })), less = fitState({ ...view, repos, steps, messages: messages(700) }, [])
+  assert.deepEqual([less.repos, less.steps, less.work!.length, fitState({ ...view, repos, messages: messages(10) }, []).repos!.length], [undefined, steps, 30, 20])
 })
 
 test('a workflow an older server refuses costs nothing else, not even the pieces of work', async () => {
@@ -945,7 +966,7 @@ test('what went into a step and came out goes to the phone only with the second 
   assert.doesNotMatch(JSON.stringify(told), new RegExp(secret))
   assert.deepEqual(told.steps!.map((s) => s.output?.length), [undefined, undefined, ...Array(12).fill(1500)])
   assert.match(told.steps!.at(-1)!.input!, /folder: ~\/haszno/)
-  for (const tool of ['list_machine', 'list_work', 'remove_work', 'offer_try']) assert.doesNotMatch(JSON.stringify(phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: steps.map((s) => ({ ...s, tool })) })), /~\/haszno|áá/, tool)
+  for (const tool of ['list_machine', 'list_work', 'list_repos', 'remove_work', 'offer_try']) assert.doesNotMatch(JSON.stringify(phoneView({ run: team, words: true, status: 'running', approvals: 0, steps: steps.map((s) => ({ ...s, tool })) })), /~\/haszno|áá/, tool)
   const fitted = fitState({ ...told, messages: Array.from({ length: 30 }, () => ({ at: steps[0]!.at, from: 'BLUE', kind: 'message' as const, text: 'á'.repeat(900) })) }, [])
   assert.ok(Buffer.byteLength(JSON.stringify(fitted)) <= 64 * 1024)
   assert.deepEqual([fitted.messages.length, fitted.steps!.length, fitted.steps![2]!.output], [30, 14, undefined])
