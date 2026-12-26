@@ -4,7 +4,8 @@ import { Check, X } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
-import { SIZES, THEMES, look, setLook, type TextSize, type Theme } from './look'
+import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
+import { look, onLook, setLook } from './look'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
 import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
 
@@ -45,6 +46,7 @@ const SIZE_WORD: Record<TextSize, string> = { normal: 'Normál', large: 'Nagy', 
 
 function Appearance() {
   const [now, setNow] = useState(look)
+  useEffect(() => onLook(setNow), [])
   return <section aria-label="Megjelenés" className="flex flex-col gap-3 py-4">
     <h3 className="font-medium">Megjelenés</h3>
     <Choice label="Téma" name="theme" value={now.theme} options={THEMES} words={THEME_WORD} onChange={(theme) => setNow(setLook({ theme }))} />

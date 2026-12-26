@@ -4,6 +4,8 @@
 // Ids are opaque to the renderer. The main process resolves worktreeId → folder itself and never accepts an absolute
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
+import type { Look } from './look'
+
 export interface Project { id: string; name: string; path: string }
 /** A GitHub repository ("owner/name") linked to the owner's webshops in Haszno; `here`: already on this computer. */
 export interface HasznoRepo { fullName: string; here: boolean }
@@ -503,6 +505,8 @@ export interface WorkspaceApi {
     /** A short text to read aloud. */
     speakable(text: string): Promise<string>
   }
+  /** Theme and text size, kept by the app. get answers at once, for the first render. */
+  look: { get(): Look | null; set(look: Look): Promise<void>; onChange(listener: (look: Look) => void): () => void }
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void
 }
