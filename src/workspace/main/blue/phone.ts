@@ -847,7 +847,7 @@ export function createPhone(deps: PhoneDeps): Phone {
         if (!res.ok) throw new Error(`unlink ${res.status}`)
       }).catch((err) => {
         deps.log('blue: phone off', err)
-        if (!on) show('off', 'A haszno.com-on most nem sikerült törölni a kapcsolatot. A gép már nem fogad üzenetet, a várakozók 5 percen belül lejárnak. A mentett beszélgetések legfeljebb 10 napig maradhatnak ott; ha előbb törölnéd őket, kapcsold be, majd, ha már van internet, kapcsold ki újra.')
+        if (!on) show('off', 'A haszno.com-on most nem sikerült törölni a kapcsolatot. A gép már nem fogad üzenetet, a várakozók 5 percen belül lejárnak. Ha volt ott mentett beszélgetés, legfeljebb 10 napig maradhat meg. Ha előbb törölnéd, kapcsold be, és amikor azt írja: Kapcsolódva, kapcsold ki újra.')
       })
       return net
     },
