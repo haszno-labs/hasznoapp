@@ -11,7 +11,7 @@ import { accountName, outwardName, withoutPlaces } from './outward'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
   /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
-  /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string
+  /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string; /** The tool it is in now. */ tool?: string
   /** How full its context is. */ context?: ContextUse; /** Where its work runs, when not on this computer. */ place?: MachineAgent['place'] }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }

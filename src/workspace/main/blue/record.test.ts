@@ -724,6 +724,34 @@ within('the size of one the app has started comes from its own status line, only
   assert.deepEqual(await read(file, 'claude', status), { used: 90_400 })
 })
 
+within('the tool it is in now: called, and not back yet', async (b) => {
+  const call = (message: string, id: string, name: string, more: object = {}): string => line({ type: 'assistant', message: { id: message, role: 'assistant', content: [{ type: 'tool_use', id, name, input: {} }] }, ...more })
+  const back = (id: string): string => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x' }] } })
+  b.process(1); b.session(1, S1)
+  const at = (...lines: string[]) => { b.record(S1, lines); return b.records.tool(panel(1)) }
+  assert.equal(await at(user('a'), call('m1', 't1', 'Read')), 'Read')
+  assert.equal(await at(user('a'), call('m1', 't1', 'Read'), back('t1')), undefined)
+  // Two at once: the second is back, the first is not. A helper's steps are its own.
+  assert.equal(await at(user('a'), call('m1', 't1', 'Bash'), call('m1', 't2', 'mcp__haszno__list_orders'), back('t2'), call('m9', 't9', 'Grep', { isSidechain: true })), 'Bash')
+  // One that never came back is over with the next answer, or the owner's next words.
+  assert.equal(await at(call('m1', 't1', 'Bash'), call('m2', 't2', 'Read'), back('t2')), undefined)
+  assert.equal(await at(call('m1', 't1', 'Bash'), user('[Request interrupted by user]')), undefined)
+  // Not a name the server takes.
+  assert.equal(await at(call('m1', 't1', 'rm -rf /')), undefined)
+  assert.equal(await b.records.tool(panel(undefined)), undefined)
+  assert.deepEqual(b.seen, [])
+})
+
+within('Codex: the tool it is in now', async (b) => {
+  const item = (payload: object): string => JSON.stringify({ type: 'response_item', payload })
+  const call = item({ type: 'function_call', call_id: 'c1', name: 'exec_command', arguments: '{}' }), file = path.join(b.root, 'rollout-1.jsonl')
+  b.process(1, { cmd: ['codex'], files: [b.put(file, `${call}\n`)] })
+  const now = () => b.records.tool(panel(1, { kind: 'codex' }))
+  assert.equal(await now(), 'exec_command')
+  b.put(file, `${call}\n${item({ type: 'function_call_output', call_id: 'c1', output: 'x' })}\n`)
+  assert.equal(await now(), undefined)
+})
+
 within('Codex tells the size of its context itself', async (b) => {
   const count = (total: number): string => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 9_000_000 }, last_token_usage: { total_tokens: total }, model_context_window: 258_400 } } })
   const file = b.put(path.join(b.root, 'rollout-1.jsonl'), `${count(10)}\n${count(64_600)}\n${JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: null } })}\n`)

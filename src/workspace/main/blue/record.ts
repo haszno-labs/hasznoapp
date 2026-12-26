@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { open, readdir, readFile, readlink, stat, type FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
 import { cleanFirst, fitChat, ITEMS_MAX, screenChat, type Chat, type ChatItem } from './chat'
-import { createContextReader, type ContextUse } from './context'
+import { createContextReader, createToolReader, type ContextUse } from './context'
 import { isObject } from './logic'
 import type { MachineAgent } from './machine'
 import { accountsDir } from './programs'
@@ -50,6 +50,8 @@ export interface Records {
   older(a: MachineAgent, mark: string): Promise<Chat>
   /** How full its context is; undefined: there is no telling. */
   context(a: MachineAgent): Promise<ContextUse | undefined>
+  /** The name of the tool it is in now; undefined: none, or there is no telling. */
+  tool(a: MachineAgent): Promise<string | undefined>
 }
 
 const bornBy = (pid: number): Promise<number | null> => new Promise((done) => {
@@ -99,6 +101,7 @@ export function createRecords(deps: RecordDeps): Records {
   const { home, now = Date.now, proc = process.platform === 'linux' ? '/proc' : null, born = bornBy } = deps
   const found = new Map<string, { at: number; file: string }>()
   const contextOf = createContextReader(deps.windows ?? path.join(home, '.config', 'haszno', 'context-window'))
+  const toolOf = createToolReader()
   const kept = new Map<string, Reading>()
   const turns = new Map<string, Promise<unknown>>()
   /** What was read of a panel is one state: two that ask at the same time read it one after the other. */
@@ -309,6 +312,10 @@ export function createRecords(deps: RecordDeps): Records {
     async context(a) {
       const record = await fileOf(a)
       return record && a.kind !== 'worker' ? contextOf(record.file, a.kind) : undefined
+    },
+    async tool(a) {
+      const record = await fileOf(a)
+      return record && a.kind !== 'worker' ? toolOf(record.file, a.kind) : undefined
     }
   }
 }
