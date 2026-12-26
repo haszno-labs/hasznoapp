@@ -180,6 +180,32 @@ test('each older server gets all it knows: the newest fields go first, in any mi
   }
 })
 
+test('a server that does not know the switch for terminals gets the other permissions, also when it lacks more', async () => {
+  for (const app of [false, true]) {
+    let last: PhoneState | undefined, tries = 0
+    const waits: (() => void)[] = []
+    let now = 0
+    const phone = createPhone({
+      origin: 'https://haszno.test', name: 'gép', key: () => 'k', now: () => now, later: (fn) => { waits.push(fn); return () => { waits.splice(waits.indexOf(fn), 1) } },
+      fetch: (async (_url: string, init: RequestInit) => {
+        const { state } = JSON.parse(init.body as string) as { state?: PhoneState }
+        if (state) tries++
+        if ((state?.permissions && 'terminal' in state.permissions) || (app && state?.app)) return new Response('{}', { status: 400 })
+        if (state) last = state
+        return new Response(JSON.stringify({ commands: [], pollSeconds: 3 }))
+      }) as typeof fetch,
+      view: async () => ({ ...phoneView({ run: newRun(), status: 'running', approvals: 0 }), permissions: { free: true, accounts: false, machine: true, words: false, terminal: true }, done: [ended(1)], app: { version: '0.8.26', asked: false } }),
+      shops: async () => [], picture: () => null, command: async () => undefined, explain: String,
+      memory: { device: () => 'd', find: () => undefined, answered: () => [], remember: () => true }, changed: () => undefined, log: () => undefined
+    })
+    await phone.set(true)
+    for (let i = 0; i < 28; i++) { waits.shift()?.(); now += 3000; for (let j = 0; j < 50; j++) await new Promise((done) => setImmediate(done)) }
+    phone.dispose()
+    assert.deepEqual([last?.permissions, last?.done?.length, !!last?.app], [{ free: true, accounts: false, machine: true, words: false }, 1, !app])
+    if (!app) assert.equal(tries, 2)
+  }
+})
+
 test('the saved tasks are read field by field', () => {
   const saved = (tasks: unknown): BlueTask[] | undefined => parseSaved(JSON.stringify({ version: 1, run: { ...newRun(), tasks } })).run?.tasks
   assert.deepEqual(saved([task(1, { account: 'claude4', pid: 7 }), { ...task(2), more: 1 }, { ...task(3), state: 'x' }, { ...task(4), endedAt: at }, { ...task(5), startedAt: 'x' }]), [task(1, { account: 'claude4', pid: 7 }), task(2)])

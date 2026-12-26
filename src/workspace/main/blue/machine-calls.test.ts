@@ -760,14 +760,14 @@ test('a key paired anew for the same account gets no switch of the refused one, 
   const known = r.knobs.token
   await phoned(t, r)
   await until(t, () => r.phone.state?.panels?.length === 2)
-  assert.deepEqual(r.phone.state!.permissions, { free: false, accounts: true, machine: true, words: true })
+  assert.deepEqual(r.phone.state!.permissions, { free: false, accounts: true, machine: true, words: true, terminal: false })
   const stop = r.phone.state!.panels![0]!.id!
   r.knobs.token = 'haszno_uj'
   r.knobs.names = { data: 'fiok', trust: 'masodik' }
   await r.call('blue.goals', 'x')
   await until(t, () => r.phone.state !== undefined && !r.phone.state.panels)
   const { questions, projects, permissions, pulls } = r.phone.state!
-  assert.deepEqual([questions ?? [], projects, pulls, permissions], [[], undefined, undefined, { free: false, accounts: false, machine: false, words: false }])
+  assert.deepEqual([questions ?? [], projects, pulls, permissions], [[], undefined, undefined, { free: false, accounts: false, machine: false, words: false, terminal: false }])
   r.knobs.inbox.push({ id: id(31), kind: 'halt', text: '', shop: null, ask: stop })
   await until(t, () => r.phone.acks.some((a) => a.id === id(31)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(31))!.ok, r.did('interrupt').length], [false, 0])
@@ -922,11 +922,11 @@ test('only the window turns the other accounts on, for its own key, and the phon
   await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
   assert.equal((await r.tool('machineAccounts', { on: true })).isError, true)
   assert.equal(await on(), false)
-  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: false, machine: false, words: false })
+  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: false, machine: false, words: false, terminal: false })
   await r.call('blue.machineAccounts', true)
   await r.call('blue.machinePhone', true)
   await until(t, () => r.phone.state?.permissions?.accounts === true && r.phone.state.permissions.machine)
-  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: true, machine: true, words: false })
+  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: true, machine: true, words: false, terminal: false })
   // After a message from the phone every start is asked, whatever the account.
   await r.tool('start_machine', START)
   assert.equal((await r.asks()).length, 1)

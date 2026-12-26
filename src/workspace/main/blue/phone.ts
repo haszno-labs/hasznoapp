@@ -81,7 +81,7 @@ export interface PhoneState {
   /** Next messages BLUE offers: the phone puts one into the message box, the owner sends it. */
   prompts?: string[]
   /** The owner's switches at the computer as they hold for this key. To be read only: no command changes them. */
-  permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean }
+  permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean; /** BLUE may ask to run commands. */ terminal?: boolean }
   /** The owner's open pull requests on GitHub, for the list beside the chat. */
   pulls?: OwnPull[]
   /** Finished work the owner can try, newest last. */
@@ -345,6 +345,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  (s) => { if (!s.permissions) return s; const { terminal: _terminal, ...permissions } = s.permissions; return { ...s, permissions } },
   ({ repos: _repos, ...s }) => s,
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ tool: _tool, ...p }) => p) } : {}) }),
   (s) => ({ ...s, agents: s.agents.map(({ context: _context, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ context: _context, place: _place, ...p }) => p) } : {}) }),
@@ -365,9 +366,9 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first thirteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first fourteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 13
+const FREE = 14
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -423,7 +424,8 @@ function createSparing(): { /** What is left out of the next state. */ out(): nu
       if (search?.all) {
         const { base, end } = search, left = out.filter((i) => !base.includes(i))
         // After the end it was no group at all. A server that lacks an older one lacks all before it.
-        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : left
+        // The switch for terminals is a part of the permissions: it says something only once they are back.
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== 0), ...left.filter((i) => i === 0)]
       }
       return addOne()
     }
