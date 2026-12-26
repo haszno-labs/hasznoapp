@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { inline, parse, safeUrl, textOf, tokens, withPrograms, type Block } from './renderer/blue/markdownTree'
+import { inline, parse, safeUrl, textOf, tokens, withNotes, withPrograms, type Block } from './renderer/blue/markdownTree'
 
 const kinds = (src: string): string[] => parse(src).map((b) => b.t)
 
@@ -79,4 +79,13 @@ test('the programs are marked in a sentence, never in code, links or file names,
   assert.deepEqual(found('`Codex` [Codex](https://a.hu/Codex) https://a.hu/Codex src/Codex Codex.md codex Claude CodexBar ~/Claude Code/x\n\n```\nCodex\n```'), [])
   const [p] = withPrograms(parse('A Codex-ügynök kész.')) as Extract<Block, { t: 'p' }>[]
   assert.equal(textOf(p!.c), 'A Codex-ügynök kész.')
+})
+
+test('the lines not to be missed become blocks of their own, and no word is lost', () => {
+  const of = (src: string): string[] => withNotes(parse(src)).map((b) => b.t === 'note' ? `${b.kind}|${textOf(b.c)}` : b.t === 'p' ? `p|${textOf(b.c)}` : b.t)
+  assert.deepEqual(of('Kész.\n**Fontos:** az ár *ma* jár le.\n**Figyelem**: fogy a készlet.\nEz a vége.\nTényleg.\n\n**Következő lépés:** nézd meg.'),
+    ['p|Kész.', 'important|Fontos: az ár ma jár le.', 'warning|Figyelem: fogy a készlet.', 'p|Ez a vége.\nTényleg.', 'next|Következő lépés: nézd meg.'])
+  assert.deepEqual(of('**Next step:** go on'), ['next|Next step: go on'])
+  for (const plain of ['Ez **Fontos:** szó.', '**Fontos:**', '**Fontos** dolog', 'Fontos: ez', '**Más:** ez', '**Egy**\nkettő']) assert.deepEqual(withNotes(parse(plain)), parse(plain), plain)
+  assert.deepEqual(of('- **Fontos:** a\n\n```\n**Fontos:** a\n```'), ['list', 'code'])
 })

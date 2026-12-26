@@ -3,7 +3,7 @@ import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'rea
 import { Check, Copy } from 'lucide-react'
 import { cx } from '../shell/ui'
 import codexLogo from '../assets/codex.png'
-import { parse, textOf, tokens, withPrograms, type Block, type Inline } from './markdownTree'
+import { parse, textOf, tokens, withNotes, withPrograms, type Block, type Inline } from './markdownTree'
 import { IconBtn } from './parts'
 
 const COLOUR = { '': undefined, str: 'text-code-str', com: 'text-muted-foreground italic', kw: 'text-code-kw' }
@@ -51,6 +51,8 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   </div>
 }
 
+/** Calm on purpose: a coloured edge, and the words themselves say what it is. */
+const NOTE = { important: 'border-identity-fg', warning: 'border-busy', next: 'border-brand' }
 const ALIGN = { left: 'text-left', center: 'text-center', right: 'text-right' }
 
 /** delay: set on the outermost blocks of an answer that just arrived. */
@@ -64,6 +66,7 @@ function block(b: Block, key: number, delay?: number): ReactNode {
       const Tag = b.level < 3 ? 'h3' : 'h4'
       return wrap(<Tag dir="auto" className={cx('pt-1 font-semibold tracking-tight', b.level === 1 ? 'text-xl' : b.level === 2 ? 'text-lg' : 'text-base')}>{spans(b.c)}</Tag>)
     }
+    case 'note': return wrap(<p dir="auto" className={cx('rounded-lg border-l-3 bg-card px-4 py-2.5', NOTE[b.kind])}>{spans(b.c)}</p>)
     case 'code': return wrap(<CodeBlock lang={b.lang} code={b.v} />)
     case 'quote': return wrap(<blockquote dir="auto" className="m-0 flex flex-col gap-2 border-l-2 border-input pl-4 text-muted-foreground">{b.c.map((c, i) => block(c, i))}</blockquote>)
     case 'list': {
@@ -82,9 +85,9 @@ function block(b: Block, key: number, delay?: number): ReactNode {
   }
 }
 
-/** programs: the mark of Codex and Claude Code before their names. appear: the outermost blocks come in one after the other, all of them within 600 ms. */
-export const Markdown = memo(function Markdown({ text, appear, programs }: { text: string; appear?: boolean; programs?: boolean }) {
-  const tree = useMemo(() => programs ? withPrograms(parse(text)) : parse(text), [text, programs])
+/** answer: an agent's words, with the mark of Codex and Claude Code before their names and the lines not to be missed in boxes. appear: the outermost blocks come in one after the other, all of them within 600 ms. */
+export const Markdown = memo(function Markdown({ text, appear, answer }: { text: string; appear?: boolean; answer?: boolean }) {
+  const tree = useMemo(() => answer ? withPrograms(withNotes(parse(text))) : parse(text), [text, answer])
   const step = Math.min(90, 400 / Math.max(1, tree.length - 1))
   return <div className="flex min-w-0 flex-col gap-3 text-base leading-7 select-text [overflow-wrap:anywhere]">
     {tree.map((b, i) => block(b, i, appear ? Math.round(i * step) : undefined))}

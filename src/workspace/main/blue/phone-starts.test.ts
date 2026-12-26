@@ -5,6 +5,7 @@ import type { BlueApprovals } from '../../approvals'
 import type { BlueMessage } from '../../types'
 import { hideOnCard, hideSecrets } from './hide'
 import { cardOf, phoneDetails } from './phone'
+import { bluePrompt } from './logic'
 import { mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 import { because, reasonOf, type Why } from './sent'
 
@@ -271,3 +272,14 @@ test('a word for a password counts behind the run too, and "kód" and "login" on
   for (const t of [`a kód ága: ${branch}`, `a forráskód ${branch} mappában van`, `Nézd át a kódot az agent/codex/${branch} ágon`, `Javítsd a login oldalt az agent/codex/${branch} ágon`, `Javítsd a belépést a ${branch} ágon`, `A login hibája: commit ${HASH}`,
     `Élesítsd a commit ${HASH} állapotot az agent/codex/${branch} ágról, a kódja kész.`, `commit ${HASH}\nA jelszó mezőt is nézd át.`]) assert.equal(read(t), t)
 })
+
+test('BLUE knows the headings and the lines not to be missed, and they reach the owner as written', { skip }, (t) => rig(t, false, async (r) => {
+  assert.match(bluePrompt(null), /## Lifted \(133 termék\).*\*\*Fontos:\*\*.*\*\*Figyelem:\*\*.*\*\*Következő lépés:\*\*.*none when nothing is important/)
+  r.knobs.said = false
+  await atComputer(t, r)
+  const text = '## Lifted (133 termék)\n\n**Fontos:** ma jár le.\n\n1. Nézd át\n2. Küldd el'
+  assert.equal((await r.tool('tell_owner', { text })).isError, undefined)
+  await until(t, () => r.phone.state!.messages.some((m) => m.text === text))
+  assert.equal((await r.tool('finish_run', { summary: text })).isError, undefined)
+  await until(t, () => r.phone.state!.summary === text)
+}))

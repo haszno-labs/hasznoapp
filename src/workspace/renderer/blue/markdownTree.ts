@@ -10,6 +10,7 @@ export type Inline =
   | { t: 'link'; href: string | null; url: string; c: Inline[] }
 
 export type Align = 'left' | 'center' | 'right' | null
+export type NoteKind = 'important' | 'warning' | 'next'
 export type Block =
   | { t: 'p'; c: Inline[] }
   | { t: 'h'; level: number; c: Inline[] }
@@ -18,6 +19,8 @@ export type Block =
   | { t: 'list'; ordered: boolean; start: number; items: Block[][] }
   | { t: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { t: 'hr' }
+  /** A line the owner must not miss, only from withNotes(). */
+  | { t: 'note'; kind: NoteKind; c: Inline[] }
 
 const MAX_DEPTH = 8
 const MAX_COLUMNS = 24
@@ -239,7 +242,7 @@ function named(nodes: Inline[]): Inline[] {
 }
 /** The same answer with the names of the programs marked; code and links stay as they are. */
 export function withPrograms(blocks: Block[]): Block[] {
-  return blocks.map((b): Block => b.t === 'p' || b.t === 'h' ? { ...b, c: named(b.c) } : b.t === 'quote' ? { ...b, c: withPrograms(b.c) }
+  return blocks.map((b): Block => b.t === 'p' || b.t === 'h' || b.t === 'note' ? { ...b, c: named(b.c) } : b.t === 'quote' ? { ...b, c: withPrograms(b.c) }
     : b.t === 'list' ? { ...b, items: b.items.map(withPrograms) } : b.t === 'table' ? { ...b, head: b.head.map(named), rows: b.rows.map((r) => r.map(named)) } : b)
 }
 
@@ -354,6 +357,40 @@ export function inline(s: string): Inline[] {
   }
   flush()
   return out
+}
+
+const NOTES: Record<string, NoteKind> = { fontos: 'important', important: 'important', figyelem: 'warning', warning: 'warning', 'következő lépés': 'next', 'next step': 'next' }
+/** "**Fontos:** …" at the start of a line: the sign may stand in the bold or right behind it. */
+function noteOf(line: Inline[]): NoteKind | null {
+  const [first, second] = line
+  if (first?.t !== 'strong' || !second) return null
+  const label = textOf(first.c).trim(), rest = textOf(line.slice(1))
+  if (!label.endsWith(':') && !rest.startsWith(':')) return null
+  return rest.replace(/^:/, '').trim() ? NOTES[label.replace(/:$/, '').toLowerCase()] ?? null : null
+}
+/** The same answer with those lines as blocks of their own; every word stays. */
+export function withNotes(blocks: Block[]): Block[] {
+  return blocks.flatMap((b): Block[] => {
+    if (b.t !== 'p') return [b]
+    const lines: Inline[][] = [[]]
+    for (const n of b.c) {
+      const [first, ...more] = n.t === 'text' ? n.v.split('\n') : []
+      if (first === undefined) lines.at(-1)!.push(n)
+      else {
+        if (first) lines.at(-1)!.push({ t: 'text', v: first })
+        for (const v of more) lines.push(v ? [{ t: 'text', v }] : [])
+      }
+    }
+    if (!lines.some(noteOf)) return [b]
+    const out: Block[] = []
+    for (const line of lines) {
+      const kind = noteOf(line), last = out.at(-1)
+      if (kind) out.push({ t: 'note', kind, c: line })
+      else if (last?.t === 'p') last.c.push({ t: 'text', v: '\n' }, ...line)
+      else if (line.length) out.push({ t: 'p', c: [...line] })
+    }
+    return out
+  })
 }
 
 export interface Token { k: '' | 'str' | 'com' | 'kw'; v: string }
