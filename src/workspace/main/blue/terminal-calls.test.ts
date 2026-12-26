@@ -116,6 +116,7 @@ test('from the phone BLUE asks for terminals; the yes switches them on, and the 
   const [card] = r.phone.state!.asks
   assert.deepEqual([card!.title, card!.risk, r.phone.state!.permissions!.terminal], ['BLUE használhassa a terminált?', 'high', false])
   assert.match(card!.why, /^BLUE kéri/)
+  assert.deepEqual(card!.details.slice(1, 4).map((d) => d.value), ['git status', realpathSync(homedir()), RUN.why])
   assert.equal((await r.state()).machineTerminal, false)
   r.knobs.inbox.push({ id: id(21), kind: 'answer', text: 'yes', shop: null, ask: card!.id })
   await until(t, () => /bekapcsolta a terminált/.test(r.told()))
@@ -138,6 +139,30 @@ test('a no leaves terminals off, and BLUE cannot ask again at once', { skip }, (
   assert.deepEqual([(await r.state()).machineTerminal, r.did('command').length], [false, 0])
   await r.call('blue.phone', false)
 }))
+
+test('the card ends with what it was asked under, and BLUE is told', { skip }, async (t) => {
+  const over: [string, (r: Rig) => unknown, RegExp | null][] = [
+    ['ten minutes', (r) => { r.knobs.skew += 11 * 60_000 }, /lejárt vagy visszavonták/],
+    ['the phone may not lead any more', (r) => r.call('blue.machinePhone', false), /lejárt vagy visszavonták/],
+    ['BLUE is stopped', (r) => r.call('blue.stop'), null],
+    ['switched on in the window', (r) => r.call('blue.machineTerminal', true), /bekapcsolta a terminált/]
+  ]
+  for (const [name, end, told] of over) await t.test(name, (t) => rig(t, true, async (r) => {
+    await led(t, r)
+    await r.tool('run_command', RUN)
+    await until(t, () => r.phone.state?.asks.length === 1)
+    const card = r.phone.state!.asks[0]!.id
+    await end(r)
+    await until(t, () => r.phone.state?.asks.length === 0)
+    if (told) await until(t, () => told.test(r.told()))
+    // A late yes changes nothing.
+    const before = (await r.state()).machineTerminal
+    r.knobs.inbox.push({ id: id(23), kind: 'answer', text: 'yes', shop: null, ask: card })
+    await until(t, () => r.phone.acks.some((a) => a.id === id(23)))
+    assert.deepEqual([r.phone.acks.find((a) => a.id === id(23))!.ok, (await r.state()).machineTerminal, r.did('command').length], [false, before, 0])
+    await r.call('blue.phone', false)
+  }))
+})
 
 test('BLUE cannot ask for terminals when the phone may not lead the computer', { skip }, (t) => rig(t, true, async (r) => {
   await r.call('blue.phone', true)

@@ -424,7 +424,8 @@ function createSparing(): { /** What is left out of the next state. */ out(): nu
       if (search?.all) {
         const { base, end } = search, left = out.filter((i) => !base.includes(i))
         // After the end it was no group at all. A server that lacks an older one lacks all before it.
-        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : left
+        // The switch for terminals is a part of the permissions: it says something only once they are back.
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== 0), ...left.filter((i) => i === 0)]
       }
       return addOne()
     }
