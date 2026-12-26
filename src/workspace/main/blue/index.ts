@@ -49,7 +49,7 @@ import { createProductPictures } from './product-picture'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
-import { tellsFailure, turnError } from './turn-errors'
+import { RETRY_TOLD, retrying, tellsFailure, turnError } from './turn-errors'
 import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
@@ -59,8 +59,8 @@ import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cl
 import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
-import { savesTimedDraft, teamDraftRefusal } from './drafts'
-import { BLOG_SAVED, madeDrafts } from '../../timed-drafts'
+import { othersBetween, savesTimedDraft, teamDraftRefusal } from './drafts'
+import { BLOG_SAVED, madeDrafts, waitsForLook } from '../../timed-drafts'
 import { mayDraft, scheduledGoal, type Schedule } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
@@ -77,6 +77,9 @@ const GONE = 'Ez a kérés már nem érvényes.'
 const STILL_OPEN = 'A kérés nyitva maradt a tulajdonosnál, aki újra engedheti: ne küldd újra.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
+/** BLUE's hooks silent for this long: its panel is read now and then, whether Claude Code only tries to reach Claude again. After
+ *  RETRY_MS of nothing else the owner is told. */
+const SILENT_MS = 30_000, SILENT_LOOK_MS = 15_000, RETRY_MS = 60_000
 /** How long the panels shown on the phone are good: less than the open phone page's three seconds, so every regular sync looks anew. */
 const FAR_MS = 2500
 /** How often it is seen whether an agent still waits for a sign-in; nothing is asked while none does. */
@@ -237,7 +240,9 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean
   /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
-  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean }
+  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean
+  /** When its panel was last read for the next one. */ silentAt?: number
+  /** Claude Code only tries to reach Claude again: since when, at which attempt, and whether the owner knows. */ retry?: { since: number; attempt: number; told: boolean } }
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
@@ -578,6 +583,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (again === !!l.again) return
     Object.assign(l, { failed: !again, again })
     patchAgent(a.id, { state: again ? 'working' : 'idle' })
+  }
+  /** While Claude does not answer, Claude Code tries again for minutes, and none of its hooks runs: told to the owner once for each such
+   *  stretch. BLUE stays at work all the while. */
+  async function lookRetry(a: BlueAgent): Promise<void> {
+    const l = liveOf(a.id), mine = (): BlueAgent | undefined => run()?.agents.find((x) => x.id === a.id && x.pane === a.pane && x.state === 'working')
+    if (a.id !== BLUE_ID || !a.pane || !panels) return
+    if (!mine()) { l.retry = undefined; return }
+    const heard = Math.max(activityOf(a.id)?.at ?? 0, turnEnded())
+    if ((!l.retry && now() - Math.max(heard, l.toldAt) < SILENT_MS) || now() - (l.silentAt ?? 0) < SILENT_LOOK_MS) return
+    l.silentAt = now()
+    const screen = await panels.read(a.pane, 40).catch(() => null)
+    if (screen === null || live.get(a.id) !== l || !mine()) return
+    const seen = retrying(screen)
+    // A lower attempt: it had an answer meanwhile, and lost the next one.
+    if (!seen || (seen.attempt && l.retry && seen.attempt < l.retry.attempt)) l.retry = undefined
+    if (!seen) return
+    // Told already (before the app was started again, or a moment ago), and no hook of it has run since.
+    l.retry ??= { since: now(), attempt: 0, told: run()!.messages.some((m) => m.from === 'app' && m.text.startsWith(RETRY_TOLD) && Date.parse(m.at) > heard) }
+    l.retry.attempt = seen.attempt || l.retry.attempt
+    if (l.retry.told || now() - l.retry.since < RETRY_MS) return
+    l.retry.told = true
+    main.log('blue: only retries', seen.text)
+    note('app', 'owner', seen.text, 'message', { local: false })
+    main.notify('BLUE a Claude-ra vár', seen.text)
   }
   /** What its hooks have last written; null while Claude Code has run none. */
   function activityOf(id: string): { at: number; activity: ReturnType<typeof parseActivity> } | null {
@@ -2688,12 +2717,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** What the saves of one run have made; another run starts with nothing. */
   let own = { run: '', ...noSaves() }
   const ownSaves = (runId: string): typeof own => own.run === runId ? own : own = { run: runId, ...noSaves() }
-  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without an outside address, and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
+  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without a whole address: a theme patch with baseVersion and one path per wording, brand colour or font, or new widget or list item, nothing hidden; and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
   /** A scheduled run may end without finish_run, and its owner may work on the draft later: what "before and after" and the undo
    *  are about is the last version this run made itself, noted with each save. */
   function draftSaved(runId: string): void {
-    const r = run(), last = Math.max(0, ...ownSaves(runId).versions)
-    if (r?.id === runId && r.drafts && r.draft && last > r.draft.before) patch({ draft: { ...r.draft, after: last } })
+    const r = run(), mine = ownSaves(runId).versions, last = Math.max(0, ...mine)
+    const from = r?.draft ? r.draft.after ?? r.draft.before : 0
+    if (r?.id === runId && r.drafts && r.draft && last > from) patch({ draft: { ...r.draft, after: last, ...(othersBetween(from, last, mine) ? { mixed: true as const } : {}) } })
   }
   async function hasznoCall(agent: BlueAgent, name: string, raw: unknown): Promise<ToolResult> {
     const verdict = guardCall(agent, open().shop, name, raw)
@@ -2996,6 +3026,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (starts.has(a.id)) continue
         if (a.id === BLUE_ID) showAnswer(run()!)
         await lookAgain(a)
+        await lookRetry(a)
         const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
         if (at <= l.seenAt || at < l.toldAt || !activity) continue
         l.seenAt = at
@@ -3277,8 +3308,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const before = await draftNow(shop)
       const limited = sawMachine || await stillMarked(shop ?? before?.slug ?? null)
       if (cancelled || !alive()) throw new UserError('Leállítottad, mielőtt elindult.')
-      // Without the version it began from there is neither "before and after" nor an undo: then it only looks.
-      const drafts = !!timed && mayDraft(timed) && !!before
+      // The owner may have switched it off, deleted it or gone to another account while Haszno was asked: then it does not begin.
+      const still = timed && keeper.schedules.list(account(a.token)).find((s) => s.id === timed.id)
+      if (timed && (activeAccount() !== account(a.token) || !still?.on)) throw new UserError('Az időzített feladatot közben kikapcsolták, törölték, vagy másik fiók lett aktív.')
+      // The yes as it stands now, for the words and the webshop this run has. Without the version it began from there is neither
+      // "before and after" nor an undo: then it only looks.
+      const allowed = !!still && mayDraft(still) && still.drafts === timed!.drafts
+      const drafts = allowed && !!before && before.slug === still.shop
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
@@ -3289,7 +3325,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       sent = writeDown(sent)
       note(from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
       if (photo) pictures.save(open().id, photo.id, photo.jpeg)
-      if (timed && mayDraft(timed) && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
+      if (allowed && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
@@ -3375,6 +3411,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!r?.draft?.after) throw new UserError('Ehhez a futáshoz nincs előtte–utána kép.')
     return { ...r, draft: r.draft }
   }
+  /** The owner has dealt with what a run left: the morning summary must not go on asking for a look at it. */
+  function dealtWith(of: (r: BlueRun) => BlueRun): void {
+    saved = { ...saved, run: saved.run && of(saved.run), past: saved.past.map(of) }
+    changed()
+    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+  }
+  const lookedAt = (id: unknown): void => {
+    if ([saved.run, ...saved.past].some((r) => r && r.id === id && r.state !== 'running' && waitsForLook(r))) dealtWith((r) => r.id === id ? { ...r, seen: true } : r)
+  }
   main.handle('blue.pictures', async (id, page): Promise<{ before: BluePictures; after: BluePictures }> => {
     const { draft } = runOf(id)
     if (!isPage(page) || !deps.eyes) throw new UserError('Erről az oldalról most nem készíthető kép.')
@@ -3387,6 +3432,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // A new page has no "before".
     const none = (): BluePictures => ({ phone: null, desktop: null })
     const [after, before] = await Promise.all([shoot(draft.after!), shoot(draft.before).catch(none)])
+    lookedAt(id)
     return { before, after }
   })
   main.handle('blue.picture', async (runId, id): Promise<string> => {
@@ -3404,11 +3450,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (a?.scope !== 'write') throw new UserError('Ehhez írási jogú Haszno-kulcs kell.')
     if (!haszno.restore || draft.undone || draft.after === draft.before) return
     try { await haszno.restore(a.token, draft.webshopId, draft.before, draft.after!) } catch (err) { throw new UserError(err instanceof Error ? err.message : 'A visszavonás nem sikerült.') }
-    const undone = (r: BlueRun): BlueRun => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r
-    saved = { ...saved, run: saved.run && undone(saved.run), past: saved.past.map(undone) }
-    changed()
-    // The morning summary must not go on asking for a look at it.
-    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+    dealtWith((r) => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r)
   })
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready

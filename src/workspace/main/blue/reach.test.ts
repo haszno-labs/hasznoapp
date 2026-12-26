@@ -174,7 +174,7 @@ test('a draft patch that takes something out is asked', () => {
     // A new item with something empty in it.
     { op: 'add', path: '/sections/-', value: {} }, { op: 'add', path: '/sections/-', value: { type: 'faq', items: [] } },
     // An emptied or missing value, a widget turned into another, all the CSS, a page's address, and a path that is not plain.
-    { op: 'replace', path: '/sections/0/heading', value: '' }, { op: 'replace', path: '/sections/0/heading', value: null }, { op: 'replace', path: '/sections/0/heading' }, { op: 'add', path: '/sections/-' },
+    { op: 'replace', path: '/sections/0/heading', value: '' }, { op: 'replace', path: '/sections/0/html', value: '<p>&nbsp;</p>' }, { op: 'replace', path: '/sections/0/heading', value: null }, { op: 'replace', path: '/sections/0/heading' }, { op: 'add', path: '/sections/-' },
     { op: 'replace', path: '/sections/0/type', value: 'footer' }, { op: 'replace', path: '/customCss', value: 'a{}' }, { op: 'replace', path: '/pages/0/slug', value: 'x' }, { op: 'replace', path: '/sections/0/a~1b', value: 'x' }, { op: 'replace', path: '/sections/0/heading/', value: 'x' }]) assert.equal(free(edit, op), false, JSON.stringify(op))
   assert.equal(savesDraft(draft('haszno_webshop_apply_theme_patch'), { ops: 'x' }), false)
   assert.equal(savesDraft(draft('haszno_webshop_update_content'), { doc: {}, themePatch: [{ op: 'remove', path: '/pages/0' }] }), false)

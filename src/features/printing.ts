@@ -10,8 +10,8 @@ import * as path from 'node:path'
 import { app, Notification, session, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import type { AppContext } from './context'
-import { printLabelPdf } from './label-print/print'
-import { isKnownPrinter, isLabelDownload, isLabelError, lpArgs, safeLabelFilename } from './printing-logic'
+import { PartlyPrinted, printLabelPdf } from './label-print/print'
+import { createPrintJobs, isKnownPrinter, isLabelDownload, isLabelError, lpArgs, notPrinted, safeLabelFilename } from './printing-logic'
 
 const LP = '/usr/bin/lp'
 
@@ -26,10 +26,11 @@ export async function listPrinters(ctx: AppContext): Promise<{ name: string; lab
   return list.map((p) => ({ name: p.name, label: process.platform === 'darwin' ? p.displayName || p.name : p.name }))
 }
 
-export function installLabelPrinting(ctx: AppContext, { platform = process.platform, printPdf = printLabelPdf } = {}): { dispose: () => void } {
-  if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') return { dispose() {} }
+export function installLabelPrinting(ctx: AppContext, { platform = process.platform, printPdf = printLabelPdf } = {}): { /** A label is on its way to the printer. */ busy: () => boolean; dispose: () => void } {
+  if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') return { busy: () => false, dispose() {} }
   const print = platform === 'win32' ? printPdf : printWithLp
 
+  const jobs = createPrintJobs()
   let printers: string[] = []
   // macOS: `name` is the CUPS queue (for lp), `displayName` is what System Settings shows.
   const labels = new Map<string, string>()
@@ -130,7 +131,7 @@ export function installLabelPrinting(ctx: AppContext, { platform = process.platf
     const file = path.join(dir, `${Date.now()}-${safeLabelFilename(item.getFilename())}`)
     item.setSavePath(file)
     item.once('done', (_ev, state) => {
-      void (async () => {
+      void jobs.during(async () => {
         if (state !== 'completed') {
           notify('A címke letöltése nem sikerült.')
           return
@@ -148,10 +149,10 @@ export function installLabelPrinting(ctx: AppContext, { platform = process.platf
           setTimeout(() => fs.rm(file, { force: true }, () => undefined), 60_000)
         } catch (err) {
           ctx.log('printing: the label did not get to the printer', err)
-          notify(`A címke nyomtatása nem sikerült (${printer}), ezért megnyitottam.`)
+          notify(notPrinted(printer, err instanceof PartlyPrinted ? err : undefined))
           void shell.openPath(file)
         }
-      })()
+      })
     })
   }
 
@@ -171,5 +172,5 @@ export function installLabelPrinting(ctx: AppContext, { platform = process.platf
   const target = session.defaultSession
   target.on('will-download', onWillDownload)
 
-  return { dispose: () => void target.removeListener('will-download', onWillDownload) }
+  return { busy: jobs.busy, dispose: () => void target.removeListener('will-download', onWillDownload) }
 }

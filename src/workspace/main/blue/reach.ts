@@ -194,8 +194,10 @@ export function keepsRest(op: unknown): boolean {
   if (LIST_PLACE.test(leaf)) return op.op === 'add' && value !== undefined && value !== null
   return !HEAVY_FIELD.has(leaf) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.trim() !== ''))
 }
-/** Nothing in it, at any depth: null, a text without a visible sign, an empty list or object. Sent over something, it removes that. */
-export const holdsEmpty = (v: unknown): boolean => v === null || (typeof v === 'string' && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(v)) ||
+/** What a reader sees of a text: no tags or comments, and no space or sign without a shape, however it is written. */
+export const bare = (t: string): string => t.replace(/<!--[\s\S]*?(?:-->|$)|<\/?[a-z][^>]*(?:>|$)/gi, ' ').replace(/&(?:nbsp|[a-z\d]*sp|zwn?j|shy|lrm|rlm|#\w+);/gi, ' ').replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+/** Nothing in it, at any depth: null, a text without a visible sign ("<p></p>" too), an empty list or object. Sent over something, it removes that. */
+export const holdsEmpty = (v: unknown): boolean => v === null || (typeof v === 'string' && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(bare(v))) ||
   (Array.isArray(v) ? !v.length || v.some(holdsEmpty) : isObject(v) && (!Object.keys(v).length || Object.values(v).some(holdsEmpty)))
 
 /** What the run's own saves have made, by the answers of Haszno. Kept in memory only: after a restart the owner is asked. */

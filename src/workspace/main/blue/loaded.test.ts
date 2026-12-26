@@ -45,7 +45,8 @@ test('„Időzítés” at a loaded recipe keeps it off, without drafts and as a
   const id = (await r.state()).recipes[0]!.id
   const at = { shop: 'bolt', days: [1], time: '09:00', drafts: true }
   await r.call('blue.scheduleAdd', { ...at, title: 'A', task: RECIPE.task })
-  await r.call('blue.scheduleAdd', { ...at, title: 'B', task: 'Átírva, de nem elmentve', recipe: id })
+  // A yes to drafts needs a webshop by name; here there is no yes, so nothing is missing.
+  await r.call('blue.scheduleAdd', { ...at, shop: null, title: 'B', task: 'Átírva, de nem elmentve', recipe: id })
   await r.call('blue.scheduleAdd', { ...at, title: 'C', task: 'Saját feladat' })
   assert.deepEqual((await r.state()).schedules.map((s) => [s.title, s.on, s.drafts]), [['A', false, false], ['B', false, false], ['C', true, true]])
   // Neither does it get in by way of a schedule that is there.

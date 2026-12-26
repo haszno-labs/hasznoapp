@@ -4,7 +4,7 @@ import { Check, Plus } from 'lucide-react'
 import type { BlueRecipe, BlueSchedule, BlueScheduleInput, BlueShop } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
-import { NEW_SCHEDULE, WEEK, daysText, editSchedule, scheduleInput, scheduleShop, toggleDay } from './notes'
+import { allowDrafts, NEW_SCHEDULE, WEEK, daysText, editSchedule, scheduleInput, scheduleShop, toggleDay } from './notes'
 import { clock, day } from './model'
 import { Btn, Part, Switch, type OnError } from './parts'
 import { isLoaded, planOf, RECIPES } from './ready-recipes'
@@ -54,7 +54,7 @@ function Form({ label, send, shops, from, own, save, onClose, onError }: { label
   const [taken, setTaken] = useState(false)
   const [busy, setBusy] = useState(false)
   const set = (change: Partial<BlueScheduleInput>): void => {
-    const next = editSchedule(input, change)
+    const next = change.drafts ? allowDrafts(input, shops) : editSchedule(input, change)
     if (change.drafts !== undefined) setTaken(false)
     else if (input.drafts && !next.drafts) setTaken(true)
     setInput(next)
@@ -62,7 +62,9 @@ function Form({ label, send, shops, from, own, save, onClose, onError }: { label
   const recipes = [...own ?? [], ...RECIPES]
   /** Kept off and without drafts, whatever is ticked here (main/blue/owner.ts). */
   const loaded = !!own && isLoaded(input.task, own, input.recipe)
-  const ready = !!input.title.trim() && !!input.task.trim() && input.days.length > 0 && !!input.time
+  /** Allowed, but not said yet in which webshop. */
+  const where = !loaded && input.drafts && !input.shop
+  const ready = !!input.title.trim() && !!input.task.trim() && input.days.length > 0 && !!input.time && !where
   const field = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg bg-card px-3 text-read ring-1 ring-input'
   // A shop that is not on the list any more stays choosable, so saving does not move the task elsewhere.
   const gone = input.shop && !shops.some((x) => x.slug === input.shop) ? input.shop : null
@@ -75,8 +77,8 @@ function Form({ label, send, shops, from, own, save, onClose, onError }: { label
     </select></label>}
     <label>Cím<input autoFocus maxLength={80} value={input.title} onChange={(e) => set({ title: e.target.value })} className={field} /></label>
     <label>Feladat<textarea maxLength={2000} rows={4} value={input.task} onChange={(e) => set({ task: e.target.value })} className={cx(field, 'resize-y py-2 leading-6')} /></label>
-    {(shops.length > 1 || gone) && <label>Webshop<select value={input.shop ?? ''} onChange={(e) => set({ shop: e.target.value || null })} className={field}>
-      <option value="">Alapértelmezett webshop</option>
+    {(shops.length > 1 || gone) && <label>Webshop<select value={input.shop ?? ''} aria-invalid={where} aria-describedby={where ? 'drafts-shop' : undefined} onChange={(e) => set({ shop: e.target.value || null })} className={field}>
+      <option value="">{where ? 'Válassz webshopot' : 'Alapértelmezett webshop'}</option>
       {gone && <option value={gone}>{gone}</option>}
       {shops.map((s) => <option key={s.slug} value={s.slug}>{s.name}</option>)}
     </select></label>}
@@ -89,13 +91,13 @@ function Form({ label, send, shops, from, own, save, onClose, onError }: { label
       })}</div>
     </fieldset>
     <label className="w-40">Időpont<input type="time" required value={input.time} onChange={(e) => set({ time: e.target.value })} className={field} /></label>
-    {loaded ? <p role="status" className="text-busy">Ez a szöveg betöltött fájlból jött. Kikapcsolva kerül a listába, és vázlatot nem készíthet: olvasd el, és ott kapcsold be.</p> : <div>
+    {loaded ? <p role="status" className="text-busy">Ez a szöveg betöltött fájlból jött. Kikapcsolva és a vázlatkészítés engedélye nélkül kerül a listába: olvasd el, és ott kapcsold be.</p> : <div>
       <label className="flex cursor-pointer items-start gap-4 py-2">
         <span className="min-w-0 flex-1"><span className="font-medium">Vázlatot is készíthet</span>
-          <span id="drafts-note" className="mt-1 block text-muted-foreground">A weboldal vázlatába írhat, és új blogvázlatot menthet. Nem töröl, nem tesz közzé, és mást nem változtat. Az engedély csak erre a szövegre szól.</span></span>
-        <Switch checked={input.drafts} aria-label="Vázlatot is készíthet" aria-describedby="drafts-note" onChange={(e) => set({ drafts: e.target.checked })} />
+          <span id="drafts-note" className="mt-1 block text-muted-foreground">A weboldal vázlatába írhat, és új blogvázlatot menthet. Nem töröl, nem tesz közzé, és mást nem változtat. Az engedély csak {input.drafts && input.shop ? <>erre a szövegre és erre a webshopra szól: <strong dir="auto">{shops.find((s) => s.slug === input.shop)?.name ?? input.shop}</strong>.</> : 'erre a szövegre és egy webshopra szól.'}</span></span>
+        <Switch checked={input.drafts} disabled={!input.drafts && !input.shop && !shops.length} aria-label="Vázlatot is készíthet" aria-describedby="drafts-note" onChange={(e) => set({ drafts: e.target.checked })} />
       </label>
-      <p role="status" className={taken ? 'text-busy' : 'sr-only'}>{taken && 'Megváltozott a feladat, ezért a vázlatkészítést kikapcsoltam. Ha az új szövegre is megengeded, kapcsold be újra.'}</p>
+      <p id="drafts-shop" role="status" className={taken || where ? 'text-busy' : 'sr-only'}>{where ? 'Válaszd ki fent, melyik webshop vázlatába írhat.' : taken && 'Megváltozott a feladat vagy a webshop, ezért a vázlatkészítést kikapcsoltam. Ha így is megengeded, kapcsold be újra.'}</p>
     </div>}
     <div className="flex flex-wrap justify-end gap-2"><Btn onClick={onClose}>Mégse</Btn><Btn primary type="submit" disabled={!ready || busy}>{send}</Btn></div>
   </form>

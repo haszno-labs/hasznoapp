@@ -58,3 +58,16 @@ export function printRuns(pages: readonly PageSize[]): Run[] {
   })
   return runs
 }
+
+/**
+ * What pdf.js says when a page is not whole: it leaves the damaged part out, paints it grey or draws a barcode's font as
+ * letters, and goes on. What it repairs without a loss (a wrong table of contents, odd fonts) is not here.
+ */
+const LEFT_OUT = [
+  /unable to decode|image isn't ready|JpegImage\.parse|rest of the image|unexpected MCU|image dimensions|marker not found|EI marker/i,
+  /in flate stream|Invalid stream|Empty ".*" stream|Filter ".*" is/,
+  /Unknown command|Skipping command|Malformed dictionary|Unterminated|Barcodes are not/,
+  / - ignoring (?!ToUnicode|(additional )?invalid char)|Unsupported \/S?Mask/,
+  /^Warning: \w*Error: |translateFont failed|font loading|Failed to (parse|compile|load) font|Font file is empty|"[^"]*" is not available|Type1Font|Type3 glyph/
+]
+export const leavesOut = (said: string): boolean => LEFT_OUT.some((what) => what.test(said))

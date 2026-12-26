@@ -26,6 +26,9 @@ test('loaded from a file: kept off, without the yes to drafts, and as a stranger
     assert.equal(owner.schedules.due(ME, new Date('2026-12-28T18:01:00'), false), null)
     assert.deepEqual(owner.state(ME).recipes.map((r) => r.title), ['Heti kör'])
     assert.deepEqual([owner.schedules.list(OTHER), owner.state(OTHER).recipes], [[], []])
+    // Drafts are for one webshop by name; a file that says so without one is still only a task that looks.
+    const [, nowhere] = (owner.take(ME, { recipes: [], schedules: [{ ...more, title: 'Bolt nélkül', shop: null }] }), owner.schedules.list(ME))
+    assert.deepEqual([nowhere!.shop, nowhere!.on, nowhere!.drafts], [null, false, undefined])
     // The owner's own way is as it was.
     const added = owner.schedules.add(ME, { ...timed, title: 'Kézzel', drafts: true })
     assert.ok(added.ok && added.schedule.on && !added.schedule.sawMachine && mayDraft(added.schedule))

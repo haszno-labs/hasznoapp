@@ -25,9 +25,12 @@ test('every ready recipe says what the answer holds, what to do without data, an
     assert.match(task, /Semmit ne (?:módosíts|küldj el|tegyél közzé)|semmit ne tegyél közzé|csak javasolj|ne írd át|vázlatot ne készíts/i, title)
   }
   const of = (id: string): string => RECIPES.find((r) => r.id === id)!.task
-  assert.match(of('price'), /soha ne legyen a beszerzési ár és a beállított legkisebb hasznom összege alatt/)
+  assert.match(of('price'), /soha ne legyen a beszerzési ár és a beállított legkisebb hasznom összege alatt, nettóban számolva/)
+  assert.match(of('sale'), /legkisebb hasznom összege alá, nettóban számolva/)
   assert.match(of('sale'), /elmúlt 30 nap legalacsonyabb/)
   assert.match(of('buy'), /megrendelés gombját ne nyomja meg/)
+  // A timed one has nobody to ask.
+  for (const { title, task } of RECIPES) assert.doesNotMatch(task, /kérdezd meg|kérdezz/i, title)
   // Never a word of shops that price together.
   for (const { task } of RECIPES) assert.doesNotMatch(task, /összehangol|közös ár|együtt áraz/i)
 })

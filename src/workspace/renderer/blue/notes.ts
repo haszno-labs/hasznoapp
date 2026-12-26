@@ -51,11 +51,14 @@ export const toggleDay = (days: readonly number[], day: number): number[] =>
 
 export const NEW_SCHEDULE: BlueScheduleInput = { title: '', task: '', shop: null, days: [1, 2, 3, 4, 5], time: '08:00', drafts: false }
 export const scheduleInput = ({ title, task, shop, days, time, drafts }: BlueSchedule): BlueScheduleInput => ({ title, task, shop, days, time, drafts })
-/** The owner's yes to drafts is for the words and the webshop they read with it: with either changed it is taken back, and asked again. */
+/** The owner's yes to drafts is for the words and the webshop they read with it: with either changed it is taken back, and asked again.
+ *  Naming the webshop where none stood yet only completes it. */
 export const editSchedule = (old: BlueScheduleInput, change: Partial<BlueScheduleInput>): BlueScheduleInput => {
   const next = { ...old, ...change }
-  return change.drafts === undefined && (next.task !== old.task || next.shop !== old.shop) ? { ...next, drafts: false } : next
+  return change.drafts === undefined && (next.task !== old.task || (next.shop !== old.shop && old.shop !== null)) ? { ...next, drafts: false } : next
 }
+/** Saying it. Drafts go to one webshop by name, never to whichever is the default one that night: the only one is filled in, of more the owner picks. */
+export const allowDrafts = (old: BlueScheduleInput, shops: readonly BlueShop[]): BlueScheduleInput => ({ ...old, drafts: true, shop: old.shop ?? (shops.length === 1 ? shops[0].slug : null) })
 
 /** A field that saves when it is left. base: what it held when it was last the same as what is kept. */
 export interface KeptField { text: string; base: string }

@@ -5,6 +5,7 @@ import {
   diffOrders,
   messageNotes,
   nextDelay,
+  noteButtons,
   orderNotes,
   parseConversations,
   parseOrders,
@@ -78,4 +79,15 @@ test('readyLabels: only a finished label, only from the label route of this site
   ] }, origin)], [[1, origin + url(1)]])
   assert.equal(readyLabels(null, origin).size, 0)
   assert.equal(readyLabels({ error: 'x' }, origin).size, 0)
+})
+
+test('the label button of a notification prints once, however often it is pressed; „Megnyitás” opens every time', () => {
+  const done: string[] = []
+  const act = { open: () => void done.push('open'), label: (url: string) => void done.push(url) }
+  const [open, print, ...more] = noteButtons('https://haszno.com/l', true, act)
+  assert.deepEqual([open![0], print![0], more.length], ['Megnyitás', 'Címke nyomtatása', 0])
+  print![1](); print![1](); open![1](); print![1](); open![1]()
+  assert.deepEqual(done, ['https://haszno.com/l', 'open', 'open'])
+  assert.equal(noteButtons('https://haszno.com/l', false, act)[1]![0], 'Címke letöltése')
+  assert.equal(noteButtons(undefined, true, act).length, 1)
 })

@@ -90,7 +90,7 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   /** BLUE has read shop data beside the webshop's design (customers, orders, messages); the same address rule applies. */
   sawShopData?: boolean
   /** The draft before the team began and when it was done; null when Haszno did not tell. */
-  draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
+  draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean; /** Of a scheduled run: the owner saved too, between the two, so going back takes that along. */ mixed?: true } | null
   /** A message from the owner's phone has entered it: from then on nothing outside the webshop happens without the owner at the computer. */
   phone?: boolean
   /** BLUE has worked on the computer after a phone message: what it writes from then on is not sent to the phone, unless `machinePhoneWords` is on. */
@@ -116,6 +116,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   title?: string
   /** …and may save drafts besides (main/blue/drafts.ts): the owner has allowed it for that task. Only ever beside survey and scheduled. */
   drafts?: true
+  /** The owner has looked at what it drafted. */
+  seen?: true
   /** The last ideas the owner asked for. */
   ideas?: BlueIdeas
   /** The last workflow, or free swarm, on the computer. */
