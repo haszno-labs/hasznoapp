@@ -13,12 +13,12 @@ export interface Drawing {
 /** What the app saw in the finished drawing, for BLUE. wrong: such a drawing is not worth showing. */
 export interface Faults { wrong: string[]; notes: string[] }
 
-/** Draws one at a time. Both reject when the drawing takes too long. */
+/** Draws one at a time. Both reject when the drawing takes too long, and once `may` no longer holds. */
 export interface Stage {
   /** A JPEG of the drawing at rest (an animation stands at its end). */
-  still(d: Drawing): Promise<Faults & { jpeg: Buffer }>
+  still(d: Drawing, may: () => boolean): Promise<Faults & { jpeg: Buffer }>
   /** Every frame at its own time, however long it takes to draw: ready for Film. With something wrong: only a few of them. */
-  play(d: Drawing, ms: number): Promise<Faults & Pick<Recording, 'frames' | 'ms'>>
+  play(d: Drawing, ms: number, may: () => boolean): Promise<Faults & Pick<Recording, 'frames' | 'ms'>>
 }
 
 /** In CSS pixels, and few of them: the same picture is as wide as a phone, and what is small here cannot be read there. */
@@ -42,9 +42,10 @@ export const smallestText = (width: number): number => Math.ceil(PHONE_TEXT * wi
 // What cannot work in a drawing is refused here with a reason, so that BLUE can draw it another way. This keeps nothing out:
 // the window does that (stage.ts).
 const NOT_DRAWN = /<(script|link|iframe|object|embed|video|audio|canvas)\b/i
-const FAR = /(?:\b(?:src|srcset|poster|xlink:href)\s*=\s*["']?|<(?:image|use|feimage)\b[^>]*\shref\s*=\s*["']?|\burl\(\s*(?:["']|&quot;)?)\s*((?:https?:)?\/\/[^\s"'<>)&]{0,80})/i
+// All of this runs in the app's main process: no two \s* may stand side by side, or a long gap takes seconds.
+const FAR = /(?:\b(?:src|srcset|poster|xlink:href)\s*=|<(?:image|use|feimage)\b[^<>]*\shref\s*=|\burl\()\s*(?:(?:["']|&quot;)\s*)?((?:https?:)?\/\/[^\s"'<>)&]{0,80})/i
 /** picture:<name> where an address stands. */
-const PLACE = /((?:\b(?:src|href)\s*=\s*|\burl\(\s*)(?:["']|&quot;|&#39;)?\s*)picture:([\w-]*)/gi
+const PLACE = /((?:\b(?:src|href)\s*=|\burl\()\s*(?:(?:["']|&quot;|&#39;)\s*)?)picture:([\w-]*)/gi
 const DATA = /^data:image\/(?:jpeg|png|webp|gif|avif);base64,[A-Za-z0-9+/]+=*$/
 
 /** Why this cannot be drawn, for BLUE; null: it can. */
@@ -56,9 +57,11 @@ export function whyNot(d: Drawing): string | null {
   const far = FAR.exec(d.html)?.[1] ?? /@import\b/i.exec(d.html)?.[0]
   if (far) return `Nothing is loaded from an address, so this would stay empty: ${far}. Draw it, or use a picture of a product: put its id into products and write picture:p<id> where the address would stand.`
   const names = Object.keys(d.pictures)
-  const strange = [...d.html.matchAll(PLACE)].map((m) => m[2]!).find((n) => !Object.hasOwn(d.pictures, n))
+  const placed = [...d.html.matchAll(PLACE)].map((m) => m[2]!)
+  const strange = placed.find((n) => !Object.hasOwn(d.pictures, n))
   if (strange !== undefined) return `There is no picture „${strange}”. ${names.length ? `There are: ${names.join(', ')}.` : 'Give the ids of the products in products; the picture of product 12 is then picture:p12.'}`
-  if (withPictures(d).length > PAGE_MAX) return 'The pictures are too big together. Use fewer of them, and each one once.'
+  // Counted, not put together: one photo in a thousand places would fill the memory.
+  if (placed.reduce((sum, n) => sum + d.pictures[n]!.length, d.html.length) > PAGE_MAX) return 'The pictures are too big together. Use fewer of them, and each one once.'
   return null
 }
 

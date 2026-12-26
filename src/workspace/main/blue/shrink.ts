@@ -63,8 +63,8 @@ async function redraw(o: { type: string; limit: number; seconds: number; perPixe
 
 export const createShrink = (): Shrink => async (mp4, limit) => {
   const alone = session.fromPartition('blue-shrink')
-  // It would fetch a dictionary from Google by itself.
-  alone.setSpellCheckerEnabled(false)
+  // It would fetch a dictionary from Google by itself, even with the spelling turned off.
+  alone.setSpellCheckerLanguages([])
   alone.webRequest.onBeforeRequest((d, done) => done({ cancel: !/^(?:about|blob|data):/.test(d.url) }))
   const win = new BrowserWindow({ show: false, width: 400, height: 300, webPreferences: { session: alone, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   const watch = setTimeout(() => win.destroy(), 3 * VIDEO_SECONDS_MAX * 1000 + 45_000)

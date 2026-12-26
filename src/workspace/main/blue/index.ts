@@ -109,6 +109,8 @@ const BUSY_STATES = new Set(['working', 'running', 'queued'])
 const OPEN_STATES = new Set([...BUSY_STATES, 'question', 'permission'])
 /** How long the screen says why nothing new could start. */
 const LIMIT_SHOWN_MS = 5 * 60_000
+/** The longest tool: an AI video made smaller (shrink.ts), after a drawing or a film that is still being made. */
+const TOOL_MS = 10 * 60_000
 /** BLUE's tools whose answer holds nothing that others wrote. After any other one, and after an error of these, what it keeps
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
 const OWN_RESULTS = new Set(['remember', 'tell_owner', 'show_drawing', 'show_animation', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
@@ -412,7 +414,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const key = randomBytes(32).toString('hex')
     const put = (name: string, text: string): void => writeFileSync(path.join(dir, name), text, { mode: 0o600 })
-    put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }))
+    // Claude Code gives up on a tool after a minute by itself, while the app goes on: BLUE would hear of a failure that was none.
+    put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` }, timeout: TOOL_MS } } }))
     // The agents have no file tools; this also closes the way of a file named in a message.
     const settings = JSON.parse(claudeSettings(dir, null)) as { hooks: Record<string, unknown> }
     settings.hooks.UserPromptSubmit = [{ hooks: [{ type: 'command', command: promptHook(dir), timeout: 60 }] }]
@@ -2296,7 +2299,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     save: (videos) => patch({ videos: videos.slice(-20) }),
     ask: async (id) => haszno.call(token(), LOOK_AT_VIDEO, { id }),
     ...(deps.shrink ? { shrink: (mp4: Buffer, bytes: number): Promise<Buffer> => {
-      const job = filming.then(() => deps.shrink!(mp4, bytes))
+      const mine = run()?.id
+      const job = filming.then(() => { if (run()?.id !== mine) throw new UserError(GONE); return deps.shrink!(mp4, bytes) })
       filming = job.catch(() => undefined)
       return job
     } } : {}),
@@ -2346,7 +2350,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const d = await drawingOf(args)
     if ('content' in d) return d
     if (over()) return refused('This run is over.')
-    const made = moving ? await stage.play(d, Math.round(seconds as number * 1000)) : await stage.still(d)
+    const made = moving ? await stage.play(d, Math.round(seconds as number * 1000), () => !over()) : await stage.still(d, () => !over())
     const { smaller } = deps.eyes ?? {}
     // Of a video four moments, small: BLUE sees what goes on, not each letter.
     const looks = 'jpeg' in made ? [fitPicture(made.jpeg, smaller)] : [1, 2, 3, 4].map((i) => { const jpeg = Buffer.from(made.frames[Math.ceil(made.frames.length * i / 4) - 1]!.jpeg, 'base64'); return smaller?.(jpeg, 800, 60) ?? jpeg })

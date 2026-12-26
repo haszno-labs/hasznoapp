@@ -243,6 +243,8 @@ process.stdin.setEncoding('utf8').on('data', (d) => {
     assert.equal(await panels.command(taken, '/compact', () => true), false)
     await has(taken, /❯ felbehagyott/)
     assert.equal(await panels.command(free, '/compact', () => false), false)
+    // tmux fails before anything is typed: tried again later, not given up.
+    assert.equal(await panels.command('%99', '/compact', () => true), false)
     // A message of the owner is on its way by the time the text stands there.
     let asked = 0
     const [command] = await Promise.all([panels.command(free, '/compact', () => ++asked === 1), panels.type(free, 'Szia')])

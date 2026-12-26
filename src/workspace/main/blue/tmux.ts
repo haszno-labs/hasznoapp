@@ -118,9 +118,12 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       const stands = async (): Promise<string> => standing(inputText('claude', await screen().catch(() => '')) ?? '', text)
       // Left there it would swallow the next message as its own argument. A letter typed behind it just now goes with it.
       const takeBack = (): Promise<string> => run(['send-keys', '-t', pane, 'C-u'])
-      if ((await run(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0' || cannotType('claude', await screen()) || !may()) return false
       const buffer = `haszno-${++buffers}`
-      await run(['load-buffer', '-b', buffer, '-'], text)
+      // A tmux that fails here has typed nothing yet: only not the moment.
+      try {
+        if ((await run(['display-message', '-p', '-t', pane, '#{pane_in_mode}'])).trim() !== '0' || cannotType('claude', await screen()) || !may()) return false
+        await run(['load-buffer', '-b', buffer, '-'], text)
+      } catch { return false }
       await run(['paste-buffer', '-d', '-p', '-r', '-b', buffer, '-t', pane])
       let seen = 0
       for (const until = Date.now() + 1000; seen < 2 && Date.now() < until;) {

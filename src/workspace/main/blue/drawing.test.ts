@@ -1,7 +1,7 @@
 // What BLUE draws itself: what is refused and why, what the app sees in the finished drawing, and the way into the chat and to
 // the phone. The window that draws is a stand-in (rig.test.ts); the real one needs Electron.
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueMessage } from '../../types'
@@ -37,6 +37,14 @@ test('what cannot work is refused with what to do instead', () => {
   no('<img src="picture:p9">', /There are: p12/, { p12: P12 })
   no('<img src="picture:constructor">', /no picture/)
   no('<img src="picture:p12">', /too big/, { p12: `data:image/jpeg;base64,${'A'.repeat(41_000_000)}` })
+})
+
+test('no drawing holds the app up while it is looked through', () => {
+  const began = performance.now()
+  assert.match(whyNot(drawn('<img src="picture:p12">'.repeat(2000), { p12: `data:image/jpeg;base64,${'A'.repeat(8_000_000)}` }))!, /too big/)
+  for (const gap of ['<img src=', '<i style="background:url(', '<image href="', '<image ']) assert.equal(whyNot(drawn(gap + ' '.repeat(59_000))), null)
+  for (const part of ['<image ', '<image href=', 'url( ', 'src= " ']) assert.equal(whyNot(drawn(part.repeat(Math.floor(HTML_MAX / part.length)))), null)
+  assert.ok(performance.now() - began < 1500, `${performance.now() - began} ms`)
 })
 
 test('an ordinary drawing is not refused for what only looks like an address', () => {
@@ -94,6 +102,9 @@ test('a drawing goes into the chat and back to BLUE, an animation as a video; on
   assert.equal(film.content.filter((c) => c.type === 'image').length, 4)
   assert.deepEqual(asked, [[960, 540, HTML], [720, 1280, HTML]])
   const run = (await r.state()).run!, [a, b] = await shown(r)
+  // A long animation takes more than the minute Claude Code waits by itself.
+  const { mcpServers } = JSON.parse(readFileSync(path.join(r.box, 'blue', 'runs', run.id, 'blue', 'mcp.json'), 'utf8')) as { mcpServers: { blue: { timeout?: number } } }
+  assert.ok((mcpServers.blue.timeout ?? 0) >= 6 * 60_000)
   assert.deepEqual([a!.text, a!.from, a!.to, a!.screen, a!.video, b!.text, b!.video], ['Bevétel hetente', 'blue', 'owner', undefined, undefined, 'Bemutató', true])
   assert.equal(await r.call('blue.picture', run.id, a!.picture), jpeg(1600, 900).toString('base64'))
   assert.equal(await r.call('blue.picture', run.id, b!.picture), mp4.toString('base64'))

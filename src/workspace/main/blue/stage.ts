@@ -62,9 +62,10 @@ function ready(): string[] | null {
 
 /** Puts every animation to this moment (ms); null: to where it comes to rest. */
 function moment(ms: number | null): void {
-  const kept = globalThis as { animations?: Animation[] }
+  // Not by a name: an element with that id would stand there.
+  const kept = globalThis as { [key: symbol]: Animation[] | undefined }, key = Symbol.for('animations')
   // One that is over is no longer in the browser's list.
-  for (const a of kept.animations ??= document.getAnimations()) {
+  for (const a of kept[key] ??= document.getAnimations()) {
     const t = a.effect?.getComputedTiming()
     if (!t || a.timeline !== document.timeline) continue
     // An endless one has no end: well into its first round what comes and goes is there.
@@ -124,6 +125,8 @@ export function createStage(log: (message: string, err?: unknown) => void): Stag
   function closed(): Session {
     if (shut) return shut
     const s = session.fromPartition(SCHEME)
+    // It would fetch a dictionary from Google by itself, even with the spelling turned off.
+    s.setSpellCheckerLanguages([])
     s.webRequest.onBeforeRequest((d, answer) => answer({ cancel: d.url !== ADDRESS }))
     s.protocol.handle(SCHEME, () => new Response(BOARD, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': POLICY, 'x-dns-prefetch-control': 'off' } }))
     s.setPermissionRequestHandler((_wc, _permission, answer) => answer(false))
@@ -191,22 +194,23 @@ export function createStage(log: (message: string, err?: unknown) => void): Stag
     ] }
   }
 
+  const goOn = (may: () => boolean): void => { if (!may()) throw new Error('This run is over.') }
   // One window at a time: each needs a few hundred megabytes.
   let last: Promise<unknown> = Promise.resolve()
-  const next = <T>(work: () => Promise<T>): Promise<T> => {
-    const job = last.then(work)
+  const next = <T>(may: () => boolean, work: () => Promise<T>): Promise<T> => {
+    const job = last.then(() => { goOn(may); return work() })
     last = job.catch((err) => log('blue: stage', err))
     return job
   }
   return {
-    still: (d) => next(() => draw(d, Math.min(2, LONGEST_MAX / Math.max(d.width, d.height)), STILL_MS, async ({ run, shot, missing }) => {
+    still: (d, may) => next(may, () => draw(d, Math.min(2, LONGEST_MAX / Math.max(d.width, d.height)), STILL_MS, async ({ run, shot, missing }) => {
       await run(moment, null)
       const seen = await run(words)
       const jpeg = Buffer.from(await shot(88), 'base64')
       return { jpeg, ...faults(d, [seen], missing, empty(jpeg)) }
     })),
     // In steps of a 24th both sides stay whole, even numbers in every size of drawing.ts, as H.264 needs them.
-    play: (d, ms) => next(() => draw(d, Math.floor(24 * Math.sqrt(PIXELS_MAX / (d.width * d.height))) / 24, PLAY_MS, async ({ run, shot, missing }) => {
+    play: (d, ms, may) => next(may, () => draw(d, Math.floor(24 * Math.sqrt(PIXELS_MAX / (d.width * d.height))) / 24, PLAY_MS, async ({ run, shot, missing }) => {
       const seen: Word[][] = [], looks: Frame[] = []
       for (let i = 1; i <= LOOKS; i++) {
         const at = Math.round(ms * i / LOOKS)
@@ -218,6 +222,7 @@ export function createStage(log: (message: string, err?: unknown) => void): Stag
       if (f.wrong.length) return { ...f, frames: looks, ms }
       const frames: Frame[] = []
       for (let at = 0; at < ms; at += 1000 / FPS) {
+        goOn(may)
         await run(moment, at)
         frames.push({ at, jpeg: await shot(88) })
       }
