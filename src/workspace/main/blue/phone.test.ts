@@ -206,6 +206,24 @@ test('switched off while a request is under way: nothing is delivered, and the l
   assert.deepEqual([t.sent.length, t.phone.status().link], [3, 'off'])
 })
 
+test('switched off when haszno.com cannot be told: it says that what is kept there may stay', async () => {
+  for (const cut of [(t: ReturnType<typeof rig>) => { t.key = null }, (t: ReturnType<typeof rig>) => { t.respond = () => { throw new Error('offline') } }]) {
+    const t = rig()
+    await t.on()
+    cut(t)
+    await t.phone.set(false)
+    assert.equal(t.phone.status().link, 'off')
+    assert.match(t.phone.status().note ?? '', /legfeljebb 10 napig maradhat meg/)
+    // Once it can be told, the note goes.
+    t.key = 'haszno_kulcs'
+    t.respond = () => answer()
+    await t.on()
+    t.respond = () => new Response(null, { status: 204 })
+    await t.phone.set(false)
+    assert.deepEqual([t.sent.at(-1)!.method, t.phone.status().note ?? null], ['DELETE', null])
+  }
+})
+
 test('a server that knows the panels but not what they work on keeps the panels', async () => {
   const t = rig()
   t.panels = [{ name: 'Ablak', state: 'working', project: 'haszno', doing: 'Tesztel.' }]
