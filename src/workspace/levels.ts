@@ -27,7 +27,7 @@ export const LEVEL_ABOUT: Record<BlueLevel, string> = {
 export const CUSTOM_WORD = 'Egyéni'
 export const CUSTOM_ABOUT = 'A kapcsolóid most egyik szinttel sem egyeznek meg pontosan.'
 /** True on every level; needs-owner.ts keeps it. */
-export const ALWAYS_ASKED = 'Minden szinten külön megkérdez, mielőtt közzétenne, fizetne vagy kreditet költene, vevőnek vagy beszállítónak írna, törölne, rendeléshez nyúlna, vagy kódot töltene fel és olvasztana be.'
+export const ALWAYS_ASKED = 'Minden szinten külön megkérdez, mielőtt közzétenne, fizetne vagy kreditet költene, vevőnek vagy beszállítónak írna, törölne, rendeléshez nyúlna, vagy kódot töltene fel és olvasztana be. Az ügynököknek szánt feladatokban és üzenetekben ezt a szavakról ismeri fel: ez biztonsági háló, nem garancia.'
 export const STAYS = 'Nem változik: a telefonos elérés, a reggeli átnézés, a kis ablak, az időzített feladataid és a „többé ne kérdezd” engedélyeid.'
 
 /** Named as in the settings below them. */

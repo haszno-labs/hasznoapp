@@ -17,6 +17,26 @@ test('a task that asks for what is always the owner\'s is found, in Hungarian an
   for (const [what, texts] of Object.entries(found)) for (const t of texts) assert.equal(needsOwner(t), what, t)
 })
 
+test('other ways of saying it, and of writing it, are found as well', () => {
+  const found: Record<string, string[]> = {
+    'kód feltöltése vagy beolvasztása': ['Küldd fel a GitHubra', 'Vidd fel a kódot a távoli tárolóba', 'Upload the build to the server', 'Then upload it', 'Fel kell tölteni a szerverre', 'Told fel a branchet', 'Rakd fel a szerverre', 'Másold át a szerverre a fájlokat', 'Küldd el a kódot Péternek', 'Küldjétek most fel',
+      'Copy the build to our server', 'Sync it to the bucket', 'rsync -a dist/ web:', 'Move the commits to origin', 'Fésüld össze az ágakat', 'Felküldöd, ha kész?', 'Send the build to Peter',
+      'Töltsd\u00a0fel', 'Töltsd\tfel', 'Töltsd\nfel', 'Töltsd \u2003 fel', 'Tö\u00adltsd fel', 'pu\u200bsh', 'p\u2060u\ufeffsh', '\uff50\uff55\uff53\uff48', 'To\u0308ltsd fel'],
+    'közzététel vagy élesítés': ['Állítsd át az árakat az éles boltban', 'Írd át a címet az éles oldalon', 'Change the prices in the live shop', 'Update the production database', 'Set the price on prod', 'Az éles webshopban cseréld le a képet', 'Tedd ki a honlapra', 'Oszd meg a Facebookon', 'Post it on Instagram'],
+    'fizetés vagy kreditköltés': ['Utald át az összeget', 'Átutaljátok holnap?'],
+    'üzenet vevőnek vagy beszállítónak': ['Send an email to john@x.hu', 'Küldj egy e-mailt Jánosnak', 'Írj a kovacs.bela@pelda.hu címre', 'Email him about it', 'Küldj neki SMS-t', 'Send her a WhatsApp', 'Hívd fel Jánost'],
+    'törlés': ['Törli a régieket, ha kész', 'Get rid of the old files'],
+    'rendelés': ['Order 10 more', 'Please order more labels', 'Check the stock, then order the missing ones', 'Reorder 20', 'You should order another box', 'Restock the blue shirts', 'Rendeld le a dobozokat', 'Rendeljetek utána']
+  }
+  for (const [what, texts] of Object.entries(found)) for (const t of texts) assert.equal(needsOwner(t), what, JSON.stringify(t))
+})
+
+test('work that only sounds like it goes on as well', () => {
+  for (const t of ['Javítsd a tesztet', 'Rename the variable in order to make it clear', 'Rendezd sorba a listát', 'Order the list by name', 'Sort the rows, then order them by date', 'Keep them in order', 'Look at order 1234', 'Rendeld hozzá a kategóriát a termékhez', 'Javítsd a feltöltés gombot',
+    'A feltöltött képek mérete rossz, javítsd', 'Fix the upload button', 'Fix the image upload', 'Tedd fel a kérdést a végén', 'Mi a feltétele?', 'Vidd feljebb a gombot', 'Fix the live preview', 'Add an aria-live region', 'Fix the production build', 'Javítsd az éles képek méretét', 'Send the form to the server with fetch',
+    'Küldd el az űrlapot a szerverre', 'Set the allowed origin of the request', 'Update the level of the headings', 'Hívd fel a figyelmet a hibára', 'Add a Facebook share button', 'Javítsd a vevő oldalt\nÍrj tesztet hozzá', 'Fix the client page\n- Send fewer requests', 'Nézd meg az e-mail-sablont', 'Vegyél fel egy új tesztesetet']) assert.equal(needsOwner(t), null, t)
+})
+
 test('plain work goes on without it', () => {
   for (const t of ['Javítsd a rendelések oldalát mobilon', 'Futtasd a teszteket, és commitold', 'Nézd át a PR-t, és mondd el, mit látsz', 'Írj tesztet a kosárhoz', 'Fix the checkout page on small screens',
     'Írd át a vevő oldal címét', 'Look at the payment page and tell me what is wrong', 'Nézd meg, hány rendelés jött tegnap', 'Add a column to the orders table', 'Remove the unused import', 'Fordítsd le angolra a szövegeket', 'Készíts vázlatot a főoldalhoz', 'Handle the push notification setting']) assert.equal(needsOwner(t), null, t)
@@ -42,6 +62,16 @@ test('what may spend credits is no free look, whatever the server calls it', () 
   assert.equal(freeLook(read('haszno_api_read'), {}), false)
   assert.equal(freeLook(read('haszno_api_read'), { path: '/api/orders' }), true)
   assert.equal(freeLook(read('haszno_api_call'), { method: 'POST', path: '/api/orders' }), false)
+  // Several reads in one call: each by its own path. What they would cost is told for nothing.
+  const free = { path: '/api/orders', query: { limit: '20' } }, paid = { path: '/api/data/v1/keywords' }, price = { ...paid, query: { estimate: '1' } }
+  for (const [args, may] of [
+    [{ calls: [free, { path: '/api/coupons' }] }, true], [{ calls: [free, price] }, true], [price, true], [{ path: '/api/orders?limit=5' }, true],
+    [{ calls: [free, paid] }, false], [{ calls: [free, {}] }, false], [{ calls: [free, 'x'] }, false], [{ calls: [] }, false], [{ calls: paid }, false], [{ calls: [free], path: paid.path }, false],
+    [{ ...paid, query: { estimate: '0' } }, false], [{ path: '/api/data/v1/keywords?estimate=1' }, false], [{ path: '/api/%64ata/v1/keywords' }, false], [{ path: '/api/x/../data/v1/keywords' }, false], [{ path: '/api//data/v1' }, false], [{ path: 'api/orders' }, false]
+  ] as const) assert.equal(freeLook(read('haszno_api_read'), args as Record<string, unknown>), may, JSON.stringify(args))
+  // A new one that this app does not know, by what Haszno says of it.
+  const says = (description: string) => freeLook({ ...read('haszno_brand_new'), description }, {})
+  assert.deepEqual([says('Finds brands. Costs 2 Data API credits per call.'), says('Costs credits.'), says('Free: costs no Data API credits.'), says('For other shops use haszno_market_offers (costs credits).'), says('Lists brands.')], [false, false, true, true, true])
   assert.equal(freeLook({ name: 'haszno_list_orders', description: '', inputSchema: {} }, {}), false)
   assert.equal(spendsCredits('haszno_list_orders', {}), false)
 })

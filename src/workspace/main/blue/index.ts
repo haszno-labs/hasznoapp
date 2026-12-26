@@ -456,6 +456,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const r = saved.run
     if (r?.id !== mine) throw new UserError('Ez a feladat közben véget ért.')
     if (!claude || !panels || !gate || !r) throw new UserError('A Claude Code nem található ezen a gépen.')
+    // Set to „Csak néz” while this start was under way.
+    if (agent.id !== BLUE_ID && saved.looksOnly) throw new UserError(LOOKS_ONLY)
     const dir = dirOf(r.id, agent.id)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const key = randomBytes(32).toString('hex')
@@ -906,7 +908,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Changes the owner allowed that have not come back yet. */
   const running = new Set<string>()
   /** When a message was written, and to which agent. */
-  const letters = new WeakMap<BlueMessageAsk, { at: number; to?: MachineAgent }>()
+  const letters = new WeakMap<BlueMessageAsk, { at: number; to?: MachineAgent; /** The owner has not read it. */ unread?: true }>()
   /** What a machine ask will do, gone with the ask. */
   const acts = new Map<string, Act>()
   /** A machine or message ask as the phone may show it: BLUE's own words and addresses, nothing from a screen. An ask without
@@ -1214,7 +1216,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (tree) await works.clear(tree.path, m).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await works.open(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(use.account ? { account: use.account } : {}) }, () => era === began)
+      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(use.account ? { account: use.account } : {}) }, () => era === began)
         .catch(async (err: unknown) => {
           // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
           if (tree && err instanceof PanelLeft) agentTrees.set(err.id, tree.path)
@@ -1551,7 +1553,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       throw new UserError(GONE)
     }
     const use = await accountFor(s.program, s.account)
-    const a = await works.open(m, { kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(use.account ? { account: use.account } : {}) }, alive)
+    const a = await openIn(m, { kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(use.account ? { account: use.account } : {}) }, alive)
     if (era !== began) return a.id
     if (tree) agentTrees.set(a.id, tree.path)
     crew.set(a.id, a)
@@ -1844,6 +1846,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return room
   }
 
+  /** Agents whose start is under way: they are on no list yet. */
+  const openings = new Set<Promise<MachineAgent>>()
+  function openIn(...o: Parameters<typeof works.open>): Promise<MachineAgent> {
+    const job = works.open(...o)
+    openings.add(job)
+    const over = (): void => { openings.delete(job) }
+    job.then(over, over)
+    return job
+  }
+
   const TOO_MANY = 'Too many messages in this run. Ask the owner with tell_owner.'
   // Two agents that answer each other would never stop.
   const tooMany = (): boolean => (run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX
@@ -2040,6 +2052,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const by: ApprovalFrom | null = needsOwner(ask.text) ? null : covered(to) ? 'plan' : saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : rule && ruled(rule) ? 'rule' : null
     if (by && trace.free(ask, by)) {
       const began = era
+      letters.set(ask, { at: now(), to, unread: true })
       try { return ok(SENT[await deliver(ask)]) } catch (err) {
         if (era !== began) throw err
         heardOthers()
@@ -2059,11 +2072,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     mail: 'Sent through cue, past its input line, which is taken: the agent gets it at its next step, or once its open question is answered. Do not send it again.',
     later: 'Queued: its owner is typing or scrolling there. It is tried again for 10 minutes and you are told if it cannot be delivered; do not send it again.'
   }
+  /** As it arrives: with the rule, when the owner has not read it. */
+  const worded = (ask: BlueMessageAsk): string => letters.get(ask)?.unread ? `${ask.text}${ON_ITS_OWN}` : ask.text
   async function typedTo(ask: BlueMessageAsk, began: number): Promise<'typed' | 'mail'> {
     const m = await machine()
     const to = letters.get(ask)?.to
     if (to) await sameAgent(m, to)
-    return await m.send(ask.agent, `[BLUE üzenete] ${ask.text}`, () => era === began, true) ?? 'typed'
+    return await m.send(ask.agent, `[BLUE üzenete] ${worded(ask)}`, () => era === began, true) ?? 'typed'
   }
   /** Written down before it is typed, so nothing is ever sent without a trace. 'later': the panel is busy, and it has no mailbox. */
   const deliver = async (ask: BlueMessageAsk): Promise<keyof typeof SENT> => {
@@ -2080,7 +2095,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (ego) {
         const b = await browser(), id = Number(ask.agent.slice(4))
         if (!(await b.spaces().catch(as('unseen'))).some((s) => s.id === id)) throw because('gone', new Error('That browser space is gone.'))
-        await b.command('say', id, ask.text).catch(as('unsure'))
+        await b.command('say', id, worded(ask)).catch(as('unsure'))
       }
       else way = await typedTo(ask, began)
     } catch (err) {
@@ -4059,18 +4074,37 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, looksOnly: next.looksOnly, machineAccounts: null, machineAnswers: false, machineTerminal: false, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null }
     dropAnswers()
     dropAsks((a) => a.kind === 'haszno' ? next.looksOnly : a.kind === 'machine' && a.action === 'command')
-    if (before.machine && !next.machine) await stopOwn()
+    // The switches come first, and with them a new era: stopping takes a while, and nothing may go out or start meanwhile.
+    const theirs = before.machine && !next.machine ? machine().catch((err) => { main.log('blue: level', err); return null }) : null
+    const switched = setMachine(next.machine, next.machineFree)
+    switched.catch(() => undefined)
+    const under = [...openings], stopped = new Set<string>()
+    const m = await theirs
+    if (m) await stopOwn(m, stopped)
     if (next.looksOnly) for (const a of run() ? activeWorkers(run()!) : []) await stopWorker(a).catch((err) => main.log('blue: level', err))
-    await setMachine(next.machine, next.machineFree)
+    await switched
+    // What got its message or its task in that very moment. A start may take a minute more, and is stopped when it is there.
+    if (m && !saved.machine) {
+      await stopOwn(m, stopped)
+      for (const job of under) void job.then((a) => a.id, (err: unknown) => err instanceof PanelLeft && err.unsure ? err.id : null).then((id) => id && !saved.machine ? stopOne(m, id, stopped, 10) : undefined)
+    }
     trace.outcome(entry, 'done')
     if (blueRuns()) void toldByApp(next.looksOnly ? 'A tulajdonos a „Csak néz” szintre állított: mostantól csak nézhetsz, válaszolhatsz és javasolhatsz. A csapatod leállt, a függő kéréseid lekerültek.' : `A tulajdonos a(z) „${LEVEL_WORD[level]}” szintre állított.${next.machine ? '' : ' A gép többi ügynökéhez most nem férsz hozzá.'}`)
   }
   /** What BLUE has started works for nobody any more: one Esc each, their panels stay open. */
-  async function stopOwn(): Promise<void> {
+  async function stopOwn(m: Machine, stopped: Set<string>): Promise<void> {
     try {
-      const m = await machine()
-      for (const a of await m.list()) if (a.own && a.state === 'working') await m.interrupt(a.id).catch((err) => main.log('blue: level', err))
+      for (const a of await m.list()) if (a.own && a.state === 'working') await stopOne(m, a.id, stopped)
     } catch (err) { main.log('blue: level', err) }
+  }
+  /** One that has only just got its task may not look like working yet. A second Esc would be another key to Claude Code. */
+  async function stopOne(m: Machine, id: string, stopped: Set<string>, looks = 1): Promise<void> {
+    for (; !stopped.has(id); looks--) {
+      try { await m.interrupt(id); stopped.add(id) } catch (err) {
+        if (looks <= 1 || whyOf(err) !== 'idle') return main.log('blue: level', err)
+        await new Promise((done) => setTimeout(done, 1000).unref())
+      }
+    }
   }
   const levels = createLevelChange({ now: switchesNow, apply: setLevel, clock: now })
   main.handle('blue.level', async (level): Promise<{ id: string } | null> => { await ready; return levels.ask(level) })

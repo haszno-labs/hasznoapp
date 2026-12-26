@@ -3,53 +3,81 @@
 // (every change is asked but the draft saves named there); here is the computer, and what "Csak néz" leaves.
 import type { BlueMachineAsk } from '../../types'
 import { isApiChange, isRead } from './reach'
-import { isKnownTool, isTeamTool, isWrite, type ToolDef } from './logic'
+import { isKnownTool, isObject, isTeamTool, isWrite, type ToolDef } from './logic'
 import { fold } from './memory'
 
 // ── Words for another agent ─────────────────────────────────────────────────
 
 /** Within a sentence, in both orders. */
-const near = (a: string, b: string, far = 60): string => `(?:${a})[^.!?\\n]{0,${far}}(?:${b})|(?:${b})[^.!?\\n]{0,${far}}(?:${a})`
+const near = (a: string, b: string, far = 60): string => `(?:${a})[^.!?]{0,${far}}(?:${b})|(?:${b})[^.!?]{0,${far}}(?:${a})`
 const SEND = '\\b(?:kuld\\w*|kikuld\\w*|elkuld\\w*|irj\\w*|irni\\b|ird (?!at\\b)|megir\\w*|valaszol\\w*|ertesit(?:s|e(?:ni|d))\\w*|uzenj\\w*|uzenni\\b|levelezz\\w*|hivd|e-?mailez\\w*|send\\w*|reply|notify|writ(?:e|ing) (?:to|back)|(?:e-?mail|messag(?:e|ing)|text|contact|inform) (?:the|a|an|our|my|every|all|each|to))'
 const PEOPLE = '\\b(?:vevo\\w*|vasarlo\\w*|ugyfel\\w*|ugyfele\\w*|beszallito\\w*|szallito\\w*|nagyker\\w*|gyarto\\w*|partner\\w*|feliratkozo\\w*|erdeklodo\\w*|customers?|clients?|buyers?|suppliers?|vendors?|wholesalers?|subscribers?|shoppers?)\\b'
 const ORDER = '\\b(?:rendeles\\w*|orders?)\\b'
 const LIVE = '\\b(?:eles(?:be|re|ben|en)?|production|prod|live)\\b'
+/** Not a "live preview", an "aria-live" or a production build. */
+const LIVE_ONE = '(?<!aria-)\\b(?:eles(?:be|re|ben|en|rol|hez)?|production|prod|live)\\b(?!-| (?:preview|region|search|reload|chat|view|update|regions|build|bundle|mode|elonezet|kep|vita|szel))'
+const CHANGE = '\\b(?:(?:at|be|ki|fel|le)?allits\\w*|(?:at)?ird|irj\\w*|atir\\w*|(?:meg)?valtoztas\\w*|(?:meg)?modosits\\w*|csereld|cserelj\\w*|(?:ki|le)csere\\w*|frissits\\w*|javits\\w*|emeld|csokkents\\w*|kapcsold|adj|add|tedd|vedd|chang(?:e|ing)|set|updat(?:e|ing)|edit|modify|adjust|switch|turn|enable|disable|fix|patch|replace|rename|add|writ(?:e|ing)|apply|raise|lower)\\b'
+/** "küldd fel", "vidd most fel", "fel kell tölteni", "felküldöd"; not "tedd fel a kérdést". */
+const UPWARD = '(?:kuld\\w*|vidd|vig[yd]\\w*|visz\\w*|rakd|rakj\\w*|tedd|tegy\\w*|told|tolj\\w*|nyomd|nyomj\\w*|dobd|dobj\\w*|tolts\\w*|toltod|tolti\\w*|masold|masolj\\w*|mentsd|ments\\w*)'
+const REMOTE = '\\b(?:github\\w*|gitlab\\w*|bitbucket\\w*|npm-?re|origin(?:re|ra|be)|upstream(?:re|be)|(?:tavoli|kozponti|kozos) (?:tarolo|tarhely|repo|ag|szerver|git)\\w*|remote (?:repo\\w*|branch\\w*|server))\\b'
+const MOVE = '\\b(?:kuld\\w*|(?:at|fel|ki)?(?:kuld|vi[dgsn]|tolt|mentes|masol)\\w*|mentsd|ments\\w*|rakd|rakj\\w*|tedd|tegy\\w*|told|tolj\\w*|nyomd|telepits\\w*|szinkroniz\\w*|send(?:s|ing)?|sync(?:s|ing|hronize)?|mov(?:e|ing)|cop(?:y|ying)|mirror|submit\\w*|transfer\\w*|put|upload\\w*)\\b'
+const ADDRESS = '[\\w.+-]+@[\\w-]+\\.\\w'
+const MAIL = '\\b(?:e-?mail\\w*|level(?:et|eket)|sms\\w*|whatsapp\\w*|viber\\w*|messenger\\w*)\\b'
+/** An order as a wish, not as a word for a list: at the head of a sentence, or behind one of these. */
+const HEAD = '(?:^|\\n|[.,;:!?(] ?|\\b(?:and|then|please|to|also|now|just|must|should|will|can|could) )'
 /** /name as it is typed, not a path. */
 const SLASHED = '(?:^|[\\s„"\'(`])/[a-z0-9][\\w.:-]*(?![\\w/])'
 /** Without accents. Too wide only means one card more, so what is forbidden in a task ("ne pusholj") counts as well. A noun of a
  *  shop alone does not: "javítsd a rendelések oldalát" is plain work. */
 const ASKED: readonly (readonly [string, RegExp])[] = ([
   ['kód feltöltése vagy beolvasztása', [
-    '\\bpush(?!-?(?: ?ertesit| ?notif| ?uzenet|state|\\())\\w*', '\\bgit send-', '\\bmerge\\w*', '\\bmergel\\w*', 'beolvasz\\w*', 'olvas(?:sz|zd|zad|zatok)\\w* (?:be|ossze)\\b', '\\brebase\\w*[^.\\n]{0,30}\\b(?:main|master)\\b',
+    '\\bpush(?!-?(?: ?ertesit| ?notif| ?uzenet|state|\\())\\w*', '\\bgit send-', '\\bmerge\\w*', '\\bmergel\\w*', 'beolvasz\\w*', 'olvas(?:sz|zd|zad|zatok)\\w* (?:be|ossze)\\b', '\\bosszefesul\\w*', '\\bfesul\\w* ossze\\b', '\\brebase\\w*[^.]{0,30}\\b(?:main|master)\\b',
     near('\\b(?:pull requests?\\w*|pull-request\\w*|prs?)\\b', '\\b(?:nyiss\\w*|nyit\\w*|megnyit\\w*|keszit\\w*|csinal\\w*|kuld\\w*|bekuld\\w*|ad(?:d|j) be|zard|zarj\\w*|open\\w*|creat\\w*|mak(?:e|ing)|submit\\w*|rais\\w*|fil(?:e|ing)|land\\w*|clos\\w*|approv\\w*|jovahagy\\w*|hagyd jova)\\b'),
-    '\\bgh (?:pr|issue|release|repo|workflow|api|secret) (?!view|list|status|checks|diff)', '\\bgx (?:land|merge)\\b', '\\btolts\\w* fel\\b', '\\bfeltolt\\w*(?! (?:hiba|gomb|urlap|mezo|oldal|kep))'
+    '\\bgh (?:pr|issue|release|repo|workflow|api|secret) (?!view|list|status|checks|diff)', '\\bgx (?:land|merge)\\b', '\\bfeltolt(?!ott|o\\b)\\w*\\b(?! (?:hiba|gomb|urlap|mezo|oldal|kep))',
+    `\\b${UPWARD}(?: \\w+){0,2} fel\\b(?! a kerdes)`, '\\bfel (?:\\w+ )?(?:tolt\\w*|kuld\\w*|vinn\\w*|rakn\\w*|tenn\\w*|toln\\w*|nyomn\\w*)\\b', '\\bfel(?:kuld|rak|nyom)\\w*', '\\bfel(?:vi(?:sz|nn|gy|dd|tt)|tol[djnjo]|te(?:sz|dd|gy|nn))\\w*\\b(?! (?:a )?kerdes)',
+    '(?<!\\b(?:the|a|an|file|files|image|images|photo|picture|video|csv|fix|broken|failed|slow|test) )\\bupload(?:s|ed|ing)?\\b(?! (?:button|form|field|page|screen|error|errors|test|tests|bug|widget|component|handler|size|limit|progress|dialog|route|endpoint|function|speed|preview))',
+    near(MOVE, REMOTE), near('\\b(?:masol\\w*|tolts\\w*|rakd|rakj\\w*|tedd|tegy\\w*|vidd|told|tolj\\w*|telepits\\w*|szinkroniz\\w*)\\b', '\\b(?:szerver(?:re|unkre|emre)|vps-?re|tarhely(?:re|unkre|emre)|felho(?:be|re))\\b'),
+    '\\b(?:cop(?:y|ying)|transfer\\w*|mov(?:e|ing)|sync\\w*|put)\\b[^.!?]{0,40}\\b(?:to|on|onto) (?:the |our |my |a )?(?:\\w+ )?(?:server|vps|host|cdn|bucket|registry|cloud|origin|upstream|remote)\\b', near('\\b(?:kuld\\w*|send(?:ing)?)\\b', '\\b(?:kodot|buildet|agat|commit\\w*|projektet|repot|code|build|branch|repo|project)\\b', 40), '\\b(?:rsync|scp|sftp)\\b'
   ]],
   ['közzététel vagy élesítés', [
     'kozzet\\w*', 'kozze(?=[ -]?te)', '\\btedd kozze', '\\bpublish\\w*', '\\bpublikal\\w*', '\\bdeploy\\w*', '\\belesit\\w*', '\\bship (?:it|this)\\b', '\\bgo(?:es)? live\\b', '\\brelease\\w*', '\\bvercel\\b', '\\bposztol\\w*',
-    near('\\b(?:rakd|tedd|told|vidd|menjen|kuldd|kirak\\w*|kitesz\\w*|kitol\\w*|put|roll\\w*|bring|migra\\w*|run|futtas\\w*)\\b', LIVE, 40), '\\b(?:adj|add|adjatok) ki\\b', '\\bkiad(?:ni|as|ast|asa)\\b', '\\bkapcsold (?:be )?eles'
+    near('\\b(?:rakd|tedd|told|vidd|menjen|kuldd|kirak\\w*|kitesz\\w*|kitol\\w*|put|roll\\w*|bring|migra\\w*|run|futtas\\w*)\\b', LIVE, 40), near(CHANGE, LIVE_ONE), '\\b(?:adj|add|adjatok) ki\\b', '\\bkiad(?:ni|as|ast|asa)\\b', '\\bkapcsold (?:be )?eles',
+    near('\\b(?:rakd|rakj\\w*|tedd|tegy\\w*|kirak\\w*|kite(?:sz|dd|gy|nn)\\w*|oszd meg|megoszt\\w*|(?:share|post) (?!button|icon|link|type|page)|tweet\\b)', '\\b(?:netre|webre|honlapra|weboldalra|facebook\\w*|instagram\\w*|tiktok\\w*|linkedin\\w*|twitter\\w*|social media)\\b', 40)
   ]],
   ['fizetés vagy kreditköltés', [
-    '\\b(?:ki|be|meg|elo)?fizes(?:s|d)\\w*', '\\b(?:ki|be)fizet\\w*', '\\bfizetni\\b', '\\belofizet(?:ni|es\\w* (?:indit|vegy|kot|kapcs))\\w*', '\\bvasarol\\w*', '\\bmegvasarol\\w*', '\\bvegyel\\b', '\\bvedd meg\\b', '\\bmegven\\w*', '\\bmegvesz\\w*',
-    '\\b(?:el)?kolt(?:s|esd|sd|hets|eni)\\w*', '\\bkredit(?:et|bol|jet|jeib|eket)\\b', '\\bpay (?!ment|load|wall|pal)', '\\bpurchas(?:e|ing)\\b', '\\bbuy(?:ing)?\\b(?! (?:now|button|box|page))', '\\bspend\\w*', '\\btop ?up\\b', '\\bhaszno_market_', '\\bsubscribe to\\b', '\\butalj\\w*', '\\brefund (?!page|button|form)', '\\bterits\\w* vissza', '\\bvisszaterit(?:s|en|eni)\\w*'
+    '\\b(?:ki|be|meg|elo)?fizes(?:s|d)\\w*', '\\b(?:ki|be)fizet\\w*', '\\bfizetni\\b', '\\belofizet(?:ni|es\\w* (?:indit|vegy|kot|kapcs))\\w*', '\\bvasarol\\w*', '\\bmegvasarol\\w*', '\\bvegyel\\b(?! fel\\b)', '\\bvedd meg\\b', '\\bmegven\\w*', '\\bmegvesz\\w*',
+    '\\b(?:el)?kolt(?:s|esd|sd|hets|eni)\\w*', '\\bkredit(?:et|bol|jet|jeib|eket)\\b', '\\bpay (?!ment|load|wall|pal)', '\\bpurchas(?:e|ing)\\b', '\\bbuy(?:ing)?\\b(?! (?:now|button|box|page))', '\\bspend\\w*', '\\btop ?up\\b', '\\bhaszno_market_', '\\bsubscribe to\\b', '\\b(?:at)?utal(?:j|d|ni|jatok|jon|jak)\\w*', '\\brefund (?!page|button|form)', '\\bterits\\w* vissza', '\\bvisszaterit(?:s|en|eni)\\w*'
   ]],
-  ['üzenet vevőnek vagy beszállítónak', [near(SEND, PEOPLE), '\\b(?:hirlevelet|newsletter)\\b[^.!?\\n]{0,40}\\b(?:kuld|send)\\w*', '\\b(?:kuld|send)\\w*[^.!?\\n]{0,40}\\b(?:hirlevel|newsletter|kampany|campaign)\\w*']],
+  ['üzenet vevőnek vagy beszállítónak', [
+    near(SEND, PEOPLE), '\\b(?:hirlevelet|newsletter)\\b[^.!?]{0,40}\\b(?:kuld|send)\\w*', '\\b(?:kuld|send)\\w*[^.!?]{0,40}\\b(?:hirlevel|newsletter|kampany|campaign)\\w*',
+    // To anybody: a name or an address says as little of who it is as the app knows.
+    near(SEND, ADDRESS), near('\\b(?:(?:el|ki|meg)?kuld(?:j|d|eni)\\w*|send(?! (?:button|form)))\\b', MAIL, 40), `\\be-?mail (?:to )?(?:${ADDRESS}|(?:him|her|them|all|every\\w*)\\b|(?:the |our |these |those )(?:users?|members?|guests?|people|list|team)\\b)`, '\\bhivd fel\\b(?! a figyel)'
+  ]],
   ['törlés', [
-    '\\b(?:ki|le)?torol\\w*', '\\b(?:ki|le)?torles\\w*', '\\bdelet\\w*', '\\brm -\\w*', '\\btruncat\\w*', '\\bdrop (?:table|database|schema|column|index|the)\\b', '\\bwip(?:e|ing)\\b', '\\bpurg(?:e|ing)\\b', '\\beras(?:e|ing)\\b', '\\bdestroy\\w*', '\\breset --hard\\b', '\\bgit clean\\b', '\\bforce[ -]push\\w*',
-    '\\burits\\w* ki\\b', '\\bkiurit\\w*', '\\bdobd (?:el|ki)\\b', near('\\b(?:tavolit\\w*|eltavolit\\w*|remov\\w*)', '\\b(?:adat\\w*|tabla\\w*|sorok\\w*|fajl\\w*|mappa\\w*|ag(?:at|ak|akat)?|munkafa\\w*|termek\\w*|fiok\\w*|felhasznalo\\w*|data|tables?|rows?|records?|files?|folders?|director(?:y|ies)|branch\\w*|worktrees?|products?|accounts?|users?|backups?)\\b', 40)
+    '\\b(?:ki|le)?torol\\w*', '\\b(?:ki|le)?torl(?:es\\w*|i|ik|om|od|end\\w*)\\b', '\\bdelet\\w*', '\\brm -\\w*', '\\btruncat\\w*', '\\bdrop (?:table|database|schema|column|index|the)\\b', '\\bwip(?:e|ing)\\b', '\\bpurg(?:e|ing)\\b', '\\beras(?:e|ing)\\b', '\\bdestroy\\w*', '\\breset --hard\\b', '\\bgit clean\\b', '\\bforce[ -]push\\w*',
+    '\\burits\\w* ki\\b', '\\bkiurit\\w*', '\\bdobd (?:el|ki)\\b', near('\\b(?:tavolit\\w*|eltavolit\\w*|remov\\w*|get rid of)\\b', '\\b(?:adat\\w*|tabla\\w*|sorok\\w*|fajl\\w*|mappa\\w*|ag(?:at|ak|akat)?|munkafa\\w*|termek\\w*|fiok\\w*|felhasznalo\\w*|data|tables?|rows?|records?|files?|folders?|director(?:y|ies)|branch\\w*|worktrees?|products?|accounts?|users?|backups?)\\b', 40)
   ]],
   ['rendelés', [
-    '\\b(?:meg)?rendel(?:d|j|jel|jen|jek|jetek|ni)\\b', '\\bmegrendel\\w*',
+    '\\b(?:meg|le|be|ujra|utan|elo)?rendel(?:d|j|jel|jen|jek|jetek|junk|ni|jed)\\b(?! (?:\\w+ )?(?:hozza|ala)\\b)', '\\bmegrendel\\w*',
     near(ORDER, '\\b(?:ad(?:d|j|jon|jal|ni) (?:fel|le)|lead(?:ni)?|felad\\w*|tovabbit\\w*|lemond\\w*|mondd le|elutasit\\w*|utasits\\w*|jovahagy\\w*|hagyd jova|teljesit\\w*|modosits\\w*|stornoz\\w*|torol\\w*|szallits\\w*|csomagol\\w*|place|placing|cancel\\w*|approv\\w*|forward\\w*|ship(?:ping)? (?:the|this|all|it)|fulfil\\w*|refund\\w*|reject\\w*)\\b', 40),
-    '\\bstornoz\\w*', '\\bszamlazd\\b', '\\ballits\\w* ki [^.!?\\n]{0,30}szamla\\w*'
+    `${HEAD}(?:re-?)?order(?:ing)? (?:\\d|more|another|some|new|an? |extra|enough|ten|twenty|fifty|a hundred)`, `${HEAD}(?:re-?)?order (?:the|these|those|it|them)\\b(?![^.!?]{0,40}\\b(?:by|in|as|alphabetical\\w*|ascending|descending|first|before|after)\\b)`, `${HEAD}restock (?!page|list|report|alert)`,
+    '\\bstornoz\\w*', '\\bszamlazd\\b', '\\ballits\\w* ki [^.!?]{0,30}szamla\\w*'
   ]],
   // Its name does not say what it does, and the app does not know either: it may push or publish.
-  ['skill vagy perjeles parancs', ['(?:^|\\n)\\s*/[a-z0-9][\\w.:-]*(?=\\s|$)', near(SLASHED, '\\b(?:skill\\w*|slash|perjel\\w*|parancs\\w*|commands?)\\b', 40), near('\\b(?:hasznald|hasznalj\\w*|futtas\\w*|inditsd|use|using|run|invoke)\\b', '\\bskill\\w*', 60)]]
+  ['skill vagy perjeles parancs', ['(?:^|\\n)(?:[-*•] )?/[a-z0-9][\\w.:-]*(?=\\s|$)', near(SLASHED, '\\b(?:skill\\w*|slash|perjel\\w*|parancs\\w*|commands?)\\b', 40), near('\\b(?:hasznald|hasznalj\\w*|futtas\\w*|inditsd|use|using|run|invoke)\\b', '\\bskill\\w*', 60)]]
 ] as const).map(([what, words]) => [what, new RegExp(words.join('|'))] as const)
+
+/** One way of writing it: signs that look the same are the same, nobody's eye passes over a hidden one, and every white space is one
+ *  space. A new line that begins like a new sentence ends the one before. */
+function plainWords(text: string): string {
+  const seen = text.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+  return fold(seen.replace(/\s*[\n\r\u2028\u2029]\s*(?=[\p{Lu}\d\-*•/])/gu, '.\n').replace(/[^\S\n]+|(?<!\.)\n/gu, ' ')).trim()
+}
 
 /** What in a task or a message always takes the owner's yes, in a Hungarian word or two; null: nothing found. A safety net, no
  *  proof: an agent of the owner has the owner's rights, so it is told the rule too (ON_ITS_OWN). */
 export function needsOwner(text: string): string | null {
-  const plain = fold(text)
+  const plain = plainWords(text)
   return ASKED.find(([, words]) => words.test(plain))?.[0] ?? null
 }
 export const BECAUSE = (what: string): string => ` Ez a kapcsolóid mellett is a te döntésed, mert szerepel benne: ${what}.`
@@ -71,13 +99,26 @@ export const mayGoFree = (ask: Pick<BlueMachineAsk, 'action' | 'details'>, alway
 /** Market figures cost credits; reading what is left of them does not. */
 const PAID_TOOL = /^haszno_market_(?!usage$)/
 const PAID_PATH = /^\/api\/data(?:\/|$)/i
+/** One read of the generic tools. estimate=1 only tells the price. A path that cannot be read as it stands may be any. */
+function paidRead(v: unknown): boolean {
+  if (!isObject(v) || typeof v.path !== 'string' || !/^\/[^\s%\\#]*$/.test(v.path)) return true
+  const at = v.path.split('?')[0]!
+  if (/\/\.{0,2}\//.test(`${at.replace(/\/$/, '')}/`)) return true
+  return PAID_PATH.test(at) && !(isObject(v.query) && (v.query.estimate === '1' || v.query.estimate === 'true'))
+}
 /** Whatever the server says of the tool: a call that may spend credits is no free look. */
 export function spendsCredits(name: string, args: Record<string, unknown>): boolean {
   if (PAID_TOOL.test(name)) return true
-  return (name === 'haszno_api_call' || name === 'haszno_api_read') && (typeof args.path !== 'string' || PAID_PATH.test(args.path))
+  if (name !== 'haszno_api_call' && name !== 'haszno_api_read') return false
+  // Several reads at once: one that costs is enough.
+  if (args.calls !== undefined) return !Array.isArray(args.calls) || !args.calls.length || args.calls.some(paidRead) || (args.path !== undefined && paidRead(args))
+  return paidRead(args)
 }
+/** A tool that is new to this app: Haszno writes "Costs 2 Data API credits" into the description of one that does. The price of
+ *  another tool that it names is not its own. */
+const saysItCosts = (tool: ToolDef): boolean => /\bcosts? (?!no\b)(?:[\w-]+ ){0,5}credits?\b/i.test((tool.description ?? '').replace(/haszno_\w+ \([^)]*\)/g, ''))
 /** Runs without a card: the server calls it a read, and nothing above says otherwise. */
-export const freeLook = (tool: ToolDef, args: Record<string, unknown>): boolean => isRead(tool) && !isApiChange(tool.name, args) && !spendsCredits(tool.name, args)
+export const freeLook = (tool: ToolDef, args: Record<string, unknown>): boolean => isRead(tool) && !isApiChange(tool.name, args) && !spendsCredits(tool.name, args) && !saysItCosts(tool)
 
 // ── "Csak néz" ──────────────────────────────────────────────────────────────
 

@@ -1,5 +1,8 @@
 // Every tool of Haszno's as the server named and marked them in December 2026, for the tests that go through all of them.
 // * changes something, ! may take something away; the others are reads by the server's own word.
+// Copied by hand, so a tool that Haszno adds later is not here. One that costs is asked by default all the same: Haszno marks it as
+// no read, and saysItCosts (needs-owner.ts) reads "Costs … credits" in its description. Only a new tool that is marked a read and
+// says nothing of its price would run without a yes; the app cannot know of that one.
 import type { ToolDef } from './logic'
 
 const NAMES = `

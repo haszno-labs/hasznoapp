@@ -270,3 +270,60 @@ test('a loaded recipe stays a stranger\'s words on every level', { skip }, (t) =
     assert.deepEqual(r.did('open'), [], to)
   }
 }))
+
+test('what BLUE sends or starts unread says what still takes the owner\'s yes; what the owner has read is sent as they read it', { skip }, (t) => rig(t, false, async (r) => {
+  await level(r, 'free')
+  const say = (text: string): Promise<unknown> => r.tool('message_machine', { id: agent(1).id, text })
+  await say('Javítsd ki a gombot')
+  await say('Küldd fel a GitHubra')
+  const [ask] = await r.asks()
+  assert.deepEqual([(ask as unknown as { text: string }).text, r.did('send').length], ['Küldd fel a GitHubra', 1])
+  await r.call('blue.answer', ask!.id, true)
+  await until(t, () => r.did('send').length === 2)
+  const [free, read] = r.did('send').map((c) => String(c[2]))
+  assert.match(free!, /^\[BLUE üzenete\] Javítsd ki a gombot\s+A Haszno app szabálya .*Ne pusholj/)
+  assert.equal(read, '[BLUE üzenete] Küldd fel a GitHubra')
+  // The owner sees in the talk what BLUE has said, without the app's own words.
+  assert.doesNotMatch(JSON.stringify((await r.state()).run!.messages), /Ne pusholj/)
+}))
+
+test('while a lower level still stops the agents nothing goes out any more, and a start under way is stopped as well', { skip }, (t) => rig(t, false, async (r) => {
+  for (const to of ['ask', 'look'] as const) {
+    r.knobs.agents = [agent(1), agent(3, { own: true })]
+    r.knobs.hold = Promise.resolve()
+    await level(r, 'free')
+    r.calls.length = 0
+    const start = (name: string): Promise<unknown> => r.tool('start_machine', { kind: 'claude', folder: repoIn(r, `${to}-${name}`), name, task: 'Javítsd ki a gombot' })
+    // Its Enter was pressed right before the switch, and it is on no list yet; the Esc for the other one takes long.
+    let go = (): void => undefined
+    r.knobs.hold = new Promise((done) => { go = done })
+    r.knobs.late = true
+    const under = start('elso')
+    await until(t, () => r.did('open').length === 1)
+    const lowered = r.call('blue.level', to)
+    await until(t, async () => !(await r.state()).machineFree)
+    await r.tool('message_machine', { id: agent(1).id, text: 'Szia' })
+    await start('masodik')
+    assert.deepEqual([r.did('send').length, r.did('open').length, (await r.asks()).length], [0, 1, 0], to)
+    go()
+    await Promise.all([lowered, under])
+    const made = r.knobs.agents.find((a) => a.title === 'elso')!
+    await until(t, () => r.did('interrupt').some((c) => c[1] === made.id))
+    assert.deepEqual(r.did('interrupt').map((c) => c[1]).sort(), [agent(3).id, made.id].sort(), to)
+    r.knobs.late = false
+  }
+}))
+
+test('a member of the team whose start is under way does not begin on „look”', { skip }, (t) => rig(t, false, async (r) => {
+  let go = (): void => undefined
+  const before = (await r.state()).run!.agents.length
+  r.knobs.finding = new Promise((done) => { go = done })
+  const under = r.tool('start_agent', { name: 'Kati', page: 'home', task: 'Írd át a címet' })
+  await until(t, () => r.knobs.sought === true)
+  const lowered = r.call('blue.level', 'look')
+  await until(t, async () => (await r.state()).looksOnly)
+  go()
+  assert.equal((await under).isError, true)
+  await lowered
+  assert.equal((await r.state()).run!.agents.length, before)
+}))
