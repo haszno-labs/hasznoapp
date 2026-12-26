@@ -49,7 +49,7 @@ function useArrived<T extends Element>(): [(node: T | null) => void, boolean] {
 
 export function Answer({ children }: { children: string }): ReactNode {
   const [ref, arrived] = useArrived<HTMLDivElement>()
-  return <div ref={ref} className="min-w-0"><Markdown text={children} appear={arrived} /></div>
+  return <div ref={ref} className="min-w-0"><Markdown text={children} appear={arrived} programs /></div>
 }
 
 /** Under an answer: copy it, or hear it. */

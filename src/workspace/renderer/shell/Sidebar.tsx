@@ -89,8 +89,8 @@ function WorktreeRow({ worktree: w, selected, terminals, onSelect, onRemove }: {
   </div>
 }
 
-/** Plain letter marks instead of the vendors' logos. */
-export function AgentMark({ kind, large }: { kind: 'claude' | 'codex'; large?: boolean }) {
-  return <span role="img" aria-label={KIND_LABEL[kind]} className={cx('grid place-items-center rounded font-semibold', large ? 'size-6 text-xs' : 'size-4 text-[9px]',
+/** Plain letter marks instead of the vendors' logos. inText: before the name itself in a sentence, so only decoration there, and not copied with it. */
+export function AgentMark({ kind, large, inText }: { kind: 'claude' | 'codex'; large?: boolean; inText?: boolean }) {
+  return <span {...(inText ? { 'aria-hidden': true } : { role: 'img', 'aria-label': KIND_LABEL[kind] })} className={cx('place-items-center rounded font-semibold', inText ? 'mr-1 inline-grid align-[2.5px] leading-none select-none' : 'grid', large ? 'size-6 text-xs' : 'size-4 text-[9px]',
     kind === 'claude' ? 'bg-claude/20 text-claude' : 'bg-foreground/15 text-foreground')}>{kind === 'claude' ? 'CC' : 'CX'}</span>
 }

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { BlueApprovals } from '../../approvals'
 import type { BlueMessage } from '../../types'
+import { hideSecrets } from './hide'
+import { cardOf, phoneDetails } from './phone'
 import { mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 import { because, reasonOf, type Why } from './sent'
 
@@ -140,4 +142,74 @@ test('a command that cannot run is a failed answer, and so is one that is no lon
   yes(r, 12, id)
   await until(t, () => !!ack(r, 12))
   assert.deepEqual([ack(r, 12)!.ok, ack(r, 12)!.error, r.did('command').length], [false, 'Ez a kérés már nem érvényes.', 0])
+}))
+
+// ── Which cards reach the phone ─────────────────────────────────────────────
+
+const HASH = '3f2a9c1be07d4456a8b9c0d1e2f3a4b5c6d7e8f9', DIGEST = `${HASH}${HASH.slice(0, 24)}`
+const KEY = 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY'
+
+test('on a card a named commit, a digest and a branch are no key; a bare one is, and so it stays for everybody else', () => {
+  const plain = [`Élesítsd ezt a commitot: ${HASH}`, `commit ${HASH}`, `SHA: ${HASH}`, `bolt@${HASH}`, `https://github.com/a/b/commit/${HASH}`, `kep@sha256:${DIGEST}`,
+    'agent/codex/koronakert-storefront-2026-12-26-17-05', '/home/x/koronakert-storefront-2026-12-26-17-05/web']
+  for (const t of plain) {
+    assert.equal(hideSecrets(t, true), t)
+    assert.match(hideSecrets(t), /\[elrejtve\]/)
+  }
+  for (const t of [`élesítsd ezt: ${HASH}`, `sha256 ${DIGEST}`, KEY, `commit ${KEY}`, `token: ${HASH}`, `jelszó: bolt@${HASH}`, '3f2a9c1b-e07d-4456-a8b9-c0d1e2f3a4b5', `token=koronakert-storefront-2026-12-26-17-05`, 'qwrtzp-bcdfgh-2026-12-26-17-05-xkcdvbn'])
+    assert.match(hideSecrets(t, true), /\[elrejtve\]/, t)
+})
+
+test('a masked card says that something is hidden; without masks the whole card stays away', () => {
+  const details = [{ label: 'Feladat', value: `Használd ezt: ${KEY}` }]
+  assert.equal(cardOf({ details }, true), 'key')
+  const rows = phoneDetails({ details, masks: true }, true)!
+  assert.deepEqual([rows[0]!.label, rows[1]], ['Rejtett rész', { label: 'Feladat', value: 'Használd ezt: [elrejtve]' }])
+  assert.match(rows[0]!.value, /a gépednél olvashatod el/)
+  assert.deepEqual(phoneDetails({ details: [{ label: 'Feladat', value: 'Javítsd' }], masks: true }, true), [{ label: 'Feladat', value: 'Javítsd' }])
+  const why = 'ok '.repeat(300)
+  assert.equal(phoneDetails({ why, details: [], masks: true }, true)!.map((d) => d.value).join(''), why)
+})
+
+/** The run stays the computer's: nothing is written from the phone. */
+async function atComputer(t: TestContext, r: Rig): Promise<void> {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.phone', true)
+  await until(t, () => !!r.phone.state)
+}
+
+test('a start asked in a run begun at the computer is answered on the phone, with what looks like a key masked', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.said = false
+  await atComputer(t, r)
+  const said = (await r.tool('start_machine', { ...START, folder: '/tmp/bolt', task: `Élesítsd: commit ${HASH}, ezzel: ${KEY}` })).content[0]!.text!
+  assert.match(said, /on the owner's phone too.*itt a kártyán/)
+  const [ask] = await r.asks()
+  await until(t, () => r.phone.state!.asks.some((a) => a.id === ask!.id))
+  const far = r.phone.state!.asks[0]!
+  assert.equal(far.details[0]!.label, 'Rejtett rész')
+  assert.ok(far.details.some((d) => d.value === `Élesítsd: commit ${HASH}, ezzel: [elrejtve]`))
+  assert.equal(JSON.stringify(r.phone.state).includes(KEY), false)
+  assert.equal('masks' in far, false)
+  assert.notEqual((await r.state()).run!.phone, true)
+  yes(r, 11, ask!.id)
+  await until(t, () => !!ack(r, 11))
+  // The agent gets the whole task.
+  assert.deepEqual([ack(r, 11)!.ok, (r.did('open')[0]![1] as { task: string }).task.includes(KEY)], [true, true])
+}))
+
+test('BLUE hears where the card stands, and why it is not on the phone', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.said = false
+  const text = async (name: string, args: Record<string, unknown>): Promise<string> => { const s = await r.tool(name, args); assert.equal(s.isError, undefined, s.content[0]?.text); return s.content[0]!.text! }
+  const start = { ...START, folder: '/tmp/bolt' }
+  assert.match(await text('start_machine', start), /only at the computer, because BLUE on the phone is switched off.*csak a gépeden/)
+  await r.call('blue.machineTerminal', true)
+  await r.call('blue.phone', true)
+  await until(t, () => !!r.phone.state)
+  assert.match(await text('start_machine', { ...start, name: 'Kettes' }), /„Telefonról is irányíthatja a gépet” is off/)
+  await r.call('blue.machinePhone', true)
+  // A command goes whole or not at all.
+  assert.match(await text('run_command', { command: `echo ${KEY}`, folder: '~', why: 'Kell.' }), /looks like a key/)
+  assert.match(await text('message_machine', { id: 'tmux:default:%1', text: 'Folytasd' }), /itt a kártyán/)
+  await settle()
+  assert.equal(JSON.stringify(r.phone.state).includes(KEY), false)
 }))

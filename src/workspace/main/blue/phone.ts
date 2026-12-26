@@ -118,6 +118,8 @@ export interface PhoneState {
 export type PhoneView = Omit<PhoneState, 'shops' | 'messages'> & { messages: (PhoneState['messages'][number] & { file?: true })[] }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
+/** masks: what looks like a key in it may be left out, with a row that says so. Without it the whole card stays at the computer. Never sent itself. */
+export type CardAsk = PhoneAsk & { masks?: true }
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). slash: the owner picked a command of the lists; text is /name or /name args, ask the agent, or null for BLUE. */
@@ -154,17 +156,42 @@ const numbered = (label: string, text: string): PhoneAsk['details'] => pieces(te
 
 /** The facts of an ask as the phone shows them. Only what it can show whole, word for word, may be answered there; null: it
  *  waits at the computer. A long task goes in several rows. */
-export function phoneDetails(a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): PhoneAsk['details'] | null {
-  if (a.details.some((d) => d.label.length > LABEL_MAX)) return null
+export function phoneDetails(a: Pick<CardAsk, 'details' | 'masks'> & Partial<PhoneAsk>, sawMachine: boolean): PhoneAsk['details'] | null {
+  const card = cardOf(a, sawMachine)
+  return typeof card === 'string' ? null : card
+}
+const HIDDEN_ROW = { label: 'Rejtett rész', value: 'Ami itt [elrejtve], az kulcsnak vagy jelszónak látszik, ezért nem került a telefonra. Az egészet a gépednél olvashatod el.' }
+const LONG_WHY = 'Hogy miért kéri, azt lejjebb, a „Miért” sorban olvashatod.'
+const WHY_MAX = 600
+/** A reason longer than its place on the card becomes a row of it. */
+const longWhy = (a: Pick<CardAsk, 'masks'> & Partial<PhoneAsk>): boolean => a.masks === true && (a.why?.length ?? 0) > WHY_MAX
+/** …or why it stays at the computer: something in it looks like a key, or it is too long. */
+export function cardOf(a: Pick<CardAsk, 'details' | 'masks'> & Partial<PhoneAsk>, sawMachine: boolean): PhoneAsk['details'] | 'key' | 'long' {
+  if (a.details.some((d) => d.label.length > LABEL_MAX)) return 'long'
+  if (a.masks) {
+    let hid = [a.title, a.why].some((t) => t && hideSecrets(t) !== t)
+    // Each looked at whole and behind its label, as below.
+    const mask = (d: PhoneAsk['details'][number]): PhoneAsk['details'][number] => {
+      const whole = `${d.label}: ${d.value}`, left = hideSecrets(whole, true)
+      if (left === whole) return d
+      hid = true
+      return { ...d, value: left.startsWith(`${d.label}: `) ? left.slice(d.label.length + 2) : '[elrejtve]' }
+    }
+    const rows = [...(longWhy(a) ? [{ label: 'Miért', value: a.why! }] : []), ...a.details].map(mask)
+    return rowsOf(hid ? [HIDDEN_ROW, ...rows] : rows)
+  }
   // Looked at whole, before it is cut: half a key no longer looks like one.
-  if (sawMachine && a.details.some((d) => hideSecrets(`${d.label}: ${d.value}`) !== `${d.label}: ${d.value}`)) return null
-  const rows = a.details.flatMap((d) => numbered(d.label, d.value))
+  if (sawMachine && a.details.some((d) => hideSecrets(`${d.label}: ${d.value}`, true) !== `${d.label}: ${d.value}`)) return 'key'
+  return rowsOf(a.details)
+}
+function rowsOf(details: PhoneAsk['details']): PhoneAsk['details'] | 'long' {
+  const rows = details.flatMap((d) => numbered(d.label, d.value))
   if (rows.length <= ROWS_MAX) return rows
   // Many short rows: one after the other they take less room.
-  const all = numbered('Részletek', a.details.map((d) => `${d.label}: ${d.value}`).join('\n\n'))
-  return all.length <= ROWS_MAX ? all : null
+  const all = numbered('Részletek', details.map((d) => `${d.label}: ${d.value}`).join('\n\n'))
+  return all.length <= ROWS_MAX ? all : 'long'
 }
-export const fitsPhone = (a: Pick<PhoneAsk, 'details'>, sawMachine: boolean): boolean => phoneDetails(a, sawMachine) !== null
+export const fitsPhone = (a: Pick<CardAsk, 'details' | 'masks'> & Partial<PhoneAsk>, sawMachine: boolean): boolean => phoneDetails(a, sawMachine) !== null
 
 /** Stands for words that stay on the computer. */
 export const KEPT_HERE = 'BLUE ebben a futásban a gépen is dolgozott, ezért ezt a szöveget csak a gépnél olvashatod.'
@@ -183,7 +210,7 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
 /** questions: other agents' questions that BLUE has left to the owner. They are answered at the computer.
  *  run: null when there is none, or when it belongs to another key. words: the owner's second switch, see pictureCaption. pulls: the names of the repositories may go.
  *  past: runs of this account that are over, oldest first. */
-export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; pulls?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly PhoneAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string; account?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[]; /** Of BLUE itself. */ context?: ContextUse }): PhoneView {
+export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; pulls?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly CardAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string; account?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[]; /** Of BLUE itself. */ context?: ContextUse }): PhoneView {
   const r = o.run
   const here = (o.asks ?? []).flatMap((a) => {
     const details = phoneDetails(a, r?.sawMachine === true)
@@ -241,7 +268,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     // BLUE's own words: they stay here when its summary does. None lies ready while something waits for the owner's yes or answer.
     ...(r?.prompts?.length && !kept && !o.approvals && !o.asks?.length && !o.questions?.length ? { prompts: r.prompts.slice(0, 3) } : {}),
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length + (o.questions?.length ?? 0),
-    asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: out(a.why, 600), risk: a.risk, details: a.details }))
+    asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: longWhy(a) ? LONG_WHY : out(a.why, WHY_MAX), risk: a.risk, details: a.details }))
   }
 }
 

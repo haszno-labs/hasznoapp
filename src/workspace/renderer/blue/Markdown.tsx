@@ -2,7 +2,8 @@
 import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { cx } from '../shell/ui'
-import { parse, textOf, tokens, type Block, type Inline } from './markdownTree'
+import { AgentMark } from '../shell/Sidebar'
+import { parse, textOf, tokens, withPrograms, type Block, type Inline } from './markdownTree'
 import { IconBtn } from './parts'
 
 const COLOUR = { '': undefined, str: 'text-code-str', com: 'text-muted-foreground italic', kw: 'text-code-kw' }
@@ -16,6 +17,8 @@ function spans(nodes: Inline[], inLink?: boolean): ReactNode[] {
   return nodes.map((n, i) => {
     if (n.t === 'text') return n.v
     if (n.t === 'code') return <code key={i} className="rounded-sm bg-secondary px-1 py-0.5 font-mono text-[0.875em]">{n.v}</code>
+    // One piece: the mark never stands at the end of a line without its word.
+    if (n.t === 'program') return <span key={i} className="whitespace-nowrap"><AgentMark kind={n.kind} inText />{n.v}</span>
     if (n.t === 'link') {
       if (inLink) return <span key={i}>{spans(n.c)} ({n.url})</span>
       const label = textOf(n.c)
@@ -71,9 +74,9 @@ function block(b: Block, key: number, delay?: number): ReactNode {
   }
 }
 
-/** appear: the outermost blocks come in one after the other, all of them within 600 ms. */
-export const Markdown = memo(function Markdown({ text, appear }: { text: string; appear?: boolean }) {
-  const tree = useMemo(() => parse(text), [text])
+/** programs: the mark of Codex and Claude Code before their names. appear: the outermost blocks come in one after the other, all of them within 600 ms. */
+export const Markdown = memo(function Markdown({ text, appear, programs }: { text: string; appear?: boolean; programs?: boolean }) {
+  const tree = useMemo(() => programs ? withPrograms(parse(text)) : parse(text), [text, programs])
   const step = Math.min(90, 400 / Math.max(1, tree.length - 1))
   return <div className="flex min-w-0 flex-col gap-3 text-base leading-7 select-text [overflow-wrap:anywhere]">
     {tree.map((b, i) => block(b, i, appear ? Math.round(i * step) : undefined))}

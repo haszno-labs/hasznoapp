@@ -48,7 +48,7 @@ import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, Pan
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner, type Taken } from './owner'
-import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
+import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { createFiles, fetchOwnerFile, FILES_MAX, fileNote, handedNote, lostNote, lostWords, PART_CHARS, readFile, type SentFile } from './phone-file'
 import { triesForPhone, tryOf, verdictMessage, withTry } from './tries'
@@ -184,7 +184,7 @@ const unfinished = (s: { state: StepState }): boolean => s.state === 'waiting' |
 interface Act { era: number; at: number; same: string; title: string; said: string; /** unread: the owner has not seen its words. */ go(m: Machine, unread: boolean): Promise<string> }
 
 /** An ask as the phone gets it. plain: its rows while the second switch is off, when they differ. */
-type FarAsk = PhoneAsk & { plain?: PhoneAsk['details'] }
+type FarAsk = CardAsk & { plain?: PhoneAsk['details'] }
 
 export interface BlueDeps {
   access: HasznoAccess
@@ -1239,7 +1239,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}.${inFolder ? ` ${noTree(stands)?.line ?? ''} ${DIRECT_TOLD}`.replace(/ +/g, ' ') : ''} You will be told once when it stops working; do not poll.`
     // A rule of the owner covers a plain start only, one in the owner's own folder that BLUE wants there never, and none where git did not say how it stands.
-    }, asked || direct || profile || (account && !anyAccount()) || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, profile || (account && !anyAccount()) ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
+    }, asked || direct || profile || (account && !anyAccount()) || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { masks: true, title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, profile || (account && !anyAccount()) ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
   }
 
   // ── Terminals ───────────────────────────────────────────────────────────
@@ -1437,7 +1437,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const direct = steps.filter((s) => s.inFolder).map((s) => s.name)
         return runPlan(title, steps).then((said) => said && direct.length ? `${said} ${direct.join(', ')}: ${DIRECT_TOLD}` : said)
       }, undefined,
-      { title: heading, why: `${why}${left ? LEFT : ''}${blind}${late}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }), warning), left ? LEFT_TOLD : '')
+      { masks: true, title: heading, why: `${why}${left ? LEFT : ''}${blind}${late}${covers}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }), warning), left ? LEFT_TOLD : '')
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
     const plan = run()?.plan
@@ -1611,8 +1611,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       card = { id: randomUUID(), at: now() }
       const heading = `A terv folytatása: ${title}`
       const full = `${why} A hátralévő lépések csak az új igeneddel indulnak el.`
-      // The app's own reasons and BLUE's names and folders; a reason too long for the phone waits for the computer.
-      if (full.length <= 600) farAsks.set(card.id, { id: card.id, title: heading, why: full, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) })
+      // The app's own reasons and BLUE's names and folders.
+      farAsks.set(card.id, { masks: true, id: card.id, title: heading, why: full, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) })
       newAsk({ id: card.id, kind: 'machine', action: 'plan', title: heading, why: full, risk: 'normal', details: [], steps })
     },
     unask() {
@@ -1902,7 +1902,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (far && ask.action === 'choose') wordy.add(id)
     newAsk({ id, kind: 'machine', ...ask })
     // It may take the owner an hour: the rest of the work does not stand still for it.
-    return ok('The owner sees it and decides, on the computer or the phone. You will be told; do not send it again. Go on now with everything that does not need this answer; end your turn when nothing else is left.')
+    return ok('The owner sees it and decides. You will be told; do not send it again. Go on now with everything that does not need this answer; end your turn when nothing else is left.' + whereSeen(id))
   }
   /** What a yes to an open ask would count towards a rule. */
   const askRules = new Map<string, RuleAsk>()
@@ -2093,7 +2093,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     letters.set(ask, { at: now(), to })
     // Shop data holds strangers' words, and the other agents can run commands: then the owner reads each message first.
     const rule = to && ruleAsk('message', to.kind, to.folder, to.own)
-    const far: PhoneAsk = { id: ask.id, title: 'Üzenet egy másik ügynöknek', why: 'BLUE ezt küldené el neki. Ha igent mondasz, az az ügynök megkapja, és dolgozhat rajta.', risk: 'normal',
+    const far: CardAsk = { masks: true, id: ask.id, title: 'Üzenet egy másik ügynöknek', why: 'BLUE ezt küldené el neki. Ha igent mondasz, az az ügynök megkapja, és dolgozhat rajta.', risk: 'normal',
       details: [{ label: 'Ügynök', value: to ? farName(to) : farSpace(ask.agent.slice(4)) }, { label: 'Üzenet', value: shown || ask.text }] }
     const by: ApprovalFrom | null = needsOwner(ask.text) ? null : covered(to) ? 'plan' : saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : rule && ruled(rule) ? 'rule' : null
     if (by && trace.free(ask, by)) {
@@ -2109,7 +2109,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (rule) askRules.set(ask.id, rule)
     farAsks.set(ask.id, far)
     newAsk(ask)
-    return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.')
+    return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.' + whereSeen(ask.id))
   }
   const failedTo = (to: string, err: unknown): string => notSure(err) ? `Nem biztos, hogy az üzenet megérkezett (${to}). ${whyOf(err) === 'mailed' ? 'A következő lépésénél még megkaphatja, ne küldd újra.' : 'Nézd meg a paneljét, mielőtt újra küldöd.'}`
     : `Az üzenet nem ment el (${to}): ${err instanceof Error ? err.message : 'ismeretlen hiba'}${whyOf(err) === 'left' ? ' Lehet, hogy mégis ott van, ezért ne küldd újra, hanem szólj a tulajdonosnak, hogy nézze meg.' : ''}`
@@ -2998,7 +2998,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const ask = askOf(tool, [...facts, ...details], why, randomUUID(), new Date(now()).toISOString(), args)
     frozen.set(ask.id, { run: r.id, account: saved.account!, args: JSON.stringify(args), same })
     newAsk(ask)
-    return ok('The owner sees it and decides. You will be told the outcome; do not send it again. Go on now with everything that does not need it; end your turn when nothing else is left.')
+    return ok('The owner sees it and decides. You will be told the outcome; do not send it again. Go on now with everything that does not need it; end your turn when nothing else is left.' + whereSeen(ask.id))
   }
   /** A draft save that could take out what BLUE has read: the owner reads it first. An outside address is loaded by whoever opens
    *  the draft, and an article is a new way for the words of the owner's other agents. */
@@ -4386,17 +4386,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The cards of tidy.ts hold other agents' words, so the phone gets them with the second switch only; between two tasks too. */
   const tidyAfar = (key: string): boolean => (saved.account === account(key) ? phoneWords() : idleAfar(key) && saved.machinePhoneWords === saved.machinePhone)
   /** What the phone shows of an ask and may answer; the agents' asks only while the owner's switch holds. */
-  const phoneAsk = (a: BlueAsk): PhoneAsk | undefined => {
+  const phoneAsk = (a: BlueAsk): CardAsk | undefined => {
     if (a.kind === 'haszno') return a
-    const far = afar() && (phoneWords() || !wordy.has(a.id)) ? farAsks.get(a.id) : undefined
+    // Also in a run begun at the computer: the switch is the owner's yes to deciding from there.
+    const far = fromAfar() && (phoneWords() || !wordy.has(a.id)) ? farAsks.get(a.id) : undefined
     if (!far) return
     const { plain, ...ask } = far
     return plain && !phoneWords() ? { ...ask, details: plain } : ask
   }
+  /** For BLUE, so that it does not send the owner to the wrong place: where the card of this ask stands. */
+  function whereSeen(id: string): string {
+    const here = (why: string): string => ` Its card is only at the computer, because ${why}. If you mention it, say „csak a gépeden” and why; never that it can be answered on the phone.`
+    const at = asks.findIndex((a) => a.id === id), ask = asks[at]
+    if (!ask) return ''
+    if (!saved.phone) return here('BLUE on the phone is switched off')
+    if (phone?.status().link !== 'connected') return here('the app has no connection to the phone page now')
+    if (ask.kind !== 'haszno' && !fromAfar()) return here('the switch „Telefonról is irányíthatja a gépet” is off in BLUE\'s settings')
+    const shown = phoneAsk(ask)
+    if (!shown) return here(farAsks.has(id) ? 'it holds words from another agent\'s screen, and „A telefonon BLUE válaszai is olvashatók” is off' : 'this kind is decided there only')
+    const card = cardOf(shown, run()?.sawMachine === true)
+    if (card === 'key') return here('something in it looks like a key or a password')
+    if (card === 'long') return here('it is too long for the phone')
+    const first = [...[...starts.values()].flatMap((s) => startForPhone(s) ?? []), ...asks.slice(0, at).flatMap((a) => phoneAsk(a) ?? [])].filter((a) => fitsPhone(a, run()?.sawMachine === true)).length
+    if (first + (grantNow() ? 1 : 0) >= PHONE_ASKS) return ' Its card is at the computer now, and comes to the phone once the owner has answered earlier ones there. If you mention it, say that.'
+    return ' Its card is on the owner\'s phone too, and can be answered in either place. If you mention it, say „itt a kártyán”; never that it waits only in the app or at the computer.'
+  }
   /** An agent of the team that has not begun, as the phone may decide it. A sign-in, a used-up limit, an unknown question and
    *  trust in the whole home folder stay at the computer. */
   function startForPhone(s: BlueStart): PhoneAsk | undefined {
-    if (!afar()) return
+    if (!fromAfar()) return
     const who = { label: 'Ügynök', value: s.agent === BLUE_ID ? 'BLUE' : phoneWords() ? s.name : 'BLUE egyik ügynöke' }
     // A folder whose name is partly hidden cannot be judged from there.
     if (s.kind === 'trust' && s.folder && !s.home && !s.folder.includes('[elrejtve]')) return { id: s.id, title: 'Megbízol ebben a mappában?', risk: 'normal', details: [who, { label: 'Mappa', value: s.folder }],
@@ -4603,7 +4621,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (namesAgent(ask)) heardOthers()
     if (ask.kind === 'haszno') return decide(ask, what!, yes)
     // As the run stands now: a phone message or shop data since the card counts for no rule.
-    if (rule && saved.account) keeper[yes ? 'yes' : 'no'](saved.account, { ...rule, phone: run()?.phone === true, sawShopData: run()?.sawShopData === true })
+    if (rule && saved.account) keeper[yes ? 'yes' : 'no'](saved.account, { ...rule, phone: from === 'phone' || run()?.phone === true, sawShopData: run()?.sawShopData === true })
     if (rule) changed()
     if (yes && ask.kind === 'machine' && ask.action === 'plan') planAfar = from === 'phone'
     if (rest) {
