@@ -1,4 +1,5 @@
-// How full the context of a Claude Code or Codex is, from the program's own record: two numbers, never a word of what was said.
+// How full the context of a Claude Code or Codex is, and which tool it is in now, from the program's own record: two numbers and
+// a name, never a word of what was said.
 import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
 import { isObject } from './logic'
@@ -87,21 +88,73 @@ export function createContextReader(windows: string): (file: string, kind: 'clau
   }
 }
 
+/** The tool that has been called and has not come back: undefined when there is none. Of several at once the newest. */
+export function toolIn(lines: readonly string[], kind: 'claude' | 'codex'): string | undefined {
+  const back = new Set<unknown>()
+  /** Claude Code writes the parts of one answer on lines of their own. */
+  let answer: unknown
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!
+    if (!(kind === 'claude' ? /"type":"(?:user|assistant)"/ : /"type":"(?:response_item|event_msg)"/).test(line)) continue
+    const d = parsed(line)
+    if (!d || d.isSidechain) continue
+    if (kind === 'claude') {
+      const m = isObject(d.message) ? d.message : null, parts = (Array.isArray(m?.content) ? m.content as unknown[] : []).filter(isObject)
+      if (d.type === 'user') {
+        const results = parts.filter((p) => p.type === 'tool_result')
+        // Its own words, or what stopped it: what was called before is over.
+        if (!results.length) { if (d.isMeta) continue; return undefined }
+        for (const p of results) back.add(p.tool_use_id)
+      } else if (d.type === 'assistant') {
+        if (answer !== undefined && answer !== m?.id) return undefined
+        answer = m?.id ?? null
+        for (const p of parts.reverse()) if (p.type === 'tool_use' && !back.has(p.id)) return nameOf(p.name)
+      }
+    } else {
+      const p = isObject(d.payload) ? d.payload : null, type = p?.type
+      if (!p || typeof type !== 'string') continue
+      if (/^(?:function|custom_tool)_call_output$/.test(type)) back.add(p.call_id)
+      else if (/^(?:function|custom_tool|local_shell)_call$/.test(type)) { if (!back.has(p.call_id)) return nameOf(type === 'local_shell_call' ? 'shell' : p.name) }
+      else if (type === 'message' || /^(?:user_message|agent_message|(?:task|turn)_(?:started|complete|aborted))$/.test(type)) return undefined
+    }
+  }
+  return undefined
+}
+/** As the server takes it. */
+const nameOf = (v: unknown): string | undefined => typeof v === 'string' && /^[A-Za-z][\w.-]{0,119}$/.test(v) ? v : undefined
+
+/** The end of a record is read anew only when it has grown. */
+export function createToolReader(): (file: string, kind: 'claude' | 'codex') => Promise<string | undefined> {
+  const known = new Map<string, { size: number; at: number; tool: string | undefined }>()
+  return async (file, kind) => {
+    const { size, mtimeMs: at } = await stat(file), last = known.get(file)
+    if (last?.size === size && last.at === at) return last.tool
+    const f = await open(file, 'r')
+    try {
+      const tool = toolIn(await tail(f, size, TAILS[0]!), kind)
+      if (known.size > 100) known.clear()
+      known.set(file, { size, at, tool })
+      return tool
+    } finally { await f.close() }
+  }
+}
+
 /** Of the panels, read in the background a few at a time: the phone never waits for it. */
-export function createContexts<T extends { id: string }>(deps: { read(a: T): Promise<ContextUse | undefined>; now(): number }) {
-  const kept = new Map<string, { at: number; use: ContextUse | undefined }>()
+export function createContexts<T extends { id: string }, V = ContextUse>(deps: { read(a: T): Promise<V | undefined>; now(): number; /** So long what was read counts as new. */ freshMs?: number }) {
+  const freshMs = deps.freshMs ?? FRESH_MS
+  const kept = new Map<string, { at: number; use: V | undefined }>()
   const reading = new Set<string>()
   return {
     /** list: with a key each, which is another one when another agent runs in the same panel. */
     refresh(list: readonly { key: string; agent: T }[]): void {
       for (const key of kept.keys()) if (!list.some((x) => x.key === key)) kept.delete(key)
-      const old = list.filter(({ key }) => !reading.has(key) && deps.now() - (kept.get(key)?.at ?? -Infinity) >= FRESH_MS)
+      const old = list.filter(({ key }) => !reading.has(key) && deps.now() - (kept.get(key)?.at ?? -Infinity) >= freshMs)
         .sort((a, b) => (kept.get(a.key)?.at ?? 0) - (kept.get(b.key)?.at ?? 0))
       for (const { key, agent } of old.slice(0, Math.max(0, AT_ONCE - reading.size))) {
         reading.add(key)
         void deps.read(agent).catch(() => undefined).then((use) => { kept.set(key, { at: deps.now(), use }) }).finally(() => reading.delete(key))
       }
     },
-    last: (key: string): ContextUse | undefined => kept.get(key)?.use
+    last: (key: string): V | undefined => kept.get(key)?.use
   }
 }

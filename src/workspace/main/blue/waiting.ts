@@ -186,6 +186,9 @@ export function wants(screen: string): Wants | null {
   return { kind: 'question', text: tidy(said.slice(first)) }
 }
 
+/** Claude Code is in the middle of a turn: so it says under its input line. */
+export const isBusy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
+
 /** What stands on Claude Code's screen instead of its first work. trust: it asks about a folder; steps: how many lines down (or up) from the marked choice "Yes" is. */
 export type StartAsk = { kind: 'trust'; text: string; folder: string | null; home: boolean; steps: number } | { kind: 'login' | 'limit' | 'question'; text: string }
 
@@ -199,7 +202,7 @@ const LIMIT = /^(?:you[’']ve hit your\b.*\blimit|(?:\w+ )?(?:usage|session|wee
 /** given: the goal has reached Claude Code. Then only what it says itself counts (its lines carry a sign), not words of the goal. */
 export function startAsk(screen: string, given: boolean): StartAsk | null {
   const raw = screen.split('\n').filter((l) => l.trim()).slice(-24)
-  if (raw.slice(-8).some((l) => /esc to interrupt/.test(l))) return null
+  if (isBusy(screen)) return null
   const lines = raw.map((l) => l.replace(/^[\s│|]+|[\s│|]+$/g, ''))
   if (!given) {
     const at = lastWhere(lines, (l) => TRUST.test(l))

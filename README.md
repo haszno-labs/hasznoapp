@@ -148,6 +148,8 @@ A többi ügynök parancsokat futtathat a gépeden, BLUE pedig idegen szövegeke
 A kapcsoló a **BLUE csapata** oldalon van, az **Egész gép** kapcsolótól külön. Bekapcsolva a [haszno.com/app/blue](https://haszno.com/app/blue)
 oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot.
 
+- **Ha BLUE hibával áll meg** (elfogyott a Claude-előfizetésed kerete, a Claude nem elérhető, a Claude Code nincs bejelentkezve), a chatben megírja az app, mi történt és mit tehetsz, és BLUE nem látszik tovább dolgozónak.
+  Ehhez legalább 2.1.78-as Claude Code kell; a már futó feladatnál a következő indításától él.
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
   Közben egy kérést nyitva tart, amelyre a haszno.com azonnal válaszol, ha írtál; ebben a kérésben és a válaszában nincs üzenet, csak annyi, hogy van-e mit lekérni.
   Amíg a telefonos oldal nyitva van, egy ügynök kérdése is pár másodperc után megjelenik rajta, egyébként egy perc után. Ha BLUE az ügynökök kérdéseire is válaszol, ez arra igaz, amiről mindenképp te döntesz.
@@ -165,7 +167,7 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   tartozik, amellyel bekapcsoltad). Bekapcsolva a telefonos üzenet után is látja és vezetheti a többi ügynököt. Minden változtatást te hagysz jóvá, a
   telefonon is, a hosszú feladatokat több sorban, egészben; ha egy ügynök nem indul el, vagy megkérdezi, megbízol-e a mappában, arra is ott válaszolhatsz. BLUE válasza egy másik ügynök kérdésére csak a következő kapcsolóval hagyható jóvá a telefonon. Ami így sem fér ki (kb. 10 000 karakter felett), vagy kulcsnak látszó szöveg van benne, a gépnél vár, és BLUE közben a többi munkával halad. A telefon a kért műveletet mutatja, és azt, hány ügynök
   dolgozik, pihen vagy vár rád (név és szöveg nélkül); a képernyőjük utolsó sorát és a beszélgetésüket csak a következő kapcsolóval, és miután BLUE a gépen dolgozott, a válaszai és az összefoglalója csak a gépnél olvashatók. Egy-egy ügynököt a telefonról le is állíthatsz: egy panel Esc-et kap és nyitva marad, BLUE csapatának tagja és az fcc-worker befejezi a munkát.
-- **A telefonon BLUE válaszai is olvashatók** (az előző kapcsoló alatt, csak azzal együtt, alapból ki, ugyanahhoz a kulcshoz kötve). Bekapcsolva ezek, a többi ügynök neve, a projektjük neve és a képernyőjük utolsó sora
+- **A telefonon BLUE válaszai is olvashatók** (az előző kapcsoló alatt, csak azzal együtt, alapból ki, ugyanahhoz a kulcshoz kötve). Bekapcsolva ezek, a többi ügynök neve, a projektjük neve, a képernyőjük utolsó sora és annak az eszköznek a neve, amelyet épp használnak (például Read vagy Bash, a tartalma nélkül)
   a telefonon is látszanak, így a haszno.com-on át olyan szöveg is kikerülhet, amit BLUE a gépeden olvasott. Átmegy a projektjeid neve, GitHub-tárolója és ága is, és az, hogy mennyi munka nincs bennük commitolva vagy feltöltve.
   Látod a többi ügynök nevét és azt a kérdésüket is, amely legalább egy perce áll, és válaszolni is tudsz rá: a válaszod annak az ügynöknek a beviteli
   sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. A telefonról olyan panelnek is írhatsz, amelyik nem kérdez: az „A tulajdonos üzenete telefonról:” kezdetet kap. Engedélykérésre csak a következő kapcsolóval lehet a telefonról válaszolni. A **+** gombbal projektet is

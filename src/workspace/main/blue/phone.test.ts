@@ -466,6 +466,15 @@ test('an older server that knows nothing of contexts and places still gets the p
   assert.deepEqual([t.sent[0]!.body.state!.panels![0]!.place, t.sent.at(-1)!.body.state!.panels, t.phone.status().link], ['server', [{ name: 'Ablak', state: 'working' }], 'connected'])
 })
 
+test('an older server that does not know what a panel does now still gets the panels', async () => {
+  const t = rig()
+  t.panels = [{ name: 'Ablak', state: 'working', tool: 'Read', place: 'server' }]
+  t.respond = (s) => s.body.state?.panels?.some((p) => p.tool) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(10)
+  assert.deepEqual([t.sent[0]!.body.state!.panels![0]!.tool, t.sent.at(-1)!.body.state!.panels, t.phone.status().link], ['Read', [{ name: 'Ablak', state: 'working', place: 'server' }], 'connected'])
+})
+
 test('an older server that refuses the cards of finished work still gets the rest, and a picture is named once it is there', async () => {
   const card = { id: B, from: 'BLUE', title: 'Kész', live: false, when: 'Holnap.', picture: A, steps: [] }
   const old = rig()

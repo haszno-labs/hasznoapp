@@ -614,8 +614,10 @@ test('the owner\'s stop at the computer, and the end of the run, stop it too', {
   await go()
   await r.call('blue.stop')
   await until(t, () => lines(r.box, 'calls').filter((l) => l.startsWith('stop ')).length === 2)
-  const saved = parseSaved(readFileSync(path.join(r.box, 'blue', 'state.json'), 'utf8'))
-  assert.equal(saved.past.at(-1)!.workflow!.state, 'stopped')
+  // Written in the background: a busy computer may not have it on the disk yet.
+  const past = (): ReturnType<typeof parseSaved>['past'] => parseSaved(readFileSync(path.join(r.box, 'blue', 'state.json'), 'utf8')).past
+  await until(t, () => past().length > 0)
+  assert.equal(past().at(-1)!.workflow!.state, 'stopped')
 }))
 
 test('after a restart of the app its agents are ended, and BLUE hears of it', { skip }, (t) => rig(t, false, async (r) => {

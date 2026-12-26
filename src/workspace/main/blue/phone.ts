@@ -271,7 +271,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   while (state.asks.length && tooBig()) { state.asks.pop(); state.approvals++ }
   // Too big, the server takes nothing, and not even a stop would get here. These can be answered at the computer as well.
   for (let i = (state.questions?.length ?? 0) - 1; i >= 0 && tooBig(); i--) state.questions = state.questions!.map(({ options, ...q }, j) => j === i ? options ? withoutOptions(q, 300) : { ...q, text: q.text && cut(q.text, 300) } : options ? { ...q, options } : q)
-  if (state.panels && tooBig()) state.panels = state.panels.map(({ project: _project, doing: _doing, ...p }) => p)
+  if (state.panels && tooBig()) state.panels = state.panels.map(({ project: _project, doing: _doing, tool: _tool, ...p }) => p)
   return state
 }
 
@@ -346,6 +346,7 @@ export interface Phone {
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ repos: _repos, ...s }) => s,
+  (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ tool: _tool, ...p }) => p) } : {}) }),
   (s) => ({ ...s, agents: s.agents.map(({ context: _context, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ context: _context, place: _place, ...p }) => p) } : {}) }),
   ({ tries: _tries, ...s }) => s,
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ chat: _chat, ...p }) => p) } : {}), ...(s.questions ? { questions: s.questions.map(({ agent: _agent, ...q }) => q) } : {}) }),
@@ -364,9 +365,9 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first twelve came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first thirteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 12
+const FREE = 13
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }

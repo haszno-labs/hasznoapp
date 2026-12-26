@@ -49,6 +49,7 @@ import { createProductPictures } from './product-picture'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
+import { tellsFailure, turnError } from './turn-errors'
 import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
@@ -61,7 +62,7 @@ import type { RuleAsk } from './rules'
 import { scheduledGoal } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
-import { startAsk } from './waiting'
+import { isBusy, startAsk } from './waiting'
 import { createWatch } from './watch'
 import { createWork, forBlue, noTree, placeIn, type Stand } from './work'
 
@@ -232,7 +233,9 @@ function freeMemory(): number | null {
 interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE that went into the chat: the time of its file, and when that was looked at. */ answeredAt: number; shownAt: number; reported: boolean; nudged: boolean
   /** When it was started, or its last start question went away. */ since: number
   /** Its goal has reached Claude Code. */ given: boolean
-  /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean }
+  /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean
+  /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
+  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean }
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
@@ -409,8 +412,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // ── Agents ──────────────────────────────────────────────────────────────
 
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
-    const claude = await deps.find('claude')
+    const mine = saved.run?.id, claude = await deps.find('claude'), tells = claude !== null && await tellsFailure(claude)
     const r = saved.run
+    if (r?.id !== mine) throw new UserError('Ez a feladat közben véget ért.')
     if (!claude || !panels || !gate || !r) throw new UserError('A Claude Code nem található ezen a gépen.')
     const dir = dirOf(r.id, agent.id)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -424,6 +428,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     rmSync(path.join(dir, 'ready'), { force: true })
     // What BLUE wrote at the end of its turn: before "done", so that it is there when the app looks.
     if (agent.id === BLUE_ID) settings.hooks.Stop = [{ hooks: [{ type: 'command', command: answerHook(dir) }] }]
+    if (tells) settings.hooks.StopFailure = settings.hooks.Stop
     Object.assign(settings.hooks, compactHooks(dir))
     put('compact.txt', summaryWords(agent.id === BLUE_ID))
     put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
@@ -456,7 +461,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** When BLUE last ended a turn; 0: not yet. What came before that has reached it since. */
   const turnEnded = (): number => { try { return statSync(path.join(dirOf(run()?.id ?? '', BLUE_ID), 'answer.json')).mtimeMs } catch { return 0 } }
-  const midTurn = (): boolean => activityOf(BLUE_ID)?.activity === 'working' || liveOf(BLUE_ID).toldAt > turnEnded()
+  const midTurn = (): boolean => activityOf(BLUE_ID)?.activity === 'working' || !!liveOf(BLUE_ID).again || liveOf(BLUE_ID).toldAt > turnEnded()
   /** Those BLUE may have missed, each only once: then it has read them here. */
   function missed(): string[] {
     const ended = turnEnded(), all = run()?.unread ?? [], list = all.filter((m) => m.at > ended)
@@ -499,14 +504,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await panels!.type(pane, noFiles(text), () => {
         const before = run()?.id === r ? run()!.agents.find((a) => a.id === id) : undefined
         if (!before || before.pane !== pane) throw new UserError('Ez az ügynök már nem fut.')
-        const l = liveOf(id), { toldAt, reported, nudged } = l, busy = midTurn(), at = Date.now()
-        Object.assign(l, { toldAt: at, reported: false, nudged: false })
+        const l = liveOf(id), { toldAt, reported, nudged, failed, again } = l, busy = midTurn(), at = Date.now()
+        Object.assign(l, { toldAt: at, reported: false, nudged: false, failed: false, again: false })
         patchAgent(id, { state: 'working' })
         const more = sending?.(busy)
         undo = () => {
           if (run()?.id !== r) return
           // Unless its turn has ended or it has reported meanwhile: that is newer than what was there before.
-          if (l.toldAt === at && run()!.agents.find((a) => a.id === id)?.state === 'working') { Object.assign(l, { toldAt, reported, nudged }); patchAgent(id, { state: before.state }) }
+          if (l.toldAt === at && run()!.agents.find((a) => a.id === id)?.state === 'working') { Object.assign(l, { toldAt, reported, nudged, failed, again }); patchAgent(id, { state: before.state }) }
           more?.()
         }
       })
@@ -528,15 +533,27 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The words BLUE ended its turn with stand in its panel, where the owner does not look: they go into the chat, once. */
   function showAnswer(r: BlueRun): void {
     const file = path.join(dirOf(r.id, BLUE_ID), 'answer.json'), l = liveOf(BLUE_ID)
-    let at: number, text: string
+    let at: number, text: string, error: string | null
     try {
       at = statSync(file).mtimeMs
       if (at <= l.answeredAt) return
-      text = lastWords(readFileSync(file, 'utf8'))
+      const json = readFileSync(file, 'utf8')
+      error = turnError(json)
+      text = error === null ? lastWords(json) : ''
+      if (error !== null) main.log('blue: turn failed', error)
     } catch { return }
     // Not the time of the file: the last answer itself came into the chat a moment after its file.
     const since = l.shownAt
     Object.assign(l, { answeredAt: at, shownAt: Date.now() })
+    if (error !== null) {
+      // It was written to meanwhile: that turn is still to come.
+      Object.assign(l, { failed: at >= l.toldAt, again: false })
+      // Known already before the app was started again, or the same once more with nothing between.
+      if (r.messages.some((m, i) => m.from === 'app' && m.text === error && (i === r.messages.length - 1 || Date.parse(m.at) >= Math.floor(at)))) return
+      note('app', 'owner', error, 'message', { local: false })
+      return main.notify('BLUE megállt', error)
+    }
+    Object.assign(l, { failed: false, again: false })
     if (!text || r.survey) return
     // Of this turn only: the same short answer may come again. After a start of the app (since is 0) the last ones, whatever their turn.
     const said = r.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && Date.parse(m.at) > since)
@@ -545,6 +562,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     note(BLUE_ID, 'owner', text)
     l.shownAt = Date.now()
     main.notify('BLUE', text.slice(0, 200))
+  }
+  /** After an error Claude Code may go on by itself: with a message that was typed meanwhile, or when the plan is there again. No hook
+   *  tells of it before its first tool, only its screen. */
+  async function lookAgain(a: BlueAgent): Promise<void> {
+    const l = liveOf(a.id)
+    if (a.id !== BLUE_ID || !(l.failed || l.again) || !a.pane || !panels) return
+    const { answeredAt, toldAt } = l, screen = await panels.read(a.pane, 40).catch(() => null)
+    const still = run()?.agents.find((x) => x.id === a.id)
+    // Meanwhile it was written to, or has ended another turn: that is newer than this screen.
+    if (screen === null || live.get(a.id) !== l || still?.pane !== a.pane || still.state === 'stopped' || l.answeredAt !== answeredAt || l.toldAt !== toldAt || turnEnded() > answeredAt) return
+    const again = isBusy(screen)
+    if (again === !!l.again) return
+    Object.assign(l, { failed: !again, again })
+    patchAgent(a.id, { state: again ? 'working' : 'idle' })
   }
   /** What its hooks have last written; null while Claude Code has run none. */
   function activityOf(id: string): { at: number; activity: ReturnType<typeof parseActivity> } | null {
@@ -555,7 +586,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function goalGiven(id: string): boolean {
     const l = liveOf(id)
     const activity = l.given ? null : activityOf(id)?.activity
-    return l.given ||= activity === 'working' || activity === 'done'
+    // A notification may have come over the end of BLUE's turn: its answer still stands.
+    return l.given ||= activity === 'working' || activity === 'done' || (id === BLUE_ID && turnEnded() > 0)
   }
   /** The folder is the owner's home folder, or one around it. */
   const holdsHome = (folder: string | null): boolean => {
@@ -584,6 +616,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (l.begun || !a.pane || !panels) return
     // Before the screen, so that what the agent ended with is on it.
     const given = goalGiven(a.id), activity = activityOf(a.id)?.activity
+    // Its first turn ended with an error, and the chat tells which: it takes the next message.
+    if (a.id === BLUE_ID && l.failed && activity !== 'working') { l.given = l.begun = true; return startOver(a.id) }
     const screen = await panels.read(a.pane, 40).catch(() => null)
     const still = run()?.agents.find((x) => x.id === a.id)
     if (screen === null || l.begun || live.get(a.id) !== l || still?.pane !== a.pane || still.state === 'stopped') return
@@ -639,7 +673,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // The first task is kept: after one retry task.txt holds the later messages too, and each must be there once.
     if (!existsSync(path.join(dir, 'first.txt'))) copyFileSync(path.join(dir, 'task.txt'), path.join(dir, 'first.txt'))
     const [system, first] = ['system.txt', 'first.txt'].map((f) => readFileSync(path.join(dir, f), 'utf8'))
-    rmSync(path.join(dir, 'activity'), { force: true })
+    for (const f of ['activity', 'answer.json']) rmSync(path.join(dir, f), { force: true })
     // BLUE that has not begun has no workers yet, so the whole session may go.
     const lead = a.id === BLUE_ID
     // The first message to BLUE is the goal itself.
@@ -2935,14 +2969,24 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           continue
         }
         const l = liveOf(a.id)
+        // First: an error it ended with is no question at its start.
+        if (a.id === BLUE_ID && goalGiven(a.id)) showAnswer(run()!)
         if (!answering) await lookAtStart(a)
         if (starts.has(a.id)) continue
         if (a.id === BLUE_ID) showAnswer(run()!)
+        await lookAgain(a)
         const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
         if (at <= l.seenAt || at < l.toldAt || !activity) continue
         l.seenAt = at
         if (l.reported) continue
+        if (activity === 'working' && at > l.answeredAt) Object.assign(l, { failed: false, again: false })
         if (activity === 'working') { if (a.state !== 'working') patchAgent(a.id, { state: 'working' }); continue }
+        // What its hooks say is of the turn that failed; it is at work on the next one.
+        if (l.again) {
+          // Unless that one has just ended as well: its answer comes first, then this once more.
+          if (turnEnded() > l.answeredAt) l.seenAt = 0
+          continue
+        }
         // Claude Code also "notifies" when it has been idle for a while after its turn: that is no question.
         if (activity === 'waiting' && a.state === 'working') {
           patchAgent(a.id, { state: 'waiting' })
@@ -3395,7 +3439,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const lead = r?.agents.find((a) => a.id === BLUE_ID)
       const last = r?.messages.filter((m) => m.from === BLUE_ID && m.to === 'owner' && m.kind === 'message').at(-1)?.text ?? null
       const busy = lead?.state === 'working' || r?.ideas?.state === 'running' || r?.workflow?.state === 'running' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
-      const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && last) ? 'waiting' : 'running'
+      const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && (last || liveOf(BLUE_ID).failed)) ? 'waiting' : 'running'
       // What BLUE read about customers and orders is for the owner, not for whichever agent asks.
       if (r?.sawShopData) return { state, shop: r.shop, summary: null, agents: r.agents, lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
       return { state, shop: r?.shop ?? null, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last, steps: r?.plan?.steps.map((s) => ({ name: s.name, state: s.state })) ?? [] }
@@ -3578,6 +3622,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Their last words are read in the background; one of the next looks has them.
       if (words) { watch.refresh(agents.filter((a) => a.kind !== 'worker' || a.state === 'running').map((a) => a.id)); await projectNames() }
       contexts.refresh(agents.filter((a) => a.kind !== 'worker').map((agent) => ({ key: taskId(agent), agent })))
+      // With the last words: a name of a tool can hold that of a server of the owner's.
+      // With nobody looking none is kept: it would be an old one when the page is opened again.
+      tools.refresh(words && phone?.watched() ? agents.filter((a) => a.kind !== 'worker' && a.state === 'working').map((agent) => ({ key: taskId(agent), agent })) : [])
       const choices = new Map<string, Choice>()
       if (words && mayPick) await Promise.all(mine.filter((w) => w.kind === 'permission').map(async (w) => { const c = await m.prompt(w.id, true).catch(() => null); if (c) choices.set(w.id, c) }))
       // What the owner left blocked is no question any more, for as long as it stands there.
@@ -3593,7 +3640,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const seen = farOf(agents.filter((a) => !flows.owns(a.id)), waiting, open, words, (a) => ({ project: projectOf(a.folder, known, homedir()), doing: watch.last(a.id) }), choices)
       const busy = seen.panels.map((p) => ({ id: p.id, busy: p.state !== 'idle' })), work = panelClock(busy), rest = panelRest(busy)
       const since = (id: string): string | undefined => work(id) ?? rest(id)
-      seenFar = { at: now(), words, picks: mayPick, agents, far: { ...seen, panels: seen.panels.map((p) => { const context = contexts.last(p.id); return { ...p, ...(since(p.id) ? { since: since(p.id) } : {}), ...(context ? { context } : {}) } }) } }
+      seenFar = { at: now(), words, picks: mayPick, agents, far: { ...seen, panels: seen.panels.map((p) => { const context = contexts.last(p.id), tool = words && p.state === 'working' ? tools.last(p.id) : undefined; return { ...p, ...(since(p.id) ? { since: since(p.id) } : {}), ...(context ? { context } : {}), ...(tool ? { tool } : {}) } }) } }
       return seenFar.far
     } catch (err) {
       main.log('blue: panels for the phone', err)
@@ -3674,6 +3721,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Where the status line Haszno has set up notes how large each Claude Code's context window is. */
   const windows = path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), '.config'), 'haszno', 'context-window')
   const contexts = createContexts<MachineAgent>({ read: (a) => records.context(a), now })
+  /** What they do now: looked at with every look of the open phone page. */
+  const tools = createContexts<MachineAgent, string>({ read: (a) => records.tool(a), now, freshMs: FAR_MS })
   const ownContext = createContextReader(windows)
   /** Of BLUE itself. The hook at the end of its turns notes which record is its own; before the first one there is no telling. */
   async function blueContext(r: BlueRun): Promise<ContextUse | undefined> {
