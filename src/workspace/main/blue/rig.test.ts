@@ -1,8 +1,9 @@
 // The rig of the tests that drive BLUE through its own tools: the app with stand-ins for tmux, the computer's agents, Haszno
 // and the phone's link. It holds no test of its own.
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import type { Shell } from './shells'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -194,7 +195,7 @@ esac
     haszno: { tools: async () => [{ name: 'haszno_list_orders', description: 'Orders.', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }, ...(knobs.tools ?? [])], call: async (_t, name, args) => {
       await knobs.shop()
       return knobs.answer?.(name, args) ?? ok(name === 'haszno_webshop_list' ? { items: [{ id: 3, slug: 'bolt' }] } : { slug: 'bolt', draftVersion: 7 })
-    }, report: async (token, events) => { reports.push({ token, events }) } },
+    }, restore: async (_t, webshop, before, after) => { calls.push(['restore', webshop, before, after]) }, report: async (token, events) => { reports.push({ token, events }) } },
     spaceOwners: async (spaces) => spaces.map(() => ({ state: 'orphan', why: 'Az ügynök panelje bezárult.' })),
     stage: {
       still: async (d) => { await knobs.drawn?.(d); return { wrong: [], notes: [], ...knobs.faults, jpeg: jpeg(1600, 900) } },
@@ -299,4 +300,14 @@ export async function slowEnter(t: TestContext, r: Rig, send: () => Promise<unkn
   await until(t, () => existsSync(at('pressed')))
   try { await during() } finally { writeFileSync(at('go'), '') }
   try { await sent } finally { for (const name of ['pressed', 'go']) rmSync(at(name)) }
+}
+
+/** A repository in the test's own folder: an agent that starts there gets a work tree of its own. */
+export function repoIn(r: Rig, name = 'tarolo'): string {
+  const folder = path.join(realpathSync(r.box), name)
+  mkdirSync(folder)
+  const git = (...args: string[]): void => { execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'pipe' }) }
+  git('init', '-q')
+  git('commit', '-q', '--allow-empty', '-m', 'first')
+  return folder
 }

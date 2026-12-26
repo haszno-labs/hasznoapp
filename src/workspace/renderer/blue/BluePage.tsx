@@ -4,6 +4,7 @@ import type { BlueScheduleInput, BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { Modal, cx, errorText } from '../shell/ui'
 import { COLUMN, Past } from './Conversation'
+import { Approvals } from './Approvals'
 import { useWaiting } from './Inbox'
 import { Knowledge } from './Knowledge'
 import { Machine } from './Machine'
@@ -17,7 +18,7 @@ import { MicShown } from './Voice'
 import { Work, useWork } from './Work'
 
 const PANELS_KEY = 'blue.panels'
-export type Screen = 'talk' | 'machine' | 'work' | 'timeline' | 'knowledge'
+export type Screen = 'talk' | 'machine' | 'work' | 'timeline' | 'knowledge' | 'approvals'
 const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
 /** onShown: the first view is on the screen. memo: the projects and terminals of the workspace do not draw this page again. */
@@ -35,8 +36,8 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   const [query, setQuery] = useState('')
   /** „Időzítés” at a recipe: the new schedule "Tudástár" opens with. */
   const [plan, setPlan] = useState<BlueScheduleInput | null>(null)
-  /** The earlier conversation was opened from "Idővonal": "Vissza" leads there. */
-  const fromTimeline = useRef(false)
+  /** The earlier conversation was opened from this page: "Vissza" leads there. */
+  const from = useRef<'timeline' | 'approvals' | null>(null)
   /** The agent that is open on "Gépem". */
   const [agent, setAgent] = useState<string | null>(null)
   const drafts = useRef<Record<string, string>>({})
@@ -80,7 +81,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   useEffect(() => {
     if (!runId) return
     setPastId(null)
-    fromTimeline.current = false
+    from.current = null
     setTabState((t) => t === 'changes' ? 'chat' : t)
   }, [runId])
 
@@ -92,8 +93,8 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   const openStart = (): void => { setScreen('talk'); setPastId(null); setGoal(''); setFresh((n) => n + 1) }
   const openAgent = (id: string): void => { setAgent(id); setScreen('machine') }
   const openCurrent = (): void => { setScreen('talk'); setPastId(null); setTab('chat') }
-  const openPast = (id: string): void => { fromTimeline.current = screen === 'timeline'; setScreen('talk'); setPastId(id) }
-  const back = (): void => { setPastId(null); if (fromTimeline.current) setScreen('timeline') }
+  const openPast = (id: string): void => { from.current = screen === 'timeline' || screen === 'approvals' ? screen : null; setScreen('talk'); setPastId(id) }
+  const back = (): void => { setPastId(null); if (from.current) setScreen(from.current) }
   const stop = (then: 'stop' | 'new'): void => {
     setAsking(null)
     void api.blue.stop().then(then === 'new' ? () => { openStart(); setTab('chat') } : undefined, fail)
@@ -108,7 +109,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} waiting={waiting}
+      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onApprovals={() => setScreen('approvals')} waiting={waiting}
       onCurrent={openCurrent} onPast={openPast}
       onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={() => setSettings(true)} />}
@@ -117,6 +118,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span><Btn onClick={() => setError('')}>Rendben</Btn></div>}
       {screen === 'timeline' && state && <Timeline state={state} query={query} setQuery={setQuery} onCurrent={openCurrent} onPast={openPast} onSettings={() => setSettings(true)} />}
       {screen === 'knowledge' && state && <Knowledge state={state} shops={shops} plan={plan} onSettings={() => setSettings(true)} onError={fail} />}
+      {screen === 'approvals' && state && <Approvals state={state} onCurrent={openCurrent} onPast={openPast} onSettings={() => setSettings(true)} onError={fail} />}
       {screen === 'machine' && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
       {screen === 'work' && state && <Work state={state} work={work} onBack={() => setScreen('talk')} onSettings={() => setSettings(true)} onError={fail} />}
       {/* Only hidden under the other screens: what was typed or read there stays. */}

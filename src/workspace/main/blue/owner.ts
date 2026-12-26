@@ -26,6 +26,8 @@ export interface OwnerDeps {
   /** The day the summary was put away, and when. */
   seen(): { day: string | null; since: string | null }
   putAway(day: string, at: string): void
+  /** The owner's answer to "stop asking?", before it counts. */
+  ruled?(ask: RuleAsk, yes: boolean): void
   changed(): void
 }
 
@@ -64,6 +66,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
     const offer = offers.get(String(id))
     if (!offer || offer.account !== account) return
     offers.delete(String(id))
+    deps.ruled?.(offer.ask, yes === true)
     if (yes === true) rules.accept(account, String(id))
     else rules.no(account, offer.ask)
     deps.changed()

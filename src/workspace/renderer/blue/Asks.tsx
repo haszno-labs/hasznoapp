@@ -1,6 +1,7 @@
 // What waits for the owner's yes, pinned above the composer: one card at a time, so the buttons always belong to what is read.
 import { useEffect, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
+import { afterYes } from '../../approvals'
 import type { BlueAsk } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
@@ -12,25 +13,6 @@ import { WorkflowPlan } from './Workflow'
 
 /** The main process puts this into a plan's reason only while it is true; it is shown right above the buttons. */
 const COVERS = 'Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.'
-
-/** What happens after a yes, in one sentence. */
-function outcome(ask: BlueAsk): string {
-  if (ask.kind === 'message') return `Ha igent mondasz, BLUE elküldi ezt az üzenetet neki: „${ask.to}”.`
-  if (ask.kind === 'haszno') return 'Ha igent mondasz, BLUE egyszer elvégzi ezt a módosítást a Haszno-fiókodban, pontosan az itt leírtak szerint.'
-  if (ask.action === 'plan') return `Ha igent mondasz, elindul a ${ask.steps?.length ?? 0} lépéses terv${ask.steps?.some((s) => s.after?.length) ? ': ami nem vár másra, rögtön, a többi a maga sorában' : ''}.`
-  if (ask.action === 'workflow') {
-    const n = ask.phases?.reduce((sum, p) => sum + p.agents.length, 0) ?? 0
-    return (ask.phases?.length ?? 0) > 1 ? `Ha igent mondasz, elindul az első fázis, utána magától a többi: összesen ${n} ügynök.` : `Ha igent mondasz, mind a ${n} ügynök elindul egyszerre.`
-  }
-  if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
-  if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
-  if (ask.action === 'close' && ask.title.startsWith('Munkamenet törlése: ')) return 'Ha igent mondasz, BLUE törli ezt a munkafát a gépedről.'
-  if (ask.action === 'close') return 'Ha igent mondasz, BLUE bezárja ezt a panelt.'
-  if (ask.action === 'merge') return 'Ha igent mondasz, BLUE beolvasztja ezt a pull requestet a GitHubon. Ezt utólag csak egy visszavonó változtatással lehet helyrehozni.'
-  if (ask.action === 'command') return 'Ha igent mondasz, ez a parancs egyszer lefut a gépeden, a te jogaiddal, pontosan így.'
-  if (ask.action === 'pause') return 'Ha igent mondasz, BLUE megállítja vagy folytatni engedi a böngészős ügynököt az itt leírtak szerint.'
-  return 'Ha igent mondasz, BLUE válaszol a másik ügynök kérdésére az itt leírtak szerint.'
-}
 
 /** Asks that have already called for attention: shown again (the card was hidden), they stay quiet. */
 const called = new Set<string>()
@@ -96,7 +78,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     </header>
     <div ref={body} onScroll={look} tabIndex={0} role="group" aria-label="A kérés részletei" className="min-h-0 overflow-y-auto px-4 py-2 [overflow-wrap:anywhere] sm:py-3">
       <h2 dir="auto" className="text-base font-semibold">{view.title}</h2>
-      <p dir="auto" className="mt-1 text-read leading-6">{outcome(ask)}</p>
+      <p dir="auto" className="mt-1 text-read leading-6">{afterYes(ask)}</p>
       <p dir="auto" className="mt-1 text-muted-foreground">{view.why}</p>
       {view.details.length > 0 && <dl className="mt-3 divide-y divide-border rounded-lg bg-background px-3 select-text">
         {view.details.map((d, i) => <div key={i} className="flex flex-wrap gap-x-3 gap-y-0.5 py-1.5">

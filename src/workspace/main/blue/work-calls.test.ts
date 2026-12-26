@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test'
 import type { BlueMachineAsk, BlueWorkView } from '../../types'
 import type { ToolResult } from './gate'
 import { bluePrompt, MACHINE_TOOLS } from './logic'
+import { ON_ITS_OWN } from './needs-owner'
 import { agent, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/
@@ -33,6 +34,15 @@ const works = async (r: Rig): Promise<Record<string, unknown>[]> => JSON.parse(s
 async function yes(t: TestContext, r: Rig, ask: BlueMachineAsk, agents: number): Promise<void> {
   await r.call('blue.answer', ask.id, true)
   await until(t, () => opened(r).length === agents)
+}
+/** What an agent gets that starts without a card. */
+const ALONE = { ...START, task: `${START.task}${ON_ITS_OWN}` }
+/** A removal is always asked: the owner's yes, and what BLUE hears of it. */
+async function removes(r: Rig, id: unknown): Promise<string> {
+  await r.tool('remove_work', { id })
+  const before = r.told().length
+  await r.call('blue.answer', (await r.asks()).at(-1)!.id, true).catch(() => undefined)
+  return r.told().slice(before)
 }
 
 test('a new agent in a repository stands apart in a work tree of its own, and the card says so', { skip }, (t) => rig(t, false, async (r) => {
@@ -59,9 +69,13 @@ test('ownTree: false, a linked work tree and a folder outside git: the agent wor
   const linked = path.join(home(r), 'masik'), plain = path.join(home(r), 'sima')
   git(folder, 'worktree', 'add', '-q', linked)
   mkdirSync(plain)
-  await r.tool('start_machine', { ...START, folder, ownTree: false })
-  await r.tool('start_machine', { ...START, folder: linked })
-  await r.tool('start_machine', { ...START, folder: plain })
+  // None of these can be undone, so the switch is no yes to them.
+  for (const [i, o] of [{ folder, ownTree: false }, { folder: linked }, { folder: plain }].entries()) {
+    await r.tool('start_machine', { ...START, ...o })
+    const [ask] = await r.asks()
+    assert.match(ask!.why, /kapcsolóid mellett is te döntöd el/)
+    await yes(t, r, ask!, i + 1)
+  }
   assert.deepEqual(opened(r), [folder, linked, plain].map((f) => ({ ...START, folder: f })))
   // Asked for, a linked one gives a new tree as before.
   await r.tool('start_machine', { ...START, folder: linked, ownTree: true })
@@ -75,7 +89,7 @@ test('in a tracked folder of the repository the agent stands in the same folder 
   git(folder, 'add', '-A')
   git(folder, 'commit', '-q', '-m', 'api')
   await r.tool('start_machine', { ...START, folder })
-  assert.deepEqual(opened(r)[0], { ...START, folder: path.join(home(r), 'bolt-blue-kosar', 'api'), from: folder })
+  assert.deepEqual(opened(r)[0], { ...ALONE, folder: path.join(home(r), 'bolt-blue-kosar', 'api'), from: folder })
 }))
 
 test('a rule for plain starts covers one the app put apart by itself, and not one BLUE asked a tree for', { skip }, (t) => rig(t, false, async (r) => {
@@ -217,11 +231,18 @@ test('a step that works in the folder itself because no tree is possible says so
   assert.match(await notes(r), /Egy: claude, [^;]*\/a, közvetlenül a mappában;/)
 }))
 
-test('a start that falls back to the owner\'s folder without a card is written down, and BLUE hears why', { skip }, (t) => rig(t, true, async (r) => {
-  const said1 = said(await r.tool('start_machine', { ...START, folder: filtered(r, 'a') }))
+test('a start that falls back to the owner\'s folder is asked also with the switch, written down, and BLUE hears why', { skip }, (t) => rig(t, true, async (r) => {
+  const start = async (n: number, o: Record<string, unknown>): Promise<string> => {
+    const before = r.told().length
+    await r.tool('start_machine', { ...START, ...o })
+    await yes(t, r, (await r.asks())[0]!, n)
+    await until(t, () => r.told().slice(before).includes('lefutott'))
+    return r.told().slice(before)
+  }
+  const said1 = await start(1, { folder: filtered(r, 'a') })
   assert.match(said1, /git filter.*It works directly in the owner's own folder.*do not have it commit unless the owner asks/)
   assert.match(await notes(r), /Új ügynök: Kosár \(claude, [^)]*\/a, közvetlenül a mappában\)/)
-  assert.match(said(await r.tool('start_machine', { ...START, folder: repo(r, 'b'), ownTree: false })), /It works directly in the owner's own folder/)
+  assert.match(await start(2, { folder: repo(r, 'b'), ownTree: false }), /It works directly in the owner's own folder/)
   assert.doesNotMatch(said(await r.tool('start_machine', { ...START, folder: repo(r, 'c') })), /directly in the owner/)
 }))
 
@@ -295,11 +316,11 @@ test('BLUE lists the pieces of work, goes on with one in its folder, and removes
   assert.match(said(await r.tool('remove_work', { id: w!.id })), /An agent is open in it/)
   r.knobs.agents = r.knobs.agents.filter((a) => !a.own)
   await r.tool('start_machine', { ...START, folder: tree })
-  assert.deepEqual(opened(r)[1], { ...START, folder: tree, from: folder })
-  const kept = await r.tool('remove_work', { id: w!.id })
-  assert.deepEqual([kept.isError, said(kept), existsSync(tree)], [true, 'The work tree stays: it has uncommitted changes.', true])
+  // BLUE's own tree: that can be undone, so nothing is asked.
+  assert.deepEqual(opened(r)[1], { ...ALONE, folder: tree, from: folder })
+  assert.deepEqual([(await r.asks()).length, /The work tree stays: it has uncommitted changes\./.test(await removes(r, w!.id)), existsSync(tree)], [0, true, true])
   git(tree, 'stash', '-u')
-  assert.match(said(await r.tool('remove_work', { id: w!.id })), /^Work tree removed; branch blue\/kosar-/)
+  assert.match(await removes(r, w!.id), /Work tree removed; branch blue\/kosar-/)
   assert.deepEqual([existsSync(tree), await works(r), (await r.asks()).length], [false, [], 0])
   assert.equal((await r.tool('remove_work', { id: w!.id })).isError, true)
 }))
@@ -317,9 +338,9 @@ test('BLUE removes neither what the owner started nor what only an ignored file 
   writeFileSync(path.join(tree, 'out', 'film.mp4'), 'x\n')
   r.knobs.agents = []
   const [w] = await works(r)
-  const kept = await r.tool('remove_work', { id: w!.id })
-  assert.deepEqual([kept.isError, existsSync(tree)], [true, true])
-  assert.match(said(kept), /ignored files that exist only there: out\/\. Only the owner can remove it with them/)
+  const kept = await removes(r, w!.id)
+  assert.equal(existsSync(tree), true)
+  assert.match(kept, /ignored files that exist only there: out\/\. Only the owner can remove it with them/)
   // The owner sees what it is, and removes it with a second yes to just that.
   type Answer = { removed: boolean; text: string; lost?: string; names?: string[] }
   const first = await r.call<Answer>('blue.workRemove', w!.id)
@@ -356,15 +377,15 @@ test('a tree stays when another agent or a terminal is in it, also when the pane
   assert.equal(existsSync(tree), true)
   r.knobs.agents = []
   r.knobs.folders = null
-  assert.match(said(await r.tool('remove_work', { id })), /cannot be told now whether anyone works in it/)
+  assert.match(await removes(r, id), /cannot be told now whether anyone works in it/)
   r.knobs.folders = [tree]
-  assert.match(said(await r.tool('remove_work', { id })), /a terminal is open in it/)
+  assert.match(await removes(r, id), /a terminal is open in it/)
   r.knobs.folders = []
   r.knobs.terminals = [tree]
-  assert.match(said(await r.tool('remove_work', { id })), /a terminal is open in it/)
+  assert.match(await removes(r, id), /a terminal is open in it/)
   assert.equal(existsSync(tree), true)
   r.knobs.terminals = []
-  assert.match(said(await r.tool('remove_work', { id })), /^Work tree removed/)
+  assert.match(await removes(r, id), /Work tree removed/)
 }))
 
 test('after a phone message a removal is asked first', { skip }, (t) => rig(t, true, async (r) => {

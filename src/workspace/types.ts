@@ -4,6 +4,7 @@
 // Ids are opaque to the renderer. The main process resolves worktreeId → folder itself and never accepts an absolute
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
+import type { BlueApprovals } from './approvals'
 import type { BlueSpent, RunSpent } from './spent'
 
 export interface Project { id: string; name: string; path: string }
@@ -426,6 +427,9 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    /** Everything the owner was asked, the newest first; for this window only, as is what the runs of the last days have used. */
+    approvals(): Promise<BlueApprovals>
+    approvalsClear(): Promise<void>
     spent(): Promise<BlueSpent>
     /** „Másik Claude-fiókodat is használhatja kérdezés nélkül”: for the active key, only while the whole-computer switch is on, and only from this window. */
     machineAccounts(on: boolean): Promise<void>

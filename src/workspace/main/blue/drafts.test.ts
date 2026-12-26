@@ -1,6 +1,9 @@
 // A scheduled run with „Vázlatot is készíthet”: what it may save, and that nothing else gets through while nobody is there.
 import assert from 'node:assert/strict'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { BlueApprovals } from '../../approvals'
 import type { BluePictures } from '../../types'
 import { blogDrafts, madeDrafts, runTitle } from '../../timed-drafts'
 import { outcome } from '../../renderer/blue/model'
@@ -182,6 +185,26 @@ async function night(t: TestContext, o: { drafts?: boolean; noDraft?: boolean; e
 }
 const refusedBy = async (call: Promise<ToolResult>): Promise<string> => { const x = await call; assert.equal(x.isError, true, JSON.stringify(x)); return x.content[0]!.text! }
 const patchOf = (value: unknown): Record<string, unknown> => ({ baseVersion: 7, ops: [{ op: 'replace', path: '/sections/0/title', value }] })
+
+test('each save of a scheduled run is in the log of approvals first; where that cannot be written nothing is saved, and taking it back is marked', { skip }, (t) => night(t, {}, async ({ r, sent, use }) => {
+  const log = async (): Promise<unknown[]> => (await r.call<BlueApprovals>('blue.approvals')).list.map((e) => [e.answer, e.from, e.outcome, e.draft === true])
+  assert.equal((await use('haszno_webshop_apply_theme_patch', patchOf('Friss termékek'))).isError, undefined)
+  assert.equal((await use('haszno_blog_save', { title: 'Friss termékek', bodyMd: 'Szöveg' })).isError, undefined)
+  assert.deepEqual(await log(), [['free', 'schedule', 'done', false], ['free', 'schedule', 'done', true]])
+  assert.equal((await r.tool('finish_run', { summary: 'Van vázlat.' })).isError, undefined)
+  const { id } = (await r.state()).run!
+  // A folder stands where the file should: nothing can be written there, whoever runs this.
+  const dir = path.join(r.box, 'blue'), at = path.join(dir, readdirSync(dir).find((n) => /^approvals-.*\.json$/.test(n))!), was = readFileSync(at)
+  rmSync(at)
+  mkdirSync(path.join(at, 'x'), { recursive: true })
+  assert.match(await refusedBy(use('haszno_webshop_apply_theme_patch', { ...patchOf('Még frissebb'), baseVersion: 8 })), /could not write this down/)
+  assert.equal(sent.length, 2)
+  rmSync(at, { recursive: true })
+  writeFileSync(at, was)
+  await r.call('blue.stop')
+  await r.call('blue.undo', id)
+  assert.deepEqual((await log()).at(-1), ['free', 'schedule', 'undone', true])
+}))
 
 test('with the permission a scheduled run saves drafts, and the owner finds them in the morning', { skip }, (t) => night(t, {}, async ({ r, sent, use }) => {
   const run = (await r.state()).run!

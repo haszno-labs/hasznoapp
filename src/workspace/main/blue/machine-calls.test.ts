@@ -8,7 +8,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState, ProviderUsage } from '../../types'
 import { taskId } from './far'
-import { agent, CHOICE, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
+import { agent, CHOICE, mockClock, repoIn, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const START = { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki\u202e a hibát' }
 const ONE = { id: 'tmux:default:%1' }
@@ -42,11 +42,12 @@ test('no runs nothing', { skip }, (t) => rig(t, false, async (r) => {
 }))
 
 test('free mode acts at once, until shop data has been read', { skip }, (t) => rig(t, true, async (r) => {
-  assert.equal((await r.tool('start_machine', START)).isError, undefined)
+  const start = { ...START, folder: repoIn(r) }
+  assert.equal((await r.tool('start_machine', start)).isError, undefined)
   assert.equal((await r.tool('interrupt_machine', ONE)).isError, undefined)
   assert.deepEqual([r.did('open').length, r.did('interrupt').length, (await r.asks()).length], [1, 1, 0])
   assert.equal((await r.tool('use_haszno', { name: 'haszno_list_orders', args: {}, why: 'x' })).isError, undefined)
-  await r.tool('start_machine', START)
+  await r.tool('start_machine', start)
   await r.tool('interrupt_machine', ONE)
   assert.deepEqual([r.did('open').length, r.did('interrupt').length, (await r.asks()).length], [1, 1, 2])
 }))
@@ -858,28 +859,29 @@ const openedWith = (r: Rig): (string | undefined)[] => r.did('open').map((c) => 
 const notes = async (r: Rig): Promise<string[]> => (await r.state()).run!.messages.filter((m) => m.from === 'app' && /Claude-fiókkal indult/.test(m.text)).map((m) => m.text)
 
 test('with the switch for the other accounts the account adds no card: the default one while it has room, then the next, and never a used-up one', { skip }, (t) => rig(t, true, async (r) => {
+  const start = { ...START, folder: repoIn(r) }
   await r.call('blue.machineAccounts', true)
   assert.equal((await r.state()).machineAccounts, true)
   r.knobs.accountUse = { claude4: 40, claude5: 10 }
   r.knobs.plans = [claudePlan(50)]
-  await r.tool('start_machine', START)
+  await r.tool('start_machine', start)
   // Named by the owner: that one, also without a card.
-  await r.tool('start_machine', { ...START, account: 'claude4' })
+  await r.tool('start_machine', { ...start, account: 'claude4' })
   assert.deepEqual([openedWith(r), await notes(r), (await r.asks()).length], [[undefined, 'claude4'], [], 0])
   r.knobs.plans = [claudePlan(90)]
-  const moved = await r.tool('start_machine', START)
+  const moved = await r.tool('start_machine', start)
   assert.match(moved.content[0]!.text!, /with the Claude account "claude5"/)
   assert.match((await notes(r))[0]!, /^Javító: a\(z\) claude5 Claude-fiókkal indult, mert az alapértelmezett fiók keretéből már csak 10% maradt \(5 óra\), a\(z\) claude5 fiók keretéből pedig 90% van meg\.$/)
   // A named one that is used up gives way too. The figures are asked for once a minute.
   r.knobs.accountUse = { claude4: 100, claude5: 30 }
   r.knobs.skew += 61_000
-  await r.tool('start_machine', { ...START, account: 'claude4' })
+  await r.tool('start_machine', { ...start, account: 'claude4' })
   assert.deepEqual([openedWith(r).slice(2), (await r.asks()).length], [['claude5', 'claude5'], 0])
   // Nothing is left anywhere: refused once, nothing is tried.
   r.knobs.accountUse = { claude4: 100, claude5: 100 }
   r.knobs.plans = [claudePlan(100)]
   r.knobs.skew += 61_000
-  const none = await r.tool('start_machine', START)
+  const none = await r.tool('start_machine', start)
   assert.deepEqual([none.isError, /used up/.test(none.content[0]!.text!), r.did('open').length], [true, true, 4])
 }))
 
