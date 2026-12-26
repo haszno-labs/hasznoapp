@@ -1544,7 +1544,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const checker = (): Promise<ReturnType<typeof createCheck>> => inspector ??= deps.find('gh').catch(() => null).then((gh) => createCheck({ git: 'git', env: teamEnv(process.env), gh }))
   let repoLook: Promise<ReturnType<typeof createRepo>> | null = null
   const repos = (): Promise<ReturnType<typeof createRepo>> => repoLook ??= deps.find('gh').catch(() => null).then((gh) => createRepo({ git: 'git', env: teamEnv(process.env), gh }))
-  const CHECKS = { passed: 'zöldek', failed: 'hibásak', pending: 'még futnak' }
+  const CHECKS = { passed: 'zöldek', failed: 'hibásak', pending: 'még futnak', unsure: 'még nem derült ki, elindultak-e' }
   /** The owner decides knowing it: a check that never ran proves nothing. */
   const checksText = ({ checks, unstarted }: Pull): string => checks === 'no-checks'
     ? unstarted ? `egyetlen ellenőrzés sem futott le rajta: a GitHub ${unstarted} ellenőrzést el sem indított (például kifizetetlen számla miatt)` : 'nincsenek, egyetlen ellenőrzés sem futott le rajta'
@@ -3656,7 +3656,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     why: 'Valaki a gépeden futtatta ezt: blue phone on. Csak akkor mondj igent, ha te kérted.',
     details: [
       { label: 'Telefonról is irányíthatja a gépet', value: 'BLUE a telefonos üzeneted után is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást és leállítást te hagysz jóvá.' },
-      { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott. A gép többi ügynökének beszélgetését is megnyithatod ott: amit írtál nekik, amit válaszoltak, és a lépéseiket.' },
+      { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott. A gép többi ügynökének beszélgetését is megnyithatod ott: amit írtál nekik, amit válaszoltak, és a lépéseiket. A projektjeid neve, tárolója, ága, és hogy mennyi munka nincs bennük commitolva vagy feltöltve, szintén átmegy.' },
       { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue phone off' }
     ]
   })

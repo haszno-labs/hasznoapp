@@ -3,7 +3,7 @@
 // everything in its arguments. Commit subjects, branch names and titles are other people's words: data, never orders.
 import { realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { checksOn, createGh, githubRepo, type Checks, unfinishedOperation, type GhDeps } from './check'
+import { checksOn, createGh, githubRepo, plainChecks, type Checks, unfinishedOperation, type GhDeps } from './check'
 import { createSafeGit } from './collide'
 import { inTime } from './line'
 import { cleanText, oneLine, visible } from './logic'
@@ -39,6 +39,8 @@ export interface Pull {
   failed: number
   /** So many never began, as GitHub refused to start them: no result of any kind. */
   unstarted?: number
+  /** So many are called failed, and whether they ever began is not known yet. */
+  unsure?: number
   /** APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or '' when the repository asks for none. */
   review: string
   /** Who opened it, and the repository its branch lives in: another one than the base means a fork. */
@@ -49,7 +51,7 @@ export interface Pull {
   head: string
 }
 /** An open pull request of the owner, as their phone lists it. */
-export interface OwnPull { repo: string; number: number; title: string; added: number; removed: number; draft: boolean; checks: Pull['checks'] }
+export interface OwnPull { repo: string; number: number; title: string; added: number; removed: number; draft: boolean; checks: ReturnType<typeof plainChecks> }
 export type MergeMethod = 'squash' | 'merge'
 /** Something the caller can be told as it is. */
 export class RepoError extends Error {}
@@ -58,8 +60,6 @@ const FIELDS = 'number,title,headRefName,baseRefName,state,isDraft,mergeable,rev
 const PULLS_MAX = 30
 /** For one git command, when many folders wait for their turn. */
 const STAND_MS = 5000
-/** Work trees that are read of one repository. */
-const TREES_MAX = 300
 const STATUS_AT_ONCE = 4
 const SIZES = 'number,title,state,isDraft,additions,deletions,changedFiles,headRefName,isCrossRepository'
 /** There is no such thing, or this gh may not see it: asking again changes nothing. */
@@ -82,7 +82,7 @@ function pullOf(raw: Record<string, unknown>, checks: Checks): Pull {
     author: said(field(raw.author, 'login'), 100), from: owner && name ? `${owner}/${name}` : '',
     number: Number(raw.number), title: said(raw.title, 200), branch: said(raw.headRefName, 200), base: said(raw.baseRefName, 200),
     state: said(raw.state, 20), draft: raw.isDraft === true, mergeable: said(raw.mergeable, 20) || 'UNKNOWN',
-    checks: checks.state, failed: checks.failed, ...(checks.unstarted ? { unstarted: checks.unstarted } : {}), review: said(raw.reviewDecision, 40), updated: said(raw.updatedAt, 40), head: said(raw.headRefOid, 64)
+    checks: checks.state, failed: checks.failed, ...(checks.unstarted ? { unstarted: checks.unstarted } : {}), ...(checks.unsure ? { unsure: checks.unsure } : {}), review: said(raw.reviewDecision, 40), updated: said(raw.updatedAt, 40), head: said(raw.headRefOid, 64)
   }
 }
 
@@ -103,6 +103,7 @@ export function blocker(p: Pull): string | null {
   if (p.mergeable === 'CONFLICTING') return 'It conflicts with its base branch.'
   if (p.mergeable !== 'MERGEABLE') return 'GitHub has not worked out yet whether it can be merged. Look again in a minute.'
   if (p.checks === 'failed') return `${p.failed} of its GitHub checks failed.`
+  if (p.checks === 'unsure') return `GitHub calls ${p.unsure} of its checks failed, and gave no answer in time on whether they ever began. Look again in a minute.`
   if (p.checks === 'pending') return 'Its GitHub checks are still running.'
   if (p.review === 'CHANGES_REQUESTED') return 'A reviewer has asked for changes.'
   if (!/^[0-9a-f]{40}$/.test(p.head)) return 'GitHub did not say which commit it stands on.'
@@ -190,7 +191,7 @@ export function createRepo(deps: GhDeps & { git: string }): {
         // The shared folder of a bare repository is no work tree. A folder whose name would have to be cleaned leads nowhere.
         if (!at || has('bare') || said(at, 500) !== at) return []
         return [{ path: at, branch: said(rows.find((r) => r.startsWith('branch '))?.slice(7).replace(/^refs\/heads\//, ''), 200) || null, locked: has('locked'), prunable: has('prunable') }]
-      }).slice(0, TREES_MAX)
+      })
       // git has them by name. Its file in the tree is written when the tree is made.
       const made = new Map(await Promise.all(all.map(async (t) => [t, await stat(path.join(t.path, '.git')).then((s) => s.mtimeMs, () => 0)] as const)))
       return Promise.all(all.sort((a, b) => made.get(b)! - made.get(a)!).map(async (t) => ({ ...t, path: await realpath(t.path).catch(() => t.path) })))
@@ -257,7 +258,7 @@ export function createRepo(deps: GhDeps & { git: string }): {
         return pulls.flatMap((p, i) => {
           const [number, added, removed] = [p.number, p.additions, p.deletions].map(Number)
           if (![number, added, removed].every((n) => Number.isSafeInteger(n) && n! >= 0) || !number) return []
-          return [{ at: said(p.updatedAt, 40), pull: { repo, number, title: said(p.title, 200), added: added!, removed: removed!, draft: p.isDraft === true, checks: checks[i]!.state } }]
+          return [{ at: said(p.updatedAt, 40), pull: { repo, number, title: said(p.title, 200), added: added!, removed: removed!, draft: p.isDraft === true, checks: plainChecks(checks[i]!) } }]
         })
       }))
       if (list.length && answers.every((a) => a.status === 'rejected')) throw new RepoError('GitHub gave no answer.')

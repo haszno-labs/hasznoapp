@@ -142,17 +142,20 @@ test('the phone gets names and numbers only, in the shape the server takes', asy
   assert.deepEqual(k.github, [])
 })
 
-test('for the phone git is asked once a minute while its page is open, else seldom, and the last answer stays for a while', async () => {
+test('for the phone git is asked every four minutes while its page is open, at once when it is opened, else seldom, and the last answer stays for a while', async () => {
   let broken = false
   const k = setUp({ bolt: async () => { if (broken) throw new RepoError('no'); return stand() } })
   const after = async (ms: number): Promise<number> => { k.now += ms; k.repos.forPhone(); await settle(); return k.git.length }
   assert.deepEqual([await after(0), await after(60_000), await after(13 * 60_000), await after(60_000)], [1, 1, 1, 2])
   k.watched = true
-  assert.deepEqual([await after(59_000), await after(1000)], [2, 3])
+  assert.deepEqual([await after(59_000), await after(1000), await after(3 * 60_000 - 1000), await after(1000)], [2, 2, 2, 3])
+  // Opened again: what is a minute old is looked at anew, but it is no way to ask all the time.
+  const opened = async (ms: number): Promise<number> => { k.watched = false; await after(0); k.watched = true; return after(ms) }
+  assert.deepEqual([await opened(59_000), await opened(1000)], [3, 4])
   // Nothing new is no news.
   assert.equal(k.changes, 1)
   broken = true
-  await after(60_000)
+  await after(4 * 60_000)
   assert.equal(k.repos.forPhone().length, 1)
   await after(30 * 60_000)
   assert.deepEqual([k.repos.forPhone(), k.changes], [[], 2])
@@ -165,4 +168,20 @@ test('at most twenty go to the phone, and no more are looked at', async () => {
   await settle()
   assert.deepEqual([k.repos.forPhone().length, k.most], [20, 2])
   assert.ok(k.git.length <= 21, `${k.git.length}`)
+})
+
+test('the whole answer has a limit: fewer rows of each project first, then the last projects by name only', async () => {
+  const long = 'x'.repeat(200), many = (n: number): Pull[] => Array.from({ length: 12 }, (_, i) => pull({ number: n * 100 + i, title: long, branch: long }))
+  const set = (n: number, repo: (i: number) => string | null, commit = 'Kosár'): ReturnType<typeof setUp> => setUp(
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`p${i}`, stand({ repo: repo(i), common: `/p/p${i}/.git`, top: `/p/p${i}`, commits: [{ id: 'abc1234', at: '', subject: commit }] })])),
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`pelda/p${i}`, many(i)])))
+  const k = set(20, (i) => `pelda/p${i}`), all = await k.repos.list()
+  const pulls = (all.projects as Row[]).map((p) => [p.pulls!.length, p.morePulls])
+  assert.ok(JSON.stringify(all).length <= 60_000)
+  assert.deepEqual([pulls, all.leftOut], [Array(20).fill([4, true]), undefined])
+  assert.match(String(all.note), /at most 4 rows: ask for one project by its name/)
+  assert.deepEqual([((await k.repos.list('p3')).projects as Row[])[0]!.pulls!.length, (await k.repos.list('p3')).note], [12, undefined])
+  const cut = await set(50, () => null, 'y'.repeat(2000)).repos.list(), left = cut.leftOut as string[]
+  assert.ok(JSON.stringify(cut).length <= 60_000 && left.length > 0)
+  assert.deepEqual([(cut.projects as Row[]).length + left.length, left.at(-1)], [50, 'p49'])
 })

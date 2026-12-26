@@ -246,13 +246,13 @@ const withoutOptions = (q: Omit<FarQuestion, 'options'>, max: number): FarQuesti
 export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
   const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
   const tooBig = (): boolean => Buffer.byteLength(JSON.stringify(state)) > STATE_MAX
-  // The steps first: their words from the oldest on, then all of them.
+  // The repositories first, then the steps: their words from the oldest on, then all of them.
+  if (state.repos && tooBig()) delete state.repos
   for (let i = 0; state.steps && i < state.steps.length && tooBig(); i++) {
     const { input: _input, output: _output, ...bare } = state.steps[i]!
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
   }
   if (state.steps && tooBig()) delete state.steps
-  if (state.repos && tooBig()) delete state.repos
   if (state.work && tooBig()) delete state.work
   while (state.done?.length && tooBig()) state.done = state.done.slice(0, -1)
   if (state.done && !state.done.length) delete state.done

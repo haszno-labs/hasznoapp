@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWork, BlueWorkPull, BlueWorkView } from '../../types'
 import { UserError } from '../repos'
-import { checksOn, githubRepo } from './check'
+import { checksOn, githubRepo, plainChecks } from './check'
 import { createSafeGit } from './collide'
 import { projectId, workId } from './far'
 import type { MayStart } from './limits'
@@ -258,7 +258,7 @@ export function createWork(deps: WorkDeps): {
     const own = (Array.isArray(all) ? all as Record<string, unknown>[] : []).filter((p) => p?.isCrossRepository === false && Number.isInteger(p.number) && (p.number as number) > 0)
       .sort((a, b) => Number(b.state === 'OPEN') - Number(a.state === 'OPEN') || (b.number as number) - (a.number as number))[0]
     if (!own) return null
-    return { repo, number: own.number as number, state: own.state === 'MERGED' ? 'merged' : own.state !== 'OPEN' ? 'closed' : own.isDraft === true ? 'draft' : 'open', checks: (await checksOn(gh, repo, [own.statusCheckRollup]))[0]!.state }
+    return { repo, number: own.number as number, state: own.state === 'MERGED' ? 'merged' : own.state !== 'OPEN' ? 'closed' : own.isDraft === true ? 'draft' : 'open', checks: plainChecks((await checksOn(gh, repo, [own.statusCheckRollup]))[0]!) }
   }
   /** What is known now; GitHub is asked beside it, and the last answer stays when it gives none. */
   function pullOf(repo: string, branch: string, look: boolean): BlueWorkPull | null {

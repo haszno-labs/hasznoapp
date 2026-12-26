@@ -98,19 +98,39 @@ test('the work trees of a repository, the one made last first, and what is in no
   await assert.rejects(r.trees(path.dirname(repo)), RepoError)
 }))
 
+test('of very many work trees none is lost, and the newest is first, whatever its name', sandbox(async ({ repo, env, git }) => {
+  // git has them in its own folder; making 320 real ones would only take long.
+  const fa = path.join(repo, '.worktrees', 'zz')
+  git('worktree', 'add', '-q', '-b', 'agent/zz', fa)
+  for (let i = 0; i < 320; i++) {
+    const dir = path.join(repo, '.git', 'worktrees', `a${i}`)
+    mkdirSync(dir)
+    writeFileSync(path.join(dir, 'gitdir'), `${path.join(repo, '.worktrees', `a${i}`, '.git')}\n`)
+    writeFileSync(path.join(dir, 'commondir'), '../..\n')
+    writeFileSync(path.join(dir, 'HEAD'), 'ref: refs/heads/main\n')
+  }
+  utimesSync(path.join(fa, '.git'), 2e9, 2e9)
+  const list = await createRepo({ git: 'git', env, gh: null }).trees(repo)
+  assert.deepEqual([list.length, list[0]!.path], [322, fa])
+}))
+
 test('checks GitHub never started are no failure, wherever a pull request is looked at', sandbox(async ({ repo, env, git }) => {
   git('remote', 'add', 'origin', 'https://github.com/haszno-labs/fizetes.git')
   const job = (id: number, over: object = {}): object => ({ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://github.com/haszno-labs/fizetes/actions/runs/1/job/${id}`, ...over })
   const p = raw({ statusCheckRollup: [job(1), job(2), { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SKIPPED' }], additions: 1, deletions: 0 })
   let asked = 0
   const r = createRepo({ git: 'git', env, gh: null, runGh: async (args) => {
-    if (args[0] === 'api') { asked++; return JSON.stringify([{ annotation_level: 'failure', message: 'The job was not started because recent account payments have failed.' }]) }
+    if (args[0] === 'api') { asked++; return JSON.stringify({ jobs: [1, 2].map((id) => ({ id, status: 'completed', conclusion: 'failure', steps: [], runner_id: 0, runner_name: '' })) }) }
     return JSON.stringify(args[1] === 'list' ? [p] : p)
   } })
   const seen = [(await r.pulls(repo, 'open')).pulls[0]!, (await r.open('haszno-labs/fizetes', 5))[0]!, (await r.pull(repo, 7)).pull]
   assert.deepEqual(seen.map((x) => [x.checks, x.failed, x.unstarted, blocker(x)]), Array(3).fill(['no-checks', 0, 2, null]))
   assert.deepEqual((await r.own([repo])).map((x) => x.checks), ['no-checks'])
-  assert.equal(asked, 2)
+  // Green beside one that never began is no green for the phone, which has no word for it.
+  p.statusCheckRollup = [job(1), { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' }]
+  assert.deepEqual([(await r.own([repo])).map((x) => x.checks), (await r.open('haszno-labs/fizetes', 5))[0]!.checks], [['no-checks'], 'passed'])
+  assert.match(blocker({ ...seen[2]!, checks: 'unsure', unsure: 2 })!, /^GitHub calls 2 of its checks failed, .* Look again in a minute\.$/)
+  assert.equal(asked, 1)
   // The other guards of a merge stay, and the yes covers what was said of the checks.
   assert.equal(typeof blocker({ ...seen[2]!, review: 'CHANGES_REQUESTED' }), 'string')
   assert.equal(sameAsShown(seen[2]!, { ...seen[2]!, unstarted: undefined }), false)

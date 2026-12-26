@@ -15,21 +15,23 @@ const PROJECTS_MAX = 50
 const GIT_AT_ONCE = 4
 /** Each repository is one question to GitHub. */
 const ASKED_MAX = 20
-const ASKED_AT_ONCE = 4
+const ASKED_AT_ONCE = 10
 /** For all of them together; Claude Code waits a minute for a tool. */
 const GIT_MS = 15_000, GITHUB_MS = 25_000
 /** Of that, for the uncommitted files in the work trees of one project. */
 const TREES_MS = 10_000
 /** Rows of one project, among all of them and when only that one is asked for. */
 const ROWS = 8, ROWS_ALONE = 30
+/** Characters of the whole answer. Too long, it gets fewer rows of each project first, then fewer projects. */
+const ANSWER_MAX = 60_000
 
 /** What the server takes (api/src/blue/state.ts in haszno). */
 const PHONE_MAX = 20
 const PHONE_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 const PHONE_COUNT = 1_000_000
 const PHONE_AT_ONCE = 2
-/** How often they are looked at while the owner has the phone page open, and else. */
-const WATCHED_MS = 60_000, REST_MS = 15 * 60_000
+/** How often they are looked at while the owner has the phone page open, and else; and how old the last look may be when it is opened. */
+const WATCHED_MS = 4 * 60_000, OPENED_MS = 60_000, REST_MS = 15 * 60_000
 /** So long the last look counts for a project whose git gives no answer. */
 const GOOD_MS = 30 * 60_000
 
@@ -54,7 +56,7 @@ const usable = (all: readonly Project[]): Project[] => all.filter((p) => short(p
 
 const pullRow = (p: Pull, repo: string): Record<string, unknown> => ({
   number: p.number, title: p.title, branch: p.branch, base: p.base, author: p.author, updated: p.updated,
-  ...(p.draft ? { draft: true } : {}), checks: p.checks, ...(p.failed ? { failed: p.failed } : {}), ...(p.unstarted ? { unstarted: p.unstarted } : {}),
+  ...(p.draft ? { draft: true } : {}), checks: p.checks, ...(p.failed ? { failed: p.failed } : {}), ...(p.unstarted ? { unstarted: p.unstarted } : {}), ...(p.unsure ? { unsure: p.unsure } : {}),
   /** null: GitHub has not worked it out yet. */
   conflict: p.mergeable === 'CONFLICTING' ? true : p.mergeable === 'MERGEABLE' ? false : null, ...(p.review ? { review: p.review } : {}),
   ...(p.from.toLowerCase() === repo.toLowerCase() ? {} : { fork: p.from || 'unknown' })
@@ -108,30 +110,39 @@ export function createAllRepos(deps: AllReposDeps): {
       ({ folder: t.path, branch: t.branch, ...(t.branch ? {} : { detached: true }), ...(t.locked ? { locked: true } : {}), ...(t.prunable ? { prunable: true } : {}), ...(counts.has(t) ? { uncommitted: counts.get(t) } : {}) })
     const asked = new Map(names.map(([key], i) => [key, i < ASKED_MAX ? answers[i] ?? 'GitHub gave no answer in time.' : 'Not asked, there are too many repositories: name the project.']))
     const first = new Map<string, string>()
+    let shown = rows
     const pullsOf = (name: string, project: string): Record<string, unknown> => {
       const key = name.toLowerCase(), found = asked.get(key)!, before = first.get(key)
       if (before !== undefined) return { pulls: `As at the project ${before}.` }
       first.set(key, project)
-      return typeof found === 'string' ? { pulls: found } : { pulls: found.slice(0, rows).map((p) => pullRow(p, name)), ...(found.length > rows ? { morePulls: true } : {}) }
+      return typeof found === 'string' ? { pulls: found } : { pulls: found.slice(0, shown).map((p) => pullRow(p, name)), ...(found.length > shown ? { morePulls: true } : {}) }
     }
     const treesOf = (common: string): Record<string, unknown> => {
       if (first.has(common)) return {}
       first.set(common, '')
       const own = works?.filter((w) => w.tree.common === common) ?? [], other = otherTrees.get(common)
       return {
-        ...(own.length ? { workTrees: own.slice(0, rows).map(workRow), ...(own.length > rows ? { moreWorkTrees: own.length - rows } : {}) } : {}),
-        ...(!other ? { otherWorkTrees: 'git did not list them.' } : other.trees.length ? { otherWorkTrees: other.trees.slice(0, rows).map((t) => otherRow(t, other.counts)), ...(other.trees.length > rows ? { moreOtherWorkTrees: other.trees.length - rows } : {}) } : {})
+        ...(own.length ? { workTrees: own.slice(0, shown).map(workRow), ...(own.length > shown ? { moreWorkTrees: own.length - shown } : {}) } : {}),
+        ...(!other ? { otherWorkTrees: 'git did not list them.' } : other.trees.length ? { otherWorkTrees: other.trees.slice(0, shown).map((t) => otherRow(t, other.counts)), ...(other.trees.length > shown ? { moreOtherWorkTrees: other.trees.length - shown } : {}) } : {})
       }
     }
-    return {
-      projects: all.map((p, i) => {
-        const s = stands[i], name = short(p.name, 100), at = { name, folder: p.path }
-        if (!s || typeof s === 'string') return { ...at, unknown: s ?? 'git gave no answer in time.' }
-        return { ...at, repo: s.repo, branch: s.branch, defaultBranch: s.main, onDefaultBranch: s.main && s.branch === s.main, uncommitted: s.uncommitted, ahead: s.ahead, behind: s.behind,
-          ...(s.unfinished ? { unfinished: s.unfinished } : {}), lastCommit: s.commits[0] ?? null, ...treesOf(s.common), ...(s.repo ? pullsOf(s.repo, name) : {}) }
-      }),
-      ...(works ? {} : { note: 'The work trees could not be read; list_work may tell.' })
+    const answer = (many: number, most: number): Record<string, unknown> => {
+      first.clear()
+      shown = most
+      const notes = [works ? '' : 'The work trees could not be read; list_work may tell.', most < rows ? `The whole would be too long, so every list has at most ${most} rows: ask for one project by its name for more.` : ''].filter(Boolean)
+      return {
+        projects: all.slice(0, many).map((p, i) => {
+          const s = stands[i], name = short(p.name, 100), at = { name, folder: p.path }
+          if (!s || typeof s === 'string') return { ...at, unknown: s ?? 'git gave no answer in time.' }
+          return { ...at, repo: s.repo, branch: s.branch, defaultBranch: s.main, onDefaultBranch: s.main && s.branch === s.main, uncommitted: s.uncommitted, ahead: s.ahead, behind: s.behind,
+            ...(s.unfinished ? { unfinished: s.unfinished } : {}), lastCommit: s.commits[0] ?? null, ...treesOf(s.common), ...(s.repo ? pullsOf(s.repo, name) : {}) }
+        }),
+        ...(many < all.length ? { leftOut: all.slice(many).map((p) => short(p.name, 100)) } : {}), ...(notes.length ? { note: notes.join(' ') } : {})
+      }
     }
+    let many = all.length, most = rows, found = answer(many, most)
+    while (JSON.stringify(found).length > ANSWER_MAX && (most > 1 || many > 1)) found = most > 1 ? answer(many, most = Math.ceil(most / 2)) : answer(--many, most)
+    return found
   }
 
   const count = (n: number | null): number | null => n === null ? null : Math.min(n, PHONE_COUNT)
@@ -141,7 +152,7 @@ export function createAllRepos(deps: AllReposDeps): {
   })
   /** By folder: what the last look that went well said. */
   let kept = new Map<string, { at: number; repo: BlueRepo }>()
-  let lookedAt = -Infinity, looking = false
+  let lookedAt = -Infinity, looking = false, open = false
   async function look(): Promise<void> {
     const before = JSON.stringify([...kept.values()].map((k) => k.repo))
     const all = usable(await deps.projects()).flatMap((p) => { const name = outwardName(p.name, 80); return name ? [{ ...p, name }] : [] })
@@ -160,7 +171,9 @@ export function createAllRepos(deps: AllReposDeps): {
   return {
     list,
     forPhone() {
-      if (!looking && deps.now() - lookedAt >= (deps.watched() ? WATCHED_MS : REST_MS)) {
+      const before = open
+      open = deps.watched()
+      if (!looking && deps.now() - lookedAt >= (!open ? REST_MS : before ? WATCHED_MS : OPENED_MS)) {
         looking = true
         lookedAt = deps.now()
         void look().catch((err: unknown) => deps.log('blue: repositories for the phone', err)).finally(() => { looking = false })

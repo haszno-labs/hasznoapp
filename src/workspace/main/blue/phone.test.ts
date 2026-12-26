@@ -410,9 +410,10 @@ test('a state that is too big goes without the pieces of work before a message i
   assert.equal(fitState({ ...view, messages: messages(10) }, []).work!.length, 30)
   const fitted = fitState({ ...view, messages: messages(900) }, [])
   assert.deepEqual([fitted.work, fitted.messages.length], [undefined, 30])
-  // The repositories go before them.
-  const repos = Array.from({ length: 20 }, () => ({ ...REPO, name: 'á'.repeat(80), branch: 'á'.repeat(120) })), less = fitState({ ...view, repos, messages: messages(700) }, [])
-  assert.deepEqual([less.repos, less.work!.length, fitState({ ...view, repos, messages: messages(10) }, []).repos!.length], [undefined, 30, 20])
+  // The repositories go before them, and before the steps and their words.
+  const steps = [{ at: '2026-12-25T10:00:00.000Z', from: 'blue', tool: 'read_machine', state: 'done' as const, input: 'x', output: 'y' }]
+  const repos = Array.from({ length: 20 }, () => ({ ...REPO, name: 'á'.repeat(80), branch: 'á'.repeat(120) })), less = fitState({ ...view, repos, steps, messages: messages(700) }, [])
+  assert.deepEqual([less.repos, less.steps, less.work!.length, fitState({ ...view, repos, messages: messages(10) }, []).repos!.length], [undefined, steps, 30, 20])
 })
 
 test('a workflow an older server refuses costs nothing else, not even the pieces of work', async () => {

@@ -32,7 +32,7 @@ const FAILED = new Set(['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_RE
 const GH_ENV = ['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']
 const OPERATION = { merge: 'egyesítés (merge)', rebase: 'rebase', 'cherry-pick': 'cherry-pick', revert: 'visszavonás (revert)' }
 
-type Ci = 'passed' | 'failed' | 'pending' | 'stale' | 'no-pr' | 'no-checks' | 'unknown'
+type Ci = 'passed' | 'failed' | 'pending' | 'stale' | 'no-pr' | 'no-checks' | 'unsure' | 'unknown'
 
 export interface GhDeps { env: NodeJS.ProcessEnv; /** null: no gh on this computer. */ gh: string | null; /** Instead of running gh; for tests. */ runGh?: (args: string[]) => Promise<string> }
 /** Runs gh with a bare environment, outside every folder; null when this computer has no gh. */
@@ -46,8 +46,11 @@ export function createGh(deps: GhDeps, timeout = 20_000): ((args: string[]) => P
   }))
 }
 
-/** unstarted: so many never began (checksOn), which is no result; they are in neither the state nor `failed`. */
-export interface Checks { state: 'passed' | 'failed' | 'pending' | 'no-checks'; failed: number; unstarted?: number }
+/** unstarted: so many never began (checksOn), which is no result. unsure: GitHub calls so many failed, but gave no answer in time on
+ *  whether they ever began. Neither is in `failed`; the state is 'unsure' when nothing else decides it. */
+export interface Checks { state: 'passed' | 'failed' | 'pending' | 'no-checks' | 'unsure'; failed: number; unstarted?: number; unsure?: number }
+/** For the phone, in the words its server knows: green only when nothing was left out, and what is not known yet is still open. */
+export const plainChecks = (c: Checks): Exclude<Checks['state'], 'unsure'> => c.state === 'unsure' ? 'pending' : c.state === 'passed' && c.unstarted ? 'no-checks' : c.state
 /** What the checks of a pull request say together, from gh's statusCheckRollup. checksOn is the one to use: it knows more. */
 export function checksOf(rollup: unknown): Checks {
   const all = (Array.isArray(rollup) ? rollup : []) as { status?: string; conclusion?: string; state?: string }[]
@@ -58,52 +61,57 @@ export function checksOf(rollup: unknown): Checks {
 }
 
 type Gh = (args: string[]) => Promise<string>
-/** Of one pull request, and of all in one call. */
-const FAILED_ASKED = 20, FAILED_ASKED_ALL = 100
-/** For all questions about failed checks in one call; what has no answer by then stays failed until the next one. */
-const FAILED_MS = 8000
-const failedLine = line(6)
-/** By repository and check run. A finished run does not change, a new try of it is another run, so an answer is good for ever. */
-const began = new Map<string, Promise<boolean | null>>()
-const BEGAN_MAX = 5000
-/** The check run of a failed job of GitHub Actions in this repository, or null: no other kind is ever left out. */
-function failedJob(repo: string, check: unknown): string | null {
+/** Runs of Actions asked about in one call, and for how long; the rest is told as unsure, and the next call goes on from there. */
+const RUNS_MAX = 100
+const RUNS_MS = 8000
+const runLine = line(8)
+/** By repository and job: true when it never began. A finished job does not change, a new try of it is another job, so this is good for ever. */
+const began = new Map<string, boolean>()
+const BEGAN_MAX = 20_000
+/** The questions on their way, each with those who still wait for it. */
+const asking = new Map<string, { waiting: (() => boolean)[]; answer: Promise<boolean> }>()
+const jobKey = (repo: string, id: string): string => `${repo.toLowerCase()}#${id}`
+/** The run and the job of a failed check of GitHub Actions in this repository, or null: no other kind is ever left out. */
+function failedJob(repo: string, check: unknown): { run: string; key: string } | null {
   const { __typename: kind, status, conclusion, detailsUrl } = (check ?? {}) as Record<string, unknown>
-  const m = kind === 'CheckRun' && status === 'COMPLETED' && conclusion === 'FAILURE' && typeof detailsUrl === 'string' ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/\d+\/job\/(\d+)$/.exec(detailsUrl) : null
-  return m && m[1]!.toLowerCase() === repo.toLowerCase() ? m[2]! : null
+  const m = kind === 'CheckRun' && status === 'COMPLETED' && conclusion === 'FAILURE' && typeof detailsUrl === 'string' ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)\/job\/(\d+)$/.exec(detailsUrl) : null
+  return m && m[1]!.toLowerCase() === repo.toLowerCase() ? { run: m[2]!, key: jobKey(repo, m[3]!) } : null
 }
-/** Whether GitHub refused to start the job, for example over an unpaid bill. It says so in one note, and that is all there is of such
- *  a job: one that ran and failed has notes of its own, so a job cannot make itself look like this. null: unreadable, asked again. */
-function neverBegan(gh: Gh, repo: string, id: string): Promise<boolean | null> {
-  const key = `${repo.toLowerCase()}#${id}`, known = began.get(key)
-  if (known) return known
-  const answer = failedLine(async () => {
-    const notes = JSON.parse(await gh(['api', `repos/${repo}/check-runs/${id}/annotations`])) as unknown
-    if (!Array.isArray(notes)) throw new Error('no list')
-    const [note, ...more] = notes as ({ annotation_level?: unknown; message?: unknown } | null)[]
-    return !more.length && note?.annotation_level === 'failure' && typeof note.message === 'string' && note.message.startsWith('The job was not started because')
-  }).catch(() => { began.delete(key); return null })
-  began.set(key, answer)
-  if (began.size > BEGAN_MAX) began.delete(began.keys().next().value!)
+/** Asks for all jobs of a run at once. A job GitHub refused to start, for example over an unpaid bill, failed without a step and without
+ *  a runner. The job has no say in these; the note GitHub leaves on it is no proof, as a job that runs can write the same one.
+ *  false: no answer. A job the answer says too little about is not kept, and stays failed; so does all this gh may not see. */
+function askRun(gh: Gh, repo: string, run: string, wanted: () => boolean): Promise<boolean> {
+  const key = `${repo.toLowerCase()}#${run}`, going = asking.get(key)
+  if (going) { going.waiting.push(wanted); return going.answer }
+  const waiting = [wanted]
+  const answer = runLine(async () => {
+    // Its turn came too late: it must not hold up who asks now.
+    if (!waiting.some((w) => w())) return false
+    const { jobs } = JSON.parse(await gh(['api', `repos/${repo}/actions/runs/${run}/jobs?filter=all&per_page=100`])) as { jobs?: unknown }
+    for (const j of (Array.isArray(jobs) ? jobs : []) as (Record<string, unknown> | null)[]) {
+      if (j?.status !== 'completed' || j.conclusion !== 'failure' || !Array.isArray(j.steps) || typeof j.runner_id !== 'number' || typeof j.runner_name !== 'string') continue
+      began.set(jobKey(repo, String(j.id)), !j.steps.length && j.runner_id === 0 && j.runner_name === '')
+      if (began.size > BEGAN_MAX) began.delete(began.keys().next().value!)
+    }
+    return true
+  }).catch((err: unknown) => { const why = String((err as { stderr?: unknown } | null)?.stderr); return /HTTP 40[34]\b/.test(why) && !/rate limit/i.test(why) }).finally(() => asking.delete(key))
+  asking.set(key, { waiting, answer })
   return answer
 }
 /** checksOf for pull requests of one repository, without the checks GitHub never started: those say nothing about the work. What was
  *  skipped beside them (mostly because it waited for one of them) is no result either. */
 export async function checksOn(gh: Gh | null, repo: string, rollups: readonly unknown[]): Promise<Checks[]> {
-  let left = FAILED_ASKED_ALL
-  const jobs = rollups.map((rollup) => (Array.isArray(rollup) ? rollup as unknown[] : []).flatMap((check) => { const id = failedJob(repo, check); return id ? [{ check, id }] : [] }).slice(0, FAILED_ASKED).filter(() => left-- > 0))
-  const gone = !gh || !jobs.some((j) => j.length) ? [] : await inTime(jobs, Infinity, FAILED_MS, async ([first, ...rest]) => {
-    const one = first ? await neverBegan(gh, repo, first.id) : null
-    // Where one cannot be read the others cannot either, and this comes round every few minutes.
-    if (!first || one === null) return []
-    const never = [one, ...await Promise.all(rest.map((j) => neverBegan(gh, repo, j.id)))]
-    return [first, ...rest].filter((_, i) => never[i]).map((j) => j.check)
-  })
+  const jobs = rollups.map((rollup) => (Array.isArray(rollup) ? rollup as unknown[] : []).flatMap((check) => { const j = failedJob(repo, check); return j ? [{ check, ...j }] : [] }))
+  const runs = [...new Set(jobs.flat().flatMap((j) => began.has(j.key) ? [] : j.run))].slice(0, RUNS_MAX), answered = new Set<string>()
+  let over = false
+  if (gh && runs.length) await inTime(runs, Infinity, RUNS_MS, async (run) => { if (await askRun(gh, repo, run, () => !over) && !over) answered.add(run) })
+  over = true
   return rollups.map((rollup, i) => {
-    const out = new Set(gone[i] ?? [])
-    if (!out.size) return checksOf(rollup)
-    const ran = (rollup as { conclusion?: string }[]).filter((c) => !out.has(c) && c.conclusion !== 'SKIPPED' && c.conclusion !== 'NEUTRAL')
-    return { ...checksOf(ran), unstarted: out.size }
+    const never = jobs[i]!.filter((j) => began.get(j.key)), unsure = jobs[i]!.filter((j) => !began.has(j.key) && !answered.has(j.run))
+    if (!never.length && !unsure.length) return checksOf(rollup)
+    const out = new Set([...never, ...unsure].map((j) => j.check))
+    const rest = checksOf((rollup as { conclusion?: string }[]).filter((c) => !out.has(c) && !(never.length && (c.conclusion === 'SKIPPED' || c.conclusion === 'NEUTRAL'))))
+    return { state: unsure.length && rest.state !== 'failed' ? 'unsure' : rest.state, failed: rest.failed, ...(never.length ? { unstarted: never.length } : {}), ...(unsure.length ? { unsure: unsure.length } : {}) }
   })
 }
 
@@ -139,7 +147,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     return out.split('\0').filter(Boolean).map((l) => ({ file: l.slice(3), unmerged: /^(DD|AU|UD|UA|DU|AA|UU) /.test(l) }))
   }
 
-  async function ci(top: string, head: string | null): Promise<{ state: Ci; failed: number; unstarted?: number }> {
+  async function ci(top: string, head: string | null): Promise<{ state: Ci; failed: number; unstarted?: number; unsure?: number }> {
     const none = (state: Ci): { state: Ci; failed: number } => ({ state, failed: 0 })
     const branch = (await git.run(top, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: [1] })).trim()
     const repo = githubRepo(await git.run(top, ['config', '--get', 'remote.origin.url'], { ok: [1] }))
@@ -204,7 +212,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
 
         const files = changed.size
         const bad = !files || marked > 0 || unmerged > 0 || operation !== null || checks.state === 'failed'
-        const ok = bad ? false : checks.state === 'pending' ? null : true
+        const ok = bad ? false : checks.state === 'pending' || checks.state === 'unsure' ? null : true
         const hu = [
           files ? `${files} fájl változott, ${commits} új commit.` : 'A lépés eleje óta nem változott semmi.',
           rewritten ? 'Az előzmény átíródott, vagy másik ágra váltott.' : '',
@@ -213,11 +221,12 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
           unmerged ? `${unmerged} fájlban feloldatlan ütközés van.` : '',
           operation ? `Befejezetlen ${OPERATION[operation]} van a mappában.` : '',
           { passed: 'A pull request GitHub-ellenőrzései zöldek.', failed: `A pull request ${checks.failed} GitHub-ellenőrzése hibás.`, pending: 'A pull request GitHub-ellenőrzései még futnak.',
-            stale: 'A pull request nem ezen a commiton áll, az ellenőrzései nem erre a munkára vonatkoznak.', 'no-pr': 'Nincs pull request.', 'no-checks': 'A pull requesthez nincs GitHub-ellenőrzés.', unknown: 'A GitHub-ellenőrzéseket nem tudtam megnézni.' }[checks.state],
+            stale: 'A pull request nem ezen a commiton áll, az ellenőrzései nem erre a munkára vonatkoznak.', 'no-pr': 'Nincs pull request.', 'no-checks': 'A pull requesthez nincs GitHub-ellenőrzés.', unsure: '', unknown: 'A GitHub-ellenőrzéseket nem tudtam megnézni.' }[checks.state],
           checks.unstarted ? `${checks.unstarted} GitHub-ellenőrzést a GitHub el sem indított, ezek nem számítanak.` : '',
+          checks.unsure ? `${checks.unsure} hibásnak jelzett GitHub-ellenőrzésről nem derült ki időben, hogy egyáltalán elindult-e.` : '',
           'A projekt tesztjeit az app nem futtatta.'
         ].filter(Boolean).join(' ')
-        const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}${checks.unstarted ? ` pr_checks_github_never_started=${checks.unstarted}` : ''}. The project's tests and code were not run by the app.`
+        const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}${checks.unstarted ? ` pr_checks_github_never_started=${checks.unstarted}` : ''}${checks.unsure ? ` pr_checks_failed_or_never_started=${checks.unsure}` : ''}. The project's tests and code were not run by the app.`
         return { check: { ok, files, text: hu }, line }
       } catch {
         return unchecked('A git nem adott választ, vagy a mappa beállításai nem biztonságosak.', 'git failed or the folder\'s git config is unsafe')

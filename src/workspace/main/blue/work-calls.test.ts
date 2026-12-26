@@ -587,7 +587,7 @@ test('a pull request whose checks GitHub never started may be merged, and the qu
   const box = mkdtempSync(path.join(tmpdir(), 'hgh-')), gh = path.join(box, 'gh')
   const pull = { number: 7, title: 'Kosár', headRefName: 'kosar', baseRefName: 'main', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: '', updatedAt: '', headRefOid: 'a'.repeat(40), author: { login: 'pelda' }, headRepository: { name: 'szamla' }, headRepositoryOwner: { login: 'pelda' },
     statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/pelda/szamla/actions/runs/1/job/5' }] }
-  writeFileSync(gh, `#!/bin/sh\necho "$1 $2" >> '${box}/asked'\ncase "$1 $2" in\n  api*) echo '${JSON.stringify([{ annotation_level: 'failure', message: 'The job was not started because recent account payments have failed.' }])}' ;;\n  'pr view') echo '${JSON.stringify(pull)}' ;;\n  'pr list') echo '${JSON.stringify([pull])}' ;;\nesac\n`)
+  writeFileSync(gh, `#!/bin/sh\necho "$1 $2" >> '${box}/asked'\ncase "$1 $2" in\n  api*) echo '${JSON.stringify({ jobs: [{ id: 5, status: 'completed', conclusion: 'failure', steps: [], runner_id: 0, runner_name: '' }] })}' ;;\n  'pr view') echo '${JSON.stringify(pull)}' ;;\n  'pr list') echo '${JSON.stringify([pull])}' ;;\nesac\n`)
   chmodSync(gh, 0o755)
   try {
     await rig(t, true, async (r) => {
