@@ -69,7 +69,7 @@ export function pinApi(args: Record<string, unknown>, webshopId: number | null):
 /** The number of a webshop in the answer of haszno_webshop_list. Never 0: Haszno reads that as "none named". */
 export function webshopIdOf(shops: unknown, slug: string | null): number | null {
   const list: unknown[] = isObject(shops) && Array.isArray(shops.items) ? shops.items : []
-  const shop = slug === null ? undefined : list.find((s) => isObject(s) && s.slug === slug)
+  const shop = slug === null ? undefined : list.find((s) => isObject(s) && typeof s.slug === 'string' && s.slug.toLowerCase() === slug.toLowerCase())
   return isObject(shop) && typeof shop.id === 'number' && Number.isInteger(shop.id) && shop.id > 0 ? shop.id : null
 }
 /** A haszno.com article that waits for the Haszno team, or may: saving it takes it out of their queue. */

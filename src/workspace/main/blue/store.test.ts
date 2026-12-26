@@ -1,6 +1,7 @@
 // A run about a connected store: how it is chosen, that it stays with it, and that nothing gets into a webshop's draft by itself.
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import type { BlueHasznoAsk } from '../../types'
@@ -119,7 +120,7 @@ test('in the app\'s own window the store is named by its id, and must still be c
   assert.deepEqual([run!.shop, run!.store, run!.draft], [null, KERT, null])
   // An agent of the computer is told the store, on the card and in its task.
   const started = await r.tool('start_machine', { kind: 'claude', folder: '/home/teszt/x', name: 'Panni', task: 'Nézd meg a kosarat' })
-  console.log('START', JSON.stringify(started), JSON.stringify(await r.asks()));  assert.equal(started.isError, undefined, started.content[0]!.text)
+  assert.equal(started.isError, undefined, started.content[0]!.text)
   const [ask] = await r.asks()
   assert.match(ask!.details.find((d) => d.label === 'Feladat')!.value, /azonosítója a Hasznóban: 12/)
   await r.call('blue.answer', ask!.id, true)
@@ -160,4 +161,90 @@ test('a run about a store saves nothing in a webshop of Haszno without the owner
   assert.deepEqual(ran.at(-1), ['haszno_webshop_inspect', { slug: 'bolt' }])
   await r.call('blue.answer', asks[0]!.id, true)
   assert.deepEqual(ran.filter(([n]) => n === 'haszno_webshop_apply_theme_patch').map(([, a]) => a.slug), ['bolt'])
+}))
+
+const OTHER = 'masik_kulcs'
+const connected = (r: Rig, there: () => boolean = () => r.knobs.token !== OTHER): void => {
+  r.knobs.answer = (name) => name === 'haszno_list_shop_connections' ? ok(there() ? [{ ...KERT, status: 'kapcsolva' }] : [])
+    : name === 'haszno_webshop_list' && r.knobs.token === OTHER ? ok({ items: [{ id: 9, slug: 'idegen' }] }) : undefined
+}
+/** As the `blue` command of another agent sends it. */
+const command = (r: Rig, text: string): Promise<number> => new Promise((done, fail) => {
+  const req = request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: '/ask', method: 'POST', agent: false }, (res) => { res.resume().on('end', () => done(res.statusCode!)) })
+  req.on('error', fail)
+  req.end(text)
+})
+
+test('a suggestion starts only where its shop is one of the account there is now', { skip }, (t) => rig(t, true, async (r) => {
+  connected(r)
+  const suggested = async (...where: unknown[]): Promise<string> => {
+    await r.call('blue.stop')
+    await r.call('blue.start', 'Munka', ...where)
+    await r.tool('suggest', { page: '', title: `Ötlet ${where.length}`, why: 'Mert', task: 'Tedd meg' })
+    await r.call('blue.stop')
+    return (await r.state()).suggestions.at(-1)!.id
+  }
+  const store = await suggested(null, null, false, 12), hosted = await suggested('bolt')
+  const { token } = r.knobs
+  r.knobs.token = OTHER
+  await assert.rejects(r.call('blue.suggestion', store, true), /már nincs bekötve/)
+  await assert.rejects(r.call('blue.suggestion', hosted, true), /nincs a mostani Haszno-fiókodban/)
+  assert.equal((await r.state()).run, null)
+  r.knobs.token = token
+  await r.call('blue.suggestion', store, true)
+  assert.deepEqual((await r.state()).run!.store, KERT)
+}))
+
+test('the `blue` command takes up the store of a closed team, but never that of another account', { skip }, (t) => rig(t, true, async (r) => {
+  connected(r)
+  const closed = async (): Promise<void> => {
+    await r.call('blue.stop')
+    await r.call('blue.start', 'Munka', null, null, false, 12)
+    writeFileSync(path.join(r.box, 'dead'), '')
+    await until(t, async () => (await r.state()).run?.agents.find((x) => x.id === 'blue')?.state === 'stopped')
+    rmSync(path.join(r.box, 'dead'))
+  }
+  await closed()
+  assert.equal(await command(r, 'Folytasd'), 200)
+  assert.deepEqual((await r.state()).run!.store, KERT)
+  await closed()
+  r.knobs.token = OTHER
+  assert.equal(await command(r, 'Folytasd'), 200)
+  const { run } = await r.state()
+  assert.deepEqual([run!.goal, run!.store], ['Folytasd', undefined])
+}))
+
+test('a webshop is the same one in any case of its name, also for what its draft may hold', { skip }, (t) => rig(t, true, async (r) => {
+  connected(r)
+  r.knobs.tools = [{ name: 'haszno_webshop_apply_theme_patch', description: 'x', inputSchema: { type: 'object', properties: { slug: {} } }, annotations: { readOnlyHint: false, destructiveHint: false } } as ToolDef]
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Munka', null, null, false, 12)
+  await r.tool('list_machine')
+  assert.equal((await r.state()).run!.sawMachine, true)
+  await r.tool('use_haszno', { name: 'haszno_webshop_apply_theme_patch', args: { slug: 'BOLT', baseVersion: 7 }, why: 'Mert kérted.' })
+  const [ask] = (await r.state()).asks as BlueHasznoAsk[]
+  assert.ok(ask!.details.some((d) => d.value === 'bolt'))
+  await r.call('blue.answer', ask!.id, true)
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Munka', 'bolt')
+  assert.equal((await r.state()).run!.sawMachine, true)
+  assert.equal(slugNamed({ items: [{ id: 3, slug: 'BOLT' }] }, { webshopId: 3 }), 'bolt')
+}))
+
+test('in a run about a store a new article for haszno.com is asked too; about a webshop it is saved', { skip }, (t) => rig(t, true, async (r) => {
+  connected(r)
+  const saved: string[] = []
+  const answers = r.knobs.answer!
+  r.knobs.answer = (name, args) => { if (name === 'haszno_blog_save') saved.push(name); return answers(name, args) }
+  r.knobs.tools = [{ name: 'haszno_blog_save', description: 'Save a blog article.', inputSchema: { type: 'object', properties: { title: {} } }, annotations: { readOnlyHint: false, destructiveHint: false } } as ToolDef]
+  const article = () => r.tool('use_haszno', { name: 'haszno_blog_save', args: { title: 'Cikk' }, why: 'Mert kérted.' })
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Munka', null, null, false, 12)
+  assert.match((await r.tool('find_haszno', { query: 'blog article' })).content[0]!.text!, /"needsApproval":\s*true/)
+  await article()
+  assert.deepEqual([saved.length, (await r.state()).asks.length], [0, 1])
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Munka', 'bolt')
+  await article()
+  assert.deepEqual([saved.length, (await r.state()).asks.length], [1, 0])
 }))
