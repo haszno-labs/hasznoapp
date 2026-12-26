@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { Look } from './look'
 import type { WorkspaceApi } from './types'
 
 const call = (channel: string) => async (...args: unknown[]): Promise<never> => {
@@ -39,13 +40,15 @@ const api: WorkspaceApi = {
   usage: { get: call('usage.get') },
   blue: {
     state: call('blue.state'), onState: listen('blue.state'), shops: call('blue.shops'), start: call('blue.start'), say: call('blue.say'), stop: call('blue.stop'), stopWorkflow: call('blue.stopWorkflow'),
-    show: call('blue.show'), terminal: call('blue.terminal'), connect: call('blue.connect'), openEditor: call('blue.openEditor'), machine: call('blue.machine'), machineAccounts: call('blue.machineAccounts'), machineAnswers: call('blue.machineAnswers'), machineTerminal: call('blue.machineTerminal'), goals: call('blue.goals'), machinePhone: call('blue.machinePhone'), machinePhoneWords: call('blue.machinePhoneWords'), machinePhonePicks: call('blue.machinePhonePicks'), phone: call('blue.phone'), answer: call('blue.answer'), startAnswer: call('blue.startAnswer'), waiting: call('blue.waiting'), showWaiting: call('blue.showWaiting'),
+    show: call('blue.show'), terminal: call('blue.terminal'), connect: call('blue.connect'), openEditor: call('blue.openEditor'), machine: call('blue.machine'), machineAccounts: call('blue.machineAccounts'), machineAnswers: call('blue.machineAnswers'), machineTerminal: call('blue.machineTerminal'), goals: call('blue.goals'), goalsAnswer: call('blue.goalsAnswer'), machinePhone: call('blue.machinePhone'), machinePhoneWords: call('blue.machinePhoneWords'), machinePhonePicks: call('blue.machinePhonePicks'), phone: call('blue.phone'), answer: call('blue.answer'), startAnswer: call('blue.startAnswer'), waiting: call('blue.waiting'), showWaiting: call('blue.showWaiting'),
     tidyClose: call('blue.tidyClose'), tidyDismiss: call('blue.tidyDismiss'), tidySeen: call('blue.tidySeen'),
     machineView: call('blue.machineView'), machineRead: call('blue.machineRead'), machineSay: call('blue.machineSay'), machineInterrupt: call('blue.machineInterrupt'), machineShow: call('blue.machineShow'),
     workView: call('blue.workView'), workCount: call('blue.workCount'), workStart: call('blue.workStart'), workContinue: call('blue.workContinue'), workRemove: call('blue.workRemove'),
     survey: call('blue.survey'), daily: call('blue.daily'), suggestion: call('blue.suggestion'), pictures: call('blue.pictures'), picture: call('blue.picture'), undo: call('blue.undo'),
-    memoryAccept: call('blue.memoryAccept'), memoryEdit: call('blue.memoryEdit'), memoryRemove: call('blue.memoryRemove'), ruleAnswer: call('blue.ruleAnswer'), ruleRemove: call('blue.ruleRemove'), scheduleAdd: call('blue.scheduleAdd'), scheduleEdit: call('blue.scheduleEdit'), scheduleTurn: call('blue.scheduleTurn'), scheduleRemove: call('blue.scheduleRemove'), recipeAdd: call('blue.recipeAdd'), recipeRename: call('blue.recipeRename'), recipeRemove: call('blue.recipeRemove'), digestSeen: call('blue.digestSeen'), history: call('blue.history'), mini: call('blue.mini'), awake: call('blue.awake'), voiceStatus: call('blue.voiceStatus'), transcribe: call('blue.transcribe'), speakable: call('blue.speakable')
+    memoryAccept: call('blue.memoryAccept'), memoryEdit: call('blue.memoryEdit'), memoryRemove: call('blue.memoryRemove'), ruleAnswer: call('blue.ruleAnswer'), ruleRemove: call('blue.ruleRemove'), scheduleAdd: call('blue.scheduleAdd'), scheduleEdit: call('blue.scheduleEdit'), scheduleTurn: call('blue.scheduleTurn'), scheduleRemove: call('blue.scheduleRemove'), recipeAdd: call('blue.recipeAdd'), recipeRename: call('blue.recipeRename'), recipeEdit: call('blue.recipeEdit'), recipeRemove: call('blue.recipeRemove'), digestSeen: call('blue.digestSeen'), history: call('blue.history'), mini: call('blue.mini'), awake: call('blue.awake'), voiceStatus: call('blue.voiceStatus'), transcribe: call('blue.transcribe'), speakable: call('blue.speakable')
   },
+  look: { get: () => ipcRenderer.sendSync('workspace:look.get') as Look | null, set: call('look.set'), onChange: listen('look') },
+  needs: call('help.needs'),
   onPage: listen('page')
 }
 contextBridge.exposeInMainWorld('workspace', api)

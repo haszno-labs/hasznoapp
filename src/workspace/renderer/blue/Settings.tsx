@@ -1,10 +1,14 @@
 // Everything the owner sets once: kept out of the way, in one dialog.
 import { useEffect, useRef, useState } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, ChevronRight, X } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
-import { SIZES, THEMES, look, setLook, type TextSize, type Theme } from './look'
+import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
+import { phoneUrl } from '../../qr'
+import { look, onLook, setLook } from './look'
+import { Qr } from './Qr'
+import { followKept, toKeep } from './notes'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
 import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
 
@@ -16,6 +20,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
         <IconBtn label="Bezárás" onClick={onClose}><X /></IconBtn>
       </header>
       <div className="min-h-0 divide-y divide-border overflow-y-auto px-5">
+        {state.goalsLoaded && <LoadedGoals key={state.goalsLoaded} text={state.goalsLoaded} now={state.goals} onError={onError} />}
         {state.supported && <MachineSwitch state={state} onError={onError} />}
         <Reconnect state={state} onError={onError} />
         {state.supported && <PhoneSwitch state={state} onError={onError} />}
@@ -45,6 +50,7 @@ const SIZE_WORD: Record<TextSize, string> = { normal: 'Normál', large: 'Nagy', 
 
 function Appearance() {
   const [now, setNow] = useState(look)
+  useEffect(() => onLook(setNow), [])
   return <section aria-label="Megjelenés" className="flex flex-col gap-3 py-4">
     <h3 className="font-medium">Megjelenés</h3>
     <Choice label="Téma" name="theme" value={now.theme} options={THEMES} words={THEME_WORD} onChange={(theme) => setNow(setLook({ theme }))} />
@@ -114,17 +120,37 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
   </div>
 }
 
+/** Goals from a settings file. The whole text stands above the buttons, never in a box that scrolls by itself: BLUE answers by it. */
+function LoadedGoals({ text, now, onError }: { text: string; now: string; onError: OnError }) {
+  const [busy, setBusy] = useState(false)
+  const answer = (yes: boolean): void => { setBusy(true); void api.blue.goalsAnswer(text, yes).catch(onError).finally(() => setBusy(false)) }
+  const words = 'mt-2 rounded-lg bg-background px-3 py-2 whitespace-pre-wrap ring-1 ring-input select-text [overflow-wrap:anywhere]'
+  return <section aria-labelledby="loaded-goals" className="py-4">
+    <h3 id="loaded-goals" className="font-medium text-busy">Betöltött célok várnak rád</h3>
+    <p className="mt-1 text-muted-foreground">Ez a szöveg a beállításfájlból jött. Olvasd végig: ha elfogadod, BLUE ezek szerint válaszol az ügynökeid kérdéseire. Addig {now ? 'a mostani céljaid érvényesek' : 'nem használja'}.</p>
+    <p dir="auto" className={words}>{text}</p>
+    {now && <details className="group mt-1"><summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden className="size-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />Ennek a helyére kerülne: a mostani céljaid</summary><p dir="auto" className={words}>{now}</p></details>}
+    <div className="mt-3 flex flex-wrap justify-end gap-2"><Btn disabled={busy} onClick={() => answer(false)}>Nem kell</Btn><Btn primary disabled={busy} onClick={() => answer(true)}>Elolvastam, ezek a céljaim</Btn></div>
+  </section>
+}
+
 /** Saved when the owner leaves the field, or closes the dialog. */
 function Goals({ saved, onError }: { saved: string; onError: OnError }) {
-  const [text, setText] = useState(saved)
-  const latest = useRef({ text, saved })
-  latest.current = { text, saved }
-  const save = (): void => { if (latest.current.text.trim() !== latest.current.saved) void api.blue.goals(latest.current.text).catch(onError) }
+  const [field, setField] = useState({ text: saved, base: saved })
+  useEffect(() => setField((f) => followKept(f, saved)), [saved])
+  const latest = useRef(field)
+  latest.current = field
+  const save = (): void => {
+    const { text, base } = latest.current
+    if (toKeep(latest.current) === null) return
+    setField({ text, base: text })
+    void api.blue.goals(text).catch((err) => { setField((f) => ({ ...f, base })); onError(err) })
+  }
   useEffect(() => () => save(), [])
   return <label className="mt-4 ml-4 block border-l-2 border-busy/60 pl-3">
     <span className="font-medium">A céljaid</span>
     <span className="mt-1 block text-muted-foreground">Írd le pár mondatban, mit szeretnél elérni, és mi a fontosabb, ha választani kell. BLUE ezek szerint válaszol.</span>
-    <textarea value={text} maxLength={2000} rows={4} onChange={(e) => setText(e.target.value)} onBlur={save}
+    <textarea value={field.text} maxLength={2000} rows={4} onChange={(e) => setField({ ...field, text: e.target.value })} onBlur={save}
       placeholder="Például: A webshop januárban induljon. Előbb a hibák, aztán az új funkciók. Az egyszerűbb megoldást válaszd."
       className="mt-2 w-full resize-y rounded-lg bg-background px-3 py-2 ring-1 ring-input placeholder:text-muted-foreground" />
   </label>
@@ -151,6 +177,12 @@ function PhoneSwitch({ state, onError }: { state: BlueState; onError: OnError })
       <Switch checked={on} onChange={(e) => void api.blue.phone(e.target.checked).catch(onError)} />
     </label>
     {(on || note) && <p role="status" className="mt-3 text-muted-foreground">{note ?? PHONE_LINK[link]}</p>}
-    {on && <div className="mt-2"><CopyLine text={address.replace(/^https:\/\//, '')} /></div>}
+    {on && <>
+      <div className="mt-2"><CopyLine text={address.replace(/^https:\/\//, '')} /></div>
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        <Qr text={phoneUrl(address)} label={`QR-kód: ${address.replace(/^https:\/\//, '')}`} />
+        <p className="min-w-40 flex-1 text-muted-foreground">Olvasd be a telefonoddal, és lépj be ugyanazzal a fiókkal. A kódban csak ez a cím van.</p>
+      </div>
+    </>}
   </div>
 }

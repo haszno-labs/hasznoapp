@@ -33,6 +33,12 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Indító-műveletek** (Linux): az ikonra jobb gombbal kattintva **Rendelések**, **Üzenetek**, **Termékek és árazás**.
 - **Címkenyomtatás:** a szállítási címke mentés nélkül, egyenesen a kiválasztott nyomtatóra megy, a saját méretében (Windows, Linux, macOS), a több címkét tartalmazó fájl is.
   Beállítások → **Címkék közvetlen nyomtatása** és **Címkenyomtató**. Ha nem sikerül, vagy Windowson a fájl sérült, a címke megnyílik.
+- **Bemutató:** új telepítésnél, az első belépés után egyszer, három rövid lépésben beállíthatod az értesítéseket, a csendes órákat, az
+  indulást, a címkenyomtatót (ha van nyomtatód) és BLUE-t. Bármelyik lépés kihagyható. Később: **Súgó → Bemutató**.
+- **Hiba jelentése** (Súgó): leírod, mi történt, és a Haszno csapata az **Üzenetek** oldalon válaszol. Küldés előtt látod, mi megy vele.
+- **Beállítások másik gépre** (Beállítások → **Beállítások mentése fájlba…** és **Beállítások betöltése…**): az app beállításai, BLUE
+  megjelenése, a céljaid, a saját receptjeid és az időzített feladataid. Betöltés előtt látod, mi változna, és te hagyod jóvá.
+  Ami BLUE-nak több jogot ad, és minden időzített feladat, kikapcsolva érkezik.
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
@@ -135,11 +141,12 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Ha elkészült, értesítést kapsz, és a reggeli összefoglalóban ez áll: **Vázlat kész, nézd át**. Onnan megnyitva látod, **mi változott**, és a weboldal vázlatát vissza is vonhatod; ha közben te is mentettél a vázlatba, az app előbb szól, hogy a visszavonás azt is elvinné. Az új blogvázlatot a Hasznóban törölheted. A korábbi beszélgetések között ez a felirat eltűnik, ha megnézted vagy visszavontad, de legkésőbb egy nap múlva.
 - **Receptek** BLUE kezdőoldalán: kész feladatok, például Elakadt rendelések, Esti zárás, Készlet-előrejelzés, Piaci árak vagy Akció előkészítése. Egy kattintás a mezőbe teszi a szöveget, de semmit nem indít el: átírhatod, és te küldöd el. Ha közben volt a mezőben saját szöveged, egy kattintással visszakapod.
   Az **Időzítés** ugyanazzal a szöveggel nyitja meg az új időzített feladat űrlapját. A mezőbe írt saját feladatodat a **Mentés receptként** gombbal teheted el; átnevezheted és törölheted. A saját receptek ezen a gépen, fiókonként maradnak meg (legfeljebb 30), kulcsot vagy jelszót az app nem ment el bennük, és BLUE nem írhatja át őket.
+  A beállításfájlból betöltött recept mellett ott áll, hogy **Betöltött fájlból**: amíg át nem írod és el nem mented, BLUE idegen szövegként kezeli. Úgy indítva csak a boltodat látja, külső címhez és blogcikkhez a jóváhagyásodat kéri, időzítve pedig kikapcsolva és a vázlatkészítés engedélye nélkül kerül a listába.
 - **Ne aludjon el a gép, amíg BLUE dolgozik** (BLUE beállításai, alapból be): amíg BLUE vagy a csapata dolgozik, az app nem hagyja elaludni a gépet; a képernyő közben kikapcsolhat. Ha mindenki pihen vagy rád vár, és ha a laptop akkumulátorról megy, nem tartja ébren. Lehajtott fedéllel a laptop így is elalszik.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
   előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.
 - **Válaszol az ügynökök kérdéseire** (külön kapcsoló, alapból ki): ha egy ügynök kérdez, és egy percig nem felelsz neki, BLUE válaszol a beállításokban
-  leírt céljaid szerint. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
+  leírt céljaid szerint. A fájlból betöltött célokat addig semmire nem használja, amíg a beállításaiban végig nem olvasod és el nem fogadod őket. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
   és amiben nem biztos, értesítést kapsz a gépen, és ha a telefonos elérés be van kapcsolva, a telefonodon is. Minden válasza jelzi, hogy BLUE-tól jön, nem a te engedélyed. A legutóbbi 30 a **Gépem**
   oldalon olvasható. Egy ügynöknek 6 óránként legfeljebb 6, naponta összesen 60 választ ad.
 - **Ötletek több szemszögből:** ha ötleteket kérsz, BLUE előbb megnézi, amit tudni kell, aztán 3–6 Claude egyszerre gondolkodik, mindegyik más szemszögből, és egy további rakja sorba a legfeljebb 30 ötletet.
@@ -158,7 +165,15 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 
 A többi ügynök parancsokat futtathat a gépeden, BLUE pedig idegen szövegeket is olvas a weboldaladról. Csak akkor kapcsold be, ha kell.
 
+### Mi hiányzik?
+
+**Súgó → Mi hiányzik BLUE-hoz?** (és a gomb BLUE kezdőoldalán) soronként mutatja, mi van meg a gépeden: tmux, Claude Code, a
+belépés, a Haszno-kulcs, és ami nem kötelező (BLUE oldalsó panelje, `gh`, ego-browser, `haszno` parancs). Ami hiányzik, ahhoz gombot vagy a rendszeredhez illő,
+kimásolható parancsot ad. Az app semmit nem telepít magától, és nem futtat `sudo`-t. Windowson BLUE csapata nem érhető el, ehhez Linux vagy macOS kell.
+
 ### Telefonról is elérhető (alapból kikapcsolva)
+
+BLUE beállításaiban, a kapcsoló alatt egy QR-kód nyitja meg a telefonodon a [haszno.com/app/blue](https://haszno.com/app/blue) oldalt. A kódban csak ez a cím van: ugyanazzal a fiókkal be kell lépned.
 
 A kapcsoló a **BLUE csapata** oldalon van, az **Egész gép** kapcsolótól külön. Bekapcsolva a [haszno.com/app/blue](https://haszno.com/app/blue)
 oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot.
@@ -274,6 +289,17 @@ nyílik. Az értesítésekhez csak számokat jegyez meg a gépeden: a fiók és 
 az utoljára látott tételek sorszámát, a már jelzett kifizetetlen időszakot, és hogy a csendes órák alatt miből mennyi jött. A közvetlenül nyomtatott címke ideiglenes
 fájlját egy perc múlva törli (ha a címke megnyílt, vagy közben kiléptél, egy nap után, indításkor). Az oldal elszigetelve
 fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
+
+**Hiba jelentése:** csak a **Küldés** gombra megy el bármi, és magától nem küldi újra: ha elveszett a válasz, szól, hogy előbb nézd meg az Üzenetekben. Elmegy a fiókoddal és az e-mail-címeddel együtt a szöveged és az app adatai (verziók, rendszer,
+kapcsolat, a főbb beállítások, a nyomtató neve, a megnyitott oldal neve, a címének többi része nélkül). Kulcs, jelszó, e-mail-cím, hálózati cím, a gép és a felhasználó
+neve az app adataiból kimarad, és a szövegedből is elrejti, ami kulcsnak vagy jelszónak látszik. A képet a Haszno ablakáról az app nem küldi el: csak akkor készül, ha
+kéred, és te mented el.
+
+**A beállítások fájlja** olvasható JSON, a saját szövegeiddel (célok, receptek, feladatok): csak annak add oda, akinek megmutatnád. Kulcs, jelszó, belépés, BLUE jegyzetei,
+engedélyei, a nyomtatód neve és a beszélgetések nincsenek benne. Ha a szövegeidben e-mail-cím, telefonszám, lakcím vagy felhasználónevet tartalmazó útvonal van, mentés előtt
+felsorolja, hol, és te döntöd el, hogy ezeket elrejti, vagy az egész tételt kihagyja. Neveket nem ismer fel. Betöltéskor az app úgy kezeli, mint egy idegen fájlját: amit nem ismer, eldobja, a belépést csak szigoríthatja, az automatikus frissítést nem
+kapcsolhatja ki, és béta csatornára sem válthat, a
+meglévő receptjeidet és feladataidat nem írja felül. A céljaid helyére csak akkor kerülnek a fájlban lévők, ha BLUE beállításaiban elfogadod őket. A betöltött recept idegen szövegnek számít, amíg át nem írod, a betöltött időzített feladat pedig bekapcsolás után is a szigorúbb szabályok szerint fut, mintha BLUE mások szövegét is látta volna.
 
 ## Fejlesztés
 
