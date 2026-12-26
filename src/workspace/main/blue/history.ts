@@ -74,7 +74,7 @@ export function searchRuns(runs: readonly BlueRun[], query: string, options: His
     const extracts = asked.length
       ? [...new Set([r.summary ?? '', ...r.messages.map((m) => m.text), r.goal].flatMap((t) => around(t, asked) ?? []))].slice(0, EXTRACTS)
       : r.summary ? [clip(tidy(r.summary))] : []
-    return [{ id: r.id, at: r.createdAt, shop: r.shop, state: r.state, goal: clip(tidy(r.goal)), extracts, score, sawMachine: r.sawMachine, sawShopData: r.sawShopData === true }]
+    return [{ id: r.id, at: r.createdAt, shop: r.shop ?? r.store?.name ?? null, state: r.state, goal: clip(tidy(r.goal)), extracts, score, sawMachine: r.sawMachine, sawShopData: r.sawShopData === true }]
   }).sort((a, b) => b.score - a.score || b.at.localeCompare(a.at)).slice(0, options.limit ?? LIMIT)
 }
 

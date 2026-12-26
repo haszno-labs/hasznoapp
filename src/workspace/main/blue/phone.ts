@@ -2,13 +2,14 @@
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import { parseFix, type Fix } from './fix'
 import type { OwnPull } from './repo'
-import type { BlueCommand, BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRepo, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
+import type { BlueCommand, BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRepo, BlueRun, BlueShop, BlueStore, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
 import { withoutFiles, type Chat } from './chat'
 import { createChatSender, wantedBefore, wantedChats } from './chat-send'
 import { short, type FarPanel, type FarQuestion, type FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideOnCard } from './hide'
+import { parseStore } from './store'
 import { hideSecrets } from './machine'
 import { parseSlash } from './commands'
 import { ARGS_MAX } from './slash'
@@ -67,6 +68,8 @@ const STEP_OUTPUT = 1500
 export interface PhoneState {
   status: ControlStatus['state'] | 'starting'
   shop: string | null
+  /** The connected store the run is about; `shop` is null then. */
+  store?: Pick<BlueStore, 'id' | 'name' | 'domain'>
   goal: string | null
   summary: string | null
   /** id, since and stops: of the team's members, not of BLUE itself (it has its own stop button). */
@@ -104,6 +107,8 @@ export interface PhoneState {
   takesFiles?: true
   /** …and starts a „Javítás BLUE-val” with the merge at its end (fix.ts); only while the owner's switch lets the phone lead the computer. */
   takesFixes?: true
+  /** A message may name a connected store (store.ts). */
+  takesStores?: true
   /** This app can be paired anew after its key was refused (key-watch.ts): the phone may say so. */
   pairsAgain?: true
   app?: PhoneApp
@@ -127,7 +132,7 @@ export type CardAsk = PhoneAsk & { masks?: true }
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). slash: the owner picked a command of the lists; text is /name or /name args, ask the agent, or null for BLUE. */
-export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; /** With 'say': the connected store it is about. */ store?: BlueStore; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -261,6 +266,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     ...(chats.length ? { chats } : {}),
     status: o.status,
     shop: r?.shop ?? null,
+    ...(r?.store ? { store: { id: r.store.id, name: out(r.store.name, 80) || `#${r.store.id}`, domain: r.store.domain } } : {}),
     goal: r?.ownWords || r?.fix ? out(r.goal, 4000) : null,
     summary: r?.summary ? kept ? KEPT_HERE : out(r.summary, 4000) : null,
     agents: (r?.agents ?? []).filter((a) => a.id === BLUE_ID || a.state !== 'stopped').slice(0, 10)
@@ -346,7 +352,10 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
   const shop = v.shop === null ? null : v.shop.toLowerCase()
   if (v.kind === 'fix') { const fix = parseFix(v.fix); return fix && { id: v.id, kind: 'fix', text, shop, fix } }
-  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop }
+  // One that cannot be read must not become a message about the default webshop.
+  const store = v.store === undefined || v.store === null ? undefined : parseStore(v.store)
+  if (store === null || (store && shop !== null)) return null
+  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop, ...(store ? { store } : {}) }
 }
 
 export interface PhoneDeps {
@@ -407,6 +416,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  ({ takesStores: _takesStores, store: _store, ...s }) => s,
   // It has said that it takes them; but while Haszno is renewed an old server and a new one answer in turn.
   ({ takesFixes: _takesFixes, ...s }) => s,
   ({ commands: _commands, ...s }) => s,
@@ -431,11 +441,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first sixteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first seventeen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 16
+const FREE = 17
 /** Which of them is the switch for terminals. */
-const TERMINAL = 2
+const TERMINAL = 3
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }

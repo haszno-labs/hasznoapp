@@ -50,7 +50,7 @@ export function Today({ items, more, state, waiting, disabled, onMachine, onPast
   const suggestion = (s: BlueSuggestion): ReactNode => <Item key={s.id} icon={Lightbulb} tone="text-identity-fg">
     <Text><p dir="auto" className="font-medium">{s.title}</p>
       <p dir="auto" className="mt-0.5 text-muted-foreground">{s.why}</p>
-      <details open className="text-xs text-muted-foreground"><summary className="min-h-11 cursor-pointer content-center">{[s.shop, s.page && pageName(s.page)].filter(Boolean).join(' · ') || 'Egész webshop'} · pontos feladat</summary>
+      <details open className="text-xs text-muted-foreground"><summary className="min-h-11 cursor-pointer content-center">{[s.store?.name ?? s.shop, s.page && pageName(s.page)].filter(Boolean).join(' · ') || 'Egész webshop'} · pontos feladat</summary>
         <p dir="auto" className="whitespace-pre-wrap select-text">{s.task}</p></details></Text>
     <div className="ml-auto flex gap-1"><Btn disabled={disabled} onClick={() => act(s.id, true)}>Csináld meg</Btn>
       <IconBtn label="Nem kell" onClick={() => act(s.id, false)}><X /></IconBtn></div>

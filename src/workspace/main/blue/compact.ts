@@ -128,7 +128,7 @@ const OPEN = ['working', 'waiting', 'blocked', 'idle', 'done', 'stopped'] as con
 export function blueBrief({ run: r, asks, saves }: { run: BlueRun; asks: readonly BlueAsk[]; saves: OwnSaves }): string {
   const team = r.agents.filter((a) => a.id !== BLUE_ID).sort((a, b) => OPEN.indexOf(a.state) - OPEN.indexOf(b.state))
   const others = (r.tasks ?? []).filter((t) => t.kind === 'computer').reverse().sort((a, b) => Number(!!a.endedAt) - Number(!!b.endedAt))
-  const top = [HEAD, goalOf(r), r.state === 'finished' ? `You have closed this run with finish_run; the owner has read: ${said(r.summary, 300)}. Only a new message of the owner opens it again.` : '']
+  const top = [HEAD, goalOf(r), r.store ? `The shop of this run, chosen by the owner: the connected store ${said(r.store.name, 80)}${r.store.domain ? ` (${r.store.domain})` : ''}, connection id ${r.store.id}. It has no draft in Haszno.` : '', r.state === 'finished' ? `You have closed this run with finish_run; the owner has read: ${said(r.summary, 300)}. Only a new message of the owner opens it again.` : '']
   const rest = [
     part('Tasks from another agent of the owner, not from the owner:', newest(r, (m) => m.from === 'machine' && m.to === BLUE_ID).map((m) => `${when(m.at)} ${said(m.text, 200)}`), 350, true),
     asks.length ? part("On the owner's screen, waiting for a yes or no. The answer arrives here as a message; do not ask for these again:", asks.map(askOf).reverse(), 600)

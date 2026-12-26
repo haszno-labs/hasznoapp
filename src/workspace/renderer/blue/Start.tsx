@@ -1,7 +1,7 @@
 // The first screen: BLUE's live mark, one question and a large composer; under it what is known today, and the recipes.
 import { useRef, useState } from 'react'
 import { ChevronRight, Search, Square, Undo2 } from 'lucide-react'
-import type { BlueScheduleInput, BlueShop, BlueState, BlueWaiting } from '../../types'
+import type { BlueScheduleInput, BlueShop, BlueStore, BlueState, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { BlueMark, moodOf } from './BlueMark'
@@ -14,11 +14,12 @@ import { Offers } from './Offer'
 import { Btn, Composer, CopyLine, Flags, Limit, TopBar, type OnError } from './parts'
 import { RECIPE_ROW, Recipes, SaveRecipe } from './Recipes'
 import { isLoaded, isRecipe, planOf, type Picked } from './ready-recipes'
+import { chosenPlace, shopChoices } from './shopChoices'
 import { Tidy } from './Tidy'
 
-interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; /** The recipe the field was filled with. */ picked: Picked | null; setPicked: (recipe: Picked | null) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; /** Opens the new-schedule form with these words. */ onPlan: (plan: BlueScheduleInput) => void; waiting: BlueWaiting[]; onMachine: () => void; onPast: (id: string) => void; onAgent: (id: string) => void; onKnowledge: () => void; onCurrent: () => void; onSettings: () => void; onError: OnError }
+interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; /** The recipe the field was filled with. */ picked: Picked | null; setPicked: (recipe: Picked | null) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; /** The connected ones; store: the id of the one chosen instead of a webshop. */ stores: BlueStore[]; store: number | null; setStore: (id: number | null) => void; onStop: () => void; /** Opens the new-schedule form with these words. */ onPlan: (plan: BlueScheduleInput) => void; waiting: BlueWaiting[]; onMachine: () => void; onPast: (id: string) => void; onAgent: (id: string) => void; onKnowledge: () => void; onCurrent: () => void; onSettings: () => void; onError: OnError }
 
-export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, shops, shop, setShop, onStop, onPlan, waiting, onMachine, onPast, onAgent, onKnowledge, onCurrent, onSettings, onError }: Props) {
+export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, shops, shop, setShop, stores, store, setStore, onStop, onPlan, waiting, onMachine, onPast, onAgent, onKnowledge, onCurrent, onSettings, onError }: Props) {
   const box = useRef<HTMLTextAreaElement>(null)
   const need = missing(state)
   /** The key is being asked for: a second click would only be told to wait. */
@@ -27,16 +28,23 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
   const [replaced, setReplaced] = useState<{ text: string; picked: Picked | null } | null>(null)
   const [saved, setSaved] = useState(false)
   const working = busy || state.starting
+  const places = shopChoices(shops, stores)
+  const chosen = chosenPlace(places, shop, store)
+  const place = (value: string): void => {
+    const next = places.find((p) => p.value === value)
+    setStore(next?.store ?? null)
+    if (next?.shop) setShop(next.shop)
+  }
   /** What stands there is the owner's own words: neither a recipe as it is nor a command. */
   const savable = !!goal.trim() && !goal.startsWith('/') && !isRecipe(goal, state.recipes)
   const loaded = isLoaded(goal, state.recipes, picked?.id, picked?.loaded)
   const start = (): void => {
     if (need || working || !goal.trim()) return
     setBusy(true)
-    api.blue.start(goal, shop || null, picked?.id, picked?.loaded).then(() => { setGoal(''); setReplaced(null) }, onError).finally(() => setBusy(false))
+    api.blue.start(goal, chosen?.store ? null : shop || null, picked?.id, picked?.loaded, chosen?.store).then(() => { setGoal(''); setReplaced(null) }, onError).finally(() => setBusy(false))
   }
   const survey = (): void => {
-    if (need || working) return
+    if (need || working || chosen?.store) return
     setBusy(true)
     api.blue.survey(shop || null).catch(onError).finally(() => setBusy(false))
   }
@@ -54,8 +62,8 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
     requestAnimationFrame(() => { const el = box.current; el?.focus(); el?.setSelectionRange(0, 0); el?.scrollTo(0, 0) })
   }
   const recipes = <Recipes own={state.recipes} all={known} disabled={working} onPick={pick} onPlan={(r) => onPlan(planOf(r, shop || null))} onError={onError}>
-    <li className="mt-1 border-t border-border pt-1"><button type="button" disabled={!!need || working} onClick={survey} className={RECIPE_ROW}>
-      <Search aria-hidden /><span className="min-w-0"><span className="text-foreground">Nézd át a webshopom.</span> Ez azonnal indul: BLUE megmondja, mit érdemes javítani, és közben semmin nem változtat.</span></button></li>
+    <li className="mt-1 border-t border-border pt-1"><button type="button" disabled={!!need || working || !!chosen?.store} onClick={survey} className={RECIPE_ROW}>
+      <Search aria-hidden /><span className="min-w-0"><span className="text-foreground">Nézd át a webshopom.</span> Ez azonnal indul: BLUE megmondja, mit érdemes javítani, és közben semmin nem változtat.{chosen?.store ? ' Csak Hasznóban épített webshopra indítható.' : ''}</span></button></li>
   </Recipes>
 
   return <>
@@ -81,9 +89,9 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
           <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
           <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4} commands={() => api.blue.commands(null)}
             placeholder="Írd le, mit szeretnél a boltodban.">
-            {shops.length > 1 ? <select aria-label="Webshop" value={shop} onChange={(e) => setShop(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
-              {shops.map((s) => <option key={s.slug} value={s.slug} className="bg-popover">{s.name}</option>)}</select>
-              : <span className="min-w-0 truncate px-2 text-muted-foreground">{shops[0]?.name}</span>}
+            {places.length > 1 ? <select aria-label="Webshop" value={chosen?.value} onChange={(e) => place(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
+              {places.map((p) => <option key={p.value} value={p.value} className="bg-popover">{p.label}</option>)}</select>
+              : <span className="min-w-0 truncate px-2 text-muted-foreground">{places[0]?.label}</span>}
           </Composer>
           {!working && (replaced || savable) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
             {replaced && <Btn quiet onClick={() => { fill(replaced.text, replaced.picked); setReplaced(null) }} className="flex items-center gap-2 [&_svg]:size-4"><Undo2 aria-hidden />Vissza az előző szöveghez</Btn>}
@@ -102,7 +110,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
           <details className="group"><summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
             Receptek<ChevronRight aria-hidden className="size-4 group-open:rotate-90 motion-safe:transition-transform" /></summary>{recipes}</details>
         </> : <section aria-labelledby="recipes-h"><h2 id="recipes-h" className="px-3 pb-1 text-sm text-muted-foreground">Receptek: a szöveg a mezőbe kerül, átírhatod, és te indítod el.</h2>{recipes}</section>}
-        <p className="text-center text-xs text-muted-foreground">BLUE az egész boltodat látja. A weboldal változásai vázlatba kerülnek; ami élesben változtatna, arra előbb rákérdez.</p>
+        <p className="text-center text-xs text-muted-foreground">{chosen?.store ? 'BLUE ezen a bekötött boltodon dolgozik. Minden változtatásra előbb rákérdez.' : 'BLUE az egész boltodat látja. A weboldal változásai vázlatba kerülnek; ami élesben változtatna, arra előbb rákérdez.'}</p>
       </div>
     </div>
   </>
