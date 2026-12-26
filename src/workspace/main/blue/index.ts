@@ -49,7 +49,7 @@ import { createProductPictures } from './product-picture'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
-import { tellsFailure, turnError } from './turn-errors'
+import { RETRY_TOLD, retrying, tellsFailure, turnError } from './turn-errors'
 import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
@@ -77,6 +77,9 @@ const GONE = 'Ez a kérés már nem érvényes.'
 const STILL_OPEN = 'A kérés nyitva maradt a tulajdonosnál, aki újra engedheti: ne küldd újra.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
+/** BLUE's hooks silent for this long: its panel is read now and then, whether Claude Code only tries to reach Claude again. After
+ *  RETRY_MS of nothing else the owner is told. */
+const SILENT_MS = 30_000, SILENT_LOOK_MS = 15_000, RETRY_MS = 60_000
 /** How long the panels shown on the phone are good: less than the open phone page's three seconds, so every regular sync looks anew. */
 const FAR_MS = 2500
 /** How often it is seen whether an agent still waits for a sign-in; nothing is asked while none does. */
@@ -237,7 +240,9 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean
   /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
-  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean }
+  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean
+  /** When its panel was last read for the next one. */ silentAt?: number
+  /** Claude Code only tries to reach Claude again: since when, at which attempt, and whether the owner knows. */ retry?: { since: number; attempt: number; told: boolean } }
 
 export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
@@ -578,6 +583,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (again === !!l.again) return
     Object.assign(l, { failed: !again, again })
     patchAgent(a.id, { state: again ? 'working' : 'idle' })
+  }
+  /** While Claude does not answer, Claude Code tries again for minutes, and none of its hooks runs: told to the owner once for each such
+   *  stretch. BLUE stays at work all the while. */
+  async function lookRetry(a: BlueAgent): Promise<void> {
+    const l = liveOf(a.id), mine = (): BlueAgent | undefined => run()?.agents.find((x) => x.id === a.id && x.pane === a.pane && x.state === 'working')
+    if (a.id !== BLUE_ID || !a.pane || !panels) return
+    if (!mine()) { l.retry = undefined; return }
+    const heard = Math.max(activityOf(a.id)?.at ?? 0, turnEnded())
+    if ((!l.retry && now() - Math.max(heard, l.toldAt) < SILENT_MS) || now() - (l.silentAt ?? 0) < SILENT_LOOK_MS) return
+    l.silentAt = now()
+    const screen = await panels.read(a.pane, 40).catch(() => null)
+    if (screen === null || live.get(a.id) !== l || !mine()) return
+    const seen = retrying(screen)
+    // A lower attempt: it had an answer meanwhile, and lost the next one.
+    if (!seen || (seen.attempt && l.retry && seen.attempt < l.retry.attempt)) l.retry = undefined
+    if (!seen) return
+    // Told already (before the app was started again, or a moment ago), and no hook of it has run since.
+    l.retry ??= { since: now(), attempt: 0, told: run()!.messages.some((m) => m.from === 'app' && m.text.startsWith(RETRY_TOLD) && Date.parse(m.at) > heard) }
+    l.retry.attempt = seen.attempt || l.retry.attempt
+    if (l.retry.told || now() - l.retry.since < RETRY_MS) return
+    l.retry.told = true
+    main.log('blue: only retries', seen.text)
+    note('app', 'owner', seen.text, 'message', { local: false })
+    main.notify('BLUE a Claude-ra vár', seen.text)
   }
   /** What its hooks have last written; null while Claude Code has run none. */
   function activityOf(id: string): { at: number; activity: ReturnType<typeof parseActivity> } | null {
@@ -2997,6 +3026,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (starts.has(a.id)) continue
         if (a.id === BLUE_ID) showAnswer(run()!)
         await lookAgain(a)
+        await lookRetry(a)
         const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
         if (at <= l.seenAt || at < l.toldAt || !activity) continue
         l.seenAt = at

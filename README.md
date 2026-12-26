@@ -165,6 +165,9 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
 
 - **Ha BLUE hibával áll meg** (elfogyott a Claude-előfizetésed kerete, a Claude nem elérhető, a Claude Code nincs bejelentkezve), a chatben megírja az app, mi történt és mit tehetsz, és BLUE nem látszik tovább dolgozónak.
   Ehhez legalább 2.1.78-as Claude Code kell; a már futó feladatnál a következő indításától él.
+- **Ha a Claude percekig nem válaszol** (hiba van nála, túlterhelt, nincs internet a gépen, vagy nem fogadja el a bejelentkezést), a Claude Code magától újra és újra próbálkozik, és BLUE addig dolgozónak látszik.
+  Ha ez több mint egy percig tart, az app egyszer megírja a chatben, mi a baj és mit tehetsz, és a gépen értesítést is küld. Ha a Claude Code továbbjut, BLUE folytatja; ha feladja, azt az előző pont szerint írja meg az app.
+  A hosszú gondolkodás vagy egy hosszú művelet nem számít ennek. Ha a Claude a kérésre semmit sem felel, azt a Claude Code maga is csak kb. öt perc után veszi észre, így az üzenet is később jön.
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
   Közben egy kérést nyitva tart, amelyre a haszno.com azonnal válaszol, ha írtál; ebben a kérésben és a válaszában nincs üzenet, csak annyi, hogy van-e mit lekérni.
   Amíg a telefonos oldal nyitva van, egy ügynök kérdése is pár másodperc után megjelenik rajta, egyébként egy perc után. Ha BLUE az ügynökök kérdéseire is válaszol, ez arra igaz, amiről mindenképp te döntesz.
