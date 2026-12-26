@@ -15,53 +15,107 @@ const tool = (name: string, readOnlyHint = false, destructiveHint = false): Tool
 
 // ── The rules by themselves ─────────────────────────────────────────────────
 
-const batch = (...ops: Record<string, unknown>[]): string | null => teamDraftRefusal('haszno_webshop_page_batch', { ops }, noSaves())
-test('a worker may add and rewrite; removing, replacing, hiding and emptying are refused', () => {
+const batch = (...ops: unknown[]): string | null => teamDraftRefusal('haszno_webshop_page_batch', { ops }, noSaves())
+const set = (value: Record<string, unknown>) => ({ op: 'update_widget', page: 'home', id: 'a', set: value })
+/** What would take something out of the owner's sight, or empty it, wherever a new thing or a text may stand. */
+const HIDES = [{ hidden: true }, { hidden: false }, { hideOn: ['mobile'] }, { hideOn: [] }]
+const EMPTY = ['', ' ', ' \u200b', '\u3164', '-', '…', '<p></p>', '<p>&nbsp;</p>', '<h2><br></h2>', '&#8203;', '&#x200b;', '<!-- szöveg -->', '<!-- szöveg', '<script>szöveg</script>', '<style>szöveg</style>', '<p', null, 0, 5, true, false, {}, [], ['szöveg'], undefined]
+const OUTSIDE = ['Nézd meg: www.evil.test', '<a href="https://haszno.com/x">itt</a>', 'https://haszno.com/kep.jpg', 'http://x.test']
+
+test('a worker may add what is seen, move up and down, and rewrite the wording', () => {
   for (const op of [
-    { op: 'add_widget', page: 'home', widget: { type: 'richText', html: 'x' } }, { op: 'duplicate_widget', page: 'home', id: 'a' }, { op: 'move_widget', page: 'home', id: 'a', position: 0 },
-    { op: 'add_section', page: 'home', columns: 2 }, { op: 'add_column', sectionId: 's' }, { op: 'wrap_in_section', page: 'home', ids: ['a'] }, { op: 'set_column_widths', sectionId: 's', widths: [6, 6] },
-    { op: 'update_widget', page: 'home', id: 'a', set: { title: 'Új cím', columns: 3, showPrice: true, hidden: false } }, { op: 'update_page', page: 'rolunk', set: { title: 'Rólunk', showInNav: true } }
+    { op: 'add_widget', page: 'home', widget: { type: 'richText', html: 'x' }, position: 1 }, { op: 'add_widget', page: 'home', widget: { type: 'cta', heading: 'Akció', buttonText: 'Megnézem', buttonUrl: '/akcio' }, into: { columnId: 'c' } },
+    { op: 'add_widget', page: 'home', widget: { type: 'section', columns: [{ width: 6, widgets: [{ type: 'faq', items: [{ q: 'a', a: 'b' }] }] }, { widgets: [] }] } },
+    { op: 'duplicate_widget', page: 'home', id: 'a' }, { op: 'move_widget', page: 'home', id: 'a', position: 0 }, { op: 'move_widget', page: 'home', toPage: 'home', id: 'a', position: 0 }, { op: 'add_section', page: 'home', columns: 2 },
+    set({ title: 'Új cím', html: '<p>Friss <strong>kenyér</strong>, <a href="/kenyer">nézd meg</a></p>' }), { op: 'update_page', page: 'rolunk', set: { description: 'Rólunk' } }
   ]) assert.equal(batch(op), null, JSON.stringify(op))
+})
+
+test('removing, replacing, hiding, emptying and squeezing are refused, whatever the op is called', () => {
   for (const op of [
-    { op: 'remove_widget', page: 'home', id: 'a' }, { op: 'replace_widget', page: 'home', id: 'a', widget: { type: 'faq' } }, { op: 'remove_column', columnId: 'c' }, { op: 'delete_page', page: 'rolunk' }, { op: 'set_visibility', id: 'a', hidden: true },
-    { op: 'some_new_op', page: 'home' }, {}, { op: 'update_widget', page: 'home', id: 'a' }, { op: 'update_widget', page: 'home', id: 'a', set: {} },
-    ...[{ title: null }, { title: '' }, { title: ' \u200b' }, { items: [] }, { items: [{ q: 'a' }] }, { style: { gap: 'none' } }, { type: 'faq' }, { id: 'b' }, { hidden: true }, { hideOn: ['mobile'] }, { title: 'jó', items: null }].map((set) => ({ op: 'update_widget', page: 'home', id: 'a', set })),
-    ...[{ showInNav: false }, { description: null }, { slug: 'mas' }].map((set) => ({ op: 'update_page', page: 'rolunk', set }))
+    { op: 'remove_widget', page: 'home', id: 'a' }, { op: 'replace_widget', page: 'home', id: 'a', widget: { type: 'faq' } }, { op: 'remove_column', columnId: 'c' }, { op: 'delete_page', page: 'rolunk' }, { op: 'set_visibility', id: 'a', hidden: true }, { op: 'set_visibility', id: 'a' },
+    { op: 'create_page', slug: 'uj', title: 'Új' }, { op: 'some_new_op', page: 'home' }, {}, null, 'x', set({}), { op: 'update_widget', page: 'home', id: 'a' },
+    // The owner's hero in one twelfth of the page, on another page, in a column that may be hidden, or a hidden one shown.
+    { op: 'wrap_in_section', page: 'home', ids: ['a'], columns: [1, 11] }, { op: 'wrap_in_section', page: 'home', ids: ['a'] }, { op: 'set_column_widths', sectionId: 's', widths: [1, 11] }, { op: 'add_column', sectionId: 's' },
+    { op: 'move_widget', page: 'home', id: 'a', toColumnId: 'c' }, { op: 'move_widget', page: 'home', id: 'a', toColumnId: null }, { op: 'move_widget', page: 'home', id: 'a', toPage: 'rolunk' },
+    // The webshop shows only its first footer.
+    { op: 'add_widget', page: 'home', widget: { type: 'footer', text: 'Más' }, position: 0 }, { op: 'add_widget', page: 'home' }, { op: 'add_widget', page: 'home', widget: { heading: 'x' } },
+    ...HIDES.flatMap((h) => [
+      { op: 'add_widget', page: 'home', widget: { type: 'faq', ...h } }, { op: 'add_widget', page: 'home', widget: { type: 'section', ...h, columns: [{ widgets: [] }] } }, { op: 'add_widget', page: 'home', widget: { type: 'section', columns: [{ widgets: [], ...h }] } },
+      { op: 'add_widget', page: 'home', widget: { type: 'section', columns: [{ widgets: [{ type: 'faq', ...h }] }] } }, { op: 'add_section', page: 'home', columns: 2, ...h }, set(h), set({ title: 'jó', ...h })
+    ]),
+    ...[...EMPTY, ...OUTSIDE].flatMap((v) => [set({ html: v }), set({ title: 'jó', text: v }), { op: 'update_page', page: 'rolunk', set: { description: v } }]),
+    ...OUTSIDE.map((v) => ({ op: 'add_widget', page: 'home', widget: { type: 'hero', heading: 'x', imageUrl: v } })),
+    // One value each, and still not a wording: they show less, hide by a date, or say another amount, contact or opinion.
+    ...[{ limit: 1 }, { suggestions: false }, { source: 'recent' }, { endsAt: '2020-01-01T00:00:00Z' }, { startsAt: '2030-01-01T00:00:00Z' }, { saleId: 2 }, { threshold: 1 }, { columns: 3 }, { imageUrl: '/kep.jpg' }, { url: '/x.mp4' }, { product: 'x' }, { category: 'x' }, { ctaUrl: '/x' },
+      { email: 'a@b.hu' }, { phone: '+36 1 234 5678' }, { mapUrl: '/x' }, { consentText: 'Igen' }, { quote: 'Remek' }, { style: 'space' }, { style: { gap: 'none' } }, { items: [{ q: 'a', a: 'b' }] }, { type: 'faq' }, { id: 'b' }, { filters: ['x'] }].map(set),
+    ...[{ showInNav: false }, { showInNav: true }, { navLabel: 'Más' }, { title: 'Más' }, { slug: 'mas' }, { description: 'jó', navLabel: null }, {}].map((x) => ({ op: 'update_page', page: 'rolunk', set: x }))
   ]) assert.notEqual(batch(op), null, JSON.stringify(op))
   // One bad op in a good batch holds back all of it.
   assert.notEqual(batch({ op: 'add_section', page: 'home', columns: 1 }, { op: 'remove_widget', page: 'home', id: 'a' }), null)
-  assert.notEqual(teamDraftRefusal('haszno_webshop_page_batch', { ops: 'x' }, noSaves()), null)
+  for (const ops of ['x', [], undefined]) assert.notEqual(teamDraftRefusal('haszno_webshop_page_batch', { ops }, noSaves()), null)
 })
 
-test('the shop-wide tools: a new page and colours yes; menu, another design and the SEO data of an older page no', () => {
+test('the shop-wide tools: a new page, colours and fonts yes; menu, logo, pictures, another design and what an older page is called no', () => {
   const own = noSaves(), can = (name: string, args: Record<string, unknown>): boolean => teamDraftRefusal(name, args, own) === null
+  const page = (value: Record<string, unknown>, slug = 'akcio'): boolean => can('haszno_webshop_page_batch', { ops: [{ op: 'update_page', page: slug, set: value }] })
   assert.equal(can('haszno_webshop_create_page', { slug: 'bolt', page: 'akcio', title: 'Akció' }), true)
-  assert.equal(can('haszno_webshop_set_page_seo', { page: 'akcio', seo: { title: 'Akció' } }), false)
+  // There the webshop shows a page of its own until then.
+  assert.equal(can('haszno_webshop_create_page', { slug: 'bolt', page: 'kapcsolat', title: 'Kapcsolat' }), false)
+  assert.deepEqual([can('haszno_webshop_set_page_seo', { page: 'akcio', seo: { title: 'Akció' } }), page({ navLabel: 'Akció' })], [false, false])
   noteSave(own, 'haszno_webshop_create_page', { page: 'akcio' }, '{"ok":true,"version":8}', true)
   noteSave(own, 'haszno_webshop_create_page', { page: 'nem-lett' }, '{"ok":false}', true)
-  assert.equal(can('haszno_webshop_set_page_seo', { page: 'akcio', seo: { title: 'Akció' } }), true)
-  assert.equal(can('haszno_webshop_set_page_seo', { page: 'akcio', seo: null }), false)
-  assert.equal(can('haszno_webshop_set_page_seo', { page: 'nem-lett', seo: { title: 'x' } }), false)
-  assert.equal(can('haszno_webshop_set_page_seo', { page: 'rolunk', seo: { title: 'x' } }), false)
-  assert.equal(can('haszno_webshop_set_brand', { slug: 'bolt', baseVersion: 0, primaryColor: '#0f766e' }), true)
-  assert.equal(can('haszno_webshop_set_brand', { slug: 'bolt', primaryColor: '#0f766e', design: 'elegans' }), false)
+  assert.deepEqual([page({ navLabel: 'Akció', showInNav: true }), page({ title: 'Akció', showInNav: false }), page({ navLabel: null }), page({ slug: 'mas' }), page({ navLabel: 'Akció' }, 'nem-lett')], [true, true, false, false, false])
+  const seo = (value: unknown, slug = 'akcio'): boolean => can('haszno_webshop_set_page_seo', { page: slug, seo: value })
+  assert.deepEqual([seo({ title: 'Akció' }), seo(null), seo({ title: '' }), seo({ title: 'x', image: 'https://haszno.com/kep.jpg' }), seo({ title: 'x' }, 'nem-lett'), seo({ title: 'x' }, 'rolunk')], [true, false, false, false, false, false])
+  const brand = (value: Record<string, unknown>): boolean => can('haszno_webshop_set_brand', { slug: 'bolt', baseVersion: 0, ...value })
+  assert.equal(brand({ primaryColor: '#0f766e', secondaryColor: '#f0fdfa', fontFamily: 'Inter', displayFontFamily: 'Lora' }), true)
+  for (const value of [{ design: 'elegans' }, { primaryColor: '#0f766e', design: 'elegans' }, { logoUrl: 'https://haszno.com/logo.png' }, { fontFamily: '' }, { some_new_field: 'x' }]) assert.equal(brand(value), false, JSON.stringify(value))
   assert.equal(can('haszno_webshop_update_navigation', { items: [{ page: 'akcio' }] }), false)
-  assert.equal(can('haszno_webshop_attach_image', { page: 'home', widgetId: 'a', url: '/kep.jpg' }), true)
-  assert.equal(can('haszno_webshop_attach_image', { page: 'home', widgetId: 'a', url: '' }), false)
+  // Whether a picture is there already Haszno does not tell.
+  assert.equal(can('haszno_webshop_attach_image', { page: 'home', widgetId: 'a', url: '/kep.jpg' }), false)
   for (const name of ['haszno_webshop_publish', 'haszno_webshop_unpublish_page', 'haszno_webshop_some_new_tool']) assert.equal(can(name, {}), false, name)
 })
 
-test('of the other tools only the free draft saves, and of those none that hides or swaps the layout', () => {
-  const own = noSaves()
-  own.articles.set('haszno_blog_save:20', 'v1')
-  own.versions.add(8)
-  const can = (name: string, args: Record<string, unknown> = {}): boolean => savesTimedDraft(tool(name), args, own)
-  const patch = (path: string, value: unknown, op = 'replace'): boolean => can('haszno_webshop_apply_theme_patch', { ops: [{ op, path, value }] })
-  assert.deepEqual([patch('/sections/0/title', 'Új'), patch('/sections/-', { type: 'faq' }, 'add'), patch('/sections/0', { type: 'faq' }), patch('/sections/0/title', undefined, 'remove')], [true, true, false, false])
-  assert.deepEqual([patch('/sections/0/hidden', true), patch('/sections/0/hidden', false), patch('/pages/1/showInNav', false), patch('/design', 'elegans'), patch('/checkoutStyle', 'egyoldalas')], [false, true, false, false, false])
-  assert.deepEqual([can('haszno_blog_save', { title: 'Új' }), can('haszno_blog_save', { id: 20, title: 'Saját' }), can('haszno_blog_save', { id: 3, title: 'Másé' }), can('haszno_blog_save', { title: 'Új', confirm: true })], [true, true, false, false])
-  assert.deepEqual([can('haszno_webshop_undo', { baseVersion: 8 }), can('haszno_webshop_undo', { baseVersion: 7 }), can('haszno_webshop_undo')], [true, false, false])
-  for (const name of FORBIDDEN) assert.equal(can(name, { title: 'x' }), false, name)
+const own8 = (): ReturnType<typeof noSaves> => { const own = noSaves(); own.articles.set('haszno_blog_save:20', 'v1'); own.versions.add(8); return own }
+const saves = (name: string, args: Record<string, unknown> = {}): boolean => savesTimedDraft(tool(name), args, own8())
+const patch = (path: string, value: unknown, op = 'replace'): boolean => saves('haszno_webshop_apply_theme_patch', { baseVersion: 7, ops: [{ op, path, value }] })
+
+test('a theme patch reaches the wording, the brand and the ends of a list, and no other path', () => {
+  for (const [path, value] of [
+    ['/brand/primaryColor', '#0f766e'], ['/brand/fontFamily', 'Inter'], ['/sections/0/heading', 'Új'], ['/sections/12/html', '<p>Új</p>'], ['/pages/1/sections/0/title', 'Új'], ['/pages/1/description', 'Új'],
+    ['/sections/0/columns/1/widgets/2/text', 'Új'], ['/sections/0/items/3/a', 'Új'], ['/pages/0/sections/1/scenes/0/heading', 'Új']
+  ] as const) for (const op of ['replace', 'add']) assert.equal(patch(path, value, op), true, `${op} ${path}`)
+  for (const [path, value] of [['/sections/-', { type: 'faq' }], ['/sections/0', { type: 'faq' }], ['/pages/1/sections/-', { type: 'faq' }], ['/sections/0/items/-', { q: 'a', a: 'b' }], ['/sections/0/words/1', 'Friss'], ['/sections/4/links/-', { label: 'Akció', url: '/akcio' }]] as const) {
+    assert.equal(patch(path, value, 'add'), true, path)
+    assert.equal(patch(path, value), false, path)
+  }
+  for (const [path, value] of [
+    // The whole webshop's switches, menu, layout and extras.
+    ['/announcementBar/enabled', false], ['/announcementBar/text', 'x'], ['/announcementBar/link', '/x'], ['/productPage/reviews', false], ['/productPage/layout', 'stacked'], ['/productPage/related', 'off'], ['/mobileNav', 'dock'], ['/mobileNav/style', 'dock'], ['/checkoutStyle', 'egyoldalas'],
+    ['/boosters/freeShippingFrom', 1], ['/boosters/x', true], ['/design', 'elegans'], ['/customCss', 'a{}'], ['/pageTexts/cartTitle', 'x'], ['/popup/enabled', false], ['/brand/logoUrl', 'x'], ['/brand', 'x'], ['/some_new_field', 'x'],
+    // Pages: what they are called, where they stand, and a whole one.
+    ['/pages/1/showInNav', false], ['/pages/1/showInNav', true], ['/pages/1/navLabel', 'x'], ['/pages/1/title', 'x'], ['/pages/1/slug', 'x'], ['/pages/1/seo/title', 'x'], ['/pages/-', { slug: 'x', title: 'x', sections: [] }],
+    // One value of a widget that shows less of it.
+    ['/sections/0/hidden', true], ['/sections/0/hidden', false], ['/sections/0/hideOn/-', 'mobile'], ['/sections/0/columns/0/hidden', true], ['/sections/0/columns/0/hideOn/-', 'mobile'], ['/sections/0/columns/0/width', 1], ['/sections/0/columns/-', { widgets: [] }],
+    ['/sections/0/limit', 1], ['/sections/0/filters/-', 'x'], ['/sections/0/categories/-', 'x'], ['/sections/0/endsAt', '2020-01-01T00:00:00Z'], ['/sections/0/imageUrl', '/x'], ['/sections/0/items/0/quote', 'Remek'], ['/sections/0/items/0/value', '1 Ft'], ['/sections/0/form/fields/-', { name: 'x' }], ['/sections/0/form/title', 'x'],
+    ['/sections/0/blocks/0/text', 'x'], ['/sections/length', 1], ['/sections/0/type', 'faq'], ['/sections/0/title/', 'x'], ['/x/sections/0/title', 'x'], ['//sections/0/title', 'x'], ['/sections/0/~0title', 'x']
+  ] as const) for (const op of ['replace', 'add']) assert.equal(patch(path, value, op), false, `${op} ${path}`)
+  for (const v of [...EMPTY, ...OUTSIDE]) for (const path of ['/sections/0/html', '/brand/fontFamily', '/pages/1/description']) assert.equal(patch(path, v), false, `${path} ${JSON.stringify(v)}`)
+  for (const h of HIDES) for (const v of [{ type: 'faq', ...h }, { type: 'section', columns: [{ widgets: [], ...h }] }]) assert.deepEqual([patch('/sections/-', v, 'add'), saves('haszno_webshop_add_section', { section: v })], [false, false], JSON.stringify(v))
+  assert.deepEqual([patch('/sections/0', { type: 'footer', text: 'Más' }, 'add'), patch('/sections/0/title', undefined, 'remove'), patch('/sections/0', { heading: 'x' }, 'add')], [false, false, false])
+  // Places are counted in one version; and one bad op holds back the good one.
+  const good = { op: 'replace', path: '/sections/0/title', value: 'Új' }
+  assert.deepEqual([{ ops: [good] }, { baseVersion: 7, ops: [good, { op: 'replace', path: '/design', value: 'x' }] }, { baseVersion: 7, ops: [] }, { baseVersion: 7 }].map((args) => saves('haszno_webshop_apply_theme_patch', args)), [false, false, false, false])
+})
+
+test('of the other tools only the free draft saves, and of those none that hides or stands in for something', () => {
+  assert.deepEqual([{ type: 'faq', items: [{ q: 'a', a: 'b' }] }, { type: 'footer', text: 'Más' }, { type: 'hero', heading: 'x', imageUrl: 'https://haszno.com/kep.jpg' }, { heading: 'x' }, undefined].map((section) => saves('haszno_webshop_add_section', { section, position: 'start' })), [true, false, false, false, false])
+  assert.deepEqual(['akcio-masolat', 'kapcsolat'].map((newPage) => saves('haszno_webshop_duplicate_page', { page: 'akcio', newPage })), [true, false])
+  assert.equal(saves('haszno_webshop_reorder_sections', { page: 'home', sectionIds: ['b', 'a'] }), true)
+  assert.deepEqual([saves('haszno_blog_save', { title: 'Új' }), saves('haszno_blog_save', { id: 20, title: 'Saját' }), saves('haszno_blog_save', { id: 3, title: 'Másé' }), saves('haszno_blog_save', { title: 'Új', confirm: true })], [true, true, false, false])
+  assert.deepEqual([saves('haszno_webshop_undo', { baseVersion: 8 }), saves('haszno_webshop_undo', { baseVersion: 7 }), saves('haszno_webshop_undo')], [true, false, false])
+  for (const name of FORBIDDEN) assert.equal(saves(name, { title: 'x' }), false, name)
 })
 
 test('the flag means something only on a scheduled run that looks', () => {

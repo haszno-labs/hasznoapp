@@ -2688,7 +2688,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** What the saves of one run have made; another run starts with nothing. */
   let own = { run: '', ...noSaves() }
   const ownSaves = (runId: string): typeof own => own.run === runId ? own : own = { run: runId, ...noSaves() }
-  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without an outside address, and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
+  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without a whole address: a theme patch with baseVersion and one path per wording, brand colour or font, or new widget or list item, nothing hidden; and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
   /** A scheduled run may end without finish_run, and its owner may work on the draft later: what "before and after" and the undo
    *  are about is the last version this run made itself, noted with each save. */
   function draftSaved(runId: string): void {

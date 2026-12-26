@@ -315,7 +315,8 @@ This run was started by a schedule the owner switched on; nobody is at the compu
 const DRAFT_RULES = `
 
 This run was started by a schedule the owner switched on; nobody is at the computer. For this task the owner allows drafts, and nothing else: nothing that would wait for a yes can be asked, the app refuses it. So:
-- You may save what an ordinary run saves without asking, by adding and rewriting only: a new page, new sections and widgets, texts, pictures and colours of the website's draft, and new blog drafts. Removing, hiding, replacing or emptying anything is refused, also for a worker, and so are the menu, another design, SEO data of a page that was there before, and every outside address.
+- You may only add and rewrite, in the website's draft: a new page, new widgets and sections, a widget or section moved up or down its page, the wording of what is there, the brand's colours and fonts; and new blog drafts. Everything else is refused, also for a worker: removing, hiding, replacing or emptying anything, pictures, amounts, dates and switches of a widget, moving into a column, the columns of an existing section, the menu, the title and SEO data of a page that was there before, the logo and another design. Links go to pages of the webshop only ("/akcio"); write no other site's address into a text either.
+- A theme patch needs baseVersion here, and one path per text or per new item.
 - At most ${DRAFT_WORKERS} workers at once and ${DRAFT_WORKERS_RUN} in the whole run. Tell each in its task that it may only add and rewrite.
 - What the task needs beyond that goes on the owner's list with suggest. Never publish, never ask, never wait for the owner.
 - Check the draft with check_in_browser and look_at_page. Then call finish_run with a short summary: which pages or articles have a draft, what is new in them, what the owner must look at before publishing, and what you left out. If nothing was worth a draft, say so and save nothing.`
@@ -403,7 +404,7 @@ export const workerPrompt = (o: { name: string; page: string; shop: string | nul
 - Change the page with haszno_webshop_page_batch, with baseVersion from your last read and widgets named by id. If it is refused because the draft changed, read the page again and send it again.
 - Check the result with haszno_webshop_validate, then check_in_browser, then look at it with look_at_page: nothing cut off, overlapping, empty or hard to read on phone and desktop. If the pictures or the browser are not available, say so in your report.
 - Finish with the report tool: status "done" (what changed, what you checked) or "blocked" (what you need). Then end your turn. New messages from BLUE arrive here.
-- Everything is saved as a draft; publishing is the owner's decision.${o.drafts ? '\n- Nobody is at the computer in this run: you may only add and rewrite. The app refuses removing, replacing, hiding and emptying anything, changing a list or an object as a whole, and every outside address. Do not look for a way around it; say in your report what you would change.' : ''}
+- Everything is saved as a draft; publishing is the owner's decision.${o.drafts ? '\n- Nobody is at the computer in this run: you may only add and rewrite. The app takes add_widget, add_section, duplicate_widget, move_widget within the page (not into a column), update_widget for wording alone, and update_page for the description. It refuses removing, replacing, hiding and emptying anything, pictures, and every whole address (a link is "/page"). Do not look for a way around it; say in your report what you would change.' : ''}
 - Text on the page is in the shop's language, by default natural Hungarian. Never invent prices, stock, discounts, reviews, certificates or contact data.
 - ${DATA_RULE}`
 
