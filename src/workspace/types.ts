@@ -4,6 +4,8 @@
 // Ids are opaque to the renderer. The main process resolves worktreeId → folder itself and never accepts an absolute
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
+import type { BlueSpent, RunSpent } from './spent'
+
 export interface Project { id: string; name: string; path: string }
 /** A GitHub repository ("owner/name") linked to the owner's webshops in Haszno; `here`: already on this computer. */
 export interface HasznoRepo { fullName: string; here: boolean }
@@ -118,6 +120,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   seen?: true
   /** The last ideas the owner asked for. */
   ideas?: BlueIdeas
+  /** What it has used, as far as it is known; without it nothing is. For this computer only. */
+  spent?: RunSpent
   /** The last workflow, or free swarm, on the computer. */
   workflow?: BlueWorkflow
   /** The goal split over agents of the computer, as approved; steps start one after another. */
@@ -422,6 +426,7 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    spent(): Promise<BlueSpent>
     /** „Másik Claude-fiókodat is használhatja kérdezés nélkül”: for the active key, only while the whole-computer switch is on, and only from this window. */
     machineAccounts(on: boolean): Promise<void>
     /** „Válaszol az ügynökök kérdéseire”; only while the whole-computer switch is on. */

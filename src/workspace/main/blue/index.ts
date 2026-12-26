@@ -7,6 +7,7 @@ import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
+import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
 import { terminalEnv } from '../terminals'
 import { createAllRepos } from './all-repos'
@@ -19,6 +20,7 @@ import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief
 import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type Shrink } from './made-video'
+import { chargedBy, createSpending, thoughtOf } from './spent'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
 import { as, because, reasonOf, staysOpen, whyOf } from './sent'
@@ -333,6 +335,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return l
   }
 
+  const spending = createSpending({
+    dir: root, now, log: main.log, dirOf, run: () => run(), account: () => saved.account ?? activeAccount(),
+    find: (id) => [saved.run, ...saved.past].find((x) => x?.id === id) ?? null,
+    set(id, spent) {
+      if (run()?.id === id) return patch({ spent })
+      saved = { ...saved, past: saved.past.map((x) => x.id === id ? { ...x, spent } : x) }
+      changed()
+    }
+  })
   let saving: Promise<void> = Promise.resolve()
   let changes = 0, stored = 0
   const toJson = (): string => JSON.stringify({ version: 1, freeAll: true, ...saved })
@@ -2557,7 +2568,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         ideaRounds++
         thinkers = atOnce
         thinkersNew = now() + 15_000
-        void gatherIdeas({ think: (system, prompt, signal) => think(prompt, { system, signal, ms: IDEAS_MS }), show: (ideas) => {
+        void gatherIdeas({ think: (system, prompt, signal) => think(prompt, { system, signal, ms: IDEAS_MS, run: r.id }), show: (ideas) => {
           if (ideas.choosing !== 'waiting') thinkers = ideas.choosing === 'working' ? 1 : 0
           patch({ ideas })
         }, now, log: main.log }, ask, atOnce, job.signal)
@@ -2750,6 +2761,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!open().sawShopData) patch({ sawShopData: true })
   }
   async function callShop(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    const id = run()?.id
+    try {
+      const result = await callOnce(name, args)
+      spending.paid(id, chargedBy(name, args, result))
+      return result
+    } catch (err) {
+      // Our own refusals come before the call.
+      if (!(err instanceof UserError)) spending.paid(id, chargedBy(name, args, null))
+      throw err
+    }
+  }
+  async function callOnce(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const key = token()
     if (!name.startsWith('haszno_webshop_')) sawShop()
     if (!name.startsWith('haszno_api_call')) return haszno.call(key, name, args)
@@ -3071,6 +3094,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     ticker = setInterval(() => {
       void look()
       lookAtContext()
+      void spending.look()
       if (phone?.watched()) for (const ms of BETWEEN_MS) setTimeout(answerSoon, ms).unref()
     }, TICK_MS)
     ticker.unref()
@@ -3084,6 +3108,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     ticker = null
     stopIdeas()
     await panels?.end()
+    // The last answers have been written down by now, and the folder that says where goes next.
+    await spending.look(true)
     gate?.close()
     gate = null
     upstream = null
@@ -3824,15 +3850,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
 
   /** One question, one answer: a Claude without tools, that sees nothing but the prompt. */
-  async function think(prompt: string, { system = ANSWER_SYSTEM, signal = thinking.signal, ms = THINK_MS } = {}): Promise<string> {
+  async function think(prompt: string, { system = ANSWER_SYSTEM, signal = thinking.signal, ms = THINK_MS, run: whose = null as string | null } = {}): Promise<string> {
     if (deps.think) return deps.think(prompt)
     const claude = await deps.find('claude')
     if (!claude) throw new Error('no claude')
     mkdirSync(work, { recursive: true, mode: 0o700 })
     const env = teamEnv(process.env)
     return new Promise((resolve, reject) => {
-      const child = execFile(claude, ['-p', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
-        { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => err ? reject(new Error(`claude: ${err.code ?? err.signal ?? 'failed'}`)) : resolve(out))
+      const child = execFile(claude, ['-p', '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
+        { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => {
+        const { text, use } = thoughtOf(out)
+        spending.thought(whose, use)
+        if (err) reject(new Error(`claude: ${err.code ?? err.signal ?? 'failed'}`)); else resolve(text)
+      })
       child.stdin?.on('error', () => undefined)
       child.stdin?.end(prompt)
     })
@@ -3865,6 +3895,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed()
   }
   main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
+  main.handle('blue.spent', async (): Promise<BlueSpent> => { await ready; return spending.sums(activeAccount()) })
   main.handle('blue.goals', async (text): Promise<void> => {
     await ready
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }

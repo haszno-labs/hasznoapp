@@ -1,29 +1,31 @@
 // "Időzített feladatok": tasks at a time. The whole task is shown before the switch that lets it run.
 import { useEffect, useRef, useState } from 'react'
 import { Check, Plus } from 'lucide-react'
-import type { BlueRecipe, BlueSchedule, BlueScheduleInput, BlueShop } from '../../types'
+import { spentLine } from '../../spent'
+import type { BlueRecipe, BlueRun, BlueSchedule, BlueScheduleInput, BlueShop } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { allowDrafts, NEW_SCHEDULE, WEEK, daysText, editSchedule, scheduleInput, scheduleShop, toggleDay } from './notes'
 import { clock, day } from './model'
 import { Btn, Part, Switch, type OnError } from './parts'
 import { planOf, RECIPES } from './ready-recipes'
+import { lastRunOf } from './Spent'
 
-export function Schedules({ list, own, plan, shops, onError }: { list: BlueSchedule[]; own: BlueRecipe[]; /** Filled in already: „Időzítés” at a recipe. */ plan: BlueScheduleInput | null; shops: BlueShop[]; onError: OnError }) {
+export function Schedules({ list, own, plan, shops, runs, onError }: { list: BlueSchedule[]; runs: BlueRun[]; own: BlueRecipe[]; /** Filled in already: „Időzítés” at a recipe. */ plan: BlueScheduleInput | null; shops: BlueShop[]; onError: OnError }) {
   const heading = useRef<HTMLHeadingElement>(null)
   /** What the form of a new one begins with, while it is open. */
   const [adding, setAdding] = useState(plan)
   // The form stands far down on the page: its owner came for it alone.
   useEffect(() => { if (plan) heading.current?.scrollIntoView() }, [plan])
   return <Part id="schedules" headingRef={heading} title="Időzített feladatok" note="Ilyenkor nem ülsz a gépnél, ezért BLUE csak körülnéz és javasol. Amelyik feladatnál megengeded, ott vázlatot is készíthet. Akkor fut, ha az app be van kapcsolva.">
-    {list.length > 0 ? <ul className="mt-2 divide-y divide-border">{list.map((s) => <Schedule key={s.id} schedule={s} shops={shops} onGone={() => heading.current?.focus()} onError={onError} />)}</ul>
+    {list.length > 0 ? <ul className="mt-2 divide-y divide-border">{list.map((s) => <Schedule key={s.id} schedule={s} last={lastRunOf(s, runs)} shops={shops} onGone={() => heading.current?.focus()} onError={onError} />)}</ul>
       : !adding && <p className="mt-3 text-muted-foreground">Még nincs időzített feladat.</p>}
     {adding ? <Form label="Új időzített feladat" send="Hozzáadás" shops={shops} from={adding} own={own} save={(input) => api.blue.scheduleAdd(input)} onClose={() => { setAdding(null); heading.current?.focus() }} onError={onError} />
       : <Btn onClick={() => setAdding(NEW_SCHEDULE)} className="mt-3"><Plus aria-hidden />Új feladat</Btn>}
   </Part>
 }
 
-function Schedule({ schedule: s, shops, onGone, onError }: { schedule: BlueSchedule; shops: BlueShop[]; onGone: () => void; onError: OnError }) {
+function Schedule({ schedule: s, last, shops, onGone, onError }: { schedule: BlueSchedule; last: BlueRun | undefined; shops: BlueShop[]; onGone: () => void; onError: OnError }) {
   const [editing, setEditing] = useState(false)
   const [sure, setSure] = useState(false)
   const row = useRef<HTMLLIElement>(null)
@@ -34,7 +36,7 @@ function Schedule({ schedule: s, shops, onGone, onError }: { schedule: BlueSched
     {editing ? <Form label={`Szerkesztés: ${s.title}`} send="Mentés" shops={shops} from={scheduleInput(s)} save={(input) => api.blue.scheduleEdit(s.id, input)} onClose={close} onError={onError} /> : <>
       {s.by === 'blue' && <p className="text-xs font-semibold text-identity-fg">BLUE javaslata{!s.on && ' · bekapcsolásig nem fut'}</p>}
       <h3 dir="auto" className="font-medium">{s.title}</h3>
-      <p className="text-xs text-muted-foreground">{daysText(s.days)}, {s.time}{shop && <> · <span dir="auto">{shop}</span></>}{s.drafts && ' · vázlatot is készíthet'}{s.lastAt && ` · legutóbb: ${day(s.lastAt)} ${clock(s.lastAt)}`}</p>
+      <p className="text-xs text-muted-foreground">{daysText(s.days)}, {s.time}{shop && <> · <span dir="auto">{shop}</span></>}{s.drafts && ' · vázlatot is készíthet'}{s.lastAt && ` · legutóbb: ${day(s.lastAt)} ${clock(s.lastAt)}`}{last && ` · ${spentLine(last.spent)}`}</p>
       <p dir="auto" className="mt-1 whitespace-pre-wrap text-muted-foreground select-text">{s.task}</p>
       <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
         <label className="mr-auto flex min-h-11 cursor-pointer items-center gap-3">

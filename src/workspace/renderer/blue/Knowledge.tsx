@@ -18,7 +18,7 @@ export function Knowledge({ state, shops, plan, onSettings, onError }: { state: 
         <h1 className="-mb-4 text-2xl font-semibold tracking-tight">Tudástár</h1>
         <Memories list={state.memories} onError={onError} />
         <Rules list={state.rules} onError={onError} />
-        <Schedules list={state.schedules} own={state.recipes} plan={plan} shops={shops} onError={onError} />
+        <Schedules list={state.schedules} runs={[...(state.run ? [state.run] : []), ...state.past]} own={state.recipes} plan={plan} shops={shops} onError={onError} />
       </div>
     </div>
   </>

@@ -7,6 +7,7 @@ import { Modal } from '../shell/ui'
 import { SIZES, THEMES, look, setLook, type TextSize, type Theme } from './look'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
 import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
+import { SpentSums } from './Spent'
 
 export function Settings({ state, shop, onClose, onError }: { state: BlueState; shop: string | null; onClose: () => void; onError: OnError }) {
   return <Modal label="Beállítások" onClose={onClose} className="mt-[6vh]! w-[min(560px,94vw)]">
@@ -34,6 +35,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
             <span className="mt-1 block text-muted-foreground">A képernyő közben kikapcsolhat. Akkumulátorról nem tartja ébren a gépet, és ha lehajtod a laptop fedelét, az így is elalszik.</span></span>
           <Switch checked={state.awake} disabled={!state.supported} onChange={(e) => void api.blue.awake(e.target.checked).catch(onError)} />
         </label>
+        <SpentSums onError={onError} />
         <Appearance />
       </div>
     </div>

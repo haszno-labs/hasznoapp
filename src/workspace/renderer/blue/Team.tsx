@@ -15,6 +15,7 @@ import { Ideas } from './Ideas'
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot } from './Shot'
+import { Spent } from './Spent'
 import { StartCard } from './StartCard'
 import { Tidy } from './Tidy'
 import { Workflow } from './Workflow'
@@ -114,6 +115,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                       {answer && <CopyAnswer text={answer} />}
                       {last && finished && <ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} />}
                     </div>}
+                    {last && finished && <Spent spent={run.spent} />}
                   </article>
                 </div>
               })}
