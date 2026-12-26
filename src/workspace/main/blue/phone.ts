@@ -85,7 +85,7 @@ export interface PhoneState {
   /** Next messages BLUE offers: the phone puts one into the message box, the owner sends it. */
   prompts?: string[]
   /** The owner's switches at the computer as they hold for this key. To be read only: no command changes them. */
-  permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean }
+  permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean; /** BLUE may ask to run commands. */ terminal?: boolean }
   /** The owner's open pull requests on GitHub, for the list beside the chat. */
   pulls?: OwnPull[]
   /** Finished work the owner can try, newest last. */
@@ -393,6 +393,7 @@ export interface Phone {
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
   // It has said that it takes them; but while Haszno is renewed an old server and a new one answer in turn.
   ({ commands: _commands, ...s }) => s,
+  (s) => { if (!s.permissions) return s; const { terminal: _terminal, ...permissions } = s.permissions; return { ...s, permissions } },
   ({ repos: _repos, ...s }) => s,
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ tool: _tool, ...p }) => p) } : {}) }),
   (s) => ({ ...s, agents: s.agents.map(({ context: _context, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ context: _context, place: _place, ...p }) => p) } : {}) }),
@@ -471,7 +472,8 @@ function createSparing(): { /** What is left out of the next state. */ out(): nu
       if (search?.all) {
         const { base, end } = search, left = out.filter((i) => !base.includes(i))
         // After the end it was no group at all. A server that lacks an older one lacks all before it.
-        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : left
+        // The switch for terminals is a part of the permissions: it says something only once they are back.
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== 0), ...left.filter((i) => i === 0)]
       }
       return addOne()
     }
