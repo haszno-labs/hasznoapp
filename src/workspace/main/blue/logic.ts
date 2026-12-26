@@ -470,13 +470,25 @@ export const quote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 /** The command at the end of BLUE's turn: what Claude Code says about the turn is on disk whole before "done" is. */
 export const answerHook = (dir: string): string =>
   `cat > ${quote(`${dir}/answer.tmp`)} && mv ${quote(`${dir}/answer.tmp`)} ${quote(`${dir}/answer.json`)}; printf done > ${quote(`${dir}/activity`)}`
+/** Never listed: only Claude Code itself calls it, from the hook below. */
+export const TOOLS_READY = 'tools_ready'
 /**
  * The command at the start of a turn. Claude Code sends the first message at once and connects to the team's tools
- * meanwhile, so that first turn had no tools at all. The app writes "ready" when it has handed the tools over; until then
- * the message waits here, for at most half a minute.
+ * meanwhile, so that first turn had no tools at all. The message waits here for "ready", which the app writes when Claude
+ * Code has called a tool over that connection: only then are they surely there. "listed" says no more than that the app
+ * has sent the list, so after it a while has to be enough, a longer one where the call is still to come (calls). With
+ * neither in half a minute the message is held back, and the app tells the owner.
  */
-export const promptHook = (dir: string): string =>
-  `printf working > ${quote(`${dir}/activity`)}; [ -e ${quote(`${dir}/ready`)} ] || { i=0; while [ ! -e ${quote(`${dir}/ready`)} ] && [ $i -lt 125 ]; do sleep 0.2; i=$((i+1)); done; sleep 0.3; }`
+export const promptHook = (dir: string, calls: boolean): string => {
+  const [activity, ready, listed, toolless] = ['activity', 'ready', 'listed', 'toolless'].map((f) => quote(`${dir}/${f}`))
+  return `printf working > ${activity}; i=0; n=0; while [ ! -e ${ready} ]; do if [ -e ${listed} ]; then n=$((n+1)); [ $n -gt ${calls ? 50 : 15} ] && break; elif [ $i -ge 150 ]; then rm -f ${activity}; : > ${toolless}; echo 'BLUE: no tools' >&2; exit 2; fi; sleep 0.2; i=$((i+1)); done; : > ${ready}`
+}
+/** calls: this Claude Code can call a tool from a hook, and waits for the connection first. */
+export const promptHooks = (dir: string, calls: boolean): object[] => [
+  { type: 'command', command: promptHook(dir, calls), timeout: 60 },
+  // A lost connection must not hold back a later message.
+  ...(calls ? [{ type: 'mcp_tool', server: 'blue', tool: TOOLS_READY, timeout: 60, onFailure: 'continue' }] : [])
+]
 /** The last words of the turn in that file, or '' when there are none. */
 export function lastWords(json: string): string {
   try { return cleanText((JSON.parse(json) as { last_assistant_message?: unknown } | null)?.last_assistant_message, 4000) } catch { return '' }

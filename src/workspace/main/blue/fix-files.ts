@@ -179,13 +179,18 @@ function repairs({ lines }: Hunk, task: Task, markdown: boolean): string | null 
   return came.length ? ELSE : null
 }
 
-/** Why these files are the owner's to look at, with the name of the first such, or null. linked: the paths the site's own files led to before. */
+const UNSEEN = 'nem tudom megnézni a gépeden, milyen fájl.'
+/** The most serious first: money and login, secrets, the database, the checks, the terms. What only could not be looked at comes last. */
+const GRAVE: readonly string[] = [PATHS[6]!, PATHS[1]!, PATHS[2]!, PATHS[0]!, PATHS[7]!].map(([, why]) => why).concat(DUTY)
+const weight = (why: string): number => why === UNSEEN ? GRAVE.length + 1 : GRAVE.includes(why) ? GRAVE.indexOf(why) : GRAVE.length
+
+/** Why these files are the owner's to look at, with the name of the one that matters most, or null. linked: the paths the site's own files led to before. */
 export function unfit(files: readonly FixFile[], asked: Asked, linked: ReadonlySet<string> = new Set()): string | null {
   const task = taskOf(asked, linked)
   const look = (f: FixFile): string | null => {
     const place = placed(f)
     if (place) return place
-    if (!f.mode) return 'nem tudom megnézni a gépeden, milyen fájl.'
+    if (!f.mode) return UNSEEN
     if (f.mode.some((m) => m !== '100644')) return 'nem közönséges fájl (futtatható, hivatkozás vagy beágyazott tároló).'
     if (f.patch?.split('\n').some((l) => l.length > LINE_MAX)) return 'túl hosszú sor van benne.'
     const hunks = hunksOf(f)
@@ -194,9 +199,6 @@ export function unfit(files: readonly FixFile[], asked: Asked, linked: ReadonlyS
     for (const h of hunks) { const why = repairs(h, task, /\.mdx?$/i.test(f.name)); if (why) return why }
     return null
   }
-  for (const f of files) {
-    const why = look(f)
-    if (why) return `„${oneLine(visible(f.name)).slice(0, 120)}”: ${why}`
-  }
-  return null
+  const first = files.flatMap((f) => { const why = look(f); return why ? [{ f, why }] : [] }).sort((a, b) => weight(a.why) - weight(b.why))[0]
+  return first ? `„${oneLine(visible(first.f.name)).slice(0, 120)}”: ${first.why}` : null
 }

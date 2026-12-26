@@ -20,16 +20,16 @@ async function sent(t: TestContext, r: Rig, n: number, more: Record<string, unkn
 test('a folder of a run that cannot be cleared away is left and written down; the next sweep takes all but the live one', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'hruns-')), log: string[] = []
   for (const id of ['a', 'b', 'c']) mkdirSync(path.join(dir, id, 'blue'), { recursive: true })
-  await createRunFolders(dir, (m) => log.push(m), async () => { throw notEmpty() }).clear('a')
-  assert.deepEqual([log, readdirSync(dir)], [['blue: run folder'], ['a', 'b', 'c']])
+  await createRunFolders(dir, (m) => log.push(m), async () => { throw notEmpty() }).sweep('b')
+  assert.deepEqual([log, readdirSync(dir)], [['blue: run folder', 'blue: run folder'], ['a', 'b', 'c']])
   const runs = createRunFolders(dir, (m) => log.push(m))
   await runs.sweep('b')
-  assert.deepEqual([log.length, readdirSync(dir)], [1, ['b']])
+  assert.deepEqual([log.length, readdirSync(dir)], [2, ['b']])
   await runs.sweep(null)
   assert.deepEqual(readdirSync(dir), [])
   rmSync(dir, { recursive: true })
   await runs.sweep(null)
-  assert.equal(log.length, 1)
+  assert.equal(log.length, 2)
 })
 
 test('something still writes into the folder of the last run: the stop and the next message go through, and a new start sweeps it', { skip }, (t) => rig(t, true, async (r) => {
@@ -56,6 +56,33 @@ test('something still writes into the folder of the last run: the stop and the n
   const live = (await r.state()).run!.id
   await r.restart()
   assert.deepEqual([readdirSync(runs), (await r.state()).run?.id], [[live], live])
+}))
+
+test('what could not be cleared away goes when the next run ends', { skip }, (t) => rig(t, true, async (r) => {
+  const real = promises.rm, runs = path.join(r.box, 'blue', 'runs')
+  const stuck = t.mock.method(promises, 'rm', (async (p: string, o: never) => { if (path.dirname(p) === runs) throw notEmpty(); return real(p, o) }) as never)
+  await r.call('blue.stop')
+  assert.equal(readdirSync(runs).length, 1)
+  stuck.mock.restore()
+  await r.call('blue.start', 'Másik munka', 'bolt')
+  await r.call('blue.stop')
+  assert.deepEqual(readdirSync(runs), [])
+}))
+
+test('two stops at once: the slower one does not take the run that began in between', { skip }, (t) => rig(t, true, async (r) => {
+  const real = promises.rm, runs = path.join(r.box, 'blue', 'runs')
+  const waiting: (() => void)[] = []
+  const slow = t.mock.method(promises, 'rm', (async (p: string, o: never) => { if (path.dirname(p) === runs) await new Promise<void>((done) => { waiting.push(done) }); return real(p, o) }) as never)
+  const stops = [r.call('blue.stop'), r.call('blue.stop')]
+  await until(t, () => waiting.length === 2)
+  waiting[0]!()
+  await stops[0]
+  await r.call('blue.start', 'Másik munka', 'bolt')
+  waiting[1]!()
+  await stops[1]
+  slow.mock.restore()
+  assert.equal((await r.state()).run?.goal, 'Másik munka')
+  assert.equal((await r.tool('start_agent', { name: 'Főoldal', page: 'home', task: 'Új cím' })).isError, undefined)
 }))
 
 test('a message that failed before anything began goes once more by itself; one that fails twice says that BLUE got nothing', { skip }, (t) => rig(t, true, async (r) => {

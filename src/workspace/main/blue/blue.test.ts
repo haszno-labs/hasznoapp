@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -7,7 +7,7 @@ import { after, test } from 'node:test'
 import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
 import { installBlue, teamEnv } from './index'
-import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, reportText } from './logic'
+import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, promptHooks, TOOLS_READY, reportText } from './logic'
 
 const WORKER = { id: 'w-1', page: 'rolunk' }
 const batch = (...ops: unknown[]) => guardCall(WORKER, null, 'haszno_webshop_page_batch', { ops })
@@ -66,10 +66,12 @@ test('text that reaches a terminal or a tmux border is harmless', () => {
 test('the first message waits until the tools are there, a later one does not', { skip: process.platform === 'win32' }, async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "blue it's "))
   try {
-    const child = spawn('sh', ['-c', promptHook(dir)])
+    const child = spawn('sh', ['-c', promptHook(dir, true)])
     let ended = false
     const end = new Promise<void>((done) => child.once('close', () => { ended = true; done() }))
-    await new Promise((done) => setTimeout(done, 1000))
+    // The list alone is not enough: Claude Code may not have taken it in yet.
+    writeFileSync(path.join(dir, 'listed'), '')
+    await new Promise((done) => setTimeout(done, 4000))
     assert.equal(ended, false)
     // The app sees at once that the task has arrived.
     assert.equal(readFileSync(path.join(dir, 'activity'), 'utf8'), 'working')
@@ -77,7 +79,28 @@ test('the first message waits until the tools are there, a later one does not', 
     await end
     assert.equal(child.exitCode, 0)
     // No loop for the next message: without "sleep" on the PATH a loop would fail.
-    execFileSync('/bin/sh', ['-c', `${promptHook(dir)} && exit 0`], { env: { PATH: '' }, timeout: 5000 })
+    execFileSync('/bin/sh', ['-c', `${promptHook(dir, true)} && exit 0`], { env: { PATH: '' }, timeout: 5000 })
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('an older Claude Code cannot say it: some seconds after the list the message goes; with no list at all it is held back', { skip: process.platform === 'win32' }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'blue-')), bin = path.join(dir, 'bin')
+  try {
+    // Counts the waits instead of waiting.
+    mkdirSync(bin)
+    writeFileSync(path.join(bin, 'sleep'), `#!/bin/sh\necho x >> '${dir}/waits'\n`, { mode: 0o755 })
+    const run = (calls: boolean): [number | null, number] => {
+      rmSync(path.join(dir, 'waits'), { force: true })
+      const { status } = spawnSync('/bin/sh', ['-c', promptHook(dir, calls)], { env: { PATH: `${bin}:/usr/bin:/bin` } })
+      return [status, readFileSync(path.join(dir, 'waits'), 'utf8').split('\n').length - 1]
+    }
+    assert.deepEqual(run(false), [2, 150])
+    assert.deepEqual([existsSync(path.join(dir, 'toolless')), existsSync(path.join(dir, 'activity')), existsSync(path.join(dir, 'ready'))], [true, false, false])
+    writeFileSync(path.join(dir, 'listed'), '')
+    assert.deepEqual(run(true), [0, 50])
+    rmSync(path.join(dir, 'ready'))
+    assert.deepEqual(run(false), [0, 15])
+    assert.deepEqual([promptHooks(dir, false).length, promptHooks(dir, true).length], [1, 2])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -159,8 +182,12 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
   try {
     await call('blue.start', 'Karácsonyi főoldal', 'bolt')
     const ready = path.join(box, 'blue', 'runs', (await state()).run!.id, 'blue', 'ready')
-    assert.equal(existsSync(ready), false)
+    const listed = path.join(path.dirname(ready), 'listed')
+    assert.deepEqual([existsSync(ready), existsSync(listed)], [false, false])
     assert.deepEqual((await toolsOf('BLUE')).filter((n) => n.startsWith('haszno')), ['haszno_webshop_inspect'])
+    assert.deepEqual([existsSync(ready), existsSync(listed)], [false, true])
+    assert.equal((await toolsOf('BLUE')).includes(TOOLS_READY), false)
+    assert.equal((await use('BLUE', TOOLS_READY, {})).content[0].text, '{}')
     assert.equal(existsSync(ready), true)
     assert.equal((await use('BLUE', 'start_agent', { name: 'Főoldal', page: 'home', task: 'Írd át a címet.' })).isError, undefined)
     assert.equal((await use('BLUE', 'start_agent', { name: 'Másik', page: 'home', task: 'x' })).isError, true)

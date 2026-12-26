@@ -43,7 +43,7 @@ import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, FIX_TOOLS, fromApp, fromBlue, fromOther, fromOwner, fromRecipe, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
-  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
+  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHooks, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TOOLS_READY, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
@@ -60,7 +60,7 @@ import { createProductPictures } from './product-picture'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
-import { RETRY_TOLD, retrying, tellsFailure, turnError } from './turn-errors'
+import { knowsCalls, knowsFailure, RETRY_TOLD, retrying, turnError, versionOf } from './turn-errors'
 import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
@@ -191,7 +191,7 @@ type StepState = NonNullable<BlueRun['plan']>['steps'][number]['state']
 const unfinished = (s: { state: StepState }): boolean => s.state === 'waiting' || s.state === 'working'
 
 /** What a machine ask will do: fixed when it is made. era: it holds only while nothing was dropped since. */
-interface Act { era: number; at: number; same: string; title: string; said: string; /** unread: the owner has not seen its words. */ go(m: Machine, unread: boolean): Promise<string> }
+interface Act { era: number; at: number; same: string; title: string; said: string; /** unread: the owner has not seen its words. */ go(m: Machine, unread: boolean, /** The yes still counts: ask right before anything is handed over, which may be long after it. */ holds: () => boolean): Promise<string> }
 
 /** An ask as the phone gets it. plain: its rows while the second switch is off, when they differ. */
 type FarAsk = CardAsk & { plain?: PhoneAsk['details'] }
@@ -473,7 +473,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   let commandNow: string | null = null
   const byPhone = (from: string): { command?: string } => from === 'phone' && commandNow ? { command: commandNow } : {}
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
-    const mine = saved.run?.id, claude = await deps.find('claude'), tells = claude !== null && await tellsFailure(claude)
+    const mine = saved.run?.id, claude = await deps.find('claude'), version = claude === null ? '' : await versionOf(claude), tells = knowsFailure(version)
     const r = saved.run
     if (r?.id !== mine) throw new UserError('Ez a feladat közben véget ért.')
     if (!claude || !panels || !gate || !r) throw new UserError('A Claude Code nem található ezen a gépen.')
@@ -487,8 +487,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('mcp.json', JSON.stringify({ mcpServers: { blue: { type: 'http', url: `http://127.0.0.1:${gate.port}/mcp`, headers: { Authorization: `Bearer ${key}` }, timeout: TOOL_MS } } }))
     // The agents have no file tools; this also closes the way of a file named in a message.
     const settings = JSON.parse(claudeSettings(dir, null)) as { hooks: Record<string, unknown> }
-    settings.hooks.UserPromptSubmit = [{ hooks: [{ type: 'command', command: promptHook(dir), timeout: 60 }] }]
-    rmSync(path.join(dir, 'ready'), { force: true })
+    settings.hooks.UserPromptSubmit = [{ hooks: promptHooks(dir, knowsCalls(version)) }]
+    for (const f of ['ready', 'listed', 'toolless']) rmSync(path.join(dir, f), { force: true })
     // What BLUE wrote at the end of its turn: before "done", so that it is there when the app looks.
     if (agent.id === BLUE_ID) settings.hooks.Stop = [{ hooks: [{ type: 'command', command: answerHook(dir) }] }]
     if (tells) settings.hooks.StopFailure = settings.hooks.Stop
@@ -696,7 +696,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // The last lines of a silent panel may change; that is no new card.
     if (!old || old.kind !== s.kind || (s.kind !== 'none' && old.text !== s.text)) {
       starts.set(a.id, { id: randomUUID(), agent: a.id, name: a.name, folder: null, home: false, ...s })
-      main.notify(s.kind === 'none' ? `${a.name} nem indult el` : `${a.name} még nem indult el: rád vár`, 'Nézd meg BLUE oldalán.')
+      main.notify(s.kind === 'none' || s.kind === 'tools' ? `${a.name} nem indult el` : `${a.name} még nem indult el: rád vár`, 'Nézd meg BLUE oldalán.')
       changed()
     }
     if (run()?.agents.find((x) => x.id === a.id)?.state !== 'waiting') patchAgent(a.id, { state: 'waiting' })
@@ -705,6 +705,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function lookAtStart(a: BlueAgent): Promise<void> {
     const l = liveOf(a.id)
     if (l.begun || !a.pane || !panels) return
+    // The hook has held its task back (promptHook): nothing goes on before the owner has it started again.
+    const was = (f: string): boolean => existsSync(path.join(dirOf(run()?.id ?? '', a.id), f))
+    if (was('toolless') && !was('ready')) {
+      l.given = false
+      return notStarted(a, { kind: 'tools', text: '' })
+    }
     // Before the screen, so that what the agent ended with is on it.
     const given = goalGiven(a.id), activity = activityOf(a.id)?.activity
     // Its first turn ended with an error, and the chat tells which: it takes the next message.
@@ -1226,7 +1232,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
-    `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : inFolder && !direct ? ['közvetlenül a mappában'] : []), ...special].join(', ')}): ${task}`, (m, unread) => orAsks(name, async (asks) => {
+    `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : inFolder && !direct ? ['közvetlenül a mappában'] : []), ...special].join(', ')}): ${task}`, (m, unread, holds) => orAsks(name, async (asks) => {
       // The yes may have come much later.
       const use = anyAccount() ? await accountFor(kind, named) : chosen
       const still = await roomFor(kind, 0, false, use.account)
@@ -1244,7 +1250,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (tree) await works.clear(tree.path, m).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(use.account ? { account: use.account } : {}) }, () => era === began, asks)
+      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(use.account ? { account: use.account } : {}) }, holds, asks)
         .catch(async (err: unknown) => {
           // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
           if (tree && err instanceof PanelLeft) agentTrees.set(err.id, tree.path)
@@ -2096,12 +2102,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** A rule of the owner lets it go without a card; never for a goal that is not the owner's own words. */
   const ruled = (ask: RuleAsk): boolean => run()?.ownWords === true && run()?.readElse === false && !!saved.account && keeper.rules.use(saved.account, ask)
   /** Written down before it is done, so nothing happens without a trace. */
-  const perform = (act: Act, unread = false): Promise<string> => hold(() => carryOut(act, unread))
-  async function carryOut(act: Act, unread: boolean): Promise<string> {
+  const perform = (act: Act, unread = false, theirs = false): Promise<string> => hold(() => carryOut(act, unread, theirs))
+  async function carryOut(act: Act, unread: boolean, /** The yes came from the phone. */ theirs: boolean): Promise<string> {
     const m = await machine()
     if (era !== act.era) throw because('stopped', new UserError(GONE))
     note(BLUE_ID, 'machine', act.said)
-    try { return await act.go(m, unread) } catch (err) {
+    try { return await act.go(m, unread, () => era === act.era && saved.account === activeAccount() && (!theirs || fromAfar())) } catch (err) {
       if (era === act.era) note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'}: ${act.title}`)
       throw err
     }
@@ -2128,7 +2134,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The owner said yes or no to a machine ask. */
   async function decideMachine(ask: BlueMachineAsk, act: Act, yes: boolean, back: () => boolean, afar?: Afar): Promise<void> {
     if (!yes) return toldByApp(`A tulajdonos nem engedte: ${ended(ask.title)} Ne kérd újra.`)
-    const doing = trace.work(ask.id, () => perform(act))
+    const doing = trace.work(ask.id, () => perform(act, false, !!afar))
     const job = hold(() => doing.then(
       async (said) => { if (era === act.era) await toldByApp(ask.action === 'command' ? `Jóváhagyva: ${short(ask.details[0].value, 200)}. ${said}` : `Jóváhagyva, lefutott: ${ended(ask.title)} ${said}`) },
       async (err: unknown) => {
@@ -3285,6 +3291,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!agent) throw new UserError('Unknown agent.')
     return agent
   }
+  function mark(id: string, file: 'listed' | 'ready'): void {
+    const r = run()
+    if (r) try { writeFileSync(path.join(dirOf(r.id, id), file), '', { mode: 0o600 }) } catch (err) { main.log(`blue: ${file}`, err) }
+  }
   async function ensureGate(): Promise<void> {
     gate ??= await openGate(saved.port, () => saved.keys, {
       log: main.log,
@@ -3303,12 +3313,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             await new Promise((done) => setTimeout(done, 1000))
           }
         }
-        // From here its first message may go on (promptHook).
         const r = run()
-        if (r) try { writeFileSync(path.join(dirOf(r.id, id), 'ready'), '', { mode: 0o600 }) } catch (err) { main.log('blue: ready', err) }
+        mark(id, 'listed')
         return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID && mayLeaveShop() ? [...MACHINE_TOOLS, ...TERMINAL_TOOLS] : []), ...(r?.store ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))]
       },
       async call(id, name, args) {
+        // From here its first message may go on (promptHook). An empty answer adds nothing to the message.
+        if (name === TOOLS_READY) { mark(id, 'ready'); return ok('{}') }
         const agent = agentOf(id)
         Object.assign(liveOf(id), { given: true, begun: true })
         startOver(id)
@@ -3458,6 +3469,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   const folders = createRunFolders(path.join(root, 'runs'), main.log)
   async function end(): Promise<void> {
+    // Another end may finish first, and a new run begin, while this one waits: that run is not to be touched.
+    const ending = saved.run?.id ?? null, past = (): boolean => (saved.run?.id ?? null) !== ending
     dropAsks(() => true)
     dropLater()
     aiVideos.stop()
@@ -3467,6 +3480,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await panels?.end()
     // The last answers have been written down by now, and the folder that says where goes next.
     await spending.look(true)
+    if (past()) return
     gate?.close()
     gate = null
     upstream = null
@@ -3474,7 +3488,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     ideaRounds = 0
     context = null
     compacted = false
-    if (saved.run) await folders.clear(saved.run.id)
+    await folders.sweep(null)
+    if (past()) return
     const r = saved.run
     if (r) {
       // A scheduled run is a survey too, so it is asked first. 'phone' means the run had a message from the phone, also when it
@@ -4698,8 +4713,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // A folder whose name is partly hidden cannot be judged from there.
     if (s.kind === 'trust' && s.folder && !s.home && !s.folder.includes('[elrejtve]')) return { id: s.id, title: 'Megbízol ebben a mappában?', risk: 'normal', details: [who, { label: 'Mappa', value: s.folder }],
       why: 'A Claude Code ezt kérdezi, mielőtt elindul. Ha igent mondasz, olvashatja, módosíthatja és futtathatja, ami ebben a mappában van. Ha nemet, ez az ügynök leáll.' }
-    if (s.kind === 'none') return { id: s.id, title: 'Nem indult el. Induljon újra?', risk: 'normal', details: [who],
-      why: 'Egy ideje nem ad életjelet. Ha igent mondasz, ugyanazzal a feladattal újraindul. Ha nemet, leáll.' }
+    if (s.kind === 'none' || s.kind === 'tools') return { id: s.id, title: 'Nem indult el. Induljon újra?', risk: 'normal', details: [who],
+      why: `${s.kind === 'tools' ? 'Nem kapta meg az eszközeit, ezért a feladatot sem.' : 'Egy ideje nem ad életjelet.'} Ha igent mondasz, ugyanazzal a feladattal újraindul. Ha nemet, leáll.` }
   }
   function startShown(s: BlueStart): boolean {
     const shown = startForPhone(s)

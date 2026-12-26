@@ -69,6 +69,34 @@ test('a new agent that first asks something is no failure: the chat says that it
   assert.deepEqual([r.did('open').length, (await inChat(r)).length], [1, 0])
 }))
 
+for (const [what, off, there] of [
+  ['the phone switch turned off', (r: Rig) => r.call('blue.machinePhone', false), true], ['another account', async (r: Rig) => { r.knobs.token = 'masik_fiok' }, true],
+  ['another account, after a yes at the computer', async (r: Rig) => { r.knobs.token = 'masik_fiok' }, false]
+] as const) test(`a yes is over with ${what}: the agent that still asks never gets its task`, { skip }, (t) => rig(t, false, async (r) => {
+  await link(t, r)
+  let answer!: () => void
+  r.knobs.asking = new Promise((done) => { answer = done })
+  const id = await asked(t, r, 'start_machine', START)
+  if (there) { yes(r, 11, id); await until(t, () => !!ack(r, 11)) } else await r.call('blue.answer', id, true)
+  await until(t, () => /asks its owner a question first/.test(r.told()))
+  await off(r)
+  answer()
+  await until(t, () => r.did('stopped').length === 1)
+  assert.equal(r.knobs.agents.filter((a) => a.own).length, 0)
+}))
+
+test('a yes at the computer does not end with the phone switch', { skip }, (t) => rig(t, false, async (r) => {
+  await link(t, r)
+  let answer!: () => void
+  r.knobs.asking = new Promise((done) => { answer = done })
+  await r.call('blue.answer', await asked(t, r, 'start_machine', START), true)
+  await until(t, () => /asks its owner a question first/.test(r.told()))
+  await r.call('blue.machinePhone', false)
+  answer()
+  await until(t, () => /válaszolt az új ügynöknek/.test(r.told()))
+  assert.equal(r.did('stopped').length, 0)
+}))
+
 test('the agent that asked and never got its task: told once in the chat, without a word of the computer', { skip }, (t) => rig(t, false, async (r) => {
   await link(t, r)
   let fail!: (err: Error) => void

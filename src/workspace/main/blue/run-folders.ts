@@ -9,8 +9,7 @@ export function createRunFolders(dir: string, log: (message: string, err?: unkno
     try { await remove(path.join(dir, id), { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }) } catch (err) { log('blue: run folder', err) }
   }
   return {
-    clear,
-    /** At the start of the app: every folder but the one of the run that goes on. */
+    /** When a run ends and when the app starts: every folder but the one of the run that goes on. What could not go last time is tried again. */
     async sweep(live: string | null): Promise<void> {
       let names: string[]
       try { names = readdirSync(dir) } catch { return } // none yet

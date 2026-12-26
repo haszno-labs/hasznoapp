@@ -119,6 +119,11 @@ test('anything else that changed asks, whatever it is', () => {
   asks(hunk(HTML, `-${link('/regi')}`, '-<p>a</p>', `+${link('/uj')}`, '+<p>b</p>'))
   asks(file({ name: HTML, added: 2, removed: 2, patch: `@@ -1 +1 @@\n-${link('/regi')}\n+${link('/uj')}\n@@ -9 +9 @@\n-a\n+b` }))
   assert.match(unfit([file(), line(HTML, 'a', 'b')], asked, LINKED)!, /^„public\/a.html”/)
+  // The reason that matters most is told, wherever its file stands: not the one that only could not be looked at.
+  const kavek = file({ name: 'kavek.html', mode: null }), pay = file({ name: 'src/checkout/fizetes.ts' })
+  for (const files of [[kavek, pay], [pay, kavek], [kavek, line(HTML, 'a', 'b'), pay, file({ name: 'scripts/x.js' })]]) assert.match(unfit(files, asked, LINKED)!, /^„src\/checkout\/fizetes.ts”: belépéshez/)
+  assert.match(unfit([kavek, line(HTML, 'a', 'b')], asked, LINKED)!, /^„public\/a.html”/)
+  assert.match(unfit([kavek], asked, LINKED)!, /^„kavek.html”: nem tudom megnézni/)
 })
 
 test('the new address is one the site led to before, or a page of the to-do; not where a tap does something, and not the old one again', () => {

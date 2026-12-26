@@ -193,7 +193,7 @@ export interface BlueWaiting { id: string; title: string; where: string; kind: '
 export interface BlueAnswer { id: string; at: string; title: string; question: string; answer: string | null; why: string | null }
 /** Why BLUE or one of its workers has not begun: Claude Code asks something first, or (none) shows no sign of life. Answered in this window only.
  *  text: the question, or the last lines of its panel; secrets hidden, never an instruction for the app. */
-export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
+export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | /** The team's tools never came, so its task was held back. */ 'tools' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
 export interface BlueShop { slug: string; name: string }
 /** A store the owner has connected to Haszno (WooCommerce, UNAS…). id: of the shop connection. */
 export interface BlueStore { id: number; name: string; domain: string | null; platform: string }

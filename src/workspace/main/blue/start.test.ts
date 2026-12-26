@@ -1,6 +1,6 @@
 // BLUE's own start: Claude Code asks something first, or shows no sign of life. tmux is the stand-in of the rig.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueStart } from '../../types'
@@ -122,6 +122,22 @@ test('no sign of life for a while is told with the last lines, and it can be tri
   await r.call('blue.startAnswer', start.id, 'retry')
   const { run, starts } = await r.state()
   assert.deepEqual([run!.id, run!.goal, run!.agents.map((a) => [a.id, a.state]), starts], [before, 'Nézd át a webshopot', [['blue', 'working']], []])
+}))
+
+test('the tools never came: told at once, and it can be tried again with the same task', { skip }, (t) => rig(t, false, async (r) => {
+  await again(r)
+  const { run } = await r.state(), dir = path.join(r.box, 'blue', 'runs', run!.id, 'blue')
+  // First at work as far as anybody can see, then held back by its hook.
+  writeFileSync(path.join(dir, 'activity'), 'working')
+  for (let i = 0; i < 20; i++) await settle()
+  assert.deepEqual((await r.state()).starts, [])
+  rmSync(path.join(dir, 'activity'))
+  writeFileSync(path.join(dir, 'toolless'), '')
+  const start = await card(t, r)
+  assert.deepEqual([start.kind, await lead(r), r.notices.filter((n) => n.includes('nem indult el')).length], ['tools', 'waiting', 1])
+  await r.call('blue.startAnswer', start.id, 'retry')
+  const after = await r.state()
+  assert.deepEqual([after.run!.goal, await lead(r), after.starts, existsSync(path.join(dir, 'toolless'))], ['Nézd át a webshopot', 'working', [], false])
 }))
 
 test('while the switch holds, an agent that has not begun is started again from the phone; otherwise only at the computer', { skip }, (t) => rig(t, false, async (r) => {
