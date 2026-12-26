@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BODY_MAX, openPage, ownWords, readThread, roomFor, sendReport, shorten, tellable, wholeReport, type Post } from './problem-logic'
+import { BODY_MAX, FAILED, openPage, ownWords, pageNotes, readThread, roomFor, sendReport, shorten, tellable, wholeReport, type Post } from './problem-logic'
 
 const who = { home: '/home/kovacs.anna', user: 'kovacs.anna', host: 'anna-laptop' }
 
@@ -15,6 +15,12 @@ test('problem report: the names of the computer and its user, addresses and keys
   // Versions are no addresses.
   assert.match(out, /Chrome: 142\.0\.7444\.59/)
   assert.match(out, /Haszno verzió: 0\.8\.25/)
+  // Written in another case it is the same computer and the same user.
+  const loud = tellable('C:\\USERS\\KOVACS.ANNA\\x, /HOME/KOVACS.ANNA/y, \\\\ANNA-LAPTOP\\Zebra, Kovacs.Anna', who)
+  assert.ok(!/anna/i.test(loud), loud)
+  // IPv6 in all its forms; a time of day and a version stay.
+  for (const address of ['2a01:36d:1200:4c::1', 'fe80::1ff:fe23:4567:890a%eth0', '::1', '::ffff:192.168.1.20', '2001:DB8:0:0:8:800:200C:417A']) assert.equal(tellable(`Cím: [${address}]:443, ${address}.`, who), 'Cím: [[cím]]:443, [cím].', address)
+  assert.equal(tellable('Ekkor: 2026-12-26 10:45:34, arány 16:9, std::vector', who), 'Ekkor: 2026-12-26 10:45:34, arány 16:9, std::vector')
   // A name of one or two letters would blot out half of the text.
   assert.equal(tellable('Az app adatai', { home: '/', user: 'a', host: 'p' }), 'Az app adatai')
 })
@@ -65,14 +71,26 @@ test('problem report: into the conversation there is; one that is gone or full i
 })
 
 test('problem report: no answer is not tried again, for it may have arrived', async () => {
-  for (const [status, why] of [[0, 'offline'], [500, 'refused'], [403, 'refused']] as const) {
+  for (const [status, why] of [[0, 'unsure'], [500, 'unsure'], [502, 'unsure'], [403, 'refused']] as const) {
     const s = server([status, null])
     assert.deepEqual(await sendReport(s.post, { thread: old, body: 'x', email: null }), { ok: false, why })
     assert.equal(s.calls.length, 1)
   }
   assert.deepEqual(await sendReport(server([429, null]).post, { thread: null, body: 'x', email: null }), { ok: false, why: 'limit' })
-  // An answer without a conversation in it is no success.
-  assert.deepEqual(await sendReport(server([201, { id: 'a b', token: 'x' }]).post, { thread: null, body: 'x', email: null }), { ok: false, why: 'refused' })
+  // An answer without a conversation in it is no success, and no certain failure either.
+  assert.deepEqual(await sendReport(server([201, { id: 'a b', token: 'x' }]).post, { thread: null, body: 'x', email: null }), { ok: false, why: 'unsure' })
+  assert.match(FAILED.unsure, /lehet, hogy a bejelentésed megérkezett/)
+})
+
+test('problem report: a page that hangs holds nothing up', async () => {
+  const never = pageNotes(() => new Promise(() => undefined), 20)
+  assert.deepEqual([await never.thread(7), await never.keep(7, old, null)], [null, false])
+  const gone = pageNotes(() => Promise.reject(new Error('closed')), 20)
+  assert.deepEqual([await gone.thread(7), await gone.keep(7, old, null)], [null, false])
+  const asked: string[] = []
+  const there = pageNotes(async (code) => { asked.push(code); return code.startsWith('localStorage.getItem') ? JSON.stringify(old) : true }, 20)
+  assert.deepEqual([await there.thread(7), await there.keep(7, old, null)], [old, true])
+  assert.equal(asked[0], 'localStorage.getItem("haszno.support.thread.7")')
 })
 
 test('problem report: a conversation from the page is only one of the right shape', () => {
@@ -82,7 +100,10 @@ test('problem report: a conversation from the page is only one of the right shap
 
 test('problem report: of the open page only its plain words are told, never a token or a number in its address', () => {
   assert.equal(openPage('https://haszno.com/hu/app/rendelesek?x=titok#titok'), '/hu/app/rendelesek')
-  assert.equal(openPage('https://haszno.com/futar/kovetes/aBcDeFgHiJkL'), '/futar/kovetes/…')
+  assert.equal(openPage('https://haszno.com/futar/kovetes/aBcDeFgHiJkL'), '/futar/…')
+  // A code can look like a word: only the first part of an address is a page's name.
+  assert.equal(openPage('https://haszno.com/meghivo/qwhzkdmvbn'), '/meghivo/…')
+  assert.equal(openPage('https://haszno.com/hu/taxi/fuvar/qwhzkdmvbn'), '/hu/taxi/…')
   assert.equal(openPage('https://haszno.com/app/rendelesek/48213'), '/app/rendelesek/…')
   assert.equal(openPage('https://haszno.com/futar/abcdefghijklmnopqrstuvwxyzabcdef'), '/futar/…')
   assert.equal(openPage('https://haszno.com/app/vevok/teszt%40example.test'), '/app/vevok/…')

@@ -1,11 +1,10 @@
 // „Mi hiányzik?” window (Súgó menu and BLUE's first page): reads what is on this computer and shows needs-logic.ts.
 // It looks and shows commands; it never runs an installer. The two buttons only open what the app has anyway.
 import { clipboard, type BrowserWindow } from 'electron'
-import { execFile } from 'node:child_process'
-import * as path from 'node:path'
 import { signInUrl } from '../auth-guard-logic'
 import type { BlueState } from '../workspace/types'
 import { detectAdapter, detectAds, findProgram } from './agent/detect'
+import { askProgram } from './ask-program'
 import type { AppContext } from './context'
 import { claudeSignedIn, describeNeeds, EGO_PAGE, ghSignedIn, managersFor, type NeedsView } from './needs-logic'
 import { createOwnPage } from './own-page'
@@ -18,15 +17,6 @@ export interface NeedsDeps {
   isSignedIn(): Promise<boolean | null>
 }
 
-function ask(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string }> {
-  return new Promise((done) => {
-    // One that npm has installed needs the node beside it, which an app started from the Dock does not find.
-    execFile(file, args, { env: { ...env, PATH: `${path.dirname(file)}${path.delimiter}${env.PATH ?? ''}` }, timeout: 10_000, windowsHide: true }, (err, out, errOut) => {
-      done({ code: err ? typeof err.code === 'number' ? err.code : null : 0, out: `${out}${err ? errOut : ''}` })
-    })
-  })
-}
-
 export async function readNeeds(deps: Pick<NeedsDeps, 'blue' | 'isSignedIn'>): Promise<NeedsView | null> {
   const blue = await deps.blue()
   if (!blue) return null
@@ -35,7 +25,7 @@ export async function readNeeds(deps: Pick<NeedsDeps, 'blue' | 'isSignedIn'>): P
   const programs = async (): Promise<Pick<Parameters<typeof describeNeeds>[0], 'claude' | 'gh' | 'ego' | 'manager'>> => {
     const [claude, gh, ego, ...managers] = await Promise.all(['claude', 'gh', 'ego-browser', ...managersFor(process.platform)].map(findProgram))
     const [version, login, github] = await Promise.all([
-      claude ? ask(claude, ['--version'], env) : null, claude ? ask(claude, ['auth', 'status', '--json'], env) : null, gh ? ask(gh, ['auth', 'status'], env) : null
+      claude ? askProgram(claude, ['--version'], env) : null, claude ? askProgram(claude, ['auth', 'status', '--json'], env) : null, gh ? askProgram(gh, ['auth', 'status'], env) : null
     ])
     return {
       claude: { version: /^\d+\.\d+\.\d+/.exec(version?.out.trim() ?? '')?.[0] ?? null, signedIn: login && claudeSignedIn(login.out) },

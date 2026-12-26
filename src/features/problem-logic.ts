@@ -1,6 +1,9 @@
 // „Hiba jelentése”: what goes with the owner's words, and how it gets into their own conversation with the Haszno team.
 // Pure; the requests are the caller's. The conversation is the one of haszno.com's „Üzenetek” page, used as that page does.
+import { isIPv6 } from 'node:net'
 import { hideSecrets } from '../workspace/main/blue/hide'
+import { E_MAIL, HOME_USER } from './personal'
+import { within } from './within'
 
 /** The most the server takes in one message. */
 export const BODY_MAX = 4000
@@ -13,21 +16,33 @@ export interface Who { home: string; user: string; host: string }
 
 /** The app's own data as they may be told: without keys, e-mail and network addresses, and the names of the computer and its user. */
 export function tellable(text: string, who: Who): string {
+  const plain = (name: string): string => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   let out = hideSecrets(text)
-  // Longest first: the home folder holds the name.
-  if (who.home.length > 3) out = out.split(who.home).join('~')
-  out = out.replace(/([/\\](?:home|Users)[/\\])(?:[^/\\\n"']{1,60}(?=[/\\])|[^/\\\s"']+)/gi, '$1[név]')
-    .replace(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu, '[e-mail]')
+  // Longest first: the home folder holds the name. Windows and macOS write names in any case.
+  if (who.home.length > 3) out = out.replace(new RegExp(plain(who.home), 'giu'), '~')
+  out = out.replace(HOME_USER, '$1[név]').replace(E_MAIL, '[e-mail]')
+    // As its owner writes it: also inside [ ] and with a network card's name. A time of day has colons too, but is no address.
+    .replace(/(?<![\p{L}\p{N}:.])[\da-f:]*:[\da-f]*:[\da-f:.]*(?:%[\w-]+)?/giu, (all) => {
+      const address = all.replace(/[.:]$/, '')
+      return isIPv6(all) ? '[cím]' : isIPv6(address) ? `[cím]${all.slice(address.length)}` : all
+    })
     .replace(/(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])/g, '[cím]')
   for (const [name, instead] of [[who.host, '[gép]'], [who.user, '[név]']] as const) {
     if (name.length < 3) continue
-    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu'), instead)
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${plain(name)}(?![\\p{L}\\p{N}])`, 'giu'), instead)
   }
   return out
 }
 
-/** Which page was open. Some addresses hold a token (/futar/<token>) or an order's number: of the path only plain words are told. */
-export const openPage = (url: string): string => (URL.parse(url)?.pathname ?? '/').split('/').map((part) => /^[a-z-]{0,24}$/.test(part) ? part : '…').join('/').slice(0, 200)
+/** Which page was open. Its name is the first part of the path, behind the language and /app; what comes further back may be a
+ *  token (/futar/<token>) or a number, and a token can look like a word. */
+export function openPage(url: string): string {
+  const parts = (URL.parse(url)?.pathname ?? '/').split('/').filter(Boolean)
+  const before = parts.slice(0, /^[a-z]{2}$/.test(parts[0] ?? '') ? 1 : 0)
+  if (parts[before.length] === 'app') before.push('app')
+  const [name, ...rest] = parts.slice(before.length)
+  return `/${[...before, ...(name === undefined ? [] : [/^[a-z-]{1,30}$/.test(name) ? name : '…']), ...(rest.length ? ['…'] : [])].join('/')}`
+}
 
 /** Whole lines, as many as fit beside the owner's words. */
 export function shorten(diag: string, max = DIAG_MAX): string {
@@ -60,15 +75,32 @@ function readLast(v: unknown): Last | null {
   return typeof last?.id === 'number' && typeof last.author === 'string' ? { id: last.id, author: last.author.slice(0, 20) } : null
 }
 
+/** What the page of haszno.com keeps of the conversation, in its own storage: the answer shows there only if it is noted there.
+ *  run: in that page. It may hang; the report goes without it then. */
+export function pageNotes(run: (code: string) => Promise<unknown>, ms = 4000) {
+  const key = (what: 'thread' | 'last', id: number): string => JSON.stringify(`haszno.support.${what}.${id}`)
+  const ask = (code: string): Promise<unknown> => within(run(code).catch(() => null), ms, null)
+  return {
+    async thread(id: number): Promise<Thread | null> {
+      const raw = await ask(`localStorage.getItem(${key('thread', id)})`)
+      try { return typeof raw === 'string' ? readThread(JSON.parse(raw)) : null } catch { return null }
+    },
+    async keep(id: number, thread: Thread, last: Last | null): Promise<boolean> {
+      const put = (what: 'thread' | 'last', v: unknown): string => `localStorage.setItem(${key(what, id)},${JSON.stringify(JSON.stringify(v))})`
+      return await ask(`${put('thread', thread)};${last ? put('last', last) : ''};true`) === true
+    }
+  }
+}
+
 /** status 0: no answer. */
 export type Post = (path: string, body: Record<string, string>, headers: Record<string, string>) => Promise<{ status: number; json: unknown }>
-export type Sent = { ok: true; thread: Thread; last: Last | null } | { ok: false; why: 'offline' | 'limit' | 'refused' }
+export type Sent = { ok: true; thread: Thread; last: Last | null } | { ok: false; why: 'unsure' | 'limit' | 'refused' }
 
 const START = '/api/support/conversations'
 
-/** Into the conversation there is, else (it is gone or full) into a new one. Never twice: no answer ends it. */
+/** Into the conversation there is, else (it is gone or full) into a new one. Never twice: when the answer is lost, the report may be there. */
 export async function sendReport(post: Post, o: { thread: Thread | null; body: string; email: string | null }): Promise<Sent> {
-  const failed = (status: number): Sent => ({ ok: false, why: status === 0 ? 'offline' : status === 429 ? 'limit' : 'refused' })
+  const failed = (status: number): Sent => ({ ok: false, why: status === 429 ? 'limit' : status >= 400 && status < 500 ? 'refused' : 'unsure' })
   if (o.thread) {
     const { status, json } = await post(`${START}/${o.thread.id}/messages`, { body: o.body }, { 'x-support-token': o.thread.token })
     if (status === 200 || status === 201) return { ok: true, thread: o.thread, last: readLast(json) }
@@ -81,7 +113,7 @@ export async function sendReport(post: Post, o: { thread: Thread | null; body: s
 }
 
 export const FAILED: Record<Extract<Sent, { ok: false }>['why'] | 'signedOut', string> = {
-  offline: 'A haszno.com nem válaszolt. Nézd meg az Üzenetekben, megérkezett-e, mielőtt újraküldöd.',
+  unsure: 'A haszno.com nem válaszolt, de lehet, hogy a bejelentésed megérkezett. Nézd meg az Üzenetekben, mielőtt újra elküldöd.',
   limit: 'Most túl sok új beszélgetés indult erről a hálózatról. Próbáld újra egy óra múlva, vagy másold ki a szöveget.',
   refused: 'A haszno.com nem fogadta el a bejelentést. Másold ki a szöveget, és írd meg az Üzenetekben.',
   signedOut: 'A küldéshez be kell lépned a Hasznóba. Addig is kimásolhatod a szöveget.'

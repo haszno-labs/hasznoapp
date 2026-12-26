@@ -283,8 +283,8 @@ nyílik. A csendes órák alatt csak a darabszámokat jegyzi meg. A közvetlenü
 fájlját egy perc múlva törli (ha a címke megnyílt, vagy közben kiléptél, egy nap után, indításkor). Az oldal elszigetelve
 fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
 
-**Hiba jelentése:** csak a **Küldés** gombra megy el bármi, a fiókoddal és az e-mail-címeddel együtt: a szöveged és az app adatai (verziók, rendszer,
-kapcsolat, a főbb beállítások, a nyomtató neve, a megnyitott oldal útvonala számok és kódok nélkül). Kulcs, jelszó, e-mail-cím, hálózati cím, a gép és a felhasználó
+**Hiba jelentése:** csak a **Küldés** gombra megy el bármi, és magától nem küldi újra: ha elveszett a válasz, szól, hogy előbb nézd meg az Üzenetekben. Elmegy a fiókoddal és az e-mail-címeddel együtt a szöveged és az app adatai (verziók, rendszer,
+kapcsolat, a főbb beállítások, a nyomtató neve, a megnyitott oldal neve, a címének többi része nélkül). Kulcs, jelszó, e-mail-cím, hálózati cím, a gép és a felhasználó
 neve az app adataiból kimarad, és a szövegedből is elrejti, ami kulcsnak vagy jelszónak látszik. A képet a Haszno ablakáról az app nem küldi el: csak akkor készül, ha
 kéred, és te mented el.
 

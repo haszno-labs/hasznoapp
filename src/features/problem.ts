@@ -7,11 +7,14 @@ import { reportText, type DiagnosticsOptions } from './diagnostics'
 import type { AppContext } from './context'
 import { readAccount } from './accounts-logic'
 import { createOwnPage } from './own-page'
-import { FAILED, openPage, ownWords, readThread, roomFor, sendReport, shorten, SUPPORT_PATH, tellable, wholeReport, type Last, type Post, type Thread } from './problem-logic'
+import { FAILED, openPage, ownWords, pageNotes, roomFor, sendReport, shorten, SUPPORT_PATH, tellable, wholeReport, type Post } from './problem-logic'
+import { within } from './within'
 
 const TIMEOUT_MS = 20_000
 /** Wide enough to read, small enough to look at in the window. */
 const PICTURE_WIDTH = 1600
+/** A page that hangs is never drawn. */
+const PICTURE_MS = 5000
 
 const BODY = `<h1>Hiba jelentése</h1><p class="muted">A Haszno csapata kapja meg, és az Üzenetek oldalon válaszol.</p>
 <label for="words"><strong>Mi történt?</strong></label><textarea id="words" rows="6" placeholder="Mit csináltál, és mi lett belőle?"></textarea>
@@ -53,22 +56,13 @@ export function installProblemReport(ctx: AppContext, opts: DiagnosticsOptions):
   let account: { id: number; email: string } | null = null
   let picture: Electron.NativeImage | null = null
   /** Each opening is its own: what comes late for the one before is dropped. */
-  let turn = 0
+  let turn = 0, asked = 0
 
   const main = (): Electron.WebContents | null => {
     const wc = ctx.getWindow()?.webContents
     return wc && !wc.isDestroyed() && URL.parse(wc.getURL())?.origin === ctx.appOrigin ? wc : null
   }
-  /** The page of haszno.com keeps the conversation of an account in its own storage; the answer shows there only if it is noted there. */
-  const keyOf = (what: 'thread' | 'last', id: number): string => JSON.stringify(`haszno.support.${what}.${id}`)
-  const savedThread = async (id: number): Promise<Thread | null> => {
-    const raw: unknown = await main()?.executeJavaScript(`localStorage.getItem(${keyOf('thread', id)})`).catch(() => null)
-    try { return typeof raw === 'string' ? readThread(JSON.parse(raw)) : null } catch { return null }
-  }
-  const keepThread = async (id: number, thread: Thread, last: Last | null): Promise<boolean> => {
-    const put = (what: 'thread' | 'last', v: unknown): string => `localStorage.setItem(${keyOf(what, id)},${JSON.stringify(JSON.stringify(v))})`
-    return await main()?.executeJavaScript(`${put('thread', thread)};${last ? put('last', last) : ''};true`).catch(() => false) === true
-  }
+  const notes = pageNotes(async (code) => await main()?.executeJavaScript(code) as unknown)
   const signedIn = async (): Promise<{ id: number; email: string } | null> => {
     try {
       const res = await session.defaultSession.fetch(`${ctx.appOrigin}/api/auth/me`, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(6000) })
@@ -110,17 +104,20 @@ export function installProblemReport(ctx: AppContext, opts: DiagnosticsOptions):
     const mine = turn, from = account, now = await signedIn()
     // Another account since the window was opened: its owner has not seen this.
     if (!from || now?.id !== from.id) return page.show({ busy: false, message: FAILED.signedOut })
-    const result = await sendReport(post, { thread: await savedThread(from.id), body: wholeReport(words, diag), email: from.email || null })
-    const kept = result.ok && await keepThread(from.id, result.thread, result.last)
+    const result = await sendReport(post, { thread: await notes.thread(from.id), body: wholeReport(words, diag), email: from.email || null })
+    const kept = result.ok && await notes.keep(from.id, result.thread, result.last)
     if (mine !== turn) return
     page.show(result.ok
       ? { busy: false, sent: true, message: kept ? 'Elküldtük, köszönjük. A választ az Üzenetek oldalon találod.' : 'Elküldtük, köszönjük. A választ e-mailben kapod.' }
       : { busy: false, message: FAILED[result.why] })
   }
   async function showPicture(on: boolean): Promise<void> {
+    const mine = ++asked
     picture = null
     if (on) {
-      const shot = await ctx.getWindow()?.webContents.capturePage().catch(() => null)
+      const shooting = ctx.getWindow()?.webContents.capturePage().catch(() => null)
+      const shot = shooting ? await within(shooting, PICTURE_MS, null) : null
+      if (mine !== asked) return
       if (shot && !shot.isEmpty()) picture = shot.getSize().width > PICTURE_WIDTH ? shot.resize({ width: PICTURE_WIDTH }) : shot
     }
     page.show({ picture: picture?.toDataURL() ?? '', message: on && !picture ? 'A Haszno ablakáról most nem készült kép. Nyisd meg az ablakot, és próbáld újra.' : '' })
@@ -144,9 +141,9 @@ export function installProblemReport(ctx: AppContext, opts: DiagnosticsOptions):
       ctx.log('problem report', err)
       page.show({ message: 'Az app adatait nem sikerült összegyűjteni. Nyisd meg újra ezt az ablakot.' })
     }),
-    closed: () => { turn++; diag = ''; account = null; picture = null },
+    closed: () => { turn++; asked++; diag = ''; account = null; picture = null },
     said(name, value) {
-      if (name === 'send' && typeof value === 'string') void send(value).catch((err) => { ctx.log('problem report', err); page.show({ busy: false, message: FAILED.refused }) })
+      if (name === 'send' && typeof value === 'string') void send(value).catch((err) => { ctx.log('problem report', err); page.show({ busy: false, message: FAILED.unsure }) })
       else if (name === 'copy' && typeof value === 'string') {
         clipboard.writeText(wholeReport(ownWords(value), diag))
         page.show({ message: 'Kimásolva: a szöveged és az app adatai.' })
