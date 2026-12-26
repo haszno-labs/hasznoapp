@@ -467,6 +467,7 @@ let autostart: ReturnType<typeof installAutostart> | null = null
 let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
 let autoRestart: ReturnType<typeof installAutoRestart> | null = null
+let labelPrinting: ReturnType<typeof installLabelPrinting> | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
 /** Only on the machine that releases Haszno. */
@@ -787,7 +788,7 @@ function installFeatures(): void {
     ['tray', () => installTray(makeContext('tray', base))],
     ['autostart', () => autostart = installAutostart(makeContext('tray', base))],
     ['notifications', () => installNotifications(makeContext('notifications', base), { setBadgeCount })],
-    ['printing', () => installLabelPrinting(makeContext('printing', base))],
+    ['printing', () => { labelPrinting = installLabelPrinting(makeContext('printing', base)) }],
     ['deeplinks', () => {
       // The agent must exist first: haszno://pair links go to its panel, not to the page.
       let intercept: ((url: string) => boolean) | undefined
@@ -872,7 +873,7 @@ function installFeatures(): void {
       const auto = autoRestart = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
         ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing
           ? lastUpdateStatus.version : null,
-        busy: (asked) => agentBusy() || (workspace?.busy(asked) ?? false),
+        busy: (asked) => agentBusy() || (workspace?.busy(asked) ?? false) || (labelPrinting?.busy() ?? false),
         ignoreWindow: () => workspace?.mini() ?? null,
         workspace: () => workspace?.window() ?? null,
         restart: () => updater?.quitAndInstall()

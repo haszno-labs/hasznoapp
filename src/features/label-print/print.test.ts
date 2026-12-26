@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
+import { deflateSync } from 'node:zlib'
 
 /** Outside Electron its package is the path of the program. */
 const electron = ((): string => { try { return require('electron') as unknown as string } catch { return '' } })()
@@ -45,7 +46,7 @@ function pdf(pages: Page[], catalog = ''): Buffer {
 /** A line of a drawn page as it changes between white and dark: [pixel, dark from here on]. */
 type Line = [number, boolean][]
 interface Job { options: { deviceName: string; landscape: boolean; pageSize: { width: number; height: number } } & Record<string, unknown>; sheets: { w: number; h: number; inches: number[]; drawn: Line; picture: Line; red: number[][] }[]; boxes: string[] }
-interface Done { error?: string; jobs: Job[] }
+interface Done { error?: string; part?: number[]; jobs: Job[] }
 
 /** Runs in the hidden window instead of the printer: what is on the sheets. `turned`: the page was read by 90 degrees. */
 const look = `(() => [...document.images].map((img) => {
@@ -64,7 +65,8 @@ const look = `(() => [...document.images].map((img) => {
   return { w, h, inches: [box.width / 96, box.height / 96], drawn: line(10), picture: line(21), red }
 }))()`
 
-async function printed(files: readonly Buffer[]): Promise<{ all: Done[]; net: string }> {
+/** `failsAt`: the printer refuses that job of every file. */
+async function printed(files: readonly Buffer[], failsAt = -1): Promise<{ all: Done[]; net: string }> {
   const box = mkdtempSync(path.join(tmpdir(), 'hl-'))
   try {
     files.forEach((data, i) => writeFileSync(path.join(box, `${i}.pdf`), data))
@@ -72,15 +74,16 @@ async function printed(files: readonly Buffer[]): Promise<{ all: Done[]; net: st
       const { app } = require('electron')
       app.on('window-all-closed', () => {})
       app.whenReady().then(async () => {
-        const { printLabelPdf } = require(${JSON.stringify(path.join(__dirname, 'print.js'))})
+        const { PartlyPrinted, printLabelPdf } = require(${JSON.stringify(path.join(__dirname, 'print.js'))})
         const print = (jobs) => async (wc, options) => {
+          if (jobs.length === ${failsAt}) throw new Error('no paper')
           const sheets = await wc.executeJavaScript(${JSON.stringify(look)})
           const { pageSize: { width, height }, landscape } = options
           const pdf = await wc.printToPDF({ landscape, printBackground: true, margins: { marginType: 'none' }, pageSize: { width: width / 25400, height: height / 25400 } })
           jobs.push({ options, sheets, boxes: pdf.toString('latin1').match(/\\/MediaBox ?\\[[^\\]]*\\]/g) })
         }
         // All at once: they come out one after the other.
-        const all = await Promise.all(${JSON.stringify(files.map((_, i) => path.join(box, `${i}.pdf`)))}.map((file) => { const jobs = []; return printLabelPdf(file, 'Címke', print(jobs)).then(() => ({ jobs }), (e) => ({ jobs, error: e.message })) }))
+        const all = await Promise.all(${JSON.stringify(files.map((_, i) => path.join(box, `${i}.pdf`)))}.map((file) => { const jobs = []; return printLabelPdf(file, 'Címke', print(jobs)).then(() => ({ jobs }), (e) => ({ jobs, error: e.message, ...(e instanceof PartlyPrinted ? { part: [e.done, e.of] } : {}) })) }))
         await new Promise((done) => setTimeout(done, 500))
         process.stdout.write('DONE' + JSON.stringify(all) + 'END')
         app.exit(0)
@@ -141,6 +144,28 @@ test('what cannot be printed whole is not printed at all', { skip, timeout: 90_0
     pdf([a6, { ...a6, image: broken }]), pdf([a6])
   ])
   assert.deepEqual(all.map((d) => [d.error !== undefined, d.jobs.length]), [[true, 0], [true, 0], [true, 0], [true, 0], [true, 0], [true, 0], [false, 1]])
+})
+
+/** 32 × 32 pixels of grey noise. */
+const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/wAALCAAgACABAREA/8QAGAAAAwEBAAAAAAAAAAAAAAAAAQIDBQb/xAAjEAABAwMEAgMAAAAAAAAAAAABAAIDBBESITFBUSJhUnGh/9oACAEBAAA/AOfZRgG51CDqFwd4jQpY4zC4ZJXszebc6LohRgNu3yvyFN0RAsNPtAUInafl32oSUDmi2JBC3qSxONvzdUlgbl0eLqLYTE8ktu09FCZjXHHW3BWrDRhsu2ypJSF+oPsKUlKXs2IPvlLHSF5sePS//9k=', 'base64')
+
+test('a picture that is only partly there is not printed: pdf.js would leave it blank or paint it grey', { skip, timeout: 90_000 }, async () => {
+  const picture = (filter: string, size: number, data: Buffer): Buffer[] => {
+    const label = (d: Buffer): Buffer => pdf([{ w: 105, h: 148, image: stream(`/Type /XObject /Subtype /Image /Width ${size} /Height ${size} /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /${filter}`, d) }])
+    return [label(data), label(data.subarray(0, Math.round(data.length * 0.7)))]
+  }
+  const noise = Buffer.from(Array.from({ length: 10_000 }, (_, i) => (i * i * 7919) >> 3 & 255))
+  const { all } = await printed([...picture('DCTDecode', 32, JPEG), ...picture('FlateDecode', 100, deflateSync(noise)), ...picture('NopeDecode', 100, noise)])
+  assert.deepEqual(all.map((d) => [d.error !== undefined, d.jobs.length]), [[false, 1], [true, 0], [false, 1], [true, 0], [true, 0], [true, 0]])
+})
+
+test('when the printer stops between two sizes of paper, it is known how many pages are out', { skip, timeout: 90_000 }, async () => {
+  const a6 = { w: 105, h: 148 }, a4 = { w: 210, h: 297 }
+  const { all: [mixed, same] } = await printed([pdf([a6, a6, a6, a4, a4]), pdf([a6])], 1)
+  assert.deepEqual([mixed!.jobs.length, mixed!.part, mixed!.error], [1, [3, 5], '3 of 5 pages printed'])
+  assert.deepEqual([same!.jobs.length, same!.error], [1, undefined])
+  const { all: [none] } = await printed([pdf([a6, a4])], 0)
+  assert.deepEqual([none!.jobs.length, none!.part, none!.error], [0, undefined, 'no paper'])
 })
 
 test('nothing in the file runs or reaches the network', { skip, timeout: 90_000 }, async () => {

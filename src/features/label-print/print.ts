@@ -21,6 +21,11 @@ const electronPrint: Print = (wc, options) => new Promise((done, fail) => {
   wc.print(options, (ok, why) => { if (ok) done(); else fail(new Error(why || 'failed')) })
 })
 
+/** Some of the pages are at the printer, the rest is not. */
+export class PartlyPrinted extends Error {
+  constructor(readonly done: number, readonly of: number, cause: unknown) { super(`${done} of ${of} pages printed`, { cause }) }
+}
+
 let label: Buffer | null = null
 let shut: Session | null = null
 function closed(): Session {
@@ -49,7 +54,7 @@ function closed(): Session {
   return shut = s
 }
 
-/** Throws when the label did not get to the printer. Everything is drawn before the first page is sent. */
+/** Throws when the label did not get to the printer, or only in part. Everything is drawn before the first page is sent. */
 async function printOne(file: string, deviceName: string, print: Print): Promise<void> {
   if ((await fs.promises.stat(file)).size > MAX_BYTES) throw new Error('file too big')
   label = await fs.promises.readFile(file)
@@ -80,9 +85,13 @@ async function printOne(file: string, deviceName: string, print: Print): Promise
     const pages: PageSize[] = []
     for (let i = 0; i < count; i++) pages.push(readPageSize(await page('draw', i)))
     for (const { from, count, paper } of printRuns(pages)) {
-      await page('show', from, count)
-      // No dpi: Electron asks the printer for its own.
-      await step(print(wc, { silent: true, deviceName, printBackground: true, margins: { marginType: 'none' }, duplexMode: 'simplex', ...paper }), PRINT_MS)
+      try {
+        await page('show', from, count)
+        // No dpi: Electron asks the printer for its own.
+        await step(print(wc, { silent: true, deviceName, printBackground: true, margins: { marginType: 'none' }, duplexMode: 'simplex', ...paper }), PRINT_MS)
+      } catch (err) {
+        throw from ? new PartlyPrinted(from, pages.length, err) : err
+      }
     }
   } finally {
     label = null
