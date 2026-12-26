@@ -624,6 +624,9 @@ export function createMachine(deps: MachineDeps): Machine {
 
   /** Where a new agent may work: a real folder inside the owner's home, and none of the hidden ones there (keys, settings). */
   function workFolder(folder: string): string {
+    try { return ownFolder(folder) } catch (err) { return as('folder')(err) }
+  }
+  function ownFolder(folder: string): string {
     const home = realpathSync(deps.env.HOME || homedir())
     const asked = folder.startsWith('~/') ? path.join(home, folder.slice(2)) : folder
     if (!path.isAbsolute(asked)) throw new Error('Give the folder as an absolute path or starting with ~/.')
@@ -650,7 +653,7 @@ export function createMachine(deps: MachineDeps): Machine {
       })
     }))).flat().sort((a, b) => b.at - a.at)[0]
     const found = deps.tmux ? await newest('client') ?? await newest('session') : undefined
-    if (!found) throw new Error('No tmux is running on this computer. The owner has to start tmux first.')
+    if (!found) throw because('tmux', new Error('No tmux is running on this computer. The owner has to start tmux first.'))
     return found
   }
 
@@ -722,8 +725,8 @@ export function createMachine(deps: MachineDeps): Machine {
       const { server, pane } = await inTurn(async () => {
         if (!alive()) throw new Error(STOPPED)
         const { server, session } = await ownersSession()
-        if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw new Error('Less than 2 GB of memory is available on this computer; no new agent now.')
-        if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`)
+        if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw because('room', new Error('Less than 2 GB of memory is available on this computer; no new agent now.'))
+        if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw because('many', new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`))
         const shell = command(kind, [...words, ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
         // A tmux started from a session of another account hands that account on. BLUE was asked for the default one.
         const clean = kind === 'claude' && !account && setupOf(await inherited(server, session)).account ? ['/usr/bin/env', '-u', 'CLAUDE_CONFIG_DIR'] : []
@@ -748,10 +751,10 @@ export function createMachine(deps: MachineDeps): Machine {
         for (;;) {
           if (!alive()) throw new Error(STOPPED)
           const now = await screen()
-          if (now === null) throw new Error('The new panel closed at once.')
-          if (plain(now).includes(ENDED)) throw await failed('The program ended.')
+          if (now === null) throw because('program', new PanelLeft('The new panel closed at once.', id))
+          if (plain(now).includes(ENDED)) throw because('program', await failed('The program ended.'))
           const problem = cannotType(kind, now)
-          if (problem === QUESTION) throw await failed('The new agent asks a question first, which only the owner may answer.')
+          if (problem === QUESTION) throw because('asks', await failed('The new agent asks a question first, which only the owner may answer.'))
           if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
             try {
               await send(id, message, alive)

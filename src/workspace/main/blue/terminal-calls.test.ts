@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs'
 import { test } from 'node:test'
 import { screenText } from '../terminals'
 import { parseSaved } from './logic'
-import { rig, skip, until } from './rig.test'
+import { rig, skip, until, type Rig } from './rig.test'
 
 const RUN = { command: 'git status', folder: '~', why: 'Megnézem, mi változott.' }
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -94,6 +94,84 @@ test('from the phone a command is read whole and allowed there, only with the sw
   // Without it the terminals are closed after a phone message, like the rest of the computer.
   await r.call('blue.machinePhone', false)
   assert.equal((await r.tool('run_command', { ...RUN, command: 'ls' })).isError, true)
+  await r.call('blue.phone', false)
+}))
+
+/** A run with a message from the phone, in which the phone leads the computer; terminals are off. */
+async function led(t: Parameters<typeof until>[0], r: Rig): Promise<void> {
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.phone', true)
+  r.knobs.phone = true
+  await until(t, async () => (await r.state()).run!.phone === true)
+}
+
+test('from the phone BLUE asks for terminals; the yes switches them on, and the command still waits for its own', { skip }, (t) => rig(t, true, async (r) => {
+  await led(t, r)
+  const first = await r.tool('run_command', RUN)
+  assert.equal(first.isError, undefined)
+  assert.match(String(first.content[0]!.text), /Nothing has run/)
+  // Asked twice is one card.
+  await r.tool('run_command', RUN)
+  await until(t, () => r.phone.state?.asks.length === 1)
+  const [card] = r.phone.state!.asks
+  assert.deepEqual([card!.title, card!.risk, r.phone.state!.permissions!.terminal], ['BLUE használhassa a terminált?', 'high', false])
+  assert.match(card!.why, /^BLUE kéri/)
+  assert.deepEqual(card!.details.slice(1, 4).map((d) => d.value), ['git status', RUN.why, realpathSync(homedir())])
+  assert.match(card!.details[0]!.value, /amíg ki nem kapcsolod/)
+  assert.equal((await r.state()).machineTerminal, false)
+  r.knobs.inbox.push({ id: id(21), kind: 'answer', text: 'yes', shop: null, ask: card!.id })
+  await until(t, () => /bekapcsolta a terminált/.test(r.told()))
+  assert.deepEqual([(await r.state()).machineTerminal, r.did('command').length], [true, 0])
+  await until(t, () => r.phone.state?.permissions?.terminal === true)
+  await r.tool('run_command', RUN)
+  await until(t, () => r.phone.state?.asks[0]?.title === 'Parancs futtatása a gépeden')
+  assert.equal(r.did('command').length, 0)
+  await r.call('blue.phone', false)
+}))
+
+test('a no leaves terminals off, and BLUE cannot ask again at once', { skip }, (t) => rig(t, true, async (r) => {
+  await led(t, r)
+  await r.tool('run_command', RUN)
+  await until(t, () => r.phone.state?.asks.length === 1)
+  r.knobs.inbox.push({ id: id(22), kind: 'answer', text: 'no', shop: null, ask: r.phone.state!.asks[0]!.id })
+  await until(t, () => /nem kapcsolta be a terminált/.test(r.told()))
+  assert.equal((await r.tool('run_command', RUN)).isError, true)
+  await until(t, () => r.phone.state?.asks.length === 0)
+  assert.deepEqual([(await r.state()).machineTerminal, r.did('command').length], [false, 0])
+  await r.call('blue.phone', false)
+}))
+
+test('the card ends with what it was asked under, and BLUE is told', { skip }, async (t) => {
+  const over: [string, (r: Rig) => unknown, RegExp | null][] = [
+    ['ten minutes', (r) => { r.knobs.skew += 11 * 60_000 }, /lejárt vagy visszavonták/],
+    ['the phone may not lead any more', (r) => r.call('blue.machinePhone', false), /lejárt vagy visszavonták/],
+    ['BLUE is stopped', (r) => r.call('blue.stop'), null],
+    ['switched on in the window', (r) => r.call('blue.machineTerminal', true), /bekapcsolta a terminált/]
+  ]
+  for (const [name, end, told] of over) await t.test(name, (t) => rig(t, true, async (r) => {
+    await led(t, r)
+    await r.tool('run_command', RUN)
+    await until(t, () => r.phone.state?.asks.length === 1)
+    const card = r.phone.state!.asks[0]!.id
+    await end(r)
+    await until(t, () => r.phone.state?.asks.length === 0)
+    if (told) await until(t, () => told.test(r.told()))
+    // A late yes changes nothing.
+    const before = (await r.state()).machineTerminal
+    r.knobs.inbox.push({ id: id(23), kind: 'answer', text: 'yes', shop: null, ask: card })
+    await until(t, () => r.phone.acks.some((a) => a.id === id(23)))
+    assert.deepEqual([r.phone.acks.find((a) => a.id === id(23))!.ok, (await r.state()).machineTerminal, r.did('command').length], [false, before, 0])
+    await r.call('blue.phone', false)
+  }))
+})
+
+test('BLUE cannot ask for terminals when the phone may not lead the computer', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.phone', true)
+  r.knobs.phone = true
+  await until(t, async () => (await r.state()).run!.phone === true)
+  assert.equal((await r.tool('run_command', RUN)).isError, true)
+  await until(t, () => !!r.phone.state)
+  assert.deepEqual([r.phone.state!.asks, (await r.state()).machineTerminal], [[], false])
   await r.call('blue.phone', false)
 }))
 

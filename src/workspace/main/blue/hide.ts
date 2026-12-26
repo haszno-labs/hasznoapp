@@ -53,14 +53,25 @@ function headless(t: string): string {
   return lines.join('\n')
 }
 
+/** Words before a run of hex that say it is a commit or a digest: "commit 3f2a…", "SHA: …", "bolt@3f2a…", "/commit/3f2a…". */
+const COMMIT = /(?:(?<![\p{L}\p{N}_])(?:commit\p{L}{0,8}|sha(?:-?1)?)(?:[ -](?:hash|sha|id)\p{L}{0,4})?[ \t]{0,3}[:=#]?[ \t]{0,3}[`'"(]?|\/commit\/|[\w)\]]@)$/iu
+/** A branch or a folder: ordinary words, small numbers and dates with dashes between them. In a key letters and digits mix, or stand without vowels. */
+function plainName(run: string): boolean {
+  const parts = run.split(/[-_]/), words = parts.filter((p) => /^(?:[a-z]+|[A-Z][a-z]+)$/.test(p))
+  return words.length >= 2 && words.every((w) => w.length <= 16 && (w.length <= 3 || /[aeiouy]/i.test(w)) && !/[^aeiouy]{6}/i.test(w))
+    && parts.every((p) => words.includes(p) || /^(?:\d{1,4}|20\d{6}|v\d{1,3})$/.test(p)) && words.join('').length * 2 >= run.length - parts.length
+}
+const named = (run: string, before: string): boolean => (/^[0-9a-f]{40}$/.test(run) && COMMIT.test(before)) || (/^[0-9a-f]{64}$/.test(run) && /\bsha-?256:$/i.test(before)) || plainName(run)
+
 /** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. Some callers
- *  refuse a text of which this hides anything, so ordinary words must stay; and each step takes time by the length only. */
-export function hideSecrets(t: string): string {
+ *  refuse a text of which this hides anything, so ordinary words must stay; and each step takes time by the length only.
+ *  names: for the cards the owner decides by, where a commit, a digest and the name of a branch or folder may stand. */
+export function hideSecrets(t: string, names = false): string {
   // The whole key first: its beginning may stand after a name.
   let out = headless(t.replace(/-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END [^-]*-----|$)/g, HIDDEN)).replace(LONG_LINE, (all, margin: string, key: string) => /\d/.test(key) && /[a-z]/.test(key) && /[A-Z]/.test(key) ? margin + HIDDEN : all)
   out = hideFallbacks(out)
   for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, (all: string, before: string) => ELSEWHERE.test(all.slice(before.length)) ? all : before + HIDDEN)
   out = out.replace(/(:\/\/)[^\s/@]+@/g, `$1${HIDDEN}@`)
   // The commit a merge is tied to is no key, and the owner has to see which one it is.
-  return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all, flag: string | undefined, run: string) => !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) ? all : `${flag ?? ''}${HIDDEN}`)
+  return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all, flag: string | undefined, run: string, at: number, text: string) => !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) || (names && named(run, text.slice(Math.max(0, at - 40), at))) ? all : `${flag ?? ''}${HIDDEN}`)
 }

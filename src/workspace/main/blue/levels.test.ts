@@ -198,7 +198,7 @@ test('the phone sees the switches it has always seen, and no word of a level', {
   await until(t, () => r.phone.state?.permissions?.free === true)
   await level(r, 'look')
   await until(t, () => r.phone.state?.permissions?.free === false)
-  assert.deepEqual([Object.keys(r.phone.state!).sort(), Object.keys(r.phone.state!.permissions!).sort()], [keys, ['accounts', 'free', 'machine', 'words']])
+  assert.deepEqual([Object.keys(r.phone.state!).sort(), Object.keys(r.phone.state!.permissions!).sort()], [keys, ['accounts', 'free', 'machine', 'terminal', 'words']])
   assert.doesNotMatch(JSON.stringify([r.phone.state, r.reports]), /looksOnly|"level"/)
   await r.call('blue.phone', false)
 }))

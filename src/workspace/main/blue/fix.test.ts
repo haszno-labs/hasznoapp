@@ -373,6 +373,28 @@ test('through the app: a workflow file brings the usual card with the reason, on
   await until(t, () => r.phone.state?.asks.some((a) => a.id === ask!.id) === true)
 }))
 
+test('through the app: another program in the agent\'s panel gets nothing, and a red check goes back to the very agent', { skip }, (t) => live(t, async (r, hub) => {
+  hub.set({ checks: 'FAILURE' })
+  await look(r)
+  const sent = r.did('send').filter((c) => String(c[2]).includes('[Haszno app]'))
+  assert.deepEqual([sent.length, sent[0]?.[1], hub.merges()], [1, r.knobs.agents.find((a) => a.own)!.id, []])
+  r.knobs.agents = r.knobs.agents.map((a) => a.own ? { ...a, pid: 999_999 } : a)
+  hub.set({ head: OTHER })
+  await look(r)
+  assert.deepEqual([r.did('send').filter((c) => String(c[2]).includes('[Haszno app]')).length, hub.merges()], [1, []])
+}))
+
+test('through the app, „Csak néz” ends the tap: nothing is merged, then or later', { skip }, (t) => live(t, async (r, hub) => {
+  await r.call('blue.level', 'look')
+  await look(r)
+  const up = await r.call<{ id: string } | null>('blue.level', 'ask')
+  if (up) await r.call('blue.levelYes', up.id)
+  await r.call('blue.machine', true, false)
+  await r.call('blue.machinePhone', true)
+  await look(r)
+  assert.deepEqual(hub.merges(), [])
+}))
+
 for (const [name, change] of Object.entries<(r: Rig) => Promise<unknown>>({
   'the switch off, and on again': async (r) => { await r.call('blue.machinePhone', false); await r.call('blue.machinePhone', true) },
   'the whole computer off, and on again': async (r) => { await r.call('blue.machine', false, false); await r.call('blue.machine', true, false); await r.call('blue.machinePhone', true) },
@@ -394,7 +416,9 @@ test('without the owner\'s switch there is no fix, and the phone is not told tha
     assert.equal((await r.state()).run, null)
     await r.call('blue.machinePhone', true)
     assert.equal((await tap(t, r, { kind: 'price', action: 'price:1', domain: null })).ok, true)
-    assert.equal((await r.tool('start_fix', { task: 'Javítsd.', project: 'bolt' })).isError, true)
+    const no = await r.tool('start_fix', { task: 'Javítsd.', project: 'bolt' })
+    assert.equal(no.isError, true)
+    assert.match(no.content[0]!.text!, /about no website/)
     assert.deepEqual([opened(r), (await r.asks()).length], [[], 0])
   })
 })

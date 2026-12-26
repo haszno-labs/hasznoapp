@@ -86,7 +86,8 @@ test('the hooks hand over the words and the record, and leave the activity alone
     // An older Claude Code knows these two; an event it does not know could cost it the whole file.
     assert.deepEqual(Object.keys(hooks), ['PreCompact', 'SessionStart'])
     assert.equal(hooks.SessionStart[0].matcher, 'compact')
-    const sh = (event: string): string => execFileSync('sh', ['-c', hooks[event][0].hooks[0].command], { encoding: 'utf8', input: '{}' })
+    // The command reads nothing: a text given to it could meet a shell that has ended already.
+    const sh = (event: string): string => execFileSync('sh', ['-c', hooks[event][0].hooks[0].command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
     writeFileSync(path.join(dir, 'compact.txt'), 'Tartsd meg.')
     writeBrief(dir, 'A rekord.')
     for (const activity of ['done', 'working']) {

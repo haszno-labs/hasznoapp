@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { inline, parse, safeUrl, textOf, tokens, type Block } from './renderer/blue/markdownTree'
+import { inline, parse, safeUrl, textOf, tokens, withPrograms, type Block } from './renderer/blue/markdownTree'
 
 const kinds = (src: string): string[] => parse(src).map((b) => b.t)
 
@@ -66,4 +66,17 @@ test('colouring puts the code back together', () => {
   const out = tokens(code, 'ts')
   assert.equal(out.map((t) => t.v).join(''), code)
   assert.deepEqual(out.filter((t) => t.k === 'com').map((t) => t.v), ['// y', '/* z */'])
+})
+
+test('the programs are marked in a sentence, never in code, links or file names, and the text stays as it was', () => {
+  const found = (src: string): string[] => {
+    const all: string[] = []
+    JSON.stringify(withPrograms(parse(src)), (_k, v: unknown) => { const n = v as { t?: string; kind?: string; v?: string } | null; if (n?.t === 'program') all.push(`${n.kind}:${n.v}`); return v })
+    return all
+  }
+  assert.deepEqual(found('A **Codex-ügynök** kész, a Codexet és a Claude Code-ot *(Claude Code)* is nézd.'), ['codex:Codex', 'codex:Codexet', 'claude:Claude Code', 'claude:Claude Code'])
+  assert.deepEqual(found('# Codex\n\n- Claude Code\n\n> Codex\n\n| Codex | x |\n|---|---|\n| a | Claude Code |'), ['codex:Codex', 'claude:Claude Code', 'codex:Codex', 'codex:Codex', 'claude:Claude Code'])
+  assert.deepEqual(found('`Codex` [Codex](https://a.hu/Codex) https://a.hu/Codex src/Codex Codex.md codex Claude CodexBar ~/Claude Code/x\n\n```\nCodex\n```'), [])
+  const [p] = withPrograms(parse('A Codex-ügynök kész.')) as Extract<Block, { t: 'p' }>[]
+  assert.equal(textOf(p!.c), 'A Codex-ügynök kész.')
 })
