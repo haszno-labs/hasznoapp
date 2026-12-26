@@ -31,7 +31,7 @@ import { createLogins, type Logins } from './login'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
-  activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
+  activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromRecipe, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
@@ -407,7 +407,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -3251,7 +3251,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     patch({ messages: r.messages.map(({ file, ...m }) => file && kept.some((f) => f.id === file.id) ? { ...m, file } : m) })
     files.only(r.id, kept)
   }
-  /** from 'phone': the owner's own words, but never more than drafts. alive: false when a phone command may no longer be delivered. */
+  /** from 'recipe': words of a settings file, which the owner has only started. from 'phone': the owner's own words, but never more than drafts. alive: false when a phone command may no longer be delivered. */
   const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photo?: Photo, sent?: SentFile, timed?: Schedule): Promise<void> => {
     await ready
     let goal = cleanText(goalArg, 4000)
@@ -3282,12 +3282,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: false, ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'phone' || from === 'schedule', sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(from === 'owner' || from === 'phone' ? { ownWords: true } : {}),
+      saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: false, ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule', sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(from === 'owner' || from === 'phone' ? { ownWords: true } : {}),
         draft: before && (!survey || drafts) ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       await ensureGate()
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       sent = writeDown(sent)
-      note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
+      note(from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
       if (photo) pictures.save(open().id, photo.id, photo.jpeg)
       if (timed && mayDraft(timed) && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
       tellLost(sent)
@@ -3295,7 +3295,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       dropAsks(() => true)
       // Not after a phone message: BLUE's answers go to the phone.
       const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
-      const as = from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'schedule' ? fromSchedule : fromOther
+      const as = from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'recipe' ? fromRecipe : from === 'schedule' ? fromSchedule : fromOther
       await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', mayUseTerminal(), drafts), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
     } catch (err) {
@@ -3351,7 +3351,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (photo) keepNewest()
     if (file) keepFiles()
   }
-  main.handle('blue.start', (goal, shop) => start(goal, shop))
+  main.handle('blue.start', async (goal, shop, recipe) => {
+    await ready
+    const loaded = keeper.loaded(activeAccount(), goal, recipe)
+    return start(goal, shop, loaded ? 'recipe' : 'owner', false, loaded)
+  })
   main.handle('blue.survey', (shop) => start(SURVEY_TASK, shop, 'owner', true))
   main.handle('blue.suggestion', async (id, take): Promise<void> => {
     await ready
@@ -3853,11 +3857,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed()
   }
   main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
-  const setGoals = (text: unknown): void => {
+  main.handle('blue.goals', async (text): Promise<void> => {
+    await ready
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
-  }
-  main.handle('blue.goals', async (text): Promise<void> => { await ready; setGoals(text) })
+  })
+  main.handle('blue.goalsAnswer', async (text, yes): Promise<void> => {
+    await ready
+    // Only what stood on the screen: another file may have been loaded since.
+    if (!saved.goalsLoaded || text !== saved.goalsLoaded) throw new UserError('Közben ez a szöveg megváltozott. Olvasd el újra.')
+    saved = { ...saved, ...(yes === true ? { goals: saved.goalsLoaded } : {}), goalsLoaded: '' }
+    changed()
+  })
   // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
   /** Asked with `blue phone on` (both phone switches) or `blue terminal on`; it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
   let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal' } | null = null
@@ -4339,11 +4350,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     ready,
     /** For the app's own windows (features/needs.ts, intro.ts, transfer.ts). */
     state: async (): Promise<BlueState> => { await ready; return state() },
-    /** What the owner loads from a file; account: the one it was shown for. */
+    /** What the owner loads from a file; account: the one it was shown for. The goals only wait: BLUE answers other agents by them. */
     take: async (account: string | null, v: Taken & { goals?: string }): Promise<string[]> => {
       await ready
       if (activeAccount() !== account) throw new UserError('Közben másik Haszno-fiók lett aktív. Töltsd be újra a fájlt.')
-      if (v.goals !== undefined) setGoals(v.goals)
+      if (v.goals !== undefined) saved = { ...saved, goalsLoaded: visible(cleanText(v.goals, GOALS_MAX)) }
       const refused = account ? keeper.take(account, v) : []
       changed()
       return refused

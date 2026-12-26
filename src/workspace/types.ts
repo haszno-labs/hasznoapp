@@ -224,6 +224,8 @@ export interface BlueState {
   machineTerminal: boolean
   /** The owner's own words on what they are after; for those answers. */
   goals: string
+  /** Goals from a settings file; used for nothing until the owner has read and accepted them. '' = none. */
+  goalsLoaded: string
   /** The last answers BLUE gave, and what it left to the owner; the newest last. */
   answers: BlueAnswer[]
   asks: BlueAsk[]
@@ -264,9 +266,9 @@ export interface BlueRuleOffer { id: string; action: BlueRule['action']; program
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
 export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null; /** „Vázlatot is készíthet”: the owner's yes to this text and webshop. */ drafts: boolean }
 /** drafts: true is a yes for exactly the text and webshop beside it. */
-export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean }
+export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean; /** The loaded recipe it began with. */ recipe?: string }
 /** A task the owner has saved to use again: the text goes into the field, nothing starts by itself. */
-export interface BlueRecipe { id: string; title: string; task: string }
+export interface BlueRecipe { id: string; title: string; task: string; /** From a settings file: a stranger's words, until the owner has rewritten and saved them (loaded.ts). */ loaded?: true }
 export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
@@ -408,7 +410,8 @@ export interface WorkspaceApi {
     state(): Promise<BlueState>
     onState(listener: (state: BlueState) => void): () => void
     shops(): Promise<BlueShop[]>
-    start(goal: string, shop: string | null): Promise<void>
+    /** recipe: the own recipe that was put into the field, also when its words were changed since. */
+    start(goal: string, shop: string | null, recipe?: string | null): Promise<void>
     say(text: string): Promise<void>
     /** Ends every panel; saved draft changes stay. */
     stop(): Promise<void>
@@ -429,6 +432,8 @@ export interface WorkspaceApi {
     /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */
     machineTerminal(on: boolean): Promise<void>
     goals(text: string): Promise<void>
+    /** The answer to goalsLoaded, as it was shown: yes makes it the goals, no throws it away. */
+    goalsAnswer(text: string, yes: boolean): Promise<void>
     /** „Telefonról is irányíthatja a gépet”: for the active key, and only from this window. */
     machinePhone(on: boolean): Promise<void>
     /** „A telefonon BLUE válaszai is olvashatók”: only while the one above is on, and only from this window. */
@@ -492,6 +497,7 @@ export interface WorkspaceApi {
     scheduleRemove(id: string): Promise<void>
     recipeAdd(recipe: { title: string; task: string }): Promise<void>
     recipeRename(id: string, title: string): Promise<void>
+    recipeEdit(id: string, recipe: { title: string; task: string }): Promise<void>
     recipeRemove(id: string): Promise<void>
     digestSeen(): Promise<void>
     /** Finds earlier conversations: "mit csináltunk múlt héten a kosárral". */

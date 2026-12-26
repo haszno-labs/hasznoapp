@@ -7,7 +7,7 @@ import { cx } from '../shell/ui'
 import { NEW_SCHEDULE, WEEK, daysText, editSchedule, scheduleInput, scheduleShop, toggleDay } from './notes'
 import { clock, day } from './model'
 import { Btn, Part, Switch, type OnError } from './parts'
-import { planOf, RECIPES } from './ready-recipes'
+import { isLoaded, planOf, RECIPES } from './ready-recipes'
 
 export function Schedules({ list, own, plan, shops, onError }: { list: BlueSchedule[]; own: BlueRecipe[]; /** Filled in already: „Időzítés” at a recipe. */ plan: BlueScheduleInput | null; shops: BlueShop[]; onError: OnError }) {
   const heading = useRef<HTMLHeadingElement>(null)
@@ -60,6 +60,8 @@ function Form({ label, send, shops, from, own, save, onClose, onError }: { label
     setInput(next)
   }
   const recipes = [...own ?? [], ...RECIPES]
+  /** Kept off and without drafts, whatever is ticked here (main/blue/owner.ts). */
+  const loaded = !!own && isLoaded(input.task, own, input.recipe)
   const ready = !!input.title.trim() && !!input.task.trim() && input.days.length > 0 && !!input.time
   const field = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg bg-card px-3 text-read ring-1 ring-input'
   // A shop that is not on the list any more stays choosable, so saving does not move the task elsewhere.
@@ -67,7 +69,7 @@ function Form({ label, send, shops, from, own, save, onClose, onError }: { label
 
   return <form aria-label={label} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }} className="mt-3 flex flex-col gap-3 motion-safe:animate-rise"
     onSubmit={(e) => { e.preventDefault(); if (!ready || busy) return; setBusy(true); save(input).then(onClose, onError).finally(() => setBusy(false)) }}>
-    {own && <label>Recept<select value={recipes.find((r) => r.task === input.task)?.id ?? ''} onChange={(e) => { const r = recipes.find((x) => x.id === e.target.value); if (r) set(planOf(r, input.shop)) }} className={field}>
+    {own && <label>Recept<select value={recipes.find((r) => r.task === input.task)?.id ?? ''} onChange={(e) => { const r = recipes.find((x) => x.id === e.target.value); if (r) set({ recipe: undefined, ...planOf(r, input.shop) }) }} className={field}>
       <option value="">Saját feladat</option>
       {recipes.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
     </select></label>}
@@ -87,14 +89,14 @@ function Form({ label, send, shops, from, own, save, onClose, onError }: { label
       })}</div>
     </fieldset>
     <label className="w-40">Időpont<input type="time" required value={input.time} onChange={(e) => set({ time: e.target.value })} className={field} /></label>
-    <div>
+    {loaded ? <p role="status" className="text-busy">Ez a szöveg betöltött fájlból jött. Kikapcsolva kerül a listába, és vázlatot nem készíthet: olvasd el, és ott kapcsold be.</p> : <div>
       <label className="flex cursor-pointer items-start gap-4 py-2">
         <span className="min-w-0 flex-1"><span className="font-medium">Vázlatot is készíthet</span>
           <span id="drafts-note" className="mt-1 block text-muted-foreground">A weboldal vázlatába írhat, és új blogvázlatot menthet. Nem töröl, nem tesz közzé, és mást nem változtat. Az engedély csak erre a szövegre szól.</span></span>
         <Switch checked={input.drafts} aria-label="Vázlatot is készíthet" aria-describedby="drafts-note" onChange={(e) => set({ drafts: e.target.checked })} />
       </label>
       <p role="status" className={taken ? 'text-busy' : 'sr-only'}>{taken && 'Megváltozott a feladat, ezért a vázlatkészítést kikapcsoltam. Ha az új szövegre is megengeded, kapcsold be újra.'}</p>
-    </div>
+    </div>}
     <div className="flex flex-wrap justify-end gap-2"><Btn onClick={onClose}>Mégse</Btn><Btn primary type="submit" disabled={!ready || busy}>{send}</Btn></div>
   </form>
 }

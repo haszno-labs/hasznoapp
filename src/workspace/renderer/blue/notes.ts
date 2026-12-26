@@ -57,6 +57,13 @@ export const editSchedule = (old: BlueScheduleInput, change: Partial<BlueSchedul
   return change.drafts === undefined && (next.task !== old.task || next.shop !== old.shop) ? { ...next, drafts: false } : next
 }
 
+/** A field that saves when it is left. base: what it held when it was last the same as what is kept. */
+export interface KeptField { text: string; base: string }
+/** What is kept has changed elsewhere: the field shows it, unless the owner is writing in it. */
+export const followKept = (f: KeptField, kept: string): KeptField => f.text === f.base ? { text: kept, base: kept } : f
+/** Only what the owner has written there; null: nothing, so what is kept stays. */
+export const toKeep = (f: KeptField): string | null => f.text.trim() === f.base.trim() ? null : f.text
+
 /** The shop a timed task names, unless it is the only one there is to name. */
 export function scheduleShop(shop: string | null, shops: readonly BlueShop[]): string | null {
   if (!shop || shops.length === 1 && shops[0].slug === shop) return null

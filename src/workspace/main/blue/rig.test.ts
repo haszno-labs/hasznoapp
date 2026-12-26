@@ -257,6 +257,8 @@ esac
   })
   return {
     busy: (asked?: boolean): boolean => blue.busy(asked), wanted: (): number => wanted,
+    /** What the app's own window does when the owner loads a settings file. */
+    take: (...a: Parameters<typeof blue.take>): Promise<string[]> => blue.take(...a),
     box, knobs, calls, notices, thoughts, reports, tool, call, state, phone,
     /** What stands on the team's panels instead of Claude Code at work, and how it looks after a Down. Null: a normal start. */
     screen(text: string | null, down = text): void {

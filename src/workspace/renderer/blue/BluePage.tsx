@@ -27,6 +27,8 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   const [shops, setShops] = useState<BlueShop[]>([])
   const [shop, setShop] = useState('')
   const [goal, setGoal] = useState('')
+  /** The recipe that was put into the field; its words may have been changed since. */
+  const [picked, setPicked] = useState<string | null>(null)
   const [fresh, setFresh] = useState(0)
   const [tab, setTabState] = useState<Tab>(savedTab)
   const [pastId, setPastId] = useState<string | null>(null)
@@ -124,7 +126,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
       {!state ? !error && <div role="status" className={cx(COLUMN, 'pt-[12vh]')}><span className="sr-only">BLUE betöltése…</span><div className="flex flex-col items-center gap-4"><Skeleton className="size-20 rounded-full" /><Skeleton className="h-7 w-64 max-w-full" /><Skeleton className="h-36 w-full rounded-[30px]" /></div></div>
         : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={back} onStop={() => ask('stop')} onAgent={openAgent} onSettings={() => setSettings(true)} onError={fail} />
           : past ? <Past run={past} state={state} onBack={back} onSettings={() => setSettings(true)} onError={fail} />
-            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onAgent={openAgent} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onPlan={(next) => { setPlan(next); setScreen('knowledge') }} onCurrent={openCurrent} onSettings={() => setSettings(true)} onError={fail} />}
+            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} picked={picked} setPicked={setPicked} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onAgent={openAgent} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onPlan={(next) => { setPlan(next); setScreen('knowledge') }} onCurrent={openCurrent} onSettings={() => setSettings(true)} onError={fail} />}
       </div></MicShown.Provider>
     </div>
     {settings && state && <Settings state={state} shop={state.run?.shop ?? (shop || null)} onClose={() => setSettings(false)} onError={fail} />}

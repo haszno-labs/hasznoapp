@@ -138,11 +138,12 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Ha elkészült, értesítést kapsz, és a reggeli összefoglalóban ez áll: **Vázlat kész, nézd át**. Onnan megnyitva látod, **mi változott**, és a weboldal vázlatát vissza is vonhatod; az új blogvázlatot a Hasznóban törölheted.
 - **Receptek** BLUE kezdőoldalán: kész feladatok, például Elakadt rendelések, Esti zárás, Készlet-előrejelzés, Piaci árak vagy Akció előkészítése. Egy kattintás a mezőbe teszi a szöveget, de semmit nem indít el: átírhatod, és te küldöd el. Ha közben volt a mezőben saját szöveged, egy kattintással visszakapod.
   Az **Időzítés** ugyanazzal a szöveggel nyitja meg az új időzített feladat űrlapját. A mezőbe írt saját feladatodat a **Mentés receptként** gombbal teheted el; átnevezheted és törölheted. A saját receptek ezen a gépen, fiókonként maradnak meg (legfeljebb 30), kulcsot vagy jelszót az app nem ment el bennük, és BLUE nem írhatja át őket.
+  A beállításfájlból betöltött recept mellett ott áll, hogy **Betöltött fájlból**: amíg át nem írod és el nem mented, BLUE idegen szövegként kezeli. Úgy indítva csak a boltodat látja, külső címhez és blogcikkhez a jóváhagyásodat kéri, időzítve pedig kikapcsolva kerül a listába, és vázlatot nem készíthet.
 - **Ne aludjon el a gép, amíg BLUE dolgozik** (BLUE beállításai, alapból be): amíg BLUE vagy a csapata dolgozik, az app nem hagyja elaludni a gépet; a képernyő közben kikapcsolhat. Ha mindenki pihen vagy rád vár, és ha a laptop akkumulátorról megy, nem tartja ébren. Lehajtott fedéllel a laptop így is elalszik.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
   előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.
 - **Válaszol az ügynökök kérdéseire** (külön kapcsoló, alapból ki): ha egy ügynök kérdez, és egy percig nem felelsz neki, BLUE válaszol a beállításokban
-  leírt céljaid szerint. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
+  leírt céljaid szerint. A fájlból betöltött célokat addig semmire nem használja, amíg a beállításaiban végig nem olvasod és el nem fogadod őket. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
   és amiben nem biztos, értesítést kapsz a gépen, és ha a telefonos elérés be van kapcsolva, a telefonodon is. Minden válasza jelzi, hogy BLUE-tól jön, nem a te engedélyed. A legutóbbi 30 a **Gépem**
   oldalon olvasható. Egy ügynöknek 6 óránként legfeljebb 6, naponta összesen 60 választ ad.
 - **Ötletek több szemszögből:** ha ötleteket kérsz, BLUE előbb megnézi, amit tudni kell, aztán 3–6 Claude egyszerre gondolkodik, mindegyik más szemszögből, és egy további rakja sorba a legfeljebb 30 ötletet.
@@ -289,7 +290,7 @@ kéred, és te mented el.
 
 **A beállítások fájlja** olvasható JSON, a saját szövegeiddel (célok, receptek, feladatok): csak annak add oda, akinek megmutatnád. Kulcs, jelszó, belépés, BLUE jegyzetei,
 engedélyei és a beszélgetések nincsenek benne. Betöltéskor az app úgy kezeli, mint egy idegen fájlját: amit nem ismer, eldobja, a belépést csak szigoríthatja, a
-meglévő receptjeidet és feladataidat nem írja felül, a betöltött időzített feladat pedig bekapcsolás után is a szigorúbb szabályok szerint fut, mintha BLUE mások szövegét is látta volna.
+meglévő receptjeidet és feladataidat nem írja felül. A céljaid helyére csak akkor kerülnek a fájlban lévők, ha BLUE beállításaiban elfogadod őket. A betöltött recept idegen szövegnek számít, amíg át nem írod, a betöltött időzített feladat pedig bekapcsolás után is a szigorúbb szabályok szerint fut, mintha BLUE mások szövegét is látta volna.
 
 ## Fejlesztés
 

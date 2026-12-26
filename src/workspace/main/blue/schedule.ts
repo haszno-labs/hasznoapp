@@ -123,7 +123,8 @@ export interface ScheduleStore {
   bring(account: string, input: ScheduleInput): ScheduleResult
   /** BLUE's way; always off. The error is for BLUE. */
   propose(account: string, input: ScheduleInput, sawMachine: boolean): ScheduleResult
-  edit(account: string, id: string, change: ScheduleInput): ScheduleResult
+  /** loaded: the words in it come from a settings file, so it is kept as bring() keeps one. */
+  edit(account: string, id: string, change: ScheduleInput, loaded?: boolean): ScheduleResult
   turn(account: string, id: string, on: boolean): ScheduleResult
   remove(account: string, id: string): void
   /** busy: a run is going on, so nothing is due. */
@@ -185,12 +186,13 @@ export function createSchedule(deps: { dir: string; now?: () => Date; id?: () =>
     add: (account, input) => create(account, input, 'owner', false),
     bring: (account, input) => create(account, input, 'owner', true, false),
     propose: (account, input, sawMachine) => create(account, input, 'blue', sawMachine),
-    edit: (account, scheduleId, to) => change(account, scheduleId, (old) => {
+    edit: (account, scheduleId, to, loaded = false) => change(account, scheduleId, (old) => {
       const c = check({ title: to.title ?? old.title, task: to.task ?? old.task, shop: to.shop === undefined ? old.shop : to.shop, days: to.days ?? old.days, time: to.time ?? old.time })
       if ('why' in c) return c
       const { drafts, ...rest } = old
       // Said again with these words, or kept only while text and webshop are the same.
       const kept = to.drafts === undefined && drafts === draftMark(c.task, c.shop) ? { drafts } : asked(to, c)
+      if (loaded && !old.sawMachine) return { ...rest, ...c, since: now().toISOString(), on: false, sawMachine: true }
       return { ...rest, ...c, since: now().toISOString(), ...kept }
     }),
     turn: (account, scheduleId, on) => change(account, scheduleId, (old) => old.on === on ? old : { ...old, on, since: now().toISOString() }),
