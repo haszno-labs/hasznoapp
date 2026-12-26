@@ -1,6 +1,6 @@
 // Everything the owner sets once: kept out of the way, in one dialog.
 import { useEffect, useRef, useState } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, ChevronRight, X } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
@@ -129,7 +129,7 @@ function LoadedGoals({ text, now, onError }: { text: string; now: string; onErro
     <h3 id="loaded-goals" className="font-medium text-busy">Betöltött célok várnak rád</h3>
     <p className="mt-1 text-muted-foreground">Ez a szöveg a beállításfájlból jött. Olvasd végig: ha elfogadod, BLUE ezek szerint válaszol az ügynökeid kérdéseire. Addig {now ? 'a mostani céljaid érvényesek' : 'nem használja'}.</p>
     <p dir="auto" className={words}>{text}</p>
-    {now && <details className="mt-1"><summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground">A mostani céljaid, ezek helyére kerülne</summary><p dir="auto" className={words}>{now}</p></details>}
+    {now && <details className="group mt-1"><summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden className="size-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />Ennek a helyére kerülne: a mostani céljaid</summary><p dir="auto" className={words}>{now}</p></details>}
     <div className="mt-3 flex flex-wrap justify-end gap-2"><Btn disabled={busy} onClick={() => answer(false)}>Nem kell</Btn><Btn primary disabled={busy} onClick={() => answer(true)}>Elolvastam, ezek a céljaim</Btn></div>
   </section>
 }
