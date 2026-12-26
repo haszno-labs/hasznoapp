@@ -38,14 +38,16 @@ const PROGRAM: readonly (BlueCommand & { /** One of its own skills: gone with th
   { name: 'run', what: 'Elindítja a projekt appját, és kipróbálja.', from: 'program', bundled: true }
 ]
 /** Its other commands with their second names, and those of its own skills that work on and on, cost extra, publish something or change
- *  what is allowed. One's own skill may take such a name; an older Claude Code, or one that could not load it, would sign out or drop
- *  the conversation instead. So these are never offered, whoever has written them. */
-const NEVER = new Set(('access add-dir advisor agents allowed-tools android app artifacts auto-mode-setup autocompact autofix-pr background bashes batch bg big-bets branch btw buddy bug cd changelog checkpoint ' +
-  'chrome claude-approvals claude-in-chrome clear color config context continue copy cost deep-research design design-login design-sync desktop diff doctor checkup effort exit export extra-usage fast feedback ' +
-  'fewer-permission-prompts focus fork goal heapdump help hooks ide import insights install-github-app install-slack-app ios keybindings list-agents login logout loop mcp memory mobile model new notifications ' +
-  'output-style passes peers permissions plan plugin powerup privacy-settings proactive project quit radio rate-limit-options rc recap release-notes reload-plugins reload-skills remote-control remote-env rename ' +
-  'reset restart resume rewind routines sandbox schedule scroll-speed settings setup-bedrock setup-vertex share ship ship-local skill-doctor skills stats status statusline steward stickers stop subtask tags tasks ' +
-  'teleport terminal-setup theme tp tui ultraplan ultrareview undo update update-config upgrade usage usage-credits vim voice web-setup workflows').split(' '))
+ *  what is allowed. The program was asked for each name, and its documentation read, since some are only there with an account. One's own
+ *  skill may take such a name; an older Claude Code, or one that could not load it, would sign out or drop the conversation instead. So
+ *  these are never offered, whoever has written them. */
+const NEVER = new Set(('access add-dir advisor agents allowed-tools android ant-cli-setup app artifacts auto-mode-setup autocompact autofix-pr background bashes batch bg big-bets branch breaks brief btw buddy bug cd ' +
+  'changelog checkpoint checkup chrome claude-approvals claude-in-chrome clear cloud-plugins color config context continue copy cost deep-research design design-login design-sync desktop diff doctor ' +
+  'effort exit export extra-usage fast feedback fewer-permission-prompts focus fork goal heapdump help hooks ide import import-to-claude-code insights install-github-app install-slack-app ios ' +
+  'keybindings limit-reset list-agents login logout loop marketplace mcp memory mobile model name new notifications output-style passes pause-memory peers permissions plan plugin plugins powerup ' +
+  'privacy-settings proactive project quit radio rate-limit-options rc recap release-notes reload-plugins reload-skills remote remote-control remote-env rename reset restart resume rewind routines ' +
+  'sandbox schedule scroll-speed send-to-project session settings settings-review setup-bedrock setup-vertex share ship ship-local skill-doctor skills stats status statusline steward stickers stop ' +
+  'subtask tags tasks teleport terminal-setup theme threads tp tui ultraplan ultrareview undo update update-config upgrade usage usage-credits vim voice web-setup workflows').split(' '))
 /** With the second names of /ship, all with a colon. */
 const never = (name: string): boolean => NEVER.has(name) || name.startsWith('ship:')
 

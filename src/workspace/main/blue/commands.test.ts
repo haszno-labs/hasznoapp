@@ -104,7 +104,7 @@ test('of the program only what opens no menu, signs nobody out and loses nothing
 }))
 
 test('what works on and on, costs extra or publishes is not offered either, by any of its names', () => home(async ({ put, of }) => {
-  const never = ['ship', 'ship-local', 'steward', 'continue', 'settings', 'allowed-tools', 'loop', 'proactive', 'batch', 'ultrareview', 'ultraplan', 'update-config', 'claude-approvals', 'usage-credits', 'design-login', 'design-sync']
+  const never = ['ship', 'ship-local', 'steward', 'continue', 'settings', 'allowed-tools', 'loop', 'proactive', 'batch', 'ultrareview', 'ultraplan', 'update-config', 'claude-approvals', 'usage-credits', 'design-login', 'design-sync', 'send-to-project', 'marketplace', 'plugins', 'remote', 'session', 'name']
   for (const name of never) { put(`bolt/.claude/skills/${name}/SKILL.md`); put(`.claude/commands/${name}.md`) }
   for (const name of ['review', 'steward']) put(`.claude/commands/ship/${name}.md`)
   put('.claude/skills/nev/SKILL.md', md('name: ship'))
