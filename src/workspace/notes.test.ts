@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { BlueMemory, BlueState } from './types'
-import { missing } from './renderer/blue/model'
-import { appendHeard, daysText, editSchedule, firstScreen, NEW_SCHEDULE, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
+import type { BlueMemory, BlueRun, BlueState } from './types'
+import { missing, outcome, undoWarning } from './renderer/blue/model'
+import { allowDrafts, appendHeard, daysText, editSchedule, firstScreen, NEW_SCHEDULE, mayTakeFocus, otherHits, ruleText, scheduleShop, sortMemories, toggleDay } from './renderer/blue/notes'
 
 const run = { id: 'r1', goal: 'Árak', createdAt: '2026-12-23T10:00:00Z', state: 'finished' as const, shop: null, summary: null, agents: [], messages: [], survey: false, shopOnly: false, sawMachine: false, draft: null }
 const base: BlueState = {
-  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machineAccounts: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false, machineAnswers: false, machineTerminal: false, goals: '', answers: [], asks: [], starts: [], tidy: null,
+  supported: true, tmux: true, claude: true, access: 'write', account: 'a', starting: false, run: null, past: [run], machine: true, machineFree: false, machineAccounts: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false, machineAnswers: false, machineTerminal: false, goals: '', goalsLoaded: '', answers: [], asks: [], starts: [], tidy: null,
   suggestions: [{ id: 's1', at: '2026-12-24T06:00:00Z', shop: null, page: null, title: 'Képek', why: 'Nagyok.', task: 'Kicsinyítsd.', sawMachine: false }],
   daily: false, phone: { on: false, link: 'off', note: null, address: '' }, attachCommand: '', memories: [], rules: [], offers: [], schedules: [], recipes: [], digest: null, limit: null, mini: false, awake: true
 }
@@ -77,13 +77,31 @@ test('a refused key is told as such, and connecting again is offered', () => {
 })
 
 test('the yes to drafts goes with the text and the webshop it was given for', () => {
-  const allowed = editSchedule({ ...NEW_SCHEDULE, title: 'Reggel', task: 'Nézd át' }, { drafts: true })
+  const allowed = editSchedule({ ...NEW_SCHEDULE, title: 'Reggel', task: 'Nézd át', shop: 'bolt' }, { drafts: true })
   assert.equal(NEW_SCHEDULE.drafts, false)
   assert.equal(allowed.drafts, true)
   assert.equal(editSchedule(allowed, { title: 'Este', time: '20:00', days: [1] }).drafts, true)
   assert.equal(editSchedule(allowed, { task: 'Nézd át!' }).drafts, false)
   assert.equal(editSchedule(allowed, { shop: 'masik' }).drafts, false)
   assert.equal(editSchedule(editSchedule(allowed, { task: 'Nézd át!' }), { drafts: true }).drafts, true)
+})
+test('the yes to drafts always names its webshop: the only one by itself, of more the owner picks', () => {
+  const bolt = { slug: 'bolt', name: 'Bolt' }, masik = { slug: 'masik', name: 'Másik' }, none = { ...NEW_SCHEDULE, title: 'Reggel', task: 'Nézd át' }
+  assert.deepEqual([allowDrafts(none, [bolt]), allowDrafts(none, [bolt, masik]), allowDrafts({ ...none, shop: 'masik' }, [bolt, masik]), allowDrafts(none, [])].map((x) => [x.drafts, x.shop]), [[true, 'bolt'], [true, null], [true, 'masik'], [true, null]])
+  // Picking it completes the yes; picking another one afterwards takes it back.
+  const picked = editSchedule(allowDrafts(none, [bolt, masik]), { shop: 'bolt' })
+  assert.deepEqual([picked.drafts, editSchedule(picked, { shop: 'masik' }).drafts, editSchedule(picked, { shop: null }).drafts], [true, false, false])
+})
+test('a draft of the night asks for a look until it was looked at or taken back, a day at most', () => {
+  const at = '2026-12-24T08:00:00.000Z', soon = Date.parse(at) + 3_600_000, later = Date.parse(at) + 25 * 3_600_000
+  const night: BlueRun = { id: 'a1', goal: 'g', createdAt: at, state: 'finished', shop: 'bolt', summary: null, agents: [], messages: [{ at, from: 'blue', to: 'owner', kind: 'save', text: 'home' }], survey: true, scheduled: true, drafts: true, shopOnly: true, sawMachine: false,
+    draft: { slug: 'bolt', webshopId: 3, before: 7, after: 8, undone: false } }
+  assert.deepEqual([outcome(night, soon), outcome({ ...night, state: 'stopped' }, soon), outcome(night, later), outcome({ ...night, state: 'stopped' }, later)], ['Vázlat kész, nézd át', 'Félbemaradt vázlat, nézd át', 'Kész', 'Leállítva'])
+  assert.deepEqual([outcome({ ...night, seen: true }, soon), outcome({ ...night, draft: { ...night.draft!, undone: true } }, soon)], ['Kész', 'Kész'])
+  // Going back says beforehand when it takes the owner's own save along.
+  assert.match(undoWarning({ ...night, draft: { ...night.draft!, mixed: true } }), /te is mentettél a vázlatba: a visszavonás azt is elvinné/)
+  assert.doesNotMatch(undoWarning(night), /te mentett/)
+  assert.match(undoWarning({ draft: night.draft }), /az is, amit közben te mentettél/)
 })
 test('a drafted run in the summary is not told again as the last one', () => {
   const digest = { waiting: [{ id: 'r1', kind: 'draft' as const, text: 'Vázlat kész, nézd át' }] }

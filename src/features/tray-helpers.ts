@@ -13,7 +13,7 @@ export function formatForints(n: number): string {
 }
 
 /** GET /api/orders/today-summary (haszno API): today's live orders of the signed-in shop. */
-export interface TodaySummary { orders: number; totalGross: number }
+export interface TodaySummary { orders: number; /** null: this member may not see the revenue. */ totalGross: number | null }
 
 /** The API answer, or null when it is not a well-formed summary (then the tray shows no stats item). */
 export function parseTodaySummary(raw: unknown): TodaySummary | null {
@@ -23,12 +23,12 @@ export function parseTodaySummary(raw: unknown): TodaySummary | null {
   const totalGross = r.totalGross
   if (typeof orders !== 'number' || !Number.isInteger(orders) || orders < 0) return null
   if (typeof totalGross !== 'number' || !Number.isFinite(totalGross) || totalGross < 0) return null
-  return { orders, totalGross }
+  return { orders, totalGross: r.revenueHidden === true ? null : totalGross }
 }
 
 /** „Ma: 3 rendelés · 45 990 Ft” (Hungarian: the noun stays singular after a number). */
 export function todayStatsLabel(s: TodaySummary): string {
-  return `Ma: ${s.orders} rendelés · ${formatForints(s.totalGross)}`
+  return `Ma: ${s.orders} rendelés${s.totalGross === null ? '' : ` · ${formatForints(s.totalGross)}`}`
 }
 
 /** True when the app was started by the login autostart and should stay in the tray. */

@@ -5,9 +5,11 @@ import {
   diffOrders,
   messageNotes,
   nextDelay,
+  noteButtons,
   orderNotes,
   parseConversations,
   parseOrders,
+  readyLabels,
   totalUnread,
 } from './notifications-core'
 
@@ -65,4 +67,27 @@ test('parsers reject wrong shapes', () => {
   assert.equal(parseConversations([]), null)
   assert.deepEqual(parseOrders([{ id: 'x' }, { id: 4, externalId: 'E' }])?.map((o) => o.id), [4])
   assert.equal(parseConversations({ conversations: [{ id: 1, unread: 2, lastMessageAt: 't', counterpart: { name: 'N' }, lastMessage: { body: 'b', mine: false } }] })?.[0].unread, 2)
+})
+
+test('readyLabels: only a finished label, only from the label route of this site', () => {
+  const origin = 'https://haszno.com'
+  const plan = (orderId: number, label: object) => ({ orderId, steps: { label } })
+  const url = (id: number) => `/api/fulfilment/orders/${id}/label/download`
+  assert.deepEqual([...readyLabels({ orders: [
+    plan(1, { state: 'done', labelUrl: url(1) }), plan(2, { state: 'ready', labelUrl: url(2) }), plan(3, { state: 'done' }),
+    plan(4, { state: 'done', labelUrl: 'https://evil.example' + url(4) }), plan(5, { state: 'done', labelUrl: '/api/orders/5/cancel' }), null
+  ] }, origin)], [[1, origin + url(1)]])
+  assert.equal(readyLabels(null, origin).size, 0)
+  assert.equal(readyLabels({ error: 'x' }, origin).size, 0)
+})
+
+test('the label button of a notification prints once, however often it is pressed; „Megnyitás” opens every time', () => {
+  const done: string[] = []
+  const act = { open: () => void done.push('open'), label: (url: string) => void done.push(url) }
+  const [open, print, ...more] = noteButtons('https://haszno.com/l', true, act)
+  assert.deepEqual([open![0], print![0], more.length], ['Megnyitás', 'Címke nyomtatása', 0])
+  print![1](); print![1](); open![1](); print![1](); open![1]()
+  assert.deepEqual(done, ['https://haszno.com/l', 'open', 'open'])
+  assert.equal(noteButtons('https://haszno.com/l', false, act)[1]![0], 'Címke letöltése')
+  assert.equal(noteButtons(undefined, true, act).length, 1)
 })

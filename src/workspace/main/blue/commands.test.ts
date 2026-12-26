@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import type { BlueCommand } from '../../types'
-import { COMMANDS_MAX, createCommands, headOf, NAME, ownForPhone, OWN_MAX, OWN_WHAT_MAX, parseSlash, recipeNames, recipeTask, skillTask } from './commands'
+import { bare, COMMANDS_MAX, createCommands, headOf, NAME, ownForPhone, OWN_MAX, OWN_WHAT_MAX, parseSlash, recipeNames, recipeTask, skillTask } from './commands'
 
 /** A home folder with a repository in it. */
 async function home(run: (h: { box: string; config: string; repo: string; put: (file: string, text?: string) => void; names: (folder?: string, config?: string) => Promise<string[]>; of: (folder?: string, config?: string) => Promise<BlueCommand[]> }) => Promise<void>): Promise<void> {
@@ -281,6 +281,10 @@ test('BLUE\'s own list: recipes by their names, then the skills an agent can be 
   assert.equal(new Set(own.map((x) => x.name)).size, own.length)
   assert.ok(own.every((x) => NAME.test(x.name)))
   assert.equal(own[0]!.what, 'Zárd le a napot.')
+  // One from a settings file says so, and the mark for the app itself does not go out with it.
+  const file = await c.own({ recipes: [{ ...recipes[0]!, loaded: true }, { ...recipes[1]!, loaded: true }, recipes[2]!], projects: null })
+  assert.deepEqual(file.map((x) => [x.what, x.loaded]), [['Betöltött fájlból: Zárd le a napot.', true], ['Betöltött fájlból.', true], ['másik', false]])
+  assert.deepEqual(Object.keys(bare(file[0]!)).sort(), ['from', 'name', 'what'])
   assert.equal(own[0]!.message(''), recipes[0]!.task)
   assert.equal(own[0]!.message('csak a bolt'), recipeTask(recipes[0]!.task, 'csak a bolt'))
   const both = own.at(-1)!.message('éles')

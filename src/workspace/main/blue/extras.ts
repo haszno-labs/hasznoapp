@@ -8,6 +8,8 @@ import { createVoice, speakable, type VoiceDeps } from './voice'
 export interface ExtrasDeps extends Omit<MiniDeps, 'dir' | 'log'> { find: VoiceDeps['find']; awake: Pick<AwakeDeps, 'blocker' | 'power'> }
 export interface Extras {
   state(): { mini: boolean; awake: boolean }
+  /** The owner's switches from a file they load. */
+  set(v: { mini?: boolean; awake?: boolean }): void
   /** waiting: how many agents outside the team wait for the owner. */
   changed(state: BlueState, waiting: number): void
   /** The small window while it is there. */
@@ -28,14 +30,13 @@ export function createExtras(main: WorkspaceMainContext, dir: string, deps: Extr
   /** The switch on the page follows at once. */
   const shown = (): void => { if (last) main.send('blue.state', last = { ...last, ...state() }) }
 
-  main.handle('blue.mini', (on) => {
-    mini.set(on === true)
+  const set = (v: { mini?: boolean; awake?: boolean }): void => {
+    if (v.mini !== undefined) mini.set(v.mini)
+    if (v.awake !== undefined) awake.set(v.awake)
     shown()
-  })
-  main.handle('blue.awake', (on) => {
-    awake.set(on === true)
-    shown()
-  })
+  }
+  main.handle('blue.mini', (on) => set({ mini: on === true }))
+  main.handle('blue.awake', (on) => set({ awake: on === true }))
   main.handle('blue.voiceStatus', async (): Promise<string | null> => {
     const s = await voice.status()
     return s.ok ? null : s.message
@@ -49,6 +50,7 @@ export function createExtras(main: WorkspaceMainContext, dir: string, deps: Extr
 
   return {
     state,
+    set,
     changed(state, waiting) {
       last = state
       mini.update(state, waiting)

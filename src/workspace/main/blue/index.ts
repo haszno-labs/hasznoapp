@@ -31,7 +31,7 @@ import { createLogins, type Logins } from './login'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
 import {
-  activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
+  activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, fromApp, fromBlue, fromOther, fromOwner, fromRecipe, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHook, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
 } from './logic'
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
@@ -39,7 +39,7 @@ import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
-import { createOwner } from './owner'
+import { createOwner, type Taken } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
 import { fetchOwnerPicture, pictureNote } from './phone-picture'
 import { createFiles, fetchOwnerFile, FILES_MAX, fileNote, handedNote, lostNote, lostWords, PART_CHARS, readFile, type SentFile } from './phone-file'
@@ -49,21 +49,21 @@ import { createProductPictures } from './product-picture'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
-import { tellsFailure, turnError } from './turn-errors'
+import { RETRY_TOLD, retrying, tellsFailure, turnError } from './turn-errors'
 import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, setupOf, type Account, type Programs } from './programs'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
-import { createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
+import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
 import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { createContextReader, createContexts, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
-import { savesTimedDraft, teamDraftRefusal } from './drafts'
-import { BLOG_SAVED, madeDrafts } from '../../timed-drafts'
+import { othersBetween, savesTimedDraft, teamDraftRefusal } from './drafts'
+import { BLOG_SAVED, madeDrafts, waitsForLook } from '../../timed-drafts'
 import { mayDraft, scheduledGoal, type Schedule } from './schedule'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
 import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
@@ -80,6 +80,9 @@ const GONE = 'Ez a kérés már nem érvényes.'
 const STILL_OPEN = 'A kérés nyitva maradt a tulajdonosnál, aki újra engedheti: ne küldd újra.'
 /** An agent whose Claude Code has shown no sign of life for this long after its start has not started. */
 const START_MS = 90_000
+/** BLUE's hooks silent for this long: its panel is read now and then, whether Claude Code only tries to reach Claude again. After
+ *  RETRY_MS of nothing else the owner is told. */
+const SILENT_MS = 30_000, SILENT_LOOK_MS = 15_000, RETRY_MS = 60_000
 /** How long the panels shown on the phone are good: less than the open phone page's three seconds, so every regular sync looks anew. */
 const FAR_MS = 2500
 /** How often it is seen whether an agent still waits for a sign-in; nothing is asked while none does. */
@@ -125,6 +128,8 @@ const OWN_RESULTS = new Set(['remember', 'tell_owner', 'show_drawing', 'show_ani
   'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
 /** For BLUE, when the phone closes the computer to it. */
 const PHONE_SWITCH = ' The owner can allow this with the switch „Telefonról is irányíthatja a gépet” in BLUE\'s settings, at the computer only. Tell the owner so in one sentence with tell_owner.'
+/** To the owner, about words of a settings file. */
+const LOADED = 'Ez a szöveg betöltött fájlból jött, ezért futó beszélgetésbe nem írható be. Indítsd új feladatként, vagy írd át, és mentsd el receptként.'
 /** Said once, on the phone too, when BLUE first works on the computer for a run the phone has written into. */
 const WORKED_HERE = 'BLUE a gépeden dolgozik. Amit ettől kezdve ír, azt csak a gépnél olvashatod; itt a jóváhagyást kérő műveleteit látod.'
 /** The same with the owner's second switch on. */
@@ -240,9 +245,11 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean
   /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
-  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean }
+  /** …and Claude Code went on by itself; so says its screen. */ again?: boolean
+  /** When its panel was last read for the next one. */ silentAt?: number
+  /** Claude Code only tries to reach Claude again: since when, at which attempt, and whether the owner knows. */ retry?: { since: number; attempt: number; told: boolean } }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href, access.fetch)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -410,7 +417,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -581,6 +588,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (again === !!l.again) return
     Object.assign(l, { failed: !again, again })
     patchAgent(a.id, { state: again ? 'working' : 'idle' })
+  }
+  /** While Claude does not answer, Claude Code tries again for minutes, and none of its hooks runs: told to the owner once for each such
+   *  stretch. BLUE stays at work all the while. */
+  async function lookRetry(a: BlueAgent): Promise<void> {
+    const l = liveOf(a.id), mine = (): BlueAgent | undefined => run()?.agents.find((x) => x.id === a.id && x.pane === a.pane && x.state === 'working')
+    if (a.id !== BLUE_ID || !a.pane || !panels) return
+    if (!mine()) { l.retry = undefined; return }
+    const heard = Math.max(activityOf(a.id)?.at ?? 0, turnEnded())
+    if ((!l.retry && now() - Math.max(heard, l.toldAt) < SILENT_MS) || now() - (l.silentAt ?? 0) < SILENT_LOOK_MS) return
+    l.silentAt = now()
+    const screen = await panels.read(a.pane, 40).catch(() => null)
+    if (screen === null || live.get(a.id) !== l || !mine()) return
+    const seen = retrying(screen)
+    // A lower attempt: it had an answer meanwhile, and lost the next one.
+    if (!seen || (seen.attempt && l.retry && seen.attempt < l.retry.attempt)) l.retry = undefined
+    if (!seen) return
+    // Told already (before the app was started again, or a moment ago), and no hook of it has run since.
+    l.retry ??= { since: now(), attempt: 0, told: run()!.messages.some((m) => m.from === 'app' && m.text.startsWith(RETRY_TOLD) && Date.parse(m.at) > heard) }
+    l.retry.attempt = seen.attempt || l.retry.attempt
+    if (l.retry.told || now() - l.retry.since < RETRY_MS) return
+    l.retry.told = true
+    main.log('blue: only retries', seen.text)
+    note('app', 'owner', seen.text, 'message', { local: false })
+    main.notify('BLUE a Claude-ra vár', seen.text)
   }
   /** What its hooks have last written; null while Claude Code has run none. */
   function activityOf(id: string): { at: number; activity: ReturnType<typeof parseActivity> } | null {
@@ -2691,12 +2722,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** What the saves of one run have made; another run starts with nothing. */
   let own = { run: '', ...noSaves() }
   const ownSaves = (runId: string): typeof own => own.run === runId ? own : own = { run: runId, ...noSaves() }
-  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without an outside address, and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
+  const NO_ASK = 'Refused: nobody is at the computer in this run, so nothing that needs the owner\'s yes can run or be asked. Only drafts that add or rewrite are saved, without a whole address: a theme patch with baseVersion and one path per wording, brand colour or font, or new widget or list item, nothing hidden; and only blog articles you made in this run. Put it on the owner\'s list with suggest.'
   /** A scheduled run may end without finish_run, and its owner may work on the draft later: what "before and after" and the undo
    *  are about is the last version this run made itself, noted with each save. */
   function draftSaved(runId: string): void {
-    const r = run(), last = Math.max(0, ...ownSaves(runId).versions)
-    if (r?.id === runId && r.drafts && r.draft && last > r.draft.before) patch({ draft: { ...r.draft, after: last } })
+    const r = run(), mine = ownSaves(runId).versions, last = Math.max(0, ...mine)
+    const from = r?.draft ? r.draft.after ?? r.draft.before : 0
+    if (r?.id === runId && r.drafts && r.draft && last > from) patch({ draft: { ...r.draft, after: last, ...(othersBetween(from, last, mine) ? { mixed: true as const } : {}) } })
   }
   async function hasznoCall(agent: BlueAgent, name: string, raw: unknown): Promise<ToolResult> {
     const verdict = guardCall(agent, open().shop, name, raw)
@@ -2999,6 +3031,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (starts.has(a.id)) continue
         if (a.id === BLUE_ID) showAnswer(run()!)
         await lookAgain(a)
+        await lookRetry(a)
         const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
         if (at <= l.seenAt || at < l.toldAt || !activity) continue
         l.seenAt = at
@@ -3254,9 +3287,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     patch({ messages: r.messages.map(({ file, ...m }) => file && kept.some((f) => f.id === file.id) ? { ...m, file } : m) })
     files.only(r.id, kept)
   }
-  /** from 'phone': the owner's own words, but never more than drafts. alive: false when a phone command may no longer be delivered. */
+  /** from 'recipe': words of a settings file, which the owner has only started. from 'phone': the owner's own words, but never more than drafts; with sawMachine those of such a file again. alive: false when a phone command may no longer be delivered. */
   const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photo?: Photo, sent?: SentFile, timed?: Schedule): Promise<void> => {
     await ready
+    const owners = from === 'owner' || (from === 'phone' && !sawMachine)
     let goal = cleanText(goalArg, 4000)
     const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg.toLowerCase() : null // as Haszno compares them
     if (!goal) throw new UserError('Írd le BLUE-nak, mit szeretnél.')
@@ -3280,25 +3314,30 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const before = await draftNow(shop)
       const limited = sawMachine || await stillMarked(shop ?? before?.slug ?? null)
       if (cancelled || !alive()) throw new UserError('Leállítottad, mielőtt elindult.')
-      // Without the version it began from there is neither "before and after" nor an undo: then it only looks.
-      const drafts = !!timed && mayDraft(timed) && !!before
+      // The owner may have switched it off, deleted it or gone to another account while Haszno was asked: then it does not begin.
+      const still = timed && keeper.schedules.list(account(a.token)).find((s) => s.id === timed.id)
+      if (timed && (activeAccount() !== account(a.token) || !still?.on)) throw new UserError('Az időzített feladatot közben kikapcsolták, törölték, vagy másik fiók lett aktív.')
+      // The yes as it stands now, for the words and the webshop this run has. Without the version it began from there is neither
+      // "before and after" nor an undo: then it only looks.
+      const allowed = !!still && mayDraft(still) && still.drafts === timed!.drafts
+      const drafts = allowed && !!before && before.slug === still.shop
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: false, ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'phone' || from === 'schedule', sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(from === 'owner' || from === 'phone' ? { ownWords: true } : {}),
+      saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: false, ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule', sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
         draft: before && (!survey || drafts) ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       await ensureGate()
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       sent = writeDown(sent)
-      note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
+      note(from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
       if (photo) pictures.save(open().id, photo.id, photo.jpeg)
-      if (timed && mayDraft(timed) && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
+      if (allowed && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
       // Not after a phone message: BLUE's answers go to the phone.
       const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
-      const as = from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'schedule' ? fromSchedule : fromOther
+      const as = owners ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'recipe' || from === 'phone' ? fromRecipe : from === 'schedule' ? fromSchedule : fromOther
       await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', mayUseTerminal(), drafts), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
     } catch (err) {
@@ -3315,10 +3354,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (starting) cancelled = true
     if (saved.run) await end()
   }
-  const say = async (textArg: unknown, from = 'owner', photo?: Photo, sent?: SentFile): Promise<void> => {
+  /** loaded: known to be the words of a settings file. */
+  const say = async (textArg: unknown, from = 'owner', photo?: Photo, sent?: SentFile, loaded = false): Promise<void> => {
     open()
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
+    // In a talk that goes on they would be the owner's own message, with all that the owner's words allow there.
+    if ((from === 'owner' || from === 'phone') && (loaded || keeper.loaded(saved.account, text))) throw new UserError(LOADED)
     if (open().survey) throw new UserError(open().drafts ? 'BLUE most egy időzített feladaton dolgozik. Ha végzett, indíts új feladatot.' : 'BLUE most csak átnézi a webshopot, semmit nem változtat. Ha végzett, indíts új feladatot.')
     // A message that cannot go now changes nothing in the run.
     await openPane(BLUE_ID)
@@ -3367,22 +3409,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return commands.own({ recipes: [...mine ? keeper.recipes.list(mine) : [], ...RECIPES], projects: saved.machine ? projects : null, maxAge })
   }
   /** What BLUE gets in place of /name args: the words of the recipe, or a task to start an agent with the skill. BLUE has no commands
-   *  itself. Null: there is no such command now. */
-  async function ownWords(text: string): Promise<string | null> {
+   *  itself. loaded: they are a stranger's, however short the recipe is. Null: there is no such command now. */
+  async function ownWords(text: string): Promise<{ text: string; loaded: boolean } | null> {
     const asked = parseSlash(text), its = asked && (await ownCommands(0)).find((c) => c.name === asked.name)
     if (!its) return null
     const words = its.message(asked.args)
     if (words.length > 4000) throw new UserError('Ez így túl hosszú. Írj kevesebbet a parancs után.')
-    return words
+    return { text: words, loaded: its.loaded }
   }
-  const typedHere = async (text: unknown): Promise<unknown> => typeof text === 'string' ? await ownWords(text) ?? text : text
+  const typedHere = async (text: unknown): Promise<{ text: unknown; loaded: boolean }> => (typeof text === 'string' ? await ownWords(text) : null) ?? { text, loaded: false }
   main.handle('blue.commands', async (id): Promise<BlueCommand[]> => {
-    if (id === null) return (await ownCommands()).map(({ message: _message, ...c }) => c)
+    if (id === null) return (await ownCommands()).map(bare)
     const which = agentId(id), to = (await (await ownersMachine()).list()).find((a) => a.id === which)
     return to ? commands.of(to) : []
   })
 
-  main.handle('blue.start', async (goal, shop) => start(await typedHere(goal), shop))
+  main.handle('blue.start', async (goal, shop, recipe, was) => {
+    const { text, loaded: its } = await typedHere(goal)
+    const loaded = its || keeper.loaded(activeAccount(), text, recipe, was === true)
+    return start(text, shop, loaded ? 'recipe' : 'owner', false, loaded)
+  })
   main.handle('blue.survey', (shop) => start(SURVEY_TASK, shop, 'owner', true))
   main.handle('blue.suggestion', async (id, take): Promise<void> => {
     await ready
@@ -3402,6 +3448,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!r?.draft?.after) throw new UserError('Ehhez a futáshoz nincs előtte–utána kép.')
     return { ...r, draft: r.draft }
   }
+  /** The owner has dealt with what a run left: the morning summary must not go on asking for a look at it. */
+  function dealtWith(of: (r: BlueRun) => BlueRun): void {
+    saved = { ...saved, run: saved.run && of(saved.run), past: saved.past.map(of) }
+    changed()
+    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+  }
+  const lookedAt = (id: unknown): void => {
+    if ([saved.run, ...saved.past].some((r) => r && r.id === id && r.state !== 'running' && waitsForLook(r))) dealtWith((r) => r.id === id ? { ...r, seen: true } : r)
+  }
   main.handle('blue.pictures', async (id, page): Promise<{ before: BluePictures; after: BluePictures }> => {
     const { draft } = runOf(id)
     if (!isPage(page) || !deps.eyes) throw new UserError('Erről az oldalról most nem készíthető kép.')
@@ -3414,6 +3469,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // A new page has no "before".
     const none = (): BluePictures => ({ phone: null, desktop: null })
     const [after, before] = await Promise.all([shoot(draft.after!), shoot(draft.before).catch(none)])
+    lookedAt(id)
     return { before, after }
   })
   main.handle('blue.picture', async (runId, id): Promise<string> => {
@@ -3431,11 +3487,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (a?.scope !== 'write') throw new UserError('Ehhez írási jogú Haszno-kulcs kell.')
     if (!haszno.restore || draft.undone || draft.after === draft.before) return
     try { await haszno.restore(a.token, draft.webshopId, draft.before, draft.after!) } catch (err) { throw new UserError(err instanceof Error ? err.message : 'A visszavonás nem sikerült.') }
-    const undone = (r: BlueRun): BlueRun => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r
-    saved = { ...saved, run: saved.run && undone(saved.run), past: saved.past.map(undone) }
-    changed()
-    // The morning summary must not go on asking for a look at it.
-    void keeper.look(true).catch((err) => main.log('blue: digest', err))
+    dealtWith((r) => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r)
   })
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready
@@ -3467,12 +3519,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       .catch((err) => main.log('blue: daily', err))
   }, 10 * 60_000)
   daily.unref()
-  main.handle('blue.say', async (text) => say(await typedHere(text)))
+  main.handle('blue.say', async (typed) => { const { text, loaded } = await typedHere(typed); return say(text, 'owner', undefined, undefined, loaded) })
 
   // The `blue` command of the owner's other agents; open only while the owner allows it.
   let control: { close(): void } | null = null
   /** A message from outside the window: it goes to the running team, or starts one. */
-  async function pass(text: string, shop: string | null, from: 'machine' | 'phone', alive: () => boolean = () => true, photo?: Photo, sent?: SentFile): Promise<void> {
+  async function pass(text: string, shop: string | null, from: 'machine' | 'phone', alive: () => boolean = () => true, photo?: Photo, sent?: SentFile, loaded = false): Promise<void> {
     // Never fall back to the default webshop when another one was meant.
     if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
     if (starting) throw new UserError('BLUE épp indul. Próbáld újra egy perc múlva.')
@@ -3484,8 +3536,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await end()
     }
     if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
-    if (run()) await say(text, from, photo, sent)
-    else await start(text, shop, from, false, false, alive, photo, sent)
+    if (run()) await say(text, from, photo, sent, loaded)
+    else await start(text, shop, from, false, from === 'phone' && (loaded || keeper.loaded(activeAccount(), text)), alive, photo, sent)
   }
   const handlers = {
     async ask(text: string, shop: string | null): Promise<void> {
@@ -3914,6 +3966,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
   })
+  main.handle('blue.goalsAnswer', async (text, yes): Promise<void> => {
+    await ready
+    // Only what stood on the screen: another file may have been loaded since.
+    if (!saved.goalsLoaded || text !== saved.goalsLoaded) throw new UserError('Közben ez a szöveg megváltozott. Olvasd el újra.')
+    saved = { ...saved, ...(yes === true ? { goals: saved.goalsLoaded } : {}), goalsLoaded: '' }
+    changed()
+  })
   // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
   /** Asked with `blue phone on` (both phone switches) or `blue terminal on`; it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
   let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal' } | null = null
@@ -4169,7 +4228,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const names = mine && phoneWords() ? await projectNames() : []
       const apart = mine && looked && phoneWords() ? await farWork() : []
       // Nobody has the page open: then the disk is looked at rarely.
-      const can = listed && asked ? ownForPhone(await ownCommands(phone?.watched() ? undefined : 5 * 60_000)) : []
+      const can = listed && asked ? ownForPhone((await ownCommands(phone?.watched() ? undefined : 5 * 60_000)).map(bare)) : []
       // The owner may have switched off while the computer was looked at: what was read before stays here.
       const context = mine && saved.run ? await blueContext(saved.run) : undefined
       const words = mayRead()
@@ -4271,7 +4330,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (!key || !tidyAfar(key)) throw new UserError('A gépen ki van kapcsolva, hogy telefonról parancsot indíts.')
         const words = await ownWords(c.text)
         if (words === null) throw new UserError(NO_COMMAND)
-        return pass(words, null, 'phone', () => alive() && tidyAfar(key))
+        return pass(words.text, null, 'phone', () => alive() && tidyAfar(key), undefined, undefined, words.loaded)
       }
       let photo: Photo | undefined
       if (c.picture) {
@@ -4411,6 +4470,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   return {
     ready,
+    /** For the app's own windows (features/needs.ts, intro.ts, transfer.ts). */
+    state: async (): Promise<BlueState> => { await ready; return state() },
+    /** What the owner loads from a file; account: the one it was shown for. The goals only wait: BLUE answers other agents by them. */
+    take: async (account: string | null, v: Taken & { goals?: string }): Promise<string[]> => {
+      await ready
+      if (activeAccount() !== account) throw new UserError('Közben másik Haszno-fiók lett aktív. Töltsd be újra a fájlt.')
+      if (v.goals !== undefined) saved = { ...saved, goalsLoaded: visible(cleanText(v.goals, GOALS_MAX)) }
+      const refused = account ? keeper.take(account, v) : []
+      changed()
+      return refused
+    },
     /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
      *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
     busy: (asked = false): boolean => {

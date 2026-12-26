@@ -45,10 +45,10 @@ test('a draft made while nobody was there waits for the owner, by the name of it
     run('kész', at(9, 20), { ...timed, drafts: true, draft }), run('félbe', at(9, 19), { ...timed, drafts: true, draft, state: 'stopped' }),
     run('blog', at(9, 18), { ...timed, drafts: true, messages: [{ ...save, from: 'app', kind: 'message', text: 'Blogvázlat mentve: Cikk' }] }),
     run('fut', at(9, 17), { ...timed, drafts: true, draft, state: 'running' }), run('vissza', at(9, 16), { ...timed, drafts: true, draft: { ...draft, undone: true } }),
-    run('nézett', at(9, 15), { ...timed, messages: [] }), run('üres', at(9, 14), { ...timed, drafts: true, messages: [] })
+    run('látott', at(9, 16), { ...timed, drafts: true, draft, seen: true }), run('nézett', at(9, 15), { ...timed, messages: [] }), run('üres', at(9, 14), { ...timed, drafts: true, messages: [] })
   ] }))
   assert.deepEqual(d.waiting, [
     { id: 'kész', kind: 'draft', text: 'Vázlat kész, nézd át: „Reggeli kör”' }, { id: 'félbe', kind: 'draft', text: 'Félbemaradt vázlat, nézd át: „Reggeli kör”' }, { id: 'blog', kind: 'draft', text: 'Vázlat kész, nézd át: „Reggeli kör”' }
   ])
-  assert.deepEqual(d.done?.map((i) => [i.id, i.text]), [['vissza', 'Körülnéztem: „Reggeli kör”'], ['nézett', 'Körülnéztem: „Reggeli kör”'], ['üres', 'Körülnéztem: „Reggeli kör”']])
+  assert.deepEqual(d.done?.map((i) => [i.id, i.text]), [['vissza', 'Körülnéztem: „Reggeli kör”'], ['látott', 'Körülnéztem: „Reggeli kör”'], ['nézett', 'Körülnéztem: „Reggeli kör”'], ['üres', 'Körülnéztem: „Reggeli kör”']])
 })

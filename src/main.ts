@@ -30,7 +30,8 @@ import { installAccounts } from './features/accounts'
 import { getLockedMarker, getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved, touchIdAvailable } from './features/saved-login'
 import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
 import { installAutoLock } from './features/auto-lock'
-import { installDiagnostics } from './features/diagnostics'
+import { installDiagnostics, type DiagnosticsOptions } from './features/diagnostics'
+import { isFreshInstall } from './features/intro-logic'
 import type { SettingsStore } from './features/context'
 import { openComputer } from './features/agent/computer'
 import { detectAdapter, detectAds, findProgram } from './features/agent/detect'
@@ -467,8 +468,14 @@ let autostart: ReturnType<typeof installAutostart> | null = null
 let settingsStore: SettingsStore | null = null
 let lastUpdateStatus: UpdateStatus | null = null
 let autoRestart: ReturnType<typeof installAutoRestart> | null = null
+let labelPrinting: ReturnType<typeof installLabelPrinting> | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
+let intro: { open(): void } | null = null
+/** „Mi hiányzik?”; over: the window it was opened from. */
+let needs: { open(over?: BrowserWindow | null): void } | null = null
+let problemReport: { open(): void } | null = null
+let transfer: { save(): void; load(): void } | null = null
 /** Only on the machine that releases Haszno. */
 let releaseWindow: { open(): void } | null = null
 let workspace: ReturnType<typeof InstallWorkspace> | null = null
@@ -619,7 +626,7 @@ function installAgent(agentCtx: AppContext): (url: string) => boolean {
   }
 }
 const navigateListeners = new Set<(url: string) => void>()
-const accountListeners = new Set<() => void>()
+const accountListeners = new Set<(accountId: number | null) => void>()
 let accounts: ReturnType<typeof installAccounts> | null = null
 type SettingsBuilder = { owner: string; build: () => MenuItemConstructorOptions[] }
 const settingsBuilders: SettingsBuilder[] = []
@@ -644,6 +651,9 @@ function refreshMenus(): void {
       settingsItems: () => settingsItems(),
       openWhatsNew: () => whatsNew?.open(),
       openDiagnostics: () => diagnostics?.open(),
+      openIntro: () => intro?.open(),
+      openNeeds: () => needs?.open(),
+      reportProblem: () => problemReport?.open(),
       openRelease: releaseWindow ? () => releaseWindow?.open() : undefined,
       toggleAgent: () => agentPanel?.toggle(),
       openInBrowser: () => void sessionSync?.openInBrowser(),
@@ -723,6 +733,11 @@ function paletteActions(): PaletteAction[] {
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
     ...(releaseWindow ? [{ id: 'release', title: 'Kiadás', subtitle: 'Mi van élesben a haszno.com-on, és mi vár kiadásra', keywords: ['kiadás', 'release', 'deploy', 'élesítés'], run: () => releaseWindow?.open() }] : []),
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
+    { id: 'problem', title: 'Hiba jelentése', subtitle: 'A Haszno csapatának, az app adataival', keywords: ['hiba', 'bejelentés', 'support', 'segítség', 'ügyfélszolgálat'], run: () => problemReport?.open() },
+    { id: 'intro', title: 'Bemutató', subtitle: 'Értesítések, címkenyomtató és BLUE, három lépésben', keywords: ['bemutató', 'első', 'beállítás', 'segítség'], run: () => intro?.open() },
+    { id: 'needs', title: 'Mi hiányzik BLUE-hoz?', subtitle: 'Ami a gépedre kell, és hogyan pótold', keywords: ['blue', 'tmux', 'claude', 'telepítés', 'hiányzik', 'gh'], run: () => needs?.open() },
+    { id: 'settings-save', title: 'Beállítások mentése fájlba', keywords: ['beállítás', 'mentés', 'export', 'másik gép'], run: () => transfer?.save() },
+    { id: 'settings-load', title: 'Beállítások betöltése', keywords: ['beállítás', 'betöltés', 'import', 'másik gép'], run: () => transfer?.load() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'blue-team', title: 'BLUE csapata', subtitle: 'Több ügynök szerkeszti a weboldalad, külön panelekben', keywords: ['blue', 'swarm', 'csapat', 'tmux', 'weboldal', 'szerkesztő', 'ügynök'], run: () => workspace?.open('blue') },
     { id: 'agent', title: 'BLUE', subtitle: 'A Haszno ügynöke: a saját Claude-oddal dolgozik a boltodon', keywords: ['blue', 'agent', 'ügynök', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
@@ -751,8 +766,11 @@ function makeContext(owner: string, base: Omit<AppContext, 'registerSettingsItem
 }
 
 function installFeatures(): void {
+  // Looked at before anything writes there.
+  const fresh = isFreshInstall((file) => fs.existsSync(path.join(app.getPath('userData'), file)))
   const settings = createSettingsStore(path.join(app.getPath('userData'), 'settings.json'))
   settingsStore = settings
+  if (fresh) settings.set({ introDue: true })
   const base: Omit<AppContext, 'registerSettingsItems'> = {
     appUrl: APP_URL,
     appOrigin: new URL(APP_URL).origin,
@@ -783,11 +801,21 @@ function installFeatures(): void {
     refreshMenus,
     log: (m, err) => console.warn(`[haszno] ${m}`, err ?? '')
   }
+  const diagnosticsOptions: DiagnosticsOptions = { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }
+  /** A key with write access for BLUE; the answer is why haszno.com refused it, if it did. */
+  const connect = async (): Promise<string | null> => {
+    const result = await agentPanel?.grantWrite()
+    // The rest happens in the main window: the panel, or the approval page.
+    if (!result || result === 'panel' || result === 'approval') focusWindow()
+    if (!result) agentPanel?.open()
+    return typeof result === 'object' ? result.refused : null
+  }
+  const blueState = async () => workspace?.blue.state() ?? null
   const steps: [string, () => unknown][] = [
     ['tray', () => installTray(makeContext('tray', base))],
     ['autostart', () => autostart = installAutostart(makeContext('tray', base))],
     ['notifications', () => installNotifications(makeContext('notifications', base), { setBadgeCount })],
-    ['printing', () => installLabelPrinting(makeContext('printing', base))],
+    ['printing', () => { labelPrinting = installLabelPrinting(makeContext('printing', base)) }],
     ['deeplinks', () => {
       // The agent must exist first: haszno://pair links go to its panel, not to the page.
       let intercept: ((url: string) => boolean) | undefined
@@ -809,7 +837,7 @@ function installFeatures(): void {
     ['quick-search', () => installQuickSearch(makeContext('quick-search', base))],
     ['saved-login', () => installSavedLogin(makeContext('saved-login', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn, signedIn: () => accounts?.signedIn(), signedOut: () => accounts?.signedOut() })],
     ['accounts', () => {
-      accounts = installAccounts(makeContext('accounts', base), app.getPath('userData'), { resetSignIn, accountChanged: () => { for (const l of [...accountListeners]) l() } })
+      accounts = installAccounts(makeContext('accounts', base), app.getPath('userData'), { resetSignIn, accountChanged: (id) => { for (const l of [...accountListeners]) l(id) } })
     }],
     ['auto-lock', () => {
       const lock = installAutoLock(makeContext('auto-lock', base), app.getPath('userData'), { isSignedIn: () => checkSignedIn(0), resetSignIn })
@@ -818,7 +846,7 @@ function installFeatures(): void {
     ['memory', () => installMemorySaver(makeContext('memory', base))],
     ['crash', () => installCrashRecovery(makeContext('crash', base))],
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
-    ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }))],
+    ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), diagnosticsOptions))],
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
     ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => [...autoLoginItems(settings), ...confirmSavedLoginItems(settings)])],
     ['workspace', () => {
@@ -834,13 +862,7 @@ function installFeatures(): void {
         keeps: () => keyWatch?.keeps() ?? true,
         names: (token) => agentNames?.(token) ?? null,
         onTrouble: (listener) => { keyListeners.add(listener) },
-        connect: async () => {
-          const result = await agentPanel?.grantWrite()
-          // The rest happens in the main window: the panel, or the approval page.
-          if (!result || result === 'panel' || result === 'approval') workspaceCtx.showWindow()
-          if (!result) agentPanel?.open()
-          return typeof result === 'object' ? result.refused : null
-        },
+        connect,
         openEditor: () => workspaceCtx.navigate(new URL('/app/webshop/editor', workspaceCtx.appOrigin).href)
       }, {
         home: app.getPath('home'),
@@ -858,7 +880,7 @@ function installFeatures(): void {
           autoRestart?.ask()
           await updater?.checkQuietly()
         }
-      })
+      }, { needs: () => needs?.open(workspace?.window()) })
       if (takeWorkspaceRestart(app.getPath('userData'))) workspace.open()
       app.once('will-quit', () => workspace?.dispose())
       // The menu item of haszno.com. Only the main window's own page may ask, and it only shows BLUE's page.
@@ -867,12 +889,41 @@ function installFeatures(): void {
         workspace?.open('blue')
       })
     }],
+    // Read here for the same reason as the workspace, whose code they share.
+    ['needs', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installNeeds } = require('./features/needs') as typeof import('./features/needs')
+      needs = installNeeds(makeContext('needs', base), { blue: blueState, connect, isSignedIn: () => checkSignedIn(0) })
+    }],
+    ['intro', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installIntro } = require('./features/intro') as typeof import('./features/intro')
+      intro = installIntro(makeContext('intro', base), { blue: blueState, isSignedIn: () => checkSignedIn(5000), openNeeds: () => needs?.open(), openBlue: () => workspace?.open('blue') })
+    }],
+    ['problem', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installProblemReport } = require('./features/problem') as typeof import('./features/problem')
+      problemReport = installProblemReport(makeContext('problem', base), diagnosticsOptions)
+    }],
+    ['transfer', () => {
+      const w = workspace
+      if (!w) return
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installTransfer } = require('./features/transfer') as typeof import('./features/transfer')
+      const transferCtx = makeContext('transfer', base)
+      const t = transfer = installTransfer(transferCtx, { look: w.look, setLook: w.setLook, blue: w.blue, applied: () => updater?.setChannel(settings.get().updateChannel) })
+      transferCtx.registerSettingsItems(() => [
+        { type: 'separator' },
+        { label: 'Beállítások mentése fájlba…', click: () => t.save() },
+        { label: 'Beállítások betöltése…', click: () => t.load() }
+      ])
+    }],
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {
       const auto = autoRestart = installAutoRestart(makeContext('auto-restart', base), app.getPath('userData'), {
         ready: () => lastUpdateStatus?.state === 'downloaded' && ['AppImage', 'nsis'].includes(lastUpdateStatus.packageType) && !lastUpdateStatus.installing
           ? lastUpdateStatus.version : null,
-        busy: (asked) => agentBusy() || (workspace?.busy(asked) ?? false),
+        busy: (asked) => agentBusy() || (workspace?.busy(asked) ?? false) || (labelPrinting?.busy() ?? false),
         ignoreWindow: () => workspace?.mini() ?? null,
         workspace: () => workspace?.window() ?? null,
         restart: () => updater?.quitAndInstall()

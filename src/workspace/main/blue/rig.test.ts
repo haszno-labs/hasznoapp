@@ -71,7 +71,7 @@ case "$*" in
     [ -f '${box}/screen' ] || printf working > "\${last%/*}/activity"
     case "$*" in *new-session*) echo '%0' ;; *) echo '%1' ;; esac ;;
   *list-panes*) if [ -f '${box}/dead' ]; then echo '%0 1'; else printf '%%0 0\\n%%1 0\\n'; fi ;;
-  *capture-pane*) cat '${box}/screen' 2>/dev/null || : ;;
+  *capture-pane*) echo >> '${box}/looks'; cat '${box}/screen' 2>/dev/null || : ;;
   *send-keys*)
     for last; do :; done
     echo "$last" >> '${box}/keys'
@@ -263,6 +263,8 @@ esac
   })
   return {
     busy: (asked?: boolean): boolean => blue.busy(asked), wanted: (): number => wanted,
+    /** What the app's own window does when the owner loads a settings file. */
+    take: (...a: Parameters<typeof blue.take>): Promise<string[]> => blue.take(...a),
     box, knobs, calls, notices, thoughts, reports, tool, call, state, phone,
     /** What stands on the team's panels instead of Claude Code at work, and how it looks after a Down. Null: a normal start. */
     screen(text: string | null, down = text): void {
@@ -273,6 +275,8 @@ esac
     },
     /** The keys pressed in the panels, in order. */
     keys: (): string[] => { try { return readFileSync(path.join(box, 'keys'), 'utf8').trim().split('\n') } catch { return [] } },
+    /** How often a panel was read. */
+    looks: (): number => { try { return readFileSync(path.join(box, 'looks')).length } catch { return 0 } },
     /** Everything typed into BLUE's panel. */
     told: (): string => { try { return readFileSync(told, 'utf8') } catch { return '' } },
     did: (what: string): unknown[][] => calls.filter((c) => c[0] === what),

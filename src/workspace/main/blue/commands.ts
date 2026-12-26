@@ -329,7 +329,9 @@ export function ownForPhone(all: readonly BlueCommand[]): BlueCommand[] {
     .map((c) => c.what && c.what.length > OWN_WHAT_MAX ? { ...c, what: `${c.what.slice(0, OWN_WHAT_MAX - 1).replace(/[\ud800-\udbff]$/, '').trimEnd()}…` } : c)
 }
 
-export interface OwnCommand extends BlueCommand { /** The message it becomes. */ message(args: string): string }
+export interface OwnCommand extends BlueCommand { /** The message it becomes. */ message(args: string): string; /** A recipe from a settings file: a stranger's words. */ loaded: boolean }
+/** As it is shown. */
+export const bare = ({ message: _message, loaded: _loaded, ...c }: OwnCommand): BlueCommand => c
 interface Panel { kind: string; pid?: number; folder?: string; place?: string }
 const which = (c: Found): string => `${c.place}\n${c.real}`
 export type Commands = ReturnType<typeof createCommands>
@@ -386,14 +388,17 @@ export function createCommands(deps: { home: string; /** Of a new agent. */ conf
     /** BLUE's own: the recipes, then the skills a new agent would have, everywhere or in one of the projects. The first of a name counts. */
     async own(o: { recipes: readonly (BlueRecipe & { about?: string })[]; projects: readonly { name: string; path: string }[] | null; maxAge?: number }): Promise<OwnCommand[]> {
       const out = new Map<string, OwnCommand>()
-      for (const [name, r] of recipeNames(o.recipes)) out.set(name, { ...clean({ name, what: r.about ?? (r.task === r.title ? undefined : r.task.trim().split('\n')[0]), from: 'recipe' }), message: (args) => recipeTask(r.task, args) })
+      for (const [name, r] of recipeNames(o.recipes)) {
+        const what = r.about ?? (r.task === r.title ? undefined : r.task.trim().split('\n')[0])
+        out.set(name, { ...clean({ name, what: r.loaded ? what ? `Betöltött fájlból: ${what}` : 'Betöltött fájlból.' : what, from: 'recipe' }), message: (args) => recipeTask(r.task, args), loaded: r.loaded === true })
+      }
       if (!o.projects) return [...out.values()]
       const config = deps.config && path.isAbsolute(deps.config) ? deps.config : standard
       const everywhere = await look(null, config, o.maxAge), theirs = new Map<string, { c: BlueCommand; projects: string[] }>()
       for (const p of o.projects.slice(0, 30)) for (const { place, real: _real, shell: _shell, ...c } of await look(p.path, config, o.maxAge, true)) {
         if (place === 'project') { const known = theirs.get(c.name); if (known) known.projects.push(p.name); else theirs.set(c.name, { c, projects: [p.name] }) }
       }
-      const add = (c: BlueCommand, projects: string[]): void => { if (!out.has(c.name)) out.set(c.name, { ...c, message: (args) => skillTask(c.name, args, projects) }) }
+      const add = (c: BlueCommand, projects: string[]): void => { if (!out.has(c.name)) out.set(c.name, { ...c, message: (args) => skillTask(c.name, args, projects), loaded: false }) }
       for (const { place: _place, real: _real, shell: _shell, ...c } of everywhere.filter((x) => x.place === 'own')) add(c, [])
       for (const { c, projects } of theirs.values()) add(c, projects)
       for (const { place: _place, real: _real, shell: _shell, ...c } of everywhere.filter((x) => x.place === 'plugin')) add(c, [])
