@@ -13,24 +13,27 @@ import { missing } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, CopyLine, Flags, Limit, TopBar, type OnError } from './parts'
 import { RECIPE_ROW, Recipes, SaveRecipe } from './Recipes'
-import { isRecipe, planOf } from './ready-recipes'
+import { isLoaded, isRecipe, planOf, type Picked } from './ready-recipes'
 import { Tidy } from './Tidy'
 
-interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; /** Opens the new-schedule form with these words. */ onPlan: (plan: BlueScheduleInput) => void; waiting: BlueWaiting[]; onMachine: () => void; onPast: (id: string) => void; onAgent: (id: string) => void; onKnowledge: () => void; onCurrent: () => void; onSettings: () => void; onError: OnError }
+interface Props { state: BlueState; busy: boolean; setBusy: (busy: boolean) => void; goal: string; setGoal: (goal: string) => void; /** The recipe the field was filled with. */ picked: Picked | null; setPicked: (recipe: Picked | null) => void; shops: BlueShop[]; shop: string; setShop: (shop: string) => void; onStop: () => void; /** Opens the new-schedule form with these words. */ onPlan: (plan: BlueScheduleInput) => void; waiting: BlueWaiting[]; onMachine: () => void; onPast: (id: string) => void; onAgent: (id: string) => void; onKnowledge: () => void; onCurrent: () => void; onSettings: () => void; onError: OnError }
 
-export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setShop, onStop, onPlan, waiting, onMachine, onPast, onAgent, onKnowledge, onCurrent, onSettings, onError }: Props) {
+export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, shops, shop, setShop, onStop, onPlan, waiting, onMachine, onPast, onAgent, onKnowledge, onCurrent, onSettings, onError }: Props) {
   const box = useRef<HTMLTextAreaElement>(null)
   const need = missing(state)
   /** The key is being asked for: a second click would only be told to wait. */
   const [connecting, setConnecting] = useState(false)
   /** What stood in the field before a recipe came into it. */
-  const [replaced, setReplaced] = useState('')
+  const [replaced, setReplaced] = useState<{ text: string; picked: Picked | null } | null>(null)
   const [saved, setSaved] = useState(false)
   const working = busy || state.starting
+  /** What stands there is the owner's own words: neither a recipe as it is nor a command. */
+  const savable = !!goal.trim() && !goal.startsWith('/') && !isRecipe(goal, state.recipes)
+  const loaded = isLoaded(goal, state.recipes, picked?.id, picked?.loaded)
   const start = (): void => {
     if (need || working || !goal.trim()) return
     setBusy(true)
-    api.blue.start(goal, shop || null).then(() => { setGoal(''); setReplaced('') }, onError).finally(() => setBusy(false))
+    api.blue.start(goal, shop || null, picked?.id, picked?.loaded).then(() => { setGoal(''); setReplaced(null) }, onError).finally(() => setBusy(false))
   }
   const survey = (): void => {
     if (need || working) return
@@ -40,13 +43,14 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
   const { parts, items, more } = firstScreen(state, waiting)
   const known = parts.length > 0 || items.length > 0 || more.length > 0
   /** The owner's own words are not lost under a recipe. */
-  const pick = (task: string): void => {
-    if (goal.trim() && !isRecipe(goal, state.recipes)) setReplaced(goal)
-    fill(task)
+  const pick = (from: Picked): void => {
+    if (goal.trim() && !isRecipe(goal, state.recipes)) setReplaced({ text: goal, picked })
+    fill(from.task, from)
   }
-  const fill = (text: string): void => {
+  const fill = (text: string, from: Picked | null): void => {
     setSaved(false)
     setGoal(text)
+    setPicked(from)
     requestAnimationFrame(() => { const el = box.current; el?.focus(); el?.setSelectionRange(0, 0); el?.scrollTo(0, 0) })
   }
   const recipes = <Recipes own={state.recipes} all={known} disabled={working} onPick={pick} onPlan={(r) => onPlan(planOf(r, shop || null))} onError={onError}>
@@ -70,19 +74,22 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           <p className="mt-1 text-muted-foreground">{need.text}</p>
           {need.copy && <div className="mt-3"><CopyLine text={need.copy} /></div>}
           {need.connect && <Btn primary className="mt-3" disabled={connecting} onClick={() => { setConnecting(true); void api.blue.connect().catch(onError).finally(() => setConnecting(false)) }}>{connecting ? 'Kérés folyamatban…' : need.connect}</Btn>}
+          {/* The window lists all of it at once, with the commands of this computer. */}
+          <Btn quiet className="mt-3" onClick={() => void api.needs().catch(onError)}>Mi hiányzik még?</Btn>
         </div>}
         <div>
           <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
-          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4}
+          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4} commands={() => api.blue.commands(null)}
             placeholder="Írd le, mit szeretnél a boltodban.">
             {shops.length > 1 ? <select aria-label="Webshop" value={shop} onChange={(e) => setShop(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
               {shops.map((s) => <option key={s.slug} value={s.slug} className="bg-popover">{s.name}</option>)}</select>
               : <span className="min-w-0 truncate px-2 text-muted-foreground">{shops[0]?.name}</span>}
           </Composer>
-          {!working && (replaced || goal.trim() && !isRecipe(goal, state.recipes)) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-            {replaced && <Btn quiet onClick={() => { fill(replaced); setReplaced('') }} className="flex items-center gap-2 [&_svg]:size-4"><Undo2 aria-hidden />Vissza az előző szöveghez</Btn>}
-            {goal.trim() && !isRecipe(goal, state.recipes) && <SaveRecipe task={goal} onSaved={() => { setSaved(true); box.current?.focus() }} onError={onError} />}
+          {!working && (replaced || savable) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            {replaced && <Btn quiet onClick={() => { fill(replaced.text, replaced.picked); setReplaced(null) }} className="flex items-center gap-2 [&_svg]:size-4"><Undo2 aria-hidden />Vissza az előző szöveghez</Btn>}
+            {savable && <SaveRecipe task={goal} picked={picked} onSaved={() => { setSaved(true); box.current?.focus() }} onError={onError} />}
           </div>}
+          <p role="status" className={loaded ? 'mt-2 text-busy' : 'sr-only'}>{loaded && 'Ez a szöveg betöltött fájlból jött, ezért BLUE most csak a boltodat látja, és külső címhez vagy blogcikkhez a jóváhagyásodat kéri. Ha átírod és receptként elmented, a sajátod lesz.'}</p>
           <p role="status" className={saved && goal ? 'mt-2 text-right text-muted-foreground' : 'sr-only'}>{saved && goal && 'Elmentettem a receptjeid közé.'}</p>
           {working && <p role="status" className="mt-2 flex items-center justify-center gap-2 text-muted-foreground"><span aria-hidden className="size-2 rounded-full bg-identity motion-safe:animate-pulse" />BLUE indul, ez eltarthat pár másodpercig.</p>}
           {/* Always there: the focus and the announcement need it after the last answer too. */}

@@ -37,8 +37,9 @@ export const COMMAND_MAX = 2000
 export const cleanName = (v: unknown): string =>
   typeof v === 'string' ? v.normalize('NFC').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 30).trim() : ''
 
-/** Claude Code attaches a file that a prompt names as @/path. No text from here may do that; an e-mail address stays as it is. */
-export const noFiles = (t: string): string => t.replace(/(^|[^\p{L}\p{N}_.+-])@(?=["'~]|[^\s@]*[/\\])/gu, '$1@ ')
+/** Claude Code attaches the file or folder a prompt names behind an @: @/path, and just as well @.env or @Makefile. No text from here
+ *  may do that, and whether such a file is there cannot be known, so no @ keeps its word. An e-mail address stays as it is. */
+export const noFiles = (t: string): string => t.replace(/(?<![\p{L}\p{N}_.+-])@(?=\S)/gu, '@ ')
 
 /** Without characters that hide or turn words around, and without control characters but the line break and tab. */
 export const visible = (t: string): string => t.replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ' ')
@@ -413,6 +414,8 @@ export const fromOwner = (t: string): string => `[Üzenet a tulajdonostól] ${t}
 /** One line: words of anyone but the owner must not start a line of their own that looks like the owner's. */
 export const oneLine = (t: string): string => t.replace(/\s*[\n\u2028\u2029]\s*/g, ' ')
 export const fromOther = (t: string): string => `[Feladat a tulajdonos egy másik ügynökétől] ${oneLine(t)}`
+/** Of a settings file; the owner has only started it. */
+export const fromRecipe = (t: string): string => `[Betöltött fájlból származó recept, amit a tulajdonos elindított] ${oneLine(t)}`
 export const fromSuggestion = (t: string): string => `[A saját korábbi javaslatod, amit a tulajdonos elfogadott] ${oneLine(t)}`
 export const fromSchedule = (t: string): string => `[Időzített feladat, amit a tulajdonos bekapcsolt] ${oneLine(t)}`
 export const fromApp = (t: string): string => `[Haszno app] ${t}`
@@ -485,7 +488,7 @@ export const parsePanes = (stdout: string): Map<string, boolean> => new Map(stdo
 
 // ── What is remembered between two starts ───────────────────────────────────
 
-export interface Saved { port: number | null; /** „Csak néz” (levels.ts); never beside the whole computer. */ looksOnly: boolean; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** …and use the owner's other Claude accounts: the key (as a hash) it was switched on for. */ machineAccounts: string | null; /** …and after a phone message too: the key (as a hash) it was switched on for. */ machinePhone: string | null; /** …and what BLUE then writes may go to the phone: the same key. */ machinePhoneWords: string | null; /** …and the phone may answer the other agents' permission prompts: the same key. */ machinePhonePicks: string | null; /** …and BLUE answers the other agents' questions, by these goals. */ machineAnswers: boolean; /** …and it sees plain terminals and may ask for a command. */ machineTerminal: boolean; goals: string; answers: BlueAnswer[]; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
+export interface Saved { port: number | null; /** „Csak néz” (levels.ts); never beside the whole computer. */ looksOnly: boolean; /** BLUE may see the whole computer. */ machine: boolean; /** …and start, stop and message others without asking first. */ machineFree: boolean; /** …and use the owner's other Claude accounts: the key (as a hash) it was switched on for. */ machineAccounts: string | null; /** …and after a phone message too: the key (as a hash) it was switched on for. */ machinePhone: string | null; /** …and what BLUE then writes may go to the phone: the same key. */ machinePhoneWords: string | null; /** …and the phone may answer the other agents' permission prompts: the same key. */ machinePhonePicks: string | null; /** …and BLUE answers the other agents' questions, by these goals. */ machineAnswers: boolean; /** …and it sees plain terminals and may ask for a command. */ machineTerminal: boolean; goals: string; /** From a settings file: nothing uses it until the owner accepts it. */ goalsLoaded: string; answers: BlueAnswer[]; /** agent id → key of the running run */ keys: Record<string, string>; account: string | null; run: BlueRun | null; past: BlueRun[]
   /** Of the chief in the agent browser. */ chiefKey: string | null
   suggestions: BlueSuggestion[]; daily: boolean; dailyShop: string | null; /** The day BLUE last looked by itself. */ dailyAt: string | null
   /** Shops whose unpublished draft was written by a run that had looked at the owner's other agents. */ marked: string[]
@@ -580,7 +583,7 @@ function parseRun(v: unknown): BlueRun | null {
   return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true, ...(isText(v.title, 80) ? { title: v.title } : {}), ...(v.survey === true && v.drafts === true ? { drafts: true as const, ...(v.seen === true ? { seen: true as const } : {}) } : {}) } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}), ...(ideas ? { ideas } : {}), ...(workflow ? { workflow } : {}), ...(pulls.length ? { pulls } : {}), ...(tasks.length ? { tasks } : {}), ...(videos.length ? { videos } : {}), ...(unread.length ? { unread } : {}), ...(prompts.length ? { prompts } : {}), ...(spent ? { spent } : {}) }
 }
 export function parseSaved(json: string): Saved {
-  const none: Saved = { port: null, looksOnly: false, machine: false, machineFree: false, machineAccounts: null, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null, machineAnswers: false, machineTerminal: false, goals: '', answers: [], keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null, tries: [] }
+  const none: Saved = { port: null, looksOnly: false, machine: false, machineFree: false, machineAccounts: null, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null, machineAnswers: false, machineTerminal: false, goals: '', goalsLoaded: '', answers: [], keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null, tries: [] }
   try {
     const v: unknown = JSON.parse(json)
     if (!isObject(v) || v.version !== 1) return none
@@ -593,7 +596,7 @@ export function parseSaved(json: string): Saved {
       // Never without the switch above it, and never for another key than that one.
       machinePhoneWords: v.machine === true && isText(v.machinePhone, 64) && v.machinePhoneWords === v.machinePhone ? v.machinePhone : null,
       machinePhonePicks: v.machine === true && isText(v.machinePhone, 64) && v.machinePhoneWords === v.machinePhone && v.machinePhonePicks === v.machinePhone ? v.machinePhone : null,
-      machineAnswers: v.machine === true && v.machineAnswers === true, machineTerminal: v.machine === true && v.machineTerminal === true, goals: isText(v.goals, 2000) ? v.goals : '', answers: (Array.isArray(v.answers) ? v.answers : []).flatMap(parseAnswer).slice(-30), keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
+      machineAnswers: v.machine === true && v.machineAnswers === true, machineTerminal: v.machine === true && v.machineTerminal === true, goals: isText(v.goals, 2000) ? v.goals : '', goalsLoaded: isText(v.goalsLoaded, 2000) ? v.goalsLoaded : '', answers: (Array.isArray(v.answers) ? v.answers : []).flatMap(parseAnswer).slice(-30), keys, account: isText(v.account, 100) ? v.account : null, run: parseRun(v.run), past: past.slice(-20),
       chiefKey: isText(v.chiefKey, 100) ? v.chiefKey : null, suggestions: (Array.isArray(v.suggestions) ? v.suggestions : []).flatMap(parseSuggestion).slice(-SUGGESTIONS_MAX),
       daily: v.daily === true, dailyShop: isText(v.dailyShop, 40) ? v.dailyShop : null, dailyAt: isText(v.dailyAt, 20) ? v.dailyAt : null,
       marked: (Array.isArray(v.marked) ? v.marked : []).filter((x): x is string => isText(x, 40)),

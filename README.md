@@ -33,6 +33,12 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 - **Indító-műveletek** (Linux): az ikonra jobb gombbal kattintva **Rendelések**, **Üzenetek**, **Termékek és árazás**.
 - **Címkenyomtatás:** a szállítási címke mentés nélkül, egyenesen a kiválasztott nyomtatóra megy, a saját méretében (Windows, Linux, macOS), a több címkét tartalmazó fájl is.
   Beállítások → **Címkék közvetlen nyomtatása** és **Címkenyomtató**. Ha nem sikerül, vagy Windowson a fájl sérült, a címke megnyílik.
+- **Bemutató:** új telepítésnél, az első belépés után egyszer, három rövid lépésben beállíthatod az értesítéseket, a csendes órákat, az
+  indulást, a címkenyomtatót (ha van nyomtatód) és BLUE-t. Bármelyik lépés kihagyható. Később: **Súgó → Bemutató**.
+- **Hiba jelentése** (Súgó): leírod, mi történt, és a Haszno csapata az **Üzenetek** oldalon válaszol. Küldés előtt látod, mi megy vele.
+- **Beállítások másik gépre** (Beállítások → **Beállítások mentése fájlba…** és **Beállítások betöltése…**): az app beállításai, BLUE
+  megjelenése, a céljaid, a saját receptjeid és az időzített feladataid. Betöltés előtt látod, mi változna, és te hagyod jóvá.
+  Ami BLUE-nak több jogot ad, és minden időzített feladat, kikapcsolva érkezik.
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
@@ -117,7 +123,7 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   ügynök azonnal megkapja, a dolgozó a következő lépésénél, a félbehagyott szöveged pedig megmarad. A Claude Code az ilyen üzenetről jelzi az ügynöknek, hogy nem a felhasználójától jött, ezért a te saját üzeneteid mindig a beviteli sorba mennek.
   Enélkül BLUE eleinte másodpercenként, később tíz másodpercenként próbálja újra, legfeljebb tíz percig.
 - **Amire a „Kérdezés nélkül irányíthat” mellett is mindig külön kérdez:** pull request beolvasztása, parancs futtatása, egy másik ügynök engedélykérése, terv és ügynökraj, egy munkamenet törlése, és az olyan indítás, amelynél az ügynök nem a saját munkafájában dolgozna, mert ott a változtatást nem biztos, hogy vissza tudod vonni.
-  Akkor is kérdez, ha a feladat vagy az üzenet szövege kód feltöltéséről vagy beolvasztásáról, közzétételről, élesítésről, fizetésről, kreditről, törlésről, rendelésről, vagy vevőnek, beszállítónak szánt üzenetről szól. Ezt sem egy terv, sem a „többé ne kérdezd” engedély nem írja felül. A bővebb szónál inkább eggyel többször kérdez.
+  Akkor is kérdez, ha a feladat vagy az üzenet szövege kód feltöltéséről vagy beolvasztásáról, közzétételről, élesítésről, fizetésről, kreditről, törlésről, rendelésről, vagy vevőnek, beszállítónak szánt üzenetről szól, és ha skillt vagy perjeles parancsot indítana vele, mert arról az app nem tudja, mit csinál. Ezt sem egy terv, sem a „többé ne kérdezd” engedély nem írja felül. A bővebb szónál inkább eggyel többször kérdez.
   A szavak keresése biztonsági háló, nem zár: az elindított ügynök a te gépeden, a te jogaiddal dolgozik. Amit nem te olvastál el előre, ahhoz az app odaírja neki, hogy ezek előtt álljon meg, és szóljon neked, de ezt neki kell betartania.
 - **Terminált is használhat** (külön kapcsoló az **Egész gép** alatt, alapból ki): BLUE látja a sima terminálablakaidat a tmuxban és az appban, és ha a feladathoz kell, parancsot futtat a gépeden.
   Minden egyes parancsot előbb te olvasol el és hagysz jóvá, a **Kérdezés nélkül irányíthat** mellett is; ha BLUE telefonról is irányíthatja a gépet, a telefonon is megteheted. Pontosan a kiírt parancs fut le, egyszer, a te jogaiddal,
@@ -150,11 +156,16 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Ha elkészült, értesítést kapsz, és a reggeli összefoglalóban ez áll: **Vázlat kész, nézd át**. Onnan megnyitva látod, **mi változott**, és a weboldal vázlatát vissza is vonhatod; ha közben te is mentettél a vázlatba, az app előbb szól, hogy a visszavonás azt is elvinné. Az új blogvázlatot a Hasznóban törölheted. A korábbi beszélgetések között ez a felirat eltűnik, ha megnézted vagy visszavontad, de legkésőbb egy nap múlva.
 - **Receptek** BLUE kezdőoldalán: kész feladatok, például Elakadt rendelések, Esti zárás, Készlet-előrejelzés, Piaci árak vagy Akció előkészítése. Egy kattintás a mezőbe teszi a szöveget, de semmit nem indít el: átírhatod, és te küldöd el. Ha közben volt a mezőben saját szöveged, egy kattintással visszakapod.
   Az **Időzítés** ugyanazzal a szöveggel nyitja meg az új időzített feladat űrlapját. A mezőbe írt saját feladatodat a **Mentés receptként** gombbal teheted el; átnevezheted és törölheted. A saját receptek ezen a gépen, fiókonként maradnak meg (legfeljebb 30), kulcsot vagy jelszót az app nem ment el bennük, és BLUE nem írhatja át őket.
+  A beállításfájlból betöltött recept mellett ott áll, hogy **Betöltött fájlból**: amíg át nem írod és el nem mented, BLUE idegen szövegként kezeli. Úgy indítva csak a boltodat látja, külső címhez és blogcikkhez a jóváhagyásodat kéri, időzítve pedig kikapcsolva és a vázlatkészítés engedélye nélkül kerül a listába. Futó beszélgetésbe a szövege nem írható be, csak új feladatként indítható.
+- **Perjeles parancsok:** ha BLUE vagy egy Claude Code-ügynök üzenetmezőjében `/` jellel kezded, megnyílik a lista: a receptek, a skillek (`skills/*/SKILL.md`), a saját parancsok (`commands/**/*.md`) és a bekapcsolt bővítmények parancsai, úgy, ahogy a Claude Code abban a mappában és azzal a fiókkal látja őket.
+  Gépelés közben szűkül, nyilakkal, Enterrel vagy Tabbal választasz, Esc bezárja; a választás csak a mezőbe írja a nevet, te küldöd el. Egy ügynök paneljébe a `/név` és amit mögé írtál kerül egy sorban (a sortörés és a több szóköz egy szóköz lesz, a szó eleji `@` mögé pedig szóköz kerül, hogy ne csatoljon fájlt), egyszer, és csak akkor, ha az ügynök épp nem dolgozik, nem kérdez, és üres a beviteli sora.
+  BLUE-nál a recept szövege lesz az üzenet (a betöltött fájlból származónál ez a listában is ott áll, és `/név` alakban, akár telefonról, ugyanazok a korlátok érvényesek rá); egy skillből pedig feladat: BLUE új ügynököt indít vele, jóváhagyó kártyával az **Önálló** szinten is (a **Csak néz** szinten nem indít), és ha nem egyértelmű, megkérdezi, melyik projektben. BLUE maga nem futtat skillt.
+  A Claude Code saját parancsai közül csak ez a hét van a listában: `/compact`, `/init`, `/code-review`, `/security-review`, `/simplify`, `/verify`, `/run`. Ami menüt nyit, kijelentkeztet, kilép, a jogokat vagy a modellt állítja, vagy eldobja a beszélgetést (például `/clear`), az nincs benne. Codexhez még nincs lista.
 - **Ne aludjon el a gép, amíg BLUE dolgozik** (BLUE beállításai, alapból be): amíg BLUE vagy a csapata dolgozik, az app nem hagyja elaludni a gépet; a képernyő közben kikapcsolhat. Ha mindenki pihen vagy rád vár, és ha a laptop akkumulátorról megy, nem tartja ébren. Lehajtott fedéllel a laptop így is elalszik.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az **Odaugrom** gomb a terminálodban
   előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.
 - **Válaszol az ügynökök kérdéseire** (külön kapcsoló, alapból ki): ha egy ügynök kérdez, és egy percig nem felelsz neki, BLUE válaszol a beállításokban
-  leírt céljaid szerint. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
+  leírt céljaid szerint. A fájlból betöltött célokat addig semmire nem használja, amíg a beállításaiban végig nem olvasod és el nem fogadod őket. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
   és amiben nem biztos, értesítést kapsz a gépen, és ha a telefonos elérés be van kapcsolva, a telefonodon is. Minden válasza jelzi, hogy BLUE-tól jön, nem a te engedélyed. A legutóbbi 30 a **Gépem**
   oldalon olvasható. Egy ügynöknek 6 óránként legfeljebb 6, naponta összesen 60 választ ad.
 - **Ötletek több szemszögből:** ha ötleteket kérsz, BLUE előbb megnézi, amit tudni kell, aztán 3–6 Claude egyszerre gondolkodik, mindegyik más szemszögből, és egy további rakja sorba a legfeljebb 30 ötletet.
@@ -173,13 +184,24 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 
 A többi ügynök parancsokat futtathat a gépeden, BLUE pedig idegen szövegeket is olvas a weboldaladról. Csak akkor kapcsold be, ha kell.
 
+### Mi hiányzik?
+
+**Súgó → Mi hiányzik BLUE-hoz?** (és a gomb BLUE kezdőoldalán) soronként mutatja, mi van meg a gépeden: tmux, Claude Code, a
+belépés, a Haszno-kulcs, és ami nem kötelező (BLUE oldalsó panelje, `gh`, ego-browser, `haszno` parancs). Ami hiányzik, ahhoz gombot vagy a rendszeredhez illő,
+kimásolható parancsot ad. Az app semmit nem telepít magától, és nem futtat `sudo`-t. Windowson BLUE csapata nem érhető el, ehhez Linux vagy macOS kell.
+
 ### Telefonról is elérhető (alapból kikapcsolva)
+
+BLUE beállításaiban, a kapcsoló alatt egy QR-kód nyitja meg a telefonodon a [haszno.com/app/blue](https://haszno.com/app/blue) oldalt. A kódban csak ez a cím van: ugyanazzal a fiókkal be kell lépned.
 
 A kapcsoló a **BLUE csapata** oldalon van, az **Egész gép** kapcsolótól külön. Bekapcsolva a [haszno.com/app/blue](https://haszno.com/app/blue)
 oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot.
 
 - **Ha BLUE hibával áll meg** (elfogyott a Claude-előfizetésed kerete, a Claude nem elérhető, a Claude Code nincs bejelentkezve), a chatben megírja az app, mi történt és mit tehetsz, és BLUE nem látszik tovább dolgozónak.
   Ehhez legalább 2.1.78-as Claude Code kell; a már futó feladatnál a következő indításától él.
+- **Ha a Claude percekig nem válaszol** (hiba van nála, túlterhelt, nincs internet a gépen, vagy nem fogadja el a bejelentkezést), a Claude Code magától újra és újra próbálkozik, és BLUE addig dolgozónak látszik.
+  Ha ez több mint egy percig tart, az app egyszer megírja a chatben, mi a baj és mit tehetsz, és a gépen értesítést is küld. Ha a Claude Code továbbjut, BLUE folytatja; ha feladja, azt az előző pont szerint írja meg az app.
+  A hosszú gondolkodás vagy egy hosszú művelet nem számít ennek. Ha a Claude a kérésre semmit sem felel, azt a Claude Code maga is csak kb. öt perc után veszi észre, így az üzenet is később jön.
 - **A gép nem nyit portot.** Az app maga kérdezi le a haszno.com-ot: néhány másodpercenként, amíg nyitva van a telefonos oldal, egyébként ritkábban.
   Közben egy kérést nyitva tart, amelyre a haszno.com azonnal válaszol, ha írtál; ebben a kérésben és a válaszában nincs üzenet, csak annyi, hogy van-e mit lekérni.
   Amíg a telefonos oldal nyitva van, egy ügynök kérdése is pár másodperc után megjelenik rajta, egyébként egy perc után. Ha BLUE az ügynökök kérdéseire is válaszol, ez arra igaz, amiről mindenképp te döntesz.
@@ -202,8 +224,11 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   Látod a többi ügynök nevét és azt a kérdésüket is, amely legalább egy perce áll, és válaszolni is tudsz rá: a válaszod annak az ügynöknek a beviteli
   sorába kerül, „A tulajdonos válasza telefonról:” kezdettel. A telefonról olyan panelnek is írhatsz, amelyik nem kérdez: az „A tulajdonos üzenete telefonról:” kezdetet kap. Engedélykérésre csak a következő kapcsolóval lehet a telefonról válaszolni. A **+** gombbal projektet is
   választhatsz: a telefon csak a projektek nevét kapja meg, a mappájukat nem.
+- **Skill és parancs a telefonról** (ugyanezzel a két kapcsolóval): a telefon a megnyitott Claude Code-panelhez és BLUE-hoz megkapja a futtatható parancsok nevét, egysoros leírását és azt, mit várnak maguk mögé; a fájljuk tartalmát és helyét nem. Ami a leírásban kulcsnak vagy jelszónak látszik, azt az app kitakarja. A saját receptjeid címe és első sora is így megy át.
+  Ha egyre rákoppintasz és elküldöd, az app újra megnézi a lemezen, hogy még ugyanaz-e, amit a telefon mutatott (ha közben más fájl lett ugyanazon a néven, nem fut le, és friss listát kapsz), aztán a `/név` és a mögé írt szöveg kerül a panelbe egy sorban, a „telefonról” kezdet nélkül, mert csak így fut le. Csak a listában lévő parancs futhat, csak a te koppintásodra: közvetlenül mögötte nem állhat másik parancs neve (útvonal, például `/app/blue`, igen), mert a Claude Code azt is lefuttatná, és ha a parancs fájlja maga is futtat valamit a gépen, csak sima szavak és számok mehetnek mögé. A listán „A projektből:” áll annál, amit nem te, hanem a projekt hozott. BLUE, egy másik ügynök, a `blue` parancs vagy egy időzített feladat így nem indíthat semmit.
+  Ha az ügynök dolgozik, kérdez, vagy van valami a beviteli sorában, a parancs nem fut le, és a telefon megírja, miért.
 - **Minden panelnek saját beszélgetése van a telefonon** (csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval). Ha megnyitod, az app a Claude Code vagy a Codex saját naplójából, vagy ha azt nem találja biztosan, a panel képernyőjéről
-  olvassa ki a beszélgetés végét, és ha a telefonon kéred, a korábbi üzeneteket is: mit írtál, mit válaszolt az ügynök, és milyen lépéseket tett. Ez a haszno.com-on át megy, amíg nézed; ott az utolsó megnézés után 10 napig marad meg, hogy újra megnyithasd, aztán törlődik (ha ezt a kapcsolót kikapcsolod, azonnal). Ami kulcsnak vagy jelszónak látszik, azt az app kitakarja (amit nem ismer fel, például egy jelszót egy mondat közepén, azt nem tudja), a teljes elérési utakból pedig csak az utolsó részt hagyja meg (ha egy mappa nevében szóköz van, és az út nem áll idézőjelben, a szóköz utáni része is megmaradhat).
+  olvassa ki a beszélgetés végét, és ha a telefonon kéred, a korábbi üzeneteket is: mit írtál, mit válaszolt az ügynök, és milyen lépéseket tett. Ez a haszno.com-on át megy, amíg nézed; ott az utolsó megnézés után 10 napig marad meg, hogy újra megnyithasd, aztán törlődik (ha ezt a kapcsolót kikapcsolod, azonnal). Ami kulcsnak vagy jelszónak látszik, azt az app kitakarja (amit nem ismer fel, például egy jelszót egy mondat közepén, azt nem tudja), a teljes elérési utakból pedig csak az utolsó részt hagyja meg (ha egy mappa nevében szóköz van, és az út nem áll idézőjelben, a szóköz utáni része is megmaradhat). Egy szerkesztésnél a fájl neve mellé a mappájának puszta neve is átmegy (a saját mappádé nem), és egy jel, amelyről a telefon tudja, hogy két szerkesztés ugyanazé a fájlé-e; ezt az app indulásonként új, véletlen titokkal számolja, az út nem állítható vissza belőle. Egy segítőnél az megy át, hogy szerkeszthetett-e fájlt.
 - **Telefonról engedélyt is adhatok** (az előző kettő alatt, csak azokkal együtt, alapból ki, ugyanahhoz a kulcshoz kötve; csak az appban kapcsolható be, a `blue phone on` nem nyúl hozzá).
   Bekapcsolva a telefon a többi ügynök számozott engedélykéréseit egészben mutatja, és te választasz a válaszok közül, akkor is, ha BLUE épp nem dolgozik. Az app csak a kiválasztott számot nyomja le, Entert nem, és csak akkor,
   ha pontosan ugyanaz a kérdés áll még ott. Ami 2000 karakternél hosszabb, vagy kulcsnak látszó szöveg van benne, a gépnél vár.
@@ -240,7 +265,8 @@ oldalon, a telefonodról is írhatsz BLUE-nak, és le is állíthatod a csapatot
   Ehhez semmit nem kell telepíteni: az app egy rejtett ablakban rajzolja ki, amelyben semmilyen program nem fut, és amelyből az internet nem érhető el. Ha egy szöveg levágva látszik vagy egy kép hiányzik, a rajz nem kerül eléd, BLUE előbb kijavítja.
   A rajz a telefonra is átmegy; ha viszont BLUE abban a futásban a gépedet is nézte, csak **A telefonon BLUE válaszai is olvashatók** kapcsolóval, mert olyan szó is lehet rajta, amit a gépen olvasott.
   A telefonról te is küldhetsz képet BLUE-nak: az app a haszno.com-ról tölti le, és a beszélgetésben is látszik.
-- **Semmi nem indul el órákkal később:** a haszno.com csak akkor fogad üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
+- **Semmi nem indul el órákkal később:** a haszno.com csak akkor küld tovább üzenetet, ha a gép elérhető, és ami 5 percig nem ér ide, lejár.
+  Ha a gép nem elérhető, kérheted, hogy az üzeneted a haszno.com-on várjon, legfeljebb 24 óráig (perjeles parancs nem várhat). Az sem indul el magától: amikor a gép újra elérhető, te küldöd el egy újabb koppintással.
   Egy üzenet legfeljebb egyszer fut le.
 - Egyszerre egy gép lehet összekötve. Kikapcsoláskor az app törli a kapcsolatot a haszno.com-ról, és a még el nem indult üzeneteket eldobja.
 
@@ -286,6 +312,17 @@ nyílik. Az értesítésekhez csak számokat jegyez meg a gépeden: a fiók és 
 az utoljára látott tételek sorszámát, a már jelzett kifizetetlen időszakot, és hogy a csendes órák alatt miből mennyi jött. A közvetlenül nyomtatott címke ideiglenes
 fájlját egy perc múlva törli (ha a címke megnyílt, vagy közben kiléptél, egy nap után, indításkor). Az oldal elszigetelve
 fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
+
+**Hiba jelentése:** csak a **Küldés** gombra megy el bármi, és magától nem küldi újra: ha elveszett a válasz, szól, hogy előbb nézd meg az Üzenetekben. Elmegy a fiókoddal és az e-mail-címeddel együtt a szöveged és az app adatai (verziók, rendszer,
+kapcsolat, a főbb beállítások, a nyomtató neve, a megnyitott oldal neve, a címének többi része nélkül). Kulcs, jelszó, e-mail-cím, hálózati cím, a gép és a felhasználó
+neve az app adataiból kimarad, és a szövegedből is elrejti, ami kulcsnak vagy jelszónak látszik. A képet a Haszno ablakáról az app nem küldi el: csak akkor készül, ha
+kéred, és te mented el.
+
+**A beállítások fájlja** olvasható JSON, a saját szövegeiddel (célok, receptek, feladatok): csak annak add oda, akinek megmutatnád. Kulcs, jelszó, belépés, BLUE jegyzetei,
+engedélyei, a nyomtatód neve és a beszélgetések nincsenek benne. Ha a szövegeidben e-mail-cím, telefonszám, lakcím vagy felhasználónevet tartalmazó útvonal van, mentés előtt
+felsorolja, hol, és te döntöd el, hogy ezeket elrejti, vagy az egész tételt kihagyja. Neveket nem ismer fel. Betöltéskor az app úgy kezeli, mint egy idegen fájlját: amit nem ismer, eldobja, BLUE szintjét és kapcsolóit nem emeli és nem is csökkenti (ha a fájlban más szint volt, a lista kiírja), a belépést csak szigoríthatja, az automatikus frissítést nem
+kapcsolhatja ki, és béta csatornára sem válthat, a
+meglévő receptjeidet és feladataidat nem írja felül. A céljaid helyére csak akkor kerülnek a fájlban lévők, ha BLUE beállításaiban elfogadod őket. A betöltött recept idegen szövegnek számít, amíg át nem írod, a betöltött időzített feladat pedig bekapcsolás után is a szigorúbb szabályok szerint fut, mintha BLUE mások szövegét is látta volna.
 
 ## Fejlesztés
 

@@ -5,11 +5,13 @@ import type { BlueDigest, BlueHistoryHit, BlueRecipe, BlueRule, BlueRuleOffer, B
 import { UserError } from '../repos'
 import { digest, type DigestFacts } from './digest'
 import { searchRuns } from './history'
+import { fromFile, rewritten } from '../../loaded'
+import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { cleanText, dayOf, isObject } from './logic'
 import { createMemory, type MemoryResult } from './memory'
 import { createRecipes, type RecipeResult } from './recipes'
 import { createRules, type RuleAsk } from './rules'
-import { createSchedule, mayDraft, type ScheduleResult } from './schedule'
+import { createSchedule, mayDraft, type Fields, type ScheduleResult } from './schedule'
 
 /** The summary of a new day is made from this hour on. */
 export const MORNING_HOUR = 5
@@ -30,6 +32,8 @@ export interface OwnerDeps {
   ruled?(ask: RuleAsk, yes: boolean): void
   changed(): void
 }
+
+export interface Taken { recipes: Pick<BlueRecipe, 'title' | 'task'>[]; schedules: Fields[] }
 
 export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   const date = (): Date => new Date(deps.now())
@@ -58,6 +62,8 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
     deps.changed()
   }
   const input = (v: unknown): Record<string, unknown> => isObject(v) ? v : {}
+  /** Words of a loaded recipe are not the owner's own; picked: the recipe that was put into the field, wasLoaded: a loaded one then. */
+  const loaded = (account: string | null, text: unknown, picked?: unknown, wasLoaded = false): boolean => !!account && fromFile(cleanText(text, 10_000), [...recipes.list(account), ...RECIPES], picked, wasLoaded)
 
   handle('blue.memoryAccept', (account, id) => done(memory.accept(account, String(id))))
   handle('blue.memoryEdit', (account, id, text) => done(memory.edit(account, String(id), { text })))
@@ -72,12 +78,22 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
     deps.changed()
   })
   handle('blue.ruleRemove', (account, id) => { rules.remove(account, String(id)); deps.changed() })
-  handle('blue.scheduleAdd', (account, v) => done(schedules.add(account, input(v))))
-  handle('blue.scheduleEdit', (account, id, v) => done(schedules.edit(account, String(id), input(v))))
+  handle('blue.scheduleAdd', (account, v) => {
+    const s = input(v)
+    // Only a loaded one is named there, and it may be gone by now.
+    done(loaded(account, s.task, s.recipe, typeof s.recipe === 'string') ? schedules.bring(account, s) : schedules.add(account, s))
+  })
+  handle('blue.scheduleEdit', (account, id, v) => done(schedules.edit(account, String(id), input(v), loaded(account, input(v).task))))
   handle('blue.scheduleTurn', (account, id, on) => done(schedules.turn(account, String(id), on === true)))
   handle('blue.scheduleRemove', (account, id) => { schedules.remove(account, String(id)); deps.changed() })
-  handle('blue.recipeAdd', (account, v) => done(recipes.add(account, input(v))))
+  handle('blue.recipeAdd', (account, v) => {
+    const r = input(v)
+    // As it was put into the field, also when it is not in the list any more.
+    const same = typeof r.from === 'string' && typeof r.task === 'string' && !rewritten(r.from, r.task) && loaded(account, r.task, undefined, true)
+    done(same ? recipes.bring(account, r) : recipes.add(account, r))
+  })
   handle('blue.recipeRename', (account, id, title) => done(recipes.rename(account, String(id), title)))
+  handle('blue.recipeEdit', (account, id, v) => done(recipes.edit(account, String(id), input(v))))
   handle('blue.recipeRemove', (account, id) => { recipes.remove(account, String(id)); deps.changed() })
   handle('blue.history', (account, query): BlueHistoryHit[] =>
     searchRuns(mine(account), cleanText(query, 200), { now: date }).map(({ id, at, goal, extracts }) => ({ id, at, goal, extracts })))
@@ -88,19 +104,26 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   })
 
   return {
+    loaded,
     memory,
     rules,
     schedules,
+    recipes,
     state(account: string | null): { memories: ReturnType<typeof memory.list>; rules: BlueRule[]; offers: BlueRuleOffer[]; schedules: BlueSchedule[]; recipes: BlueRecipe[]; digest: BlueDigest | null } {
       const today = dayOf(date())
       return {
         memories: account ? memory.list(account) : [],
         rules: account ? rules.list(account).map(({ id, action, program, folder, ownTree, used, until }) => ({ id, action, program, folder, ...(ownTree ? { ownTree } : {}), used, until })) : [],
         offers: [...offers].flatMap(([id, o]) => o.account === account ? [{ id, action: o.ask.action as BlueRule['action'], program: o.ask.program as BlueRule['program'], folder: o.ask.folder, ...(o.ask.ownTree ? { ownTree: true as const } : {}) }] : []),
-        schedules: account ? schedules.list(account).map((s) => ({ id: s.id, title: s.title, task: s.task, shop: s.shop, days: s.days, time: s.time, on: s.on, by: s.by, lastAt: s.lastAt, drafts: mayDraft(s) })) : [],
+        schedules: account ? schedules.list(account).map((s) => ({ id: s.id, title: s.title, task: s.task, shop: s.shop, days: s.days, time: s.time, on: s.on, by: s.by, lastAt: s.lastAt, drafts: mayDraft(s), ...(s.by === 'owner' && s.sawMachine ? { loaded: true as const } : {}) })) : [],
         recipes: account ? recipes.list(account) : [],
         digest: morning && morning.day === today && morning.account === account && deps.seen().day !== today ? morning.digest : null
       }
+    },
+    /** What the owner loads from a file, after they have seen it (features/transfer.ts). Returns why what was refused was. */
+    take(account: string, v: Taken): string[] {
+      const refused = [...v.recipes.map((r) => ({ title: r.title, result: recipes.bring(account, r) })), ...v.schedules.map((s) => ({ title: s.title, result: schedules.bring(account, s) }))]
+      return refused.flatMap(({ title, result }) => result.ok ? [] : [`${title}: ${result.error}`])
     },
     /** The owner said yes to an ask a rule could cover. */
     yes(account: string, ask: RuleAsk): void {

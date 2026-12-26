@@ -46,3 +46,32 @@ export function turnError(json: string): string | null {
     default: return `BLUE hiba miatt megállt.${AGAIN}`
   }
 }
+
+// While Claude does not answer, Claude Code tries again for minutes, and no hook tells of it: only the line above its input does, all
+// the while. Seen with 2.1.358: "✻ 500 <the server's words> · retrying in 35s · attempt 7/10" (also "retrying…", while it asks),
+// "✻ Connection refused — … (ECONNREFUSED) · retrying in 2s · attempt 3/10", and for an answer that stopped halfway
+// "✻ Waiting for API response · will retry in 4m 15s · check your network". At work it is "✻ Baking… (2m 3s · ↓ 40 tokens)".
+// A request that gets no answer at all looks like work for five minutes; only then the first of these comes.
+/** That line, and the end of a turn, begin in the first column; what BLUE or the owner writes never does so with these signs. */
+const STATUS = /^[✢✳✶✻✽·*∗∷※]\s+(?=\S)/
+const RETRIES = / · (?:retrying(?:…|\.{3}| in \d| once\b|, waiting\b)|will retry in \d|next try in \d)/
+const NETWORK = /connection|network|\bE(?:CONN|NOTFOUND|AI_AGAIN|TIMEDOUT|HOSTUNREACH|NETUNREACH|PIPE)|timed? ?out|unable to connect|fetch failed|socket|certificate|\b(?:SSL|TLS|DNS)\b|no response|waiting for api/i
+export const RETRY_TOLD = 'A Claude több mint egy perce nem válaszol BLUE-nak'
+/** What the owner reads while Claude Code only tries again, and at which attempt it is (0: it does not say); null: it is not doing that. */
+export function retrying(screen: string): { attempt: number; text: string } | null {
+  const rows = screen.split('\n'), at = rows.map((l) => STATUS.test(l)).lastIndexOf(true)
+  if (at < 0) return null
+  // In a narrow panel it goes on in the next rows, indented by two.
+  let line = rows[at]!.replace(STATUS, '')
+  for (let i = at + 1; i < at + 5 && /^ {2}[^\s⎿]/.test(rows[i] ?? ''); i++) line += ` ${rows[i]!.trim()}`
+  const sign = RETRIES.exec(line)
+  if (!sign) return null
+  // What a server says goes no further: only its kind is told.
+  const said = line.slice(0, sign.index), status = Number(/^(\d{3})\b/.exec(said)?.[1] ?? 0), again = 'A Claude Code magától újra és újra próbálkozik'
+  const why = status === 401 || (!status && /\/login|authenticat|oauth/i.test(said))
+    ? `nem fogadja el a gépeden a Claude Code bejelentkezését. ${again}. Ha pár perc múlva sem megy tovább, jelentkezz be a gépnél (claude, majd /login), aztán írj BLUE-nak újra.`
+    : status === 429 ? `most túl sok kérést kap. ${again}, neked most nincs dolgod vele.`
+    : !status && NETWORK.test(said) ? `a géped most nem éri el, vagy akadozik a kapcsolat. ${again}. Nézd meg, van-e internet a gépen; ha van, várj pár percet.`
+    : `most hibát ad, vagy túlterhelt. ${again}, neked most nincs dolgod vele. Hogy náluk van-e hiba, a status.claude.com oldalon látod.`
+  return { attempt: Number(/ · attempt (\d+)\/\d/.exec(line)?.[1] ?? 0), text: `${RETRY_TOLD}: ${why}` }
+}

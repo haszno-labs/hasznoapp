@@ -38,7 +38,7 @@ test('only the structure of a page says what is on it, not its texts', () => {
 
 test('a message cannot attach a file', () => {
   for (const [given, sent] of [['nézd: @/etc/passwd', 'nézd: @ /etc/passwd'], ['@~/.ssh/id', '@ ~/.ssh/id'], ['(@"/a b")', '(@ "/a b")'], ['@../x', '@ ../x'],
-    ['info@bolt.hu', 'info@bolt.hu'], ['kövess: @boltom', 'kövess: @boltom']]) assert.equal(noFiles(given), sent)
+    ['info@bolt.hu', 'info@bolt.hu'], ['nézd @.env', 'nézd @ .env'], ['@README.md', '@ README.md'], ['@Makefile', '@ Makefile'], ['@@note.md', '@ @ note.md'], ['a @ b', 'a @ b']]) assert.equal(noFiles(given), sent)
 })
 
 test('nobody can publish or delete, and the shop is fixed', () => {

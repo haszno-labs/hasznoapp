@@ -1,24 +1,11 @@
-// How the window looks: theme and text size. Kept on this computer and put on <html>, where app.css reads it.
-export const THEMES = ['system', 'dark', 'light'] as const
-export const SIZES = ['normal', 'large', 'larger'] as const
-export type Theme = (typeof THEMES)[number]
-export type TextSize = (typeof SIZES)[number]
-export interface Look { theme: Theme; size: TextSize }
+// Applies the look the owner chose (../../look.ts) to <html>, where app.css reads it. The main process keeps it.
+import { api } from '../api'
+import { parseLook, type Look } from '../../look'
 
-const KEYS = { theme: 'blue.theme', size: 'blue.textSize' }
-
-function saved<T extends string>(key: string, all: readonly T[], fallback: T): T {
-  try {
-    const value = localStorage.getItem(key)
-    return all.find((x) => x === value) ?? fallback
-  } catch { return fallback }
-}
-
-// Dark unless the owner says otherwise: nobody's screen changes by itself.
-const read = (): Look => ({ theme: saved(KEYS.theme, THEMES, 'dark'), size: saved(KEYS.size, SIZES, 'normal') })
 let now: Look | null = null
+const listeners = new Set<(look: Look) => void>()
 
-export const look = (): Look => now ??= read()
+export const look = (): Look => now ??= parseLook(api.look.get())
 
 function apply(): void {
   const { theme, size } = look()
@@ -33,21 +20,26 @@ function apply(): void {
 
 export function setLook(change: Partial<Look>): Look {
   now = { ...look(), ...change }
-  // Without storage the choice still holds until the window closes.
-  try {
-    localStorage.setItem(KEYS.theme, now.theme)
-    localStorage.setItem(KEYS.size, now.size)
-  } catch { /* private mode or a full disk */ }
+  void api.look.set(now).catch(() => undefined)
   apply()
   return now
 }
 
-/** Once, before the first render: applies the saved look, then follows the system and the other windows. Returns how to stop. */
+/** It can change from outside this window: „Beállítások betöltése”. */
+export function onLook(listener: (look: Look) => void): () => void {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+
+/** Once, before the first render: applies the saved look, then follows the system and the app. Returns how to stop. */
 export function start(): () => void {
   apply()
   const system = matchMedia('(prefers-color-scheme: light)')
-  const stored = (): void => { now = read(); apply() }
+  const stop = api.look.onChange((v) => {
+    now = parseLook(v)
+    apply()
+    for (const l of [...listeners]) l(now)
+  })
   system.addEventListener('change', apply)
-  window.addEventListener('storage', stored)
-  return () => { system.removeEventListener('change', apply); window.removeEventListener('storage', stored) }
+  return () => { system.removeEventListener('change', apply); stop() }
 }

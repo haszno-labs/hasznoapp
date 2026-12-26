@@ -18,7 +18,7 @@ function rig() {
   /** The waits the server holds: they carry nothing and are no sync. */
   const held: { at: number; end: (body: unknown) => void }[] = []
   const t = {
-    key: 'k1', poll: 3, pulls: undefined as PhoneState['pulls'], chats: undefined as unknown, older: undefined as unknown, /** What is said to be before a chat. */ mark: undefined as string | undefined, words: new Map<string, string>([[A, 'egy'], [B, 'kettő']]), panels: [panel(A), panel(B)] as NonNullable<PhoneState['panels']>, questions: [] as NonNullable<PhoneState['questions']>,
+    key: 'k1', poll: 3, /** Of the server's answer. */ takes: {} as object, /** Beside the words. */ steps: [] as Chat['items'], pulls: undefined as PhoneState['pulls'], chats: undefined as unknown, older: undefined as unknown, /** What is said to be before a chat. */ mark: undefined as string | undefined, words: new Map<string, string>([[A, 'egy'], [B, 'kettő']]), panels: [panel(A), panel(B)] as NonNullable<PhoneState['panels']>, questions: [] as NonNullable<PhoneState['questions']>,
     reading: (async () => undefined) as (id: string) => Promise<unknown>, status: (async () => 204) as (s: Sent) => Promise<number>, sync: ((_s: PhoneState | undefined) => 200) as (s: PhoneState | undefined) => number,
     sent, read, held, now: () => now, /** The owner opens these on the phone: the server calls the computer. */ opens: async (...ids: string[]): Promise<void> => { t.chats = ids; held.at(-1)!.end({ now: true }); await pass(0) }, ups: (): [string, string][] => sent.flatMap((s) => s.chat ? [[s.chat.agent, (s.chat.chat.items[0] as { text: string }).text] as [string, string]] : []), syncs: (): number => sent.filter((s) => !s.chat).length
   }
@@ -33,12 +33,12 @@ function rig() {
       const s: Sent = { key: (init.headers as Record<string, string>).authorization!.slice(7), signal: init.signal!, ...(url.endsWith('/api/blue/device/chat') ? { chat: body! } : { state: body?.state }) }
       sent.push(s)
       if (s.chat) return new Response(null, { status: await t.status(s) })
-      return new Response(JSON.stringify({ commands: [], pollSeconds: t.poll, ...(t.chats === undefined ? {} : { chats: t.chats }), ...(t.older === undefined ? {} : { older: t.older }) }), { status: t.sync(s.state) })
+      return new Response(JSON.stringify({ commands: [], pollSeconds: t.poll, ...t.takes, ...(t.chats === undefined ? {} : { chats: t.chats }), ...(t.older === undefined ? {} : { older: t.older }) }), { status: t.sync(s.state) })
     }) as typeof fetch,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
     view: async () => ({ status: 'running', shop: null, goal: 'cél', summary: null, agents: [], messages: [], approvals: 0, asks: [], panels: t.panels, questions: t.questions, ...(t.pulls ? { pulls: t.pulls } : {}) }),
     picture: () => null, shops: async () => [], command: async () => undefined, explain: () => '',
-    chat: async (_key, id, before) => { read.push(before ? `${id} < ${before}` : id); await t.reading(id); const text = before ? `előtte: ${before}` : t.words.get(id); return text === undefined ? null : { ...chat(text), ...(t.mark ? { more: true as const, before: t.mark } : {}) } },
+    chat: async (_key, id, before) => { read.push(before ? `${id} < ${before}` : id); await t.reading(id); const text = before ? `előtte: ${before}` : t.words.get(id); return text === undefined ? null : { ...chat(text), ...(t.steps.length ? { items: [...chat(text).items, ...t.steps] } : {}), ...(t.mark ? { more: true as const, before: t.mark } : {}) } },
     memory: { device: () => DEVICE, find: () => undefined, answered: () => [], remember: () => true }, changed: () => undefined, log: () => undefined
   })
   const pass = async (ms: number): Promise<void> => {
@@ -442,4 +442,21 @@ test('an even older server gets neither the chats nor what it does not know othe
   t.sync = (s) => s && /"(?:chat|agent|takes|kind":"claude)"/.test(JSON.stringify([s.panels, s.questions])) ? 400 : 200
   await t.on()
   assert.deepEqual([t.syncs(), t.sent.at(-1)!.state!.panels, t.sent.at(-1)!.state!.questions], [6, [{ name: 'Ablak', state: 'working' }, { name: 'Ablak', state: 'working' }], [{ id: B, name: 'Ablak', kind: 'question', text: 'Kék?' }]])
+})
+
+test('the file of an edit goes only to a server that has said it takes it, and to no other key\'s', async () => {
+  const t = rig(), bare = { id: 'e', kind: 'tool' as const, tool: 'Edit', title: 'Turn.json', state: 'done' as const, added: 1 }
+  t.steps = [{ ...bare, file: 'abcdefabcdef', folder: 'web' }, { ...bare, id: 'h', helpers: true }]
+  t.chats = [A]
+  await t.on()
+  await t.pass(3000)
+  assert.deepEqual(t.sent.filter((s) => s.chat).at(-1)!.chat!.chat.items.slice(1), [bare, { ...bare, id: 'h' }])
+  t.takes = { files: true }
+  await t.pass(6000)
+  assert.deepEqual(t.sent.filter((s) => s.chat).at(-1)!.chat!.chat.items.slice(1), t.steps)
+  t.takes = {}
+  t.key = 'k2'
+  await t.pass(10_000)
+  assert.equal(t.sent.filter((s) => s.chat).at(-1)!.key, 'k2')
+  assert.deepEqual(t.sent.filter((s) => s.chat).at(-1)!.chat!.chat.items.slice(1), [bare, { ...bare, id: 'h' }])
 })

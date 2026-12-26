@@ -83,7 +83,7 @@ const attached = (m: BlueMessage): string => `${m.file ? ` (with a file, read_ow
 
 function goalOf(r: BlueRun): string {
   const what = r.scheduled ? 'The goal, from a schedule the owner switched on' : r.survey ? 'The goal, a look-around that changes nothing'
-    : r.ownWords ? "The owner's goal" : 'The goal, not in the owner\'s words (your own suggestion they accepted, or a task from another agent)'
+    : r.ownWords ? "The owner's goal" : 'The goal, not in the owner\'s words (your own suggestion they accepted, words of a file they loaded, or a task from another agent)'
   const first = r.messages.find((m) => m.to === BLUE_ID && m.text === r.goal)
   return `${what} (${when(r.createdAt)}): ${said(r.goal, 900)}${first ? attached(first) : ''}`
 }

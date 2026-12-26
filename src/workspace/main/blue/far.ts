@@ -178,6 +178,7 @@ export function createStanding(now: () => number, watched: () => boolean = () =>
   }
 }
 
-/** Never the first character of the input line is the phone's own: / ! or # would be a command there. */
+/** Never the first character of the input line is the phone's own: / ! or # would be a command there. The one exception is a command the
+ *  owner picks as one (kind 'slash'): it takes a way of its own (slash.ts), and only a name that is on the disk at that moment. */
 export const REPLY = 'A tulajdonos válasza telefonról: '
 export const MESSAGE = 'A tulajdonos üzenete telefonról: '

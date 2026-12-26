@@ -7,6 +7,7 @@
 import type { BlueApprovals } from './approvals'
 import type { BlueLevel } from './levels'
 import type { BlueSpent, RunSpent } from './spent'
+import type { Look } from './look'
 
 export interface Project { id: string; name: string; path: string }
 /** A GitHub repository ("owner/name") linked to the owner's webshops in Haszno; `here`: already on this computer. */
@@ -232,6 +233,8 @@ export interface BlueState {
   machineTerminal: boolean
   /** The owner's own words on what they are after; for those answers. */
   goals: string
+  /** Goals from a settings file; used for nothing until the owner has read and accepted them. '' = none. */
+  goalsLoaded: string
   /** The last answers BLUE gave, and what it left to the owner; the newest last. */
   answers: BlueAnswer[]
   asks: BlueAsk[]
@@ -270,11 +273,13 @@ export interface BlueMemory { id: string; at: string; kind: 'preference' | 'proj
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
 export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string; ownTree?: true }
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
-export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null; /** „Vázlatot is készíthet”: the owner's yes to this text and webshop. */ drafts: boolean }
+export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null; /** „Vázlatot is készíthet”: the owner's yes to this text and webshop. */ drafts: boolean; /** From a settings file: its runs count as having read strangers' words. */ loaded?: true }
 /** drafts: true is a yes for exactly the text and webshop beside it. */
-export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean }
+export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean; /** The loaded recipe it began with. */ recipe?: string }
 /** A task the owner has saved to use again: the text goes into the field, nothing starts by itself. */
-export interface BlueRecipe { id: string; title: string; task: string }
+export interface BlueRecipe { id: string; title: string; task: string; /** From a settings file: a stranger's words, until the owner has rewritten and saved them (loaded.ts). */ loaded?: true }
+/** What the owner can run with a slash. from: a skill, a command file, the program's own, or a recipe of BLUE's. */
+export interface BlueCommand { /** Without the slash. */ name: string; /** One line. */ what?: string; /** For the arguments. */ hint?: string; from: 'skill' | 'command' | 'program' | 'recipe' }
 export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
@@ -416,7 +421,9 @@ export interface WorkspaceApi {
     state(): Promise<BlueState>
     onState(listener: (state: BlueState) => void): () => void
     shops(): Promise<BlueShop[]>
-    start(goal: string, shop: string | null): Promise<void>
+    /** recipe: the own recipe that was put into the field, also when its words were changed since. loaded: it was one from a settings
+     *  file then, also when it has been deleted or rewritten since. */
+    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean): Promise<void>
     say(text: string): Promise<void>
     /** Ends every panel; saved draft changes stay. */
     stop(): Promise<void>
@@ -444,6 +451,8 @@ export interface WorkspaceApi {
     /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */
     machineTerminal(on: boolean): Promise<void>
     goals(text: string): Promise<void>
+    /** The answer to goalsLoaded, as it was shown: yes makes it the goals, no throws it away. */
+    goalsAnswer(text: string, yes: boolean): Promise<void>
     /** „Telefonról is irányíthatja a gépet”: for the active key, and only from this window. */
     machinePhone(on: boolean): Promise<void>
     /** „A telefonon BLUE válaszai is olvashatók”: only while the one above is on, and only from this window. */
@@ -470,6 +479,8 @@ export interface WorkspaceApi {
     machineRead(id: string): Promise<string>
     /** The owner's own words, sent as they are. queued: the panel is busy, it is tried again. */
     machineSay(id: string, text: string): Promise<'sent' | 'queued'>
+    /** What can be run with a slash: in the panel of that agent, or null for BLUE's own box. */
+    commands(agent: string | null): Promise<BlueCommand[]>
     machineInterrupt(id: string): Promise<void>
     /** Brings the panel to the owner's terminal. */
     machineShow(id: string): Promise<void>
@@ -505,8 +516,9 @@ export interface WorkspaceApi {
     scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
     scheduleTurn(id: string, on: boolean): Promise<void>
     scheduleRemove(id: string): Promise<void>
-    recipeAdd(recipe: { title: string; task: string }): Promise<void>
+    recipeAdd(recipe: { title: string; task: string; /** The words of the loaded recipe that was put into the field before. */ from?: string }): Promise<void>
     recipeRename(id: string, title: string): Promise<void>
+    recipeEdit(id: string, recipe: { title: string; task: string }): Promise<void>
     recipeRemove(id: string): Promise<void>
     digestSeen(): Promise<void>
     /** Finds earlier conversations: "mit csináltunk múlt héten a kosárral". */
@@ -520,6 +532,10 @@ export interface WorkspaceApi {
     /** A short text to read aloud. */
     speakable(text: string): Promise<string>
   }
+  /** Theme and text size, kept by the app. get answers at once, for the first render. */
+  look: { get(): Look | null; set(look: Look): Promise<void>; onChange(listener: (look: Look) => void): () => void }
+  /** Opens „Mi hiányzik?”, a window of the app. */
+  needs(): Promise<void>
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void
 }

@@ -493,6 +493,10 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
     assert.equal(on('display-message', '-p', '-t', 'a:', '#{window_index}'), '0')
 
+    // A task that begins with a slash is words, not a command of the program.
+    const slashed = await m.open({ ...task, folder: '~/work', task: '/deploy éles' })
+    await until(async () => (await m.read(slashed.id)).includes('KAPTAM:Task: /deploy éles'))
+    await m.close(slashed.id)
     // One the owner started: BLUE cannot close it.
     const owners = await m.open({ ...task, folder: '~/work', owners: true })
     assert.equal(owners.own, undefined)

@@ -1,13 +1,15 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
 import type { OwnPull } from './repo'
-import type { BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRepo, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
+import type { BlueCommand, BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRepo, BlueRun, BlueShop, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
-import type { Chat } from './chat'
+import { withoutFiles, type Chat } from './chat'
 import { createChatSender, wantedBefore, wantedChats } from './chat-send'
 import { short, type FarPanel, type FarQuestion, type FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
 import { hideSecrets } from './machine'
+import { parseSlash } from './commands'
+import { ARGS_MAX } from './slash'
 import { outwardName, withoutPlaces } from './outward'
 import type { ContextUse } from './context'
 import type { Open } from './answers'
@@ -46,6 +48,8 @@ const KEY_MS = 5000
 const BACKOFF_MAX = 60_000
 /** The server counts a computer as gone after this; another one may have taken the link meanwhile. */
 const GONE_MS = 60_000
+/** The name with its slash, a space, and what the server lets through as arguments. */
+const SLASH_MAX = 2 + 80 + ARGS_MAX
 /** What was fetched longer ago than this does not start any more, for example after the computer has slept. */
 const LATE_MS = 5 * 60_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -90,6 +94,8 @@ export interface PhoneState {
   work?: FarWork[]
   /** How the owner's projects stand in git (all-repos.ts). */
   repos?: BlueRepo[]
+  /** What the owner can run with a slash in BLUE's own field (commands.ts); only for a server that takes it, and with the second switch. */
+  commands?: BlueCommand[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
   /** …and files (phone-file.ts). */
@@ -114,8 +120,8 @@ export type PhoneView = Omit<PhoneState, 'shops' | 'messages'> & { messages: (Ph
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
-/** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+/** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). slash: the owner picked a command of the lists; text is /name or /name args, ask the agent, or null for BLUE. */
+export interface PhoneCommand { id: string; kind: 'slash' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string | null; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -246,8 +252,9 @@ const withoutOptions = (q: Omit<FarQuestion, 'options'>, max: number): FarQuesti
 export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueShop[]): PhoneState {
   const state: PhoneState = { ...view, messages: [...view.messages], shops: shops.filter((s) => s.slug.length <= 40).slice(0, 50).map((s) => ({ slug: s.slug, name: cut(s.name, 80) })) }
   const tooBig = (): boolean => Buffer.byteLength(JSON.stringify(state)) > STATE_MAX
-  // The repositories first, then the steps: their words from the oldest on, then all of them.
+  // The repositories and the commands first, then the steps: their words from the oldest on, then all of them.
   if (state.repos && tooBig()) delete state.repos
+  if (state.commands && tooBig()) delete state.commands
   for (let i = 0; state.steps && i < state.steps.length && tooBig(); i++) {
     const { input: _input, output: _output, ...bare } = state.steps[i]!
     state.steps = state.steps.map((s, j) => j === i ? bare : s)
@@ -276,7 +283,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
 }
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update' && v.kind !== 'try')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update' && v.kind !== 'try' && v.kind !== 'slash')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop' || v.kind === 'update') return { id: v.id, kind: v.kind, text: '', shop: null }
   if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
@@ -285,6 +292,13 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   if (v.kind === 'try') {
     const said = verdictOf(v.text)
     return said && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'try', text: said, shop: null, ask: v.ask.toLowerCase(), ...(v.picture === true ? { picture: true as const } : {}) } : null
+  }
+  if (v.kind === 'slash') {
+    // One line, and else as it is: a command that was cut or cleaned is another one.
+    const line = typeof v.text === 'string' && v.text.length <= SLASH_MAX ? v.text.replace(/[\t\r\n\u2028\u2029]+/g, ' ') : null
+    const asked = line !== null && !/\p{Cc}/u.test(line) ? parseSlash(line) : null
+    if (!asked || !(v.ask === null || (typeof v.ask === 'string' && UUID.test(v.ask)))) return null
+    return { id: v.id, kind: 'slash', text: asked.args ? `/${asked.name} ${asked.args}` : `/${asked.name}`, shop: null, ask: v.ask && v.ask.toLowerCase() }
   }
   const text = cleanText(v.text, 4000)
   if (v.kind === 'reply' || v.kind === 'tell') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: v.kind, text, shop: null, ask: v.ask.toLowerCase() } : null
@@ -302,14 +316,17 @@ export interface PhoneDeps {
   now(): number
   /** Runs fn after ms; the answer cancels it. */
   later(fn: () => void, ms: number): () => void
-  view(key: string): Promise<PhoneView>
+  /** commands: the server takes the lists of what can be run with a slash. */
+  view(key: string, commands: boolean): Promise<PhoneView>
   shops(key: string): Promise<BlueShop[]>
   /** A picture the phone may have at this very moment (JPEG, base64), or null. */
   picture(key: string, id: string): { data: string; caption: string; video?: boolean } | null
   /** Haszno did not take these cards: their link leads neither to haszno.com nor to a shop of the owner. */
   refusedTries?(ids: string[]): void
-  /** The conversation of a panel (its id in panels) that the phone may read at this very moment, or null. before: the page before that mark of it. */
-  chat?(key: string, id: string, before?: string): Promise<Chat | null>
+  /** The conversation of a panel (its id in panels) that the phone may read at this very moment, or null. before: the page before that mark of it. commands: as in view. */
+  chat?(key: string, id: string, before: string | undefined, commands: boolean): Promise<Chat | null>
+  /** The phone has this conversation of the panel now. */
+  chatSent?(id: string, chat: Chat): void
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
   /** The Hungarian words for the phone about a command that failed. */
@@ -335,6 +352,8 @@ export interface Phone {
   withdraw(): void
   /** Something the phone shows may have changed. */
   poke(): void
+  /** What the phone has of this panel's conversation is out of date, though it may read the same: it goes up once more. */
+  resend(id: string): void
   /** A command of the phone is being carried out, or waits for its turn. */
   busy(): boolean
   /** The owner has the phone page open. */
@@ -345,6 +364,8 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  // It has said that it takes them; but while Haszno is renewed an old server and a new one answer in turn.
+  ({ commands: _commands, ...s }) => s,
   ({ repos: _repos, ...s }) => s,
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ tool: _tool, ...p }) => p) } : {}) }),
   (s) => ({ ...s, agents: s.agents.map(({ context: _context, ...a }) => a), ...(s.panels ? { panels: s.panels.map(({ context: _context, place: _place, ...p }) => p) } : {}) }),
@@ -365,9 +386,9 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first thirteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first fourteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 13
+const FREE = 14
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -475,6 +496,10 @@ export function createPhone(deps: PhoneDeps): Phone {
   const videos = new Set<string>()
   /** What this server gets less of, and until when that holds. */
   let sparing = createSparing(), sparedUntil = -Infinity
+  /** The server's last answer said that it takes the lists of commands. */
+  let slash = false
+  /** …and that an edit's file has a key and a folder. */
+  let files = false
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
   let dropUploads = new AbortController()
   const chats = createChatSender({ now: deps.now, log: deps.log })
@@ -530,6 +555,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     missed.clear()
     noPicturesUntil = -Infinity
     sparing = createSparing()
+    slash = files = false
     picturesAfter = -Infinity
   }
   function poke(): void {
@@ -667,7 +693,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     loadShops(token)
     dirty = false
     urgent = false
-    const view = await deps.view(token)
+    const view = await deps.view(token, slash)
     const whole = fitState({ ...pictured(view), pairsAgain: true }, shops)
     if (deps.now() >= sparedUntil) sparing = createSparing()
     const state = fewerFiles(asOlder(whole, sparing.out()), view)
@@ -727,7 +753,11 @@ export function createPhone(deps: PhoneDeps): Phone {
     denied = 0
     lastSent = json
     syncedAt = deps.now()
-    const oneMore = sparing.taken(groupsIn(whole))
+    const more = sparing.taken(groupsIn(whole)), takes = body.slash === true
+    // The first answer that takes the commands: they follow at once.
+    const oneMore = more || (takes && !slash)
+    slash = takes
+    files = body.files === true
     for (const a of acks) due.delete(a.id)
     const wasOpen = pollMs <= ACTIVE_MS
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
@@ -738,12 +768,16 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Only what the phone was offered with this very state.
     const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), wantedBefore(body.older), {
       same: current,
-      read: async (id, before) => await deps.chat?.(token, id, before) ?? null,
-      send: async (agent, chat, signal, before) => (await deps.fetch(url('/api/blue/device/chat'), {
-        method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ device: deps.memory.device(), agent, ...(before ? { before } : {}), chat })
-      })).status
+      read: async (id, before) => { const chat = await deps.chat?.(token, id, before, slash) ?? null; return chat && !files ? withoutFiles(chat) : chat },
+      send: async (agent, chat, signal, before) => {
+        const { status } = await deps.fetch(url('/api/blue/device/chat'), {
+          method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(PICTURE_MS)]),
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ device: deps.memory.device(), agent, ...(before ? { before } : {}), chat })
+        })
+        if (status === 204 && !before) deps.chatSent?.(agent, chat)
+        return status
+      }
     })
     // The server had called for it, as it does for a command. Not always believed: tabs that take each other's turn would make a loop.
     if (opened && deps.now() - openedAt >= OPENED_MS) { openedAt = deps.now(); calls = 0; calmUntil = -Infinity }
@@ -789,7 +823,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && c.kind !== 'try' && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && c.kind !== 'try' && !(c.kind === 'slash' && c.ask) && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }
@@ -857,6 +891,7 @@ export function createPhone(deps: PhoneDeps): Phone {
       hurry()
     },
     poke,
+    resend: (id) => chats.again(id),
     watched,
     dispose() {
       dead = true

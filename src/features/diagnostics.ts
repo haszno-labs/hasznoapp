@@ -8,6 +8,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import type { AppContext } from './context'
+import { within } from './within'
 import { lastSessionEnd } from './session-keep'
 import { escapeHtml } from './whats-new-logic'
 import {
@@ -60,7 +61,7 @@ async function collect(ctx: AppContext, opts: DiagnosticsOptions): Promise<DiagS
   let printers = 'ismeretlen'
   try {
     const win = ctx.getWindow()
-    if (win) printers = String((await win.webContents.getPrintersAsync()).length)
+    if (win) printers = String((await within(win.webContents.getPrintersAsync(), 5000, null))?.length ?? 'nem válaszol')
   } catch {
     /* printers unavailable */
   }
@@ -112,6 +113,9 @@ async function collect(ctx: AppContext, opts: DiagnosticsOptions): Promise<DiagS
     ...(opts.getAdsRows ? [{ title: 'Google Ads', rows: opts.getAdsRows() }] : [])
   ]
 }
+
+/** The text of „Diagnosztika”, as it is copied and exported. */
+export const reportText = async (ctx: AppContext, opts: DiagnosticsOptions): Promise<string> => formatReport(await collect(ctx, opts), new Date())
 
 function pageHtml(sections: DiagSection[]): string {
   const body = sections

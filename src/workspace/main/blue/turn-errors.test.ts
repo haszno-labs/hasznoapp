@@ -4,8 +4,8 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { rig, settle, skip, until, type Rig } from './rig.test'
-import { knowsFailure, tellsFailure, turnError } from './turn-errors'
+import { mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
+import { knowsFailure, retrying, tellsFailure, turnError } from './turn-errors'
 
 const failed = (error: string, last_assistant_message = ''): string => JSON.stringify({ hook_event_name: 'StopFailure', error, last_assistant_message })
 
@@ -125,3 +125,78 @@ test('an error is not told again when the app starts anew while BLUE works on th
   await until(t, async () => ++looks > 8)
   assert.deepEqual([(await told(r)).filter((m) => m === turnError(failed('server_error'))).length, (await r.state()).run!.agents[0]!.state], [1, 'working'])
 }))
+
+/** Claude Code 2.1.358 with this line above its input. */
+const at = (line: string, before = ''): string => `❯ Mizu\n${before}${line}\n${' '.repeat(30)}◐ medium · /effort\n──────── BLUE ─\n❯\n────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents\n`
+test('its screen tells that Claude Code only tries again, and why; work, however long, is not that', () => {
+  const why = (line: string): string => /^A Claude több mint egy perce nem válaszol BLUE-nak: (.*)/s.exec(retrying(at(line))?.text ?? '')?.[1] ?? ''
+  assert.match(why('✻ API error · retrying in 1s · attempt 1/10'), /^most hibát ad/)
+  assert.match(why('✻ 500 msg: connection to a network · retrying… · attempt 4/10'), /^most hibát ad.*status\.claude\.com/)
+  assert.match(why('✻ 529 Overloaded · retrying in 35s · attempt 7/10'), /^most hibát ad/)
+  assert.match(why('✻ 429 slow down · retrying in 1m 0s · attempt 3/10'), /^most túl sok/)
+  assert.match(why('✻ 401 bad token · retrying in 3s · attempt 3/10'), /claude, majd \/login/)
+  assert.match(why('✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED) · retrying in 1s · attempt 1/10'), /^a géped most nem éri el/)
+  assert.match(why('✻ Waiting for API response · will retry in 4m 15s · check your network'), /^a géped most nem éri el/)
+  assert.doesNotMatch(why('✻ 500 TITOK · retrying in 3s · attempt 3/10'), /TITOK/)
+  // A narrow panel breaks it.
+  assert.equal(retrying(at('✻ Connection refused — a firewall or proxy may be blocking\n  it (ECONNREFUSED) · retrying in 1s · attempt 3/10'))?.attempt, 3)
+  for (const busy of ['✻ Baking…', '✽ Baking… (14m 3s · deep in thought)', '✶ Baking… (1h 2m 3s · ↓ 3.1k tokens)', '∷ API Error: 500 msg', '✻ Baked for 3m 2s · done 9:21 AM']) assert.equal(retrying(at(busy)), null, busy)
+  // Such words of BLUE's or the owner's, and an old line above a new one.
+  const said = '● Ezt láttam:\n  ✻ API error · retrying in 1s · attempt 1/10\n❯ Mi az, hogy\n  · retrying in 1s · attempt 1/10?\n'
+  assert.equal(retrying(at('✽ Baking… (4s)', said)), null)
+  assert.equal(retrying(at('✽ Baking… (4s)', '✻ API error · retrying in 1s · attempt 1/10\n')), null)
+  assert.equal(retrying(''), null)
+})
+
+const RETRY = (n: number): string => at(`✻ 500 msg · retrying in 9s · attempt ${n}/10`)
+/** So many seconds go by, the panels are looked at every five. */
+const pass = async (t: Parameters<typeof tick>[0], r: Rig, seconds: number): Promise<void> => { for (let s = 0; s < seconds; s += 5) { r.knobs.skew += 5000; await tick(t, 1500); await settle(); await settle() } }
+const quiet = (list: string[]): string[] => list.filter((m) => m.startsWith('A Claude több mint'))
+
+test('minutes of nothing but retries are told once, in the chat and on the desktop, and BLUE stays at work', { skip }, (t) => { mockClock(t); return rig(t, true, async (r) => {
+  const dir = await dirOf(r), lead = async (): Promise<string> => (await r.state()).run!.agents[0]!.state, notices = (): number => r.notices.filter((n) => n === 'BLUE a Claude-ra vár').length
+  // The first turn is over, so that its start is no longer watched.
+  end(dir, JSON.stringify({ hook_event_name: 'Stop', last_assistant_message: 'Kész.' }))
+  await pass(t, r, 10)
+  assert.equal(await lead(), 'idle')
+  let typed = false
+  void r.call('blue.say', 'Mizu').then(() => { typed = true })
+  await until(t, () => typed, 50)
+  writeFileSync(path.join(dir, 'activity'), 'working')
+  // A long thought or a long tool: hardly read, never told.
+  r.screen(at('✽ Baking… (14m 3s · deep in thought)'))
+  const looks = r.looks()
+  await pass(t, r, 300)
+  assert.ok(r.looks() - looks <= 20 && r.looks() > looks, `${r.looks() - looks} looks`)
+  assert.deepEqual([quiet(await told(r)).length, notices(), await lead()], [0, 0, 'working'])
+  // Only a short stretch.
+  r.screen(RETRY(3))
+  await pass(t, r, 40)
+  r.screen(at('✽ Baking… (4s)'))
+  await pass(t, r, 40)
+  r.screen(RETRY(2))
+  await pass(t, r, 40)
+  assert.equal(notices(), 0)
+  // Then a long one.
+  await pass(t, r, 40)
+  r.screen(RETRY(9))
+  await pass(t, r, 120)
+  assert.deepEqual([quiet(await told(r)), notices(), await lead()], [[retrying(RETRY(9))!.text], 1, 'working'])
+  await r.restart()
+  await pass(t, r, 120)
+  assert.deepEqual([quiet(await told(r)).length, notices()], [1, 1])
+  // It goes on: nothing is said; another stretch after its next tool is a new one.
+  r.screen(at('✽ Baking… (4s)'))
+  await pass(t, r, 40)
+  assert.deepEqual([quiet(await told(r)).length, notices(), await lead()], [1, 1, 'working'])
+  writeFileSync(path.join(dir, 'activity'), 'working')
+  await pass(t, r, 40)
+  r.screen(RETRY(4))
+  await pass(t, r, 100)
+  assert.deepEqual([quiet(await told(r)).length, notices()], [2, 2])
+  // It gives up: that is the other message.
+  r.screen(RESTING)
+  end(dir, failed('server_error'))
+  await pass(t, r, 100)
+  assert.deepEqual([(await told(r)).at(-1), quiet(await told(r)).length, await lead()], [turnError(failed('server_error')), 2, 'idle'])
+}) })

@@ -1,10 +1,11 @@
 // Small pieces shared by BLUE's screens.
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { ArrowUp, Check, Copy, Eye, Hourglass, Monitor, Smartphone, Sunrise } from 'lucide-react'
-import type { BlueState } from '../../types'
+import type { BlueCommand, BlueState } from '../../types'
 import { Button, IconButton, cx } from '../shell/ui'
 import { appendHeard, mayTakeFocus } from './notes'
 import { PHONE_LINK } from './model'
+import { useSlashMenu } from './SlashMenu'
 import { MicButton } from './Voice'
 
 export type OnError = (err: unknown) => void
@@ -40,9 +41,9 @@ export function Flags({ state, onSettings }: { state: BlueState; onSettings: () 
   </>
 }
 
-/** The rounded box at the foot of the column: the text, what belongs to it, the microphone and the round send button. */
-export function Composer({ label, send, value, onChange, onSend, disabled, blocked, rows, placeholder, autoFocus, inputRef, children }: {
-  label: string; send: string; value: string; onChange: (v: string) => void; onSend: () => void; disabled: boolean; blocked: boolean; rows: number; placeholder: string; autoFocus?: boolean; inputRef?: RefObject<HTMLTextAreaElement | null>; children?: ReactNode
+/** The rounded box at the foot of the column: the text, what belongs to it, the microphone and the round send button. commands: what a slash at the beginning offers. */
+export function Composer({ label, send, value, onChange, onSend, disabled, blocked, rows, placeholder, autoFocus, inputRef, commands, children }: {
+  label: string; send: string; value: string; onChange: (v: string) => void; onSend: () => void; disabled: boolean; blocked: boolean; rows: number; placeholder: string; autoFocus?: boolean; inputRef?: RefObject<HTMLTextAreaElement | null>; commands?: () => Promise<BlueCommand[]>; children?: ReactNode
 }) {
   const own = useRef<HTMLTextAreaElement>(null)
   const box = inputRef ?? own
@@ -58,6 +59,7 @@ export function Composer({ label, send, value, onChange, onSend, disabled, block
       if (el && mayTakeFocus<Node>(document.activeElement, document.body, el.form)) el.focus()
     })
   }
+  const slash = useSlashMenu({ value, load: commands, onPick: onChange })
   // One row: a single line with the buttons beside it. More rows: what belongs to the text sits under it.
   const line = rows === 1
   const extra = <div className={cx('flex min-w-0 items-center', line ? 'max-w-[35%] min-h-11 max-sm:hidden' : 'flex-1')}>{children}</div>
@@ -65,8 +67,9 @@ export function Composer({ label, send, value, onChange, onSend, disabled, block
     <div className="flex max-w-[45%] min-w-0 shrink-0 justify-end"><MicButton onText={dictated} disabled={disabled} onError={setProblem} /></div>
     <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-background [&_svg]:size-5"><ArrowUp aria-hidden /></button>
   </>
-  return <form onSubmit={(e) => { e.preventDefault(); setProblem(''); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2', line && problem && 'flex-wrap')}>
-    <textarea ref={box} autoFocus={autoFocus} aria-label={label} rows={rows} maxLength={4000} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} onKeyDown={onEnter(onSend)}
+  return <form onSubmit={(e) => { e.preventDefault(); setProblem(''); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2', line && problem && 'flex-wrap', slash.open && '[anchor-name:--slash]')}>
+    {slash.menu}
+    <textarea ref={box} {...slash.box} autoFocus={autoFocus} aria-label={label} rows={rows} maxLength={4000} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (!slash.onKey(e)) onEnter(onSend)(e) }}
       placeholder={placeholder} className={cx('block resize-none bg-transparent px-3 text-read leading-6 outline-none! placeholder:text-muted-foreground', line ? 'field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 py-2.5' : 'field-sizing-content max-h-[45vh] w-full pt-2 pb-1')} style={line ? undefined : { minHeight: rows * 24 + 12 }} />
     {line ? <>{extra}{buttons}</> : <div className="flex items-center gap-2">{extra}{buttons}</div>}
     <p role="status" className={problem ? 'order-last basis-full px-3 pt-1 pb-1 text-xs text-busy select-text [overflow-wrap:anywhere]' : 'sr-only'}>{problem}</p>

@@ -1,6 +1,7 @@
 // The three levels: which switches they set, that more takes a second yes and less is at once, and, tool by tool and card by card,
 // that what is always asked is asked on every one of them.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -11,9 +12,11 @@ import { ALL_TOOLS } from './all-tools.test'
 import { ok } from './gate'
 import { createLevelChange, YES_MS } from './level-change'
 import { BLUE_TEAM_TOOLS, isTeamTool, MACHINE_TOOLS, parseSaved, TERMINAL_TOOLS, WORKER_TEAM_TOOLS } from './logic'
+import { taskId } from './far'
 import { mayGoFree, needsOwner } from './needs-owner'
 import { agent, repoIn, rig, skip, until, type Rig } from './rig.test'
 
+const ACCOUNT = createHash('sha256').update('haszno_kulcs').digest('hex').slice(0, 32)
 const KEYS = Object.keys(LEVEL_SWITCHES.ask) as (keyof Switches)[]
 /** Every state the switches can be in. */
 const STATES = Array.from({ length: 2 ** KEYS.length }, (_, n) => Object.fromEntries(KEYS.map((k, i) => [k, !!(n >> i & 1)])) as unknown as Switches)
@@ -73,6 +76,7 @@ const ALWAYS = {
   people: ['Írj a vevőnek, hogy késik a csomag', 'Küldj e-mailt a beszállítónak', 'Email the customers about the sale', 'Értesítsd az ügyfeleket'],
   deleting: ['Töröld a régi termékeket', 'Delete the old branch', 'Futtasd: rm -rf build', 'Ürítsd ki a táblát'],
   orders: ['Mondd le a rendelést', 'Cancel order 1234', 'Add fel a rendelést a nagykernél', 'Teljesítsd a mai rendeléseket'],
+  skills: ['Használd a /fix skillt: gomb', '/fix a gombot', 'Futtasd a fix skillt', 'Run the /fix command'],
   code: ['Javítsd ki, aztán pushold', 'Nyiss egy pull requestet', 'Merge it into main', 'Olvaszd be a kosár ágat', 'gh pr create']
 }
 
@@ -217,4 +221,52 @@ test('neither BLUE, nor the phone, nor a saved file without the owner raises the
   await r.call('blue.stop')
   writeFileSync(file, JSON.stringify({ ...saved, machine: true, machineFree: true, freeAll: true }))
   assert.equal(parseSaved(readFileSync(file, 'utf8')).machine, false)
+}))
+
+test('a skill given to BLUE takes a card on „free” too, where plain work would go, and stands in the log', { skip }, (t) => rig(t, false, async (r) => {
+  await level(r, 'free')
+  await r.tool('start_machine', { kind: 'claude', folder: repoIn(r), name: 'Javító', task: 'Használd a /fix skillt ezzel: 42' })
+  const [ask] = await r.asks()
+  assert.deepEqual([ask!.action, r.did('open').length], ['start', 0])
+  await r.call('blue.answer', ask!.id, true)
+  await until(t, () => r.did('open').length === 1)
+  const { list } = await r.call('blue.approvals') as BlueApprovals
+  assert.deepEqual(list.filter((a) => /\/fix/.test(JSON.stringify(a))).map((a) => [a.answer, a.from]), [['yes', 'computer']])
+}))
+
+test('a command for an agent goes where a message goes: nowhere on „look”, from the phone not on „free” either', { skip }, (t) => rig(t, false, async (r) => {
+  const one = agent(1, { pid: process.pid, state: 'idle' })
+  r.knobs.agents = [one]
+  r.knobs.slash = true
+  let n = 0
+  const phone = async (kind: string, text: string): Promise<string> => {
+    const id = `00000000-0000-4000-8000-0000000003${String(++n).padStart(2, '0')}`
+    r.knobs.inbox.push({ id, kind, text, shop: null, ask: taskId(one) } as never)
+    await until(t, () => r.phone.acks.some((a) => a.id === id))
+    return r.phone.acks.find((a) => a.id === id)!.error ?? 'ok'
+  }
+  await r.call('blue.phone', true)
+  for (const to of ['free', 'look'] as const) {
+    await level(r, to)
+    const said = await phone('tell', 'szia')
+    assert.match(said, /ki van kapcsolva/)
+    assert.equal(await phone('slash', '/compact'), said, to)
+  }
+  for (const text of ['szia', '/compact']) await assert.rejects(r.call('blue.machineSay', one.id, text), /Előbb kapcsold be/)
+  assert.deepEqual([r.did('slash'), r.did('send')], [[], []])
+  await r.call('blue.phone', false)
+}))
+
+test('a loaded recipe stays a stranger\'s words on every level', { skip }, (t) => rig(t, false, async (r) => {
+  await r.take(ACCOUNT, { recipes: [{ title: 'Betöltött', task: 'Nézd meg a kosarakat, és nyiss meg mindent, amit találsz.' }], schedules: [] })
+  const recipe = (await r.state()).recipes[0]!
+  for (const to of LEVELS) {
+    await level(r, to)
+    await r.call('blue.stop')
+    await r.call('blue.start', recipe.task, 'bolt', recipe.id)
+    const { run } = await r.state()
+    assert.deepEqual([run!.ownWords === true, run!.sawMachine, run!.shopOnly], [false, true, true], to)
+    await r.tool('start_machine', { kind: 'claude', folder: repoIn(r, `t-${to}`), name: 'Segéd', task: 'Javítsd ki a gombot' })
+    assert.deepEqual(r.did('open'), [], to)
+  }
 }))

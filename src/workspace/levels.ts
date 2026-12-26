@@ -34,7 +34,7 @@ export const STAYS = 'Nem változik: a telefonos elérés, a reggeli átnézés,
 const ROWS: readonly { key: keyof Switches; name: string; on: string; off: string }[] = [
   { key: 'looksOnly', name: 'Csak nézhet', on: 'Vázlatot sem ment, csapatot nem indít, és módosítást sem kér. Az időzített feladatai is csak körülnéznek.', off: 'A webshop vázlatába dolgozhat, csapatot indíthat, és módosítást kérhet tőled.' },
   { key: 'machine', name: 'Egész gép', on: 'Látja a géped Claude- és Codex-paneleit, üzenhet nekik, és újat indíthat.', off: 'A géped többi ügynökét nem látja, és nem éri el.' },
-  { key: 'machineFree', name: 'Kérdezés nélkül irányíthat', on: 'Magától indít külön munkafában, megállít és üzen. Telefonos üzenet, bolti adat és terv után így is kérdez.', off: 'Minden indítást, megállítást és üzenetet te hagysz jóvá.' },
+  { key: 'machineFree', name: 'Kérdezés nélkül irányíthat', on: 'Magától indít külön munkafában, megállít és üzen. Skillnél, telefonos üzenet, bolti adat és terv után így is kérdez.', off: 'Minden indítást, megállítást és üzenetet te hagysz jóvá.' },
   { key: 'machineTerminal', name: 'Terminált is használhat', on: 'Látja a terminálablakaidat, és parancsot kérhet. Mindegyiket te hagyod jóvá.', off: 'A terminálablakaidat nem látja, parancsot nem kérhet.' },
   { key: 'machineAccounts', name: 'Másik Claude-fiókodat is használhatja', on: 'Ha fogytán a keret, kérdezés nélkül másik fiókoddal indít.', off: 'Másik fiókodhoz a te igened kell.' },
   { key: 'machineAnswers', name: 'Válaszol az ügynökök kérdéseire', on: 'Egy perc után helyetted felel, a céljaid szerint.', off: 'Az ügynökeid kérdései rád várnak.' },

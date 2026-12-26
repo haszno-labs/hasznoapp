@@ -20,6 +20,12 @@ const printWithLp = (file: string, printer: string): Promise<void> => new Promis
   execFile(LP, lpArgs(printer, file), (err) => { if (err) fail(err); else done() })
 })
 
+/** What the computer can print on now: the system's name, and what to call it. */
+export async function listPrinters(ctx: AppContext): Promise<{ name: string; label: string }[]> {
+  const list = await ctx.getWindow()?.webContents.getPrintersAsync().catch(() => []) ?? []
+  return list.map((p) => ({ name: p.name, label: process.platform === 'darwin' ? p.displayName || p.name : p.name }))
+}
+
 export function installLabelPrinting(ctx: AppContext, { platform = process.platform, printPdf = printLabelPdf } = {}): { /** A label is on its way to the printer. */ busy: () => boolean; dispose: () => void } {
   if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') return { busy: () => false, dispose() {} }
   const print = platform === 'win32' ? printPdf : printWithLp

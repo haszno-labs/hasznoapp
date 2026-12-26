@@ -14,6 +14,8 @@ const SEND = '\\b(?:kuld\\w*|kikuld\\w*|elkuld\\w*|irj\\w*|irni\\b|ird (?!at\\b)
 const PEOPLE = '\\b(?:vevo\\w*|vasarlo\\w*|ugyfel\\w*|ugyfele\\w*|beszallito\\w*|szallito\\w*|nagyker\\w*|gyarto\\w*|partner\\w*|feliratkozo\\w*|erdeklodo\\w*|customers?|clients?|buyers?|suppliers?|vendors?|wholesalers?|subscribers?|shoppers?)\\b'
 const ORDER = '\\b(?:rendeles\\w*|orders?)\\b'
 const LIVE = '\\b(?:eles(?:be|re|ben|en)?|production|prod|live)\\b'
+/** /name as it is typed, not a path. */
+const SLASHED = '(?:^|[\\s„"\'(`])/[a-z0-9][\\w.:-]*(?![\\w/])'
 /** Without accents. Too wide only means one card more, so what is forbidden in a task ("ne pusholj") counts as well. A noun of a
  *  shop alone does not: "javítsd a rendelések oldalát" is plain work. */
 const ASKED: readonly (readonly [string, RegExp])[] = ([
@@ -39,7 +41,9 @@ const ASKED: readonly (readonly [string, RegExp])[] = ([
     '\\b(?:meg)?rendel(?:d|j|jel|jen|jek|jetek|ni)\\b', '\\bmegrendel\\w*',
     near(ORDER, '\\b(?:ad(?:d|j|jon|jal|ni) (?:fel|le)|lead(?:ni)?|felad\\w*|tovabbit\\w*|lemond\\w*|mondd le|elutasit\\w*|utasits\\w*|jovahagy\\w*|hagyd jova|teljesit\\w*|modosits\\w*|stornoz\\w*|torol\\w*|szallits\\w*|csomagol\\w*|place|placing|cancel\\w*|approv\\w*|forward\\w*|ship(?:ping)? (?:the|this|all|it)|fulfil\\w*|refund\\w*|reject\\w*)\\b', 40),
     '\\bstornoz\\w*', '\\bszamlazd\\b', '\\ballits\\w* ki [^.!?\\n]{0,30}szamla\\w*'
-  ]]
+  ]],
+  // Its name does not say what it does, and the app does not know either: it may push or publish.
+  ['skill vagy perjeles parancs', ['(?:^|\\n)\\s*/[a-z0-9][\\w.:-]*(?=\\s|$)', near(SLASHED, '\\b(?:skill\\w*|slash|perjel\\w*|parancs\\w*|commands?)\\b', 40), near('\\b(?:hasznald|hasznalj\\w*|futtas\\w*|inditsd|use|using|run|invoke)\\b', '\\bskill\\w*', 60)]]
 ] as const).map(([what, words]) => [what, new RegExp(words.join('|'))] as const)
 
 /** What in a task or a message always takes the owner's yes, in a Hungarian word or two; null: nothing found. A safety net, no
