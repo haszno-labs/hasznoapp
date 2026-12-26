@@ -2,11 +2,19 @@
 import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { cx } from '../shell/ui'
-import { AgentMark } from '../shell/Sidebar'
+import codexLogo from '../assets/codex.png'
 import { parse, textOf, tokens, withPrograms, type Block, type Inline } from './markdownTree'
 import { IconBtn } from './parts'
 
 const COLOUR = { '': undefined, str: 'text-code-str', com: 'text-muted-foreground italic', kw: 'text-code-kw' }
+
+/** Before the program's name in a sentence, so only decoration: neither read aloud nor copied. The drawings are the ones haszno.com
+ *  uses (web/src/components/BrandLogos.tsx: Claude Code from simple-icons, CC0; Codex its app icon, made small). */
+function ProgramLogo({ kind }: { kind: 'claude' | 'codex' }) {
+  const look = 'mr-1 inline-block size-[1.125em] align-[-0.2em] select-none'
+  return kind === 'codex' ? <img src={codexLogo} alt="" aria-hidden draggable={false} className={look} />
+    : <svg viewBox="0 0 24 24" aria-hidden className={look}><path fill="#D97757" d="M21 10.5h3v3h-3v3h-1.5v3H18v-3h-1.5v3H15v-3H9v3H7.5v-3H6v3H4.5v-3H3v-3H0v-3h3v-6h18Zm-15 0h1.5v-3H6Zm10.5 0H18v-3h-1.5z" /></svg>
+}
 
 /** A link always says where it leads. It opens outside: the main process lets only web addresses through. */
 function anchor(href: string | null, url: string): ReactNode {
@@ -18,7 +26,7 @@ function spans(nodes: Inline[], inLink?: boolean): ReactNode[] {
     if (n.t === 'text') return n.v
     if (n.t === 'code') return <code key={i} className="rounded-sm bg-secondary px-1 py-0.5 font-mono text-[0.875em]">{n.v}</code>
     // One piece: the mark never stands at the end of a line without its word.
-    if (n.t === 'program') return <span key={i} className="whitespace-nowrap"><AgentMark kind={n.kind} inText />{n.v}</span>
+    if (n.t === 'program') return <span key={i} className="whitespace-nowrap"><ProgramLogo kind={n.kind} />{n.v}</span>
     if (n.t === 'link') {
       if (inLink) return <span key={i}>{spans(n.c)} ({n.url})</span>
       const label = textOf(n.c)
