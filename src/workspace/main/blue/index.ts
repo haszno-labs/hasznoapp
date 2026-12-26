@@ -3903,9 +3903,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     id, title: 'BLUE használhassa a terminált?', risk: 'high',
     why: blue ? 'BLUE kéri, hogy parancsot futtathasson a gépeden. Csak akkor mondj igent, ha a feladatodhoz kell.' : 'Valaki a gépeden futtatta ezt: blue terminal on. Csak akkor mondj igent, ha te kérted.',
     details: [
-      { label: 'Terminált is használhat', value: 'BLUE látja a sima terminálablakaidat, és parancsot futtathat a gépeden, a te jogaiddal. Minden egyes parancsot előbb te olvasol el és hagysz jóvá.' },
-      ...(blue ? [{ label: 'Az első parancs (külön hagyod jóvá)', value: blue.command }, { label: 'Mappa', value: blue.folder }, { label: 'Mire kell, BLUE szerint', value: blue.why }] : []),
-      { label: 'Kikapcsolás', value: 'Addig marad bekapcsolva, amíg ki nem kapcsolod: az appban, vagy a gépen: blue terminal off' }
+      { label: 'Terminált is használhat', value: 'BLUE látja a sima terminálablakaidat, és parancsot futtathat a gépeden, a te jogaiddal. Minden egyes parancsot előbb te olvasol el és hagysz jóvá. Bekapcsolva marad, amíg ki nem kapcsolod.' },
+      // The phone shows the first three and folds the rest.
+      ...(blue ? [{ label: 'Az első parancs (külön hagyod jóvá)', value: blue.command }, { label: 'Mire kell, BLUE szerint', value: blue.why }, { label: 'Mappa', value: blue.folder }] : []),
+      { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue terminal off' }
     ]
   } : ({
     id, title: 'A telefonod irányíthassa a gépedet?', risk: 'high',

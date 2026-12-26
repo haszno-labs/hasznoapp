@@ -116,7 +116,8 @@ test('from the phone BLUE asks for terminals; the yes switches them on, and the 
   const [card] = r.phone.state!.asks
   assert.deepEqual([card!.title, card!.risk, r.phone.state!.permissions!.terminal], ['BLUE használhassa a terminált?', 'high', false])
   assert.match(card!.why, /^BLUE kéri/)
-  assert.deepEqual(card!.details.slice(1, 4).map((d) => d.value), ['git status', realpathSync(homedir()), RUN.why])
+  assert.deepEqual(card!.details.slice(1, 4).map((d) => d.value), ['git status', RUN.why, realpathSync(homedir())])
+  assert.match(card!.details[0]!.value, /amíg ki nem kapcsolod/)
   assert.equal((await r.state()).machineTerminal, false)
   r.knobs.inbox.push({ id: id(21), kind: 'answer', text: 'yes', shop: null, ask: card!.id })
   await until(t, () => /bekapcsolta a terminált/.test(r.told()))
