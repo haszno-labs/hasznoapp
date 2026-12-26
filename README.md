@@ -102,6 +102,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   Minden egyes parancsot előbb te olvasol el és hagysz jóvá, a **Kérdezés nélkül irányíthat** mellett is; ha BLUE telefonról is irányíthatja a gépet, a telefonon is megteheted. Pontosan a kiírt parancs fut le, egyszer, a te jogaiddal,
   külön „BLUE parancs” tmux-ablakban; a te ablakaidba BLUE nem ír. Ha a parancs jelszót vagy választ kér, azt te írod be abban az ablakban. BLUE megkapja, hogyan ért véget, és az utolsó sorait (a kulcsnak látszó részek nélkül).
   Egyszerre legfeljebb 4 parancsa futhat. A már elindult parancs BLUE leállítása után is fut tovább, az ablakában tudod leállítani. Időzített futásban, és ha egy másik ügynök adta a feladatot, nem kérhet parancsot.
+  **A chatből is bekapcsolható:** ha a telefonon vagy a haszno.com-on olyat kérsz, amihez parancs kell, és a kapcsoló ki van kapcsolva, BLUE egy kártyán kéri a bekapcsolását. Az igen csak a kapcsolóra szól, a parancsot utána külön hagyod jóvá.
+  Ehhez a **Telefonról is irányíthatja a gépet** kapcsolónak már bekapcsolva kell lennie, azt pedig csak a gépnél lehet. Nem után 10 percig nem kérheti újra.
+  Szkriptet és letöltést is így futtat: a szkriptet egészben látod, a fájl a letöltések mappádba kerül, és ami letöltődött, az csak egy újabb, külön jóváhagyott paranccsal indulhat el.
+  Weboldalon (ego-browserben) BLUE nem maga kattint: a feladatot a gép egyik Claude Code ügynökének adja, követi, és képet küld az eredményről.
   Terminálból: `blue terminal` kiírja, be van-e kapcsolva, `blue terminal off` kikapcsolja; a `blue terminal on` csak kér, bekapcsolni a telefonodon tudod, a jóváhagyó kártyán. Ehhez az **Egész gép** és a **Telefonról is elérhető** kapcsoló kell.
 - Ha van a gépen cue, minden Claude Code-nál látja a **cue-profilt és a Claude-fiókot**, az újat pedig a mappa profiljával indítja, menü nélkül. Kérésedre más profillal vagy fiókkal is; ez rajta van a jóváhagyó kártyán.
 - **Több Claude-fiók ([authmux](https://github.com/opencue/authmux)):** ha több fiókkal is be vagy jelentkezve (pl. `claude4`, `claude5`), BLUE látja őket, és azt is, melyik keretéből mennyi fogyott el.

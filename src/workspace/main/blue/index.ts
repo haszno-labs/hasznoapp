@@ -122,6 +122,7 @@ const TOOL_MS = 10 * 60_000
 const OWN_RESULTS = new Set(['remember', 'tell_owner', 'show_drawing', 'show_animation', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
   'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
 /** For BLUE, when the phone closes the computer to it. */
+const OWN_WORDS_ONLY = 'A command can be asked for only in a run the owner has started in their own words.'
 const PHONE_SWITCH = ' The owner can allow this with the switch „Telefonról is irányíthatja a gépet” in BLUE\'s settings, at the computer only. Tell the owner so in one sentence with tell_owner.'
 /** Said once, on the phone too, when BLUE first works on the computer for a run the phone has written into. */
 const WORKED_HERE = 'BLUE a gépeden dolgozik. Amit ettől kezdve ír, azt csak a gépnél olvashatod; itt a jóváhagyást kérő műveleteit látod.'
@@ -1189,7 +1190,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Panels whose command's end BLUE has not been told yet. */
   const awaited = new Set<string>()
   async function terminalCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    if (!mayUseTerminal()) return refused('The owner has not allowed terminals: the switch „Terminált is használhat” in BLUE\'s settings, at the computer only.')
+    if (!mayUseTerminal()) return name === 'run_command' ? askTerminal() : refused('Terminals are switched off, so nothing of them can be seen. If the goal needs a command, call run_command: it says what to do.')
     const m = await machine()
     const inApp = deps.appShells?.() ?? []
     if (name === 'list_terminals') {
@@ -1215,10 +1216,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await m.closeShell(id)
     return ok('Closed.')
   }
+  /** Terminals are off. After a message from the phone BLUE may ask for the switch, as `blue terminal on` does: the yes is the owner's, on the phone.
+   *  Only where the phone leads the computer already, and that is switched on at the computer. */
+  function askTerminal(): ToolResult {
+    const r = open()
+    if (!r.ownWords || r.survey || r.scheduled) return refused(OWN_WORDS_ONLY)
+    if (!afar()) return refused('The owner has not allowed terminals: the switch „Terminált is használhat” in BLUE\'s settings, at the computer. Tell the owner so in one sentence with tell_owner.')
+    try { askGrant('terminal', r.id) } catch (err) {
+      if (!(err instanceof UserError)) throw err
+      return refused(`Terminals are switched off, and the owner cannot be asked now: ${err.message}`)
+    }
+    return ok('Nothing has run: terminals are switched off. The owner now sees a card on the phone that switches them on, for 10 minutes. Go on with what needs no command, then end your turn; do not finish the run. You are told the answer; after a yes send the command again, and the owner decides about that one too.')
+  }
   /** Always asked, whatever else the owner has allowed, and only for a goal in the owner's own words. */
   function askCommand(args: Record<string, unknown>): Promise<ToolResult> | ToolResult {
     const r = open()
-    if (!r.ownWords || r.survey || r.scheduled) return refused('A command can be asked for only in a run the owner has started in their own words.')
+    if (!r.ownWords || r.survey || r.scheduled) return refused(OWN_WORDS_ONLY)
     const command = wholeCommand(args.command)
     const why = visible(cleanText(args.why, 600))
     if (!command) return refused(`command is required: at most ${COMMAND_MAX} characters, with spaces instead of tabs, and without hidden or control characters.`)
@@ -2935,7 +2948,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         // From here its first message may go on (promptHook).
         const r = run()
         if (r) try { writeFileSync(path.join(dirOf(r.id, id), 'ready'), '', { mode: 0o600 }) } catch (err) { main.log('blue: ready', err) }
-        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && mayLeaveShop() ? MACHINE_TOOLS : []), ...(id === BLUE_ID && mayLeaveShop() && mayUseTerminal() ? TERMINAL_TOOLS : []), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && mayLeaveShop() ? [...MACHINE_TOOLS, ...TERMINAL_TOOLS] : []), ...theirs.filter((t) => hasznoToolAllowed(id, t.name))]
       },
       async call(id, name, args) {
         const agent = agentOf(id)
@@ -3300,7 +3313,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Not after a phone message: BLUE's answers go to the phone.
       const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
       const as = from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'schedule' ? fromSchedule : fromOther
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', mayUseTerminal()), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule'), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
     } catch (err) {
       await end()
@@ -3516,8 +3529,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   })
   const loginTimer = setInterval(() => { if (saved.machine && !disposed) void logins.look() }, LOGIN_LOOK_MS)
   loginTimer.unref()
-  /** Any program of this user can ask for a switch: the yes comes from the owner's phone. */
-  function askGrant(what: 'phone' | 'terminal'): string {
+  /** Any program of this user can ask for a switch, and BLUE for the terminal's: the yes comes from the owner's phone. run: the one in which BLUE asks. */
+  function askGrant(what: 'phone' | 'terminal', run?: string): string {
     if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
     if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
     const key = activeAccount()
@@ -3529,8 +3542,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Each new one can bring a notification: a loop of off and on must not ring the phone.
       if (now() < nextGrantAt) throw new UserError('Az előbb már kérted. Próbáld újra egy perc múlva.')
       nextGrantAt = now() + 60_000
-      grant = { id: randomUUID(), account: key, at: now(), what }
+      grant = { id: randomUUID(), account: key, at: now(), what, byBlue: run !== undefined }
     }
+    if (run !== undefined && grant) grant = { ...grant, run }
     phone.poke()
     return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
   }
@@ -3860,9 +3874,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, goals: visible(cleanText(text, GOALS_MAX)) }
     changed()
   })
-  // Only the window calls this: no tool of BLUE, no command of the phone, and the `blue` command only by way of the owner's yes on the phone (grant).
-  /** Asked with `blue phone on` (both phone switches) or `blue terminal on`; it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
-  let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal' } | null = null
+  // Only the window calls this: no command of the phone, and the `blue` command, or BLUE for the terminal, only by way of the owner's yes on the phone (grant).
+  /** Asked with `blue phone on` (both phone switches) or `blue terminal on`, or by BLUE (askTerminal); it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
+  let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal'; /** BLUE asked, not a program on the computer. */ byBlue: boolean; /** The run in which BLUE waits for the answer. */ run?: string } | null = null
   let noGrantUntil = 0, nextGrantAt = 0
   /** As the settings show them, with or without a run. */
   const switches = (): { lead: boolean; words: boolean } => {
@@ -3871,9 +3885,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return { lead, words: lead && saved.machinePhoneWords === key }
   }
   const grantNow = (): typeof grant => grant && now() - grant.at < GRANT_MS && saved.machine && saved.phone && grant.account === activeAccount() ? grant : null
-  const grantAsk = ({ id, what }: NonNullable<typeof grant>): PhoneAsk => what === 'terminal' ? {
+  const grantAsk = ({ id, what, byBlue }: NonNullable<typeof grant>): PhoneAsk => what === 'terminal' ? {
     id, title: 'BLUE használhassa a terminált?', risk: 'high',
-    why: 'Valaki a gépeden futtatta ezt: blue terminal on. Csak akkor mondj igent, ha te kérted.',
+    why: byBlue ? 'BLUE kéri, mert a feladatodhoz parancsot futtatna a gépeden. Csak akkor mondj igent, ha te adtad neki ezt a feladatot.' : 'Valaki a gépeden futtatta ezt: blue terminal on. Csak akkor mondj igent, ha te kérted.',
     details: [
       { label: 'Terminált is használhat', value: 'BLUE látja a sima terminálablakaidat, és parancsot futtathat a gépeden, a te jogaiddal. Minden egyes parancsot előbb te olvasol el és hagysz jóvá.' },
       { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue terminal off' }
@@ -3891,9 +3905,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const asked = grantNow()
     grant = null
     if (!asked) throw new UserError(GONE)
-    if (!yes) { noGrantUntil = now() + GRANT_MS; return }
+    const tellBlue = (text: string): void => { if (asked.run !== undefined && asked.run === run()?.id && blueRuns()) void toldByApp(text) }
+    if (!yes) {
+      noGrantUntil = now() + GRANT_MS
+      return tellBlue('A tulajdonos nem kapcsolta be a terminált, ezért nem futott le semmi. Ne kérd újra.')
+    }
     if (asked.what === 'terminal') {
       setTerminal(true)
+      tellBlue('A tulajdonos bekapcsolta a terminált. Küldd el újra a parancsot (run_command): azt külön hagyja jóvá.')
       main.notify('BLUE', 'BLUE mostantól terminált is használhat. Minden parancs előtt kérdez. Kikapcsolás: BLUE beállításai.')
       return
     }
@@ -4127,7 +4146,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Nothing lies ready to be sent while an agent asks something.
       if (seen?.questions.length) delete view.prompts
       const { lead, words: read } = switches()
-      const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read }
+      const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read, terminal: mayUseTerminal() }
       const done = tasks.done({ run: mine, panels: maySee(), words, kept: r?.keptHere === true && !words })
       const own = words ? ownPulls() : []
       const standings = mine && words ? allRepos.forPhone() : []
