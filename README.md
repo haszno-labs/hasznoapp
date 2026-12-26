@@ -72,6 +72,9 @@ szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
   Ugyanígy zárva vannak az integrációk, a webhookok, az új titkos kulcs készítése és a modulok vagy csomagok bekapcsolása. Az API válaszaiban a kulcsnak látszó mezők értékét az app kitakarja, mielőtt BLUE megkapná. A munkások csak a saját oldalukat érik el.
 - **Több feladat egyszerre:** munka közben is írhatsz újabb, független feladatot; BLUE a futó munka mellett, külön ügynökkel kezdi el. Két ügynök sosem dolgozik ugyanazon az oldalon vagy fájlon,
   és a futás csak akkor zárul le, ha minden ügynök végzett. A végén BLUE legfeljebb három következő üzenetet is felajánlhat: egy kattintás a mezőbe teszi, elküldeni neked kell.
+- **Terméket is bemutat, képpel és videóval:** a Hasznóban lévő valódi adatokból és fotóból indul ki, ebből rajzol vagy animál a chatbe (ez ingyenes, és azonnal megvan), a termék vagy a csomagolás kinézetére pedig több irányt is mutat, ötletként jelölve.
+  Ha valódi mozgás vagy videóhirdetés kell, a termékfotóból **AI-videót** kér a Hasznótól (Higgsfield). Ez kreditbe vagy a havi videókeretbe kerül, ezért előtte mindig jóváhagyást kér. A videó percekig készül: az app figyeli, és magától beteszi a chatbe, az app újraindítása után is, amíg a futás tart.
+  A chatbe legfeljebb 2,5 MB-os videó fér: a nagyobbat az app a gépeden kicsinyíti le, és annak ott nincs hangja. Az eredeti a Haszno **Marketingvideók** oldalán van. Egy korábbi kész videót is megmutat, ha kéred.
 - **A weboldal változásai vázlatba kerülnek.** Közzétenni BLUE csak a jóváhagyásoddal tud, a munkások egyáltalán nem.
 - Ha BLUE bolti adatot (rendelést, üzenetet, ügyfelet) olvasott, onnantól abban a futásban a vázlatba nem kerülhet új külső cím.
 - A csapat látja is, amit csinál: bármikor képet kérhetnek a mentett vázlatról telefonos és asztali méretben. Ehhez az appban be kell jelentkezned.
