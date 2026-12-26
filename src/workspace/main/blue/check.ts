@@ -61,53 +61,75 @@ export function checksOf(rollup: unknown): Checks {
 }
 
 type Gh = (args: string[]) => Promise<string>
-/** Runs of Actions asked about in one call, and for how long; the rest is told as unsure, and the next call goes on from there. */
-const RUNS_MAX = 100
-const RUNS_MS = 8000
-const runLine = line(8)
-/** By repository and job: true when it never began. A finished job does not change, a new try of it is another job, so this is good for ever. */
-const began = new Map<string, boolean>()
-const BEGAN_MAX = 20_000
+/** Questions about failed checks in one call, and for how long; the rest is told as unsure, and the next call goes on from there. */
+const ASKED_MAX = 100
+const ASKED_MS = 8000
+const askLine = line(8)
+/** By repository and job: true when it never began, and when GitHub's own note says it refused to start it. A finished job does not
+ *  change, a new try of it is another job, so these are good for ever. */
+const began = new Map<string, boolean>(), noted = new Map<string, boolean>()
+const KEPT_MAX = 20_000
+function keep(map: Map<string, boolean>, key: string, is: boolean): void {
+  map.set(key, is)
+  if (map.size > KEPT_MAX) map.delete(map.keys().next().value!)
+}
 /** The questions on their way, each with those who still wait for it. */
 const asking = new Map<string, { waiting: (() => boolean)[]; answer: Promise<boolean> }>()
 const jobKey = (repo: string, id: string): string => `${repo.toLowerCase()}#${id}`
 /** The run and the job of a failed check of GitHub Actions in this repository, or null: no other kind is ever left out. */
-function failedJob(repo: string, check: unknown): { run: string; key: string } | null {
+function failedJob(repo: string, check: unknown): { run: string; id: string; key: string } | null {
   const { __typename: kind, status, conclusion, detailsUrl } = (check ?? {}) as Record<string, unknown>
   const m = kind === 'CheckRun' && status === 'COMPLETED' && conclusion === 'FAILURE' && typeof detailsUrl === 'string' ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)\/job\/(\d+)$/.exec(detailsUrl) : null
-  return m && m[1]!.toLowerCase() === repo.toLowerCase() ? { run: m[2]!, key: jobKey(repo, m[3]!) } : null
+  return m && m[1]!.toLowerCase() === repo.toLowerCase() ? { run: m[2]!, id: m[3]!, key: jobKey(repo, m[3]!) } : null
 }
-/** Asks for all jobs of a run at once. A job GitHub refused to start, for example over an unpaid bill, failed without a step and without
- *  a runner. The job has no say in these; the note GitHub leaves on it is no proof, as a job that runs can write the same one.
- *  false: no answer. A job the answer says too little about is not kept, and stays failed; so does all this gh may not see. */
-function askRun(gh: Gh, repo: string, run: string, wanted: () => boolean): Promise<boolean> {
-  const key = `${repo.toLowerCase()}#${run}`, going = asking.get(key)
+/** One GET, the same one only once at a time. false: no answer. What this gh may not see is an answer too, and settles nothing. */
+function askOnce(gh: Gh, url: string, wanted: () => boolean, read: (answer: unknown) => void): Promise<boolean> {
+  const key = url.toLowerCase(), going = asking.get(key)
   if (going) { going.waiting.push(wanted); return going.answer }
   const waiting = [wanted]
-  const answer = runLine(async () => {
+  const answer = askLine(async () => {
     // Its turn came too late: it must not hold up who asks now.
     if (!waiting.some((w) => w())) return false
-    const { jobs } = JSON.parse(await gh(['api', `repos/${repo}/actions/runs/${run}/jobs?filter=all&per_page=100`])) as { jobs?: unknown }
-    for (const j of (Array.isArray(jobs) ? jobs : []) as (Record<string, unknown> | null)[]) {
-      if (j?.status !== 'completed' || j.conclusion !== 'failure' || !Array.isArray(j.steps) || typeof j.runner_id !== 'number' || typeof j.runner_name !== 'string') continue
-      began.set(jobKey(repo, String(j.id)), !j.steps.length && j.runner_id === 0 && j.runner_name === '')
-      if (began.size > BEGAN_MAX) began.delete(began.keys().next().value!)
-    }
+    read(JSON.parse(await gh(['api', url])))
     return true
   }).catch((err: unknown) => { const why = String((err as { stderr?: unknown } | null)?.stderr); return /HTTP 40[34]\b/.test(why) && !/rate limit/i.test(why) }).finally(() => asking.delete(key))
   asking.set(key, { waiting, answer })
   return answer
 }
-/** checksOf for pull requests of one repository, without the checks GitHub never started: those say nothing about the work. What was
- *  skipped beside them (mostly because it waited for one of them) is no result either. */
-export async function checksOn(gh: Gh | null, repo: string, rollups: readonly unknown[]): Promise<Checks[]> {
-  const jobs = rollups.map((rollup) => (Array.isArray(rollup) ? rollup as unknown[] : []).flatMap((check) => { const j = failedJob(repo, check); return j ? [{ check, ...j }] : [] }))
-  const runs = [...new Set(jobs.flat().flatMap((j) => began.has(j.key) ? [] : j.run))].slice(0, RUNS_MAX), answered = new Set<string>()
+/** All jobs of a run at once. A job that never began failed without a step and without a runner, and has no say in these. One the
+ *  answer says too little about is not kept, and stays failed. */
+const askRun = (gh: Gh, repo: string, run: string, wanted: () => boolean): Promise<boolean> => askOnce(gh, `repos/${repo}/actions/runs/${run}/jobs?filter=all&per_page=100`, wanted, (answer) => {
+  const { jobs } = answer as { jobs?: unknown }
+  for (const j of (Array.isArray(jobs) ? jobs : []) as (Record<string, unknown> | null)[]) {
+    if (j?.status !== 'completed' || j.conclusion !== 'failure' || !Array.isArray(j.steps) || typeof j.runner_id !== 'number' || typeof j.runner_name !== 'string') continue
+    keep(began, jobKey(repo, String(j.id)), !j.steps.length && j.runner_id === 0 && j.runner_name === '')
+  }
+})
+/** Why a job never began: an unpaid bill or a limit leaves this one note. A deployment rule that said no is another matter. Only for a
+ *  job without a runner: one that ran can write the same note. */
+const askNote = (gh: Gh, repo: string, id: string, wanted: () => boolean): Promise<boolean> => askOnce(gh, `repos/${repo}/check-runs/${id}/annotations`, wanted, (answer) => {
+  if (!Array.isArray(answer) || !answer.length) return
+  const { message } = (answer[0] ?? {}) as { message?: unknown }
+  keep(noted, jobKey(repo, id), answer.length === 1 && typeof message === 'string' && message.startsWith('The job was not started because'))
+})
+/** Asks about each, within the time; which ones got an answer. */
+async function askAll(list: readonly string[], ask: (x: string, wanted: () => boolean) => Promise<boolean>): Promise<Set<string>> {
+  const answered = new Set<string>()
   let over = false
-  if (gh && runs.length) await inTime(runs, Infinity, RUNS_MS, async (run) => { if (await askRun(gh, repo, run, () => !over) && !over) answered.add(run) })
+  await inTime([...new Set(list)].slice(0, ASKED_MAX), Infinity, ASKED_MS, async (x) => { if (await ask(x, () => !over) && !over) answered.add(x) })
   over = true
+  return answered
+}
+/** checksOf for pull requests of one repository, without the checks that never began: those say nothing about the work. What was
+ *  skipped beside them (mostly because it waited for one of them) is no result either. strict: where something is decided by it, one
+ *  more question for each such check, and only what GitHub itself refused to start is left out. */
+export async function checksOn(gh: Gh | null, repo: string, rollups: readonly unknown[], strict = false): Promise<Checks[]> {
+  const jobs = rollups.map((rollup) => (Array.isArray(rollup) ? rollup as unknown[] : []).flatMap((check) => { const j = failedJob(repo, check); return j ? [{ check, ...j }] : [] })), all = jobs.flat()
+  const runs = gh ? await askAll(all.flatMap((j) => began.has(j.key) ? [] : j.run), (run, wanted) => askRun(gh, repo, run, wanted)) : new Set<string>()
+  const notes = gh && strict ? await askAll(all.flatMap((j) => began.get(j.key) && !noted.has(j.key) ? j.id : []), (id, wanted) => askNote(gh, repo, id, wanted)) : new Set<string>()
   return rollups.map((rollup, i) => {
-    const never = jobs[i]!.filter((j) => began.get(j.key)), unsure = jobs[i]!.filter((j) => !began.has(j.key) && !answered.has(j.run))
+    const never = jobs[i]!.filter((j) => began.get(j.key) && (!strict || noted.get(j.key)))
+    const unsure = jobs[i]!.filter((j) => !began.has(j.key) ? !runs.has(j.run) : strict && began.get(j.key) && !noted.has(j.key) && !notes.has(j.id))
     if (!never.length && !unsure.length) return checksOf(rollup)
     const out = new Set([...never, ...unsure].map((j) => j.check))
     const rest = checksOf((rollup as { conclusion?: string }[]).filter((c) => !out.has(c) && !(never.length && (c.conclusion === 'SKIPPED' || c.conclusion === 'NEUTRAL'))))

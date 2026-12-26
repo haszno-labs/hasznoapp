@@ -1548,7 +1548,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The owner decides knowing it: a check that never ran proves nothing. */
   const checksText = ({ checks, unstarted }: Pull): string => checks === 'no-checks'
     ? unstarted ? `egyetlen ellenőrzés sem futott le rajta: a GitHub ${unstarted} ellenőrzést el sem indított (például kifizetetlen számla miatt)` : 'nincsenek, egyetlen ellenőrzés sem futott le rajta'
-    : `${CHECKS[checks]}${unstarted ? `, de ${unstarted} ellenőrzést a GitHub el sem indított` : ''}`
+    : `${CHECKS[checks]}${unstarted ? `, de ${unstarted} ellenőrzést a GitHub el sem indított (például kifizetetlen számla miatt)` : ''}`
   const REVIEWS: Record<string, string> = { APPROVED: 'jóváhagyva', REVIEW_REQUIRED: 'még nincs meg a kért jóváhagyás', CHANGES_REQUESTED: 'változtatást kértek' }
   /** git and GitHub for BLUE: looking runs at once, a merge only after the owner's yes, whatever else is allowed. */
   async function repoCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {

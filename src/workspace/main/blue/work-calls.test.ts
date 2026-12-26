@@ -587,7 +587,9 @@ test('a pull request whose checks GitHub never started may be merged, and the qu
   const box = mkdtempSync(path.join(tmpdir(), 'hgh-')), gh = path.join(box, 'gh')
   const pull = { number: 7, title: 'Kosár', headRefName: 'kosar', baseRefName: 'main', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: '', updatedAt: '', headRefOid: 'a'.repeat(40), author: { login: 'pelda' }, headRepository: { name: 'szamla' }, headRepositoryOwner: { login: 'pelda' },
     statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/pelda/szamla/actions/runs/1/job/5' }] }
-  writeFileSync(gh, `#!/bin/sh\necho "$1 $2" >> '${box}/asked'\ncase "$1 $2" in\n  api*) echo '${JSON.stringify({ jobs: [{ id: 5, status: 'completed', conclusion: 'failure', steps: [], runner_id: 0, runner_name: '' }] })}' ;;\n  'pr view') echo '${JSON.stringify(pull)}' ;;\n  'pr list') echo '${JSON.stringify([pull])}' ;;\nesac\n`)
+  writeFileSync(gh, `#!/bin/sh\necho "$1 $2" >> '${box}/asked'\ncase "$1 $2" in\n  *annotations) cat '${box}/note' ;;\n  api*) echo '${JSON.stringify({ jobs: [{ id: 5, status: 'completed', conclusion: 'failure', steps: [], runner_id: 0, runner_name: '' }] })}' ;;\n  'pr view') echo '${JSON.stringify(pull)}' ;;\n  'pr list') echo '${JSON.stringify([pull])}' ;;\nesac\n`)
+  const note = (...messages: string[]): void => writeFileSync(path.join(box, 'note'), JSON.stringify(messages.map((message) => ({ annotation_level: 'failure', message }))))
+  note()
   chmodSync(gh, 0o755)
   try {
     await rig(t, true, async (r) => {
@@ -597,6 +599,10 @@ test('a pull request whose checks GitHub never started may be merged, and the qu
       r.knobs.projects = [{ name: 'Bolt', path: folder }]
       const { projects } = JSON.parse(said(await r.tool('list_repos', { project: 'Bolt' }))) as { projects: Record<string, unknown>[] }
       assert.deepEqual([(projects[0]!.pulls as Record<string, unknown>[]).map((p) => [p.checks, p.failed, p.unstarted]), projects[0]!.otherWorkTrees], [[['no-checks', undefined, 1]], [{ folder: path.join(folder, '.worktrees', 'gx'), branch: 'agent/gx', uncommitted: 0 }]])
+      // Without GitHub's own word that it refused to start it, it failed: a deployment rule leaves no steps and no runner either.
+      assert.match(said(await r.tool('merge_pull', { folder, number: 7, why: 'Kész.' })), /1 of its GitHub checks failed\./)
+      assert.equal((await r.asks()).length, 0)
+      note('The job was not started because recent account payments have failed.')
       await r.tool('merge_pull', { folder, number: 7, why: 'Kész.' })
       const [ask] = await r.asks()
       assert.match(ask!.details.find((d) => d.label === 'GitHub-ellenőrzések')!.value, /^egyetlen ellenőrzés sem futott le rajta: a GitHub 1 ellenőrzést el sem indított/)

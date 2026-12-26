@@ -118,8 +118,9 @@ test('checks GitHub never started are no failure, wherever a pull request is loo
   git('remote', 'add', 'origin', 'https://github.com/haszno-labs/fizetes.git')
   const job = (id: number, over: object = {}): object => ({ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://github.com/haszno-labs/fizetes/actions/runs/1/job/${id}`, ...over })
   const p = raw({ statusCheckRollup: [job(1), job(2), { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SKIPPED' }], additions: 1, deletions: 0 })
-  let asked = 0
+  let asked = 0, noted = 0
   const r = createRepo({ git: 'git', env, gh: null, runGh: async (args) => {
+    if (args[1]!.endsWith('/annotations')) { noted++; return JSON.stringify([{ annotation_level: 'failure', message: 'The job was not started because recent account payments have failed.' }]) }
     if (args[0] === 'api') { asked++; return JSON.stringify({ jobs: [1, 2].map((id) => ({ id, status: 'completed', conclusion: 'failure', steps: [], runner_id: 0, runner_name: '' })) }) }
     return JSON.stringify(args[1] === 'list' ? [p] : p)
   } })
@@ -130,7 +131,9 @@ test('checks GitHub never started are no failure, wherever a pull request is loo
   p.statusCheckRollup = [job(1), { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' }]
   assert.deepEqual([(await r.own([repo])).map((x) => x.checks), (await r.open('haszno-labs/fizetes', 5))[0]!.checks], [['no-checks'], 'passed'])
   assert.match(blocker({ ...seen[2]!, checks: 'unsure', unsure: 2 })!, /^GitHub calls 2 of its checks failed, .* Look again in a minute\.$/)
-  assert.equal(asked, 1)
+  // Only the one that may be merged is asked about by the note, and that once.
+  await r.pull(repo, 7)
+  assert.deepEqual([asked, noted], [1, 2])
   // The other guards of a merge stay, and the yes covers what was said of the checks.
   assert.equal(typeof blocker({ ...seen[2]!, review: 'CHANGES_REQUESTED' }), 'string')
   assert.equal(sameAsShown(seen[2]!, { ...seen[2]!, unstarted: undefined }), false)

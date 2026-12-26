@@ -140,6 +140,29 @@ test('a job GitHub never started is left out, by what the job itself cannot writ
   assert.equal(asked.length, 4)
 })
 
+test('where it decides, a job that never got a runner counts as never started only when GitHub says it refused to start it', async () => {
+  const repo = 'pelda/szabaly', bill = { annotation_level: 'failure', message: 'The job was not started because recent account payments have failed.' }
+  const rule = { annotation_level: 'failure', message: 'Branch "x" is not allowed to deploy to production due to environment protection rules.' }
+  const notes: Record<string, unknown> = { 1: [bill], 2: [rule], 3: [bill, rule], 4: [] }, asked: string[] = []
+  const gh = async (args: string[]): Promise<string> => {
+    asked.push(args[1]!)
+    const id = /check-runs\/(\d+)\/annotations$/.exec(args[1]!)?.[1]
+    if (id && !notes[id]) throw new Error('gh')
+    return JSON.stringify(id ? notes[id] : { jobs: [1, 2, 3, 4, 5].map((n) => NEVER(n)) })
+  }
+  const of = async (strict: boolean, ...ids: number[]): Promise<unknown> => (await checksOn(gh, repo, [ids.map((id) => job(repo, id))], strict))[0]
+  // The lists ask no more than before.
+  assert.deepEqual([await of(false, 1, 2), asked.length], [{ state: 'no-checks', failed: 0, unstarted: 2 }, 1])
+  assert.deepEqual(await of(true, 1), { state: 'no-checks', failed: 0, unstarted: 1 })
+  assert.deepEqual(await of(true, 1, 2), { state: 'failed', failed: 1, unstarted: 1 })
+  assert.deepEqual([await of(true, 3), await of(true, 4)], [{ state: 'failed', failed: 1 }, { state: 'failed', failed: 1 }])
+  assert.deepEqual(await of(true, 1, 5), { state: 'unsure', failed: 0, unstarted: 1, unsure: 1 })
+  // What was read is kept; an empty answer and a fault are not.
+  const before = asked.length
+  await of(true, 1, 2, 3, 4, 5)
+  assert.deepEqual(asked.slice(before), [4, 5].map((id) => `repos/${repo}/check-runs/${id}/annotations`))
+})
+
 test('an empty answer and a fault are not kept for good; what GitHub will not show stays failed', async () => {
   let answer = async (): Promise<string> => '{"jobs":[]}'
   const of = async (): Promise<unknown> => (await checksOn(() => answer(), 'pelda/ures', [[job('pelda/ures', 1)]]))[0]

@@ -37,7 +37,7 @@ export interface Pull {
   mergeable: string
   checks: Checks['state']
   failed: number
-  /** So many never began, as GitHub refused to start them: no result of any kind. */
+  /** So many failed without ever having begun: no result of any kind. */
   unstarted?: number
   /** So many are called failed, and whether they ever began is not known yet. */
   unsure?: number
@@ -103,7 +103,7 @@ export function blocker(p: Pull): string | null {
   if (p.mergeable === 'CONFLICTING') return 'It conflicts with its base branch.'
   if (p.mergeable !== 'MERGEABLE') return 'GitHub has not worked out yet whether it can be merged. Look again in a minute.'
   if (p.checks === 'failed') return `${p.failed} of its GitHub checks failed.`
-  if (p.checks === 'unsure') return `GitHub calls ${p.unsure} of its checks failed, and gave no answer in time on whether they ever began. Look again in a minute.`
+  if (p.checks === 'unsure') return `GitHub calls ${p.unsure} of its checks failed, and gave no answer in time on whether and why they never began. Look again in a minute.`
   if (p.checks === 'pending') return 'Its GitHub checks are still running.'
   if (p.review === 'CHANGES_REQUESTED') return 'A reviewer has asked for changes.'
   if (!/^[0-9a-f]{40}$/.test(p.head)) return 'GitHub did not say which commit it stands on.'
@@ -121,6 +121,7 @@ export function createRepo(deps: GhDeps & { git: string }): {
   /** The newest open pull requests of "owner/name", at most so many. */
   open(repo: string, most: number): Promise<Pull[]>
   pulls(folder: string, state: 'open' | 'merged' | 'closed'): Promise<{ repo: string; pulls: Pull[] }>
+  /** One, before it is merged: the strict look at its checks. */
   pull(folder: string, number: number): Promise<{ repo: string; pull: Pull }>
   /** The owner's own open pull requests in the repositories of these folders, the newest change first. */
   own(folders: readonly string[]): Promise<OwnPull[]>
@@ -212,7 +213,7 @@ export function createRepo(deps: GhDeps & { git: string }): {
     async pull(folder, number) {
       const repo = await github(folder)
       const raw = (parsed(await ask(['pr', 'view', `--repo=${repo}`, '--json', FIELDS, '--', String(number)])) ?? {}) as Record<string, unknown>
-      const pull = pullOf(raw, (await checksOn(gh, repo, [raw.statusCheckRollup]))[0]!)
+      const pull = pullOf(raw, (await checksOn(gh, repo, [raw.statusCheckRollup], true))[0]!)
       if (pull.number !== number) throw new RepoError('GitHub answered about another pull request.')
       return { repo, pull }
     },
