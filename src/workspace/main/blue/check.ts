@@ -183,7 +183,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     if (pr?.state === 'CLOSED') return none('no-pr')
     // Checks of another commit say nothing about this work.
     if (pr?.headRefOid !== head) return none('stale')
-    return (await checksOn(runGh, repo, [pr.statusCheckRollup]))[0]!
+    return (await checksOn(runGh, repo, [pr.statusCheckRollup], true))[0]!
   }
 
   const unchecked = (why: string, line: string): Checked => ({ check: { ok: null, files: 0, text: `${why} A munkát nem tudtam ellenőrizni.` }, line: `Check not possible: ${line}. Nothing is verified; do not call it done on the agent's word alone.` })

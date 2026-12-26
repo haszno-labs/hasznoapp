@@ -15,7 +15,7 @@ const PROJECTS_MAX = 50
 const GIT_AT_ONCE = 4
 /** Each repository is one question to GitHub. */
 const ASKED_MAX = 20
-const ASKED_AT_ONCE = 10
+const ASKED_AT_ONCE = 6
 /** For all of them together; Claude Code waits a minute for a tool. */
 const GIT_MS = 15_000, GITHUB_MS = 25_000
 /** Of that, for the uncommitted files in the work trees of one project. */

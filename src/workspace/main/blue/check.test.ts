@@ -90,8 +90,13 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   assert.equal((await checker.check(mark)).check.ok, false)
   pr([{ status: 'IN_PROGRESS', conclusion: '' }])
   assert.equal((await checker.check(mark)).check.ok, null)
-  // One GitHub never started is no result: nothing speaks against the work, and it is said.
-  answer = () => asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(1)] }) : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 1)] })
+  // One GitHub never started is no result: nothing speaks against the work, and it is said. One a deployment rule refused is a failure.
+  let note = 'Not allowed to deploy to production due to environment protection rules.'
+  answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(3)] })
+    : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 3)] })
+  assert.equal((await checker.check(mark)).check.ok, false)
+  note = 'The job was not started because recent account payments have failed.'
+  answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(1)] }) : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 1)] })
   const never = await checker.check(mark)
   assert.equal(never.check.ok, true)
   assert.match(never.check.text, /1 GitHub-ellenőrzést a GitHub el sem indított/)
