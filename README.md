@@ -289,7 +289,9 @@ neve az app adataiból kimarad, és a szövegedből is elrejti, ami kulcsnak vag
 kéred, és te mented el.
 
 **A beállítások fájlja** olvasható JSON, a saját szövegeiddel (célok, receptek, feladatok): csak annak add oda, akinek megmutatnád. Kulcs, jelszó, belépés, BLUE jegyzetei,
-engedélyei és a beszélgetések nincsenek benne. Betöltéskor az app úgy kezeli, mint egy idegen fájlját: amit nem ismer, eldobja, a belépést csak szigoríthatja, a
+engedélyei, a nyomtatód neve és a beszélgetések nincsenek benne. Ha a szövegeidben e-mail-cím, telefonszám, lakcím vagy felhasználónevet tartalmazó útvonal van, mentés előtt
+felsorolja, hol, és te döntöd el, hogy ezeket elrejti, vagy az egész tételt kihagyja. Neveket nem ismer fel. Betöltéskor az app úgy kezeli, mint egy idegen fájlját: amit nem ismer, eldobja, a belépést csak szigoríthatja, az automatikus frissítést nem
+kapcsolhatja ki, és béta csatornára sem válthat, a
 meglévő receptjeidet és feladataidat nem írja felül. A céljaid helyére csak akkor kerülnek a fájlban lévők, ha BLUE beállításaiban elfogadod őket. A betöltött recept idegen szövegnek számít, amíg át nem írod, a betöltött időzített feladat pedig bekapcsolás után is a szigorúbb szabályok szerint fut, mintha BLUE mások szövegét is látta volna.
 
 ## Fejlesztés
