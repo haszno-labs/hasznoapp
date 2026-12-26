@@ -4,6 +4,8 @@ import { Check, X } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
+import { rowsOf } from '../../levels'
+import { Levels, More } from './Levels'
 import { SIZES, THEMES, look, setLook, type TextSize, type Theme } from './look'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
 import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
@@ -17,6 +19,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
         <IconBtn label="Bezárás" onClick={onClose}><X /></IconBtn>
       </header>
       <div className="min-h-0 divide-y divide-border overflow-y-auto px-5">
+        {state.supported && <Levels state={state} onError={onError} />}
         {state.supported && <MachineSwitch state={state} onError={onError} />}
         <Reconnect state={state} onError={onError} />
         {state.supported && <PhoneSwitch state={state} onError={onError} />}
@@ -68,17 +71,20 @@ function Choice<T extends string>({ label, name, value, options, words, onChange
 
 function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError }) {
   const set = (on: boolean, free: boolean): void => void api.blue.machine(on, free).catch(onError)
+  /** The one switch that makes „Önálló” of it asks twice, as the level does. */
+  const [sure, setSure] = useState(false)
   return <div className="py-4">
     <label className="flex cursor-pointer items-start gap-4">
       <span className="min-w-0 flex-1"><span className="font-medium">Egész gép</span>
-        <span className="mt-1 block text-muted-foreground">BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat. Üzenhet nekik, új ügynököt indíthat, megállíthatja őket, és bezárhatja, amit ő nyitott. Ők pedig a <code className="font-mono text-xs">blue</code> paranccsal adhatnak neki feladatot. A bekapcsolás a következő indításkor lép életbe, a kikapcsolás azonnal.</span></span>
-      <Switch checked={state.machine} onChange={(e) => set(e.target.checked, false)} />
+        <span className="mt-1 block text-muted-foreground">BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat. Üzenhet nekik, új ügynököt indíthat, megállíthatja őket, és bezárhatja, amit ő nyitott. Ők pedig a <code className="font-mono text-xs">blue</code> paranccsal adhatnak neki feladatot. A bekapcsolás a következő indításkor lép életbe, a kikapcsolás azonnal.{state.looksOnly && ' A „Csak néz” szinten zárva van: előbb válassz fent másikat.'}</span></span>
+      <Switch checked={state.machine} disabled={state.looksOnly} onChange={(e) => set(e.target.checked, false)} />
     </label>
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Kérdezés nélkül irányíthat</span>
-        <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet, indítást és megállítást te hagysz jóvá. Bekapcsolva BLUE magától indít, megállít és üzen. Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat. Az ügynökök parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
-      <Switch checked={state.machineFree} onChange={(e) => set(true, e.target.checked)} />
+        <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet, indítást és megállítást te hagysz jóvá. Bekapcsolva BLUE magától indít külön munkafában, megállít és üzen. Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat, és minden szinten megkérdez, ha közzétételről, fizetésről, törlésről, rendelésről, vevőnek szánt üzenetről vagy kód feltöltéséről van szó. Az ügynökök parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
+      <Switch checked={state.machineFree} onChange={(e) => e.target.checked ? setSure(true) : set(true, false)} />
     </label>}
+    {sure && <More title="Kérdezés nélkül irányíthat?" rows={rowsOf({ ...state, machineFree: false }, 'free').filter((r) => r.key === 'machineFree')} busy={false} onNo={() => setSure(false)} onYes={() => { setSure(false); set(true, true) }} />}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Másik Claude-fiókodat is használhatja kérdezés nélkül</span>
         <span className="mt-1 block text-muted-foreground">Ha az alapértelmezett Claude-fiókod kerete fogytán van, BLUE az új ügynököt egy másik fiókoddal indítja, amelyikkel ezen a gépen az authmuxban már be vagy jelentkezve. A fiók miatt nem kérdez, a beszélgetésben megírja, melyikre váltott és miért. Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik.</span>

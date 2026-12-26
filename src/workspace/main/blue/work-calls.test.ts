@@ -544,7 +544,8 @@ test('a task that has ended in a work tree is listed under the project the tree 
   await r.call('blue.phone', true)
   await until(t, () => r.phone.state?.panels?.some((p) => p.name === 'Sajat' && p.state === 'working') === true)
   r.knobs.agents = r.knobs.agents.map((a) => a.title === 'Sajat' ? { ...a, state: 'idle' } : a)
-  await until(t, () => r.phone.state?.done?.some((d) => d.name === 'Sajat') === true)
+  // The app looks at the panels every few seconds, and twice.
+  await until(t, () => { r.knobs.skew += 100; return r.phone.state?.done?.some((d) => d.name === 'Sajat') === true })
   assert.equal(r.phone.state!.done!.find((d) => d.name === 'Sajat')!.project, 'bolt')
   await r.call('blue.phone', false)
 }))

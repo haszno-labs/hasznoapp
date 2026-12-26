@@ -7,6 +7,7 @@ import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
+import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
 import type { ApprovalFrom, BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
@@ -22,7 +23,8 @@ import { createCollide, createSafeGit, type Places } from './collide'
 import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type Shrink } from './made-video'
 import { createApprovals } from './approvals'
-import { BECAUSE, freeLook, givenTo, mayGoFree, needsOwner, NOT_APART, ON_ITS_OWN } from './needs-owner'
+import { createLevelChange } from './level-change'
+import { BECAUSE, closedToLooking, freeLook, givenTo, LOOKS_ONLY, LOOKS_ONLY_PROMPT, mayGoFree, needsOwner, NOT_APART, ON_ITS_OWN } from './needs-owner'
 import { chargedBy, createSpending, thoughtOf } from './spent'
 import { createTrace, howEnded, NOT_WRITTEN } from './trace'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
@@ -433,7 +435,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -2766,7 +2768,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (page.isError || foreign) return refused(`Refused: ${foreign ?? 'the page'} was not found on your page "${agent.page}".`)
       }
       // In line: a page this run makes is its own only once that save is through.
-      const no = drafts ? run()?.id !== runId || !blueRuns() ? 'This run is over.' : teamDraftRefusal(name, verdict.args, ownSaves(runId)) : null
+      const no = saved.looksOnly ? LOOKS_ONLY : drafts ? run()?.id !== runId || !blueRuns() ? 'This run is over.' : teamDraftRefusal(name, verdict.args, ownSaves(runId)) : null
       if (no) return refused(no)
       const alone = verdict.args.dryRun === true ? undefined : trace.timed(agent.page ?? saveLabel(name, verdict.args), name)
       if (alone === null) return refused(NOT_WRITTEN)
@@ -2846,6 +2848,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     // Whatever the server calls the generic tool, a change through it is a change, and so is what may spend credits.
     if (freeLook(tool, args)) return callShop(name, args)
+    if (saved.looksOnly) return refused(LOOKS_ONLY)
     if (r.survey && !r.drafts) return refused('This run only looks. Put it on the owner\'s list with suggest.')
     // Before anything is looked up for an ask that will not come.
     if (r.drafts && !savesTimedDraft(tool, args, ownSaves(r.id))) return refused(NO_ASK)
@@ -2912,6 +2915,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   function saveDraft(runId: string, tool: ToolDef, args: Record<string, unknown>): Promise<ToolResult> {
     const job = writing.then(async () => {
       if (run()?.id !== runId || !blueRuns()) return refused('This run is over.')
+      if (saved.looksOnly) return refused(LOOKS_ONLY)
       const alone = trace.timed(titleOf(tool), tool.name)
       if (alone === null) return refused(NOT_WRITTEN)
       if (tool.name.startsWith('haszno_webshop_')) markShop()
@@ -2941,7 +2945,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const webshop = ask.tool.startsWith('haszno_webshop_')
     // In line with the draft writes: each of those saves the whole draft.
     const job = writing.then(async () => {
-      if (run()?.id !== what.run || !blueRuns()) throw new UserError(GONE)
+      if (run()?.id !== what.run || !blueRuns() || saved.looksOnly) throw new UserError(GONE)
       // The generic call can write into the draft as well.
       if (webshop || isApiChange(ask.tool, args)) markShop()
       return callShop(ask.tool, args)
@@ -3016,7 +3020,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         // Before the answer exists: from here on BLUE has seen what others wrote.
         if (id === BLUE_ID && !OWN_RESULTS.has(name)) heardOthers()
         try {
-          const own = await teamCall(agent, name, typeof args === 'object' && args !== null ? args as Record<string, unknown> : {})
+          const own = saved.looksOnly && closedToLooking(name) ? refused(LOOKS_ONLY) : await teamCall(agent, name, typeof args === 'object' && args !== null ? args as Record<string, unknown> : {})
           const result = own ?? await hasznoCall(agent, name, args)
           if (result.isError) reporter.note(whose, { kind: 'refused', target: name, who })
           step.output = stepWords(result.content.flatMap((c) => c.text ?? []).join('\n'))
@@ -3359,7 +3363,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // The yes as it stands now, for the words and the webshop this run has. Without the version it began from there is neither
       // "before and after" nor an undo: then it only looks.
       const allowed = !!still && mayDraft(still) && still.drafts === timed!.drafts
-      const drafts = allowed && !!before && before.slug === still.shop
+      const drafts = allowed && !saved.looksOnly && !!before && before.slug === still.shop
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
@@ -3370,14 +3374,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       sent = writeDown(sent)
       note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
       if (photo) pictures.save(open().id, photo.id, photo.jpeg)
-      if (allowed && !drafts) note('app', 'owner', 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
+      if (allowed && !drafts) note('app', 'owner', saved.looksOnly ? 'BLUE a „Csak néz” szinten van, ezért ez a futás csak körülnéz.' : 'A Haszno most nem adta meg a vázlat állapotát, ezért ez a futás csak körülnéz.')
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
       // Not after a phone message: BLUE's answers go to the phone.
       const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
       const as = from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'schedule' ? fromSchedule : fromOther
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', mayUseTerminal(), drafts), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', mayUseTerminal(), drafts) + (saved.looksOnly ? LOOKS_ONLY_PROMPT : ''), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
     } catch (err) {
       await end()
@@ -3640,6 +3644,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   if (saved.machine) void applySwitch().catch(() => undefined)
   async function setMachine(on: boolean, free: boolean): Promise<void> {
+    if (on && saved.looksOnly) throw new UserError('A „Csak néz” szinten BLUE a gépedet sem irányíthatja. Előbb válassz másik szintet.')
     saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machineAccounts: on === true ? saved.machineAccounts : null, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
     if (!saved.machine) {
       outside = 0
@@ -3945,6 +3950,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed()
   }
   main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
+  // ── The three levels (levels.ts) ────────────────────────────────────────
+
+  const switchesNow = (): Switches => {
+    const { lead, words } = switches()
+    return { looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineTerminal: mayUseTerminal(), machineAccounts: anyAccount(), machineAnswers: saved.machine && saved.machineAnswers, machinePhone: lead, machinePhoneWords: words, machinePhonePicks: picks() }
+  }
+  async function setLevel(level: BlueLevel): Promise<void> {
+    const next = LEVEL_SWITCHES[level], before = switchesNow(), more = raises(before, level)
+    const entry = more ? trace.answered({ title: `BLUE szintje: ${LEVEL_WORD[level]}`, why: LEVEL_ABOUT[level], details: rowsOf(before, level).map((x) => ({ label: x.name, value: `${x.on ? 'Be' : 'Ki'}. ${x.text}` })), after: 'Ha igent mondasz, BLUE kapcsolói így állnak be.' }, true, 'computer') : undefined
+    // First what stands in the state: from here on every call goes by it.
+    saved = { ...saved, looksOnly: next.looksOnly, machineAccounts: null, machineAnswers: false, machineTerminal: false, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null }
+    dropAnswers()
+    dropAsks((a) => a.kind === 'haszno' ? next.looksOnly : a.kind === 'machine' && a.action === 'command')
+    if (before.machine && !next.machine) await stopOwn()
+    if (next.looksOnly) for (const a of run() ? activeWorkers(run()!) : []) await stopWorker(a).catch((err) => main.log('blue: level', err))
+    await setMachine(next.machine, next.machineFree)
+    trace.outcome(entry, 'done')
+    if (blueRuns()) void toldByApp(next.looksOnly ? 'A tulajdonos a „Csak néz” szintre állított: mostantól csak nézhetsz, válaszolhatsz és javasolhatsz. A csapatod leállt, a függő kéréseid lekerültek.' : `A tulajdonos a(z) „${LEVEL_WORD[level]}” szintre állított.${next.machine ? '' : ' A gép többi ügynökéhez most nem férsz hozzá.'}`)
+  }
+  /** What BLUE has started works for nobody any more: one Esc each, their panels stay open. */
+  async function stopOwn(): Promise<void> {
+    try {
+      const m = await machine()
+      for (const a of await m.list()) if (a.own && a.state === 'working') await m.interrupt(a.id).catch((err) => main.log('blue: level', err))
+    } catch (err) { main.log('blue: level', err) }
+  }
+  const levels = createLevelChange({ now: switchesNow, apply: setLevel, clock: now })
+  main.handle('blue.level', async (level): Promise<{ id: string } | null> => { await ready; return levels.ask(level) })
+  main.handle('blue.levelYes', async (id): Promise<void> => { await ready; await levels.yes(id) })
   main.handle('blue.approvals', async (): Promise<BlueApprovals> => { await ready; return approvals.view(activeAccount()) })
   main.handle('blue.approvalsClear', async (): Promise<void> => { await ready; approvals.clear(activeAccount()) })
   main.handle('blue.spent', async (): Promise<BlueSpent> => { await ready; return spending.sums(activeAccount()) })

@@ -7,7 +7,7 @@ import { farOf } from './far'
 import { parseSaved } from './logic'
 import { accountName, withoutPlaces } from './outward'
 import { createPhone, fitState, phoneView, type PhoneState } from './phone'
-import { agent, rig, skip, until, type Rig } from './rig.test'
+import { agent, repoIn, rig, skip, until, type Rig } from './rig.test'
 import { createTasks, DONE_SENT, folderName, pick, workOf, type DoneTask } from './tasks'
 
 const at = '2026-12-25T10:00:00.000Z'
@@ -209,8 +209,9 @@ async function link(t: Parameters<typeof until>[0], r: Rig): Promise<void> {
 
 test('the owner stops one of two from the phone: it is listed as stopped, the other goes on', { skip }, (t) => rig(t, true, async (r) => {
   await r.tool('start_agent', { name: 'Főoldal', page: 'home', task: 'Új cím' })
-  await r.tool('start_machine', { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd' })
-  await r.tool('start_machine', { kind: 'claude', folder: '/tmp/bolt', name: 'Tesztelő', task: 'Teszteld' })
+  const folder = repoIn(r)
+  await r.tool('start_machine', { kind: 'claude', folder, name: 'Javító', task: 'Javítsd' })
+  await r.tool('start_machine', { kind: 'claude', folder, name: 'Tesztelő', task: 'Teszteld' })
   // Without its process the next agent in the same panel would look like this one.
   r.knobs.agents = r.knobs.agents.map((a) => a.title === 'Agent 1' ? { ...a, pid: undefined } : a.title === 'Tesztelő' ? { ...a, account: 'claude4' } : a)
   await link(t, r)

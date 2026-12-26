@@ -322,6 +322,9 @@ test('from an agent\'s branch to the phone, still there after the end, and gone 
     const asked = (): string => { try { return readFileSync(log, 'utf8') } catch { return '' } }
     await rig(t, true, async (r) => {
       assert.equal((await r.tool('start_machine', { kind: 'claude', folder: repo, name: 'Javító', task: 'Javítsd' })).isError, undefined)
+      // Without a commit there is no work tree of its own: that takes the owner's yes.
+      await r.call('blue.answer', (await r.asks())[0]!.id, true)
+      await until(t, () => r.did('open').length === 1)
       await r.tool('tell_owner', { text: `Kész: ${link(4)}, és nem a miénk: ${link(5, 'idegen/tarolo')}` })
       await r.call('blue.machinePhone', true)
       await r.call('blue.phone', true)

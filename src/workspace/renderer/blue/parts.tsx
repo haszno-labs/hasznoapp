@@ -1,6 +1,6 @@
 // Small pieces shared by BLUE's screens.
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
-import { ArrowUp, Check, Copy, Hourglass, Monitor, Smartphone, Sunrise } from 'lucide-react'
+import { ArrowUp, Check, Copy, Eye, Hourglass, Monitor, Smartphone, Sunrise } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { Button, IconButton, cx } from '../shell/ui'
 import { appendHeard, mayTakeFocus } from './notes'
@@ -32,6 +32,7 @@ export function Flags({ state, onSettings }: { state: BlueState; onSettings: () 
   const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs hover:bg-secondary [&_svg]:size-4'
   return <>
     {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={onSettings} className={cx(chip, 'text-muted-foreground')}><Sunrise aria-hidden /><span className="max-[1439px]:hidden">Reggeli átnézés</span></button>}
+    {state.looksOnly && <button type="button" aria-label="Csak néz: beállítás" title="BLUE most csak néz: semmin nem változtat" onClick={onSettings} className={cx(chip, 'text-busy')}><Eye aria-hidden /><span className="max-sm:hidden">Csak néz</span></button>}
     {state.machine && <button type="button" aria-label={state.machineFree ? 'Egész gép, kérdezés nélkül: beállítás' : 'Egész gép beállítása'} title={state.machineFree ? 'Egész gép, kérdezés nélkül irányíthat' : 'Egész gép'} onClick={onSettings}
       className={cx(chip, state.machineFree ? 'text-busy' : 'text-muted-foreground')}><Monitor aria-hidden /><span className="max-[1439px]:hidden">{state.machineFree ? 'Egész gép, kérdezés nélkül' : 'Egész gép'}</span></button>}
     {state.phone.on && <button type="button" aria-label={phoneDown ? 'Telefon: nincs kapcsolat, beállítás' : 'Telefonos elérés beállítása'} title={state.phone.note ?? PHONE_LINK[state.phone.link]} onClick={onSettings}

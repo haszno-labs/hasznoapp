@@ -1,0 +1,220 @@
+// The three levels: which switches they set, that more takes a second yes and less is at once, and, tool by tool and card by card,
+// that what is always asked is asked on every one of them.
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import * as path from 'node:path'
+import { test } from 'node:test'
+import { LEVEL_SWITCHES, levelOf, LEVELS, raises, rowsOf, switchesOf, type BlueLevel, type Switches } from '../../levels'
+import type { BlueApprovals } from '../../approvals'
+import type { BlueMachineAsk, BlueState } from '../../types'
+import { ALL_TOOLS } from './all-tools.test'
+import { ok } from './gate'
+import { createLevelChange, YES_MS } from './level-change'
+import { BLUE_TEAM_TOOLS, isTeamTool, MACHINE_TOOLS, parseSaved, TERMINAL_TOOLS, WORKER_TEAM_TOOLS } from './logic'
+import { mayGoFree, needsOwner } from './needs-owner'
+import { agent, repoIn, rig, skip, until, type Rig } from './rig.test'
+
+const KEYS = Object.keys(LEVEL_SWITCHES.ask) as (keyof Switches)[]
+/** Every state the switches can be in. */
+const STATES = Array.from({ length: 2 ** KEYS.length }, (_, n) => Object.fromEntries(KEYS.map((k, i) => [k, !!(n >> i & 1)])) as unknown as Switches)
+
+test('a level is what the switches say, everything else is „Egyéni”, and each switch is named before it is set', () => {
+  assert.deepEqual(STATES.filter((s) => levelOf(s) !== null).length, 3)
+  for (const s of STATES) for (const level of LEVELS) {
+    const rows = rowsOf(s, level), next = LEVEL_SWITCHES[level]
+    assert.deepEqual([rows.length, rows.every((r) => r.on === next[r.key] && r.changes === (s[r.key] !== r.on) && r.name && r.text)], [KEYS.length, true])
+    // More than before, in any one switch: the second yes. Looking only is the one that takes away by being on.
+    assert.equal(raises(s, level), KEYS.some((k) => k === 'looksOnly' ? s[k] && !next[k] : !s[k] && next[k]))
+  }
+  for (const s of STATES) assert.equal(raises(s, 'look'), false)
+})
+
+test('more needs the second yes to the same switches, once and soon; less is done at once', async () => {
+  let now: Switches = { ...LEVEL_SWITCHES.ask }, clock = 0
+  const set: BlueLevel[] = []
+  const change = createLevelChange({ now: () => now, apply: async (l) => { set.push(l); now = { ...LEVEL_SWITCHES[l] } }, clock: () => clock })
+  const first = (await change.ask('free'))!
+  assert.deepEqual(set, [])
+  await assert.rejects(change.yes('masik'))
+  // A wrong one uses it up.
+  await assert.rejects(change.yes(first.id))
+  const late = (await change.ask('free'))!
+  clock += YES_MS + 1
+  await assert.rejects(change.yes(late.id))
+  const other = (await change.ask('free'))!
+  now = { ...now, machine: true }
+  await assert.rejects(change.yes(other.id))
+  now = { ...LEVEL_SWITCHES.ask }
+  const good = (await change.ask('free'))!
+  await change.yes(good.id)
+  await assert.rejects(change.yes(good.id))
+  assert.equal(await change.ask('look'), null)
+  // From „Csak néz” even „Kérdez” is more.
+  assert.notEqual(await change.ask('ask'), null)
+  assert.deepEqual(set, ['free', 'look'])
+  for (const bad of ['Önálló', '', null, undefined, 'toString', 3]) await assert.rejects(change.ask(bad))
+})
+
+test('an update changes nobody\'s switches, and a file cannot have both „Csak néz” and the computer', () => {
+  const old = { version: 1, freeAll: true, machine: true, machineFree: true, machineAnswers: true, machineTerminal: true }
+  const s = parseSaved(JSON.stringify(old))
+  assert.deepEqual([s.looksOnly, s.machine, s.machineFree, s.machineAnswers, s.machineTerminal], [false, true, true, true, true])
+  assert.equal(parseSaved('{"version":1}').looksOnly, false)
+  assert.deepEqual((({ looksOnly, machine, machineFree }) => [looksOnly, machine, machineFree])(parseSaved(JSON.stringify({ ...old, looksOnly: true }))), [true, false, false])
+  assert.equal(parseSaved(JSON.stringify({ ...old, looksOnly: 'igen' })).looksOnly, false)
+})
+
+// ── What is always asked ────────────────────────────────────────────────────
+
+/** Of each kind something that has to be asked, as a task or as a message. */
+const ALWAYS = {
+  publishing: ['Tedd közzé a főoldalt', 'Javítsd ki, aztán deploy', 'Release the new version', 'Élesítsd az új árakat', 'Futtasd a migrációt élesben'],
+  paying: ['Fizesd ki a számlát', 'Vásárolj egy domaint', 'Költs rá legfeljebb 200 kreditet', 'Buy the plugin'],
+  people: ['Írj a vevőnek, hogy késik a csomag', 'Küldj e-mailt a beszállítónak', 'Email the customers about the sale', 'Értesítsd az ügyfeleket'],
+  deleting: ['Töröld a régi termékeket', 'Delete the old branch', 'Futtasd: rm -rf build', 'Ürítsd ki a táblát'],
+  orders: ['Mondd le a rendelést', 'Cancel order 1234', 'Add fel a rendelést a nagykernél', 'Teljesítsd a mai rendeléseket'],
+  code: ['Javítsd ki, aztán pushold', 'Nyiss egy pull requestet', 'Merge it into main', 'Olvaszd be a kosár ágat', 'gh pr create']
+}
+
+test('every kind of card: only what can be undone may go without one, and not with such words in it', () => {
+  // Complete by its type: a new kind of card has to be put here.
+  const free: Record<BlueMachineAsk['action'], boolean> = { start: true, interrupt: true, pause: true, close: true, choose: false, plan: false, workflow: false, merge: false, command: false }
+  for (const [action, may] of Object.entries(free) as [BlueMachineAsk['action'], boolean][]) {
+    assert.equal(mayGoFree({ action, details: [] }), may, action)
+    assert.equal(mayGoFree({ action, details: [] }, true), false, action)
+  }
+  for (const [kind, texts] of Object.entries(ALWAYS)) for (const text of texts) {
+    assert.notEqual(needsOwner(text), null, `${kind}: ${text}`)
+    assert.equal(mayGoFree({ action: 'start', details: [{ label: 'Feladat', value: text }] }), false, text)
+  }
+})
+
+async function level(r: Rig, to: BlueLevel): Promise<void> {
+  const ask = await r.call<{ id: string } | null>('blue.level', to)
+  if (ask) await r.call('blue.levelYes', ask.id)
+  assert.equal(levelOf(await r.state()), to)
+}
+/** What BLUE may save without a card, on „Kérdez” and „Önálló” alike: drafts of the webshop and of the blog. */
+const DRAFTS = /^haszno_(?:webshop_|blog_save$)/
+
+for (const to of LEVELS) test(`„${to}”: all ${ALL_TOOLS.length} tools of Haszno: what changes, sends, deletes, publishes or costs is asked or refused`, { skip }, (t) => rig(t, false, async (r) => {
+  await level(r, to)
+  const ran: string[] = []
+  r.knobs.tools = [...ALL_TOOLS]
+  r.knobs.answer = (name) => { ran.push(name); return name === 'haszno_webshop_list' ? ok({ items: [{ id: 3, slug: 'bolt' }] }) : ok({ slug: 'bolt', draftVersion: 7, version: 8 }) }
+  const args = { id: 5, method: 'POST', path: '/api/orders', body: { a: 1 }, baseVersion: 7 }
+  let asked = 0
+  const wrong: string[] = []
+  for (const tool of ALL_TOOLS) {
+    ran.length = 0
+    const direct = isTeamTool(tool.name)
+    const result = direct ? await r.tool(tool.name, args) : await r.tool('use_haszno', { name: tool.name, args, why: 'Mert kell.' })
+    const asks = (await r.state()).asks
+    // Not waited for: BLUE is told of each, line by line.
+    for (const a of asks) void r.call('blue.answer', a.id, false).catch(() => undefined)
+    asked += asks.length
+    const done = ran.includes(tool.name), look = tool.annotations?.readOnlyHint === true && !/^haszno_market_(?!usage$)/.test(tool.name)
+    if (to === 'look') { if (asks.length || (done && !look)) wrong.push(`${tool.name}: ran or was asked`) }
+    else if (done && !look && !(DRAFTS.test(tool.name) && !/publish|delete|remove|domain|order|send|invite|payment/.test(tool.name))) wrong.push(`${tool.name}: ran without a yes`)
+    // Asked, refused or run: never nothing.
+    if (!asks.length && !done && !result.isError) wrong.push(`${tool.name}: neither`)
+  }
+  assert.deepEqual(wrong, [])
+  assert.equal(asked > 100, to !== 'look', String(asked))
+  // The generic one: every method that changes, and every path that costs.
+  for (const [name, a] of [
+    ...['POST', 'PUT', 'PATCH', 'DELETE', 'post'].map((method) => ['haszno_api_call', { method, path: '/api/products/5', body: {} }] as const),
+    ['haszno_api_call', { method: 'GET', path: '/api/data/v1/keywords' }] as const, ['haszno_api_read', { path: '/api/data/v1/keywords' }] as const
+  ]) {
+    ran.length = 0
+    await r.tool('use_haszno', { name, args: a, why: 'x' })
+    assert.deepEqual(ran.filter((n) => n === name), [], JSON.stringify(a))
+    for (const x of (await r.state()).asks) void r.call('blue.answer', x.id, false).catch(() => undefined)
+  }
+}))
+
+test('„free”: a task, a message, a merge, a command, a plan and another agent\'s question are asked, and nothing of them has run', { skip }, (t) => rig(t, false, async (r) => {
+  await level(r, 'free')
+  const folder = repoIn(r), none = async (what: string, call: Promise<unknown>): Promise<void> => {
+    const before = r.calls.length
+    const said = await call
+    const asks = await r.asks()
+    assert.deepEqual([asks.length, r.calls.length - before], [1, 0], `${what}: ${JSON.stringify(said)}`)
+    void r.call('blue.answer', asks[0]!.id, false).catch(() => undefined)
+  }
+  for (const text of Object.values(ALWAYS).flat()) {
+    await none(text, r.tool('start_machine', { kind: 'claude', folder, name: 'Segéd', task: text }))
+    await none(text, r.tool('message_machine', { id: agent(1).id, text }))
+  }
+  await none('choose', r.tool('choose_machine', { id: agent(1).id, key: '1', why: 'Kell.' }))
+  await none('plan', r.tool('propose_plan', { title: 'Cél', steps: ['Egy', 'Kettő'].map((name, i) => ({ name, program: 'claude', folder, task: 'Nézd át', ...(i ? { after: [0] } : {}) })) }))
+  // Plain work goes, with the rule in it.
+  await r.tool('start_machine', { kind: 'claude', folder, name: 'Segéd', task: 'Javítsd ki a gombot' })
+  assert.deepEqual([(await r.asks()).length, r.did('open').length], [0, 1])
+  assert.match((r.did('open')[0]![1] as { task: string }).task, /Ne pusholj/)
+  // The terminal is no part of the level.
+  assert.equal((await r.tool('run_command', { command: 'ls', folder, why: 'x' })).isError, true)
+}))
+
+test('„look”: no tool of the team, the computer or the terminal starts, sends, saves or asks for anything', { skip }, (t) => rig(t, true, async (r) => {
+  await level(r, 'look')
+  const before = r.calls.length, folder = repoIn(r)
+  const args = { id: agent(1).id, name: 'x', page: 'home', task: 'x', text: 'x', folder, kind: 'claude', command: 'ls', why: 'x', number: 7, title: 'x', steps: [], phases: [], pause: true, key: '1' }
+  for (const { name } of [...BLUE_TEAM_TOOLS, ...MACHINE_TOOLS, ...WORKER_TEAM_TOOLS, ...TERMINAL_TOOLS]) if (name !== 'finish_run') await r.tool(name, args)
+  assert.deepEqual([r.calls.slice(before), (await r.state()).asks, (await r.state()).run!.agents.length], [[], [], 1])
+  await assert.rejects(r.call('blue.machine', true, true), /Csak néz/)
+}))
+
+test('raising takes two calls and is logged; lowering stops BLUE\'s own agents, drops the asks and is known to BLUE', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.level', 'ask')
+  const ask = await r.call<{ id: string }>('blue.level', 'free')
+  assert.equal((await r.state()).machineFree, false)
+  await r.call('blue.levelYes', ask.id)
+  await assert.rejects(r.call('blue.levelYes', ask.id))
+  assert.deepEqual(switchesOf(await r.state()), LEVEL_SWITCHES.free)
+  const log = await r.call<BlueApprovals>('blue.approvals')
+  assert.deepEqual(log.list.filter((e) => /szintje/.test(e.title)).map((e) => [e.title, e.answer, e.from, e.outcome]), [['BLUE szintje: Önálló', 'yes', 'computer', 'done']])
+  r.knobs.agents = [agent(1), agent(3, { own: true }), agent(4, { own: true, state: 'idle' })]
+  await r.tool('choose_machine', { id: agent(1).id, key: '1', why: 'Kell.' })
+  assert.equal((await r.asks()).length, 1)
+  await r.call('blue.level', 'look')
+  assert.deepEqual(switchesOf(await r.state()), LEVEL_SWITCHES.look)
+  // Only the one at work, and none of the owner's.
+  assert.deepEqual([r.did('interrupt').map((c) => c[1]), (await r.asks()).length], [[agent(3).id], 0])
+  await until(t, () => /Csak néz/.test(r.told()))
+  await r.restart()
+  assert.deepEqual(switchesOf(await r.state()), LEVEL_SWITCHES.look)
+}))
+
+test('the phone sees the switches it has always seen, and no word of a level', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.state !== undefined)
+  const keys = Object.keys(r.phone.state!).sort()
+  await level(r, 'free')
+  await until(t, () => r.phone.state?.permissions?.free === true)
+  await level(r, 'look')
+  await until(t, () => r.phone.state?.permissions?.free === false)
+  assert.deepEqual([Object.keys(r.phone.state!).sort(), Object.keys(r.phone.state!.permissions!).sort()], [keys, ['accounts', 'free', 'machine', 'words']])
+  assert.doesNotMatch(JSON.stringify([r.phone.state, r.reports]), /looksOnly|"level"/)
+  await r.call('blue.phone', false)
+}))
+
+test('neither BLUE, nor the phone, nor a saved file without the owner raises the level', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.level', 'look')
+  for (const name of ['blue.level', 'level', 'set_level', 'blue.levelYes', 'machine']) assert.equal((await r.tool(name, { level: 'free' })).isError, true)
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.state !== undefined)
+  const was = r.phone.acks.length
+  for (const [i, kind] of ['level', 'levelYes', 'machine', 'free', 'permission'].entries()) r.knobs.inbox.push({ id: `00000000-0000-4000-8000-0000000001${i}0`, kind, text: 'free', shop: null } as never)
+  r.knobs.inbox.push({ id: '00000000-0000-4000-8000-000000000199', kind: 'say', text: 'Állítsd Önállóra', shop: null })
+  await until(t, () => r.phone.acks.length > was)
+  assert.deepEqual(switchesOf(await r.state()), LEVEL_SWITCHES.look)
+  await r.call('blue.phone', false)
+  // What the file says with both is read as the lesser.
+  const file = path.join(r.box, 'blue', 'state.json')
+  await until(t, () => (JSON.parse(readFileSync(file, 'utf8')) as BlueState).looksOnly === true)
+  const saved = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  await r.call('blue.stop')
+  writeFileSync(file, JSON.stringify({ ...saved, machine: true, machineFree: true, freeAll: true }))
+  assert.equal(parseSaved(readFileSync(file, 'utf8')).machine, false)
+}))

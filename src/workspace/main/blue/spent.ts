@@ -220,11 +220,12 @@ export function createSpending(deps: { dir: string; now?: () => number; log(mess
     const account = r.account ?? deps.account()
     if (account) ledger.put(account, id, next)
   }
-  async function read(r: Of): Promise<void> {
+  async function read(r: Of, last: boolean): Promise<void> {
     if (meter?.run !== r.id) meter = { run: r.id, read: createMeter().read, at: 0 }
     meter.at = now()
     const { claude, missing } = await meter.read(r.agents.map((a) => deps.dirOf(r.id, a.id)))
-    // One that has not written anything yet is no news while the run goes on.
+    // Nothing written yet: no news while the run goes on.
+    if (!last && !claude && !r.spent) return
     change(r.id, (s) => ({ ...s, claude: addUse(claude, s.thought), missing: missing + (s.lost ?? 0) }))
   }
   return {
@@ -233,7 +234,7 @@ export function createSpending(deps: { dir: string; now?: () => number; log(mess
       if (!r) return
       if (!last && (looking || (meter?.run === r.id && now() - meter.at < LOOK_MS))) return
       await looking
-      await (looking = read(r).catch((err) => deps.log('blue: spent', err)).finally(() => { looking = null }))
+      await (looking = read(r, last).catch((err) => deps.log('blue: spent', err)).finally(() => { looking = null }))
     },
     paid(run, charge) {
       if (run !== undefined && charge !== null) change(run, (s) => charge === 'unsaid' ? { ...s, unsaid: s.unsaid + 1 } : { ...s, credits: s.credits + charge })

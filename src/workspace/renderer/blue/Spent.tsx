@@ -35,7 +35,7 @@ export function SpentSums({ onError }: { onError: OnError }) {
   useEffect(() => { void api.blue.spent().then(setSums, onError) }, [])
   return <section aria-labelledby="spent" className="py-4">
     <h3 id="spent" className="font-medium">Mennyit használt BLUE</h3>
-    <p className="mt-1 text-muted-foreground">{!sums ? 'Betöltés…' : sums.since === null ? 'Még nem mért meg egy beszélgetést sem.' : `A mérés kezdete: ${day(sums.since)}. ${NO_BILL} A gép többi ügynöke nincs benne.`}</p>
+    <p className="mt-1 text-muted-foreground">{!sums ? 'Betöltés…' : sums.since === null ? 'Még nem mért meg egy beszélgetést sem.' : `A mérés kezdete: ${day(sums.since).replace(/\.?$/, '.')} ${NO_BILL} A gép többi ügynöke nincs benne.`}</p>
     {sums?.since && <div className="mt-3 grid gap-4 text-xs text-muted-foreground sm:grid-cols-2">{([['Az elmúlt 7 nap', sums.week], ['Az elmúlt 30 nap', sums.month]] as const).map(([title, s]) => <div key={title}>
       <h4 className="mb-1 font-medium text-foreground">{title}</h4><Rows rows={sumRows(s)} /></div>)}</div>}
   </section>

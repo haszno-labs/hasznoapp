@@ -5,6 +5,7 @@
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
 import type { BlueApprovals } from './approvals'
+import type { BlueLevel } from './levels'
 import type { BlueSpent, RunSpent } from './spent'
 
 export interface Project { id: string; name: string; path: string }
@@ -211,6 +212,8 @@ export interface BlueState {
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]
+  /** „Csak néz”: BLUE changes, saves, starts and asks for nothing (levels.ts). */
+  looksOnly: boolean
   /** The owner lets BLUE see and lead the other agents on this computer. */
   machine: boolean
   /** …and start, stop and message them without asking the owner each time (never answering their prompts). */
@@ -427,6 +430,9 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    /** One of the three ready levels (levels.ts). Null: it is set. With an id it gives BLUE more than now: levelYes, with the owner's second yes, sets it. Both from this window only. */
+    level(level: BlueLevel): Promise<{ id: string } | null>
+    levelYes(id: string): Promise<void>
     /** Everything the owner was asked, the newest first; for this window only, as is what the runs of the last days have used. */
     approvals(): Promise<BlueApprovals>
     approvalsClear(): Promise<void>
