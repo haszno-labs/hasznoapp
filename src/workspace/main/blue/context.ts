@@ -50,10 +50,21 @@ async function tail(f: FileHandle, size: number, length: number): Promise<string
   return from ? lines.slice(1) : lines
 }
 
-/** windows: where Haszno's status line notes the size of each Claude Code session's window (claude-install.sh), by the session's id. */
-export function createContextReader(windows: string): (file: string, kind: 'claude' | 'codex') => Promise<ContextUse | undefined> {
+/** From what Claude Code gives to its status line, as long as that is of this session. */
+async function sizeInStatus(file: string, session: string): Promise<number> {
+  try {
+    const d: unknown = JSON.parse(await readFile(file, 'utf8'))
+    return isObject(d) && d.session_id === session && isObject(d.context_window) ? tokens(d.context_window.context_window_size) : 0
+  } catch { return 0 }
+}
+
+/**
+ * windows: where Haszno's status line notes the size of each Claude Code session's window (claude-install.sh), by the session's id.
+ * status: the file the status line of this one is kept in, where the app itself has started it: that one does not run the owner's.
+ */
+export function createContextReader(windows: string): (file: string, kind: 'claude' | 'codex', status?: string) => Promise<ContextUse | undefined> {
   const known = new Map<string, { size: number; at: number; use: ContextUse | undefined }>()
-  return async (file, kind) => {
+  return async (file, kind, status) => {
     const { size, mtimeMs: at } = await stat(file), last = known.get(file)
     let use = last?.use
     if (last?.size !== size || last.at !== at) {
@@ -72,7 +83,7 @@ export function createContextReader(windows: string): (file: string, kind: 'clau
     if (!use || kind === 'codex') return use
     const id = path.basename(file, '.jsonl')
     const max = /^[\w-]{8,64}$/.test(id) ? await readFile(path.join(windows, id), 'utf8').then((t) => /^\d{1,9}\s*$/.test(t) ? Number(t) : 0, () => 0) : 0
-    return withMax(use.used, max)
+    return withMax(use.used, max || (status ? await sizeInStatus(status, id) : 0))
   }
 }
 

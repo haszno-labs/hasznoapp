@@ -37,6 +37,8 @@ test('where the work of a panel runs: what it has started tells it, words in a t
     ' 40 1 Ss bash', ' 41 40 Sl+ claude', ' 42 41 S /bin/bash -c scripts/remote-check.sh "pnpm gate"', ' 43 42 S bash scripts/remote-check.sh pnpm gate',
     ' 50 1 Ss bash', ' 51 50 Sl+ node /usr/lib/bin/codex', ' 52 51 S bash /p/scripts/remote-check.sh x', ' 53 52 S bash /p/scripts/vercel-check.sh x',
     ' 60 1 Ss bash', ' 61 60 Sl+ claude', ' 62 61 S grep -n ssh scripts/remote-check.sh', ' 63 61 S claude --cloud x', ' 70 1 Ss bash', ' 71 70 Sl+ claude', ' 72 71 S bash scripts/server-worker.sh swarm -f t -w'].join('\n'))
+  const alone = (args: string) => agentsByProcess([' 1 0 Ss bash', ` 2 1 Sl+ claude ${args}`].join('\n'))(1)?.place
+  assert.deepEqual(['--model opus --cloud Javítsd', '--permission-mode auto --name x --cloud', '--resume --cloud', '--model opus Mit tud a --cloud', 'opus --cloud'].map(alone), ['cloud', 'cloud', 'cloud', undefined, undefined])
   assert.deepEqual([10, 20, 30, 40, 50, 60, 70].map((pid) => agentOf(pid)?.place), ['cloud', 'cloud', undefined, 'server', 'vercel', undefined, 'server'])
 })
 

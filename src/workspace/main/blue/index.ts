@@ -3508,8 +3508,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Of BLUE itself. The hook at the end of its turns notes which record is its own; before the first one there is no telling. */
   async function blueContext(r: BlueRun): Promise<ContextUse | undefined> {
     try {
-      const noted: unknown = JSON.parse(await readNote(path.join(dirOf(r.id, BLUE_ID), 'answer.json'), 'utf8')), file = isObject(noted) ? noted.transcript_path : null
-      return typeof file === 'string' && path.isAbsolute(file) && file.endsWith('.jsonl') ? await ownContext(file, 'claude') : undefined
+      const dir = dirOf(r.id, BLUE_ID), noted: unknown = JSON.parse(await readNote(path.join(dir, 'answer.json'), 'utf8')), file = isObject(noted) ? noted.transcript_path : null
+      return typeof file === 'string' && path.isAbsolute(file) && file.endsWith('.jsonl') ? await ownContext(file, 'claude', path.join(dir, 'status.json')) : undefined
     } catch { return undefined }
   }
   const records = createRecords({ home: homedir(), windows, read: async (id) => (await machine()).read(id) })

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { CHAT_MAX, fitChat, ITEMS_MAX, screenChat, TEXT_MAX, words, type Chat, type ChatItem } from './chat'
 import { MESSAGE, REPLY } from './far'
+import { createContextReader } from './context'
 import type { MachineAgent } from './machine'
 import { createRecords } from './record'
 import { claudeItems, codexItems, codexTalk } from './record-parse'
@@ -709,6 +711,17 @@ within('how full the context is: the last step counts, not a helper; the size on
   assert.equal(await at(user('a')), undefined)
   assert.equal(await b.records.context(panel(undefined)), undefined)
   assert.deepEqual(b.seen, [])
+})
+
+within('the size of one the app has started comes from its own status line, only while that is of the same session', async (b) => {
+  b.record(S1, [JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 90_400 } } })])
+  const file = execFileSync('find', [b.home, '-name', `${S1}.jsonl`], { encoding: 'utf8' }).trim(), status = path.join(b.home, 'status.json')
+  const read = createContextReader(path.join(b.home, 'none'))
+  assert.deepEqual(await read(file, 'claude', status), { used: 90_400 })
+  writeFileSync(status, JSON.stringify({ session_id: S1, context_window: { context_window_size: 400_000 } }))
+  assert.deepEqual(await read(file, 'claude', status), { used: 90_400, max: 400_000 })
+  writeFileSync(status, JSON.stringify({ session_id: 'another', context_window: { context_window_size: 400_000 } }))
+  assert.deepEqual(await read(file, 'claude', status), { used: 90_400 })
 })
 
 within('Codex tells the size of its context itself', async (b) => {

@@ -140,9 +140,11 @@ export const PANE_FORMAT = ['#{pane_id}', '#{pane_pid}', '#{pane_dead}', '#{sess
 
 /** Haszno's own scripts that wait here while the work runs elsewhere. remote-check.sh goes on to vercel-check.sh when the server is full. */
 const ELSEWHERE: Record<string, Place | undefined> = { 'remote-check.sh': 'server', 'server-worker.sh': 'server', 'vercel-check.sh': 'vercel' }
+/** Options of Claude Code whose value is a word of its own. */
+const CLAUDE_TAKES = /^(?:-[nr]|--(?:model|fallback-model|permission-mode|name|resume|session-id|settings|setting-sources|add-dir|mcp-config|agent|agents|effort|tools|allowedTools|allowed-tools|disallowedTools|disallowed-tools|plugin-dir|betas|output-format|input-format))$/
 /** Only among the options before the first other word: a task may have the same letters in it. */
 function inCloud(args: string): boolean {
-  const words = args.split(/\s+/), at = words.findIndex((w) => w.split('/').at(-1) === 'claude') + 1, end = words.findIndex((w, i) => i >= at && !w.startsWith('-'))
+  const words = args.split(/\s+/), at = words.findIndex((w) => w.split('/').at(-1) === 'claude') + 1, end = words.findIndex((w, i) => i >= at && !w.startsWith('-') && !(i > at && CLAUDE_TAKES.test(words[i - 1]!)))
   return words.slice(at, end < 0 ? undefined : end).some((w) => w === '--cloud' || w.startsWith('--cloud='))
 }
 
