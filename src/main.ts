@@ -30,7 +30,7 @@ import { installAccounts } from './features/accounts'
 import { getLockedMarker, getSavedLoginStore, getSignedOutMarker, installSavedLogin, signInWithSaved, touchIdAvailable } from './features/saved-login'
 import { confirmIsActive, shouldAutoLogin, upgradeTreatsAsSignedOut } from './features/saved-login-logic'
 import { installAutoLock } from './features/auto-lock'
-import { installDiagnostics } from './features/diagnostics'
+import { installDiagnostics, type DiagnosticsOptions } from './features/diagnostics'
 import { isFreshInstall } from './features/intro-logic'
 import type { SettingsStore } from './features/context'
 import { openComputer } from './features/agent/computer'
@@ -473,6 +473,7 @@ let diagnostics: { open(): void } | null = null
 let intro: { open(): void } | null = null
 /** „Mi hiányzik?”; over: the window it was opened from. */
 let needs: { open(over?: BrowserWindow | null): void } | null = null
+let problemReport: { open(): void } | null = null
 /** Only on the machine that releases Haszno. */
 let releaseWindow: { open(): void } | null = null
 let workspace: ReturnType<typeof InstallWorkspace> | null = null
@@ -650,6 +651,7 @@ function refreshMenus(): void {
       openDiagnostics: () => diagnostics?.open(),
       openIntro: () => intro?.open(),
       openNeeds: () => needs?.open(),
+      reportProblem: () => problemReport?.open(),
       openRelease: releaseWindow ? () => releaseWindow?.open() : undefined,
       toggleAgent: () => agentPanel?.toggle(),
       openInBrowser: () => void sessionSync?.openInBrowser(),
@@ -729,6 +731,7 @@ function paletteActions(): PaletteAction[] {
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
     ...(releaseWindow ? [{ id: 'release', title: 'Kiadás', subtitle: 'Mi van élesben a haszno.com-on, és mi vár kiadásra', keywords: ['kiadás', 'release', 'deploy', 'élesítés'], run: () => releaseWindow?.open() }] : []),
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
+    { id: 'problem', title: 'Hiba jelentése', subtitle: 'A Haszno csapatának, az app adataival', keywords: ['hiba', 'bejelentés', 'support', 'segítség', 'ügyfélszolgálat'], run: () => problemReport?.open() },
     { id: 'intro', title: 'Bemutató', subtitle: 'Értesítések, címkenyomtató és BLUE, három lépésben', keywords: ['bemutató', 'első', 'beállítás', 'segítség'], run: () => intro?.open() },
     { id: 'needs', title: 'Mi hiányzik BLUE-hoz?', subtitle: 'Ami a gépedre kell, és hogyan pótold', keywords: ['blue', 'tmux', 'claude', 'telepítés', 'hiányzik', 'gh'], run: () => needs?.open() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
@@ -794,6 +797,7 @@ function installFeatures(): void {
     refreshMenus,
     log: (m, err) => console.warn(`[haszno] ${m}`, err ?? '')
   }
+  const diagnosticsOptions: DiagnosticsOptions = { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }
   /** A key with write access for BLUE; the answer is why haszno.com refused it, if it did. */
   const connect = async (): Promise<string | null> => {
     const result = await agentPanel?.grantWrite()
@@ -838,7 +842,7 @@ function installFeatures(): void {
     ['memory', () => installMemorySaver(makeContext('memory', base))],
     ['crash', () => installCrashRecovery(makeContext('crash', base))],
     ['whats-new', () => (whatsNew = installWhatsNew(makeContext('whats-new', base)))],
-    ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), { getUpdateStatus: updateStatusText, getAdsRows: () => adsWeeklyRows?.() ?? [{ label: 'Heti áttekintés', value: 'nem indult el' }] }))],
+    ['diagnostics', () => (diagnostics = installDiagnostics(makeContext('diagnostics', base), diagnosticsOptions))],
     ['update-channel', () => makeContext('update-channel', base).registerSettingsItems(() => channelItems(settings))],
     ['auto-login', () => makeContext('auto-login', base).registerSettingsItems(() => [...autoLoginItems(settings), ...confirmSavedLoginItems(settings)])],
     ['workspace', () => {
@@ -891,6 +895,11 @@ function installFeatures(): void {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { installIntro } = require('./features/intro') as typeof import('./features/intro')
       intro = installIntro(makeContext('intro', base), { blue: blueState, isSignedIn: () => checkSignedIn(5000), openNeeds: () => needs?.open(), openBlue: () => workspace?.open('blue') })
+    }],
+    ['problem', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installProblemReport } = require('./features/problem') as typeof import('./features/problem')
+      problemReport = installProblemReport(makeContext('problem', base), diagnosticsOptions)
     }],
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {

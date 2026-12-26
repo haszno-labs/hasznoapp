@@ -33,6 +33,7 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
   Beállítások → **Címkék közvetlen nyomtatása** és **Címkenyomtató**. Ha nem sikerül, a címke megnyílik.
 - **Bemutató:** új telepítésnél, az első belépés után egyszer, három rövid lépésben beállíthatod az értesítéseket, a csendes órákat, az
   indulást, a címkenyomtatót (ha van nyomtatód) és BLUE-t. Bármelyik lépés kihagyható. Később: **Súgó → Bemutató**.
+- **Hiba jelentése** (Súgó): leírod, mi történt, és a Haszno csapata az **Üzenetek** oldalon válaszol. Küldés előtt látod, mi megy vele.
 - **`haszno://` linkek** az appban nyílnak meg. **Ctrl+Shift+H** bárhonnan előhozza a keresőt.
 - **Memóriakímélés:** ha sokáig a tálcán van, felszabadítja a memóriát, megnyitáskor visszatölt.
 - **Google Ads az agentben** és heti automatikus áttekintés (lásd lent).
@@ -277,6 +278,11 @@ jelszót, kulcsot vagy rendelési adatot. Csak a haszno.com oldalait nyitja meg,
 nyílik. A csendes órák alatt csak a darabszámokat jegyzi meg. A közvetlenül nyomtatott címke ideiglenes
 fájlját egy perc múlva törli (ha a címke megnyílt, vagy közben kiléptél, egy nap után, indításkor). Az oldal elszigetelve
 fut (`contextIsolation`, `sandbox`, nincs Node-hozzáférés).
+
+**Hiba jelentése:** csak a **Küldés** gombra megy el bármi, a fiókoddal és az e-mail-címeddel együtt: a szöveged és az app adatai (verziók, rendszer,
+kapcsolat, a főbb beállítások, a nyomtató neve, a megnyitott oldal útvonala számok és kódok nélkül). Kulcs, jelszó, e-mail-cím, hálózati cím, a gép és a felhasználó
+neve az app adataiból kimarad, és a szövegedből is elrejti, ami kulcsnak vagy jelszónak látszik. A képet a Haszno ablakáról az app nem küldi el: csak akkor készül, ha
+kéred, és te mented el.
 
 ## Fejlesztés
 

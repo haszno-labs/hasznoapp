@@ -113,6 +113,9 @@ async function collect(ctx: AppContext, opts: DiagnosticsOptions): Promise<DiagS
   ]
 }
 
+/** The text of „Diagnosztika”, as it is copied and exported. */
+export const reportText = async (ctx: AppContext, opts: DiagnosticsOptions): Promise<string> => formatReport(await collect(ctx, opts), new Date())
+
 function pageHtml(sections: DiagSection[]): string {
   const body = sections
     .map(
