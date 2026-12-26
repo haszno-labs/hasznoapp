@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; commands?: PhoneState['commands']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; more?: Partial<PhoneState>; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; commands?: PhoneState['commands']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async (_key, listed) => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}), ...(listed && knobs.commands ? { commands: knobs.commands } : {}) }),
+    view: async (_key, listed) => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...knobs.more, ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}), ...(listed && knobs.commands ? { commands: knobs.commands } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -258,6 +258,17 @@ test('a server that lacks only the newest field keeps the older ones, and hears 
   t.respond = () => answer()
   await t.pass(3_600_000)
   assert.equal(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.pairsAgain, true)
+})
+
+test('a server that does not know connected stores yet gets all the rest', async () => {
+  const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
+  older.panels = [{ name: 'Ablak', state: 'working' }]
+  older.more = { takesStores: true, store }
+  older.respond = (s) => s.body.state && ('takesStores' in s.body.state || 'store' in s.body.state) ? new Response('{}', { status: 400 }) : answer()
+  await older.on()
+  await older.pass(10)
+  const { state } = older.sent.at(-1)!.body
+  assert.deepEqual([state!.takesStores, state!.store, !!state!.panels, state!.pairsAgain, older.phone.status().link], [undefined, undefined, true, true, 'connected'])
 })
 
 test('a server that does not know the times and the stop buttons yet keeps the names, the projects and the last lines', async () => {

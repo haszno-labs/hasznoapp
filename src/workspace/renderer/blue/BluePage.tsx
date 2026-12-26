@@ -1,6 +1,6 @@
 // BLUE's page: the sidebar and one reading column — the start screen, the running team or an earlier conversation.
 import { memo, useEffect, useRef, useState } from 'react'
-import type { BlueScheduleInput, BlueShop, BlueState } from '../../types'
+import type { BlueScheduleInput, BlueShop, BlueStore, BlueState } from '../../types'
 import { api } from '../api'
 import { Modal, cx, errorText } from '../shell/ui'
 import { COLUMN, Past } from './Conversation'
@@ -28,6 +28,9 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   const [error, setError] = useState('')
   const [shops, setShops] = useState<BlueShop[]>([])
   const [shop, setShop] = useState('')
+  const [stores, setStores] = useState<BlueStore[]>([])
+  /** The connected store chosen instead of a webshop, by its id. */
+  const [store, setStore] = useState<number | null>(null)
   const [goal, setText] = useState('')
   /** The recipe that was put into the field; its words may have been changed since. */
   const [picked, setPicked] = useState<Picked | null>(null)
@@ -70,10 +73,15 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   const account = state?.account ?? null
   const runId = state?.run?.id
   // Another account has other webshops: the old list goes at once, and an answer that was still on its way is dropped.
-  useEffect(() => { setShops([]); setShop('') }, [account])
+  useEffect(() => { setShops([]); setShop(''); setStores([]); setStore(null) }, [account])
   useEffect(() => {
     if (!account) return
     let current = true
+    api.blue.stores().then((list) => {
+      if (!current) return
+      setStores(list)
+      setStore((id) => list.some((x) => x.id === id) ? id : null)
+    }, (err) => { if (current) fail(err) })
     api.blue.shops().then((list) => {
       if (!current) return
       setShops(list)
@@ -130,7 +138,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
       {!state ? !error && <div role="status" className={cx(COLUMN, 'pt-[12vh]')}><span className="sr-only">BLUE betöltése…</span><div className="flex flex-col items-center gap-4"><Skeleton className="size-20 rounded-full" /><Skeleton className="h-7 w-64 max-w-full" /><Skeleton className="h-36 w-full rounded-[30px]" /></div></div>
         : run ? <Team state={state} run={run} past={past} tab={tab} onTab={setTab} onBack={back} onStop={() => ask('stop')} onAgent={openAgent} onSettings={() => setSettings(true)} onError={fail} />
           : past ? <Past run={past} state={state} onBack={back} onSettings={() => setSettings(true)} onError={fail} />
-            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} picked={picked} setPicked={setPicked} shops={shops} shop={shop} setShop={setShop} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onAgent={openAgent} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onPlan={(next) => { setPlan(next); setScreen('knowledge') }} onCurrent={openCurrent} onSettings={() => setSettings(true)} onError={fail} />}
+            : <Start key={fresh} state={state} busy={busy} setBusy={setBusy} goal={goal} setGoal={setGoal} picked={picked} setPicked={setPicked} shops={shops} shop={shop} setShop={setShop} stores={stores} store={store} setStore={setStore} onStop={() => stop('stop')} waiting={waiting} onMachine={() => setScreen('machine')} onPast={openPast} onAgent={openAgent} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onPlan={(next) => { setPlan(next); setScreen('knowledge') }} onCurrent={openCurrent} onSettings={() => setSettings(true)} onError={fail} />}
       </div></MicShown.Provider>
     </div>
     {settings && state && <Settings state={state} shop={state.run?.shop ?? (shop || null)} onClose={() => setSettings(false)} onError={fail} />}

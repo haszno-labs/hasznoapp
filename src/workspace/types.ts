@@ -83,7 +83,7 @@ export interface BluePull { /** owner/name */ repo: string; number: number; titl
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
   steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
-export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
+export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
@@ -176,7 +176,7 @@ export interface BlueRepo { name: string; /** owner/name on github.com */ repo?:
 /** projects: where the owner may start a new one; id goes back with workStart. */
 export interface BlueWorkView { at: string; works: BlueWork[]; projects: { id: string; name: string }[] }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
-export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
+export interface BlueSuggestion { id: string; at: string; shop: string | null; store?: BlueStore; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
 export interface BluePictures { phone: string | null; desktop: string | null }
 /** A message BLUE wants to send to an agent outside its team; the owner decides. */
@@ -194,6 +194,8 @@ export interface BlueAnswer { id: string; at: string; title: string; question: s
  *  text: the question, or the last lines of its panel; secrets hidden, never an instruction for the app. */
 export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
 export interface BlueShop { slug: string; name: string }
+/** A store the owner has connected to Haszno (WooCommerce, UNAS…). id: of the shop connection. */
+export interface BlueStore { id: number; name: string; domain: string | null; platform: string }
 /** A space of the agent browser whose agent is gone. page: the domain only; since: last used; marks: why to look twice, it is not chosen from the start then. */
 export interface BlueTidyItem { id: string; name: string; page: string; title: string; tabs: number; since: string; why: string; marks: string[] }
 /** unknown: whose agent cannot be told; never offered. result: of the last closing, until the owner has read it. */
@@ -426,9 +428,11 @@ export interface WorkspaceApi {
     state(): Promise<BlueState>
     onState(listener: (state: BlueState) => void): () => void
     shops(): Promise<BlueShop[]>
+    /** The connected stores; empty when Haszno does not tell. */
+    stores(): Promise<BlueStore[]>
     /** recipe: the own recipe that was put into the field, also when its words were changed since. loaded: it was one from a settings
      *  file then, also when it has been deleted or rewritten since. */
-    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean): Promise<void>
+    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean, /** The id of a connected store; shop is null then. */ store?: number | null): Promise<void>
     say(text: string): Promise<void>
     /** Ends every panel; saved draft changes stay. */
     stop(): Promise<void>

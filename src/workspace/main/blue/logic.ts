@@ -6,6 +6,7 @@ import { PICTURE_ID } from './pictures'
 import { parseFile } from './phone-file'
 import { parsePulls } from './pulls'
 import { parseTries } from './tries'
+import { parseStore } from './store'
 import { HTML_MAX, PRODUCTS_MAX, SECONDS_MAX, SECONDS_MIN, SIZES, smallestText } from './drawing'
 import { STEPS_IN_VIDEO } from './video'
 
@@ -515,8 +516,8 @@ function parseDraft(v: unknown): BlueRun['draft'] {
   return isObject(v) && isText(v.slug, 40) && isVersion(v.webshopId) && isVersion(v.before) ? { slug: v.slug, webshopId: v.webshopId, before: v.before, after: isVersion(v.after) ? v.after : null, undone: v.undone === true, ...(v.mixed === true ? { mixed: true as const } : {}) } : null
 }
 function parseSuggestion(v: unknown): BlueSuggestion[] {
-  return isObject(v) && isText(v.id, 40) && isText(v.at, 40) && (v.shop === null || isText(v.shop, 40)) && (v.page === null || isPage(v.page)) && isText(v.title, 120) && isText(v.why, 600) && isText(v.task, 3000)
-    ? [{ id: v.id, at: v.at, shop: v.shop, page: v.page, title: v.title, why: v.why, task: v.task, sawMachine: v.sawMachine === true }] : []
+  return isObject(v) && isText(v.id, 40) && isText(v.at, 40) && (v.shop === null || isText(v.shop, 40)) && (v.page === null || isPage(v.page)) && isText(v.title, 120) && isText(v.why, 600) && isText(v.task, 3000) && (v.store === undefined || parseStore(v.store))
+    ? [{ id: v.id, at: v.at, shop: v.shop, ...(v.store ? { store: parseStore(v.store)! } : {}), page: v.page, title: v.title, why: v.why, task: v.task, sawMachine: v.sawMachine === true }] : []
 }
 function parseAnswer(v: unknown): BlueAnswer[] {
   return isObject(v) && isText(v.id, 40) && isText(v.at, 40) && isText(v.title, 200) && isText(v.question, 1000) && (v.answer === null || isText(v.answer, 1200)) && (v.why === null || isText(v.why, 200))
@@ -582,13 +583,16 @@ function parseRun(v: unknown): BlueRun | null {
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
     isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text, ...(m.local === true ? { local: true } : {}),
       ...(isText(m.picture, 36) && PICTURE_ID.test(m.picture) ? { picture: m.picture, ...(m.screen === true ? { screen: true } : {}), ...(m.check === true ? { check: true } : {}), ...(m.video === true ? { video: true } : {}) } : {}), ...(m.file ? fileOf(m.file) : {}) }] : [])
+  // Without its store the run would go on in the default webshop.
+  const store = v.store === undefined ? undefined : parseStore(v.store)
+  if (store === null || (store && v.shop !== null)) return null
   const plan = parsePlan(v.plan), ideas = parseIdeas(v.ideas), workflow = parseWorkflow(v.workflow)
   const pulls = parsePulls(v.pulls)
   const tasks = parseTasks(v.tasks), videos = parseVideos(v.videos)
   const unread = (Array.isArray(v.unread) ? v.unread : []).flatMap((m: unknown) => isObject(m) && typeof m.at === 'number' && isText(m.text, 10_000) ? [{ at: m.at, text: m.text }] : []).slice(-UNREAD_MAX)
   const spent = parseSpent(v.spent)
   const prompts = (Array.isArray(v.prompts) ? v.prompts : []).filter((p): p is string => isText(p, 200) && !/[\r\n]/.test(p)).slice(0, 3)
-  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.fix === 'open' || v.fix === 'over' ? { fix: v.fix } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true, ...(isText(v.title, 80) ? { title: v.title } : {}), ...(v.survey === true && v.drafts === true ? { drafts: true as const, ...(v.seen === true ? { seen: true as const } : {}) } : {}) } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}), ...(ideas ? { ideas } : {}), ...(workflow ? { workflow } : {}), ...(pulls.length ? { pulls } : {}), ...(tasks.length ? { tasks } : {}), ...(videos.length ? { videos } : {}), ...(unread.length ? { unread } : {}), ...(prompts.length ? { prompts } : {}), ...(spent ? { spent } : {}) }
+  return { id: v.id, goal: v.goal, createdAt: v.createdAt, state: v.state, shop: v.shop, ...(store ? { store } : {}), summary: v.summary, agents, messages, survey: v.survey === true, shopOnly: v.shopOnly === true || v.survey === true, sawMachine: v.sawMachine === true, draft: parseDraft(v.draft), ...(v.sawShopData === true ? { sawShopData: true } : {}), ...(v.phone === true ? { phone: true } : {}), ...(v.fix === 'open' || v.fix === 'over' ? { fix: v.fix } : {}), ...(v.ownWords === true ? { ownWords: true } : {}), ...(isText(v.account, 64) ? { account: v.account } : {}), ...(typeof v.readElse === 'boolean' ? { readElse: v.readElse } : {}), ...(v.scheduled === true ? { scheduled: true, ...(isText(v.title, 80) ? { title: v.title } : {}), ...(v.survey === true && v.drafts === true ? { drafts: true as const, ...(v.seen === true ? { seen: true as const } : {}) } : {}) } : {}), ...(v.keptHere === true ? { keptHere: true } : {}), ...(plan ? { plan } : {}), ...(ideas ? { ideas } : {}), ...(workflow ? { workflow } : {}), ...(pulls.length ? { pulls } : {}), ...(tasks.length ? { tasks } : {}), ...(videos.length ? { videos } : {}), ...(unread.length ? { unread } : {}), ...(prompts.length ? { prompts } : {}), ...(spent ? { spent } : {}) }
 }
 export function parseSaved(json: string): Saved {
   const none: Saved = { port: null, looksOnly: false, machine: false, machineFree: false, machineAccounts: null, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null, machineAnswers: false, machineTerminal: false, goals: '', goalsLoaded: '', answers: [], keys: {}, account: null, run: null, past: [], chiefKey: null, suggestions: [], daily: false, dailyShop: null, dailyAt: null, marked: [], phone: false, phoneDevice: null, phoneHandled: [], digestDay: null, digestSince: null, tries: [] }
