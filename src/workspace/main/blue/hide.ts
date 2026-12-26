@@ -53,25 +53,69 @@ function headless(t: string): string {
   return lines.join('\n')
 }
 
-/** Words before a run of hex that say it is a commit or a digest: "commit 3f2a…", "SHA: …", "bolt@3f2a…", "/commit/3f2a…". */
-const COMMIT = /(?:(?<![\p{L}\p{N}_])(?:commit\p{L}{0,8}|sha(?:-?1)?)(?:[ -](?:hash|sha|id)\p{L}{0,4})?[ \t]{0,3}[:=#]?[ \t]{0,3}[`'"(]?|\/commit\/|[\w)\]]@)$/iu
+/** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. Some callers
+ *  refuse a text of which this hides anything, so ordinary words must stay; and each step takes time by the length only. */
+export function hideSecrets(t: string): string {
+  return shortOnes(hideFallbacks(keyBlocks(t).replace(LONG_LINE, longLine(() => HIDDEN))), () => HIDDEN, () => false)
+}
+/** The whole key first: its beginning may stand after a name. */
+const keyBlocks = (t: string): string => headless(t.replace(/-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END [^-]*-----|$)/g, HIDDEN))
+type Hide = (part: string) => string
+const longLine = (hide: Hide) => (all: string, margin: string, key: string): string => /\d/.test(key) && /[a-z]/.test(key) && /[A-Z]/.test(key) ? margin + hide(all.slice(margin.length)) : all
+/** keep: a long run that is known to be no key, by what stands before and behind it. */
+function shortOnes(t: string, hide: Hide, keep: (run: string, before: string, after: string) => boolean): string {
+  let out = t
+  for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, (all: string, before: string) => ELSEWHERE.test(all.slice(before.length)) ? all : before + hide(all.slice(before.length)))
+  out = out.replace(/(:\/\/)([^\s/@]+)@/g, (_all, before: string, user: string) => `${before}${hide(user)}@`)
+  // The commit a merge is tied to is no key, and the owner has to see which one it is.
+  return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all: string, flag: string | undefined, run: string, at: number, text: string) =>
+    !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) || keep(run, text.slice(Math.max(0, at - 200), at), text[at + all.length] ?? '') ? all : `${flag ?? ''}${hide(run)}`)
+}
+
+// ── On a card of a start, a message or a plan ───────────────────────────────
+
+/** Words before a run of hex that say it is a commit: "commit 3f2a…", "SHA: …", "bolt@3f2a…", "/commit/3f2a…". */
+const COMMIT = /(?:(?<![\p{L}\p{N}_])(?:commit\p{L}{0,8}|sha(?:-?1)?)(?:[ -](?:hash|sha|id)\p{L}{0,4})?[ \t]{0,3}[:#]?[ \t]{0,3}[`'"(]?|\/commit\/|\w@)$/iu
 /** A branch or a folder: ordinary words, small numbers and dates with dashes between them. In a key letters and digits mix, or stand without vowels. */
 function plainName(run: string): boolean {
   const parts = run.split(/[-_]/), words = parts.filter((p) => /^(?:[a-z]+|[A-Z][a-z]+)$/.test(p))
   return words.length >= 2 && words.every((w) => w.length <= 16 && (w.length <= 3 || /[aeiouy]/i.test(w)) && !/[^aeiouy]{6}/i.test(w))
     && parts.every((p) => words.includes(p) || /^(?:\d{1,4}|20\d{6}|v\d{1,3})$/.test(p)) && words.join('').length * 2 >= run.length - parts.length
 }
-const named = (run: string, before: string): boolean => (/^[0-9a-f]{40}$/.test(run) && COMMIT.test(before)) || (/^[0-9a-f]{64}$/.test(run) && /\bsha-?256:$/i.test(before)) || plainName(run)
+/** A word for a secret, in Hungarian with any ending; a "kulcsszó" is none. */
+const SECRET_WORD = /jelsz|jelmondat|kulcs(?!sz[óoa])|kulcc|tit(?:ok|k(?!ár))|passw|passz?phrase|passcode|secret|token|credential|(?<!\p{L})(?:pass|pwd|pin|auth|hiteles\p{L}*)(?!\p{L})|(?<!\p{L})(?:\p{L}{2,12}[ _-]?)?keys?(?!\p{L})|(?<=\p{Ll})Keys?(?!\p{Ll})/iu
+const KEY_PREFIX = /(?:^|[-_])(?:sk[-_]|[pr]k_|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|xapp-|npm_|whsec_|re_|hf_|dop_v1_)|^(?:A[KS]IA|AIza|eyJ)/i
+/** A header of a request, or a value given to a name. */
+const GIVEN = /(?:\bcurl\b|(?:^|\s)(?:-H|--header)\b|(?<![\w-])(?:x-[\w-]+|authorization|cookie)["']?\s*:)[^\n]*$|[\w\])]["']?\s?=\s?(?:["'`][^"'`\n]*|\S*)$/i
+function knownName(run: string, before: string, after: string): boolean {
+  if (after === '@' || KEY_PREFIX.test(run) || GIVEN.test(before) || SECRET_WORD.test(before.slice(-80))) return false
+  return (/^[0-9a-f]{40}$/.test(run) && COMMIT.test(before)) || (/^[0-9a-f]{64}$/.test(run) && /\bsha-?256:$/i.test(before)) || (plainName(run) && !SECRET_WORD.test(run))
+}
 
-/** Keys and passwords in a panel are nobody's business; BLUE also reads web pages that would like to have them. Some callers
- *  refuse a text of which this hides anything, so ordinary words must stay; and each step takes time by the length only.
- *  names: for the cards the owner decides by, where a commit, a digest and the name of a branch or folder may stand. */
-export function hideSecrets(t: string, names = false): string {
-  // The whole key first: its beginning may stand after a name.
-  let out = headless(t.replace(/-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END [^-]*-----|$)/g, HIDDEN)).replace(LONG_LINE, (all, margin: string, key: string) => /\d/.test(key) && /[a-z]/.test(key) && /[A-Z]/.test(key) ? margin + HIDDEN : all)
-  out = hideFallbacks(out)
-  for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, (all: string, before: string) => ELSEWHERE.test(all.slice(before.length)) ? all : before + HIDDEN)
-  out = out.replace(/(:\/\/)[^\s/@]+@/g, `$1${HIDDEN}@`)
-  // The commit a merge is tied to is no key, and the owner has to see which one it is.
-  return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all, flag: string | undefined, run: string, at: number, text: string) => !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) || (names && named(run, text.slice(Math.max(0, at - 40), at))) ? all : `${flag ?? ''}${HIDDEN}`)
+/** A whole private key as programs write it: lines of base64, all as long as the first but the last, and none of them words. */
+const BLOCK = /-----BEGIN ((?:[A-Z]{2,10} ){0,2}PRIVATE KEY)-----\r?\n((?:[A-Za-z0-9+/]{1,76}={0,2}\r?\n){1,70})-----END \1-----/g
+function wellFormed(body: string): boolean {
+  const lines = body.trimEnd().split(/\r?\n/), size = lines[0]!.length
+  return size >= 60 && lines.every((l, i) => (i < lines.length - 1 ? l.length === size : l.length <= size) && (l.length < 60 || (/\d/.test(l) && /[a-z]/.test(l) && /[A-Z]/.test(l))))
+}
+/** One key or password: no spaces, no letters or signs a sentence or a command needs, and no longer than the keys of the known services. */
+const ONE_KEY = /^[\\"'`]{0,8}[\w.~+/=:@%!?#*^,[\]-]{1,256}[\\"'`,.;:)\]}]{0,8}$/
+const PLACES_MAX = 5
+/** What a card may show with its keys masked, how many places and characters that takes; null: something else than a key would be
+ *  hidden, which the owner would then allow without having read it. A commit, a digest and the name of a branch or folder stay readable. */
+export function hideOnCard(t: string): { text: string; places: number; chars: number } | null {
+  // Each hidden part is one private sign until the end, so what a later rule hides is known by its own words.
+  if (/[\ue000-\uf8ff]/.test(t)) return null
+  const parts: string[] = []
+  const hide: Hide = (part) => /^[\ue000-\uf8ff]$/.test(part) ? part : String.fromCharCode(0xe000 + Math.min(parts.push(part), 6000) - 1)
+  let out = t.replace(BLOCK, (all: string, _kind: string, body: string) => wellFormed(body) ? hide(all) : all)
+  const blocks = parts.length
+  if (keyBlocks(out) !== out) return null
+  out = out.replace(LONG_LINE, longLine(hide))
+  if (hideFallbacks(out) !== out) return null
+  out = shortOnes(out, hide, knownName)
+  if (parts.some((p, i) => i >= blocks && !ONE_KEY.test(p))) return null
+  const shown = out.match(/[\ue000-\uf8ff]/g) ?? []
+  if (shown.length !== parts.length || shown.length > PLACES_MAX) return null
+  return { text: out.replace(/[\ue000-\uf8ff]/g, HIDDEN), places: parts.length, chars: parts.reduce((n, p) => n + p.length, 0) }
 }

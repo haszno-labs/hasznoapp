@@ -7,6 +7,7 @@ import { withoutFiles, type Chat } from './chat'
 import { createChatSender, wantedBefore, wantedChats } from './chat-send'
 import { short, type FarPanel, type FarQuestion, type FarWork } from './far'
 import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logic'
+import { hideOnCard } from './hide'
 import { hideSecrets } from './machine'
 import { parseSlash } from './commands'
 import { ARGS_MAX } from './slash'
@@ -158,31 +159,41 @@ const numbered = (label: string, text: string): PhoneAsk['details'] => pieces(te
  *  waits at the computer. A long task goes in several rows. */
 export function phoneDetails(a: Pick<CardAsk, 'details' | 'masks'> & Partial<PhoneAsk>, sawMachine: boolean): PhoneAsk['details'] | null {
   const card = cardOf(a, sawMachine)
-  return typeof card === 'string' ? null : card
+  return typeof card === 'string' ? null : card.details
 }
-const HIDDEN_ROW = { label: 'Rejtett rész', value: 'Ami itt [elrejtve], az kulcsnak vagy jelszónak látszik, ezért nem került a telefonra. Az egészet a gépednél olvashatod el.' }
+const hiddenRow = (places: number, chars: number): PhoneAsk['details'][number] => ({ label: 'Rejtett rész',
+  value: `${places} helyen összesen ${chars} karakter van elrejtve [elrejtve] jellel, mert kulcsnak vagy jelszónak látszik. Az egészet a gépednél olvashatod el. Ha igent mondasz, az ügynök ezt a részt is megkapja.` })
 const LONG_WHY = 'Hogy miért kéri, azt lejjebb, a „Miért” sorban olvashatod.'
 const WHY_MAX = 600
 /** A reason longer than its place on the card becomes a row of it. */
 const longWhy = (a: Pick<CardAsk, 'masks'> & Partial<PhoneAsk>): boolean => a.masks === true && (a.why?.length ?? 0) > WHY_MAX
 /** …or why it stays at the computer: something in it looks like a key, or it is too long. */
-export function cardOf(a: Pick<CardAsk, 'details' | 'masks'> & Partial<PhoneAsk>, sawMachine: boolean): PhoneAsk['details'] | 'key' | 'long' {
+export function cardOf(a: Pick<CardAsk, 'details' | 'masks'> & Partial<PhoneAsk>, sawMachine: boolean): { details: PhoneAsk['details']; title?: string; why?: string } | 'key' | 'long' {
   if (a.details.some((d) => d.label.length > LABEL_MAX)) return 'long'
+  let { title, why, details } = a
   if (a.masks) {
-    let hid = [a.title, a.why].some((t) => t && hideSecrets(t) !== t)
-    // Each looked at whole and behind its label, as below.
-    const mask = (d: PhoneAsk['details'][number]): PhoneAsk['details'][number] => {
-      const whole = `${d.label}: ${d.value}`, left = hideSecrets(whole, true)
-      if (left === whole) return d
-      hid = true
-      return { ...d, value: left.startsWith(`${d.label}: `) ? left.slice(d.label.length + 2) : '[elrejtve]' }
+    let places = 0, chars = 0, other = false
+    const masked = (t: string): string => {
+      const hid = hideOnCard(t)
+      if (!hid) other = true
+      places += hid?.places ?? 0
+      chars += hid?.chars ?? 0
+      return hid?.text ?? ''
     }
-    const rows = [...(longWhy(a) ? [{ label: 'Miért', value: a.why! }] : []), ...a.details].map(mask)
-    return rowsOf(hid ? [HIDDEN_ROW, ...rows] : rows)
-  }
+    // Each looked at whole and behind its label, as below.
+    details = [...(longWhy(a) ? [{ label: 'Miért', value: a.why! }] : []), ...details].map((d) => {
+      const text = masked(`${d.label}: ${d.value}`)
+      if (!text.startsWith(`${d.label}: `)) other = true
+      return { ...d, value: text.slice(d.label.length + 2) }
+    })
+    title &&= masked(title)
+    why &&= longWhy(a) ? LONG_WHY : masked(why)
+    if (other) return 'key'
+    if (places) details = [hiddenRow(places, chars), ...details]
+  } else if (sawMachine && details.some((d) => hideSecrets(`${d.label}: ${d.value}`) !== `${d.label}: ${d.value}`)) return 'key'
   // Looked at whole, before it is cut: half a key no longer looks like one.
-  if (sawMachine && a.details.some((d) => hideSecrets(`${d.label}: ${d.value}`, true) !== `${d.label}: ${d.value}`)) return 'key'
-  return rowsOf(a.details)
+  const rows = rowsOf(details)
+  return rows === 'long' ? rows : { details: rows, ...(a.masks ? { title, why } : {}) }
 }
 function rowsOf(details: PhoneAsk['details']): PhoneAsk['details'] | 'long' {
   const rows = details.flatMap((d) => numbered(d.label, d.value))
@@ -213,8 +224,8 @@ export const ASKS_HERE = 'Egy ügynök rád vár a gépeden. Hogy mit kérdez, a
 export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; words?: boolean; pulls?: boolean; status: PhoneState['status']; approvals: number; asks?: readonly CardAsk[]; questions?: readonly Open[]; /** Of a team member: its id for the phone, and since when it works. */ member?: (id: string) => { id: string; since?: string; account?: string }; /** from: the id of the agent. */ steps?: readonly PhoneStep[]; /** Of BLUE itself. */ context?: ContextUse }): PhoneView {
   const r = o.run
   const here = (o.asks ?? []).flatMap((a) => {
-    const details = phoneDetails(a, r?.sawMachine === true)
-    return details ? [{ ...a, details }] : []
+    const card = cardOf(a, r?.sawMachine === true)
+    return typeof card === 'string' ? [] : [{ ...a, ...card }]
   }).slice(0, 5)
   const words = o.words === true
   const kept = r?.keptHere === true && !words
@@ -268,7 +279,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     // BLUE's own words: they stay here when its summary does. None lies ready while something waits for the owner's yes or answer.
     ...(r?.prompts?.length && !kept && !o.approvals && !o.asks?.length && !o.questions?.length ? { prompts: r.prompts.slice(0, 3) } : {}),
     approvals: o.approvals + (o.asks?.length ?? 0) - here.length + (o.questions?.length ?? 0),
-    asks: here.map((a) => ({ id: a.id, title: out(a.title, 120), why: longWhy(a) ? LONG_WHY : out(a.why, WHY_MAX), risk: a.risk, details: a.details }))
+    asks: here.map((a) => ({ id: a.id, title: a.masks ? cut(cleanText(a.title, WHOLE), 120) : out(a.title, 120), why: a.masks ? cut(cleanText(a.why, WHOLE), WHY_MAX) : out(a.why, WHY_MAX), risk: a.risk, details: a.details }))
   }
 }
 
