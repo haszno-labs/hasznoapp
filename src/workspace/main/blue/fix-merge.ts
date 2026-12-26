@@ -2,7 +2,7 @@
 // Names, titles and patches are other people's words: they can only stop a merge, never bring one about.
 import type { Checks } from './check'
 import type { SafeGit } from './collide'
-import { placed, unfit, type Asked, type FixFile } from './fix-files'
+import { newPaths, placed, unfit, type Asked, type FixFile } from './fix-files'
 import { blocker, RepoError, type Pull } from './repo'
 
 export const FILES_MAX = 40, LINES_MAX = 200, COMMITS_MAX = 30
@@ -15,6 +15,7 @@ export interface Facts {
   /** GitHub's own word on whether a rule of the repository holds it back. */ held: boolean
   /** Reviewers who were asked and have not answered. */ asked: number
   added: number; removed: number; commits: string[]; files: FixFile[]
+  /** Of the paths the changed lines lead to, those the repository linked before the agent. */ linked: string[]
   /** False: there is more of it than what was read. */ whole: boolean
   checks: FixCheck[]
   /** What ran on the pull requests merged last, and on the newest commits of the default branch. */ usual: string[]
@@ -61,8 +62,19 @@ export async function modesIn(git: SafeGit, folder: string, commit: string, name
   return modes
 }
 
+/** Which of these paths a link in the site's files led to in that commit: the agent has not written them. */
+export async function linkedIn(git: SafeGit, folder: string, commit: string, paths: readonly string[]): Promise<string[]> {
+  if (!/^[0-9a-f]{40}$/.test(commit) || !paths.every((p) => /^\/[\w./-]+$/.test(p))) throw new RepoError('Not a commit, or not a path.')
+  if (!paths.length) return []
+  const any = `(${paths.map((p) => p.replace(/\./g, '\\.')).join('|')})/?`
+  const out = await git.run(folder, ['grep', '-h', '-I', '-o', '-E', '-e', `(href|to|link|url)["']?[[:space:]]*[=:][[:space:]]*["']${any}["'#?]`, '-e', `\\]\\(${any}[)#?[:space:]]`, commit, '--',
+    ...['tsx', 'jsx', 'ts', 'js', 'vue', 'svelte', 'astro', 'html', 'htm', 'liquid', 'twig', 'njk', 'hbs', 'md', 'mdx', 'json'].map((x) => `:(top)*.${x}`)], { ok: [1] })
+  const seen = new Set(out.split('\n').map((l) => /(\/[\w./-]*?)\/?["'#?)\s]?$/.exec(l)?.[1]))
+  return paths.filter((p) => seen.has(p))
+}
+
 /** Reads only. base: the commit the agent's work tree began at. modes: of the files in a commit, from git's own tree. */
-export async function readFacts(gh: Gh | null, repo: string, number: number, base: string, modes: (commit: string, names: string[]) => Promise<Map<string, string>>): Promise<Facts> {
+export async function readFacts(gh: Gh | null, repo: string, number: number, base: string, modes: (commit: string, names: string[]) => Promise<Map<string, string>>, linked: (commit: string, paths: string[]) => Promise<string[]>): Promise<Facts> {
   if (!gh) throw new RepoError('The gh program is not on this computer.')
   if (!/^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(repo) || !Number.isInteger(number) || number < 1) throw new RepoError('Not a pull request that can be looked at.')
   const get = async (what = ''): Promise<unknown> => JSON.parse(await gh(['api', `repos/${repo}/pulls/${number}${what}`])) as unknown
@@ -72,7 +84,7 @@ export async function readFacts(gh: Gh | null, repo: string, number: number, bas
     repo: str(at(pr, 'base', 'repo', 'full_name')), from: str(at(pr, 'head', 'repo', 'full_name')), main: str(at(pr, 'base', 'repo', 'default_branch')),
     head: str(at(pr, 'head', 'sha')) || null, held: at(pr, 'mergeable_state') === 'blocked',
     asked: (rows(at(pr, 'requested_reviewers'))?.length ?? 1) + (rows(at(pr, 'requested_teams'))?.length ?? 1),
-    added, removed, commits: [], files: [], whole: false, checks: [], usual: []
+    added, removed, commits: [], files: [], linked: [], whole: false, checks: [], usual: []
   }
   const checks = JSON.parse(await gh(['pr', 'view', `--repo=${repo}`, '--json', 'headRefOid,statusCheckRollup', '--', String(number)])) as unknown
   facts.checks = (rows(at(checks, 'statusCheckRollup')) ?? []).map((c) => ({ name: nameOf(c), ok: (str(at(c, 'conclusion')) || str(at(c, 'state'))) === 'SUCCESS' }))
@@ -87,6 +99,7 @@ export async function readFacts(gh: Gh | null, repo: string, number: number, bas
     const head = facts.head
     const read = await Promise.all([modes(base, facts.files.map((f) => f.was || f.name)), modes(head, facts.files.map((f) => f.name))]).catch(() => null)
     if (read) facts.files = facts.files.map((f) => ({ ...f, mode: [read[0].get(f.was || f.name) ?? '', read[1].get(f.name) ?? ''] }))
+    facts.linked = await linked(base, newPaths(facts.files)).catch(() => [])
     if (facts.main) facts.usual = await usualChecks(gh, repo, facts.main)
     if (facts.checks.some((c) => PREVIEW(c.name))) {
       const own = rows(at(JSON.parse(await gh(['api', `repos/${repo}/commits/${head}/status?per_page=100`])) as unknown, 'statuses')) ?? []
@@ -136,7 +149,7 @@ export function judge(of: Bound, { repo, pull }: { repo: string; pull: Pull }, f
   if (facts.held) return ask('a tároló egyik szabálya még visszatartja.')
   if (facts.files.length > FILES_MAX || facts.added + facts.removed > LINES_MAX || facts.commits.length > COMMITS_MAX || !facts.whole || !facts.files.length) return ask('túl nagy, vagy nem látom az egészet.')
   if (!of.base || facts.commits.includes(of.base)) return ask('olyan commit is van benne, amely már az ügynök előtt megvolt.')
-  const files = unfit(facts.files, of.asked)
+  const files = unfit(facts.files, of.asked, new Set(facts.linked))
   if (files) return ask(files)
   if (!facts.usual.length) return ask('nem tudom, milyen ellenőrzések szoktak lefutni ebben a tárolóban.')
   if (!facts.usual.every((n) => facts.checks.some((c) => c.name === n))) return { is: 'wait', why: 'hiányzik róla olyan ellenőrzés, amely máskor le szokott futni.', ms: MISSING_MS }
