@@ -48,6 +48,7 @@ const api: WorkspaceApi = {
     memoryAccept: call('blue.memoryAccept'), memoryEdit: call('blue.memoryEdit'), memoryRemove: call('blue.memoryRemove'), ruleAnswer: call('blue.ruleAnswer'), ruleRemove: call('blue.ruleRemove'), scheduleAdd: call('blue.scheduleAdd'), scheduleEdit: call('blue.scheduleEdit'), scheduleTurn: call('blue.scheduleTurn'), scheduleRemove: call('blue.scheduleRemove'), recipeAdd: call('blue.recipeAdd'), recipeRename: call('blue.recipeRename'), recipeRemove: call('blue.recipeRemove'), digestSeen: call('blue.digestSeen'), history: call('blue.history'), mini: call('blue.mini'), awake: call('blue.awake'), voiceStatus: call('blue.voiceStatus'), transcribe: call('blue.transcribe'), speakable: call('blue.speakable')
   },
   look: { get: () => ipcRenderer.sendSync('workspace:look.get') as Look | null, set: call('look.set'), onChange: listen('look') },
+  needs: call('help.needs'),
   onPage: listen('page')
 }
 contextBridge.exposeInMainWorld('workspace', api)

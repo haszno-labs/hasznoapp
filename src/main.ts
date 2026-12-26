@@ -469,6 +469,8 @@ let lastUpdateStatus: UpdateStatus | null = null
 let autoRestart: ReturnType<typeof installAutoRestart> | null = null
 let whatsNew: { open(): void } | null = null
 let diagnostics: { open(): void } | null = null
+/** „Mi hiányzik?”; over: the window it was opened from. */
+let needs: { open(over?: BrowserWindow | null): void } | null = null
 /** Only on the machine that releases Haszno. */
 let releaseWindow: { open(): void } | null = null
 let workspace: ReturnType<typeof InstallWorkspace> | null = null
@@ -644,6 +646,7 @@ function refreshMenus(): void {
       settingsItems: () => settingsItems(),
       openWhatsNew: () => whatsNew?.open(),
       openDiagnostics: () => diagnostics?.open(),
+      openNeeds: () => needs?.open(),
       openRelease: releaseWindow ? () => releaseWindow?.open() : undefined,
       toggleAgent: () => agentPanel?.toggle(),
       openInBrowser: () => void sessionSync?.openInBrowser(),
@@ -723,6 +726,7 @@ function paletteActions(): PaletteAction[] {
     { id: 'whats-new', title: 'Újdonságok', keywords: ['újdonság', 'changelog', 'verzió'], run: () => whatsNew?.open() },
     ...(releaseWindow ? [{ id: 'release', title: 'Kiadás', subtitle: 'Mi van élesben a haszno.com-on, és mi vár kiadásra', keywords: ['kiadás', 'release', 'deploy', 'élesítés'], run: () => releaseWindow?.open() }] : []),
     { id: 'diagnostics', title: 'Diagnosztika', keywords: ['hiba', 'napló', 'support', 'diagnosztika'], run: () => diagnostics?.open() },
+    { id: 'needs', title: 'Mi hiányzik BLUE-hoz?', subtitle: 'Ami a gépedre kell, és hogyan pótold', keywords: ['blue', 'tmux', 'claude', 'telepítés', 'hiányzik', 'gh'], run: () => needs?.open() },
     { id: 'browser', title: 'Megnyitás a böngészőben', subtitle: 'Ez az oldal a böngésződben, ugyanazzal a fiókkal', keywords: ['böngésző', 'browser', 'chrome', 'firefox', 'megnyitás'], run: () => void sessionSync?.openInBrowser() },
     { id: 'blue-team', title: 'BLUE csapata', subtitle: 'Több ügynök szerkeszti a weboldalad, külön panelekben', keywords: ['blue', 'swarm', 'csapat', 'tmux', 'weboldal', 'szerkesztő', 'ügynök'], run: () => workspace?.open('blue') },
     { id: 'agent', title: 'BLUE', subtitle: 'A Haszno ügynöke: a saját Claude-oddal dolgozik a boltodon', keywords: ['blue', 'agent', 'ügynök', 'ai', 'claude', 'chat'], run: () => agentPanel?.open() },
@@ -783,6 +787,15 @@ function installFeatures(): void {
     refreshMenus,
     log: (m, err) => console.warn(`[haszno] ${m}`, err ?? '')
   }
+  /** A key with write access for BLUE; the answer is why haszno.com refused it, if it did. */
+  const connect = async (): Promise<string | null> => {
+    const result = await agentPanel?.grantWrite()
+    // The rest happens in the main window: the panel, or the approval page.
+    if (!result || result === 'panel' || result === 'approval') focusWindow()
+    if (!result) agentPanel?.open()
+    return typeof result === 'object' ? result.refused : null
+  }
+  const blueState = async () => workspace?.blue.state() ?? null
   const steps: [string, () => unknown][] = [
     ['tray', () => installTray(makeContext('tray', base))],
     ['autostart', () => autostart = installAutostart(makeContext('tray', base))],
@@ -834,13 +847,7 @@ function installFeatures(): void {
         keeps: () => keyWatch?.keeps() ?? true,
         names: (token) => agentNames?.(token) ?? null,
         onTrouble: (listener) => { keyListeners.add(listener) },
-        connect: async () => {
-          const result = await agentPanel?.grantWrite()
-          // The rest happens in the main window: the panel, or the approval page.
-          if (!result || result === 'panel' || result === 'approval') workspaceCtx.showWindow()
-          if (!result) agentPanel?.open()
-          return typeof result === 'object' ? result.refused : null
-        },
+        connect,
         openEditor: () => workspaceCtx.navigate(new URL('/app/webshop/editor', workspaceCtx.appOrigin).href)
       }, {
         home: app.getPath('home'),
@@ -858,7 +865,7 @@ function installFeatures(): void {
           autoRestart?.ask()
           await updater?.checkQuietly()
         }
-      })
+      }, { needs: () => needs?.open(workspace?.window()) })
       if (takeWorkspaceRestart(app.getPath('userData'))) workspace.open()
       app.once('will-quit', () => workspace?.dispose())
       // The menu item of haszno.com. Only the main window's own page may ask, and it only shows BLUE's page.
@@ -866,6 +873,12 @@ function installFeatures(): void {
         if (e.sender !== workspaceCtx.getWindow()?.webContents || e.senderFrame !== e.sender.mainFrame || URL.parse(e.senderFrame?.url ?? '')?.origin !== workspaceCtx.appOrigin) return
         workspace?.open('blue')
       })
+    }],
+    // Read here for the same reason as the workspace, whose code they share.
+    ['needs', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { installNeeds } = require('./features/needs') as typeof import('./features/needs')
+      needs = installNeeds(makeContext('needs', base), { blue: blueState, connect, isSignedIn: () => checkSignedIn(0) })
     }],
     ['release', () => { if (canRelease()) releaseWindow = installReleaseWindow(makeContext('release', base)) }],
     ['auto-restart', () => {

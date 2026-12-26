@@ -239,7 +239,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
   /** …and Claude Code went on by itself; so says its screen. */ again?: boolean }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void>; state(): Promise<BlueState> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href, access.fetch)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -4337,6 +4337,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   return {
     ready,
+    /** For the app's own windows (features/needs.ts, intro.ts, transfer.ts). */
+    state: async (): Promise<BlueState> => { await ready; return state() },
     /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
      *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
     busy: (asked = false): boolean => {

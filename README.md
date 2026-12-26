@@ -155,6 +155,12 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 
 A többi ügynök parancsokat futtathat a gépeden, BLUE pedig idegen szövegeket is olvas a weboldaladról. Csak akkor kapcsold be, ha kell.
 
+### Mi hiányzik?
+
+**Súgó → Mi hiányzik BLUE-hoz?** (és a gomb BLUE kezdőoldalán) soronként mutatja, mi van meg a gépeden: tmux, Claude Code, a
+belépés, a Haszno-kulcs, és ami nem kötelező (BLUE oldalsó panelje, `gh`, ego-browser, `haszno` parancs). Ami hiányzik, ahhoz gombot vagy a rendszeredhez illő,
+kimásolható parancsot ad. Az app semmit nem telepít magától, és nem futtat `sudo`-t. Windowson BLUE csapata nem érhető el, ehhez Linux vagy macOS kell.
+
 ### Telefonról is elérhető (alapból kikapcsolva)
 
 BLUE beállításaiban, a kapcsoló alatt egy QR-kód nyitja meg a telefonodon a [haszno.com/app/blue](https://haszno.com/app/blue) oldalt. A kódban csak ez a cím van: ugyanazzal a fiókkal be kell lépned.

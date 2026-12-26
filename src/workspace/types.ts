@@ -507,6 +507,8 @@ export interface WorkspaceApi {
   }
   /** Theme and text size, kept by the app. get answers at once, for the first render. */
   look: { get(): Look | null; set(look: Look): Promise<void>; onChange(listener: (look: Look) => void): () => void }
+  /** Opens „Mi hiányzik?”, a window of the app. */
+  needs(): Promise<void>
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void
 }

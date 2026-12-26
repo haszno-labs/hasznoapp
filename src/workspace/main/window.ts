@@ -2,7 +2,7 @@ import { BrowserWindow, Notification, dialog, ipcMain, powerMonitor, powerSaveBl
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
-import type { HasznoAccess, WorkspaceMainContext } from '../types'
+import type { BlueState, HasznoAccess, WorkspaceMainContext } from '../types'
 import { parseLook, type Look } from '../look'
 import { installArtifacts } from './artifacts'
 import { installBlue, type BlueDeps } from './blue'
@@ -26,7 +26,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app']): { open(at?: 'blue'): void; window(): BrowserWindow | null; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(asked?: boolean): boolean; dispose(): void; } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(asked?: boolean): boolean; dispose(): void; blue: { state(): Promise<BlueState>; } } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
   /** Unfinished requests of the page: a repository being cloned goes on after the window is closed. */
@@ -84,6 +84,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   main.handle('look.set', keepLook)
   // Asked before the first render, so that a light window does not begin dark.
   ipcMain.on('workspace:look.get', (e) => { e.returnValue = trusted(e) ? look : null })
+  main.handle('help.needs', () => help?.needs())
 
   const terminals = installTerminals(main, () => repos)
   const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
@@ -178,5 +179,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
+  return { blue: { state: blue.state }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
 }

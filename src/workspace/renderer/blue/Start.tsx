@@ -70,6 +70,8 @@ export function Start({ state, busy, setBusy, goal, setGoal, shops, shop, setSho
           <p className="mt-1 text-muted-foreground">{need.text}</p>
           {need.copy && <div className="mt-3"><CopyLine text={need.copy} /></div>}
           {need.connect && <Btn primary className="mt-3" disabled={connecting} onClick={() => { setConnecting(true); void api.blue.connect().catch(onError).finally(() => setConnecting(false)) }}>{connecting ? 'Kérés folyamatban…' : need.connect}</Btn>}
+          {/* The window lists all of it at once, with the commands of this computer. */}
+          <Btn quiet className="mt-3" onClick={() => void api.needs().catch(onError)}>Mi hiányzik még?</Btn>
         </div>}
         <div>
           <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
