@@ -456,7 +456,7 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const shell = program('shell', `while [ "$1" = -l ] || [ "$1" = -i ]; do shift; done\nif [ "$1" = -c ]; then PATH="${box}:/usr/bin:/bin"; export PATH; exec /bin/sh -c "$2"; fi\nexec cat`)
   // The stand-in: in a folder with a "screen" file it shows that (after the first key what "after" holds) and notes every key; with "exit" it refuses to start.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; if [ -f after ]; then dd bs=1 count=1 >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; cat >> keys; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; if [ -f after ]; then dd bs=1 count=1 >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; if [ -f once ]; then dd bs=1 count=1 >> keys 2>/dev/null; stty sane; printf '\\033[2J\\033[H'; else cat >> keys; fi; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
   const fcc = program('fcc-worker', `[ "$1" = status ] && echo "w-1  running  [kimi] Feladat"`)
   const env = { PATH: process.env.PATH ?? '', HOME: box, SHELL: shell }
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()
@@ -534,10 +534,23 @@ esac`)
     // A question or an ended program: the panel stays, and the error says what is there.
     folder('trust', 'Do you trust this folder?\n❯ 1. Yes\n  2. No')
     await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/)
+    // With somebody to tell, it is waited for: the owner's answer goes through the usual choice, then the task goes in, once.
+    writeFileSync(path.join(folder('answered', `${rule}${rule}\n Quick safety check: do you trust this folder?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`), 'once'), '')
+    let told = 0
+    const waits = m.open({ ...task, folder: '~/answered' }, undefined, () => { told++ })
+    await until(() => told > 0)
+    const trusting = (await m.waiting()).find((w) => w.kind === 'permission' && w.id.endsWith(on('list-windows', '-t', 'a', '-F', '#{pane_id} #{pane_current_path}').split('\n').find((l) => l.endsWith('/answered'))!.split(' ')[0]!))!
+    const prompt = await m.prompt(trusting.id)
+    assert.deepEqual(prompt?.options.map((x) => x.key), ['1', '2'])
+    await m.choose(trusting.id, '1', prompt!.text)
+    assert.equal((await waits).id, trusting.id)
+    await until(async () => (await m.read(trusting.id)).includes('KAPTAM:Első feladat'))
+    assert.deepEqual([told, readFileSync(path.join(box, 'answered', 'keys'), 'utf8')], [1, '1'])
+    await m.close(trusting.id)
     writeFileSync(path.join(folder('full'), 'exit'), '')
     await assert.rejects(m.open({ ...task, folder: '~/full' }), /program ended[^]*too many agents/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 4)
-    // Stopped while it waits: the caller hears that a panel is there. Refused before that: it hears that none is.
+    // Stopped while it waits: the caller hears that a panel is trusting. Refused before that: it hears that none is.
     let looks = 0
     const stopped = await m.open({ ...task, folder: '~/work' }, () => looks++ < 1).catch((err: unknown) => err)
     assert.ok(stopped instanceof PanelLeft && /^Stopped/.test(stopped.message))

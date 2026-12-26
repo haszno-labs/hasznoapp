@@ -279,7 +279,7 @@ test('skipped, neutral and cancelled are not green, and what usually runs is kno
 function box(again = false) {
   const k = {
     now: 1_000_000, holds: true, logs: true, agent: 'rests' as 'busy' | 'asks' | 'rests' | 'gone', settled: [] as string[], unsettled: false, card: false, pulls: [{ repo: REPO, number: 7, title: 'x', state: 'open' as string, additions: 1, deletions: 1, files: 1 }], pull: pullOf(), facts: factsOf(),
-    during: null as null | (() => void), did: [] as string[], said: [] as string[], logged: [] as string[], failing: null as null | 'open' | 'merged'
+    ended: [] as string[], during: null as null | (() => void), did: [] as string[], said: [] as string[], logged: [] as string[], failing: null as null | 'open' | 'merged'
   }
   const deps: FixDeps = {
     now: () => k.now, holds: () => k.holds, agent: async () => k.agent, pulls: async () => k.pulls as never, pull: async () => ({ repo: REPO, pull: k.pull }),
@@ -290,7 +290,7 @@ function box(again = false) {
       k.pull = { ...k.pull, state: 'MERGED' }
     },
     log: (c) => { if (!k.logs) return null; k.logged.push(c.title); return String(k.logged.length) }, outcome: (id, how) => { k.did.push(`${id}:${how}`) },
-    ask: async (_f, n, why) => { k.did.push(`ask #${n} ${why}`); return true }, say: (t) => { k.said.push(t) }, send: async (_a, t) => { k.did.push(`send ${t}`) }, merged: () => undefined, over: () => undefined, begun: () => undefined, settled: (a) => { if (k.unsettled) throw new Error('disk'); k.settled.push(a) }, cardUp: () => k.card, mark: () => undefined, trouble: () => undefined
+    ask: async (_f, n, why) => { k.did.push(`ask #${n} ${why}`); return true }, say: (t) => { k.said.push(t) }, send: async (_a, t) => { k.did.push(`send ${t}`) }, merged: () => undefined, ended: (a, e) => { k.ended.push([a, e.state, e.number, e.repo].join(' ')) }, over: () => undefined, begun: () => undefined, settled: (a) => { if (k.unsettled) throw new Error('disk'); k.settled.push(a) }, cardUp: () => k.card, mark: () => undefined, trouble: () => undefined
   }
   const fixes = createFixes(deps)
   const look = async (after = LOOK_MS): Promise<void> => { k.now += after; await fixes.tick() }
@@ -306,6 +306,7 @@ test('the pull request is merged once, at the commit that was looked at, and wri
   const k = box()
   await k.settle()
   assert.deepEqual([k.did, k.logged], [[`merge ${REPO}#7 ${HEAD}`, '1:done'], [`Pull request beolvasztása: ${REPO} #7`]])
+  assert.deepEqual(k.ended, [`site-1 merged 7 ${REPO}`])
   assert.match(k.said.at(-1)!, /^Beolvasztva: https:\/\/github\.com\/pelda\/bolt\/pull\/7\nEz még nem jelenti/)
   // The one after it is nobody's any more.
   k.pulls = [{ ...k.pulls[0]!, number: 8 }]; k.pull = pullOf({ number: 8 })
@@ -657,6 +658,12 @@ test('through the app: merged at the pinned commit, in the log with its own sour
   const said = (await r.state()).run!.messages.filter((m) => m.from === 'app').map((m) => m.text).join('\n')
   assert.match(said, /Elkezdtem a javítást[^]*Megnyílt a pull request[^]*Beolvasztva/)
   assert.doesNotMatch(said, /már él|élesben van/)
+  // The phone reads it too, by its number without the second switch, and the page knows that this to-do is done.
+  await until(t, () => r.phone.state?.fixes?.length === 1)
+  assert.deepEqual(r.phone.state!.fixes, [{ action: 'site-pelda.hu', state: 'merged', number: 7 }])
+  assert.ok(r.phone.state!.messages.some((m) => /^Beolvasztva: #7\n/.test(m.text)))
+  await r.call('blue.machinePhoneWords', true)
+  await until(t, () => r.phone.state?.fixes?.[0]?.repo === 'pelda/bolt')
   // Another to-do of the site needs no card for the project; the yes is remembered, and taken back in the settings.
   const before = opened(r).length
   await r.tool('finish_run', { summary: 'Kész.' })
@@ -689,6 +696,40 @@ test('through the app: a workflow file brings the usual card with the reason, on
   assert.match(ask!.why, /ellenőrzések vagy a tároló szabályainak/)
   await until(t, () => r.phone.state?.asks.some((a) => a.id === ask!.id) === true)
 }))
+
+test('through the app: the fix whose card the owner allows is merged in the chat and on the page, a new tap takes the old end away', { skip }, (t) => live(t, async (r, hub) => {
+  hub.set({ file: '.github/workflows/ci.yml' })
+  await look(r)
+  await until(t, () => r.phone.state?.fixes?.[0]?.state === 'waits')
+  const [ask] = await r.asks()
+  await r.call('blue.answer', ask!.id, true)
+  await until(t, () => r.phone.state?.fixes?.[0]?.state === 'merged')
+  assert.ok((await r.state()).run!.messages.some((m) => m.from === 'app' && m.to === 'owner' && m.text.startsWith('Beolvasztva: ')))
+  await r.call('blue.stop')
+  assert.equal((await tap(t, r)).ok, true)
+  await until(t, () => r.phone.state !== undefined && !r.phone.state.fixes)
+}))
+
+test('through the app: the agent of a fix that first asks about the folder keeps the tap, and begins after the answer', { skip }, async (t) => {
+  const hub = github()
+  await rig(t, false, async (r) => {
+    project(r)
+    await lead(t, r)
+    await until(t, () => r.phone.state?.takesFixes === true)
+    assert.equal((await tap(t, r)).ok, true)
+    let answer!: () => void
+    r.knobs.asking = new Promise((done) => { answer = done })
+    await r.tool('start_fix', { note: 'Javítsd.', project: 'bolt' })
+    const [ask] = await r.asks()
+    assert.equal(ask!.title, 'Ebből a projektből készül: pelda.hu?')
+    await r.call('blue.answer', ask!.id, true)
+    await until(t, async () => (await r.state()).run!.messages.some((m) => m.text.startsWith('Az új ügynök elindult, de előbb kérdez')))
+    assert.match((await tap(t, r)).error!, /már dolgozik/)
+    answer()
+    await until(t, async () => (await r.state()).run?.fix === 'open')
+    assert.deepEqual([opened(r).length, (await r.state()).run!.messages.some((m) => /Nem sikerült|\?\./.test(m.text))], [1, false])
+  }, { gh: hub.gh })
+})
 
 test('through the app: another program in the agent\'s panel gets nothing, and a red check goes back to the very agent', { skip }, (t) => live(t, async (r, hub) => {
   hub.set({ checks: 'FAILURE' })

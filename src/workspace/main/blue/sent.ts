@@ -46,5 +46,7 @@ export const whyOf = (err: unknown): Why | null => {
   return typeof why === 'string' && (Object.hasOwn(MESSAGE, why) || Object.hasOwn(ACT, why)) ? why as Why : null
 }
 export const staysOpen = (err: unknown): boolean => { const why = whyOf(err); return why !== null && OPEN.has(why) }
+/** A title as the end of a sentence: a question keeps its own mark. */
+export const ended = (title: string): string => /[.?!…]$/.test(title) ? title : `${title}.`
 /** null: the reason is not known. */
 export const reasonOf = (err: unknown, kind: 'message' | 'act'): string | null => { const why = whyOf(err); return (why && (kind === 'message' ? MESSAGE : ACT)[why]) ?? null }

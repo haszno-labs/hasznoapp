@@ -74,7 +74,7 @@ export interface Machine extends Shells {
    *  agent, the `blue` command or a schedule. args as slashArgs() gives them. */
   slash(to: SlashTo, name: string, args: string, alive: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
   interrupt(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** Stops an fcc-worker that runs or waits for its turn; what it has done so far stays. Only the owner's own button leads here. */
@@ -115,6 +115,8 @@ export const notSure = (err: unknown): boolean => ['unsure', 'mailed'].includes(
 export const MIN_FREE_MEMORY = 2 * 1024 ** 3
 export const MAX_OWN_PANELS = 8
 const OPEN_WAIT = 60_000
+/** So long a new agent's own first question waits for the owner, as long as a card does. */
+const ASKED_WAIT = 60 * 60_000
 const ANSWER_WAIT = 3000
 /** How often the screen is looked at while a text goes in; a look is one short tmux call. */
 const LOOK = 40
@@ -712,7 +714,7 @@ export function createMachine(deps: MachineDeps): Machine {
       }, name, args, alive, (line, rows) => lastTyped.set(`${dir} ${agent.id}`, { pid: agent.pid, line: inOneLine(line), rows }))
     })),
     folder: workFolder,
-    async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true) {
+    async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true, asks) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
@@ -747,25 +749,34 @@ export function createMachine(deps: MachineDeps): Machine {
       // A first sign of ! / # would be a command to the program, not words of a task.
       const message = /^\s*[!/#&]/.test(task) ? `Task: ${task}` : task
       try {
-        const until = Date.now() + OPEN_WAIT
+        let until = Date.now() + OPEN_WAIT, asked = 0
+        /** Nothing was typed: the owner answers, and then it goes on. */
+        const waits = async (): Promise<void> => {
+          if (!asks || (asked && Date.now() - asked >= ASKED_WAIT)) throw because('asks', await failed('The new agent asks a question first, which only the owner may answer.'))
+          if (!asked) { asked = Date.now(); asks() }
+          until = Date.now() + OPEN_WAIT
+        }
         for (;;) {
           if (!alive()) throw new Error(STOPPED)
           const now = await screen()
           if (now === null) throw because('program', new PanelLeft('The new panel closed at once.', id))
           if (plain(now).includes(ENDED)) throw because('program', await failed('The program ended.'))
           const problem = cannotType(kind, now)
-          if (problem === QUESTION) throw because('asks', await failed('The new agent asks a question first, which only the owner may answer.'))
+          if (problem === QUESTION) await waits()
           if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
             try {
               await send(id, message, alive)
               break
             } catch (err) {
               if (notSure(err)) throw because('unsure', new PanelLeft(`${err instanceof Error ? err.message : 'It is not known whether the task arrived.'} The panel stays open as ${id}.`, id, true))
-              if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
+              // The question came up between the two looks.
+              if (err instanceof PanelAsks) await waits()
+              else if (!(err instanceof PanelBusy) || Date.now() >= until) throw await failed(err instanceof Error ? err.message : 'Sending failed.')
             }
           }
           if (Date.now() >= until) throw await failed('No input box appeared within a minute.')
-          await new Promise((done) => setTimeout(done, 300))
+          // The owner may take a while.
+          await new Promise((done) => setTimeout(done, problem === QUESTION ? 1000 : 300))
         }
       } catch (err) {
         // Whatever went wrong, a panel was opened and its agent may be running: whoever asked must not take its folder away.

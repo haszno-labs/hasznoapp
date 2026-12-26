@@ -46,6 +46,10 @@ A Haszno app szabályai ehhez a javításhoz (a tulajdonos egy koppintással ké
 const FILE_MAX = 100_000, SITES_MAX = 50
 const BEGUN_MS = 30 * 24 * 3_600_000
 interface Branch { repo: string; branch: string; at: number }
+/** waits: the pull request is open, and the owner decides. */
+export type FixState = 'merged' | 'waits' | 'failed'
+export interface FixEnd { action: string; state: FixState; /** Its pull request. */ number?: number; repo?: string; at: number }
+const ENDS_MAX = 5, STATES: readonly unknown[] = ['merged', 'waits', 'failed'] satisfies FixState[]
 /** The owner's own yes on a card, kept for each account. repo: with another origin in the folder it is asked again. */
 export function createSites(dir: string) {
   const file = (account: string): string => path.join(dir, `sites-${account}.json`)
@@ -56,23 +60,32 @@ export function createSites(dir: string) {
         ? [{ domain: s.domain, name: s.name.slice(0, 200), folder: s.folder, repo: s.repo }] : [])
   }
   const save = (account: string, sites: BlueSite[]): void => writeJson(file(account), { version: 1, sites: sites.slice(-SITES_MAX) }, FILE_MAX)
-  interface Kept { /** Merged, or its merge went to the owner. */ fixed: Record<string, number>; /** The branch an agent was given for it. */ begun: Record<string, Branch> }
+  interface Kept { /** Merged, or its merge went to the owner. */ fixed: Record<string, number>; /** The branch an agent was given for it. */ begun: Record<string, Branch>; /** How they ended, the newest first. */ ended: FixEnd[] }
   const keptFile = (account: string): string => path.join(dir, `fixed-${account}.json`)
   const kept = (account: string | null): Kept => {
     const v = isAccount(account) ? readJson(keptFile(account), FILE_MAX) : null, of = (x: unknown): [string, unknown][] => isObject(v) && v.version === 1 && isObject(x) ? Object.entries(x) : []
     return {
       fixed: Object.fromEntries(of(isObject(v) && v.fixed).filter((x): x is [string, number] => typeof x[1] === 'number')),
-      begun: Object.fromEntries(of(isObject(v) && v.begun).flatMap(([a, b]): [string, Branch][] => isObject(b) && typeof b.repo === 'string' && typeof b.branch === 'string' && typeof b.at === 'number' ? [[a, { repo: b.repo, branch: b.branch, at: b.at }]] : []))
+      begun: Object.fromEntries(of(isObject(v) && v.begun).flatMap(([a, b]): [string, Branch][] => isObject(b) && typeof b.repo === 'string' && typeof b.branch === 'string' && typeof b.at === 'number' ? [[a, { repo: b.repo, branch: b.branch, at: b.at }]] : [])),
+      ended: (isObject(v) && v.version === 1 && Array.isArray(v.ended) ? v.ended as unknown[] : []).flatMap((e): FixEnd[] => isObject(e) && typeof e.action === 'string' && STATES.includes(e.state) && typeof e.at === 'number'
+        ? [{ action: e.action, state: e.state as FixState, at: e.at, ...(typeof e.number === 'number' ? { number: e.number } : {}), ...(typeof e.repo === 'string' ? { repo: e.repo } : {}) }] : [])
     }
   }
   const write = (account: string, k: Kept, now: number): void => writeJson(keptFile(account), { version: 1,
-    fixed: Object.fromEntries(Object.entries(k.fixed).filter(([, at]) => now - at < FIX_MS).slice(-200)), begun: Object.fromEntries(Object.entries(k.begun).filter(([, b]) => now - b.at < BEGUN_MS).slice(-100)) }, FILE_MAX)
+    fixed: Object.fromEntries(Object.entries(k.fixed).filter(([, at]) => now - at < FIX_MS).slice(-200)), begun: Object.fromEntries(Object.entries(k.begun).filter(([, b]) => now - b.at < BEGUN_MS).slice(-100)),
+    ended: k.ended.filter((e) => now - e.at < FIX_MS).slice(0, ENDS_MAX) }, FILE_MAX)
   return {
     /** This to-do was merged, or its merge went to the owner. Kept a day, over a restart too. */
     settle(account: string, action: string, now: number): void { const k = kept(account); write(account, { ...k, fixed: { ...k.fixed, [action]: now } }, now) },
     settled: (account: string | null, action: string, now: number): boolean => now - (kept(account).fixed[action] ?? -Infinity) < FIX_MS,
     /** An agent works on this to-do on that branch: as long as its pull request is open there is no second one. */
     begin(account: string, action: string, b: { repo: string; branch: string }, now: number): void { const k = kept(account); write(account, { ...k, begun: { ...k.begun, [action]: { repo: b.repo, branch: b.branch, at: now } } }, now) },
+    /** For the card of this to-do on the page. Null: it is being repaired anew. */
+    end(account: string, action: string, how: Omit<FixEnd, 'action' | 'at'> | null, now: number): void {
+      const k = kept(account), rest = k.ended.filter((e) => e.action !== action)
+      if (how || rest.length < k.ended.length) write(account, { ...k, ended: how ? [{ ...how, action, at: now }, ...rest] : rest }, now)
+    },
+    ends: (account: string | null, now: number): FixEnd[] => kept(account).ended.filter((e) => now - e.at < FIX_MS),
     begun: (account: string | null, action: string): Branch | null => kept(account).begun[action] ?? null,
     list,
     get: (account: string | null, domain: string): BlueSite | null => list(account).find((s) => s.domain === domain) ?? null,
@@ -140,6 +153,8 @@ export interface FixDeps {
   begun(action: string, b: Began): void
   /** Written down before its merge, or its card; throws when it cannot be. */
   settled(action: string): void
+  /** How it ended, for the card on the page. */
+  ended(action: string, how: { state: FixState; number?: number; repo?: string }): void
   /** The merge card of a fix is still up. */
   cardUp(repo: string, number: number): boolean
   over(agent: string, how: 'done' | 'failed' | 'stopped'): void
@@ -147,6 +162,7 @@ export interface FixDeps {
   mark(open: boolean): void
   trouble(err: unknown): void
 }
+const mergedWords = (state: string | null, link: string): string => state === 'MERGED' ? `Beolvasztva: ${link}\nEz még nem jelenti, hogy a weboldalon is látszik: az a kiadáson múlik.` : `A GitHub átvette a beolvasztást, de még nem látom késznek. ${link}`
 const linkOf = (repo: string, n: number): string => `https://github.com/${repo}/pull/${n}`
 
 export function createFixes(deps: FixDeps) {
@@ -157,10 +173,11 @@ export function createFixes(deps: FixDeps) {
   const site = (o: Open): { domain: string; folder: string } | null => o.began && o.fix.domain ? { domain: o.fix.domain, folder: o.began.folder } : null
   const holds = (o: Open): boolean => open === o && deps.now() - o.at < FIX_MS && deps.now() >= o.at && (o.stage !== 'new' || o.carded || deps.now() - o.at < START_MS) && deps.holds(o.run, site(o))
   /** The end of the consent. It comes first: nothing that is said or done after it can use it again. */
-  function end(o: Open, how: 'done' | 'failed' | 'stopped', text = '', notify = true): void {
+  function end(o: Open, how: 'done' | 'failed' | 'stopped', text = '', notify = true, state: FixState | null = 'failed'): void {
     if (open !== o) return
     open = null
     deps.mark(false)
+    if (state && o.stage !== 'new') deps.ended(o.fix.action, { state, ...(o.began && o.number !== undefined ? { number: o.number, repo: o.began.repo } : {}) })
     if (o.began) deps.over(o.began.agent, how)
     if (text) deps.say(text, notify)
   }
@@ -172,7 +189,7 @@ export function createFixes(deps: FixDeps) {
     const mine: NonNullable<typeof asked> = asked = { action: o.fix.action, repo, number: n, sending: true }
     try { deps.settled(o.fix.action) } catch (err) { deps.trouble(err) }
     // The card is the owner's to decide: from here on the tap allows nothing.
-    end(o, 'done', `Nem olvasztottam be magamtól: ${why} ${linkOf(repo, n)}`)
+    end(o, 'done', `Nem olvasztottam be magamtól: ${why} ${linkOf(repo, n)}`, true, 'waits')
     if (!await deps.ask(folder, n, `A „Javítás BLUE-val” magától nem olvasztotta be: ${why}`)) deps.say('Most kártyát sem tudok róla adni. Nézd meg a pull requestet a GitHubon.')
     mine.sending = false
   }
@@ -199,7 +216,8 @@ export function createFixes(deps: FixDeps) {
     const state = await deps.pull(folder, n).then((x) => x.pull.state, () => null)
     deps.outcome(id, state === 'MERGED' ? 'done' : 'unsure')
     deps.merged(repo, n)
-    end(o, 'done', state === 'MERGED' ? `Beolvasztva: ${link}\nEz még nem jelenti, hogy a weboldalon is látszik: az a kiadáson múlik.` : `A GitHub átvette a beolvasztást, de még nem látom késznek. ${link}`)
+    // Taken in, but not seen merged: the page is told nothing it could be wrong about.
+    end(o, 'done', mergedWords(state, link), true, state === 'MERGED' ? 'merged' : null)
   }
 
   async function red(o: Open, pull: Pull): Promise<void> {
@@ -258,7 +276,7 @@ export function createFixes(deps: FixDeps) {
     }
     if (verdict.is === 'wait' && verdict.why && now - o.seen.at >= verdict.ms!) return toAsk(o, o.number, verdict.why)
     if (verdict.is === 'ask') return toAsk(o, o.number, verdict.why)
-    if (verdict.is === 'tell') return end(o, seen.pull.state === 'MERGED' ? 'done' : 'failed', `${verdict.why} ${linkOf(repo, o.number)}`)
+    if (verdict.is === 'tell') return end(o, seen.pull.state === 'MERGED' ? 'done' : 'failed', `${verdict.why} ${linkOf(repo, o.number)}`, true, seen.pull.state === 'MERGED' ? 'merged' : 'failed')
     if (verdict.is === 'red') await red(o, seen.pull)
     late(o)
   }
@@ -270,7 +288,7 @@ export function createFixes(deps: FixDeps) {
     deps.say(`A javítás ügynöke (${o.fix.domain}) egy órája áll${o.number === undefined ? ', és még nem nyitott pull requestet' : ''}: kérdez valamit, vagy elakadt. Nézd meg a paneljén. ${o.number === undefined ? 'Ha nem kell, indíthatsz helyette új javítást: az előző engedélye akkor megszűnik.' : `A pull requestje nyitva van: ${linkOf(o.began!.repo, o.number)}`}`)
   }
   function late(o: Open): void {
-    if (open === o && o.waiting !== undefined && deps.now() - o.waiting >= CHECKS_MS) end(o, 'failed', `${CHECKS_MS / 3_600_000} óra alatt sem lett kész minden ellenőrzés, ezért nem várok tovább. Ha zöld, te olvaszthatod be: ${linkOf(o.began!.repo, o.number!)}`)
+    if (open === o && o.waiting !== undefined && deps.now() - o.waiting >= CHECKS_MS) end(o, 'failed', `${CHECKS_MS / 3_600_000} óra alatt sem lett kész minden ellenőrzés, ezért nem várok tovább. Ha zöld, te olvaszthatod be: ${linkOf(o.began!.repo, o.number!)}`, true, 'waits')
   }
 
   return {
@@ -310,6 +328,12 @@ export function createFixes(deps: FixDeps) {
     },
     /** With every change of a switch, the key or the run: what has once gone does not come back with the switch. */
     check(): void { if (open && !holds(open)) lose(open) },
+    /** The owner said yes to the card of its pull request, and it went to GitHub: the chat and the page hear how it stands. */
+    async byCard(action: string, folder: string, repo: string, number: number): Promise<void> {
+      const state = await deps.pull(folder, number).then((x) => x.pull.state, () => null)
+      if (state === 'MERGED') deps.ended(action, { state: 'merged', number, repo })
+      deps.say(mergedWords(state, linkOf(repo, number)), false)
+    },
     /** The owner stopped this agent. */
     stopped(agent: string): void { if (open?.began?.agent === agent) lose(open) },
     /** The run or the whole computer was switched off: the owner knows, and nobody is left to be told. */

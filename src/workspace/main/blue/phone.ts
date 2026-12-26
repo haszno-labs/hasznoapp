@@ -1,6 +1,6 @@
 // BLUE on the owner's phone: the computer opens no port, it asks the Haszno API what the phone has written. What goes
 // out is the owner's own conversation with BLUE; what comes in is run once, and its id is on disk before it starts.
-import { parseFix, type Fix } from './fix'
+import { parseFix, type Fix, type FixState } from './fix'
 import type { OwnPull } from './repo'
 import type { BlueCommand, BlueHasznoAsk, BlueIdeas, BlueMessage, BluePull, BlueRepo, BlueRun, BlueShop, BlueStore, BlueWorkflow, PhoneLink } from '../../types'
 import type { ControlStatus } from './control'
@@ -107,6 +107,8 @@ export interface PhoneState {
   takesFiles?: true
   /** …and starts a „Javítás BLUE-val” with the merge at its end (fix.ts); only while the owner's switch lets the phone lead the computer. */
   takesFixes?: true
+  /** The „Javítás BLUE-val” that came to their end within a day, the newest first. „merged” says nothing of the live website. */
+  fixes?: { action: string; state: FixState; number?: number; repo?: string }[]
   /** A message may name a connected store (store.ts). */
   takesStores?: true
   /** This app can be paired anew after its key was refused (key-watch.ts): the phone may say so. */
@@ -116,7 +118,7 @@ export interface PhoneState {
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
   /** A workflow on the computer. title null, and the names only numbered: the words stay there. id: also for its stop. */
   workflow?: Omit<BlueWorkflow, 'title' | 'phases' | 'mark'> & { title: string | null; phases: { title: string | null; agents: { name: string; state: BlueWorkflow['phases'][number]['agents'][number]['state']; free: boolean; startedAt?: string; endedAt?: string; said?: string }[] }[] }
-  messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
+  messages: { /** The command of the phone that brought it. */ id?: string; at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
   /** Changes in Haszno that wait for the owner's yes. */
@@ -251,7 +253,7 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     const text = m.local && !words ? KEPT_HERE : out(m.text, 2000)
     if (!from || !text) return []
     const goes = pictureCaption(m, words) !== null
-    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${m.video ? VIDEO_HERE : PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
+    return [{ ...(from === 'owner' && m.command ? { id: m.command } : {}), at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${m.video ? VIDEO_HERE : PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
   }), ...asked].slice(-MESSAGES_MAX)
   // The run keeps no more either; the server refuses a state with more.
   for (const m of messages.filter((x) => x.picture && !x.file).slice(0, -PICTURES_MAX)) delete m.picture
@@ -381,6 +383,8 @@ export interface PhoneDeps {
   chatSent?(id: string, chat: Chat): void
   /** Runs a command. alive turns false when it may no longer be delivered; ask again after every wait. */
   command(c: PhoneCommand, alive: () => boolean): Promise<void>
+  /** This failure came before anything was given to anybody or opened: the command may run once more. */
+  again?(err: unknown): boolean
   /** The Hungarian words for the phone about a command that failed. */
   explain(err: unknown): string
   memory: {
@@ -416,6 +420,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  ({ fixes: _fixes, ...s }) => ({ ...s, messages: s.messages.map(({ id: _id, ...m }) => m) }),
   ({ takesStores: _takesStores, store: _store, ...s }) => s,
   // It has said that it takes them; but while Haszno is renewed an old server and a new one answer in turn.
   ({ takesFixes: _takesFixes, ...s }) => s,
@@ -441,11 +446,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first seventeen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first eighteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 17
+const FREE = 18
 /** Which of them is the switch for terminals. */
-const TERMINAL = 3
+const TERMINAL = 4
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -894,7 +899,12 @@ export function createPhone(deps: PhoneDeps): Phone {
       else {
         // The server has the owner's own picture: it is not sent back up.
         if (c.picture) uploaded.add(c.id.toLowerCase())
-        await deps.command(c, () => same() && !overtaken() && !late())
+        const alive = (): boolean => same() && !overtaken() && !late()
+        await deps.command(c, alive).catch((err) => {
+          if (!alive() || !deps.again?.(err)) throw err
+          deps.log('blue: phone command, once more', err)
+          return deps.command(c, alive)
+        })
       }
     } catch (err) {
       deps.log('blue: phone command', err)

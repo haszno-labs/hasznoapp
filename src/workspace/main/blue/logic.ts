@@ -560,6 +560,7 @@ function parseIdeas(v: unknown): BlueIdeas | null {
   const list = v.list.flatMap((x: unknown): BlueIdeas['list'] => isObject(x) && isText(x.title, 120) && typeof x.why === 'string' && x.why.length <= 300 ? [{ title: x.title, why: x.why }] : []).slice(0, 30)
   return { topic: v.topic, state: v.state, startedAt: v.startedAt, endedAt: v.endedAt, thinkers, choosing: v.choosing as BlueIdeas['choosing'], list }
 }
+const COMMAND_ID = /^[0-9a-f-]{36}$/i
 const fileOf = (v: unknown): Pick<BlueMessage, 'file'> => { const file = parseFile(v); return file ? { file } : {} }
 const FLOW_STATES = new Set(['running', 'done', 'failed', 'stopped']), FLOW_AGENT_STATES = new Set(['waiting', 'working', 'done', 'failed', 'stopped', 'skipped'])
 function parseWorkflow(v: unknown): BlueWorkflow | null {
@@ -582,7 +583,7 @@ function parseRun(v: unknown): BlueRun | null {
   if (agents.length !== v.agents.length) return null
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
     isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text, ...(m.local === true ? { local: true } : {}),
-      ...(isText(m.picture, 36) && PICTURE_ID.test(m.picture) ? { picture: m.picture, ...(m.screen === true ? { screen: true } : {}), ...(m.check === true ? { check: true } : {}), ...(m.video === true ? { video: true } : {}) } : {}), ...(m.file ? fileOf(m.file) : {}) }] : [])
+      ...(isText(m.picture, 36) && PICTURE_ID.test(m.picture) ? { picture: m.picture, ...(m.screen === true ? { screen: true } : {}), ...(m.check === true ? { check: true } : {}), ...(m.video === true ? { video: true } : {}) } : {}), ...(m.file ? fileOf(m.file) : {}), ...(isText(m.command, 36) && COMMAND_ID.test(m.command) ? { command: m.command } : {}) }] : [])
   // Without its store the run would go on in the default webshop.
   const store = v.store === undefined ? undefined : parseStore(v.store)
   if (store === null || (store && v.shop !== null)) return null

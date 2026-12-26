@@ -361,9 +361,9 @@ export function createWork(deps: WorkDeps): {
     const at = await real(folder.startsWith('~/') ? path.join(deps.env.HOME || homedir(), folder.slice(2)) : folder)
     return (await deps.trees.list()).find((t) => inside(at, t.path))
   }
-  async function openAgent(m: Machine, o: Parameters<Machine['open']>[0], alive?: () => boolean): Promise<MachineAgent> {
+  async function openAgent(m: Machine, o: Parameters<Machine['open']>[0], alive?: () => boolean, asks?: () => void): Promise<MachineAgent> {
     const tree = await treeAt(o.folder)
-    return tree ? hold(tree.path, () => m.open({ ...o, from: o.from ?? originOf(tree) }, alive)) : m.open(o, alive)
+    return tree ? hold(tree.path, () => m.open({ ...o, from: o.from ?? originOf(tree) }, alive, asks)) : m.open(o, alive, asks)
   }
 
   /** Two quick clicks are one: the second gets the end of the first. */

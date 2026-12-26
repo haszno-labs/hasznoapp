@@ -260,6 +260,17 @@ test('a server that lacks only the newest field keeps the older ones, and hears 
   assert.equal(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.pairsAgain, true)
 })
 
+test('a server that does not know the ends of the fixes yet gets all the rest', async () => {
+  const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
+  older.more = { takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }] }
+  older.messages = [{ id: A, at: '2026-12-25T10:00:00.000Z', from: 'owner', kind: 'message', text: 'Szia' }]
+  older.respond = (s) => s.body.state && 'fixes' in s.body.state ? new Response('{}', { status: 400 }) : answer()
+  await older.on()
+  await older.pass(10)
+  const { state } = older.sent.at(-1)!.body
+  assert.deepEqual([state!.fixes, state!.messages.map((m) => [m.id, m.text]), state!.takesFixes, state!.store, older.phone.status().link], [undefined, [[undefined, 'Szia']], true, store, 'connected'])
+})
+
 test('a server that does not know connected stores yet gets all the rest', async () => {
   const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
   older.panels = [{ name: 'Ablak', state: 'working' }]

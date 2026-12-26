@@ -53,6 +53,34 @@ for (const why of ['folder', 'tmux', 'program', 'asks', 'many', 'room', null] as
   }))
 }
 
+test('a new agent that first asks something is no failure: the chat says that it waits, and it gets its task after the answer, once', { skip }, (t) => rig(t, false, async (r) => {
+  await link(t, r)
+  let answer!: () => void
+  r.knobs.asking = new Promise((done) => { answer = done })
+  yes(r, 11, await asked(t, r, 'start_machine', START))
+  await until(t, () => !!ack(r, 11))
+  assert.deepEqual([ack(r, 11)!.ok, await outcome(r), (await inChat(r)).length, r.busy()], [true, 'done', 0, true])
+  const waits = /^Az új ügynök elindult, de előbb kérdez valamit[^]*A gépnél, a paneljében/
+  await until(t, () => r.phone.state!.messages.some((m) => waits.test(m.text)))
+  await until(t, () => /asks its owner a question first/.test(r.told()))
+  assert.doesNotMatch(r.told(), /Nem sikerült/)
+  answer()
+  await until(t, () => /válaszolt az új ügynöknek \(Javító\)/.test(r.told()))
+  assert.deepEqual([r.did('open').length, (await inChat(r)).length], [1, 0])
+}))
+
+test('the agent that asked and never got its task: told once in the chat, without a word of the computer', { skip }, (t) => rig(t, false, async (r) => {
+  await link(t, r)
+  let fail!: (err: Error) => void
+  r.knobs.asking = new Promise((_done, no) => { fail = no })
+  yes(r, 11, await asked(t, r, 'start_machine', START))
+  await until(t, () => !!ack(r, 11))
+  fail(failed('program'))
+  const said = async (): Promise<string[]> => (await r.state()).run!.messages.filter((m) => /végül nem kapta meg/.test(m.text)).map((m) => m.text)
+  await until(t, async () => (await said()).length > 0)
+  assert.deepEqual(await said(), [`Az új ügynök végül nem kapta meg a feladatát. ${reasonOf(failed('program'), 'act')}`])
+}))
+
 test('no memory for one more agent is said on the card too', { skip }, (t) => rig(t, false, async (r) => {
   await link(t, r)
   const id = await asked(t, r, 'start_machine', START)
