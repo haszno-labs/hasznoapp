@@ -144,9 +144,10 @@ test('a command in the background likewise', () => {
   for (const t of [now, then]) assert.doesNotMatch(t.output ?? '', FOR_THE_MODEL)
 })
 
-test('something in the background that failed, was stopped, or did not live through the program\'s end has failed', () => {
+test('something in the background that failed or was killed has failed; what did not live through the program\'s end is only over', () => {
   const id = 'toolu_01Fake000009000000000042', begun = [human('Hibás háttér'), uses(id, 'Bash', { command: 'sleep 3000', description: 'Dev server', run_in_background: true }), result(id, 'Command running in background with ID: bj1xo6kz1.', { stdout: '', stderr: '', backgroundTaskId: 'bj1xo6kz1' }), says('Fut.'), turnEnd()]
-  for (const status of ['failed', 'killed', 'stopped']) assert.equal(tool([...begun, notified(notification('bj1xo6kz1', id, 'x').replace(/<status>\w+</, `<status>${status}<`))], 'Bash').state, 'failed')
+  // 'stopped' it writes at the next start, of what the earlier process has left behind.
+  for (const [status, state] of [['failed', 'failed'], ['killed', 'failed'], ['stopped', 'done']]) assert.equal(tool([...begun, notified(notification('bj1xo6kz1', id, 'x').replace(/<status>\w+</, `<status>${status}<`))], 'Bash').state, state, status)
   // Ended by the agent itself, the program tells nothing more of it.
   assert.equal(tool([...begun, uses('stop', 'TaskStop', { task_id: 'bj1xo6kz1' }), result('stop', '{"message":"Successfully stopped task: bj1xo6kz1 (sleep 3000)"}', { message: 'Successfully stopped task: bj1xo6kz1 (sleep 3000)', task_id: 'bj1xo6kz1', task_type: 'local_bash', command: 'sleep 3000' })], 'Bash').state, 'done')
   // A note about something else changes nothing.

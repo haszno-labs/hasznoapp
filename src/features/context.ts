@@ -19,8 +19,8 @@ export interface AppContext {
   navigate(url: string): void
   /** Called right before navigate() loads a URL (e.g. the memory saver drops its pending restore). */
   onNavigate(listener: (url: string) => void): () => void
-  /** Another account (or none) is signed in now: drop what was read for the previous one. */
-  onAccountChange(listener: () => void): () => void
+  /** Another account (or none: null) is signed in now: drop what was read for the previous one. */
+  onAccountChange(listener: (accountId: number | null) => void): () => void
   /** Open an http(s)/mailto URL in the system browser. */
   openExternal(url: string): void
   /** True once the user really quits (menu Kilépés, tray Kilépés, update install) — not on window close. */

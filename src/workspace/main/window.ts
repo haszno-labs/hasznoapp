@@ -1,14 +1,17 @@
-import { BrowserWindow, Notification, dialog, ipcMain, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, Notification, dialog, ipcMain, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
-import type { HasznoAccess, WorkspaceMainContext } from '../types'
+import type { BlueState, HasznoAccess, WorkspaceMainContext } from '../types'
+import { parseLook, type Look } from '../look'
 import { installArtifacts } from './artifacts'
 import { installBlue, type BlueDeps } from './blue'
 import { createEyes } from './blue/eyes'
 import { createFilm } from './blue/film'
 import { createShrink } from './blue/shrink'
+import { linuxOnBattery } from './blue/awake'
 import { createExtras } from './blue/extras'
+import { readJson, writeJson } from './blue/memory'
 import { createStage } from './blue/stage'
 import { installChanges } from './changes'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
@@ -23,7 +26,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
  * haszno.com page in the main window can never reach a terminal or a file.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app']): { open(at?: 'blue'): void; window(): BrowserWindow | null; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(asked?: boolean): boolean; dispose(): void } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; busy(asked?: boolean): boolean; dispose(): void; look(): Look; setLook(v: Look): void; blue: { state(): Promise<BlueState>; set: ReturnType<typeof createExtras>['set']; take: ReturnType<typeof installBlue>['take'] } } {
   let win: BrowserWindow | null = null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
   /** Unfinished requests of the page: a repository being cloned goes on after the window is closed. */
@@ -62,14 +65,27 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       if (problem) throw new Error('A fájlt nem sikerült megnyitni.')
     },
     trash: (p) => shell.trashItem(p),
-    notify: (title, body) => {
-      if (!win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return
+    notify: (title, body, away) => {
+      const there = !!win && !win.isDestroyed()
+      if ((there ? win!.isFocused() : !away) || !Notification.isSupported()) return
       const n = new Notification({ title, body })
-      n.on('click', () => open())
+      n.on('click', () => there ? open() : open('blue'))
       n.show()
     },
     log: ctx.log
   }
+  // Not in the page's own storage: this window's session is in memory only, so there it was gone at the next start.
+  const lookFile = path.join(userDataDir, 'workspace-look.json')
+  let look = parseLook(readJson(lookFile, 1000))
+  const keepLook = (v: unknown): void => {
+    look = parseLook(v)
+    try { writeJson(lookFile, look, 1000) } catch (err) { ctx.log('workspace look', err) }
+  }
+  main.handle('look.set', keepLook)
+  // Asked before the first render, so that a light window does not begin dark.
+  ipcMain.on('workspace:look.get', (e) => { e.returnValue = trusted(e) ? look : null })
+  main.handle('help.needs', () => help?.needs())
+
   const terminals = installTerminals(main, () => repos)
   const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
@@ -95,7 +111,21 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
         }
       }
     },
-    open: () => open('blue')
+    open: () => open('blue'),
+    awake: {
+      blocker: powerSaveBlocker,
+      power: {
+        onBattery: () => process.platform === 'linux' ? linuxOnBattery() : powerMonitor.isOnBatteryPower(),
+        onChange: (listener) => {
+          powerMonitor.on('on-ac', listener)
+          powerMonitor.on('on-battery', listener)
+          return () => {
+            powerMonitor.removeListener('on-ac', listener)
+            powerMonitor.removeListener('on-battery', listener)
+          }
+        }
+      }
+    }
   })
   const blue = installBlue(main, { app, projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, appFolders: terminals.folders, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
   const preview = installPreview(main, () => win, ctx.openExternal)
@@ -149,5 +179,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
+  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
 }

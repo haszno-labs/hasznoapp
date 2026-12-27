@@ -303,7 +303,8 @@ export function Shell() {
   return <div className="flex h-full flex-col">
     <header className="shrink-0 border-b border-border bg-card">
       <div className="flex items-center justify-between gap-2 px-2 [-webkit-app-region:drag]"
-        style={{ marginLeft: 'env(titlebar-area-x, 78px)', width: 'env(titlebar-area-width, calc(100% - 78px))', height: 'env(titlebar-area-height, 36px)' }}>
+        // The window's own area can lag behind the page or be of another width; wider than the page it would make all of it scroll sideways.
+        style={{ marginLeft: 'env(titlebar-area-x, 78px)', width: 'env(titlebar-area-width, calc(100% - 78px))', maxWidth: 'calc(100% - env(titlebar-area-x, 78px))', height: 'env(titlebar-area-height, 36px)' }}>
         <span className="truncate text-xs font-medium text-muted-foreground">Haszno munkaterület</span>
         <IconButton label="Jobb oldali fájlpanel (Ctrl+L)" className="[-webkit-app-region:no-drag] disabled:opacity-40"
           disabled={!worktree} aria-pressed={page === 'work' && right === 'files'} aria-keyshortcuts="Control+L Meta+L"

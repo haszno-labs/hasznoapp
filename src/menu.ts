@@ -7,6 +7,10 @@ export interface MenuActions {
   settingsItems(): MenuItemConstructorOptions[]
   openWhatsNew(): void
   openDiagnostics(): void
+  openIntro(): void
+  /** What BLUE needs on this computer. */
+  openNeeds(): void
+  reportProblem(): void
   /** Undefined where Haszno is not released from: no menu item. */
   openRelease?: () => void
   toggleAgent(): void
@@ -54,6 +58,9 @@ export function buildMenu(actions: MenuActions): Menu {
         { label: 'Frissítések keresése…', click: () => actions.checkForUpdates() },
         { label: 'BLUE', accelerator: 'CmdOrCtrl+Shift+A', click: () => actions.toggleAgent() },
         { label: 'Újdonságok', click: () => actions.openWhatsNew() },
+        { label: 'Bemutató', click: () => actions.openIntro() },
+        { label: 'Mi hiányzik BLUE-hoz?', click: () => actions.openNeeds() },
+        { label: 'Hiba jelentése…', click: () => actions.reportProblem() },
         { label: 'Diagnosztika', click: () => actions.openDiagnostics() },
         ...(actions.openRelease ? [{ label: 'Kiadás…', click: actions.openRelease }] : []),
         {

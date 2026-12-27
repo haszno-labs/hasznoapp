@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import { same, TEXT_MAX, wholeWords, type ChatItem, type ChatTool } from './chat'
 import { callsOf, joined, type Call } from './codex-calls'
+import type { Place, PlaceOf } from './edited-file'
 import { MESSAGE, REPLY, short } from './far'
 import { isObject } from './logic'
 import { hideSecrets } from './machine'
@@ -58,6 +59,7 @@ function typed(raw: string): string {
 type Said = { kind: 'owner' | 'blue'; text: string }
 /** More than the parts of any message, and the fields of anything a tool is asked. */
 const PARTS_MAX = 2000
+const HELPERS_MAX = 100
 const fields = (input: Record<string, unknown>): [string, unknown][] => Object.keys(input).slice(0, PARTS_MAX).map((k) => [k, input[k]])
 /** More messages than any that waited together; the rest of such a text belongs to the last one. */
 const SAID_MAX = 100
@@ -218,9 +220,21 @@ function asked(name: string, given: unknown, last: string | null = null): Pick<C
   return { title: titleOf(i), input: others(i) }
 }
 
+/** The one file such a call edits; of a patch of several there is none. */
+function fileOf(tool: string, given: unknown): string {
+  const i = isObject(given) ? given : {}
+  if (EDITS.test(tool)) return str(i.file_path) || str(i.notebook_path)
+  const files = tool === 'apply_patch' ? new Set(filesOf(typeof given === 'string' ? given : str(i.input) || str(i.patch)).map((f) => f.name)) : []
+  return onlyOne(files)
+}
+const onlyOne = (all: Iterable<string>): string => { const [one, more] = [...all]; return one && more === undefined ? one : '' }
+const HELPER = /^(?:Task|Agent)$/
+/** A helper of the conversation, by the name of its own record. */
+export interface Helper { agent: string; item: ChatTool }
+
 type Tools = ReturnType<typeof createTools>
 /** The tools of a record. One without an answer is at work only while its turn goes on. */
-function createTools(items: ChatItem[]) {
+function createTools(items: ChatItem[], placeOf: PlaceOf) {
   const open = new Map<string, { item: ChatItem & ChatTool; turn: number; given: unknown; aside?: true }>()
   /** Every step by its id; null for one that no chat will show any more. */
   const known = new Map<string, (ChatItem & ChatTool) | null>()
@@ -230,6 +244,9 @@ function createTools(items: ChatItem[]) {
   const closed = new WeakMap<ChatItem, { was: ChatItem; item: ChatItem & ChatTool }>()
   /** What goes on in the background, over the turns. */
   const behind = new Map<string, { item: ChatItem & ChatTool; task: string }>()
+  const helpers = new Map<string, ChatItem & ChatTool>()
+  /** Where the agent stands now. */
+  let cwd: string | undefined
   let turn = 0
   /** The present Claude Code changes its list one by one, by number. Seen from the first one on, or only a part of it. */
   const tasks = new Map<string, Todo>()
@@ -254,6 +271,17 @@ function createTools(items: ChatItem[]) {
   }
   return {
     next: (): void => { turn++ },
+    stands: (folder: unknown): void => { if (typeof folder === 'string') cwd = folder },
+    /** What is told of that file. */
+    place: (file: string): Place => file ? placeOf(file, cwd) : {},
+    /** Which helper this call has begun. edits: how many files it has edited, when that is known already. */
+    helper(raw: unknown, agent: string, edits: unknown): void {
+      const item = known.get(str(raw))
+      if (!item?.helpers || !/^[\w-]{1,64}$/.test(agent)) return
+      if (edits === 0) delete item.helpers; else helpers.set(agent, item)
+      if (helpers.size > HELPERS_MAX) helpers.delete(helpers.keys().next().value!)
+    },
+    helpers: (): Helper[] => [...helpers].map(([agent, item]) => ({ agent, item })),
     /** The step of this call, if there is one. */
     get: (raw: unknown): (ChatItem & ChatTool) | undefined => known.get(str(raw)) ?? undefined,
     /** A step that has its end already. where: before this item, else at the end. by: it belongs to this one, and stands where that began. */
@@ -270,7 +298,7 @@ function createTools(items: ChatItem[]) {
       const id = idOf(raw, line, `${tool}${part}`)
       // The same line twice in a file is one step.
       if (known.has(id)) return
-      const item: ChatItem & ChatTool = { id, ...at, kind: 'tool', tool, state: 'working', ...asked(tool, input, last) }
+      const item: ChatItem & ChatTool = { id, ...at, kind: 'tool', tool, state: 'working', ...asked(tool, input, last), ...this.place(fileOf(tool, input)), ...(HELPER.test(tool) ? { helpers: true } : {}) }
       known.set(id, item)
       item.input &&= front(item.input)
       items.push(item)
@@ -303,6 +331,14 @@ function createTools(items: ChatItem[]) {
       item.state = failed ? 'failed' : 'done'
       if (output) item.output = ends(output)
     },
+    /** Something still goes on in the background, as far as the record says. */
+    goesOn: (): boolean => behind.size > 0,
+    /** The program was started anew at that time: what it had in the background before is over, however it ended. */
+    startedAnew(at: number): boolean {
+      const old = [...behind.values()].filter((b) => b.item.state === 'working' && Date.parse(b.item.at ?? '') < at)
+      for (const b of old) b.item.state = 'done'
+      return old.length > 0
+    },
     /** The items as they stand now. */
     shown(): ChatItem[] {
       const seen = new Set<string>(), left = new Map<ChatItem, { aside?: true }>([...open.values()].filter((o) => o.turn !== turn).map((o) => [o.item, o]))
@@ -320,12 +356,13 @@ function createTools(items: ChatItem[]) {
 }
 
 /** A record that is read on from where it was left. */
-export interface Talk { /** from: the byte of the file the first of these lines begins at; the next one's comes back. all: none of the old items is let go. */ add(lines: readonly string[], from: number, all?: boolean): number; /** Oldest first. */ items(): ChatItem[]; /** Without those that wait in the program's queue. */ settled(): ChatItem[]; /** Where the line of an item begins. */ at(id: string): number | undefined }
+export interface Talk { /** from: the byte of the file the first of these lines begins at; the next one's comes back. all: none of the old items is let go. */ add(lines: readonly string[], from: number, all?: boolean): number; /** Oldest first. */ items(): ChatItem[]; /** Without those that wait in the program's queue. */ settled(): ChatItem[]; /** Where the line of an item begins. */ at(id: string): number | undefined
+  /** As in the tools above. */ helpers(): Helper[]; goesOn(): boolean; startedAnew(at: number): boolean }
 /** Far more than a chat shows. */
 const KEPT = 1000
 /** opened: the lines begin with the record's first one, in a panel BLUE has opened. */
-const talk = (start: (items: ChatItem[], tools: Tools, /** What is said, but not taken in yet: it stands below everything else. */ waiting: ChatItem[]) => (line: string) => void) => (opened = false): Talk => {
-  const items: ChatItem[] = [], waiting: ChatItem[] = [], tools = createTools(items), read = start(items, tools, waiting)
+const talk = (start: (items: ChatItem[], tools: Tools, /** What is said, but not taken in yet: it stands below everything else. */ waiting: ChatItem[]) => (line: string) => void) => (opened = false, placeOf: PlaceOf = () => ({})): Talk => {
+  const items: ChatItem[] = [], waiting: ChatItem[] = [], tools = createTools(items, placeOf), read = start(items, tools, waiting)
   const starts = new Map<string, number>()
   let whole = opened
   return {
@@ -348,7 +385,8 @@ const talk = (start: (items: ChatItem[], tools: Tools, /** What is said, but not
     },
     items: () => [...tools.shown(), ...waiting],
     settled: tools.shown,
-    at: (id) => starts.get(id)
+    at: (id) => starts.get(id),
+    helpers: tools.helpers, goesOn: tools.goesOn, startedAnew: tools.startedAnew
   }
 }
 const itemsOf = (lines: readonly string[], t: Talk): ChatItem[] => { t.add(lines, 0); return t.items() }
@@ -400,6 +438,7 @@ export const claudeTalk = talk((items, tools, waiting) => {
     }
     const d = json(line)
     if (!d || d.isSidechain) return
+    tools.stands(d.cwd)
     const uuid = str(d.uuid), before = last()
     if (d.isMeta || d.isCompactSummary) { passed(uuid, str(d.parentUuid)); return }
     const at = timeOf(d.timestamp)
@@ -407,8 +446,8 @@ export const claudeTalk = talk((items, tools, waiting) => {
     const id = (): string => { const n = part++; return idOf(uuid ? n ? `${uuid}-${n}` : uuid : null, line, `${n}`) }
     const saying = (texts: readonly string[]): ChatItem[] => saidBy(texts.slice(0, SAID_MAX).map(typed).filter(Boolean).join('\n\n')).map((s) => ({ id: id(), ...at, ...s }))
     const say = (...texts: string[]): void => { items.push(...saying(texts)) }
-    /** How something in the background has ended. */
-    const ended = (t: string): void => { const status = within(t, 'status'); if (status) tools.endBehind(within(t, 'tool-use-id'), status !== 'completed', within(t, 'result', true)) }
+    /** How something in the background has ended. 'stopped' it says of what an earlier process of the program has left behind. */
+    const ended = (t: string): void => { const status = within(t, 'status'); if (status) tools.endBehind(within(t, 'tool-use-id'), status !== 'completed' && status !== 'stopped', within(t, 'result', true)) }
 
     if (d.type === 'queue-operation') {
       const text = textOf(d.content)
@@ -436,6 +475,7 @@ export const claudeTalk = talk((items, tools, waiting) => {
         const words = d.sourceToolUseID || !byPerson(d.origin) ? [] : blocks.filter((b) => b.type === 'text').map((b) => str(b.text))
         const results = blocks.filter((b) => b.type === 'tool_result'), more = results.length === 1 && isObject(d.toolUseResult) ? d.toolUseResult : {}
         for (const b of results) {
+          if (more.agentId) tools.helper(b.tool_use_id, str(more.agentId), isObject(more.toolStats) ? more.toolStats.editFileCount : undefined)
           if (more.isAsync === true || typeof more.backgroundTaskId === 'string') { tools.behind(b.tool_use_id, str(more.backgroundTaskId ?? more.agentId)); continue }
           if (/^Successfully (?:stopped|killed) /.test(str(more.message)) && (more.task_id || more.shell_id)) tools.stopped(str(more.task_id ?? more.shell_id))
           const failed = b.is_error === true, text = noReminder(ends(textOf(b.content))).replace(/<\/?tool_use_error>/g, '')
@@ -479,7 +519,7 @@ export const claudeTalk = talk((items, tools, waiting) => {
     if (uuid) { if (d.type === 'system' && before === last()) passed(uuid, str(d.parentUuid)); else note(uuid, last()) }
   }
 })
-export const claudeItems = (lines: readonly string[], opened = false): ChatItem[] => itemsOf(lines, claudeTalk(opened))
+export const claudeItems = (lines: readonly string[], opened = false, placeOf?: PlaceOf): ChatItem[] => itemsOf(lines, claudeTalk(opened, placeOf))
 /** The program notes who a message is from; older ones do not. */
 const byPerson = (origin: unknown): boolean => !isObject(origin) || origin.kind === 'human' || origin.kind === 'unclassified' || typeof origin.kind !== 'string'
 
@@ -571,8 +611,8 @@ export const codexTalk = talk((items, tools) => {
     const [first, ...more] = calls, a = first ? asked(first.tool, first.input) : { title: '' }
     // A command that only the running program puts together: the program itself says what it does.
     const known = first && (a.title || !/^(?:exec_command|apply_patch)$/.test(first.tool)), { title, input, added, removed } = known ? a : asked('exec', p.js)
-    delete p.item.added; delete p.item.removed
-    Object.assign(p.item, { tool: known ? first.tool : 'exec', title: known && more.length ? `${title} (+${more.length})`.trim() : title, input: front(input ?? ''), ...(added === undefined ? {} : { added, removed }) })
+    for (const k of ['added', 'removed', 'file', 'folder'] as const) delete p.item[k]
+    Object.assign(p.item, { tool: known ? first.tool : 'exec', title: known && more.length ? `${title} (+${more.length})`.trim() : title, input: front(input ?? ''), ...(added === undefined ? {} : { added, removed }), ...(known && !more.length ? tools.place(fileOf(first.tool, first.input)) : {}) })
   }
   const begin = (raw: unknown, js: string, line: string, at: { at?: string }): void => {
     const code = front(js).replace(/^\s*\/\/ *@exec:[^\n]*\n/, '')
@@ -607,8 +647,10 @@ export const codexTalk = talk((items, tools) => {
     return true
   }
   const step = (it: Record<string, unknown>, started: number, line: string, at: { at?: string }): void => {
-    let what = noted(it)
-    if (!what) return
+    const note = noted(it)
+    if (!note) return
+    const its = tools.place(it.type === 'FileChange' && isObject(it.changes) ? onlyOne(Object.keys(it.changes)) : '')
+    let what: typeof note = { ...note, ...its }
     const known = tools.get(it.id)
     if (known) {
       // Called by itself, without a program: what was asked is known already.
@@ -618,6 +660,7 @@ export const codexTalk = talk((items, tools) => {
       if (what.output) known.output = what.output
       delete known.added; delete known.removed
       if (what.added !== undefined) { known.added = what.added; known.removed = what.removed }
+      if (its.file) { delete known.folder; Object.assign(known, its) }
       return
     }
     // It may come long after its program, even after the answer: it belongs where the program stands.
@@ -628,20 +671,21 @@ export const codexTalk = talk((items, tools) => {
     if (!p || where < 0) { tools.add(next); return }
     p.steps++
     if (p.last) { tools.add(next, where + 1, p.last); p.last = next; return }
-    const exact = p.left.findIndex((c) => c.key === key), call = exact < 0 ? p.left.findIndex((c) => c.tool === what!.tool) : exact, [was] = call < 0 ? [] : p.left.splice(call, 1)
+    const exact = p.left.findIndex((c) => c.key === key), call = exact < 0 ? p.left.findIndex((c) => c.tool === what.tool) : exact, [was] = call < 0 ? [] : p.left.splice(call, 1)
     // The patch itself has its files in order.
     if (was?.tool === 'apply_patch') { const { title, input } = asked(was.tool, was.input); if (title) what = { ...what, title, input: front(input ?? '') } }
     if (p.left.length) { tools.add({ ...next, ...what }, where, p.item); show(p, p.left); return }
     tools.over(p.raw); tools.hide(p.item, false)
-    for (const k of ['added', 'removed', 'output'] as const) delete p.item[k]
+    for (const k of ['added', 'removed', 'output', 'file', 'folder'] as const) delete p.item[k]
     p.last = Object.assign(p.item, what)
   }
 
   return (line) => {
-    if (!/"type":"(?:event_msg|response_item)"/.test(line)) return
+    if (!/"type":"(?:event_msg|response_item|turn_context|session_meta)"/.test(line)) return
     const d = json(line)
     const p = d && isObject(d.payload) ? d.payload : null
     if (!d || !p) return
+    if (d.type === 'turn_context' || d.type === 'session_meta') { tools.stands(p.cwd); return }
     const at = timeOf(d.timestamp), type = str(p.type)
     if (d.type === 'event_msg') {
       if (type === 'user_message' && (p.kind === undefined || p.kind === null || p.kind === 'plain')) say('owner', 'event', typed(str(p.message)), line, at)
@@ -695,4 +739,4 @@ export const codexTalk = talk((items, tools) => {
     }
   }
 })
-export const codexItems = (lines: readonly string[], opened = false): ChatItem[] => itemsOf(lines, codexTalk(opened))
+export const codexItems = (lines: readonly string[], opened = false, placeOf?: PlaceOf): ChatItem[] => itemsOf(lines, codexTalk(opened, placeOf))

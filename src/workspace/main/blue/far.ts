@@ -73,9 +73,41 @@ function lastOf(p: string): string {
   const home = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]*)?\/+(?:home|Users)\/+$/.test(p.slice(0, at)) || (HOME !== null && p.slice(0, at + name.length).endsWith(HOME))
   return home ? `~${p.slice(at + name.length)}` : `…/${p.slice(at)}`
 }
-/** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. */
+/** Of Windows, from its drive or from the computer that shares it (\\server\share), also as JSON writes it (C:\\Users). In quotes a name
+ *  may have spaces; without them only one that a backslash follows. */
+const WINDOWS = /(["'`])((?:[A-Za-z]:\\{1,8}|\\{2,8}[\p{L}\p{N}._-]{2,64}\\{1,8})[^"'`<>|\n]{2,1000})(?=\1)|(?:(?<![\p{L}\p{N}_])[A-Za-z]:[\\/]{1,8}|(?<![\p{L}\p{N}_:\\])\\{2,8}[\p{L}\p{N}._-]{2,64}\\{1,8})(?:[^\s\\/"'`()<>|:*?]+(?: [^\s\\/"'`()<>|:*?]+){1,6}(?=\\)|[^\s\\/"'`()<>|:*?]{2,})(?:[\\/]{1,8}(?:[^\s\\/"'`()<>|:*?]+(?: [^\s\\/"'`()<>|:*?]+){1,6}(?=\\)|[^\s\\/"'`()<>|:*?]+)){0,60}[\\/]{0,8}/gu
+function lastOfWindows(p: string): string {
+  const parts = p.split(/[\\/]+/).filter(Boolean)
+  if (p.startsWith('\\')) return `…/${parts.at(-1)!}`
+  return parts.length === 3 && /^users$/i.test(parts[1]!) ? '~' : parts.length > 2 ? `…/${parts.at(-1)!}` : p
+}
+
+/** What looks like a key was hidden first, and may have been a piece out of the middle of a path: a folder with a random name, or with
+ *  long base64 also all that stands before it. What is left on both sides no longer looks like a path, but still names folders. */
+const GONE = '[elrejtve]'
+const WITH_GONE = /https?:\/\/\S+|(["'`])\[elrejtve\](?!@)[^"'`<>\n\\/]{0,1000}[\\/][^"'`<>\n]{0,1000}(?=\1)|(?:\\ |[^\s"'`()<>]){1,1000}/g
+const PATH_BEFORE = /(^|[=:,;{[])(?:file:\/\/)?(?:~\w{0,32}|\$HOME|\$\{HOME\}|[A-Za-z]:)?[\\/].*$/
+/** Not the sign at the end of a line that goes on. */
+const GOES_ON = /\/|\\[\p{L}\p{N}_.-]{2}/u
+function wholePaths(text: string): string {
+  return !text.includes(GONE) ? text : text.replace(WITH_GONE, (word: string, quote?: string) => {
+    if (quote) return quote + GONE
+    const first = word.indexOf(GONE), last = word.lastIndexOf(GONE) + GONE.length
+    if (first < 0 || /^https?:/.test(word)) return word
+    const before = word.slice(0, first), behind = word.slice(last)
+    // The password in an address: user:password@host/…
+    if (behind.startsWith('@') || (before.includes('://') && !before.includes('file://'))) return word
+    return `${before.replace(PATH_BEFORE, '$1…/')}${GOES_ON.test(word.slice(first)) ? GONE + (/[,;:)\]}]+$/.exec(behind)?.[0] ?? '') : word.slice(first)}`
+  })
+}
+
+/** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. One with a hidden part
+ *  keeps nothing behind that part. */
 export function short(text: string): string {
-  const out = text.replace(QUOTED_PATHS, (all, quote: string, p: string) => /\s/.test(p) && !/\s[~$]?\//.test(p) && p.indexOf('/') < p.replace(/\/+$/, '').lastIndexOf('/') ? quote + lastOf(p.replace(/\/+$/, '')) : all)
+  const out = wholePaths(text).replace(WINDOWS, (all, quote?: string, p?: string) => quote ? quote + lastOfWindows(p!) : lastOfWindows(all).replace(/^~$/, '~\0'))
+    // The rest of a user's name that has spaces in it, at the end of the path.
+    .replace(/\0(?: \p{Lu}[\p{L}.-]+){0,3}/gu, '')
+    .replace(QUOTED_PATHS, (all, quote: string, p: string) => /\s/.test(p) && !/\s[~$]?\//.test(p) && p.indexOf('/') < p.replace(/\/+$/, '').lastIndexOf('/') ? quote + lastOf(p.replace(/\/+$/, '')) : all)
     .replace(PATHS, (p) => p.startsWith('http') ? p : lastOf(p))
   // Where it is left after the paths: in a web address, or in the name of another folder.
   return HOMES.reduce((t, home) => t.split(home).reduce((all, rest) => all + (/^[\p{L}\p{N}_]/u.test(rest) ? home : '~') + rest), out)
@@ -178,6 +210,7 @@ export function createStanding(now: () => number, watched: () => boolean = () =>
   }
 }
 
-/** Never the first character of the input line is the phone's own: / ! or # would be a command there. */
+/** Never the first character of the input line is the phone's own: / ! or # would be a command there. The one exception is a command the
+ *  owner picks as one (kind 'slash'): it takes a way of its own (slash.ts), and only a name that is on the disk at that moment. */
 export const REPLY = 'A tulajdonos válasza telefonról: '
 export const MESSAGE = 'A tulajdonos üzenete telefonról: '

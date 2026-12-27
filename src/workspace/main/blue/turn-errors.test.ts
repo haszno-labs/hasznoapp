@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
-import { knowsFailure, retrying, tellsFailure, turnError } from './turn-errors'
+import { knowsCalls, knowsFailure, retrying, turnError, versionOf } from './turn-errors'
 
 const failed = (error: string, last_assistant_message = ''): string => JSON.stringify({ hook_event_name: 'StopFailure', error, last_assistant_message })
 
@@ -23,14 +23,15 @@ test('the reason is told in plain words; an ordinary end is no error', () => {
 
 test('only a Claude Code that knows the event gets it: an older one would lose all hooks', { skip }, async () => {
   assert.deepEqual(['2.1.78 (Claude Code)', '2.1.358 (Claude Code)', '2.2.0', '3.0.0', '2.1.77 (Claude Code)', '2.0.99', '1.9.99', '', 'x'].map(knowsFailure), [true, true, true, true, false, false, false, false, false])
+  assert.deepEqual(['2.1.328 (Claude Code)', '2.1.327 (Claude Code)', '3.0.0', ''].map(knowsCalls), [true, false, true, false])
   const dir = mkdtempSync(path.join(tmpdir(), 'claude-')), file = path.join(dir, 'claude')
   try {
     const install = (version: string): void => { writeFileSync(file, `#!/bin/sh\necho '${version} (Claude Code)'\n`); chmodSync(file, 0o755) }
     install('2.1.75')
-    assert.equal(await tellsFailure(file), false)
+    assert.equal(knowsFailure(await versionOf(file)), false)
     install('2.1.358')
-    assert.equal(await tellsFailure(file), true)
-    assert.equal(await tellsFailure(path.join(dir, 'none')), false)
+    assert.equal(knowsFailure(await versionOf(file)), true)
+    assert.equal(await versionOf(path.join(dir, 'none')), '')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

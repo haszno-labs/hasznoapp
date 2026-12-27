@@ -2,10 +2,19 @@
 import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { cx } from '../shell/ui'
-import { parse, textOf, tokens, type Block, type Inline } from './markdownTree'
+import codexLogo from '../assets/codex.png'
+import { parse, textOf, tokens, withNotes, withPrograms, type Block, type Inline } from './markdownTree'
 import { IconBtn } from './parts'
 
 const COLOUR = { '': undefined, str: 'text-code-str', com: 'text-muted-foreground italic', kw: 'text-code-kw' }
+
+/** Before the program's name in a sentence, so only decoration: neither read aloud nor copied. The drawings are the ones haszno.com
+ *  uses (web/src/components/BrandLogos.tsx: Claude Code from simple-icons, CC0; Codex its app icon, made small). */
+function ProgramLogo({ kind }: { kind: 'claude' | 'codex' }) {
+  const look = 'mr-1 inline-block size-[1.125em] align-[-0.2em] select-none'
+  return kind === 'codex' ? <img src={codexLogo} alt="" aria-hidden draggable={false} className={look} />
+    : <svg viewBox="0 0 24 24" aria-hidden className={look}><path fill="#D97757" d="M21 10.5h3v3h-3v3h-1.5v3H18v-3h-1.5v3H15v-3H9v3H7.5v-3H6v3H4.5v-3H3v-3H0v-3h3v-6h18Zm-15 0h1.5v-3H6Zm10.5 0H18v-3h-1.5z" /></svg>
+}
 
 /** A link always says where it leads. It opens outside: the main process lets only web addresses through. */
 function anchor(href: string | null, url: string): ReactNode {
@@ -16,6 +25,8 @@ function spans(nodes: Inline[], inLink?: boolean): ReactNode[] {
   return nodes.map((n, i) => {
     if (n.t === 'text') return n.v
     if (n.t === 'code') return <code key={i} className="rounded-sm bg-secondary px-1 py-0.5 font-mono text-[0.875em]">{n.v}</code>
+    // One piece: the mark never stands at the end of a line without its word.
+    if (n.t === 'program') return <span key={i} className="whitespace-nowrap"><ProgramLogo kind={n.kind} />{n.v}</span>
     if (n.t === 'link') {
       if (inLink) return <span key={i}>{spans(n.c)} ({n.url})</span>
       const label = textOf(n.c)
@@ -40,6 +51,8 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   </div>
 }
 
+/** Calm on purpose: a coloured edge, and the words themselves say what it is. */
+const NOTE = { important: 'border-identity-fg', warning: 'border-busy', next: 'border-brand' }
 const ALIGN = { left: 'text-left', center: 'text-center', right: 'text-right' }
 
 /** delay: set on the outermost blocks of an answer that just arrived. */
@@ -53,6 +66,7 @@ function block(b: Block, key: number, delay?: number): ReactNode {
       const Tag = b.level < 3 ? 'h3' : 'h4'
       return wrap(<Tag dir="auto" className={cx('pt-1 font-semibold tracking-tight', b.level === 1 ? 'text-xl' : b.level === 2 ? 'text-lg' : 'text-base')}>{spans(b.c)}</Tag>)
     }
+    case 'note': return wrap(<p dir="auto" className={cx('rounded-lg border-l-3 bg-card px-4 py-2.5', NOTE[b.kind])}>{spans(b.c)}</p>)
     case 'code': return wrap(<CodeBlock lang={b.lang} code={b.v} />)
     case 'quote': return wrap(<blockquote dir="auto" className="m-0 flex flex-col gap-2 border-l-2 border-input pl-4 text-muted-foreground">{b.c.map((c, i) => block(c, i))}</blockquote>)
     case 'list': {
@@ -71,9 +85,9 @@ function block(b: Block, key: number, delay?: number): ReactNode {
   }
 }
 
-/** appear: the outermost blocks come in one after the other, all of them within 600 ms. */
-export const Markdown = memo(function Markdown({ text, appear }: { text: string; appear?: boolean }) {
-  const tree = useMemo(() => parse(text), [text])
+/** answer: an agent's words, with the mark of Codex and Claude Code before their names and the lines not to be missed in boxes. appear: the outermost blocks come in one after the other, all of them within 600 ms. */
+export const Markdown = memo(function Markdown({ text, appear, answer }: { text: string; appear?: boolean; answer?: boolean }) {
+  const tree = useMemo(() => answer ? withPrograms(withNotes(parse(text))) : parse(text), [text, answer])
   const step = Math.min(90, 400 / Math.max(1, tree.length - 1))
   return <div className="flex min-w-0 flex-col gap-3 text-base leading-7 select-text [overflow-wrap:anywhere]">
     {tree.map((b, i) => block(b, i, appear ? Math.round(i * step) : undefined))}

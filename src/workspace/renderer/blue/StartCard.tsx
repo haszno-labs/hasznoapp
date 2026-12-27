@@ -16,6 +16,7 @@ function words(s: BlueStart): { title: string; text: string } {
     case 'login': return { title: 'Jelentkezz be a Claude Code-ba', text: `${who} addig nem tud elindulni. Nyisd meg a panelt, és jelentkezz be ott. ${then}` }
     case 'limit': return { title: 'Elfogyott a Claude-kereted', text: `${who} most nem tud dolgozni. Várd meg, míg a kereted megújul, vagy a panelben válts másik fiókra, utána nyomd meg a „Próbáld újra” gombot.` }
     case 'question': return { title: 'A Claude Code kérdez valamit', text: `${who} addig nem tud elindulni, és erre csak te válaszolhatsz. Nyisd meg a panelt, és válaszolj ott. ${then}` }
+    case 'tools': return { title: `${who} nem indult el`, text: `${who} nem kapta meg az eszközeit a Haszno apptól, ezért a feladatot sem adtam át neki. Nyomd meg a „Próbáld újra” gombot: ugyanazzal a feladattal indul újra.` }
     case 'none': return { title: `${who} nem indult el`, text: `A Claude Code nem kezdett hozzá a feladathoz. ${s.text ? 'Ezek a panel utolsó sorai:' : 'A panelje üres.'}` }
   }
 }

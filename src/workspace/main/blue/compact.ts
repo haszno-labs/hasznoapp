@@ -84,7 +84,7 @@ const attached = (m: BlueMessage): string => `${m.file ? ` (with a file, read_ow
 
 function goalOf(r: BlueRun): string {
   const what = r.scheduled ? 'The goal, from a schedule the owner switched on' : r.survey ? 'The goal, a look-around that changes nothing'
-    : r.ownWords ? "The owner's goal" : 'The goal, not in the owner\'s words (your own suggestion they accepted, or a task from another agent)'
+    : r.ownWords ? "The owner's goal" : 'The goal, not in the owner\'s words (your own suggestion they accepted, words of a file they loaded, or a task from another agent)'
   const first = r.messages.find((m) => m.to === BLUE_ID && m.text === r.goal)
   return `${what} (${when(r.createdAt)}): ${said(r.goal, 900)}${first ? attached(first) : ''}`
 }
@@ -129,7 +129,7 @@ const OPEN = ['working', 'waiting', 'blocked', 'idle', 'done', 'stopped'] as con
 export function blueBrief({ run: r, asks, saves }: { run: BlueRun; asks: readonly BlueAsk[]; saves: OwnSaves }): string {
   const team = r.agents.filter((a) => a.id !== BLUE_ID).sort((a, b) => OPEN.indexOf(a.state) - OPEN.indexOf(b.state))
   const others = (r.tasks ?? []).filter((t) => t.kind === 'computer').reverse().sort((a, b) => Number(!!a.endedAt) - Number(!!b.endedAt))
-  const top = [HEAD, goalOf(r), r.state === 'finished' ? `You have closed this run with finish_run; the owner has read: ${said(r.summary, 300)}. Only a new message of the owner opens it again.` : '']
+  const top = [HEAD, goalOf(r), r.store ? `The shop of this run, chosen by the owner: the connected store ${said(r.store.name, 80)}${r.store.domain ? ` (${r.store.domain})` : ''}, connection id ${r.store.id}. It has no draft in Haszno.` : '', r.state === 'finished' ? `You have closed this run with finish_run; the owner has read: ${said(r.summary, 300)}. Only a new message of the owner opens it again.` : '']
   const rest = [
     part('Tasks from another agent of the owner, not from the owner:', newest(r, (m) => m.from === 'machine' && m.to === BLUE_ID).map((m) => `${when(m.at)} ${said(m.text, 200)}`), 350, true),
     asks.length ? part("On the owner's screen, waiting for a yes or no. The answer arrives here as a message; do not ask for these again:", asks.map(askOf).reverse(), 600)

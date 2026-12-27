@@ -7,7 +7,7 @@ import type { BlueRun } from '../../types'
 import { BLUE_TEAM_TOOLS, bluePrompt, parseSaved } from './logic'
 import { createPhone, fitState, phoneView, type PhoneState } from './phone'
 import { cleanPrompts } from './prompts'
-import { agent, mockClock, rig, skip, slowEnter, until, type Rig } from './rig.test'
+import { agent, mockClock, repoIn, rig, skip, slowEnter, until, type Rig } from './rig.test'
 
 const text = async (r: Rig, name: string, args: Record<string, unknown>): Promise<[boolean, string]> => { const x = await r.tool(name, args); return [x.isError === true, x.content[0]!.text ?? ''] }
 /** BLUE's turn ends, as Claude Code's hook writes it down. */
@@ -46,7 +46,7 @@ test('finish_run closes no worker that is at work', { skip }, (t) => rig(t, true
 
 test('finish_run waits for an agent of the computer that BLUE started, not for one it only watches', { skip }, (t) => rig(t, true, async (r) => {
   await r.tool('follow_machine', { id: 'tmux:default:%1' })
-  await r.tool('start_machine', { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd' })
+  await r.tool('start_machine', { kind: 'claude', folder: repoIn(r), name: 'Javító', task: 'Javítsd' })
   assert.match((await text(r, 'finish_run', { summary: 'Kész.' }))[1], /^(?:Refused: )?Still at work: Javító[^;]*\. finish_run/)
   assert.equal((await r.tool('close_machine', { id: 'tmux:default:%5' })).isError, undefined)
   assert.equal((await r.tool('finish_run', { summary: 'Kész.' })).isError, undefined)

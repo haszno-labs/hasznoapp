@@ -69,7 +69,7 @@ export function pinApi(args: Record<string, unknown>, webshopId: number | null):
 /** The number of a webshop in the answer of haszno_webshop_list. Never 0: Haszno reads that as "none named". */
 export function webshopIdOf(shops: unknown, slug: string | null): number | null {
   const list: unknown[] = isObject(shops) && Array.isArray(shops.items) ? shops.items : []
-  const shop = slug === null ? undefined : list.find((s) => isObject(s) && s.slug === slug)
+  const shop = slug === null ? undefined : list.find((s) => isObject(s) && typeof s.slug === 'string' && s.slug.toLowerCase() === slug.toLowerCase())
   return isObject(shop) && typeof shop.id === 'number' && Number.isInteger(shop.id) && shop.id > 0 ? shop.id : null
 }
 /** A haszno.com article that waits for the Haszno team, or may: saving it takes it out of their queue. */
@@ -188,19 +188,21 @@ const LIST_PLACE = /^(?:-|\d+)$/
 const HEAVY_FIELD = new Set(['length', 'type', 'kind', 'id', 'slug', 'customCss'])
 /** Only what is sure to take nothing out: a new item in a list, or one text, number or switch. "add" on a field that is there
  *  already overwrites it at the server, so it is judged as a replace. Anything else is asked. */
-function keepsRest(op: unknown): boolean {
+export function keepsRest(op: unknown): boolean {
   if (!isObject(op) || (op.op !== 'add' && op.op !== 'replace') || typeof op.path !== 'string' || !/^(?:\/[\w-]+)+$/.test(op.path)) return false
   const leaf = op.path.slice(op.path.lastIndexOf('/') + 1), { value } = op
   if (LIST_PLACE.test(leaf)) return op.op === 'add' && value !== undefined && value !== null
   return !HEAVY_FIELD.has(leaf) && (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.trim() !== ''))
 }
-/** Nothing in it, at any depth: null, a text without a visible sign, an empty list or object. Sent over something, it removes that. */
-const holdsEmpty = (v: unknown): boolean => v === null || (typeof v === 'string' && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(v)) ||
+/** What a reader sees of a text: no tags or comments, and no space or sign without a shape, however it is written. */
+export const bare = (t: string): string => t.replace(/<!--[\s\S]*?(?:-->|$)|<\/?[a-z][^>]*(?:>|$)/gi, ' ').replace(/&(?:nbsp|[a-z\d]*sp|zwn?j|shy|lrm|rlm|#\w+);/gi, ' ').replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+/** Nothing in it, at any depth: null, a text without a visible sign ("<p></p>" too), an empty list or object. Sent over something, it removes that. */
+export const holdsEmpty = (v: unknown): boolean => v === null || (typeof v === 'string' && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(bare(v))) ||
   (Array.isArray(v) ? !v.length || v.some(holdsEmpty) : isObject(v) && (!Object.keys(v).length || Object.values(v).some(holdsEmpty)))
 
 /** What the run's own saves have made, by the answers of Haszno. Kept in memory only: after a restart the owner is asked. */
-export interface OwnSaves { /** Articles BLUE created, each with the updatedAt of its last free save. */ articles: Map<string, string>; /** Versions of the webshop draft. */ versions: Set<number> }
-export const noSaves = (): OwnSaves => ({ articles: new Map(), versions: new Set() })
+export interface OwnSaves { /** Articles BLUE created, each with the updatedAt of its last free save. */ articles: Map<string, string>; /** Versions of the webshop draft. */ versions: Set<number>; /** Slugs of the pages made in it. */ pages: Set<string> }
+export const noSaves = (): OwnSaves => ({ articles: new Map(), versions: new Set(), pages: new Set() })
 /** The two blogs number their articles apart. */
 export const articleKey = (tool: string, id: unknown): string => `${tool}:${JSON.stringify(id)}`
 const BLOG_SAVES = new Set(['haszno_blog_save', 'haszno_webshop_blog_save'])
@@ -212,7 +214,11 @@ export function noteSave(own: OwnSaves, tool: string, args: Record<string, unkno
   if (BLOG_SAVES.has(tool)) {
     // An existing article the owner said yes to does not become BLUE's.
     if (typeof v.id === 'number' && typeof v.updatedAt === 'string' && (args.id === undefined || free)) own.articles.set(articleKey(tool, v.id), v.updatedAt)
-  } else if ((isWrite(tool) || DRAFT_SAVES.has(tool) || tool === 'haszno_webshop_remove_section' || tool === 'haszno_webshop_update_content') && Number.isInteger(v.version) && args.dryRun !== true) own.versions.add(v.version as number)
+  } else if ((isWrite(tool) || DRAFT_SAVES.has(tool) || tool === 'haszno_webshop_remove_section' || tool === 'haszno_webshop_update_content') && Number.isInteger(v.version) && args.dryRun !== true) {
+    own.versions.add(v.version as number)
+    const page = tool === 'haszno_webshop_create_page' ? args.page : tool === 'haszno_webshop_duplicate_page' ? args.newPage : null
+    if (typeof page === 'string') own.pages.add(page)
+  }
 }
 
 export function savesDraft(tool: ToolDef, args: Record<string, unknown>, own: OwnSaves = noSaves()): boolean {
@@ -278,5 +284,5 @@ export function findTools(tools: readonly ToolDef[], query: string, hidden: (nam
     return { t, score: words.reduce((sum, w) => sum + (name.includes(w) ? 4 : 0) + (title.includes(w) ? 3 : 0) + (about.includes(w) ? 1 : 0), 0) }
   }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, FOUND_MAX)
     // Whether it can run without a yes at all; the arguments decide in the end.
-    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) && !savesDraft(t, { baseVersion: 0 }, { articles: new Map(), versions: new Set([0]) }) }))
+    .map(({ t }) => ({ name: t.name, description: cleanText(t.description, 700), inputSchema: t.inputSchema, needsApproval: !isRead(t) && !savesDraft(t, { baseVersion: 0 }, { ...noSaves(), versions: new Set([0]) }) }))
 }

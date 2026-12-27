@@ -1,0 +1,79 @@
+// "Mire mondtál igent?": what BLUE has asked, what the owner said and what became of it. What went without a question is a quiet line.
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, ChevronRight } from 'lucide-react'
+import { ANSWER_WORD, FILTER_WORD, fits, FROM_WORD, OUTCOME_WORD, type ApprovalFilter, type ApprovalOutcome, type BlueApproval, type BlueApprovals } from '../../approvals'
+import type { BlueState } from '../../types'
+import { api } from '../api'
+import { cx } from '../shell/ui'
+import { COLUMN } from './Conversation'
+import { clock, day } from './model'
+import { Btn, Flags, TopBar, type OnError } from './parts'
+
+const FILTERS = Object.keys(FILTER_WORD) as ApprovalFilter[]
+const PAGE = 60
+const BAD: readonly ApprovalOutcome[] = ['failed', 'unsure', 'unknown']
+/** „a gépnél, 14:02-kor” without a suffix to get wrong. */
+const answered = (a: BlueApproval): string => [ANSWER_WORD[a.answer], a.answer === 'free' ? null : a.from && FROM_WORD[a.from], a.answeredAt && clock(a.answeredAt)].filter(Boolean).join(' · ')
+
+export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { state: BlueState; onCurrent: () => void; onPast: (id: string) => void; onSettings: () => void; onError: OnError }) {
+  const [log, setLog] = useState<BlueApprovals | null>(null)
+  const [filter, setFilter] = useState<ApprovalFilter>('all')
+  const [shown, setShown] = useState(PAGE)
+  const [sure, setSure] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const load = (): Promise<void> => api.blue.approvals().then(setLog, onError)
+  // An answer or its outcome comes with a new state of BLUE's, and those come thick while it works.
+  useEffect(() => { const id = setTimeout(() => void load(), log ? 400 : 0); return () => clearTimeout(id) }, [state])
+  const clear = (): void => void api.blue.approvalsClear().then(load, onError).then(() => { setSure(false); heading.current?.focus() })
+  const list = log?.list.filter((a) => fits(a, filter)) ?? []
+  const talk = (run: string | null): (() => void) | null => run === null ? null : state.run?.id === run ? onCurrent : state.past.some((r) => r.id === run) ? () => onPast(run) : null
+
+  return <>
+    <TopBar><Flags state={state} onSettings={onSettings} /></TopBar>
+    <div tabIndex={0} role="region" aria-label="Mire mondtál igent?" className="min-h-0 flex-1 overflow-y-auto">
+      <div className={cx(COLUMN, 'pb-12 [overflow-wrap:anywhere]')}>
+        <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none!">Mire mondtál igent?</h1>
+        <p className="mt-2 text-muted-foreground">Minden, amit BLUE megkérdezett tőled, és ami egy kapcsolód vagy engedélyed miatt kérdés nélkül ment. Csak ezen a gépen van meg: az utolsó 90 nap, legfeljebb 500 bejegyzés és 2 MB. A kulcsnak látszó részeket az app kitakarja, BLUE pedig nem látja ezt az oldalt.</p>
+        {log?.trouble && <p role="alert" className="mt-4 rounded-lg bg-destructive/15 px-3 py-2 text-destructive">A naplót most nem sikerül írni, lehet, hogy megtelt a lemez. Amire igent mondasz, az elindul, de az app bezárása után nem lesz nyoma. Ami eddig kérdés nélkül ment, arra BLUE most rákérdez.</p>}
+        <fieldset className="m-0 mt-5 min-w-0 border-0 p-0"><legend className="sr-only">Szűrés a válasz szerint</legend>
+          <div className="flex flex-wrap gap-1">{FILTERS.map((f) => <label key={f} className="relative cursor-pointer">
+            <input type="radio" name="approvals" checked={f === filter} onChange={() => { setFilter(f); setShown(PAGE) }} className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-lg" />
+            <span className="pointer-events-none flex min-h-11 items-center rounded-lg px-3 text-muted-foreground ring-1 ring-border peer-checked:bg-secondary peer-checked:font-medium peer-checked:text-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-ring">{FILTER_WORD[f]}</span>
+          </label>)}</div>
+        </fieldset>
+        <p role="status" className="sr-only">{log ? `${list.length} bejegyzés` : 'Betöltés…'}</p>
+        {log && !list.length && <p className="mt-6 text-muted-foreground">{log.list.length ? 'Ilyen válaszod nincs a naplóban.' : 'Még üres. Ha BLUE kérdez tőled valamit, itt marad nyoma.'}</p>}
+        <ol className="mt-4 divide-y divide-border">{list.slice(0, shown).map((a, i) => <li key={a.id}>
+          {(i === 0 || day(list[i - 1]!.at) !== day(a.at)) && <h2 className="pt-4 pb-1 text-xs font-medium text-muted-foreground">{day(a.at)}</h2>}
+          <Entry a={a} open={talk(a.run)} />
+        </li>)}</ol>
+        {list.length > shown && <Btn quiet className="mt-2 -ml-3" onClick={() => setShown((n) => n + PAGE)}>Régebbiek ({list.length - shown})</Btn>}
+        {!!log?.list.length && <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-border pt-4">
+          {sure ? <><span className="min-w-0 flex-1 text-muted-foreground">Az egész naplót törlöd, vissza nem hozható. Csak az marad, ami még a válaszodra vár vagy épp fut.</span>
+            <Btn autoFocus onClick={() => setSure(false)}>Mégse</Btn><Btn danger onClick={clear}>Igen, törlöm</Btn></>
+            : <Btn onClick={() => setSure(true)}>Napló törlése</Btn>}
+        </div>}
+      </div>
+    </div>
+  </>
+}
+
+function Entry({ a, open }: { a: BlueApproval; /** Null: that conversation is gone. */ open: (() => void) | null }) {
+  const free = a.answer === 'free'
+  const outcome = a.outcome && <span className={BAD.includes(a.outcome) ? 'text-destructive' : undefined}>{OUTCOME_WORD[a.outcome]}</span>
+  return <details className={cx('group', free && 'text-xs text-muted-foreground')}>
+    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-md py-2 hover:bg-secondary/60 [&::-webkit-details-marker]:hidden">
+      <time dateTime={a.at} className="w-10 shrink-0 text-xs text-muted-foreground tabular-nums">{clock(a.at)}</time>
+      {free ? <span className="min-w-0 flex-1 truncate"><span dir="auto">{a.title}</span>{a.times && ` (${a.times}×)`} · {a.from && `${FROM_WORD[a.from]} · `}{outcome}</span>
+        : <span className="min-w-0 flex-1"><span dir="auto" className="block font-medium">{a.title}</span>
+          <span className="block text-muted-foreground"><span className={a.answer === 'yes' ? 'text-ok' : a.answer === 'waiting' ? 'text-claude' : undefined}>{answered(a)}</span>{outcome && <> · {outcome}</>}</span></span>}
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-open:rotate-90 motion-safe:transition-transform" />
+    </summary>
+    <div className="mb-3 ml-13 flex flex-col gap-2 text-sm text-muted-foreground select-text max-sm:ml-0">
+      {a.why && <p dir="auto" className="whitespace-pre-wrap">{a.why}</p>}
+      {a.details.length > 0 && <dl className="flex flex-col gap-2">{a.details.map((d, i) => <div key={i}><dt className="text-xs">{d.label}</dt><dd dir="auto" className="m-0 max-h-72 overflow-y-auto whitespace-pre-wrap text-foreground">{d.value}</dd></div>)}</dl>}
+      {a.after && <p>{a.after}</p>}
+      {open ? <Btn quiet className="-ml-3 w-fit" onClick={open}>A beszélgetés megnyitása<ArrowRight aria-hidden /></Btn> : a.run && <p className="text-xs">Ez a beszélgetés már nincs meg az appban.</p>}
+    </div>
+  </details>
+}

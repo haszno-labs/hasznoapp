@@ -1,6 +1,7 @@
 // Why something the owner allowed at another agent did not happen, in words that may go to the phone: no title, no path and
 // nothing from a screen. The errors themselves keep their own text, for BLUE and the log.
-export type Why = 'gone' | 'question' | 'scrolls' | 'idle' | 'changed' | 'works' | 'unseen' | 'left' | 'unsure' | 'mailed' | 'stopped' | 'browser'
+export type Why = 'gone' | 'question' | 'scrolls' | 'idle' | 'changed' | 'again' | 'works' | 'unseen' | 'left' | 'unsure' | 'mailed' | 'stopped' | 'browser'
+  /* Of a start, a command or a merge. */ | 'folder' | 'tmux' | 'program' | 'asks' | 'many' | 'room' | 'pull'
 
 const MESSAGE: Partial<Record<Why, string>> = {
   gone: 'Az az ügynök már nem fut, így az üzenet nem ment el.',
@@ -17,11 +18,19 @@ const ACT: Partial<Record<Why, string>> = {
   scrolls: 'Valaki épp görget abban az ablakban, ezért nem történt semmi. Próbáld újra egy perc múlva.',
   idle: 'Az az ügynök most nem dolgozik, így nincs mit megállítani.',
   changed: 'Az a kérdés már nincs a képernyőn, így az app nem válaszolt rá.',
+  again: 'A Claude Code előbb figyelmeztetett valamire, ezért még nem történt semmi. Nézd meg a beszélgetésében.',
   works: 'Az az ügynök még dolgozik, ezért az ablaka nyitva maradt. Előbb állítsd meg.',
   unseen: 'A gép most nem éri el azt az ablakot, ezért nem történt semmi. Próbáld újra egy perc múlva.',
   unsure: 'Nem biztos, hogy sikerült. Nézd meg a gépnél.',
   stopped: 'Közben leállt a munka, így nem történt semmi.',
-  browser: 'Az ügynök-böngésző nem érhető el a gépen, így nem történt semmi.'
+  browser: 'Az ügynök-böngésző nem érhető el a gépen, így nem történt semmi.',
+  folder: 'Abban a mappában nem indulhat el: a saját könyvtáradon belüli, létező mappa kell, ami nem rejtett és nem link.',
+  tmux: 'A gépen nem fut a tmux, ezért nem indult el semmi. Indítsd el a gépnél, utána próbáld újra.',
+  program: 'A programja nem indult el, vagy azonnal leállt. Nézd meg a gépnél, telepítve van-e.',
+  asks: 'Az új ügynök előbb kérdez valamit, ezért nem kapta meg a feladatát. Válaszolj neki a gépnél.',
+  many: 'Már túl sok fut egyszerre abból, amit BLUE indított, ezért nem indult el. Előbb zárj be egyet.',
+  room: 'Most nem indulhat új ügynök: kevés a szabad memória, vagy elfogyott az előfizetés kerete.',
+  pull: 'A pull request közben megváltozott, vagy most nem olvasztható be, ezért nem történt semmi.'
 }
 /** Certain that nothing was typed or pressed, and it may work soon: the ask stays open, so that it can be allowed again. */
 const OPEN: ReadonlySet<Why> = new Set<Why>(['question', 'scrolls', 'unseen'])
@@ -37,5 +46,7 @@ export const whyOf = (err: unknown): Why | null => {
   return typeof why === 'string' && (Object.hasOwn(MESSAGE, why) || Object.hasOwn(ACT, why)) ? why as Why : null
 }
 export const staysOpen = (err: unknown): boolean => { const why = whyOf(err); return why !== null && OPEN.has(why) }
+/** A title as the end of a sentence: a question keeps its own mark. */
+export const ended = (title: string): string => /[.?!…]$/.test(title) ? title : `${title}.`
 /** null: the reason is not known. */
 export const reasonOf = (err: unknown, kind: 'message' | 'act'): string | null => { const why = whyOf(err); return (why && (kind === 'message' ? MESSAGE : ACT)[why]) ?? null }
