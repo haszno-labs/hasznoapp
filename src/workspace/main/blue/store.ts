@@ -43,8 +43,9 @@ The shop of this run. The owner has chosen one of their connected stores: ${name
 
 // ── A run about none of the owner's shops ───────────────────────────────────
 
-/** What such a run may ask Haszno: reads that belong to no shop. Every other tool answers from a shop, or with its keys. */
-export const ofNoShop = (tool: string): boolean => tool === 'haszno_capabilities' || /^haszno_(?:market|docs|google)_/.test(tool)
+/** What such a run may ask Haszno: reads that belong to no shop. Every other tool answers from a shop, or with its keys;
+ *  haszno_google_text_results too, with the texts and the Search Console figures of a connected store. */
+export const ofNoShop = (tool: string): boolean => tool === 'haszno_capabilities' || (/^haszno_(?:market|docs|google)_/.test(tool) && tool !== 'haszno_google_text_results')
 export const NO_SHOP = 'Refused: the owner has said that this run is about none of their shops, so no shop, store or draft of theirs is used here, not even to look. For work on a shop the owner starts a new task with that shop chosen; say so.'
 export const NO_SHOP_PROMPT = `
 

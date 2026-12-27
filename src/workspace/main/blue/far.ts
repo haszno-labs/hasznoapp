@@ -73,10 +73,12 @@ function lastOf(p: string): string {
   const home = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]*)?\/+(?:home|Users)\/+$/.test(p.slice(0, at)) || (HOME !== null && p.slice(0, at + name.length).endsWith(HOME))
   return home ? `~${p.slice(at + name.length)}` : `…/${p.slice(at)}`
 }
-/** Of Windows, from its drive on, also as JSON writes it (C:\\Users). In quotes a name may have spaces. */
-const WINDOWS = /(["'`])([A-Za-z]:\\{1,8}[^"'`<>|\n]{2,1000})(?=\1)|(?<![\p{L}\p{N}_])[A-Za-z]:[\\/]{1,8}[^\s\\/"'`()<>|:*?]{2,}(?:[\\/]{1,8}[^\s\\/"'`()<>|:*?]+){0,60}[\\/]{0,8}/gu
+/** Of Windows, from its drive or from the computer that shares it (\\server\share), also as JSON writes it (C:\\Users). In quotes a name
+ *  may have spaces; without them only one that a backslash follows. */
+const WINDOWS = /(["'`])((?:[A-Za-z]:\\{1,8}|\\{2,8}[\p{L}\p{N}._-]{2,64}\\{1,8})[^"'`<>|\n]{2,1000})(?=\1)|(?:(?<![\p{L}\p{N}_])[A-Za-z]:[\\/]{1,8}|(?<![\p{L}\p{N}_:\\])\\{2,8}[\p{L}\p{N}._-]{2,64}\\{1,8})(?:[^\s\\/"'`()<>|:*?]+(?: [^\s\\/"'`()<>|:*?]+){1,6}(?=\\)|[^\s\\/"'`()<>|:*?]{2,})(?:[\\/]{1,8}(?:[^\s\\/"'`()<>|:*?]+(?: [^\s\\/"'`()<>|:*?]+){1,6}(?=\\)|[^\s\\/"'`()<>|:*?]+)){0,60}[\\/]{0,8}/gu
 function lastOfWindows(p: string): string {
   const parts = p.split(/[\\/]+/).filter(Boolean)
+  if (p.startsWith('\\')) return `…/${parts.at(-1)!}`
   return parts.length === 3 && /^users$/i.test(parts[1]!) ? '~' : parts.length > 2 ? `…/${parts.at(-1)!}` : p
 }
 

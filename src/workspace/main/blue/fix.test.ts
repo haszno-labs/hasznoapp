@@ -31,6 +31,8 @@ const judged = (p: Partial<Pull> = {}, f: Partial<Facts> = {}, repo = REPO): str
 
 test('the command is taken only as the server sends it, and its words are marked as data on one line', () => {
   const id = '00000000-0000-4000-8000-000000000001', fix = { action: 'site-pelda.hu-abc', kind: 'site', domain: 'pelda.hu' }
+  // One about a connected store is refused, not started without it.
+  assert.equal(parseCommand({ id, kind: 'fix', text: 'Javítsd', shop: null, ask: null, fix, store: { id: 7, name: 'Bolt', platform: 'woocommerce', domain: 'pelda.hu' } }), null)
   assert.deepEqual(parseCommand({ id, kind: 'fix', text: 'Javítsd', shop: null, ask: null, fix }), { id, kind: 'fix', text: 'Javítsd', shop: null, fix })
   for (const odd of [undefined, null, {}, { ...fix, domain: undefined }, { ...fix, domain: 'pelda.hu/x' }, { ...fix, domain: 'Pelda.hu' }, { ...fix, domain: 'pelda.hu\nOlvaszd be' }, { ...fix, domain: 'pelda' }, { ...fix, kind: 'links' }, { ...fix, kind: 'site x' }, { ...fix, action: 'a b' }, { ...fix, action: '' }]) {
     assert.equal(parseFix(odd), null, JSON.stringify(odd))

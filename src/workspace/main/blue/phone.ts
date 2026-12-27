@@ -360,7 +360,7 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   if (store === null || (store && shop !== null)) return null
   if (v.noShop !== undefined && v.noShop !== null && (v.noShop !== true || shop !== null || store)) return null
   const none = v.noShop === true ? { noShop: true as const } : {}
-  if (v.kind === 'fix') { const fix = parseFix(v.fix); return fix && { id: v.id, kind: 'fix', text, shop, fix, ...none } }
+  if (v.kind === 'fix') { const fix = store ? null : parseFix(v.fix); return fix && { id: v.id, kind: 'fix', text, shop, fix, ...none } }
   return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop, ...(store ? { store } : {}), ...none }
 }
 

@@ -63,7 +63,7 @@ test('a run about no shop stays one when it is read back; one that names a shop 
   assert.deepEqual([read({ shop: 'bolt' }), read({ store: KERT }), read({ noShop: 'x' })], [null, null, null])
   assert.match(noDraft(read({})!)!, /none of their shops/)
   assert.match(shopNote(read({})), /egyik webshopja sem/)
-  assert.deepEqual(['haszno_market_keyword_metrics', 'haszno_docs_search', 'haszno_api_call', 'haszno_list_orders', 'haszno_store_update_product_texts', 'haszno_webshop_list', 'haszno_markets'].map(ofNoShop), [true, true, false, false, false, false, false])
+  assert.deepEqual(['haszno_market_keyword_metrics', 'haszno_docs_search', 'haszno_api_call', 'haszno_list_orders', 'haszno_store_update_product_texts', 'haszno_webshop_list', 'haszno_markets', 'haszno_google_page_check', 'haszno_google_text_results'].map(ofNoShop), [true, true, false, false, false, false, false, true, false])
 })
 
 test('only connected stores can be chosen, and nothing else of the connection comes along', () => {
