@@ -93,6 +93,8 @@ export function refusedCall(name: string, args: Record<string, unknown>): string
   // No encoded or unusual signs, no empty or dot segments: the path that is judged is the path that is asked for.
   if (typeof args.path !== 'string' || !/^\/api(?:\/[\w-][\w.-]*)+$/.test(args.path) || CLOSED_ROOT.test(args.path)) return 'This address is closed to BLUE.'
   const parts = args.path.split('/')
+  // Only there does the app read the price itself and put it on the owner's card.
+  if (method !== 'GET' && /^\/api\/shop\/studio\/generations$/i.test(args.path)) return 'Order from the Stúdió with haszno_studio_generate (use_haszno): the owner sees the price there.'
   if (parts.some((s) => CLOSED_PATH.test(s) || CLOSED_API.test(s) || MAKES_KEY.test(s)) || (parts.some((s) => PLAN_PATH.test(s)) && parts.some((s) => STARTS_PLAN.test(s)))) return 'This address is closed to BLUE.'
   if (method !== 'GET' && (parts.some((s) => /^(?:dis)?connect$/i.test(s)) || holdsKey([args.body, args.query]))) return 'Keys, passwords and connecting accounts are closed to BLUE. The owner does this in Haszno.'
   return null
@@ -154,7 +156,7 @@ const TITLES: Readonly<Record<string, string>> = {
   haszno_shop_make_chat_offer: 'Ajánlat küldése', haszno_shop_respond_chat_offer: 'Válasz egy ajánlatra', haszno_shop_delete_inquiry: 'Érdeklődés törlése',
   haszno_modules_enable: 'Modul bekapcsolása', haszno_modules_disable: 'Modul kikapcsolása', haszno_modules_activate: 'Modul előfizetése', haszno_modules_cancel: 'Modul lemondása',
   haszno_memory_remember: 'Megjegyzés elmentése', haszno_memory_forget: 'Megjegyzés törlése', haszno_data_put: 'Adat mentése', haszno_data_delete: 'Adat törlése', haszno_data_delete_collection: 'Adatgyűjtemény törlése',
-  haszno_marketing_video_create: 'AI-videó készítése', haszno_marketing_video_register: 'Kész videó felvétele a Marketingvideók közé',
+  haszno_marketing_video_create: 'AI-videó készítése', haszno_studio_generate: 'AI-kép vagy videó készítése a Stúdióban', haszno_marketing_video_register: 'Kész videó felvétele a Marketingvideók közé',
   haszno_list_approvals: 'Jóváhagyásra váró tételek', haszno_api_call: 'Lekérdezés a Haszno API-ból'
 }
 export const titleOf = (tool: ToolDef): string => TITLES[tool.name]
