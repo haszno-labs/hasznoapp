@@ -954,6 +954,16 @@ test('a message whose pictures are not in their shape does not go, and the phone
   assert.match(acks[0]!.error!, /^A képek hibásan érkeztek a géphez, ezért az üzenet nem ment át/)
 })
 
+test('a command that takes no picture says so, not that the picture was damaged', async () => {
+  const t = rig()
+  t.respond = (s) => answer(s.body.acks.length ? [] : [{ id: A, kind: 'slash', text: '/compact', shop: null, ask: null, picture: true }])
+  await t.on()
+  await t.pass(5000)
+  const acks = t.sent.flatMap((s) => s.body.acks)
+  assert.deepEqual([t.ran, acks.length, acks[0]!.ok], [[], 1, false])
+  assert.equal(acks[0]!.error, 'Ehhez nem küldhetsz képet, ezért nem indult el. Küldd el újra kép nélkül.')
+})
+
 test('a line about a picture that stays here never makes a message longer than the server takes', async () => {
   const long = 'x'.repeat(2000), noted = (note: string): string => `${'x'.repeat(2000 - note.length - 1)}\n${note}`
   const strict = (s: Sent): Response => s.body.state?.messages.some((m) => m.text.length > 2000) ? new Response('{}', { status: 400 }) : answer()

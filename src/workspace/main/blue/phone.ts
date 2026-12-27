@@ -939,6 +939,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     try {
       if (overtaken()) Object.assign(result, { ok: false, error: 'Utána leállítást kértél, ezért nem indult el.' })
       else if (late()) Object.assign(result, { ok: false, error: tooLate })
+      else if (c.pictures === null && (c.kind === 'slash' || c.kind === 'fix')) Object.assign(result, { ok: false, error: 'Ehhez nem küldhetsz képet, ezért nem indult el. Küldd el újra kép nélkül.' })
       else if (c.pictures === null) Object.assign(result, { ok: false, error: 'A képek hibásan érkeztek a géphez, ezért az üzenet nem ment át. Küldd el újra.' })
       // A stop does no harm twice, so it does not need the note.
       else if (!deps.memory.remember({ id: c.id, ok: null }) && c.kind !== 'stop') Object.assign(result, { ok: false, error: 'A gép nem tudta feljegyezni az üzenetet, ezért nem indult el.' })
