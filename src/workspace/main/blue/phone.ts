@@ -11,8 +11,8 @@ import { hideSecrets } from './machine'
 import { outwardName, withoutPlaces } from './outward'
 import type { ContextUse } from './context'
 import type { Open } from './answers'
-import { CAPTION_MAX, PICTURES_MAX } from './pictures'
-import { parseOffer, type FileOffer } from './phone-file'
+import { CAPTION_MAX, EXTRAS_MAX, newestPictured, PICTURES_MAX, picturesOf } from './pictures'
+import { FILES_MAX, parseOffer, type FileOffer } from './phone-file'
 import { PULLS_SENT } from './pulls'
 import type { DoneTask } from './tasks'
 import { verdictOf, type PhoneTry } from './tries'
@@ -92,6 +92,8 @@ export interface PhoneState {
   repos?: BlueRepo[]
   /** This app fetches what the owner sends: the phone offers pictures only then. */
   takesPictures?: true
+  /** …and up to five of them with one message. */
+  takesMorePictures?: true
   /** …and files (phone-file.ts). */
   takesFiles?: true
   /** This app can be paired anew after its key was refused (key-watch.ts): the phone may say so. */
@@ -101,7 +103,7 @@ export interface PhoneState {
   ideas?: Omit<BlueIdeas, 'topic'> & { topic: string | null }
   /** A workflow on the computer. title null, and the names only numbered: the words stay there. id: also for its stop. */
   workflow?: Omit<BlueWorkflow, 'title' | 'phases' | 'mark'> & { title: string | null; phases: { title: string | null; agents: { name: string; state: BlueWorkflow['phases'][number]['agents'][number]['state']; free: boolean; startedAt?: string; endedAt?: string; said?: string }[] }[] }
-  messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string }[]
+  messages: { at: string; from: string; kind: 'message' | 'save'; text: string; /** The id of a picture the server has. */ picture?: string; /** The owner's more of the same message; never without `picture`. */ pictures?: string[] }[]
   /** What waits for a yes that can only be given at the computer. */
   approvals: number
   /** Changes in Haszno that wait for the owner's yes. */
@@ -115,7 +117,7 @@ export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …and more: their ids, in the owner's order. */ pictures?: string[]; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -199,12 +201,13 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     const text = m.local && !words ? KEPT_HERE : out(m.text, 2000)
     if (!from || !text) return []
     const goes = pictureCaption(m, words) !== null
-    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${m.video ? VIDEO_HERE : PICTURE_HERE}` : text, ...(goes ? { picture: m.picture } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
+    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${m.video ? VIDEO_HERE : PICTURE_HERE}` : text, ...(goes ? { picture: m.picture, ...(from === 'owner' && m.pictures?.length ? { pictures: m.pictures } : {}) } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
   }), ...asked].slice(-MESSAGES_MAX)
   // The run keeps no more either; the server refuses a state with more.
-  for (const m of messages.filter((x) => x.picture && !x.file).slice(0, -PICTURES_MAX)) delete m.picture
-  // The owner's files have six places of their own (see fewerFiles).
-  for (const m of messages.filter((x) => x.file).slice(0, -PICTURES_MAX)) { delete m.picture; delete m.file }
+  const shown = messages.filter((x) => x.picture && !x.file), newest = newestPictured(shown, PICTURES_MAX)
+  for (const m of shown) if (!newest.has(m)) { delete m.picture; delete m.pictures }
+  // The owner's files have six places of their own (see forOlder).
+  for (const m of messages.filter((x) => x.file).slice(0, -FILES_MAX)) { delete m.picture; delete m.file }
   // As with the run itself: only the owner's own words as a title, and no summary that stays at the computer.
   const chats = (o.past ?? []).filter((p) => p.ownWords && p.id !== r?.id).slice(-CHATS_MAX).reverse().flatMap((p) => {
     const title = oneLine(out(p.goal, 120)).trim()
@@ -275,6 +278,14 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   return state
 }
 
+/** The ids of the pictures beside the first one. null: not in their shape, and the message must not go with fewer than the owner sent. */
+function moreOf(v: Record<string, unknown>): string[] | null {
+  if (v.pictures === undefined || v.pictures === null) return []
+  if (v.picture !== true || !Array.isArray(v.pictures) || v.pictures.length > EXTRAS_MAX || !v.pictures.every((id): id is string => typeof id === 'string' && UUID.test(id))) return null
+  const ids = v.pictures.map((id) => id.toLowerCase())
+  return new Set([String(v.id).toLowerCase(), ...ids]).size === ids.length + 1 ? ids : null
+}
+
 export function parseCommand(v: unknown): PhoneCommand | null {
   if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update' && v.kind !== 'try')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
@@ -289,7 +300,9 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   const text = cleanText(v.text, 4000)
   if (v.kind === 'reply' || v.kind === 'tell') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: v.kind, text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
-  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
+  const more = moreOf(v)
+  if (!more) return null
+  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(more.length ? { pictures: more } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
 }
 
 export interface PhoneDeps {
@@ -345,6 +358,8 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  // It takes fewer ids too (forOlder).
+  ({ takesMorePictures: _more, ...s }) => ({ ...s, messages: s.messages.map(({ pictures: _pictures, ...m }) => m) }),
   (s) => { if (!s.permissions) return s; const { terminal: _terminal, ...permissions } = s.permissions; return { ...s, permissions } },
   ({ repos: _repos, ...s }) => s,
   (s) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ tool: _tool, ...p }) => p) } : {}) }),
@@ -366,9 +381,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first fourteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first fifteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 14
+const FREE = 15
+/** The place of the switch for terminals in that list. */
+const TERMINAL = 1
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -425,18 +442,28 @@ function createSparing(): { /** What is left out of the next state. */ out(): nu
         const { base, end } = search, left = out.filter((i) => !base.includes(i))
         // After the end it was no group at all. A server that lacks an older one lacks all before it.
         // The switch for terminals is a part of the permissions: it says something only once they are back.
-        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== 0), ...left.filter((i) => i === 0)]
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== TERMINAL), ...left.filter((i) => i === TERMINAL)]
       }
       return addOne()
     }
   }
 }
-/** A server that takes no files takes six ids in all: the files get what the pictures leave, the newest first. */
-function fewerFiles(state: PhoneState, view: PhoneView): PhoneState {
-  if (state.takesFiles) return state
-  const files = view.messages.flatMap((m) => m.file && m.picture ? m.picture : []), pictures = view.messages.filter((m) => m.picture && !m.file).length
-  const gone = new Set(files.slice(0, Math.max(0, files.length - Math.max(0, PICTURES_MAX - pictures))))
-  return gone.size ? { ...state, messages: state.messages.map(({ picture, ...m }) => picture === undefined || gone.has(picture) ? m : { ...m, picture }) } : state
+/** So many ids a server took for pictures before it knew several in one message; one that takes no files took no more in all. */
+const OLDER_IDS = 6
+/** What a server without takesMorePictures has room for, the newest first: one picture of a message, and for the files their own places, or
+ *  what the pictures leave. Before the pictures go up: what is not named there is not sent there. out: what is left out for it. */
+function forOlder(view: PhoneView, out: readonly number[]): PhoneView {
+  const takes = asOlder({ ...view, shops: [] }, out)
+  if (takes.takesMorePictures) return view
+  const newest = (list: PhoneView['messages'], max: number): PhoneView['messages'] => list.slice(Math.max(0, list.length - max))
+  const pictures = newest(view.messages.filter((m) => m.picture && !m.file), OLDER_IDS)
+  const files = newest(view.messages.filter((m) => m.file), takes.takesFiles ? OLDER_IDS : OLDER_IDS - pictures.length)
+  return { ...view, messages: view.messages.map((m) => {
+    const { pictures: _pictures, ...one } = m
+    if (!m.picture || pictures.includes(m) || files.includes(m)) return one
+    const { picture: _picture, file, ...rest } = one
+    return file ? rest : { ...rest, text: `${rest.text}\n${PICTURE_HERE}` }
+  }) }
 }
 
 /** The longest wait after a 401. */
@@ -607,9 +634,13 @@ export function createPhone(deps: PhoneDeps): Phone {
 
   /** A picture is named only once the server has it; one that will not get there is replaced by a line. */
   const pictured = (view: PhoneView): Omit<PhoneState, 'shops'> => ({ ...view, messages: view.messages.map(({ file, ...m }) => {
-    const { picture, ...rest } = m
-    if (picture === undefined || file || uploaded.has(picture)) return m
-    return deps.now() < noPicturesUntil || (missed.get(picture) ?? 0) >= PICTURE_TRIES ? { ...rest, text: `${rest.text}\n${videos.has(picture) ? VIDEO_HERE : PICTURE_HERE}` } : rest
+    const { picture, pictures, ...rest } = m
+    if (picture === undefined || file) return m
+    const there = pictures?.filter((id) => uploaded.has(id)) ?? []
+    // The others are never named without the first one.
+    const named = uploaded.has(picture) ? { ...rest, picture, ...(there.length ? { pictures: there } : {}) } : rest
+    const lost = picturesOf(m).some((id) => !uploaded.has(id) && (deps.now() < noPicturesUntil || (missed.get(id) ?? 0) >= PICTURE_TRIES))
+    return lost ? { ...named, text: `${rest.text}\n${videos.has(picture) ? VIDEO_HERE : PICTURE_HERE}` } : named
   }), ...(view.tries ? { tries: view.tries.map(({ picture, ...card }) => picture !== undefined && uploaded.has(picture) ? { ...card, picture } : card) } : {}) })
   /** Beside the sync, so that a slow way up holds up no message and no stop. */
   function sendPictures(ids: string[], token: string): void {
@@ -669,10 +700,11 @@ export function createPhone(deps: PhoneDeps): Phone {
     loadShops(token)
     dirty = false
     urgent = false
-    const view = await deps.view(token)
-    const whole = fitState({ ...pictured(view), pairsAgain: true }, shops)
+    const all = await deps.view(token)
     if (deps.now() >= sparedUntil) sparing = createSparing()
-    const state = fewerFiles(asOlder(whole, sparing.out()), view)
+    const left = sparing.out(), view = forOlder(all, left)
+    const whole = fitState({ ...pictured(view), pairsAgain: true }, shops)
+    const state = asOlder(whole, left)
     const json = JSON.stringify(state)
     if (deps.now() - syncedAt > GONE_MS) lastSent = null
     const device = { id: deps.memory.device(), name: deps.name }
@@ -735,7 +767,10 @@ export function createPhone(deps: PhoneDeps): Phone {
     pollMs = typeof body.pollSeconds === 'number' && Number.isFinite(body.pollSeconds) ? Math.min(60, Math.max(2, body.pollSeconds)) * 1000 : POLL_MS
     if (!wasOpen && pollMs <= ACTIVE_MS) againAt = -Infinity
     show('connected')
-    sendPictures([...view.messages.filter((m) => !m.file), ...state.tries ? view.tries ?? [] : []].flatMap((m) => m.picture ?? []), token)
+    const sent = view.messages.flatMap((m) => m.file ? [] : picturesOf(m))
+    // The server need not keep what is not named: once it has room for these, they go up again.
+    if (view !== all) for (const id of all.messages.flatMap(picturesOf)) if (!sent.includes(id)) uploaded.delete(id)
+    sendPictures([...sent, ...(state.tries ? view.tries ?? [] : []).flatMap((x) => x.picture ?? [])], token)
     if (Array.isArray(body.refusedTries) && body.refusedTries.length) deps.refusedTries?.(body.refusedTries.filter((id): id is string => typeof id === 'string' && UUID.test(id)))
     // Only what the phone was offered with this very state.
     const opened = chats.want(wantedChats(body.chats).filter((id) => state.panels?.some((p) => p.id === id && p.chat)), wantedBefore(body.older), {
@@ -802,8 +837,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       // A stop does no harm twice, so it does not need the note.
       else if (!deps.memory.remember({ id: c.id, ok: null }) && c.kind !== 'stop') Object.assign(result, { ok: false, error: 'A gép nem tudta feljegyezni az üzenetet, ezért nem indult el.' })
       else {
-        // The server has the owner's own picture: it is not sent back up.
-        if (c.picture) uploaded.add(c.id.toLowerCase())
+        // The server has the owner's own pictures: they are not sent back up.
+        if (c.picture) for (const id of [c.id.toLowerCase(), ...c.pictures ?? []]) uploaded.add(id)
         await deps.command(c, () => same() && !overtaken() && !late())
       }
     } catch (err) {

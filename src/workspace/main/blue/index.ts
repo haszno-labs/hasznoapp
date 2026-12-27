@@ -41,12 +41,12 @@ import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner } from './owner'
 import { createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
-import { fetchOwnerPicture, pictureNote } from './phone-picture'
+import { fetchOwnerPicture, fetchOwnerPictures, pictureNote } from './phone-picture'
 import { createFiles, fetchOwnerFile, FILES_MAX, fileNote, handedNote, lostNote, lostWords, PART_CHARS, readFile, type SentFile } from './phone-file'
 import { triesForPhone, tryOf, verdictMessage, withTry } from './tries'
 import { isMp4, VIDEO_BYTES_MAX, VIDEOS_MAX, videoSteps, type Film } from './video'
 import { createProductPictures } from './product-picture'
-import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, PICTURES_MAX } from './pictures'
+import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, newestPictured, PICTURES_MAX, picturesOf } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
 import { RETRY_TOLD, retrying, tellsFailure, turnError } from './turn-errors'
@@ -133,6 +133,7 @@ const WORKED_HERE = 'BLUE a gépeden dolgozik. Amit ettől kezdve ír, azt csak 
 const WORKED_WORDS = 'BLUE a gépeden dolgozik. A válaszait itt is olvashatod, így az is ide kerülhet, amit a gépeden olvasott. A jóváhagyást kérő műveleteit is itt látod.'
 /** Goes after the caption of a picture that newer ones have pushed out. */
 const PICTURE_GONE = `(A kép már nincs meg: egy futás a legutóbbi ${PICTURES_MAX} képet őrzi.)`
+const PICTURES_GONE = `(A képek már nincsenek meg: egy futás a legutóbbi ${PICTURES_MAX} képet őrzi.)`
 const VIDEO_GONE = `(A videó már nincs meg: egy futás a legutóbbi ${VIDEOS_MAX} videót őrzi.)`
 /** How an agent is named on the phone: its program and address. Its title is a text of its screen, which stays here. */
 const farName = (a: MachineAgent): string => `${a.kind === 'claude' ? 'Claude Code' : a.kind === 'codex' ? 'Codex' : 'fcc-worker'}, ${a.id}`
@@ -711,7 +712,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const lead = a.id === BLUE_ID
     // The first message to BLUE is the goal itself.
     const later = lead ? open().messages.filter((m) => m.to === BLUE_ID && m.kind === 'message').slice(1) : []
-    const task = [first, ...later.map((m) => `${signed(m.from, m.text)}${m.file ? fileNote(m.file) : ''}`)].join('\n\n')
+    const task = [first, ...later.map((m) => `${signed(m.from, m.text)}${m.from === 'owner' && m.picture ? pictureNote(picturesOf(m)) : ''}${m.file ? fileNote(m.file) : ''}`)].join('\n\n')
     if (lead) { starting = true; cancelled = false }
     starts.delete(a.id)
     // Off the list first: a panel that closes now is not a team member that has left.
@@ -2205,21 +2206,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   const SIGN_IN_PICTURE = 'Refused: no picture is taken of a page where one signs in.'
   const CLOSED_PICTURE = 'Refused: no picture is taken of this page. Keys, accounts, the team and billing are closed to BLUE, and so is anything that is not a web page.'
-  /** After a picture has come into the chat: the oldest gives way. */
+  /** After a picture has come into the chat: the oldest gives way, with the others of its message. */
   function keepNewest(): void {
     const r = open()
-    const all = r.messages.flatMap((m) => m.picture ?? [])
+    const all = r.messages.filter((m) => m.picture)
     // Videos are big, and checks come by themselves: only the last few of each are kept beside what BLUE or the owner sent.
-    const videos = r.messages.flatMap((m) => m.video && m.picture ? m.picture : []).slice(0, -VIDEOS_MAX)
-    const checks = r.messages.flatMap((m) => m.check && m.picture ? m.picture : []).slice(0, -CHECK_PICTURES_MAX)
-    const old = new Set([...videos, ...checks])
-    const kept = all.filter((id) => !old.has(id)).slice(-PICTURES_MAX)
-    if (kept.length < all.length) patch({ messages: r.messages.map((m) => {
-      if (!m.picture || kept.includes(m.picture)) return m
-      const { picture: _picture, screen: _screen, check, video, ...rest } = m
-      return { ...rest, text: check ? rest.text : `${rest.text} ${video ? VIDEO_GONE : PICTURE_GONE}` }
+    const old = new Set([...all.filter((m) => m.video).slice(0, -VIDEOS_MAX), ...all.filter((m) => m.check).slice(0, -CHECK_PICTURES_MAX)])
+    const kept = newestPictured(all.filter((m) => !old.has(m)), PICTURES_MAX)
+    if (kept.size < all.length) patch({ messages: r.messages.map((m) => {
+      if (!m.picture || kept.has(m)) return m
+      const { picture: _picture, pictures: more, screen: _screen, check, video, ...rest } = m
+      return { ...rest, text: check ? rest.text : `${rest.text} ${video ? VIDEO_GONE : more?.length ? PICTURES_GONE : PICTURE_GONE}` }
     }) })
-    pictures.only(r.id, kept)
+    pictures.only(r.id, [...kept].flatMap(picturesOf))
   }
   async function showPicture(args: Record<string, unknown>): Promise<ToolResult> {
     const r = open()
@@ -2333,7 +2332,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (card.local) patch({ sawMachine: true })
       if (open().sawMachine) keepHere()
       if (!saveNow()) throw new UserError('A gép nem tudta feljegyezni, hogy telefonról írtál, ezért a válasz nem ment el.')
-      const told = oneLine(verdictMessage(card, c, picture ? pictureNote(picture) : undefined))
+      const told = oneLine(verdictMessage(card, c, picture ? pictureNote([picture]) : undefined))
       const message = fromApp(`A tulajdonos a telefonján válaszolt egy kész munkára (készítette, a saját nevén: ${card.name.replace(/[„”"]/g, '')}): ${told}`)
       await (member ? tell(member.id, message) : tellBlue(message, () => {
         const { prompts, state, summary } = open()
@@ -2546,8 +2545,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       case 'show_made_video': return showMadeVideo(args)
       case 'offer_try': return offerTry(args)
       case 'look_at_owner_picture': {
-        const m = r.messages.find((x) => x.from === 'owner' && x.picture !== undefined && x.picture === args.id)
-        const jpeg = m?.picture ? pictures.read(r.id, m.picture) : tryAnswer(args.id)
+        const id = r.messages.flatMap((m) => m.from === 'owner' ? picturesOf(m) : []).find((x) => x === args.id)
+        const jpeg = id ? pictures.read(r.id, id) : tryAnswer(args.id)
         if (!jpeg) return refused('There is no such picture of the owner, or newer ones have pushed it out. Ask the owner to send it again.')
         // It may show anybody's words: from here on nothing goes by "the owner's own words only".
         heardOthers()
@@ -3253,8 +3252,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const a = access.get()
     return a ? shopsOf(a.token) : []
   })
-  /** A picture that came with the owner's message, and has its id. */
+  /** A picture that came with the owner's message. The first one has the message's id. */
   type Photo = { id: string; jpeg: Buffer }
+  const photosIn = ([first, ...more]: readonly Photo[]): Partial<BlueMessage> => first ? { picture: first.id, ...(more.length ? { pictures: more.map((p) => p.id) } : {}) } : {}
+  const photoNote = (photos: readonly Photo[]): string => photos.length ? pictureNote(photos.map((p) => p.id)) : ''
+  const savePhotos = (photos: readonly Photo[]): void => { for (const p of photos) pictures.save(open().id, p.id, p.jpeg) }
   const fileIn = (sent?: SentFile): Partial<BlueMessage> => sent && 'file' in sent ? { file: sent.file } : {}
   const sentNote = (sent?: SentFile): string => !sent ? '' : 'file' in sent ? fileNote(sent.file) : lostNote(sent)
   /** Before BLUE hears of the message: a file that cannot be written down (a full disk) must not cost the owner's words. */
@@ -3276,7 +3278,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     files.only(r.id, kept)
   }
   /** from 'phone': the owner's own words, but never more than drafts. alive: false when a phone command may no longer be delivered. */
-  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photo?: Photo, sent?: SentFile): Promise<void> => {
+  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photos: readonly Photo[] = [], sent?: SentFile): Promise<void> => {
     await ready
     const goal = cleanText(goalArg, 4000)
     const shop = typeof shopArg === 'string' && /^[\w.-]{1,40}$/.test(shopArg) ? shopArg.toLowerCase() : null // as Haszno compares them
@@ -3308,15 +3310,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await ensureGate()
       if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       sent = writeDown(sent)
-      note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(sent) })
-      if (photo) pictures.save(open().id, photo.id, photo.jpeg)
+      note(from === 'suggestion' || from === 'phone' || from === 'schedule' ? 'owner' : from, BLUE_ID, goal, 'message', { ...photosIn(photos), ...fileIn(sent) })
+      savePhotos(photos)
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
       // Not after a phone message: BLUE's answers go to the phone.
       const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
       const as = from === 'owner' || from === 'phone' ? fromOwner : from === 'suggestion' ? fromSuggestion : from === 'schedule' ? fromSchedule : fromOther
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule'), task: `${as(goal)}${photo ? pictureNote(photo.id) : ''}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule'), task: `${as(goal)}${photoNote(photos)}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
     } catch (err) {
       await end()
@@ -3332,7 +3334,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (starting) cancelled = true
     if (saved.run) await end()
   }
-  const say = async (textArg: unknown, from = 'owner', photo?: Photo, sent?: SentFile): Promise<void> => {
+  const say = async (textArg: unknown, from = 'owner', photos: readonly Photo[] = [], sent?: SentFile): Promise<void> => {
     open()
     const text = cleanText(textArg, 4000)
     if (!text) throw new UserError('Írj be egy üzenetet.')
@@ -3350,13 +3352,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!saveNow()) throw new UserError('A gép nem tudta feljegyezni, hogy telefonról írtál, ezért az üzenet nem ment el BLUE-nak.')
     }
     // Before BLUE hears of it. One that was not delivered goes with the next clean-up.
-    if (photo) pictures.save(open().id, photo.id, photo.jpeg)
+    savePhotos(photos)
     const file = writeDown(sent)
-    const said = `${signed(from, text)}${photo ? pictureNote(photo.id) : ''}${sentNote(file)}`
+    const said = `${signed(from, text)}${photoNote(photos)}${sentNote(file)}`
     const { id } = open()
     await tellBlue(said, () => {
       const { prompts, state, summary, messages } = open()
-      note(from === 'phone' ? 'owner' : from, BLUE_ID, text, 'message', { ...(photo ? { picture: photo.id } : {}), ...fileIn(file) })
+      note(from === 'phone' ? 'owner' : from, BLUE_ID, text, 'message', { ...photosIn(photos), ...fileIn(file) })
       tellLost(file)
       const mine = open().messages.filter((m) => !messages.includes(m))
       // The next messages were offered for the moment before this one.
@@ -3368,7 +3370,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }).catch((err) => { throw err instanceof Unanswered ? new UserError('Nem biztos, hogy BLUE megkapta. Nézd meg a gépnél, mielőtt újra elküldöd.') : err })
     // Only now, as nothing brings the oldest one back.
     if (run()?.id !== id) return
-    if (photo) keepNewest()
+    if (photos.length) keepNewest()
     if (file) keepFiles()
   }
   main.handle('blue.start', (goal, shop) => start(goal, shop))
@@ -3408,7 +3410,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   main.handle('blue.picture', async (runId, id): Promise<string> => {
     await ready
     const r = typeof id === 'string' ? [saved.run, ...saved.past].find((x) => x?.id === runId) : null
-    const m = r?.messages.find((x) => x.picture === id)
+    const m = r?.messages.find((x) => picturesOf(x).includes(id as string))
     const jpeg = r && m ? pictures.read(r.id, id as string, m.video) : null
     if (!jpeg) throw new UserError('Ez a kép már nincs meg.')
     return jpeg.toString('base64')
@@ -3459,7 +3461,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // The `blue` command of the owner's other agents; open only while the owner allows it.
   let control: { close(): void } | null = null
   /** A message from outside the window: it goes to the running team, or starts one. */
-  async function pass(text: string, shop: string | null, from: 'machine' | 'phone', alive: () => boolean = () => true, photo?: Photo, sent?: SentFile): Promise<void> {
+  async function pass(text: string, shop: string | null, from: 'machine' | 'phone', alive: () => boolean = () => true, photos: readonly Photo[] = [], sent?: SentFile): Promise<void> {
     // Never fall back to the default webshop when another one was meant.
     if (shop !== null && !/^[\w.-]{1,40}$/.test(shop)) throw new UserError('Hibás webshopnév.')
     if (starting) throw new UserError('BLUE épp indul. Próbáld újra egy perc múlva.')
@@ -3471,8 +3473,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await end()
     }
     if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
-    if (run()) await say(text, from, photo, sent)
-    else await start(text, shop, from, false, false, alive, photo, sent)
+    if (run()) await say(text, from, photos, sent)
+    else await start(text, shop, from, false, false, alive, photos, sent)
   }
   const handlers = {
     async ask(text: string, shop: string | null): Promise<void> {
@@ -4165,7 +4167,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const own = words ? ownPulls() : []
       const standings = mine && words ? allRepos.forPhone() : []
       const tries = triesForPhone(saved.tries, account(key), words, now())
-      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesFiles: true, ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesMorePictures: true, takesFiles: true, ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
       // Also between two tasks, and before the other questions: nobody but the owner can help here.
       const signIns = saved.machine ? logins.questions(account(key), { lead, words: read, watched: phone?.watched() === true }) : []
       if (signIns.length) delete state.prompts
@@ -4179,7 +4181,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         return jpeg && { data: jpeg.toString('base64'), caption: card.title }
       }
       const r = saved.account === account(key) ? saved.run : null
-      const m = r?.messages.find((x) => x.picture === id)
+      const m = r?.messages.find((x) => picturesOf(x).includes(id))
       const caption = m ? pictureCaption(m, phoneWords()) : null
       const jpeg = r && caption !== null ? pictures.read(r.id, id, m?.video) : null
       return jpeg && caption !== null ? { data: jpeg.toString('base64'), caption, ...(m?.video ? { video: true } : {}) } : null
@@ -4234,12 +4236,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const key = access.get()?.token
       if (run() && (!key || saved.account !== account(key))) throw new UserError('A gépen egy másik Haszno-kulccsal indult futás van. Állítsd le a gépnél, és küldd el újra.')
       if (c.kind === 'stop') return stop()
-      let photo: Photo | undefined
+      let photos: Photo[] = []
       if (c.picture) {
         if (!key) throw new UserError('Nincs Haszno-kulcs a gépen.')
-        const id = c.id.toLowerCase()
-        photo = { id, jpeg: await fetchOwnerPicture({ fetch: deps.fetch ?? access.fetch ?? fetch, origin: access.origin, token: key, id, smaller: deps.eyes?.smaller, alive, log: main.log }) }
-        // The key or a stop may have changed while it came down.
+        const ids = [c.id.toLowerCase(), ...c.pictures ?? []]
+        const jpegs = await fetchOwnerPictures({ fetch: deps.fetch ?? access.fetch ?? fetch, origin: access.origin, token: key, ids, smaller: deps.eyes?.smaller, alive, log: main.log })
+        photos = ids.map((id, i) => ({ id, jpeg: jpegs[i]! }))
+        // The key or a stop may have changed while they came down.
         if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       }
       let sent: SentFile | undefined
@@ -4248,7 +4251,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         sent = await fetchOwnerFile({ fetch: deps.fetch ?? access.fetch ?? fetch, origin: access.origin, token: key, id: c.id.toLowerCase(), offer: c.file, alive, log: main.log })
         if (!alive()) throw new UserError('Leállítottad, mielőtt elindult.')
       }
-      await pass(c.text, c.shop, 'phone', alive, photo, sent)
+      await pass(c.text, c.shop, 'phone', alive, photos, sent)
     },
     explain: (err) => err instanceof UserError ? err.message : 'Nem sikerült átadni BLUE-nak. Nézd meg a gépnél.',
     memory: {

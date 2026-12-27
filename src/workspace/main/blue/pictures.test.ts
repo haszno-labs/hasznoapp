@@ -8,7 +8,8 @@ import { test, type TestContext } from 'node:test'
 import type { BlueMessage } from '../../types'
 import { BLUE_TEAM_TOOLS, WORKER_TEAM_TOOLS } from './logic'
 import { KEPT_HERE, PICTURE_HERE } from './phone'
-import { BYTES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX } from './pictures'
+import { fetchOwnerPictures, pictureNote } from './phone-picture'
+import { BYTES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX } from './pictures'
 import { closedPage, signInPage } from './reach'
 import { jpeg, rig, skip, until, type Rig } from './rig.test'
 
@@ -30,6 +31,56 @@ test('a picture within the limits stays as it is, a bigger one is made smaller, 
   assert.equal(fitPicture(jpeg(LONGEST_MAX + 1, 10)), null)
   assert.equal(fitPicture(jpeg(5000, 10), (b) => b), null)
   assert.equal(fitPicture(Buffer.from('nem kép'), () => jpeg(1, 1)), null)
+})
+
+test('the oldest messages give way, and the pictures of one stay or go together', () => {
+  const one = (id: number, more = 0): { picture: string; pictures?: string[] } => ({ picture: `${id}`, ...(more ? { pictures: Array.from({ length: more }, (_, i) => `${id}.${i}`) } : {}) })
+  const kept = (...list: ReturnType<typeof one>[]): string[] => [...newestPictured<{ picture?: string; pictures?: string[] }>([{}, ...list], 12)].map((m) => m.picture!).sort()
+  assert.deepEqual(kept(one(1, 4)), ['1'])
+  assert.deepEqual(kept(one(1), one(2, 4), one(3), one(4, 4), one(5), one(6)), ['3', '4', '5', '6'])
+  assert.deepEqual(kept(one(1), one(2, 4), one(3), one(4), one(5, 4)), ['2', '3', '4', '5'])
+  assert.deepEqual(kept(), [])
+})
+
+test('the owner\'s pictures are fetched at the same time, come in their order, and all end with the first that fails', async () => {
+  const waits = new Map<string, (r: Response) => void>(), ended: string[] = [], logged: string[] = []
+  const get = (ids: string[], alive = (): boolean => true): Promise<Buffer[]> => fetchOwnerPictures({
+    fetch: ((url: string, init: RequestInit) => new Promise<Response>((done, fail) => {
+      const id = url.split('/').at(-1)!
+      waits.set(id, done)
+      init.signal!.addEventListener('abort', () => { ended.push(id); fail(init.signal!.reason as Error) })
+    })) as typeof fetch, origin: 'https://haszno.test', token: 'k', ids, alive, log: (m) => logged.push(m) })
+  const there = (n: number): Response => new Response(new Uint8Array(jpeg(n, n)))
+  const all = get(['a', 'b', 'c'])
+  assert.deepEqual([...waits.keys()], ['a', 'b', 'c'])
+  for (const [id, n] of [['c', 3], ['a', 1], ['b', 2]] as const) waits.get(id)!(there(n))
+  assert.deepEqual((await all).map((b) => jpegSize(b)!.width), [1, 2, 3])
+  ended.length = 0
+  const failing = get(['a', 'b', 'c'])
+  waits.get('a')!(there(1))
+  waits.get('b')!(new Response(null, { status: 404 }))
+  await assert.rejects(failing, /Az egyik képet nem sikerült letölteni, ezért az üzenet nem ment át/)
+  assert.ok(ended.includes('c'))
+  const unfit = get(['a', 'b'])
+  waits.get('b')!(new Response('nem kép'))
+  await assert.rejects(unfit, /Az egyik kép nem használható/)
+  // One alone is told of as before.
+  const one = get(['a'])
+  waits.get('a')!(new Response(null, { status: 404 }))
+  await assert.rejects(one, /^UserError: A képet nem sikerült|^Error: A képet nem sikerült/)
+  assert.equal(logged.length, 2)
+  // A stop ends all of them, and is no fault.
+  ended.length = 0
+  let alive = true
+  const stopped = get(['a', 'b', 'c'], () => alive)
+  alive = false
+  await assert.rejects(stopped, /Leállítottad, mielőtt elindult/)
+  assert.deepEqual([ended.sort(), logged.length], [['a', 'b', 'c'], 2])
+})
+
+test('BLUE is told how many pictures came, and the id of each', () => {
+  assert.equal(pictureNote([ID]), `\n\n(Haszno app: a tulajdonos képet is küldött ezzel az üzenettel. Nézd meg, mielőtt válaszolsz: look_at_owner_picture, id: ${ID})`)
+  assert.match(pictureNote([ID, OTHER]), new RegExp(`2 képet is küldött[^]*mindegyiket[^]*look_at_owner_picture[^]*: ${ID}, ${OTHER}\\)$`))
 })
 
 test('the files are kept by run and picture, and only under those names', () => {
@@ -198,12 +249,12 @@ test('without the whole-computer switch, or after a phone message without its ow
   assert.equal(scripts(r), '')
 }))
 
-test('a run keeps its last six pictures', { skip }, (t) => rig(t, false, async (r) => {
-  for (let i = 1; i <= 8; i++) assert.equal((await r.tool('show_picture', { page: 'home', caption: `Kép ${i}` })).isError, undefined)
+test('a run keeps its last twelve pictures', { skip }, (t) => rig(t, false, async (r) => {
+  for (let i = 1; i <= PICTURES_MAX + 2; i++) assert.equal((await r.tool('show_picture', { page: 'home', caption: `Kép ${i}` })).isError, undefined)
   const run = (await r.state()).run!
   const folder = path.join(r.box, 'blue', 'pictures')
-  assert.deepEqual((await pictured(r)).map((m) => m.text), [3, 4, 5, 6, 7, 8].map((n) => `Kép ${n}`))
-  assert.match(run.messages.find((m) => m.text.startsWith('Kép 1'))!.text, /már nincs meg/)
+  assert.deepEqual((await pictured(r)).map((m) => m.text), Array.from({ length: 12 }, (_, i) => `Kép ${i + 3}`))
+  assert.match(run.messages.find((m) => m.text.startsWith('Kép 1 '))!.text, /már nincs meg: egy futás a legutóbbi 12 képet/)
   assert.deepEqual(readdirSync(path.join(folder, run.id)).sort(), (await pictured(r)).map((m) => `${m.picture}.jpg`).sort())
   mkdirSync(path.join(folder, 'dead'))
   await r.call('blue.stop')
@@ -268,6 +319,71 @@ test('a picture the owner sends from the phone reaches BLUE with its message, an
   // Named to the phone at once, and not sent back up.
   await until(t, () => r.phone.state?.messages.some((m) => m.picture === ID) === true)
   assert.deepEqual(r.phone.pictures, [])
+  await r.call('blue.phone', false)
+}))
+
+const extra = (n: number): string => `00000000-0000-4000-8000-0000000000c${n}`
+test('five pictures in one message reach BLUE together, in their order, and push nothing out', { skip }, (t) => rig(t, false, async (r) => {
+  for (let i = 1; i <= 7; i++) await r.tool('show_picture', { page: 'home', caption: `Kép ${i}` })
+  const more = [3, 1, 4, 2].map(extra), ids = [ID, ...more]
+  r.knobs.ownerPictures = Object.fromEntries(ids.map((id, i) => [id, jpeg(100 + i, 50)]))
+  r.knobs.inbox = [{ id: ID, kind: 'say', text: 'Melyik legyen?', shop: null, picture: true, pictures: more }]
+  await phoned(t, r)
+  await until(t, () => r.phone.acks.some((a) => a.id === ID))
+  assert.deepEqual(r.phone.acks.find((a) => a.id === ID), { id: ID, ok: true })
+  assert.equal(r.phone.state?.takesMorePictures, true)
+  assert.deepEqual(r.phone.fetched, ids.map((id) => `https://haszno.test/api/blue/device/picture/${id}`))
+  assert.match(said(r), new RegExp(`Melyik legyen\\?[^]*5 képet is küldött[^]*${ids.join(', ')}`))
+  const run = (await r.state()).run!, all = await pictured(r)
+  assert.deepEqual([all.length, all.at(-1)!.text, all.at(-1)!.picture, all.at(-1)!.pictures], [8, 'Melyik legyen?', ID, more])
+  for (const [i, id] of ids.entries()) {
+    const data = jpeg(100 + i, 50).toString('base64')
+    assert.deepEqual([(await r.tool('look_at_owner_picture', { id })).content[1], await r.call('blue.picture', run.id, id)], [{ type: 'image', data, mimeType: 'image/jpeg' }, data])
+  }
+  // Named to the phone, and not sent back up.
+  await until(t, () => r.phone.state?.messages.some((m) => m.picture === ID && m.pictures?.join() === more.join()) === true)
+  await until(t, () => r.phone.pictures.length === 7)
+  assert.ok(!r.phone.pictures.some((p) => ids.includes(p.id)))
+  // Newer ones push the oldest out first; the five go together.
+  const folder = path.join(r.box, 'blue', 'pictures', run.id)
+  for (let i = 8; i <= 14; i++) await r.tool('show_picture', { page: 'home', caption: `Kép ${i}` })
+  assert.deepEqual([(await pictured(r)).map((m) => m.text), readdirSync(folder).length], [['Melyik legyen?', ...[8, 9, 10, 11, 12, 13, 14].map((n) => `Kép ${n}`)], 12])
+  await r.tool('show_picture', { page: 'home', caption: 'Kép 15' })
+  const [gone] = (await r.state()).run!.messages.filter((m) => m.text.startsWith('Melyik legyen?'))
+  assert.deepEqual([gone!.picture, gone!.pictures, /A képek már nincsenek meg/.test(gone!.text), readdirSync(folder).length], [undefined, undefined, true, 8])
+  assert.equal((await r.tool('look_at_owner_picture', { id: more[0] })).isError, true)
+  await r.call('blue.phone', false)
+}))
+
+test('several pictures with the message that starts a run; the saved run is read with them', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  await r.call('blue.stop')
+  r.knobs.ownerPictures = { [ID]: jpeg(10, 10), [OTHER]: jpeg(20, 20) }
+  r.knobs.inbox = [{ id: ID, kind: 'say', text: 'Ilyen boltot', shop: 'bolt', picture: true, pictures: [OTHER] }]
+  await until(t, () => r.phone.acks.some((a) => a.id === ID))
+  assert.equal(r.phone.acks.find((a) => a.id === ID)!.ok, true)
+  assert.deepEqual((await pictured(r)).map((m) => [m.text, m.picture, m.pictures]), [['Ilyen boltot', ID, [OTHER]]])
+  assert.deepEqual((await r.tool('look_at_owner_picture', { id: OTHER })).content[1]!.type, 'image')
+  await r.call('blue.phone', false)
+}))
+
+test('when one of several pictures does not come down, the message does not go; a stop ends all of them', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.ownerPictures = { [ID]: jpeg(10, 10), [extra(1)]: null, [extra(2)]: jpeg(10, 10) }
+  r.knobs.inbox = [{ id: ID, kind: 'say', text: 'Ilyen legyen', shop: null, picture: true, pictures: [extra(1), extra(2)] }]
+  await phoned(t, r)
+  await until(t, () => r.phone.acks.some((a) => a.id === ID))
+  const lost = r.phone.acks.find((a) => a.id === ID)!
+  assert.deepEqual([lost.ok, /Az egyik képet nem sikerült letölteni/.test(lost.error ?? ''), said(r).includes('Ilyen legyen'), (await pictured(r)).length], [false, true, false, 0])
+  // Three on their way when the owner stops BLUE.
+  r.knobs.pictureHold = new Promise(() => undefined)
+  r.phone.fetched.length = 0
+  r.phone.dropped = 0
+  r.knobs.inbox = [{ id: OTHER, kind: 'say', text: 'Vagy ilyen', shop: null, picture: true, pictures: [extra(3), extra(4)] }]
+  await until(t, () => r.phone.fetched.length === 3)
+  r.knobs.inbox.push({ id: extra(5), kind: 'stop', text: '', shop: null })
+  await until(t, () => r.phone.acks.some((a) => a.id === extra(5)))
+  const stopped = r.phone.acks.find((a) => a.id === OTHER)!
+  assert.deepEqual([stopped.ok, /Leállítottad/.test(stopped.error ?? ''), r.phone.dropped, said(r).includes('Vagy ilyen')], [false, true, 3, false])
   await r.call('blue.phone', false)
 }))
 

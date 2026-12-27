@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; takesMorePictures?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}) }),
+    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.takesMorePictures ? { takesMorePictures: knobs.takesMorePictures } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -747,6 +747,21 @@ test('a malformed command is no command', () => {
   assert.deepEqual(parseCommand({ id: A, kind: 'answer', text: 'no', shop: null, ask: B }), { id: A, kind: 'answer', text: 'no', shop: null, ask: B })
 })
 
+const numbered = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+test('more pictures of a message are taken in their own shape only: with fewer than the owner sent, it does not go', () => {
+  const c = (more: object): PhoneCommand | null => parseCommand({ id: A, kind: 'say', text: 'Ilyen', shop: null, ...more })
+  const plain = { id: A, kind: 'say', text: 'Ilyen', shop: null }
+  for (const pictures of [undefined, null, []]) assert.deepEqual(c({ picture: true, pictures }), { ...plain, picture: true })
+  const four = [3, 1, 4, 2].map(numbered)
+  assert.deepEqual(c({ picture: true, pictures: four }), { ...plain, picture: true, pictures: four })
+  assert.deepEqual(c({ picture: true, pictures: [B.toUpperCase()] })!.pictures, [B.toLowerCase()])
+  for (const pictures of ['x', {}, B, [7], ['x'], ['../../x'], [B, null], [B, B], [A], [...four, numbered(5)]]) assert.equal(c({ picture: true, pictures }), null, JSON.stringify(pictures))
+  // Never without the first one.
+  for (const more of [{ pictures: [B] }, { picture: false, pictures: [B] }]) assert.equal(c(more), null)
+  // A word on a card has one picture.
+  assert.deepEqual(parseCommand({ id: A, kind: 'try', text: 'good', ask: B, picture: true, pictures: [B] }), { id: A, kind: 'try', text: 'good', shop: null, ask: B, picture: true })
+})
+
 test('nothing of the other agents, of orders to workers or of suggestions is in what the phone gets', () => {
   const at = '2026-12-24T10:00:00.000Z'
   const m = (from: string, to: string, text: string, kind: 'message' | 'save' = 'message') => ({ at, from, to, text, kind })
@@ -793,12 +808,19 @@ test('a picture of a draft goes to the phone, one of the browser only with the s
   const seen = (words: boolean): unknown[] => phoneView({ run, words, status: 'running', approvals: 0 }).messages.map((x) => [x.text, x.picture])
   assert.deepEqual(seen(false), [['Kép 1', picture(1)], [`Kép 2\n${PICTURE_HERE}`, undefined], [KEPT_HERE, picture(3)], [`${KEPT_HERE}\n${PICTURE_HERE}`, undefined]])
   assert.deepEqual(seen(true), [1, 2, 3, 4].map((n) => [`Kép ${n}`, picture(n)]))
-  // Never more than six in one state, the newest.
-  const many = phoneView({ run: { ...run, messages: Array.from({ length: 8 }, (_, i) => m(i, {})) }, status: 'running', approvals: 0 })
-  assert.deepEqual(many.messages.map((x) => x.picture), [undefined, undefined, 2, 3, 4, 5, 6, 7].map((n) => n && picture(n)))
+  // Never more than twelve in one state, the newest.
+  const many = phoneView({ run: { ...run, messages: Array.from({ length: 14 }, (_, i) => m(i, {})) }, status: 'running', approvals: 0 })
+  assert.deepEqual(many.messages.map((x) => x.picture), Array.from({ length: 14 }, (_, n) => n < 2 ? undefined : picture(n)))
+  // Those of one message stay or go together.
+  const of = (n: number): BlueRun['messages'][number] => m(n, { from: 'owner', to: 'blue', pictures: [1, 2, 3, 4].map((i) => picture(n + i)) })
+  const three = phoneView({ run: { ...run, messages: [m(1, {}), of(10), m(2, {}), of(20), of(30)] }, status: 'running', approvals: 0 })
+  assert.deepEqual(three.messages.map((x) => [x.picture, x.pictures?.length]), [[undefined, undefined], [undefined, undefined], [picture(2), undefined], [picture(20), 4], [picture(30), 4]])
+  assert.deepEqual(three.messages.at(-1)!.pictures, [31, 32, 33, 34].map(picture))
   // A restart keeps them; what is no id is dropped.
   const saved = parseSaved(JSON.stringify({ version: 1, run: { ...run, messages: [m(1, { screen: true }), m(2, { picture: '../../x' })] } })).run!
   assert.deepEqual(saved.messages.map((x) => [x.picture, x.screen]), [[picture(1), true], [undefined, undefined]])
+  const read = (more: object): unknown => parseSaved(JSON.stringify({ version: 1, run: { ...run, messages: [m(1, more)] } })).run!.messages[0]!.pictures
+  assert.deepEqual([read({ pictures: [picture(3), picture(2)] }), read({ pictures: [picture(2), '../x', 7, picture(1), picture(2)] }), read({ pictures: 'x' }), read({}), read({ picture: 'x', pictures: [picture(2)] })], [[picture(3), picture(2)], [picture(2)], undefined, undefined, undefined])
 })
 
 const shown = { at: 'x', from: 'BLUE', kind: 'message' as const, text: 'Kép', picture: B }
@@ -815,6 +837,57 @@ test('a picture goes up beside the sync, and the state names it only once the se
   assert.deepEqual(t.sent[2].body.state!.messages, [shown])
   await t.pass(60_000)
   assert.equal(t.sent.filter(isPicture).length, 1)
+})
+
+const idsIn = (s: Sent): string[] => s.body.state!.messages.flatMap((m) => [...(m.picture ? [m.picture] : []), ...m.pictures ?? []])
+/** The owner's message with these pictures. */
+const sentOnes = (...ids: string[]): PhoneView['messages'][number] => ({ at: 'x', from: 'owner', kind: 'message', text: 'Ilyen', picture: ids[0]!, ...(ids.length > 1 ? { pictures: ids.slice(1) } : {}) })
+
+test('the pictures of one message are not sent back up; after a restart each goes up, and is named once it is there', async () => {
+  const three = [1, 2, 3].map(numbered)
+  const t = rig()
+  t.takesMorePictures = true
+  t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : answer(t.ran.length ? [] : [{ id: three[0], kind: 'say', text: 'Ilyen', shop: null, picture: true, pictures: three.slice(1) }])
+  t.command = async () => { t.messages = [sentOnes(...three)] }
+  await t.on()
+  await t.pass(5000)
+  assert.deepEqual([t.ran.length, t.sent.filter(isPicture).length, idsIn(t.sent.filter((s) => s.body.state).at(-1)!)], [1, 0, three])
+  // As after a restart. One that does not get up leaves a line, and costs the others nothing.
+  for (const lost of [undefined, three[1], three[0]]) {
+    const u = rig()
+    u.takesMorePictures = true
+    u.messages = [sentOnes(...three)]
+    u.respond = (s) => isPicture(s) ? new Response(null, { status: (s.body as unknown as { id: string }).id === lost ? 413 : 204 }) : answer()
+    await u.on()
+    await u.pass(60_000)
+    const states = u.sent.filter((s) => s.body.state)
+    assert.deepEqual([idsIn(states[0]!), u.sent.filter(isPicture).length], [[], 3])
+    const [last] = states.at(-1)!.body.state!.messages
+    assert.deepEqual([last!.text, idsIn(states.at(-1)!)], [lost ? `Ilyen\n${PICTURE_HERE}` : 'Ilyen', lost === three[0] ? [] : three.filter((id) => id !== lost)])
+    assert.ok(states.every((s) => s.body.state!.messages.every((m) => !m.pictures || m.picture)))
+  }
+})
+
+test('a server that knows one picture a message gets the first of each, no more ids than it takes, and all once it may know more', async () => {
+  const t = rig()
+  let knows = false
+  t.takesMorePictures = true
+  t.takesFiles = true
+  t.messages = [...Array.from({ length: 7 }, (_, i) => ({ ...shown, picture: numbered(i + 1) })), sentOnes(...[11, 12, 13, 14, 15].map(numbered)), ...Array.from({ length: 6 }, (_, i) => ({ ...shown, from: 'owner', picture: numbered(i + 21), file: true as const }))]
+  const refused = ({ takesMorePictures, messages }: PhoneState): boolean => messages.flatMap((m) => [m.picture ?? [], m.pictures ?? []].flat()).length > (knows ? 24 : 12) || (!knows && (takesMorePictures !== undefined || messages.some((m) => m.pictures)))
+  t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : s.body.state && refused(s.body.state) ? new Response('{}', { status: 400 }) : answer()
+  await t.on()
+  await t.pass(20_000)
+  const last = (): Sent => t.sent.filter((s) => s.body.state).at(-1)!
+  const up = (): string[] => t.sent.filter(isPicture).map((s) => (s.body as unknown as { id: string }).id)
+  const files = [21, 22, 23, 24, 25, 26]
+  assert.deepEqual([t.phone.status().link, idsIn(last()), up()], ['connected', [3, 4, 5, 6, 7, 11, ...files].map(numbered), [3, 4, 5, 6, 7, 11].map(numbered)])
+  assert.deepEqual(last().body.state!.messages.slice(0, 3).map((m) => m.text), [`Kép\n${PICTURE_HERE}`, `Kép\n${PICTURE_HERE}`, 'Kép'])
+  // Only the new words were tried: one refusal.
+  assert.equal(t.sent.filter((s) => s.body.state && refused(s.body.state)).length, 1)
+  knows = true
+  await t.pass(3_700_000)
+  assert.deepEqual([idsIn(last()), last().body.state!.takesMorePictures], [[1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, ...files].map(numbered), true])
 })
 
 test('an older server without pictures (404) gets none for a while, and the phone gets a line; the rest goes on', async () => {
@@ -1045,8 +1118,8 @@ test('the owner\'s file is named by its id, never sent up, and takes no place of
   const ids = (messages: BlueMessage[]): string[] => view(messages).messages.flatMap((m) => m.picture ?? [])
   const pictures = [1, 2, 3, 4, 5, 6].map(picture)
   const files = [11, 12, 13, 14, 15, 16, 17].map(file)
-  // Six places for each, the newest first.
-  assert.deepEqual(ids([picture(0), ...pictures, ...files]), [1, 2, 3, 4, 5, 6, 12, 13, 14, 15, 16, 17].map(id))
+  // Twelve places for the pictures and six for the files, the newest first.
+  assert.deepEqual(ids([...Array.from({ length: 13 }, (_, i) => picture(i + 30)), ...files]), [31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 12, 13, 14, 15, 16, 17].map(id))
   // A server that takes files gets them all, though it does not know pairsAgain; one that does not know the field takes six ids in all.
   for (const [n, takes, last] of [[6, true, [12, 13, 14, 15, 16, 17]], [6, false, []], [4, false, [16, 17]], [0, false, [12, 13, 14, 15, 16, 17]]] as const) {
     const t = rig()
