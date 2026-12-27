@@ -85,6 +85,14 @@ test('one picture of the computer makes the whole sheet one, also when it is tak
   assert.equal((await shown(r))[1]!.screen, true)
 }))
 
+test('once BLUE has seen the computer its names on a sheet of drafts stay there too', { skip }, (t) => rig(t, false, async (r) => {
+  browse(r)
+  await r.tool('list_browser', {})
+  assert.equal((await r.state()).run!.sawMachine, true)
+  await r.tool('show_pictures', { caption: 'Össze', pictures: PAIR })
+  assert.equal((await shown(r))[0]!.screen, true)
+}))
+
 test('when one cannot be taken nothing is shown, and BLUE hears which', { skip }, (t) => rig(t, false, async (r) => {
   browse(r, [SPACE.url, 'https://haszno.test/app/api-kulcsok'])
   const refused = async (args: Record<string, unknown>, why: RegExp): Promise<void> => {

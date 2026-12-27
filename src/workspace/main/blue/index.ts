@@ -147,6 +147,8 @@ const TOOL_MS = 10 * 60_000
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
 const OWN_RESULTS = new Set(['remember', 'tell_owner', 'show_drawing', 'show_animation', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
   'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
+/** How long after no answer the same order of the Stúdió is sent again. */
+const ORDER_AGAIN_MS = [2000, 10_000]
 const GRANT_OVER = 'A terminál bekapcsolására küldött kérésed lejárt vagy visszavonták, ezért nem futott le semmi. Csak akkor kérd újra, ha a tulajdonos ír.'
 const OWN_WORDS_ONLY = 'A command can be asked for only in a run the owner has started in their own words.'
 /** For BLUE, when the phone closes the computer to it. */
@@ -2598,7 +2600,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (made.wrong.some((w) => w.startsWith('A picture did not load'))) return refused('The pictures could not be put together. Show them one by one with show_picture.')
     // The computer may have been closed to BLUE while the others were taken.
     const no = screen && wanted.some(({ p }) => p.space !== undefined || p.address !== undefined) ? closedHere('show_pictures') : null
-    return no ?? sendPicture(r.id, made.jpeg, caption, screen)
+    // The names on it are BLUE's words: once it has seen the computer they go where a drawing of its own goes.
+    const { sawMachine, keptHere } = open()
+    return no ?? sendPicture(r.id, made.jpeg, caption, screen || sawMachine || keptHere === true)
   }
 
   // ── Finished work the owner tries on the phone (tries.ts) ───────────────
@@ -3345,6 +3349,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (run()?.id !== what.run || !blueRuns() || saved.looksOnly) throw new UserError(GONE)
       // The generic call can write into the draft as well.
       if (webshop || isApiChange(ask.tool, args)) markShop(what.slug)
+      if (ask.tool !== MAKE_IN_STUDIO) return callShop(ask.tool, args)
+      // With no answer it may have begun, and be paid. The very same order again (its requestId) is never paid twice, and
+      // tells what became of it; a new one would be.
+      for (const pause of ORDER_AGAIN_MS) {
+        try { return await callShop(ask.tool, args) } catch (err) {
+          if (err instanceof UserError) throw err
+          main.log('blue: studio order', err)
+          await new Promise((done) => { setTimeout(done, pause).unref() })
+          if (disposed || run()?.id !== what.run) throw err
+        }
+      }
       return callShop(ask.tool, args)
     })
     writing = job.catch(() => undefined)
@@ -3356,7 +3371,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (err instanceof UserError) { trace.outcome(ask.id, 'dropped'); await told('Nem futott le', ` ${err.message}`); throw err }
       const reason = err instanceof Error ? err.message : 'ismeretlen hiba'
       trace.outcome(ask.id, 'unsure')
-      await told('Nem biztos, hogy lefutott', ` ${reason}. Ellenőrizd, mielőtt újra kérnéd.`)
+      await told('Nem biztos, hogy lefutott', ` ${reason}. Ellenőrizd, mielőtt újra kérnéd.${ask.tool === MAKE_IN_STUDIO ? ' A haszno_studio_overview megmutatja, elindult-e; ami ott van, azt már kifizették, azt ne rendeld meg újra.' : ''}`)
       throw new UserError(`Nem biztos, hogy lefutott: ${ended(ask.title)} Ellenőrizd a Hasznóban.`)
     } finally { running.delete(what.same) }
     const said = cleanText(textOf(result), 1500), outcome = outcomeOf(textOf(result))

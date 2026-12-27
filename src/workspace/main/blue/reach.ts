@@ -93,6 +93,8 @@ export function refusedCall(name: string, args: Record<string, unknown>): string
   // No encoded or unusual signs, no empty or dot segments: the path that is judged is the path that is asked for.
   if (typeof args.path !== 'string' || !/^\/api(?:\/[\w-][\w.-]*)+$/.test(args.path) || CLOSED_ROOT.test(args.path)) return 'This address is closed to BLUE.'
   const parts = args.path.split('/')
+  // Only there does the app read the price itself and put it on the owner's card.
+  if (method !== 'GET' && /^\/api\/shop\/studio\/generations$/i.test(args.path)) return 'Order from the Stúdió with haszno_studio_generate (use_haszno): the owner sees the price there.'
   if (parts.some((s) => CLOSED_PATH.test(s) || CLOSED_API.test(s) || MAKES_KEY.test(s)) || (parts.some((s) => PLAN_PATH.test(s)) && parts.some((s) => STARTS_PLAN.test(s)))) return 'This address is closed to BLUE.'
   if (method !== 'GET' && (parts.some((s) => /^(?:dis)?connect$/i.test(s)) || holdsKey([args.body, args.query]))) return 'Keys, passwords and connecting accounts are closed to BLUE. The owner does this in Haszno.'
   return null

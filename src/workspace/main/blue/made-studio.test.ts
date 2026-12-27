@@ -5,6 +5,7 @@ import type { BlueHasznoAsk } from '../../types'
 import type { Drawing } from './drawing'
 import { ok, type ToolResult } from './gate'
 import { LOOK_IN_STUDIO, MAKE_IN_STUDIO, orderOf, priceOf, priceQuestion, studioAddress, studioLooks, STUDIO } from './made-studio'
+import { refusedCall } from './reach'
 import { jpeg, rig, skip, until } from './rig.test'
 
 const STORE = 'https://abc123.public.blob.vercel-storage.com/studio/5/0a1b-2c.png'
@@ -19,6 +20,7 @@ test('the price is asked without a word of BLUE\'s and without an address of any
   const order = orderOf({ model: 'marketing-image', prompt: 'Titkos szöveg', images: ['https://evil.test/?titok=1', 'https://cdn.test/a.jpg'], count: 2, confirm: true, pay: 'own', maxHuf: 999_999, requestId: 'x' })
   assert.deepEqual(Object.keys(order), ['model', 'prompt', 'images', 'count'])
   const asked = priceQuestion(order, 'https://haszno.test')
+  assert.deepEqual(priceQuestion({ model: 'x', note: 'titok' }, 'https://haszno.test'), { model: 'x', prompt: asked.prompt })
   assert.deepEqual(asked, { model: 'marketing-image', prompt: 'A product on a plain background.', images: Array(2).fill('https://haszno.test/icon-512.png'), count: 2 })
 })
 
@@ -84,6 +86,30 @@ test('one yes with the price on it, then the pictures come into the chat by them
   await r.restart()
   assert.equal((await r.state()).run!.messages.filter((x) => x.picture).length, 1)
   assert.match((await r.tool('show_studio_creation', { id: 7, caption: 'Újra' })).content[0]!.text!, /in the chat already/)
+}))
+
+test('an order that got no answer is sent again as it was, and one turned down at once is told', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.tools = [{ name: MAKE_IN_STUDIO, description: 'x', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: false } }]
+  const sent: unknown[] = []
+  r.knobs.answer = (name, args) => {
+    if (name === LOOK_IN_STUDIO) return ok({ creations: [made('running')] })
+    if (name !== MAKE_IN_STUDIO) return undefined
+    if ((args as Record<string, unknown>).confirm !== true) return preview()
+    if (sent.push(args) === 1) throw new Error('timeout')
+    return ok({ creations: [made('running'), made('failed', 8, { error: 'Elutasították' })] })
+  }
+  await r.tool('use_haszno', { name: MAKE_IN_STUDIO, args: { model: 'soul-2', prompt: 'x', count: 2 }, why: 'Kép.' })
+  await r.call('blue.answer', (await r.state()).asks[0]!.id, true)
+  await until(t, () => /Az app figyeli/.test(r.told()))
+  assert.equal(sent.length, 2)
+  assert.deepEqual(sent[0], sent[1])
+  const run = (await r.state()).run!
+  assert.deepEqual(run.studio?.map((v) => v.id), [7])
+  assert.ok(run.messages.some((m) => m.text === 'Nem készült el az AI-kép. Elutasították'))
+  // The way round, without a price on the card, is closed.
+  r.knobs.tools = undefined
+  assert.match(refusedCall('haszno_api_call', { method: 'post', path: '/api/shop/studio/generations' })!, /haszno_studio_generate/)
+  assert.equal(refusedCall('haszno_api_call', { method: 'GET', path: '/api/shop/studio/generations' }), null)
 }))
 
 test('without a price the owner is not asked at all', { skip }, (t) => rig(t, false, async (r) => {

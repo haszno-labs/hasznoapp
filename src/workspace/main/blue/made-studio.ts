@@ -43,7 +43,8 @@ export const STUDIO: Maker = {
   noun: (kind) => kind === 'video' ? 'AI-videó' : 'AI-kép',
   page: STUDIO_PAGE,
   smaller: '(Kicsinyített, hang nélküli változat; az eredeti a Haszno Stúdióban van.)',
-  list: 'haszno_studio_overview'
+  list: 'haszno_studio_overview',
+  max: 150 * 1024 * 1024
 }
 
 // ── The price, before the owner is asked ────────────────────────────────────
@@ -51,10 +52,12 @@ export const STUDIO: Maker = {
 const ofTheApp = new Set(['pay', 'maxHuf', 'requestId', 'confirm'])
 /** What BLUE says it wants; how it is paid, and the yes, are not BLUE's to say. */
 export const orderOf = (args: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(args).filter(([k]) => !ofTheApp.has(k)))
-/** The order as the price is asked for. The maker reads such a question too, and the owner has not said yes yet: so not one word of
- *  BLUE's goes with it, and no address but one of Haszno's own. The price goes by the model, the size, the length and how many. */
+const PRICED = new Set(['model', 'aspect', 'resolution', 'durationSec', 'count', 'swap'])
+/** The order as the price is asked for. The maker reads such a question too, and the owner has not said yes yet: so BLUE's
+ *  description does not go with it, and no picture but one of Haszno's own. The price goes by the model, the size, the length and how
+ *  many. swap names a video, and Haszno passes on only one that this shop has made. */
 export const priceQuestion = (order: Record<string, unknown>, origin: string): Record<string, unknown> => ({
-  ...order, prompt: 'A product on a plain background.', ...(Array.isArray(order.images) ? { images: order.images.map(() => new URL('/icon-512.png', origin).href) } : {})
+  ...Object.fromEntries(Object.entries(order).filter(([k]) => PRICED.has(k))), prompt: 'A product on a plain background.', ...(Array.isArray(order.images) ? { images: order.images.map(() => new URL('/icon-512.png', origin).href) } : {})
 })
 
 const huf = (n: number): string => `${Math.round(n).toLocaleString('hu-HU')} Ft`
@@ -68,7 +71,7 @@ export function priceOf(answer: ToolResult): Price | { no: string } {
   const { pay, requestId, maxHuf } = v.confirmWith
   const total = isObject(v.money) ? v.money.amount : null, n = typeof v.items === 'number' && v.items > 1 ? v.items : 1
   if (typeof requestId !== 'string' || typeof total !== 'number') return { no: 'Nothing was asked for: Haszno gave no price that can be shown.' }
-  if (pay === 'own') return { confirm: { pay, requestId, confirm: true }, facts: [{ label: 'ára', value: `${total} USD a bolt saját Higgsfield-egyenlegéből` }] }
+  if (pay === 'own') return { confirm: { pay, requestId, confirm: true }, facts: [{ label: 'ára', value: `${total} USD a bolt saját Higgsfield-egyenlegéből (becslés, a végső árat a Higgsfield számolja)` }] }
   if (pay !== 'haszno' || typeof maxHuf !== 'number' || Math.abs(maxHuf * n - total) > 1) return { no: 'Nothing was asked for: Haszno gave no price that can be shown.' }
   return { confirm: { pay, requestId, maxHuf, confirm: true }, facts: [
     { label: 'ára', value: `${huf(total)} Haszno-kredit${n > 1 ? ` (${n} darab, egyenként ${huf(maxHuf)})` : ''}. Ha közben drágább lenne, nem indul el.` },
