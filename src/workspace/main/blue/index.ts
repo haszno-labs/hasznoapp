@@ -4008,7 +4008,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const messages = (r?.messages ?? []).flatMap((m): CodeScreen['messages'] => {
         if (m.kind !== 'message') return []
         const from = m.to === BLUE_ID && (m.from === 'owner' || m.from === 'machine') ? 'me' as const : m.to !== 'owner' ? null : m.from === BLUE_ID ? 'blue' as const : m.from === 'app' ? 'app' as const : null
-        return from ? [{ at: m.at, from, text: shut && from !== 'me' ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : hideSecrets(cleanText(m.text, 8000)) }] : []
+        return from ? [{ at: m.at, from, text: m.from === 'machine' ? hideSecrets(cleanText(m.text, 8000))
+          // A suggestion or a task for a set time is BLUE's own text under the owner's name, and may come from what it read in the shop.
+          : from === 'me' && (shut || r?.ownWords !== true) ? 'Ezt az appban vagy a telefonon kapta, ott olvasható.'
+          : shut ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : hideSecrets(cleanText(m.text, 8000)) }] : []
       })
       const context = r ? await blueContext(r) : undefined
       return {

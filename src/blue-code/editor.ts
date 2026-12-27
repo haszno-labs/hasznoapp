@@ -1,12 +1,13 @@
 // The line one writes in: keys in, text and cursor out.
 import { plain, split, width } from './text'
 
-export type Key = { text: string } | { paste: string } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' }
+export type Key = { text: string } | { paste: string } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' }
 type Name = Extract<Key, { name: string }>['name']
 
 const SEQUENCES: Record<string, Name> = {
   '[A': 'up', '[B': 'down', '[C': 'right', '[D': 'left', 'OA': 'up', 'OB': 'down', 'OC': 'right', 'OD': 'left',
-  '[H': 'home', '[F': 'end', 'OH': 'home', 'OF': 'end', '[1~': 'home', '[4~': 'end', '[3~': 'delete', '\r': 'newline', '\n': 'newline', '\x7f': 'word'
+  '[H': 'home', '[F': 'end', 'OH': 'home', 'OF': 'end', '[1~': 'home', '[4~': 'end', '[3~': 'delete', '\r': 'newline', '\n': 'newline', '\x7f': 'word',
+  '[1;5D': 'back word', '[1;3D': 'back word', b: 'back word', '[1;5C': 'next word', '[1;3C': 'next word', f: 'next word'
 }
 const CONTROLS: Record<string, Name> = {
   '\r': 'enter', '\n': 'newline', '\x7f': 'back', '\b': 'back', '\x01': 'home', '\x05': 'end', '\x02': 'left', '\x06': 'right',
@@ -19,6 +20,7 @@ export function createKeys(on: (key: Key) => void): { feed(data: string): void; 
   let held = ''
   function read(last: boolean): void {
     while (held) {
+      if (held.startsWith(`\x1b${PASTE}`)) held = held.slice(1)
       if (held.startsWith(PASTE)) {
         const end = held.indexOf(PASTED)
         if (end < 0) return
@@ -27,16 +29,22 @@ export function createKeys(on: (key: Key) => void): { feed(data: string): void; 
         continue
       }
       if (held[0] === '\x1b') {
-        const m = /^\x1b(\[[0-?]*[ -/]*[@-~]|O[A-Z]|[\r\n\x7f])/.exec(held)
+        // With Alt a key has an Esc before it, and one that is a sequence itself has two. It is never the key Esc, which stops BLUE.
+        const m = /^\x1b\x1b?(\[[0-?]*[ -/]*[@-~]|O[A-Z])/.exec(held) ?? /^\x1b([^\x00-\x1f[O]|[\r\n\x7f])/u.exec(held)
         if (m) {
           held = held.slice(m[0].length)
-          const name = SEQUENCES[m[1]!]
+          const name = m[0].startsWith('\x1b\x1b') ? { '[D': 'back word' as const, '[C': 'next word' as const }[m[1]!] : SEQUENCES[m[1]!]
           if (name) on({ name })
           continue
         }
-        if (/^\x1b(?:\[[0-?]*[ -/]*|O)?$/.test(held) && !last) return
-        on({ name: 'esc' })
-        held = /^\x1b(?:\[[0-?]*[ -/]*|O)?$/.test(held) ? '' : held.slice(1)
+        if (/^\x1b\x1b?(?:\[[0-?]*[ -/]*|O)?$/.test(held)) {
+          if (!last) return
+          // Nothing came after it: the key itself, once or twice, or the torn beginning of another one.
+          if (held === '\x1b' || held === '\x1b\x1b') for (const _ of held) on({ name: 'esc' })
+          held = ''
+          continue
+        }
+        held = held.slice(1)
         continue
       }
       const words = /^[^\x00-\x1f\x7f]+/.exec(held)?.[0]
@@ -81,6 +89,8 @@ export function createEditor(): Editor {
         case 'back': before.pop(); return true
         case 'delete': after.shift(); return true
         case 'word': before = split(before.join('').replace(/\S*\s*$/, '')); return true
+        case 'back word': { const end = before.join('').replace(/\S+\s*$/, ''), n = split(end).length; after = [...before.slice(n), ...after]; before = before.slice(0, n); return true }
+        case 'next word': { const n = split(/^\s*\S*/.exec(after.join(''))![0]).length; before = [...before, ...after.slice(0, n)]; after = after.slice(n); return true }
         case 'all': before = []; return true
         case 'rest': after = []; return true
         case 'up': return go(-1)

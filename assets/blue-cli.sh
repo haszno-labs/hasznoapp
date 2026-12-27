@@ -34,10 +34,12 @@ wake() {
   app=$(sed -n 3p "$dir/app" 2>/dev/null)
   [ -n "$app" ] && [ -x "$app" ] || return 1
   echo 'A Haszno app indul a háttérben…'
+  # In a session of its own: closing the terminal, or Ctrl+C in it, must not end the app.
   # Over SSH there is no screen in the environment; the user's own service manager knows the one they sit at.
   if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v systemd-run >/dev/null 2>&1; then
     systemd-run --user --collect --quiet "$app" --hidden || return 1
-  else nohup "$app" --hidden >/dev/null 2>&1 & fi
+  elif [ "$(uname)" = Darwin ]; then open -g "${app%/Contents/MacOS/*}" --args --hidden || return 1
+  else env -u CLAUDE_CONFIG_DIR setsid "$app" --hidden </dev/null >/dev/null 2>&1 & fi
   n=0
   while [ $n -lt 45 ]; do
     sleep 1

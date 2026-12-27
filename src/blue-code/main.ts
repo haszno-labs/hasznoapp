@@ -15,7 +15,9 @@ delete process.env.ELECTRON_RUN_AS_NODE
 
 const socketPath = process.env.HASZNO_BLUE_SOCKET ?? ''
 const out = process.stdout, input = process.stdin
-const LOOK_MS = 700, AWAY_MS = 2000, SPIN_MS = 150
+const LOOK_MS = 700, REST_MS = 2000, SPIN_MS = 150
+/** BLUE takes 4000 characters of a message, with the folder. */
+const TEXT_MAX = 3800
 /** Of the conversation as it stands at the start; the rest is in the app. */
 const FIRST = 20
 
@@ -46,7 +48,7 @@ const columns = (): number => Math.max(20, out.columns || 80)
 const lines = (rows: string[]): number => rows.reduce((n, r) => n + Math.max(1, Math.ceil(width(r) / columns())), 0)
 function paint(over: string[], next: string[], at: { row: number; column: number } | null): void {
   if (!over.length && !resized && next.length === live.length && next.every((r, i) => r === live[i]) && at?.row === spot.row && at.column === spot.column) return
-  const up = lines(live.slice(0, cursor))
+  const up = lines(live.slice(0, cursor)) + Math.floor(Math.max(0, spot.column) / columns())
   let s = '\x1b[?2026h\x1b[?25l\r' + (up ? `\x1b[${up}A` : '') + '\x1b[J'
   for (const r of over) s += `${r}\r\n`
   s += next.join('\r\n')
@@ -76,7 +78,10 @@ const waiting: string[] = []
 const say = (...rows: string[]): void => { waiting.push(...rows) }
 const hint = (text: string, ms = 3000): void => { tell = { text, until: Date.now() + ms } }
 
-const tilde = (dir: string): string => dir === homedir() ? '~' : dir.startsWith(`${homedir()}${path.sep}`) ? `~${dir.slice(homedir().length)}` : dir
+/** The name of a folder can hold anything, also in an archive somebody else made. */
+const tilde = (dir: string): string => oneLine(dir === homedir() ? '~' : dir.startsWith(`${homedir()}${path.sep}`) ? `~${dir.slice(homedir().length)}` : dir)
+/** It may be deleted by now. */
+const folderNow = (): string => { try { return process.cwd() } catch { return homedir() } }
 
 function draw(): void {
   if (busyOutside || leaving) return
@@ -89,8 +94,9 @@ function draw(): void {
   let left = room - keep - 3
   if (screen) {
     const items = itemsOf(screen, cols, now)
-    if (screen.run !== run) {
-      if (run !== null && !first) over.push('', dim(`── új beszélgetés ${'─'.repeat(Math.max(0, cols - 18))}`))
+    // Between two of them there is none.
+    if (screen.run && screen.run !== run) {
+      if (run !== null) over.push('', dim(`── új beszélgetés ${'─'.repeat(Math.max(0, cols - 18))}`))
       run = screen.run
     }
     if (first) {
@@ -99,10 +105,9 @@ function draw(): void {
       first = false
     }
     const { over: done, open } = settled(items, written)
-    for (const i of done) { written.add(i.key); over.push(...i.rows) }
-    if (sending && screen.messages.some((m) => m.from === 'me' && plain(m.text).startsWith(plain(sending!).slice(0, 80)))) sending = null
-    moving = [...open.flatMap((i) => i.rows), ...(sending ? ['', dim(fit(`❯ ${oneLine(sending)}`, cols))] : []), ...askRows(screen, cols), ...workRow(screen, cols, now)]
-    moving = moving.slice(-Math.max(0, left))
+    for (const i of done) { written.add(i.key); over.push(...i.rows()) }
+    moving = [...open.flatMap((i) => i.rows()), ...(sending ? ['', dim(fit(`❯ ${oneLine(sending)}`, cols))] : []), ...askRows(screen, cols), ...workRow(screen, cols, now)]
+    moving = left > 0 ? moving.slice(-left) : []
     left -= moving.length
     agents = agentRows(screen, cols, Math.min(left - 1, 10))
   } else if (sending) moving = ['', dim(fit(`❯ ${oneLine(sending)}`, cols))]
@@ -110,33 +115,43 @@ function draw(): void {
   const working = screen?.agents.filter((a) => a.state === 'working').length ?? 0
   const state = away ? 'nincs kapcsolat a Haszno appal' : !screen ? 'kapcsolódás…' : screen.state === 'running' ? 'esc: leállítás' : { none: 'írd le, mit szeretnél', waiting: 'BLUE rád vár', finished: 'BLUE elkészült', stopped: 'BLUE leállt' }[screen.state]
   const status = tell ? amber(fit(tell.text, cols)) : (away ? red : dim)(fit(`►► ${state}${working ? ` · ${working} ügynök dolgozik` : ''}${screen?.shop ? ` · ${oneLine(screen.shop)}` : ''} · /help`, cols))
-  const line = dim('─'.repeat(cols))
-  const next = [...moving, ...(agents.length ? ['', ...agents] : []), line, ...typed.slice(from, from + keep), line, status]
-  paint(over, next, { row: next.length - 2 - keep + box.row - from, column: 2 + box.column })
+  // Hardly any room, as over the keyboard of a phone: the text box alone.
+  const line = room < 5 ? [] : [dim('─'.repeat(cols))]
+  const next = [...moving, ...(agents.length ? ['', ...agents] : []), ...line, ...typed.slice(from, from + keep), ...line, ...(room > keep ? [status] : [])]
+  paint(over, next, { row: next.length - (room > keep ? 1 : 0) - line.length - keep + box.row - from, column: 2 + box.column })
 }
 
 // ── Looking and passing on ──
 
-let looking = false
-async function look(): Promise<void> {
-  if (looking) return
-  looking = true
-  try {
-    screen = JSON.parse(await call('GET', '/screen')) as CodeScreen
-    away = false
-  } catch { away = true } finally { looking = false }
-  draw()
+let looking: Promise<void> | null = null
+/** One at a time. anew: not one that began before something was sent. */
+async function look(anew = false): Promise<void> {
+  if (looking && !anew) return looking
+  if (looking) await looking
+  await (looking ??= (async () => {
+    try {
+      screen = JSON.parse(await call('GET', '/screen')) as CodeScreen
+      away = false
+    } catch { away = true } finally { looking = null }
+    draw()
+  })())
 }
 /** The folder is told once in a conversation, and again when it has changed. */
 let told = ''
 async function ask(text: string, shown = text): Promise<void> {
-  const here = process.cwd(), folder = here === homedir() ? null : tilde(here), mark = `${screen?.state === 'running' || screen?.state === 'waiting' ? screen.run : ''}|${folder}`
+  if (text.length > TEXT_MAX) {
+    say(red(`● Túl hosszú: ${text.length} karakter, legfeljebb ${TEXT_MAX} mehet. Tedd fájlba, és írd meg, hol van.`))
+    editor.set(shown)
+    return draw()
+  }
+  const here = folderNow(), folder = here === homedir() ? null : tilde(here), mark = `${screen?.state === 'running' || screen?.state === 'waiting' ? screen.run : ''}|${folder}`
   sending = shown
   draw()
   try {
     await call('POST', '/ask', withFolder(text, mark === told ? null : folder))
-    await look()
+    await look(true)
     told = `${screen?.run ?? ''}|${folder}`
+    sending = null
   } catch (err) {
     sending = null
     say(red(`● ${oneLine(why(err))}`))
@@ -150,14 +165,14 @@ async function stop(): Promise<void> {
   draw()
   try { say(dim(`● ${oneLine(await call('POST', '/stop'))}`)) } catch (err) { say(red(`● ${oneLine(why(err))}`)) }
   tell = null
-  await look()
+  await look(true)
 }
 /** The screen is given to a program of the owner's choice until it ends. */
 async function outside(command: string): Promise<void> {
   const cd = /^cd(?:\s+(.+))?$/.exec(command.trim())
   if (cd) {
     const to = (cd[1] ?? '~').trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^~(?=\/|$)/, homedir())
-    try { process.chdir(to); say(dim(`● ${tilde(process.cwd())}`)) } catch { say(red(`● Nincs ilyen mappa: ${oneLine(to)}`)) }
+    try { process.chdir(to); say(dim(`● ${tilde(folderNow())}`)) } catch { say(red(`● Nincs ilyen mappa: ${oneLine(to)}`)) }
     return draw()
   }
   paint([`${amber('!')} ${bold(oneLine(command))}`], [''], null)
@@ -191,6 +206,7 @@ async function submit(text: string): Promise<void> {
   editor.remember(text)
   editor.set('')
   if (text.startsWith('!') && text.length > 1) return outside(text.slice(1))
+  if (sending && !/^\/(?!claude|plan)/.test(text)) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
   const m = /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
   if (!m) return ask(text)
   switch (m[1]) {
@@ -202,10 +218,10 @@ async function submit(text: string): Promise<void> {
     case 'agent': if (/^\d{1,3}$/.test(rest)) await agentScreen(Number(rest)); else say(dim('● Így: /agent 2')); break
     case 'plan':
       if (!rest) { say(dim('● Így: /plan a cél')); break }
-      return ask(`Tervezd meg ezt a célt, és oszd szét a gépen futó ügynökök között (propose_plan): először a szabad, már nyitott panelek kapjanak feladatot, új panel csak akkor nyíljon, ha nincs megfelelő. Ha megálltak, nézd meg, elérték-e a célt, és ha nem, menj tovább. A cél: ${rest}`)
+      return ask(`Tervezd meg ezt a célt, és oszd szét a gépen futó ügynökök között (propose_plan): először a szabad, már nyitott panelek kapjanak feladatot, új panel csak akkor nyíljon, ha nincs megfelelő. Ha megálltak, nézd meg, elérték-e a célt, és ha nem, menj tovább. A cél: ${rest}`, text)
     case 'claude':
       if (!rest) { say(dim('● Így: /claude a feladat')); break }
-      return ask(`Nyiss egy új Claude Code ügynököt a gépemen, ebben a mappában: ${tilde(process.cwd())}\nFeladat: ${rest}\nTe irányítsd a munkát: nézd át az eredményt, és szólj, ha kész.`)
+      return ask(`Nyiss egy új Claude Code ügynököt a gépemen, ebben a mappában: ${tilde(folderNow())}\nFeladat: ${rest}\nTe irányítsd a munkát: nézd át az eredményt, és szólj, ha kész.`, text)
     default: say(red(`● Nincs ilyen parancs: /${m[1]}. /help: az összes.`))
   }
   draw()
@@ -219,10 +235,11 @@ function press(key: Key): void {
     const text = editor.text()
     // As in Claude Code: a backslash before it, and the row goes on.
     if (text.endsWith('\\')) { editor.press({ name: 'back' }); editor.press({ name: 'newline' }); return draw() }
-    if (!text.trim() || sending) return
+    if (!text.trim()) return
     void submit(text.trim())
   } else if (key.name === 'esc') {
-    if (screen?.state !== 'running') { editor.set(''); return draw() }
+    // What was typed is not lost: ↑ brings it back.
+    if (screen?.state !== 'running' && (editor.text() || screen?.state !== 'waiting')) { editor.remember(editor.text()); editor.set(''); return draw() }
     if (now - stopAt < 3000) { stopAt = 0; void stop(); return }
     stopAt = now
     hint('Még egy Esc, és BLUE a csapatával leáll.')
@@ -276,12 +293,14 @@ function begin(): void {
   }
   input.setEncoding('utf8')
   for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, bye)
+  // Ctrl+C in a program started from here is for that program.
+  for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.on(signal, () => { if (!busyOutside) bye() })
   process.on('uncaughtException', (err) => { try { leave() } catch { /* the terminal is gone */ } process.stderr.write(`\r\n${err.stack}\n`); process.exit(1) })
   out.on('resize', () => { resized = true; draw() })
   enter()
-  say(...head(tilde(process.cwd()), columns() - 1))
+  say(...head(tilde(folderNow()), columns() - 1))
   draw()
-  const turn = (): void => { void look().finally(() => { setTimeout(turn, away ? AWAY_MS : LOOK_MS) }) }
+  const turn = (): void => { void look().finally(() => { setTimeout(turn, !away && screen?.state === 'running' ? LOOK_MS : REST_MS) }) }
   turn()
   setInterval(() => { if (screen?.state === 'running' || tell) draw() }, SPIN_MS)
 }

@@ -1293,4 +1293,6 @@ test('BLUE Code sees the run and the agents, and after shop data only that there
   const after = await look()
   assert.ok(after.messages.filter((m) => m.from === 'blue').every((m) => /csak a Haszno appban olvasható/.test(m.text)))
   assert.ok(after.steps.length > 0 && after.steps.every((s) => s.input === undefined && s.output === undefined))
+  // What the owner wrote in the app, or BLUE under the owner's name, stays there too.
+  assert.ok(after.messages.some((m) => m.from === 'me') && after.messages.filter((m) => m.from === 'me').every((m) => /ott olvasható/.test(m.text)))
 }))

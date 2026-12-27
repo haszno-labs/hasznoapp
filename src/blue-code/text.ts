@@ -19,7 +19,7 @@ const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff
 const NONE = /^[\p{Mn}\p{Me}\p{Cf}]$/u
 const letters = new Intl.Segmenter('hu', { granularity: 'grapheme' })
 export const split = (s: string): string[] => /^[\x20-\x7e]*$/.test(s) ? [...s] : [...letters.segment(s)].map((x) => x.segment)
-const letterWidth = (g: string): number => NONE.test(g) ? 0 : WIDE.test(g) ? 2 : 1
+const letterWidth = (g: string): number => NONE.test(g) ? 0 : WIDE.test(g) || g.includes('\ufe0f') ? 2 : 1
 export const width = (s: string): number => split(s.replace(SGR, '')).reduce((n, g) => n + letterWidth(g), 0)
 
 /** Cut to that many columns; without colours in it. */

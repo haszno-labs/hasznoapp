@@ -12,7 +12,8 @@ const TOOLS: [string, RegExp][] = [
 ]
 const toolName = (tool: string): string => TOOLS.find(([, r]) => r.test(tool))?.[0] ?? tool.replace(/^haszno_/, '')
 
-export interface Item { key: string; rows: string[]; over: boolean }
+/** rows: made when they are asked for, as most items were written long ago. */
+export interface Item { key: string; rows: () => string[]; over: boolean }
 
 type Step = CodeScreen['steps'][number]
 function stepRows(s: Step, columns: number, now: number): string[] {
@@ -36,7 +37,7 @@ export function itemsOf(s: CodeScreen, columns: number, now: number): Item[] {
   return [
     ...s.messages.map((m) => ({ at: m.at, key: key(`m${m.at}${m.from}`), said: true, over: true, rows: () => messageRows(m, columns) })),
     ...s.steps.map((x) => ({ at: x.at, key: key(`s${x.at}${x.from}${x.tool}`), said: false, over: x.state !== 'working', rows: () => stepRows(x, columns, now) }))
-  ].map((x, i) => ({ ...x, i })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.i - b.i).map(({ key: k, over, said, rows }, n, all) => ({ key: k, over, rows: said || all[n - 1]?.said !== false ? ['', ...rows()] : rows() }))
+  ].map((x, i) => ({ ...x, i })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.i - b.i).map(({ key: k, over, said, rows }, n, all) => ({ key: k, over, rows: () => said || all[n - 1]?.said !== false ? ['', ...rows()] : rows() }))
 }
 /** Up to the first one still at work; what is over behind it waits, so that nothing stands in the wrong order. */
 export function settled(items: Item[], written: ReadonlySet<string>): { over: Item[]; open: Item[] } {
@@ -84,7 +85,7 @@ const HELP = `Írd le, mit szeretnél, és Enter. BLUE a gépeden dolgozik, és 
 /exit             kilépés (BLUE tovább dolgozik)
 !parancs          bármilyen parancs, itt helyben
 
-Esc: leállítás · ↑ ↓: korábbi üzeneteid · Alt+Enter vagy \\ és Enter: új sor · Ctrl+C kétszer: kilépés`
+Kétszer Esc: leállítás · ↑ ↓: korábbi üzeneteid · Alt+Enter vagy \\ és Enter: új sor · Ctrl+C kétszer: kilépés`
 /** On a narrow screen what a command does stands under it. */
 export const helpRows = (columns: number): string[] => HELP.split('\n').flatMap((r) => {
   const m = columns < 64 ? /^(\S+(?: \S+)?) {2,}(.+)$/.exec(r) : null

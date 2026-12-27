@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -24,6 +24,7 @@ const SCREEN: CodeScreen = {
 test('words of others cannot steer the terminal, and rows are as wide as they look', () => {
   assert.equal(plain('a\x1b[31mb\x1b]0;cím\x07c\x1b]52;c;eA==\x1b\\d\re\u202ef\x9b2J\x07'), 'abcd\nef2J')
   assert.deepEqual([width('árvíz'), width('日本'), width('👍🏽'), width('e\u0301'), width('\x1b[1mx\x1b[22m')], [5, 4, 2, 1, 1])
+  assert.equal(width('⚠️'), 2)
   assert.deepEqual([fit('abcdef', 4), fit('日本語', 4), fit('abc', 3), fit('abc', 0)], ['abc…', '日…', 'abc', ''])
   assert.deepEqual(wrap('egy kettő három\n\nabcdefghijkl', 9), ['egy kettő', 'három', '', 'abcdefghi', 'jkl'])
   assert.deepEqual(wrap('- egy kettő három', 12), ['- egy kettő', '  három'])
@@ -34,12 +35,12 @@ test('words of others cannot steer the terminal, and rows are as wide as they lo
 test('what is over is written once and in order; what comes after a step at work waits for it', () => {
   const items = itemsOf(SCREEN, 60, NOW), written = new Set<string>()
   const first = settled(items, written)
-  assert.deepEqual(bare(first.over.flatMap((i) => i.rows)), ['', '❯ Javítsd ki.', '', '● Ügynök indítása(Tesztek)', '  ⎿ Elindult. (+1 sor)'])
-  assert.deepEqual(bare(first.open.flatMap((i) => i.rows)), ['● Panni · Ellenőrzés', '  ⎿ fut… 57 mp', '● Parancs(rm -rf dist)', '  ⎿ nem futott le', '', '● Kész az egyik fele.'])
+  assert.deepEqual(bare(first.over.flatMap((i) => i.rows())), ['', '❯ Javítsd ki.', '', '● Ügynök indítása(Tesztek)', '  ⎿ Elindult. (+1 sor)'])
+  assert.deepEqual(bare(first.open.flatMap((i) => i.rows())), ['● Panni · Ellenőrzés', '  ⎿ fut… 57 mp', '● Parancs(rm -rf dist)', '  ⎿ nem futott le', '', '● Kész az egyik fele.'])
   for (const i of first.over) written.add(i.key)
   const done = { ...SCREEN, steps: SCREEN.steps.map((s) => s.state === 'working' ? { ...s, state: 'failed' as const, output: '3 hibás' } : s) }
   const next = settled(itemsOf(done, 60, NOW), written)
-  assert.deepEqual([next.over.length, next.open.length, bare(next.over[0]!.rows)[1]], [3, 0, '  ⎿ 3 hibás'])
+  assert.deepEqual([next.over.length, next.open.length, bare(next.over[0]!.rows())[1]], [3, 0, '  ⎿ 3 hibás'])
   for (const i of next.over) written.add(i.key)
   // The oldest step falls off the list: nothing is written again.
   assert.deepEqual(settled(itemsOf({ ...done, steps: done.steps.slice(1) }, 60, NOW), written), { over: [], open: [] })
@@ -49,7 +50,7 @@ test('no row is wider than the window', () => {
   assert.deepEqual(bare(agentRows(SCREEN, 60, 10)), ['◆ Ügynökök · 3', '├─ ◆ 1. Tesztek · munka  dolgozik', '├─ ◆ 2. Panni  rád vár', '└─ ◆ 3. Kosár  pihen'])
   assert.deepEqual(bare(agentRows(SCREEN, 60, 3)), ['◆ Ügynökök · 3', '├─ ◆ 1. Tesztek · munka  dolgozik', '└─ +2 további: /agents'])
   const long = { ...SCREEN, asks: ['x'.repeat(200)], agents: SCREEN.agents.map((a) => ({ ...a, name: 'Nagyon hosszú név '.repeat(9) })), steps: SCREEN.steps.map((s) => ({ ...s, input: 'y '.repeat(200), output: 'z '.repeat(200) })) }
-  for (const columns of [24, 40, 79]) for (const row of [...agentRows(long, columns, 9), ...askRows(long, columns), ...itemsOf(long, columns, NOW).flatMap((i) => i.rows), ...helpRows(columns)]) assert.ok(width(row) <= columns, `${columns}: ${plain(row)}`)
+  for (const columns of [24, 40, 79]) for (const row of [...agentRows(long, columns, 9), ...askRows(long, columns), ...itemsOf(long, columns, NOW).flatMap((i) => i.rows()), ...helpRows(columns)]) assert.ok(width(row) <= columns, `${columns}: ${plain(row)}`)
 })
 
 test('keys: sequences, a paste with line breaks, a lone Esc, and one that comes in two pieces', () => {
@@ -60,7 +61,13 @@ test('keys: sequences, a paste with line breaks, a lone Esc, and one that comes 
   keys.feed('[A\x1b')
   keys.flush()
   keys.feed('\x1b[1;5C\x03')
-  assert.deepEqual(got, [{ text: 'é' }, { name: 'left' }, { paste: 'egy\r\nkettő' }, { name: 'enter' }, { name: 'up' }, { name: 'esc' }, { name: 'break' }])
+  keys.feed('\x1bb\x1bb\x1b\x1b[D\x1b\x1b[D')
+  assert.deepEqual(got.splice(8), [{ name: 'back word' }, { name: 'back word' }, { name: 'back word' }, { name: 'back word' }]) // Alt with a key is never Esc
+  assert.deepEqual(got, [{ text: 'é' }, { name: 'left' }, { paste: 'egy\r\nkettő' }, { name: 'enter' }, { name: 'up' }, { name: 'esc' }, { name: 'next word' }, { name: 'break' }])
+  got.length = 0
+  keys.feed('\x1b\x1b')
+  keys.flush()
+  assert.deepEqual(got, [{ name: 'esc' }, { name: 'esc' }])
   const e = createEditor()
   e.remember('régi')
   e.press({ text: 'egy két' })
@@ -91,7 +98,7 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
   let screen = SCREEN, stops = 0, seen = ''
   // Stands for the app: it only notes that it was started, and the test opens the socket then.
   const launcher = path.join(dir, 'app')
-  writeFileSync(launcher, `#!/bin/sh\necho "$@" > "${dir}/started"\n`)
+  writeFileSync(launcher, `#!/bin/sh\necho "$@" > "${dir}/started"\nps -o pgid= -p $$ > "${dir}/group"\n`)
   chmodSync(launcher, 0o755)
   noteProgram(box, { exec: process.execPath, script: path.join(__dirname, 'main.js'), launcher })
   assert.equal(installCommand(path.join(process.cwd(), 'assets', 'blue-cli.sh'), dir), true)
@@ -107,17 +114,49 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
     await shows('indul a háttérben')
     await until(() => { try { return readFileSync(path.join(dir, 'started'), 'utf8') === '--hidden\n' } catch { return false } }, () => 'the app')
     control = await openControl(box, handlers(() => screen, {
-      ask: async (text) => { if (text.startsWith('rossz')) throw new Error('BLUE épp indul.'); asked.push(text); screen = { ...screen, messages: [...screen.messages, { at: new Date().toISOString(), from: 'me', text }] } },
+      ask: async (text) => { if (text.startsWith('rossz')) throw new Error('BLUE épp indul.'); asked.push(text); screen = { ...screen, messages: [...screen.messages, { at: new Date().toISOString(), from: 'me', text: text.replace(/[\da-f]{32,}/, '•••') }] } },
       stop: async () => { stops++; screen = { ...screen, state: 'none' } }
     }), () => undefined)
     await shows('1. Tesztek · munka')
+    // Closing the terminal ends the programs of its own group: the app is not one of them.
+    if (process.platform === 'linux') assert.notEqual(readFileSync(path.join(dir, 'group'), 'utf8').trim(), String(pty.pid))
     pty.write('rossz feladat\r')
     await shows('BLUE épp indul.')
     pty.write('\x15új feladat\r')
     await until(() => asked.length === 1, () => 'the job')
     assert.deepEqual(asked, ['új feladat']) // the home folder is not told
+    // The app hides what looks like a key: the next message still goes.
+    pty.write('nézd meg: 0123456789abcdef0123456789abcdef01234567\r')
+    await until(() => asked.length === 2, () => 'the hash')
+    await shows('nézd meg: •••')
+    pty.write('igen\r')
+    await until(() => asked.length === 3, () => 'the one after it')
+    pty.write(`\x1b[200~${'hosszú '.repeat(700)}\x1b[201~\r`)
+    await shows('Túl hosszú')
+    pty.write('\x15')
+    // Ctrl+C is for the program that runs here.
+    pty.write('!echo itt""vagyok; sleep 20\r')
+    await shows('ittvagyok')
+    pty.write('\x03')
+    await new Promise((next) => setTimeout(next, 500))
+    pty.write('egy két\x1bb\x1bb\x05\x15')
+    // The name of a folder does not steer the terminal.
+    mkdirSync(path.join(dir, 'x\x1b]0;PWN\x07y'))
+    symlinkSync(path.join(dir, 'x\x1b]0;PWN\x07y'), path.join(dir, 'odd'))
+    pty.write('!cd odd\r')
+    await shows('/xy')
+    assert.doesNotMatch(seen, /PWN/)
+    pty.write('!cd ~\r')
     pty.write('!echo hel""yben; cat blue/app | wc -l\r')
     await shows('helyben')
+    assert.equal(stops, 0)
+    // As low as over the keyboard of a phone: nothing is painted over and over into the scrollback.
+    pty.resize(70, 4)
+    await new Promise((next) => setTimeout(next, 500))
+    seen = ''
+    await new Promise((next) => setTimeout(next, 800))
+    assert.ok(seen.split('\n').length < 6, JSON.stringify(seen))
+    pty.resize(70, 30)
     pty.write('\x1b')
     await shows('Még egy Esc')
     assert.equal(stops, 0)
