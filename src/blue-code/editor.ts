@@ -83,7 +83,7 @@ export function createEditor(): Editor {
     /** False: this key is not the editor's. */
     press(key) {
       last = null
-      if ('text' in key || 'paste' in key) { before.push(...split(plain('text' in key ? key.text : key.paste))); return true }
+      if ('text' in key || 'paste' in key) { before = before.concat(split(plain('text' in key ? key.text : key.paste))); return true }
       switch (key.name) {
         case 'newline': before.push('\n'); return true
         case 'left': { const g = before.pop(); if (g !== undefined) after.unshift(g); return true }

@@ -256,6 +256,8 @@ async function submit(text: string): Promise<void> {
 function press(key: Key): void {
   if (busyOutside) return
   const now = Date.now()
+  // Only two in a row stop BLUE.
+  if (!('name' in key) || key.name !== 'esc') stopAt = 0
   if (!('name' in key)) { editor.press(key); return draw() }
   if (key.name === 'enter') {
     const text = editor.text()

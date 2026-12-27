@@ -4007,8 +4007,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const r = run(), { state, shop } = handlers.status()
       // The run of another account is not this one's to see, as on the phone.
       if (r && (r.account ?? saved.account) !== activeAccount()) return { run: null, state: 'none', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
-      // As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too.
-      const shut = r?.sawShopData === true
+      // As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too,
+      // and so may a task that is not in the owner's own words (a suggestion, one for a set time).
+      const shut = !!r && (r.sawShopData === true || r.survey || (r.shopOnly && r.ownWords !== true))
       const seen = (t: string, max: number): string => hideSecrets(visible(cleanText(t, max)))
       const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seen(a.name, 80)
       const messages = (r?.messages ?? []).flatMap((m): CodeScreen['messages'] => {

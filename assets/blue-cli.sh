@@ -37,7 +37,8 @@ wake() {
   # Over SSH there is no screen in the environment; the user's own service manager knows the one they sit at.
   if [ "$(uname)" = Darwin ]; then open -n -g -j "${app%/Contents/MacOS/*}" --args --hidden || return 1
   elif command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment 2>/dev/null | grep -Eq '^(WAYLAND_)?DISPLAY=.'; then
-    systemd-run --user --collect --quiet "$app" --hidden || return 1
+    # What the app leaves running when it quits goes on: the panels of the agents, and its own new start after an update.
+    systemd-run --user --collect --quiet -p KillMode=process -p OOMPolicy=continue "$app" --hidden || return 1
   elif [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then return 1
   else env -u CLAUDE_CONFIG_DIR setsid "$app" --hidden </dev/null >/dev/null 2>&1 & fi
   echo 'A Haszno app indul a háttérben…'

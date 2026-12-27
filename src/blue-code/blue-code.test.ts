@@ -84,6 +84,9 @@ test('keys: sequences, a paste with line breaks, a lone Esc, and one that comes 
   keys.feed('\x03')
   assert.deepEqual(got, [{ name: 'break' }])
   const e = createEditor()
+  e.press({ paste: 'x'.repeat(200_000) })
+  assert.equal(e.text().length, 200_000)
+  e.set('')
   e.remember('régi')
   e.press({ text: 'egy két' })
   e.press({ name: 'up' })
@@ -189,4 +192,21 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
     noteProgram(box, undefined)
     assert.throws(() => readFileSync(path.join(box, 'app')))
   } finally { control?.close(); try { pty.kill() } catch { /* it has ended */ } rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('where the user\'s own service manager starts the app, what the app leaves running outlives it', { skip: process.platform !== 'linux' }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bs-')), box = path.join(dir, 'blue'), bin = path.join(dir, 'bin')
+  mkdirSync(box)
+  mkdirSync(bin)
+  const program = (file: string, line: string): void => { writeFileSync(file, `#!/bin/sh\n${line}\n`); chmodSync(file, 0o755) }
+  program(path.join(bin, 'systemctl'), 'echo DISPLAY=:0')
+  program(path.join(bin, 'systemd-run'), `echo "$@" > "${dir}/asked"`)
+  program(path.join(dir, 'app'), 'exit 0')
+  noteProgram(box, { exec: process.execPath, script: path.join(__dirname, 'main.js'), launcher: path.join(dir, 'app') })
+  const pty = spawn('sh', [path.join(process.cwd(), 'assets', 'blue-cli.sh')], { cwd: dir, env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, HASZNO_BLUE_SOCKET: path.join(box, 'control.sock') } })
+  try {
+    const asked = (): string => { try { return readFileSync(path.join(dir, 'asked'), 'utf8') } catch { return '' } }
+    await until(() => asked().endsWith('\n'), () => 'systemd-run')
+    assert.match(asked(), /^--user .*-p KillMode=process -p OOMPolicy=continue \S+\/app --hidden\n$/)
+  } finally { pty.kill(); rmSync(dir, { recursive: true, force: true }) }
 })
