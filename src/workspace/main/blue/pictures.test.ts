@@ -78,6 +78,15 @@ test('the owner\'s pictures are fetched at the same time, come in their order, a
   assert.deepEqual([ended.sort(), logged.length], [['a', 'b', 'c'], 2])
 })
 
+test('each picture of a message gives the slow line more time', async (t) => {
+  const waits: number[] = [], { timeout } = AbortSignal
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { waits.push(ms); return timeout.call(AbortSignal, ms) })
+  const get = (ids: string[]): Promise<Buffer[]> => fetchOwnerPictures({ fetch: (async () => new Response(new Uint8Array(jpeg(1, 1)))) as typeof fetch, origin: 'https://haszno.test', token: 'k', ids, log: () => undefined })
+  await get(['a'])
+  await get(['a', 'b', 'c', 'd', 'e'])
+  assert.deepEqual(waits, [30_000, ...Array.from({ length: 5 }, () => 150_000)])
+})
+
 test('BLUE is told how many pictures came, and the id of each', () => {
   assert.equal(pictureNote([ID]), `\n\n(Haszno app: a tulajdonos képet is küldött ezzel az üzenettel. Nézd meg, mielőtt válaszolsz: look_at_owner_picture, id: ${ID})`)
   assert.match(pictureNote([ID, OTHER]), new RegExp(`2 képet is küldött[^]*mindegyiket[^]*look_at_owner_picture[^]*: ${ID}, ${OTHER}\\)$`))

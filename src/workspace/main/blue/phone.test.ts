@@ -8,7 +8,7 @@ import type { BlueMessage, BlueRun, BlueState, WorkspaceMainContext } from '../.
 import { ok, parseRpc, type ToolResult } from './gate'
 import { installBlue } from './index'
 import { BLUE_ID, parseSaved, type PhoneHandled } from './logic'
-import { createPhone, fitState, parseCommand, KEPT_HERE, phoneDetails, phoneView, type PhoneView, PICTURE_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
+import { createPhone, fitState, parseCommand, KEPT_HERE, phoneDetails, phoneView, type PhoneView, PICTURE_HERE, VIDEO_HERE, type PhoneCommand, type PhoneState, stepWords } from './phone'
 
 const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b'
 const DEVICE = '00000000-0000-4000-8000-0000000000dd'
@@ -748,16 +748,17 @@ test('a malformed command is no command', () => {
 })
 
 const numbered = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-test('more pictures of a message are taken in their own shape only: with fewer than the owner sent, it does not go', () => {
+test('more pictures of a message are taken in their own shape only', () => {
   const c = (more: object): PhoneCommand | null => parseCommand({ id: A, kind: 'say', text: 'Ilyen', shop: null, ...more })
   const plain = { id: A, kind: 'say', text: 'Ilyen', shop: null }
   for (const pictures of [undefined, null, []]) assert.deepEqual(c({ picture: true, pictures }), { ...plain, picture: true })
   const four = [3, 1, 4, 2].map(numbered)
   assert.deepEqual(c({ picture: true, pictures: four }), { ...plain, picture: true, pictures: four })
   assert.deepEqual(c({ picture: true, pictures: [B.toUpperCase()] })!.pictures, [B.toLowerCase()])
-  for (const pictures of ['x', {}, B, [7], ['x'], ['../../x'], [B, null], [B, B], [A], [...four, numbered(5)]]) assert.equal(c({ picture: true, pictures }), null, JSON.stringify(pictures))
+  for (const pictures of ['x', {}, B, [7], ['x'], ['../../x'], [B, null], [B, B], [A], [...four, numbered(5)]]) assert.deepEqual(c({ picture: true, pictures }), { ...plain, picture: true, pictures: null }, JSON.stringify(pictures))
   // Never without the first one.
-  for (const more of [{ pictures: [B] }, { picture: false, pictures: [B] }]) assert.equal(c(more), null)
+  for (const more of [{ pictures: [B] }, { picture: false, pictures: [B] }]) assert.deepEqual(c(more), { ...plain, pictures: null })
+  assert.equal(c({ id: 'x', picture: true, pictures: 'x' }), null)
   // A word on a card has one picture.
   assert.deepEqual(parseCommand({ id: A, kind: 'try', text: 'good', ask: B, picture: true, pictures: [B] }), { id: A, kind: 'try', text: 'good', shop: null, ask: B, picture: true })
 })
@@ -837,6 +838,41 @@ test('a picture goes up beside the sync, and the state names it only once the se
   assert.deepEqual(t.sent[2].body.state!.messages, [shown])
   await t.pass(60_000)
   assert.equal(t.sent.filter(isPicture).length, 1)
+})
+
+test('a message whose pictures are not in their shape does not go, and the phone hears so once', async () => {
+  const t = rig()
+  t.respond = (s) => answer(s.body.acks.length ? [] : [{ id: A, kind: 'say', text: 'Ilyen', shop: null, picture: true, pictures: ['x'] }])
+  await t.on()
+  await t.pass(5000)
+  const acks = t.sent.flatMap((s) => s.body.acks)
+  assert.deepEqual([t.ran, acks.length, acks[0]!.id, acks[0]!.ok], [[], 1, A, false])
+  assert.match(acks[0]!.error!, /^A képek hibásan érkeztek a géphez, ezért az üzenet nem ment át/)
+})
+
+test('a line about a picture that stays here never makes a message longer than the server takes', async () => {
+  const long = 'x'.repeat(2000), noted = (note: string): string => `${'x'.repeat(2000 - note.length - 1)}\n${note}`
+  const strict = (s: Sent): Response => s.body.state?.messages.some((m) => m.text.length > 2000) ? new Response('{}', { status: 400 }) : answer()
+  const texts = (t: ReturnType<typeof rig>): unknown[] => [t.phone.status().link, ...t.sent.filter((s) => s.body.state).at(-1)!.body.state!.messages.slice(0, 2).map((m) => m.text)]
+  // One the phone may not have.
+  const run: BlueRun = { id: 'a1', goal: 'Cél', createdAt: 'x', state: 'running', shop: null, summary: null, survey: false, shopOnly: false, sawMachine: true, draft: null, agents: [],
+    messages: [false, true].map((video, i) => ({ at: 'x', from: 'blue', to: 'owner', kind: 'message' as const, text: long, picture: numbered(i), screen: true, ...(video ? { video } : {}) })) }
+  assert.deepEqual(phoneView({ run, status: 'running', approvals: 0 }).messages.map((m) => m.text), [noted(PICTURE_HERE), noted(VIDEO_HERE)])
+  // Two an older server has no room for: a picture and a video.
+  const older = rig()
+  older.messages = [{ ...shown, text: long, picture: numbered(1) }, { ...shown, text: long, picture: numbered(2), video: true }, ...[3, 4, 5, 6, 7, 8].map((n) => ({ ...shown, picture: numbered(n) }))]
+  older.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : strict(s)
+  await older.on()
+  await older.pass(10_000)
+  assert.deepEqual(texts(older), ['connected', noted(PICTURE_HERE), noted(VIDEO_HERE)])
+  // Two that do not get up.
+  const lost = rig()
+  lost.messages = older.messages.slice(0, 2)
+  lost.respond = (s) => isPicture(s) ? new Response(null, { status: 413 }) : strict(s)
+  await lost.on()
+  await lost.pass(10_000)
+  assert.deepEqual(texts(lost), ['connected', noted(PICTURE_HERE), noted(VIDEO_HERE)])
+  assert.ok([...older.sent, ...lost.sent].every((s) => !s.body.state?.messages.some((m) => 'video' in m)))
 })
 
 const idsIn = (s: Sent): string[] => s.body.state!.messages.flatMap((m) => [...(m.picture ? [m.picture] : []), ...m.pictures ?? []])

@@ -110,14 +110,14 @@ export interface PhoneState {
   asks: PhoneAsk[]
   shops: BlueShop[]
 }
-/** What the app makes of it, before the shops. file: `picture` names a file of the owner's, which the server has; the mark stays here. */
-export type PhoneView = Omit<PhoneState, 'shops' | 'messages'> & { messages: (PhoneState['messages'][number] & { file?: true })[] }
+/** What the app makes of it, before the shops. file: `picture` names a file of the owner's, which the server has. video: it names a video. The marks stay here. */
+export type PhoneView = Omit<PhoneState, 'shops' | 'messages'> & { messages: (PhoneState['messages'][number] & { file?: true; video?: true })[] }
 /** An ask as the phone shows it. */
 export type PhoneAsk = Omit<BlueHasznoAsk, 'kind' | 'tool' | 'at'>
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). */
-export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …and more: their ids, in the owner's order. */ pictures?: string[]; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+export interface PhoneCommand { id: string; kind: 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; ask?: string; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …and more: their ids, in the owner's order; null: not in their shape. */ pictures?: string[] | null; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -168,6 +168,13 @@ export const KEPT_HERE = 'BLUE ebben a futásban a gépen is dolgozott, ezért e
 /** Stands for a picture that is not on the phone. */
 export const PICTURE_HERE = 'Kép is van hozzá, azt a gépnél nézheted meg.'
 export const VIDEO_HERE = 'Videó is van hozzá, azt a gépnél nézheted meg.'
+/** The server takes no longer text of a message. */
+const TEXT_MAX = 2000
+/** The words with that line under them, shortened so that both fit: one text that is too long, and the server refuses the whole state. */
+function withNote(text: string, video?: boolean): string {
+  const note = `\n${video ? VIDEO_HERE : PICTURE_HERE}`
+  return cut(text, TEXT_MAX - note.length) + note
+}
 /** The caption that goes up with a picture; null: the picture stays on the computer. words: the owner lets the phone show what
  *  BLUE has seen here. Without it a picture of a draft still goes, as the draft is in Haszno anyway, but not BLUE's words. */
 export const pictureCaption = (m: BlueMessage, words: boolean): string | null =>
@@ -198,10 +205,10 @@ export function phoneView(o: { run: BlueRun | null; past?: readonly BlueRun[]; w
     // A goal that began as BLUE's suggestion is noted as the owner's, but suggestions stay here.
     if (!r?.ownWords && m.from === 'owner' && m.text === r?.goal) return []
     const from = m.kind === 'save' ? nameOf(m.from) : m.from === 'owner' && m.to === BLUE_ID ? 'owner' : m.from === BLUE_ID && m.to === 'owner' ? 'BLUE' : m.from === 'app' && m.to === 'owner' ? 'Haszno app' : null
-    const text = m.local && !words ? KEPT_HERE : out(m.text, 2000)
+    const text = m.local && !words ? KEPT_HERE : out(m.text, TEXT_MAX)
     if (!from || !text) return []
     const goes = pictureCaption(m, words) !== null
-    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? `${text}\n${m.video ? VIDEO_HERE : PICTURE_HERE}` : text, ...(goes ? { picture: m.picture, ...(from === 'owner' && m.pictures?.length ? { pictures: m.pictures } : {}) } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
+    return [{ at: m.at, from, kind: m.kind, text: m.picture && !goes ? withNote(text, m.video) : text, ...(goes ? { picture: m.picture, ...(m.video ? { video: true as const } : {}), ...(from === 'owner' && m.pictures?.length ? { pictures: m.pictures } : {}) } : from === 'owner' && m.file ? { picture: m.file.id, file: true as const } : {}) }]
   }), ...asked].slice(-MESSAGES_MAX)
   // The run keeps no more either; the server refuses a state with more.
   const shown = messages.filter((x) => x.picture && !x.file), newest = newestPictured(shown, PICTURES_MAX)
@@ -278,7 +285,7 @@ export function fitState(view: Omit<PhoneState, 'shops'>, shops: readonly BlueSh
   return state
 }
 
-/** The ids of the pictures beside the first one. null: not in their shape, and the message must not go with fewer than the owner sent. */
+/** The ids of the pictures beside the first one. null: not in their shape. The message must not go with fewer than the owner sent, and the phone hears so. */
 function moreOf(v: Record<string, unknown>): string[] | null {
   if (v.pictures === undefined || v.pictures === null) return []
   if (v.picture !== true || !Array.isArray(v.pictures) || v.pictures.length > EXTRAS_MAX || !v.pictures.every((id): id is string => typeof id === 'string' && UUID.test(id))) return null
@@ -301,8 +308,7 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   if (v.kind === 'reply' || v.kind === 'tell') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: v.kind, text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
   const more = moreOf(v)
-  if (!more) return null
-  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(more.length ? { pictures: more } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
+  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(!more || more.length ? { pictures: more } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop: v.shop === null ? null : v.shop.toLowerCase() }
 }
 
 export interface PhoneDeps {
@@ -462,7 +468,7 @@ function forOlder(view: PhoneView, out: readonly number[]): PhoneView {
     const { pictures: _pictures, ...one } = m
     if (!m.picture || pictures.includes(m) || files.includes(m)) return one
     const { picture: _picture, file, ...rest } = one
-    return file ? rest : { ...rest, text: `${rest.text}\n${PICTURE_HERE}` }
+    return file ? rest : { ...rest, text: withNote(rest.text, m.video) }
   }) }
 }
 
@@ -501,7 +507,6 @@ export function createPhone(deps: PhoneDeps): Phone {
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
-  const videos = new Set<string>()
   /** What this server gets less of, and until when that holds. */
   let sparing = createSparing(), sparedUntil = -Infinity
   let uploading = false, noPicturesUntil = -Infinity, picturesAfter = -Infinity
@@ -633,14 +638,14 @@ export function createPhone(deps: PhoneDeps): Phone {
   }
 
   /** A picture is named only once the server has it; one that will not get there is replaced by a line. */
-  const pictured = (view: PhoneView): Omit<PhoneState, 'shops'> => ({ ...view, messages: view.messages.map(({ file, ...m }) => {
+  const pictured = (view: PhoneView): Omit<PhoneState, 'shops'> => ({ ...view, messages: view.messages.map(({ file, video, ...m }) => {
     const { picture, pictures, ...rest } = m
     if (picture === undefined || file) return m
     const there = pictures?.filter((id) => uploaded.has(id)) ?? []
     // The others are never named without the first one.
     const named = uploaded.has(picture) ? { ...rest, picture, ...(there.length ? { pictures: there } : {}) } : rest
     const lost = picturesOf(m).some((id) => !uploaded.has(id) && (deps.now() < noPicturesUntil || (missed.get(id) ?? 0) >= PICTURE_TRIES))
-    return lost ? { ...named, text: `${rest.text}\n${videos.has(picture) ? VIDEO_HERE : PICTURE_HERE}` } : named
+    return lost ? { ...named, text: withNote(rest.text, video) } : named
   }), ...(view.tries ? { tries: view.tries.map(({ picture, ...card }) => picture !== undefined && uploaded.has(picture) ? { ...card, picture } : card) } : {}) })
   /** Beside the sync, so that a slow way up holds up no message and no stop. */
   function sendPictures(ids: string[], token: string): void {
@@ -655,7 +660,6 @@ export function createPhone(deps: PhoneDeps): Phone {
         const picture = deps.picture(token, id)
         // Counted, or a picture whose file is gone would bring a new sync every second and never its line on the phone.
         if (!picture) { missed.set(id, PICTURE_TRIES); continue }
-        if (picture.video) videos.add(id)
         let status = 0
         try {
           const res = await deps.fetch(url('/api/blue/device/picture'), {
@@ -834,6 +838,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     try {
       if (overtaken()) Object.assign(result, { ok: false, error: 'Utána leállítást kértél, ezért nem indult el.' })
       else if (late()) Object.assign(result, { ok: false, error: tooLate })
+      else if (c.pictures === null) Object.assign(result, { ok: false, error: 'A képek hibásan érkeztek a géphez, ezért az üzenet nem ment át. Küldd el újra.' })
       // A stop does no harm twice, so it does not need the note.
       else if (!deps.memory.remember({ id: c.id, ok: null }) && c.kind !== 'stop') Object.assign(result, { ok: false, error: 'A gép nem tudta feljegyezni az üzenetet, ezért nem indult el.' })
       else {

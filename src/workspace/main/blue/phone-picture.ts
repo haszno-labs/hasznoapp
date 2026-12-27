@@ -3,6 +3,7 @@
 import { UserError } from '../repos'
 import { fitPicture, type Smaller } from './pictures'
 
+/** For each picture of the message: they share the line, and a slow one brings five of them in five times as long. */
 const WAIT_MS = 30_000
 /** The server takes no bigger one; more than this is not read. */
 const FETCH_MAX = 2_000_000
@@ -27,7 +28,7 @@ export async function fetchOwnerPictures(o: From & { ids: readonly string[] }): 
     let bytes: Buffer
     try {
       const res = await o.fetch(new URL(`/api/blue/device/picture/${encodeURIComponent(id)}`, o.origin).href, {
-        redirect: 'error', signal: AbortSignal.any([over.signal, AbortSignal.timeout(WAIT_MS)]), headers: { authorization: `Bearer ${o.token}` }
+        redirect: 'error', signal: AbortSignal.any([over.signal, AbortSignal.timeout(WAIT_MS * o.ids.length)]), headers: { authorization: `Bearer ${o.token}` }
       })
       if (!res.ok || Number(res.headers.get('content-length') ?? 0) > FETCH_MAX) throw new Error(`owner picture ${res.status}`)
       bytes = Buffer.from(await res.arrayBuffer())
