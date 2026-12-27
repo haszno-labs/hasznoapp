@@ -30,6 +30,7 @@ test('the record says what is open, who works on what, what waits for a yes and 
   assert.match(brief(), /Nothing waits for a yes of the owner now/)
   // One that is in the chat needs no word more.
   assert.match(brief({ videos: [{ id: 7, at: at(1), picture: 'p' }, { id: 9, at: at(2) }] }), /- AI videos in the making: 9\. The app looks after them/)
+  assert.match(brief({ studio: [{ id: 4, at: at(1), kind: 'image' }] }), /Haszno Stúdió in the making: 4\. The app looks after them/)
   // After a restart of the app nobody knows them.
   assert.match(brief(), /haszno_webshop_undo is asked/)
   // A suggestion is written down as if the owner had said it.
