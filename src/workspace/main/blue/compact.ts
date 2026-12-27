@@ -109,9 +109,10 @@ function draftOf(r: BlueRun, saves: OwnSaves): string[] {
   ]
 }
 function workOf(r: BlueRun): string[] {
-  const flow = r.workflow?.phases.flatMap((p) => p.agents) ?? [], making = r.videos?.filter((v) => !v.picture) ?? []
+  const flow = r.workflow?.phases.flatMap((p) => p.agents) ?? [], making = r.videos?.filter((v) => !v.picture) ?? [], inStudio = r.studio?.filter((v) => !v.picture) ?? []
   return [
     ...(making.length ? [`AI videos in the making: ${making.map((v) => v.id).join(', ')}. The app looks after them and puts each into the chat; do not order them again`] : []),
+    ...(inStudio.length ? [`Creations of the Haszno Stúdió in the making: ${inStudio.map((v) => v.id).join(', ')}. The app looks after them and puts each into the chat; do not order them again`] : []),
     ...(r.plan ? [`Plan ${said(r.plan.title, 80)}: ${r.plan.steps.map((s) => `${said(s.name, 30)} ${s.state}${s.check?.ok === false ? ', the check found a problem' : ''}`).join('; ')}`] : []),
     ...(r.workflow ? [`Workflow ${said(r.workflow.title, 80)}: ${r.workflow.state}, ${flow.filter((a) => a.state === 'done').length} of ${flow.length} done (read_workflow)`] : []),
     ...(r.pulls?.length ? [`Pull requests: ${r.pulls.slice(-5).map((p) => `${said(`https://github.com/${p.repo}/pull/${p.number}`, 90)} ${p.state}`).join(', ')}`] : []),

@@ -29,6 +29,20 @@ export function jpegSize(b: Buffer): { width: number; height: number } | null {
   return null
 }
 
+/** Of a PNG or a WebP too, from its header; null for anything else. */
+export function pictureSize(b: Buffer): { width: number; height: number } | null {
+  if (b.length < 30) return null
+  let size: { width: number; height: number } | null = null
+  if (b.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n') size = { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }
+  else if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') {
+    const kind = b.toString('latin1', 12, 16)
+    if (kind === 'VP8X') size = { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) }
+    else if (kind === 'VP8L') { const bits = b.readUInt32LE(21); size = { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) } }
+    else if (kind === 'VP8 ') size = { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff }
+  } else size = jpegSize(b)
+  return size && size.width > 0 && size.height > 0 ? size : null
+}
+
 const fits = (b: Buffer): boolean => {
   const size = jpegSize(b)
   return !!size && size.width > 0 && size.height > 0 && Math.max(size.width, size.height) <= LONGEST_MAX && b.length <= BYTES_MAX
