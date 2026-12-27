@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -95,34 +95,38 @@ async function until(done: () => boolean, what: () => string): Promise<void> {
 }
 
 test('`blue` in a terminal: starts the app when it is closed, shows the work, passes a job on, stops only after the second Esc', { skip }, async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'bc-')), box = path.join(dir, 'blue')
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'bc-'))), box = path.join(dir, 'blue')
   mkdirSync(box)
   const asked: string[] = []
   let screen = SCREEN, stops = 0, seen = ''
   // Stands for the app: it only notes that it was started, and the test opens the socket then.
   const launcher = path.join(dir, 'app')
-  writeFileSync(launcher, `#!/bin/sh\necho "$@" > "${dir}/started"\nps -o pgid= -p $$ > "${dir}/group"\n`)
+  writeFileSync(launcher, `#!/bin/sh\nps -o pgid= -p $$ > "${dir}/group"\necho "$@" > "${dir}/started"\n`)
   chmodSync(launcher, 0o755)
   noteProgram(box, { exec: process.execPath, script: path.join(__dirname, 'main.js'), launcher })
   assert.equal(installCommand(path.join(process.cwd(), 'assets', 'blue-cli.sh'), dir), true)
   const command = path.join(dir, '.local', 'bin', 'blue'), env = { PATH: process.env.PATH!, HOME: dir, DISPLAY: ':0', SHELL: '/bin/sh', HASZNO_BLUE_SOCKET: path.join(box, 'control.sock') }
   // Another program gets the list of commands, as before.
   assert.match(await new Promise<string>((done) => { execFile('sh', [command], { env }, (_e, out) => done(out)).stdin!.end() }), /^blue +BLUE Code[^]*blue status/)
+  const open = (): Promise<{ close(): void }> => openControl(box, handlers(() => screen, {
+    ask: async (text) => { if (text.startsWith('rossz')) throw new Error('BLUE épp indul.'); asked.push(text); screen = { ...screen, messages: [...screen.messages, { at: new Date().toISOString(), from: 'passed', text: text.replace(/[\da-f]{32,}/, '•••') }] } },
+    stop: async () => { stops++; screen = { ...screen, state: 'none' } }
+  }), () => undefined)
+  // On a Mac it is a bundle that is started, not a program.
+  let control = process.platform === 'linux' ? undefined : await open()
   const pty = spawn('sh', [command], { cwd: dir, env, cols: 70, rows: 30 })
   const ended = new Promise<number>((done) => pty.onExit((e) => done(e.exitCode)))
   pty.onData((d) => { seen += d })
   const shows = (words: string): Promise<void> => until(() => plain(seen).includes(words), () => `${words}\n${plain(seen).slice(-1500)}`)
-  let control: { close(): void } | undefined
   try {
-    await shows('indul a háttérben')
-    await until(() => { try { return readFileSync(path.join(dir, 'started'), 'utf8') === '--hidden\n' } catch { return false } }, () => 'the app')
-    control = await openControl(box, handlers(() => screen, {
-      ask: async (text) => { if (text.startsWith('rossz')) throw new Error('BLUE épp indul.'); asked.push(text); screen = { ...screen, messages: [...screen.messages, { at: new Date().toISOString(), from: 'passed', text: text.replace(/[\da-f]{32,}/, '•••') }] } },
-      stop: async () => { stops++; screen = { ...screen, state: 'none' } }
-    }), () => undefined)
+    if (process.platform === 'linux') {
+      await shows('indul a háttérben')
+      await until(() => { try { return readFileSync(path.join(dir, 'started'), 'utf8') === '--hidden\n' } catch { return false } }, () => 'the app')
+      // Closing the terminal ends the programs of its own group: the app is not one of them.
+      assert.notEqual(readFileSync(path.join(dir, 'group'), 'utf8').trim(), String(pty.pid))
+      control = await open()
+    }
     await shows('1. Tesztek · munka')
-    // Closing the terminal ends the programs of its own group: the app is not one of them.
-    if (process.platform === 'linux') assert.notEqual(readFileSync(path.join(dir, 'group'), 'utf8').trim(), String(pty.pid))
     pty.write('rossz feladat\r')
     await shows('BLUE épp indul.')
     pty.write('\x15új feladat\r')
