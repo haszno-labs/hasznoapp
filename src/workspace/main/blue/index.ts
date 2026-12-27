@@ -23,7 +23,7 @@ import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } 
 import type { Chat } from './chat'
 import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
 import { createCollide, createSafeGit, type Places } from './collide'
-import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
+import { installCommand, noteProgram, openControl, removeCommand, type CodeProgram, type CodeScreen, type ControlStatus } from './control'
 import { LOOK_IN_STUDIO, MAKE_IN_STUDIO, orderOf, priceOf, priceQuestion, STUDIO } from './made-studio'
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type MadeVideosDeps, type Shrink } from './made-video'
 import { createApprovals } from './approvals'
@@ -214,6 +214,8 @@ export interface BlueDeps {
   appFolders?: () => string[]
   /** The script behind the `blue` command. */
   command: string
+  /** …and what it opens without a job: BLUE Code. */
+  code?: () => CodeProgram
   /** Takes the pictures; without it the team works from the text alone. */
   eyes?: Eyes
   /** Makes a video file of what the agent browser filmed. */
@@ -276,7 +278,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** When its panel was last read for the next one. */ silentAt?: number
   /** Claude Code only tries to reach Claude again: since when, at which attempt, and whether the owner knows. */ retry?: { since: number; attempt: number; told: boolean } }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; moved(): void; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href, access.fetch)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -4091,6 +4093,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (run()) await say(text, from, photos, sent, loaded)
     else await start(text, shop, from, false, from === 'phone' && (loaded || keeper.loaded(activeAccount(), text)), alive, photos, sent, undefined, undefined, store, noShop)
   }
+  /** The computer is looked at every few seconds only, however many terminals show it. */
+  let codeSeen: { at: number; agents: Promise<(CodeScreen['agents'][number] & { /** Its name without what it says of its work. */ kind: string })[]> } | null = null
+  const codeAgents = (): NonNullable<typeof codeSeen>['agents'] => {
+    if (!codeSeen || now() - codeSeen.at > FAR_MS) codeSeen = { at: now(), agents: (async () => {
+      const all = await (await machine()).list()
+      await projectNames()
+      return all.filter((a) => (a.kind !== 'worker' || a.state === 'running') && !flows.owns(a.id)).map((a) => ({
+        id: a.id, name: hideSecrets(nameOf(a, true)), kind: nameOf(a, false), project: outwardName(projectOf(homeOf(a.folder), seenProjects?.all ?? [], homedir()) ?? '', 80) || null,
+        state: a.state === 'working' || a.state === 'running' ? 'working' as const : a.state === 'question' || a.state === 'permission' ? 'waiting' as const : 'idle' as const
+      }))
+    })().catch((err) => { main.log('blue: agents for the terminal', err); return [] }) }
+    return codeSeen.agents
+  }
   const handlers = {
     async ask(text: string, shop: string | null): Promise<void> {
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
@@ -4105,8 +4120,37 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const busy = lead?.state === 'working' || r?.ideas?.state === 'running' || r?.workflow?.state === 'running' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
       const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && (last || liveOf(BLUE_ID).failed)) ? 'waiting' : 'running'
       // What BLUE read about customers and orders is for the owner, not for whichever agent asks.
-      if (r?.sawShopData) return { state, shop, summary: null, agents: r.agents, lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
+      if (r?.sawShopData) return { state, shop, summary: null, agents: r.agents.map((a) => a.id === BLUE_ID ? a : { ...a, name: 'Ügynök' }), lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
       return { state, shop, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last, steps: r?.plan?.steps.map((s) => ({ name: s.name, state: s.state })) ?? [] }
+    },
+    async screen(): Promise<CodeScreen> {
+      // First what takes time: from here on nothing waits, so all of it is of one moment.
+      const before = run(), [panels, context] = await Promise.all([codeAgents(), before ? blueContext(before) : undefined])
+      const r = run(), { state, shop } = handlers.status()
+      // The run of another account is not this one's to see, as on the phone.
+      if (r && (r.account ?? saved.account) !== activeAccount()) return { run: null, state: 'none', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
+      // As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too,
+      // and so may a task that is not in the owner's own words (a suggestion, one for a set time).
+      const shut = !!r && (r.sawShopData === true || r.survey || (r.shopOnly && r.ownWords !== true))
+      const seen = (t: string, max: number): string => hideSecrets(visible(cleanText(t, max)))
+      const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seen(a.name, 80)
+      const messages = (r?.messages ?? []).flatMap((m): CodeScreen['messages'] => {
+        if (m.kind !== 'message') return []
+        if (m.to === BLUE_ID && m.from === 'machine') return [{ at: m.at, from: 'passed', text: seen(m.text, 8000) }]
+        // A suggestion or a task for a set time is BLUE's own text under the owner's name, and may come from what it read in the shop.
+        if (m.to === BLUE_ID && m.from === 'owner') return [shut || r!.ownWords !== true || r!.survey ? { at: m.at, from: 'passed', text: 'Egy üzenet, amelyet BLUE az appban vagy a telefonon kapott: ott olvasható.' } : { at: m.at, from: 'me', text: seen(m.text, 8000) }]
+        const from = m.to !== 'owner' ? null : m.from === BLUE_ID ? 'blue' as const : m.from === 'app' ? 'app' as const : null
+        return from ? [{ at: m.at, from, text: shut ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : seen(m.text, 8000) }] : []
+      })
+      return {
+        run: r?.id ?? null, state, shop, messages, context: context && before?.id === r?.id ? { used: context.used } : null,
+        steps: !r ? [] : steps.map(({ at, from, tool, state: how, input, output }) => ({ at, from: from === BLUE_ID ? 'BLUE' : nameIn(r.agents.find((a) => a.id === from)), tool, state: how, ...(input && !shut ? { input: stepWords(visible(input)).slice(0, 600) } : {}), ...(output && !shut ? { output: stepWords(visible(output)).slice(0, 1500) } : {}) })),
+        agents: [
+          ...(r ? activeWorkers(r) : []).map((a) => ({ id: null, name: nameIn(a), project: null, state: a.state === 'working' ? 'working' as const : a.state === 'waiting' ? 'waiting' as const : 'idle' as const })),
+          ...panels.map(({ kind, ...a }) => shut ? { ...a, name: kind } : a)
+        ],
+        asks: [...asks.map((a) => shut ? 'BLUE egyik kérése' : a.kind === 'message' ? `Üzenet neki: ${a.to}` : a.title), ...[...starts.values()].map((s) => shut ? 'Egy ügynök indulása' : `${s.name} indulása`)].map((t) => short(hideSecrets(visible(t)), 200))
+      }
     },
     stop: (): Promise<void> => stop(),
     phone: (): string => {
@@ -4177,11 +4221,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (process.platform === 'win32' || disposed) return
       if (saved.machine && !control) {
         control = await openControl(root, handlers, main.log)
-        if (disposed) control.close()
-        else if (!installCommand(deps.command, homedir())) throw new UserError('A „blue” parancs nem települt, mert a ~/.local/bin/blue már egy másik program. BLUE enélkül is látja a gépet.')
+        if (disposed) return control.close()
+        noteProgram(root, deps.code?.())
+        if (!installCommand(deps.command, homedir())) throw new UserError('A „blue” parancs nem települt, mert a ~/.local/bin/blue már egy másik program. BLUE enélkül is látja a gépet.')
       } else if (!saved.machine) {
         control?.close()
         control = null
+        noteProgram(root, undefined)
         removeCommand(homedir())
       }
     })
@@ -5170,6 +5216,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       changed()
       return refused
     },
+    // Also while quitting, after dispose: an update that is installed then renames the AppImage.
+    moved: () => { if (saved.machine && process.platform !== 'win32') noteProgram(root, deps.code?.()) },
     /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
      *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
     busy: (asked = false): boolean => {

@@ -2,6 +2,7 @@
 # haszno-blue: passes a job to BLUE, the chief agent in the Haszno desktop app.
 set -u
 usage() { cat <<'EOF'
+blue                         BLUE Code: beszélgetés BLUE-val itt, a terminálban
 blue "feladat"               átadja BLUE-nak (ha már dolgozik, üzenetként kapja meg)
 blue plan "cél"              tervet készít, szétosztja a szabad paneleid között, és addig megy, amíg a cél megvan
 blue --shop NÉV "feladat"    egy adott webshopon
@@ -25,6 +26,47 @@ EOF
 if [ -n "${HASZNO_BLUE_SOCKET:-}" ]; then sock=$HASZNO_BLUE_SOCKET
 elif [ "$(uname)" = Darwin ]; then sock="$HOME/Library/Application Support/Haszno/blue/control.sock"
 else sock="${XDG_CONFIG_HOME:-$HOME/.config}/Haszno/blue/control.sock"; fi
+
+dir=${sock%/*}
+answers() { [ -S "$sock" ] && curl -s -o /dev/null --max-time 5 --unix-socket "$sock" http://blue/status; }
+# wake: starts the app in the background, without a window, and waits until it answers.
+wake() {
+  app=$(sed -n 3p "$dir/app" 2>/dev/null)
+  [ -n "$app" ] && [ -x "$app" ] || return 1
+  # In a session of its own: closing the terminal, or Ctrl+C in it, must not end the app.
+  # Over SSH there is no screen in the environment; the user's own service manager knows the one they sit at.
+  if [ "$(uname)" = Darwin ]; then open -n -g -j "${app%/Contents/MacOS/*}" --args --hidden || return 1
+  elif command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment 2>/dev/null | grep -Eq '^(WAYLAND_)?DISPLAY=.'; then
+    # What the app leaves running when it quits goes on: the panels of the agents, and its own new start after an update.
+    systemd-run --user --collect --quiet -p KillMode=process -p OOMPolicy=continue "$app" --hidden || return 1
+  elif [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then return 1
+  else env -u CLAUDE_CONFIG_DIR setsid "$app" --hidden </dev/null >/dev/null 2>&1 & fi
+  echo 'A Haszno app indul a háttérben…'
+  n=0
+  while [ $n -lt 45 ]; do
+    sleep 1
+    answers && return 0
+    n=$((n + 1))
+  done
+  return 1
+}
+# Without a job, in a terminal: BLUE Code. Another program that calls it like this still gets the list of commands.
+if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  command -v curl >/dev/null 2>&1 || { echo 'A blue parancshoz a curl program kell. Telepítsd, például: sudo apt install curl' >&2; exit 3; }
+  if ! answers && ! wake; then
+    echo 'BLUE nem érhető el: nyisd meg a Haszno appot, és a BLUE csapata oldalon kapcsold be az „Egész gép” kapcsolót.' >&2
+    exit 3
+  fi
+  run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
+  [ -n "$run" ] && [ -n "$js" ] || { echo 'A BLUE Code-hoz újabb Haszno app kell. Addig: blue help' >&2; exit 3; }
+  unset NODE_OPTIONS
+  export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
+  # An AppImage: a mount of its own, which stays when the app closes or updates. The last word keeps AppRun from putting --no-sandbox first, which node refuses.
+  case $js in
+    /*) exec "$run" "$js" ;;
+    *) exec "$run" -e 'require(process.resourcesPath + "/" + process.argv[1])' -- "$js" --no-sandbox ;;
+  esac
+fi
 
 [ -S "$sock" ] || case ${1:-help} in help | -h | --help) ;; *)
   echo 'BLUE nem érhető el: nyisd meg a Haszno appot (0.7 vagy újabb), és a BLUE csapata oldalon kapcsold be az „Egész gép” kapcsolót.' >&2

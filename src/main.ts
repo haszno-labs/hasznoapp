@@ -430,7 +430,7 @@ function initUpdates(): void {
       relaunchAtQuit = true
       app.quit()
     },
-    moved: () => autostart?.refresh(),
+    moved: () => { autostart?.refresh(); workspace?.moved() },
     mayQuit: async () => {
       // A page that does not answer has nothing to save, and must not stop a click on „Újraindítás”.
       if (!win || win.isDestroyed() || !await keepsOpen(win.webContents, false)) return true
@@ -969,9 +969,9 @@ captureEarlyOpenUrls()
 if (!lockInstance()) {
   app.quit()
 } else {
-  app.on('second-instance', (_e, _argv, _cwd, data) => {
+  app.on('second-instance', (_e, argv, _cwd, data) => {
     // Not a user's click: the new version waiting for this one to close.
-    if (!(data as { waiting?: boolean } | null)?.waiting) focusWindow()
+    if (!(data as { waiting?: boolean } | null)?.waiting && !isLaunchedHidden(argv)) focusWindow()
   })
 
   void app.whenReady().then(async () => {

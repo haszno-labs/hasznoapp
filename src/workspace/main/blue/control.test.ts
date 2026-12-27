@@ -5,7 +5,7 @@ import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
+import { installCommand, noteProgram, openControl, removeCommand, type CodeScreen, type ControlStatus } from './control'
 
 const script = path.join(process.cwd(), 'assets', 'blue-cli.sh')
 
@@ -21,6 +21,7 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       status = { state: 'finished', shop, summary: 'Kész a főoldal.', agents: [], lastToOwner: null }
     },
     status: () => status,
+    screen: async (): Promise<CodeScreen> => ({ run: null, state: status.state, shop: null, messages: [], steps: [], agents: [], asks: [], context: null }),
     stop: async () => { status = { ...status, state: 'none' } },
     phone: () => 'Telefonról is elérhető: be',
     setPhone: async (to: 'on' | 'off') => { asked.push([`phone ${to}`, null]); return 'Rendben.' },

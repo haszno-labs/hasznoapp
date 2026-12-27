@@ -195,6 +195,11 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - **Terv a nyitott paneleidnek:** BLUE egy nagyobb célt 2–6 lépésre bont, és a szabad, már nyitott Claude- és Codex-paneleknek üzenetben adja ki; új panelt csak akkor nyit, ha nincs megfelelő.
   Az egész tervet egyszer hagyod jóvá, minden feladat teljes szövegével. Ha az ügynökök megálltak, BLUE megnézi, megvan-e a cél, és ha nincs, tovább küldi őket.
   Az összefoglaló elején ott van, hogy a cél megvan-e, mi bizonyítja, és melyik lépés nem készült el vagy akadt fenn az app saját ellenőrzésén (kivéve, ha telefonos üzenet után BLUE már nem éri el a gépet). Terminálból: `blue plan "cél"`.
+- **BLUE Code:** írd be bármelyik terminálba, hogy `blue`, és ott beszélgetsz BLUE-val, mint a Claude Code-dal. Látod a lépéseit, a géped ügynökeit és azt, ami a válaszodra vár.
+  Az ügynök maga a Haszno appban fut: ha a terminált bezárod, tovább dolgozik, ha pedig az app van bezárva (Linuxon és macOS-en), a `blue` ablak nélkül elindítja. Az első üzenettel BLUE megkapja a mappát is, amelyikben állsz.
+  `/claude feladat` új Claude-ügynököt kér ebbe a mappába, `/plan cél` tervet, `/agent 2` megmutatja a 2. ügynök képernyőjének végét, a `!parancs` helyben futtat bármit; a többi: `/help`. Kétszer Esc: BLUE és a csapata leáll.
+  Jóváhagyni itt nem lehet, csak az appban vagy a telefonon, mert ebbe a terminálba a géped bármelyik programja írhat. Ugyanezért amit itt írsz, az annyit ér, mint egy másik ügynök feladata: például parancsfuttatást BLUE erre nem kérhet.
+  Ha BLUE bolti adatot olvasott, a válasza csak az appban olvasható.
 - Bármelyik ügynököd feladatot adhat BLUE-nak a `blue "feladat"` paranccsal (`~/.local/bin/blue`; `blue help`). Ez egy unix socketen át
   éri el a futó appot, amit csak a te felhasználód nyithat meg. Kikapcsoláskor a parancs és a socket is megszűnik.
 
