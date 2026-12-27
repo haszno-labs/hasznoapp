@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueStart } from '../../types'
-import { rig, settle, skip, until, type Rig } from './rig.test'
+import { jpeg, rig, settle, skip, until, type Rig } from './rig.test'
 
 const QUESTION = ' Trust this repository and your home folder?\n /home/deadpool\n Opened from /home/deadpool/.config/Haszno/blue/work\n Files here can run code without asking. Learn more\n'
 const NO = `${QUESTION} ❯ No, exit\n   Yes, I trust this repository and my home folder\n enter to confirm · esc to cancel\n`
@@ -97,6 +97,19 @@ test('what the owner wrote after the goal goes along when BLUE is tried again, i
   await retry()
   assert.equal(await task(), `${both}\n\n[Üzenet a tulajdonostól] És a színeket`)
   assert.equal((await r.state()).run!.messages.length, 4)
+}))
+
+test('the pictures of an earlier message are named again when BLUE is tried again', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.ownerPicture = jpeg(40, 30)
+  r.knobs.inbox = [{ id: id(31), kind: 'say', text: 'Ilyen legyen', shop: null, picture: true, pictures: [id(32)] }]
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.acks.some((a) => a.id === id(31)))
+  await r.call('blue.phone', false)
+  r.screen("  ⎿  You've hit your session limit · resets 3pm\n")
+  const start = await card(t, r)
+  r.screen(null)
+  await r.call('blue.startAnswer', start.id, 'retry')
+  assert.match(readFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'task.txt'), 'utf8'), new RegExp(`Ilyen legyen[^]*look_at_owner_picture[^]*: ${id(31)}, ${id(32)}`))
 }))
 
 test('the yes is for the question the owner has read, not for another one', { skip }, (t) => rig(t, false, async (r) => {

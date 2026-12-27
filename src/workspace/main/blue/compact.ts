@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueMessage, BlueRun, BlueState } from '../../types'
 import { hideSecrets } from './hide'
 import { BLUE_ID, cleanText, isObject, noFiles, oneLine, quote, visible } from './logic'
+import { picturesOf } from './pictures'
 import type { OwnSaves } from './reach'
 
 /** Claude Code hands over at most 10,000 characters of a hook; of a longer text only the first 2,000. */
@@ -79,7 +80,7 @@ const HEAD = `[Haszno app] The conversation before this was summarized. This is 
 const STATE = { working: 'at work', waiting: 'waits for the owner', done: 'has reported: done', blocked: 'has reported: blocked', idle: 'at rest', stopped: 'closed' } as const
 const newest = (r: BlueRun, fits: (m: BlueMessage) => boolean): BlueMessage[] => r.messages.filter((m) => m.kind === 'message' && fits(m)).reverse()
 
-const attached = (m: BlueMessage): string => `${m.file ? ` (with a file, read_owner_file id: ${m.file.id})` : ''}${m.picture ? ` (with a picture, look_at_owner_picture id: ${m.picture})` : ''}`
+const attached = (m: BlueMessage): string => `${m.file ? ` (with a file, read_owner_file id: ${m.file.id})` : ''}${m.pictures?.length ? ` (with ${picturesOf(m).length} pictures, look_at_owner_picture ids: ${picturesOf(m).join(', ')})` : m.picture ? ` (with a picture, look_at_owner_picture id: ${m.picture})` : ''}`
 
 function goalOf(r: BlueRun): string {
   const what = r.scheduled ? 'The goal, from a schedule the owner switched on' : r.survey ? 'The goal, a look-around that changes nothing'

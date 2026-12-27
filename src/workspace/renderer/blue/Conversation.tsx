@@ -9,15 +9,16 @@ import { Markdown } from './Markdown'
 import { changedPages, clock, day, hasChanges, pageName, whoName } from './model'
 import { Btn, Flags, IconBtn, TopBar, type OnError } from './parts'
 import { Changes } from './Result'
-import { Shot } from './Shot'
+import { Shot, Shots } from './Shot'
 import { SpeakButton } from './Voice'
 
 /** The reading column: one width for the messages, the ask and the composer. */
 export const COLUMN = 'mx-auto w-full max-w-[752px] px-4'
 
-export function Bubble({ children, meta }: { children: ReactNode; meta: ReactNode }) {
+export function Bubble({ children, meta, above }: { children: ReactNode; meta: ReactNode; /** Between the two. */ above?: ReactNode }) {
   return <article className="ml-auto flex w-fit max-w-[85%] min-w-0 flex-col items-end gap-1">
     <p className="text-xs text-muted-foreground">{meta}</p>
+    {above}
     <p dir="auto" className="rounded-3xl bg-secondary px-4 py-3 text-read leading-6 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{children}</p>
   </article>
 }
@@ -94,7 +95,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
       {run.summary ? <Answer>{run.summary}</Answer> : <p className="text-muted-foreground">Ehhez a beszélgetéshez nincs összefoglaló.</p>}
       {run.ideas && <div className="mt-4"><Ideas ideas={run.ideas} /></div>}
       {run.workflow && <div className="mt-4"><Workflow workflow={run.workflow} /></div>}
-      {run.messages.some((m) => m.picture) && <div className="mt-4 flex flex-col gap-4">{run.messages.map((m) => m.picture && <Shot key={m.picture} runId={run.id} id={m.picture} caption={m.from === 'owner' ? 'A képed' : m.text} video={m.video} />)}</div>}
+      {run.messages.some((m) => m.picture) && <div className="mt-4 flex flex-col gap-4">{run.messages.map((m) => m.picture && (m.pictures?.length ? <Shots key={m.picture} runId={run.id} ids={[m.picture, ...m.pictures]} /> : <Shot key={m.picture} runId={run.id} id={m.picture} caption={m.from === 'owner' ? 'A képed' : m.text} video={m.video} />))}</div>}
       <div className="mt-2 -ml-3 flex flex-wrap items-center gap-1">{run.summary && <CopyAnswer text={run.summary} />}<Changes run={run} canUndo={canUndo} onError={onError} /></div>
     </div>
     <p className="border-t border-border pt-3 text-xs text-muted-foreground">Ez egy korábbi beszélgetés, csak olvasható.</p>
