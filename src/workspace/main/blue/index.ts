@@ -705,9 +705,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function lookAtStart(a: BlueAgent): Promise<void> {
     const l = liveOf(a.id)
     if (l.begun || !a.pane || !panels) return
-    // The hook has held its task back (promptHook): nothing goes on before the owner has it started again.
-    const was = (f: string): boolean => existsSync(path.join(dirOf(run()?.id ?? '', a.id), f))
-    if (was('toolless') && !was('ready')) {
+    // The hook has held its task back (promptHook), and does so with all that follows until the owner has it started again.
+    if (existsSync(path.join(dirOf(run()?.id ?? '', a.id), 'toolless'))) {
       l.given = false
       return notStarted(a, { kind: 'tools', text: '' })
     }
@@ -1028,8 +1027,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // gx and cue run in it, so it is a real folder inside the owner's home.
       let folder: string | undefined
       if (args.folder !== undefined) {
-        try { folder = realpathSync(atHome(short(args.folder, 500))) } catch { return refused('There is no such folder.') }
-        if (!folder.startsWith(realpathSync(atHome('~/')) + path.sep) || !statSync(folder).isDirectory()) return refused('Give a folder inside the owner\'s home.')
+        try { folder = realpathSync.native(atHome(short(args.folder, 500))) } catch { return refused('There is no such folder.') }
+        if (!folder.startsWith(realpathSync.native(atHome('~/')) + path.sep) || !statSync(folder).isDirectory()) return refused('Give a folder inside the owner\'s home.')
       }
       const [state, profiles] = await Promise.all([p.state(folder), args.profiles === true ? p.profiles() : undefined])
       return ok({ ...state, ...await accountsLeft(state.accounts), ...(anyAccount() ? { otherAccounts: ANY_ACCOUNT.trim() } : {}), ...(profiles ? { profiles } : {}) })
@@ -1174,7 +1173,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function crowd(m: Machine, folders: string[]): Promise<{ shared: boolean; warning: string; /** The same for the owner's card. */ told: string }> {
     const full = folders.map((f) => {
       const at = path.resolve(atHome(f))
-      try { return realpathSync(at) } catch { return at }
+      try { return realpathSync.native(at) } catch { return at }
     })
     const list = await m.list()
     const wanted = full.map((folder, i): MachineAgent => ({ id: `new:${i}`, kind: 'claude', title: '', where: '', folder, state: 'working' }))
@@ -1927,7 +1926,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const found = all.filter((p) => short(p.name, 200) === args.project)
       if (found.length !== 1) return refused(`It is not known yet which project ${domain} is made from. The owner's projects: ${JSON.stringify(all.slice(0, 50).map((p) => short(p.name, 100)))}. Call start_fix again with project set to the one that fits; the owner confirms it. If none fits, use Haszno's own tools, or tell the owner what to do.`)
       let folder: string | null = null
-      try { folder = realpathSync(found[0]!.path) } catch { /* it is gone */ }
+      try { folder = realpathSync.native(found[0]!.path) } catch { /* it is gone */ }
       const repo = folder && (await repos().then((r) => r.place(folder)).catch(() => null))?.repo
       if (!folder || !repo) return refused('That project has no repository on github.com, so no pull request can be opened for it. Tell the owner what is to be repaired.')
       to = { domain, name: short(found[0]!.name, 200), folder, repo }

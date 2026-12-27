@@ -96,7 +96,11 @@ test('an older Claude Code cannot say it: some seconds after the list the messag
     }
     assert.deepEqual(run(false), [2, 150])
     assert.deepEqual([existsSync(path.join(dir, 'toolless')), existsSync(path.join(dir, 'activity')), existsSync(path.join(dir, 'ready'))], [true, false, false])
-    writeFileSync(path.join(dir, 'listed'), '')
+    // The tools have come after all: a message that was sent meanwhile does not go without the task.
+    for (const f of ['listed', 'ready']) writeFileSync(path.join(dir, f), '')
+    assert.equal(spawnSync('/bin/sh', ['-c', promptHook(dir, true)]).status, 2)
+    assert.equal(existsSync(path.join(dir, 'activity')), false)
+    for (const f of ['toolless', 'ready']) rmSync(path.join(dir, f))
     assert.deepEqual(run(true), [0, 50])
     rmSync(path.join(dir, 'ready'))
     assert.deepEqual(run(false), [0, 15])

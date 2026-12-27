@@ -1,16 +1,16 @@
 import './logic'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import type { BlueCommand } from '../../types'
-import { bare, COMMANDS_MAX, createCommands, headOf, NAME, ownForPhone, OWN_MAX, OWN_WHAT_MAX, parseSlash, recipeNames, recipeTask, skillTask } from './commands'
+import { bare, COMMANDS_MAX, createCommands, headOf, mainOf, NAME, ownForPhone, OWN_MAX, OWN_WHAT_MAX, parseSlash, recipeNames, recipeTask, samePlace, skillTask } from './commands'
 
 /** A home folder with a repository in it. */
 async function home(run: (h: { box: string; config: string; repo: string; put: (file: string, text?: string) => void; names: (folder?: string, config?: string) => Promise<string[]>; of: (folder?: string, config?: string) => Promise<BlueCommand[]> }) => Promise<void>): Promise<void> {
-  const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hsl-'))), config = path.join(box, '.claude'), repo = path.join(box, 'bolt')
+  const box = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'hsl-'))), config = path.join(box, '.claude'), repo = path.join(box, 'bolt')
   const put = (file: string, text = 'x'): void => { const at = path.resolve(box, file); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, text) }
   mkdirSync(path.join(repo, '.git'), { recursive: true })
   mkdirSync(config, { recursive: true })
@@ -38,7 +38,9 @@ test('a skill is a folder with SKILL.md, a command a file whose folders are part
   put('.claude/commands/jegyzet.txt')
   put('bolt/.claude/commands/skilldir/SKILL.md')
   put('bolt/.claude/skills/Csak-Itt/SKILL.md')
-  assert.deepEqual(await names(), ['Csak-Itt', 'deploy', 'fix', 'frontend:component', 'nodesc', 'skilldir'])
+  // Claude Code opens "SKILL.md" by that name: a disk that does not tell the cases apart (Windows, macOS) gives it the other one too.
+  const caseless = existsSync(path.join(repo, '../.claude/skills/lower/SKILL.md'))
+  assert.deepEqual(await names(), ['Csak-Itt', 'deploy', 'fix', 'frontend:component', ...(caseless ? ['lower'] : []), 'nodesc', 'skilldir'])
   assert.deepEqual((await of()).filter((c) => ['deploy', 'fix', 'nodesc'].includes(c.name)), [
     { name: 'deploy', what: 'Élesít', hint: '[env]', from: 'skill' }, { name: 'nodesc', from: 'skill' }, { name: 'fix', what: 'Javít', hint: '[issue]', from: 'command' }])
   // Nothing of the content, and no folder.
@@ -188,11 +190,28 @@ test('another account has its own skills, and a work tree those of its repositor
   put('bolt/.git/worktrees/fa/gitdir', `${path.join(box, 'fa/.git')}\n`)
   put('fa/.git', `gitdir: ${path.join(box, 'bolt/.git/worktrees/fa')}\n`)
   assert.deepEqual(await names(path.join(box, 'fa')), ['elso', 'fo'])
+  // git writes it with slashes on Windows, and by another way there: a short name, or a link as here.
+  symlinkSync(box, path.join(box, 'mashogy'), 'junction')
+  put('bolt/.git/worktrees/fa/gitdir', `${path.join(box, 'mashogy/fa/.git').split(path.sep).join('/')}\n`)
+  assert.deepEqual(await names(path.join(box, 'fa')), ['elso', 'fo'])
+  // …or from its own folder on (worktree.useRelativePaths).
+  put('bolt/.git/worktrees/fa/gitdir', '../../../../fa/.git\n')
+  assert.deepEqual(await names(path.join(box, 'fa')), ['elso', 'fo'])
   // One that only says so gets nothing from there.
   put('hamis/.git', `gitdir: ${path.join(box, 'bolt/.git/worktrees/fa')}\n`)
   assert.deepEqual(await names(path.join(box, 'hamis')), ['elso'])
   assert.ok(await of())
 }))
+
+test('on Windows one folder is written in many ways', () => {
+  const w = path.win32
+  assert.equal(mainOf('C:\\Users\\runner\\fa', 'C:/Users/runner/bolt/.git/worktrees/fa', w), 'C:\\Users\\runner\\bolt')
+  assert.equal(mainOf('C:\\a\\fa', '../bolt/.git/worktrees/fa', w), 'C:\\a\\bolt')
+  assert.equal(mainOf('C:\\a\\modul', '../.git/modules/modul', w), null)
+  for (const other of ['C:/Users/Runner/fa', 'c:\\users\\runner\\FA\\']) assert.equal(samePlace('C:\\Users\\runner\\fa', other, w), true, other)
+  for (const other of ['C:\\Users\\runner', 'C:\\Users\\runner\\fa2', 'D:\\Users\\runner\\fa']) assert.equal(samePlace('C:\\Users\\runner\\fa', other, w), false, other)
+  assert.equal(samePlace('/a/Fa', '/a/fa', path.posix), false)
+})
 
 test('a stranger\'s project: no link out of it, no pipe, no end of files, and its words are cleaned', { skip: process.platform === 'win32' ? 'no named pipes' : false, timeout: 20_000 }, () => home(async ({ box, config, repo, put, of, names }) => {
   put('.ssh/id_rsa', 'KULCS')

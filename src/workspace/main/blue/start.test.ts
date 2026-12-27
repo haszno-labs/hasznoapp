@@ -132,7 +132,7 @@ test('the tools never came: told at once, and it can be tried again with the sam
   for (let i = 0; i < 20; i++) await settle()
   assert.deepEqual((await r.state()).starts, [])
   rmSync(path.join(dir, 'activity'))
-  writeFileSync(path.join(dir, 'toolless'), '')
+  for (const f of ['toolless', 'ready']) writeFileSync(path.join(dir, f), '')
   const start = await card(t, r)
   assert.deepEqual([start.kind, await lead(r), r.notices.filter((n) => n.includes('nem indult el')).length], ['tools', 'waiting', 1])
   await r.call('blue.startAnswer', start.id, 'retry')

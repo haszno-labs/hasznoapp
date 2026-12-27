@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { test } from 'node:test'
 import type { BlueWaiting } from '../../types'
+import { words } from './chat'
 import { CHOICE_MAX, choiceId, createClock, createRest, createStanding, farOf, LOOKS_MS, projectOf, questionId, STANDS_MS, taskId, short, WATCHED_MS } from './far'
 import { withoutPlaces } from './outward'
 import type { MachineAgent } from './machine'
@@ -124,6 +125,34 @@ test('the time of a rest runs from the end of the work; one that has not worked 
 
 test('another agent in the same panel has another id, so an old stop button does not reach it', () => {
   assert.notEqual(taskId(agent(1, { pid: 10 })), taskId(agent(1, { pid: 11 })))
+})
+
+test('a path with a random folder in it, which looks like a key, is hidden to its end: of macOS, Linux and Windows', () => {
+  const random = 'x7k2m9q4r8t1v5w3z6b0n2c4d8f1g5h7', mixed = 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5bC7d'
+  const paths = [
+    // The temporary folder of a Mac, as it is and behind its link.
+    `/var/folders/df/${random}/T/hsl-tTik1k/bolt/titkos/terv.txt`, '/private/var/folders/3M/b5f8aBcD0c97cz9g1r0kdQhm0000gn/T/hsl-tTik1k/bolt/titkos/terv.txt',
+    `/home/kovacs/ugyfel-kft/${mixed}/bolt/titkos/terv.txt`, `/home/kovacs/ugyfel-kft/${random}/titkos/terv.txt`, `~/ugyfel-kft/${mixed}/titkos/terv.txt`,
+    // The long piece begins or ends inside a folder's name.
+    `/srv/ugyfel-Kft/aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5/titkos/terv.txt`, `/srv/ugyfel.Kft/${mixed}-titkos/terv.txt`, `/srv/${random}/${mixed}/titkos/terv.txt`,
+    `C:\\Users\\kovacs\\ugyfel-kft\\${random}\\titkos\\terv.txt`, `C:\\\\Users\\\\kovacs\\\\ugyfel-kft\\\\${random}\\\\titkos\\\\terv.txt`, `C:/Users/kovacs/ugyfel-kft/${mixed}/titkos/terv.txt`,
+    // Without such a folder.
+    'C:\\Users\\kovacs\\AppData\\Local\\Temp\\hsl-tTik1k\\titkos\\terv.txt', 'C:\\Users\\k\\titkos\\terv.txt', '/var/folders/df/T/hsl-tTik1k/titkos/terv.txt'
+  ]
+  const names = /kovacs|ugyfel|titkos|hsl-|tTik1k|folders|AppData|bolt/i
+  for (const p of paths) for (const line of [p, `Nézd: ${p} és utána`, `cwd:${p}:12`, `Read(${p})`, `["${p}"]`, `sor\n${p}\nsor`, `\`${p}\``]) {
+    assert.doesNotMatch(words(line, 4000), names, line)
+    if (line.includes('utána')) assert.match(words(line, 4000), /^Nézd: .* és utána$/, line)
+  }
+  // In quotes the name of a folder may have spaces.
+  for (const p of [`/Volumes/Ugyfel Kft/${mixed}/titkos ugy/terv.txt`, `/${mixed} Kft/titkos ugy/terv.txt`, 'C:\\Users\\Kovacs Anna\\titkos ugy\\terv.txt']) assert.doesNotMatch(words(`cat "${p}" x`, 4000), /ugyfel|titkos|kovacs|Kft/i, p)
+  // What stands around a key stays: an address, a value, a command that goes on.
+  for (const [line, told] of [
+    [`postgres://bolt:${mixed}@db.pelda.hu/adat/x`, /@db\.pelda\.hu\/adat\/x$/], [`a TOKEN=${mixed}, src/a/b.ts`, /src\/a\/b\.ts$/], [`curl -H "x: ${mixed}" \\\n  https://pelda.hu/a/b`, /" \\\n {2}https:\/\/pelda\.hu\/a\/b$/]
+  ] as const) assert.match(words(line, 4000), told)
+  const began = performance.now()
+  for (const x of ['"[elrejtve]', '[elrejtve]/', 'C:\\ab\\', "'[elrejtve]/a", '/a[elrejtve]']) words(x.repeat(3000), 40_000)
+  assert.ok(performance.now() - began < 3000, `${performance.now() - began} ms`)
 })
 
 test('no folder of the computer goes out in a last line, and a web address stays whole', () => {

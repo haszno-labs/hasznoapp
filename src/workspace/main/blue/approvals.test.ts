@@ -33,7 +33,8 @@ test('each step is on the disk before the next one, and a crash leaves its trace
   assert.equal(typeof free, 'string')
   log.free({ ask: '3', run: 'run', card: { ...CARD, title: 'Sorban' }, from: 'rule' })
   log.outcome('3', 'later')
-  assert.equal(statSync(file()).mode & 0o777, 0o600)
+  // Windows has no such mode (it says 0o666 of any file); there the owner's own folder keeps others out.
+  if (process.platform !== 'win32') assert.equal(statSync(file()).mode & 0o777, 0o600)
   // The app dies here. The next one says what is not known, and does not call it done.
   assert.deepEqual(short(make().view(A).list), [['Sorban', 'free', 'rule', 'dropped'], ['Magától', 'free', 'switch', 'unknown'], ['Vár', 'gone', null, null], ['Kérés', 'yes', 'phone', 'unknown']])
   // In the old one a second answer changes nothing.

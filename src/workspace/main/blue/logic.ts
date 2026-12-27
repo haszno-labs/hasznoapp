@@ -477,11 +477,13 @@ export const TOOLS_READY = 'tools_ready'
  * meanwhile, so that first turn had no tools at all. The message waits here for "ready", which the app writes when Claude
  * Code has called a tool over that connection: only then are they surely there. "listed" says no more than that the app
  * has sent the list, so after it a while has to be enough, a longer one where the call is still to come (calls). With
- * neither in half a minute the message is held back, and the app tells the owner.
+ * neither in half a minute the message is held back, and the app tells the owner. So is whatever was sent meanwhile: it
+ * must not go without the task before it, and the new start brings both.
  */
 export const promptHook = (dir: string, calls: boolean): string => {
   const [activity, ready, listed, toolless] = ['activity', 'ready', 'listed', 'toolless'].map((f) => quote(`${dir}/${f}`))
-  return `printf working > ${activity}; i=0; n=0; while [ ! -e ${ready} ]; do if [ -e ${listed} ]; then n=$((n+1)); [ $n -gt ${calls ? 50 : 15} ] && break; elif [ $i -ge 150 ]; then rm -f ${activity}; : > ${toolless}; echo 'BLUE: no tools' >&2; exit 2; fi; sleep 0.2; i=$((i+1)); done; : > ${ready}`
+  const held = "echo 'BLUE: no tools' >&2; exit 2"
+  return `[ -e ${toolless} ] && { ${held}; }; printf working > ${activity}; i=0; n=0; while [ ! -e ${ready} ]; do if [ -e ${listed} ]; then n=$((n+1)); [ $n -gt ${calls ? 50 : 15} ] && break; elif [ $i -ge 150 ]; then rm -f ${activity}; : > ${toolless}; ${held}; fi; sleep 0.2; i=$((i+1)); done; : > ${ready}`
 }
 /** calls: this Claude Code can call a tool from a hook, and waits for the connection first. */
 export const promptHooks = (dir: string, calls: boolean): object[] => [

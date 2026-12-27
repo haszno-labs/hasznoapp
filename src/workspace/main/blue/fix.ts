@@ -94,8 +94,8 @@ export function createSites(dir: string) {
   }
 }
 export type Sites = ReturnType<typeof createSites>
-/** The folder is still the one the owner said yes to, not a link to another one. */
-export const sameFolder = (folder: string): boolean => { try { return realpathSync(folder) === folder } catch { return false } }
+/** The folder is still the one the owner said yes to, not a link to another one. As the disk writes it (native), like all that git's folders are compared with. */
+export const sameFolder = (folder: string): boolean => { try { return realpathSync.native(folder) === folder } catch { return false } }
 
 // ── The consent, and what is done with it ───────────────────────────────────
 

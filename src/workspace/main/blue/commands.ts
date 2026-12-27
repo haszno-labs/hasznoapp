@@ -99,6 +99,12 @@ interface Entry { /** Runs it for certain. */ id: string; /** What its author ca
 export interface Found extends BlueCommand { place: Entry['place'] | 'program'; real: string; shell: boolean }
 
 const inside = (root: string, file: string): boolean => { const way = path.relative(root, file); return way !== '..' && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way) }
+/** One place, however it is written: Windows knows it in either case and with either slash. A short name or a link is for realpath. */
+export const samePlace = (a: string, b: string, p: Pick<typeof path, 'relative'> = path): boolean => p.relative(a, b) === ''
+/** The main folder of the repository, from what the .git file of a work tree says; null: it is none. */
+export function mainOf(tree: string, link: string, p: Pick<typeof path, 'resolve'> = path): string | null {
+  return /^(.+)[/\\]\.git[/\\]worktrees[/\\][^/\\]+$/.exec(p.resolve(tree, link))?.[1] ?? null
+}
 /** One look: it stops at its limits, and what it has by then is the answer. */
 function createLook() {
   const until = Date.now() + LOOK_MS
@@ -175,17 +181,20 @@ const isThere = (file: string): Promise<boolean> => stat(file).then(() => true, 
 /** The folders whose .claude counts: from where it was started up to the top of its repository, the nearest first; without one, up to
  *  the home folder. For a work tree without skills of its own those of the repository's main folder. */
 async function projectRoots(look: Look, folder: string, home: string): Promise<{ dirs: string[]; top: string; main: string | null }> {
-  const dirs: string[] = []
+  const dirs: string[] = [], homes = [home, await realpath(home).catch(() => home)]
   let at = path.resolve(folder), top = at, main: string | null = null
-  for (let i = 0; i < UP_MAX && at !== home && !look.over(); i++) {
+  for (let i = 0; i < UP_MAX && !homes.some((h) => samePlace(at, h)) && !look.over(); i++) {
     dirs.push(at)
     top = at
     const git = path.join(at, '.git')
     if (await isThere(git)) {
       const link = /^gitdir: (.+)$/m.exec((await look.begin(git, 4096))?.text ?? '')?.[1]?.trim()
-      const its = link && /^(.+)[/\\]\.git[/\\]worktrees[/\\][^/\\]+$/.exec(path.resolve(at, link))
-      // A file in a repository may name any folder: git's own note there has to name this one too.
-      if (its && path.dirname((await look.begin(path.join(path.resolve(at, link!), 'gitdir'), 4096))?.text.trim() || '/') === await realpath(at).catch(() => '')) main = its[1]!
+      const its = link ? mainOf(at, link) : null
+      // A file in a repository may name any folder: git's own note there has to name this one too. git may write it in another way
+      // than the system does (slashes, case, a short name), so both are asked of the disk.
+      const notes = path.resolve(at, link ?? ''), noted = its && (await look.begin(path.join(notes, 'gitdir'), 4096))?.text.trim()
+      const [there, here] = noted ? await Promise.all([path.dirname(path.resolve(notes, noted)), at].map((f) => realpath(f).catch(() => null))) : []
+      if (there && here && samePlace(there, here)) main = its
       break
     }
     const up = path.dirname(at)
@@ -206,7 +215,7 @@ async function pluginEntries(look: Look, config: string, folders: readonly strin
     const cut = id.lastIndexOf('@'), name = id.slice(0, cut), market = id.slice(cut + 1)
     const installs = isObject(noted) && Object.hasOwn(noted, id) ? [noted[id]].flat().filter(isObject) : []
     // One that was installed for a project belongs to that project only.
-    const its = installs.find((x) => typeof x.projectPath === 'string' && folders.includes(x.projectPath)) ?? installs.find((x) => typeof x.projectPath !== 'string')
+    const its = installs.find((x) => typeof x.projectPath === 'string' && folders.some((f) => samePlace(f, x.projectPath as string))) ?? installs.find((x) => typeof x.projectPath !== 'string')
     const root = typeof its?.installPath === 'string' && path.isAbsolute(its.installPath) ? await realpath(its.installPath).catch(() => null) : null
     if (cut < 1 || !root || look.over()) continue
     if (!offers.has(market)) {
