@@ -4,6 +4,11 @@
 // Ids are opaque to the renderer. The main process resolves worktreeId → folder itself and never accepts an absolute
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
+import type { BlueApprovals } from './approvals'
+import type { BlueLevel } from './levels'
+import type { BlueSpent, RunSpent } from './spent'
+import type { Look } from './look'
+
 export interface Project { id: string; name: string; path: string }
 /** A GitHub repository ("owner/name") linked to the owner's webshops in Haszno; `here`: already on this computer. */
 export interface HasznoRepo { fullName: string; here: boolean }
@@ -69,7 +74,8 @@ export interface BlueAgent { id: string; name: string; page: string | null; stat
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string; /** Written after BLUE had worked on the computer for the phone: the words stay here, unless the owner's second switch lets them go. */ local?: boolean
   /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** More of the owner's in the same message, in their order; never without `picture`. */ pictures?: string[]; /** …of a page in the agent browser, so of the computer's screen, not of a draft; or a drawing of BLUE's after it has seen the computer. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean
   /** …and it is a video (MP4), not a picture. */ video?: boolean
-  /** A file the owner sent with it from the phone; kept with the run (phone-file.ts). */ file?: BlueFile }
+  /** A file the owner sent with it from the phone; kept with the run (phone-file.ts). */ file?: BlueFile
+  /** The phone's command it came with: the page has the same message already, and shows it once. */ command?: string }
 /** id: of the message it came with. name: for reading only, never a path. */
 export interface BlueFile { id: string; name: string; kind: 'pdf' | 'txt' | 'md' | 'csv' | 'json' | 'docx' | 'xlsx' | 'pptx'; size: number }
 /** A pull request of a run, as GitHub last told; the title is a stranger's text. */
@@ -78,7 +84,7 @@ export interface BluePull { /** owner/name */ repo: string; number: number; titl
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
   steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
-export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** null: the account's default webshop. */ shop: string | null; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
+export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
@@ -88,13 +94,15 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   /** BLUE has read shop data beside the webshop's design (customers, orders, messages); the same address rule applies. */
   sawShopData?: boolean
   /** The draft before the team began and when it was done; null when Haszno did not tell. */
-  draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean } | null
+  draft: { slug: string; webshopId: number; before: number; after: number | null; undone: boolean; /** Of a scheduled run: the owner saved too, between the two, so going back takes that along. */ mixed?: true } | null
   /** A message from the owner's phone has entered it: from then on nothing outside the webshop happens without the owner at the computer. */
   phone?: boolean
   /** BLUE has worked on the computer after a phone message: what it writes from then on is not sent to the phone, unless `machinePhoneWords` is on. */
   keptHere?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
+  /** It began with „Javítás BLUE-val”: the goal is a to-do of Haszno's. open: the app waits for the pull request of its agent. */
+  fix?: 'open' | 'over'
   /** The pull requests it worked on, the newest last; asked only while the phone may see them. */
   pulls?: BluePull[]
   /** The agents that worked on it, oldest first; for the phone (tasks.ts). */
@@ -109,10 +117,17 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   account?: string
   /** false until a tool has shown BLUE anything that others wrote; missing counts as true. */
   readElse?: boolean
-  /** Started by a schedule the owner switched on: it only looks. */
+  /** Started by a schedule the owner switched on: it only looks. title: the schedule's. */
   scheduled?: boolean
+  title?: string
+  /** …and may save drafts besides (main/blue/drafts.ts): the owner has allowed it for that task. Only ever beside survey and scheduled. */
+  drafts?: true
+  /** The owner has looked at what it drafted. */
+  seen?: true
   /** The last ideas the owner asked for. */
   ideas?: BlueIdeas
+  /** What it has used, as far as it is known; without it nothing is. For this computer only. */
+  spent?: RunSpent
   /** The last workflow, or free swarm, on the computer. */
   workflow?: BlueWorkflow
   /** The goal split over agents of the computer, as approved; steps start one after another. */
@@ -162,7 +177,7 @@ export interface BlueRepo { name: string; /** owner/name on github.com */ repo?:
 /** projects: where the owner may start a new one; id goes back with workStart. */
 export interface BlueWorkView { at: string; works: BlueWork[]; projects: { id: string; name: string }[] }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
-export interface BlueSuggestion { id: string; at: string; shop: string | null; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
+export interface BlueSuggestion { id: string; at: string; shop: string | null; store?: BlueStore; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
 export interface BluePictures { phone: string | null; desktop: string | null }
 /** A message BLUE wants to send to an agent outside its team; the owner decides. */
@@ -178,8 +193,10 @@ export interface BlueWaiting { id: string; title: string; where: string; kind: '
 export interface BlueAnswer { id: string; at: string; title: string; question: string; answer: string | null; why: string | null }
 /** Why BLUE or one of its workers has not begun: Claude Code asks something first, or (none) shows no sign of life. Answered in this window only.
  *  text: the question, or the last lines of its panel; secrets hidden, never an instruction for the app. */
-export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
+export interface BlueStart { id: string; agent: string; name: string; kind: 'trust' | 'login' | 'limit' | 'question' | /** The team's tools never came, so its task was held back. */ 'tools' | 'none'; text: string; /** The folder a trust question is about, as it stands on the screen. */ folder: string | null; /** …and it covers the owner's whole home folder. */ home: boolean }
 export interface BlueShop { slug: string; name: string }
+/** A store the owner has connected to Haszno (WooCommerce, UNAS…). id: of the shop connection. */
+export interface BlueStore { id: number; name: string; domain: string | null; platform: string }
 /** A space of the agent browser whose agent is gone. page: the domain only; since: last used; marks: why to look twice, it is not chosen from the start then. */
 export interface BlueTidyItem { id: string; name: string; page: string; title: string; tabs: number; since: string; why: string; marks: string[] }
 /** unknown: whose agent cannot be told; never offered. result: of the last closing, until the owner has read it. */
@@ -201,6 +218,8 @@ export interface BlueState {
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]
+  /** „Csak néz”: BLUE changes, saves, starts and asks for nothing (levels.ts). */
+  looksOnly: boolean
   /** The owner lets BLUE see and lead the other agents on this computer. */
   machine: boolean
   /** …and start, stop and message them without asking the owner each time (never answering their prompts). */
@@ -219,6 +238,8 @@ export interface BlueState {
   machineTerminal: boolean
   /** The owner's own words on what they are after; for those answers. */
   goals: string
+  /** Goals from a settings file; used for nothing until the owner has read and accepted them. '' = none. */
+  goalsLoaded: string
   /** The last answers BLUE gave, and what it left to the owner; the newest last. */
   answers: BlueAnswer[]
   asks: BlueAsk[]
@@ -237,25 +258,37 @@ export interface BlueState {
   memories: BlueMemory[]
   /** Narrow things BLUE may do without asking, each accepted by the owner's own click. */
   rules: BlueRule[]
+  /** Which project a website is made from, as the owner confirmed it (main/blue/fix.ts). */
+  sites?: BlueSite[]
   /** The owner said yes three times to the same narrow thing: may it stop asking? */
   offers: BlueRuleOffer[]
   schedules: BlueSchedule[]
+  /** The owner's own ones; the ready ones are in the window. */
+  recipes: BlueRecipe[]
   /** The morning summary; null when there is nothing new or the owner has put it away. */
   digest: BlueDigest | null
   /** What holds back new agents right now, for the owner; null when nothing does. */
   limit: string | null
   /** The small window on top of the screen. */
   mini: boolean
+  /** „Ne aludjon el a gép, amíg BLUE dolgozik”. */
+  awake: boolean
   /** How full BLUE's conversation is, in percent of what fits in before it is summarized, and whether that is happening now. Null while there is nothing to say. */
   context?: { used: number; compacting: boolean } | null
 }
 export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
+export interface BlueSite { domain: string; name: string; folder: string; /** owner/name on github.com */ repo: string }
 export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string; ownTree?: true }
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
-export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null }
-export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string }
-export type BlueDigestKind = 'orders' | 'run' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
+export interface BlueSchedule { id: string; title: string; task: string; shop: string | null; days: number[]; time: string; on: boolean; by: 'owner' | 'blue'; lastAt: string | null; /** „Vázlatot is készíthet”: the owner's yes to this text and webshop. */ drafts: boolean; /** From a settings file: its runs count as having read strangers' words. */ loaded?: true }
+/** drafts: true is a yes for exactly the text and webshop beside it. */
+export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean; /** The loaded recipe it began with. */ recipe?: string }
+/** A task the owner has saved to use again: the text goes into the field, nothing starts by itself. */
+export interface BlueRecipe { id: string; title: string; task: string; /** From a settings file: a stranger's words, until the owner has rewritten and saved them (loaded.ts). */ loaded?: true }
+/** What the owner can run with a slash. from: a skill, a command file, the program's own, or a recipe of BLUE's. */
+export interface BlueCommand { /** Without the slash. */ name: string; /** One line. */ what?: string; /** For the arguments. */ hint?: string; from: 'skill' | 'command' | 'program' | 'recipe' }
+export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
 /** One earlier conversation that fits a search. */
@@ -396,7 +429,11 @@ export interface WorkspaceApi {
     state(): Promise<BlueState>
     onState(listener: (state: BlueState) => void): () => void
     shops(): Promise<BlueShop[]>
-    start(goal: string, shop: string | null): Promise<void>
+    /** The connected stores; empty when Haszno does not tell. */
+    stores(): Promise<BlueStore[]>
+    /** recipe: the own recipe that was put into the field, also when its words were changed since. loaded: it was one from a settings
+     *  file then, also when it has been deleted or rewritten since. */
+    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean, /** The id of a connected store; shop is null then. */ store?: number | null): Promise<void>
     say(text: string): Promise<void>
     /** Ends every panel; saved draft changes stay. */
     stop(): Promise<void>
@@ -410,6 +447,13 @@ export interface WorkspaceApi {
     openEditor(): Promise<void>
     /** Lets BLUE see and lead the other agents on this computer, or stops it. */
     machine(on: boolean, free: boolean): Promise<void>
+    /** One of the three ready levels (levels.ts). Null: it is set. With an id it gives BLUE more than now: levelYes, with the owner's second yes, sets it. Both from this window only. */
+    level(level: BlueLevel): Promise<{ id: string } | null>
+    levelYes(id: string): Promise<void>
+    /** Everything the owner was asked, the newest first; for this window only, as is what the runs of the last days have used. */
+    approvals(): Promise<BlueApprovals>
+    approvalsClear(): Promise<void>
+    spent(): Promise<BlueSpent>
     /** „Másik Claude-fiókodat is használhatja kérdezés nélkül”: for the active key, only while the whole-computer switch is on, and only from this window. */
     machineAccounts(on: boolean): Promise<void>
     /** „Válaszol az ügynökök kérdéseire”; only while the whole-computer switch is on. */
@@ -417,6 +461,8 @@ export interface WorkspaceApi {
     /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */
     machineTerminal(on: boolean): Promise<void>
     goals(text: string): Promise<void>
+    /** The answer to goalsLoaded, as it was shown: yes makes it the goals, no throws it away. */
+    goalsAnswer(text: string, yes: boolean): Promise<void>
     /** „Telefonról is irányíthatja a gépet”: for the active key, and only from this window. */
     machinePhone(on: boolean): Promise<void>
     /** „A telefonon BLUE válaszai is olvashatók”: only while the one above is on, and only from this window. */
@@ -443,6 +489,8 @@ export interface WorkspaceApi {
     machineRead(id: string): Promise<string>
     /** The owner's own words, sent as they are. queued: the panel is busy, it is tried again. */
     machineSay(id: string, text: string): Promise<'sent' | 'queued'>
+    /** What can be run with a slash: in the panel of that agent, or null for BLUE's own box. */
+    commands(agent: string | null): Promise<BlueCommand[]>
     machineInterrupt(id: string): Promise<void>
     /** Brings the panel to the owner's terminal. */
     machineShow(id: string): Promise<void>
@@ -474,14 +522,20 @@ export interface WorkspaceApi {
     memoryRemove(id: string): Promise<void>
     ruleAnswer(offerId: string, yes: boolean): Promise<void>
     ruleRemove(id: string): Promise<void>
+    siteRemove(domain: string): Promise<void>
     scheduleAdd(input: BlueScheduleInput): Promise<void>
     scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
     scheduleTurn(id: string, on: boolean): Promise<void>
     scheduleRemove(id: string): Promise<void>
+    recipeAdd(recipe: { title: string; task: string; /** The words of the loaded recipe that was put into the field before. */ from?: string }): Promise<void>
+    recipeRename(id: string, title: string): Promise<void>
+    recipeEdit(id: string, recipe: { title: string; task: string }): Promise<void>
+    recipeRemove(id: string): Promise<void>
     digestSeen(): Promise<void>
     /** Finds earlier conversations: "mit csináltunk múlt héten a kosárral". */
     history(query: string): Promise<BlueHistoryHit[]>
     mini(on: boolean): Promise<void>
+    awake(on: boolean): Promise<void>
     /** null: ready; otherwise what is missing, for the owner. */
     voiceStatus(): Promise<string | null>
     /** WAV, 16 kHz mono, at most 60 s. The text is only for the composer. */
@@ -489,6 +543,10 @@ export interface WorkspaceApi {
     /** A short text to read aloud. */
     speakable(text: string): Promise<string>
   }
+  /** Theme and text size, kept by the app. get answers at once, for the first render. */
+  look: { get(): Look | null; set(look: Look): Promise<void>; onChange(listener: (look: Look) => void): () => void }
+  /** Opens „Mi hiányzik?”, a window of the app. */
+  needs(): Promise<void>
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void
 }
@@ -507,7 +565,8 @@ export interface WorkspaceMainContext {
   /** Moves a file to the system trash. */
   trash(absolutePath: string): Promise<void>
   /** A system notification, only while the window is not in front; clicking it brings the window back. */
-  notify(title: string, body: string): void
+  /** away: also while the window is closed; a click opens it. */
+  notify(title: string, body: string, away?: boolean): void
   log(message: string, err?: unknown): void
 }
 /** Implemented by main/repos.ts, used by the other main modules. */

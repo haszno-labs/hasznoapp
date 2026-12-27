@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, w
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { createCollide } from './collide'
+import { createCollide, createSafeGit } from './collide'
 import type { MachineAgent } from './machine'
 
 const agent = (id: string, folder: string, state = 'idle'): MachineAgent => ({ id, kind: 'claude', title: id, where: id, state, folder })
@@ -103,4 +103,13 @@ test('a filter of the folder\'s own config is not run', sandbox(async ({ box, re
   const unsafe = await createCollide({ git: 'git', env })([agent('1', path.join(repo, '.git', '..'))])
   assert.deepEqual([unsafe.places, unsafe.tops], [{}, { 1: repo }])
   assert.ok(!existsSync(path.join(repo, 'ran.marker')) && !existsSync(path.join(box, 'ran.marker')))
+}))
+
+test('a commit that was swapped with git replace is read as it was', sandbox(async ({ repo, env, git, write }) => {
+  const safe = createSafeGit({ git: 'git', env })
+  const base = (await safe.run(repo, ['rev-parse', 'HEAD'])).trim()
+  write(repo, 'a.txt', 'planted\n')
+  git(repo, 'commit', '-q', '-am', 'planted')
+  git(repo, 'replace', base, 'HEAD')
+  assert.equal(await safe.run(repo, ['show', `${base}:a.txt`]), 'x\n')
 }))

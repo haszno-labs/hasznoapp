@@ -286,6 +286,6 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
     </div>}
     {!panel && <p className="shrink-0 text-xs text-muted-foreground">Ez egy raj egyik munkása, nincs saját panelje.</p>}
     <p role="status" className={cx('shrink-0 px-1 text-xs text-muted-foreground', !note && 'sr-only')}>{note}</p>
-    {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder="Üzenj neki" />}
+    {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder="Üzenj neki" commands={row.kind === 'claude' ? () => api.blue.commands(row.id) : undefined} />}
   </div>
 }

@@ -1,6 +1,7 @@
 // The pictures BLUE puts into the chat: what is refused, how big and how many they are, and what the phone gets.
 // The browser, the draft pictures and the server are stand-ins (rig.test.ts).
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
@@ -373,6 +374,56 @@ test('several pictures with the message that starts a run; the saved run is read
   assert.equal(r.phone.acks.find((a) => a.id === ID)!.ok, true)
   assert.deepEqual((await pictured(r)).map((m) => [m.text, m.picture, m.pictures]), [['Ilyen boltot', ID, [OTHER]]])
   assert.deepEqual((await r.tool('look_at_owner_picture', { id: OTHER })).content[1]!.type, 'image')
+  await r.call('blue.phone', false)
+}))
+
+test('several pictures begin a run about a store, go on in it, and begin one about none of the shops', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  await r.call('blue.stop')
+  const store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu', platform: 'unas' }
+  const send = async (n: number, more: object): Promise<void> => {
+    const [id, other] = [extra(n), extra(n + 1)]
+    r.knobs.ownerPictures = { [id]: jpeg(10, 10), [other]: jpeg(20, 20) }
+    r.knobs.inbox.push({ id, kind: 'say', text: `Üzenet ${n}`, shop: null, picture: true, pictures: [other], ...more })
+    await until(t, () => r.phone.acks.some((a) => a.id === id))
+    assert.equal(r.phone.acks.find((a) => a.id === id)!.error, undefined)
+    const m = (await r.state()).run!.messages.find((x) => x.text === `Üzenet ${n}`)!
+    assert.deepEqual([m.picture, m.pictures, m.command], [id, [other], id])
+    assert.equal((await r.tool('look_at_owner_picture', { id: other })).content[1]!.type, 'image')
+    // The page finds its own message by the id, and the pictures in the same one.
+    await until(t, () => r.phone.state?.messages.some((x) => x.id === id && x.picture === id && x.pictures?.join() === other) === true)
+  }
+  await send(1, { store })
+  const first = (await r.state()).run!
+  await send(3, { store })
+  assert.deepEqual([(await r.state()).run!.id, first.store], [first.id, store])
+  await r.call('blue.stop')
+  await send(5, { noShop: true })
+  assert.deepEqual([(await r.state()).run!.noShop, (await r.state()).run!.shop], [true, null])
+  await r.call('blue.phone', false)
+}))
+
+test('several pictures come with the second try of a message, once; one the disk does not take costs neither the others nor the words', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  await r.call('blue.stop')
+  r.knobs.ownerPictures = { [ID]: jpeg(10, 10), [OTHER]: jpeg(20, 20), [extra(1)]: jpeg(11, 11), [extra(2)]: jpeg(12, 12), [extra(3)]: jpeg(13, 13) }
+  const real = fs.writeFileSync
+  let fails = 1
+  const disk = t.mock.method(fs, 'writeFileSync', ((file: string, ...rest: [string]) => {
+    if (String(file).endsWith('tmux.conf') && fails > 0) { fails--; throw new Error('busy disk') }
+    if (String(file).includes(extra(1))) throw new Error('full disk')
+    real(file, ...rest)
+  }) as never)
+  r.knobs.inbox = [{ id: ID, kind: 'say', text: 'Ilyen boltot', shop: 'bolt', picture: true, pictures: [OTHER] }]
+  await until(t, () => r.phone.acks.some((a) => a.id === ID))
+  assert.deepEqual([r.phone.acks.filter((a) => a.id === ID).map((a) => a.ok), fails, (await pictured(r)).map((m) => [m.text, m.picture, m.pictures])], [[true], 0, [['Ilyen boltot', ID, [OTHER]]]])
+  r.knobs.inbox = [{ id: extra(1), kind: 'say', text: 'És ezek', shop: null, picture: true, pictures: [extra(2), extra(3)] }]
+  await until(t, () => r.phone.acks.some((a) => a.id === extra(1)))
+  disk.mock.restore()
+  const { messages } = (await r.state()).run!
+  assert.deepEqual(messages.filter((m) => m.text === 'És ezek').map((m) => [m.picture, m.pictures]), [[extra(2), [extra(3)]]])
+  assert.equal(messages.some((m) => m.from === 'app' && /^A fájlod \(kép\) nem jutott el/.test(m.text)), true)
+  assert.match(said(r), new RegExp(`És ezek[^]*2 képet is küldött[^]*${extra(2)}, ${extra(3)}`))
   await r.call('blue.phone', false)
 }))
 

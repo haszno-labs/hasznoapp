@@ -7,6 +7,7 @@ import { open, readdir, readFile, readlink, stat, type FileHandle } from 'node:f
 import * as path from 'node:path'
 import { cleanFirst, fitChat, ITEMS_MAX, screenChat, type Chat, type ChatItem } from './chat'
 import { createContextReader, createToolReader, type ContextUse } from './context'
+import { createPlaces } from './edited-file'
 import { isObject } from './logic'
 import type { MachineAgent } from './machine'
 import { accountsDir } from './programs'
@@ -27,6 +28,13 @@ const FOUND_MS = 60_000
 const HOLD_MS = 40
 /** The phone looks at a few chats at most. */
 const KEPT = 4
+/** A helper's own record is read whole, up to this size; of a longer one it is assumed that it has edited files. */
+const HELPER_MAX = 8 * PIECE
+/** The calls in such a record, and those of them that only look. Any other may have edited a file: a shell, a connected server, a helper
+ *  of its own, a tool that is not known here. In a text the quotes would have a sign before them. */
+const CALLS = /"type"\s*:\s*"tool_use"/g
+const LOOKS = /"type":"tool_use","id":"[^"]*","name":"(?:Read|Grep|Glob|LS|LSP|NotebookRead|WebFetch|WebSearch|ToolSearch|TodoWrite|TaskCreate|TaskGet|TaskList|TaskUpdate|SubagentHandback|StructuredOutput)"/g
+const onlyLooked = (record: string): boolean => record.match(CALLS)?.length === record.match(LOOKS)?.length
 /** What Codex calls its records. */
 const ROLLOUT = /(?:^|\/)rollout-[^/]+\.jsonl$/
 
@@ -102,6 +110,9 @@ export function createRecords(deps: RecordDeps): Records {
   const found = new Map<string, { at: number; file: string }>()
   const contextOf = createContextReader(deps.windows ?? path.join(home, '.config', 'haszno', 'context-window'))
   const toolOf = createToolReader()
+  const placesOf = createPlaces(home)
+  /** By the file of a helper's record: how large it was, and that nothing was edited up to there. */
+  const idle = new Map<string, number>()
   const kept = new Map<string, Reading>()
   const turns = new Map<string, Promise<unknown>>()
   /** What was read of a panel is one state: two that ask at the same time read it one after the other. */
@@ -226,11 +237,33 @@ export function createRecords(deps: RecordDeps): Records {
   /** When the first of these lines was written that says so. */
   const writtenAt = (lines: readonly string[] = []): number => Date.parse(lines.slice(0, 50).flatMap((l) => /"timestamp":"([^"]{1,40})"/.exec(l)?.[1] ?? [])[0] ?? '')
 
-  async function talkOf(a: MachineAgent, parts: readonly Part[], from: number, start: (opened?: boolean) => Talk, since: () => Promise<number | null>): Promise<Talk> {
+  async function talkOf(a: MachineAgent, parts: readonly Part[], from: number, start: typeof claudeTalk, since: () => Promise<number | null>): Promise<Talk> {
     // A conversation from before this process was taken up again: its first words are not BLUE's.
-    const talk = start(a.own === true && !from && !(writtenAt(parts[0]?.lines) < (await since() ?? 0) - BORN_MS))
+    const talk = start(a.own === true && !from && !(writtenAt(parts[0]?.lines) < (await since() ?? 0) - BORN_MS), placesOf(a.id))
     for (const part of parts) await feed(talk, part)
     return talk
+  }
+  /** What the record itself does not say: whether the program has been started anew since something went on in the background, and which
+   *  of the helpers that are done have edited nothing. True: an item is another one now. */
+  async function judge(a: MachineAgent, file: string, talk: Talk, since: () => Promise<number | null>): Promise<boolean> {
+    if (a.kind !== 'claude') return false
+    let other = talk.goesOn() && talk.startedAnew(await since() ?? 0)
+    for (const { agent, item } of talk.helpers()) {
+      if (item.state === 'working') continue
+      const its = path.join(file.replace(/\.jsonl$/, ''), 'subagents', `agent-${agent}.jsonl`)
+      const { size } = await stat(its).catch(() => ({ size: Infinity }))
+      if (size <= HELPER_MAX && idle.get(its) !== size) {
+        // One that was asked to go on may still edit something: it is read again when it has grown.
+        idle.delete(its)
+        if (await readFile(its, 'utf8').then(onlyLooked, () => false)) idle.set(its, size)
+        if (idle.size > 500) idle.delete(idle.keys().next().value!)
+      }
+      const may = idle.get(its) !== size
+      if (may === !!item.helpers) continue
+      if (may) item.helpers = true; else delete item.helpers
+      other = true
+    }
+    return other
   }
   /** As many as fit, with the mark for those before them. began: where the reading did, for when there is nothing to show. */
   async function marked(a: MachineAgent, f: FileHandle, file: string, talk: Talk, all: ChatItem[], more: boolean, began = 0): Promise<Chat> {
@@ -261,6 +294,7 @@ export function createRecords(deps: RecordDeps): Records {
       const talk = await talkOf(a, parts, from, start, since)
       // How the tools ended stands after them.
       await feed(talk, { lines: linesOf(await bytes(f, end, AHEAD)).lines, at: end }, true)
+      await judge(a, file, talk, since)
       // What still waits in the queue there stands on the page where it was taken in, or on the newest one.
       const items = talk.settled().filter((i) => talk.at(i.id)! < end)
         .map((i): ChatItem => i.kind === 'tool' && i.state === 'working' && end + AHEAD < size ? { ...i, state: 'done' } : i)
@@ -270,7 +304,7 @@ export function createRecords(deps: RecordDeps): Records {
 
   async function fromRecord(a: MachineAgent, file: string, since: () => Promise<number | null>): Promise<Chat> {
     const { size, mtimeMs: at, ino } = await stat(file), last = kept.get(a.id), same = last?.file === file && last.ino === ino ? last : undefined
-    if (same?.size === size && same.at === at) return same.chat
+    if (same?.size === size && same.at === at && !await judge(a, file, same.talk, since)) return same.chat
     const f = await open(file, 'r')
     try {
       let known = same && size >= same.end && size - same.end <= LINE_MAX ? same : undefined
@@ -287,6 +321,7 @@ export function createRecords(deps: RecordDeps): Records {
         const { parts, from, end } = await lastLines(f, size, start)
         known = { file, ino, size, at, end, tie: Buffer.alloc(0), talk: await talkOf(a, parts, from, start, since), more: from > 0, chat: { source: 'record', items: [] } }
       }
+      await judge(a, file, known.talk, since)
       Object.assign(known, { size, at, tie: await bytes(f, Math.max(0, known.end - 64), Math.min(64, known.end)), chat: await marked(a, f, file, known.talk, known.talk.items(), known.more) })
       kept.delete(a.id)
       kept.set(a.id, known)

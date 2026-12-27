@@ -21,7 +21,7 @@ await build({
   entryPoints: { vendor: 'src/workspace/renderer/app.tsx' },
   entryNames: 'app', outdir: out, bundle: true, format: 'iife', platform: 'browser', target: 'chrome140',
   jsx: 'automatic', minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'linked',
-  assetNames: 'vendor', loader: { '.woff2': 'dataurl' }
+  assetNames: 'vendor', loader: { '.woff2': 'dataurl', '.png': 'dataurl' }
 })
 // app.css from esbuild holds only xterm's styles: keep it and append Tailwind's output.
 const { readFileSync, writeFileSync } = await import('node:fs')

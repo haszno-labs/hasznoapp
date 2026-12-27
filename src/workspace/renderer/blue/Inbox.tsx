@@ -1,10 +1,12 @@
 // What waits for the owner outside the current conversation: other agents' questions, and "Ma" on the first screen.
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, History, Lightbulb, MessageCircleQuestion, Smartphone, X, type LucideIcon } from 'lucide-react'
+import { spentLine } from '../../spent'
 import type { BlueState, BlueSuggestion, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
-import { changedPages, day, hasChanges, pageName, PHONE_LINK, type TodayItem } from './model'
+import { runTitle } from '../../timed-drafts'
+import { changedPages, day, hasChanges, outcome, pageName, PHONE_LINK, type TodayItem } from './model'
 import { Btn, IconBtn, type OnError } from './parts'
 
 /** The open questions of the owner's other agents; empty while the whole-computer switch is off. */
@@ -48,7 +50,7 @@ export function Today({ items, more, state, waiting, disabled, onMachine, onPast
   const suggestion = (s: BlueSuggestion): ReactNode => <Item key={s.id} icon={Lightbulb} tone="text-identity-fg">
     <Text><p dir="auto" className="font-medium">{s.title}</p>
       <p dir="auto" className="mt-0.5 text-muted-foreground">{s.why}</p>
-      <details open className="text-xs text-muted-foreground"><summary className="min-h-11 cursor-pointer content-center">{[s.shop, s.page && pageName(s.page)].filter(Boolean).join(' · ') || 'Egész webshop'} · pontos feladat</summary>
+      <details open className="text-xs text-muted-foreground"><summary className="min-h-11 cursor-pointer content-center">{[s.store?.name ?? s.shop, s.page && pageName(s.page)].filter(Boolean).join(' · ') || 'Egész webshop'} · pontos feladat</summary>
         <p dir="auto" className="whitespace-pre-wrap select-text">{s.task}</p></details></Text>
     <div className="ml-auto flex gap-1"><Btn disabled={disabled} onClick={() => act(s.id, true)}>Csináld meg</Btn>
       <IconBtn label="Nem kell" onClick={() => act(s.id, false)}><X /></IconBtn></div>
@@ -67,8 +69,9 @@ export function Today({ items, more, state, waiting, disabled, onMachine, onPast
         </Item>
           : item.kind === 'suggestion' ? suggestion(item.suggestion)
             : <Item key="last" icon={History}>
-              <Text><p dir="auto" className="line-clamp-2 font-medium">{item.run.survey ? 'Webshop átnézése' : item.run.goal}</p>
-                <p className="text-muted-foreground">Legutóbb, {day(item.run.createdAt)} · {item.run.state === 'finished' ? 'Kész' : 'Leállítva'}{hasChanges(item.run) && ` · ${item.run.draft!.undone ? 'visszavonva' : `módosult: ${changedPages(item.run).map(pageName).join(', ')}`}`}</p></Text>
+              <Text><p dir="auto" className="line-clamp-2 font-medium">{runTitle(item.run)}</p>
+                <p className="text-muted-foreground">Legutóbb, {day(item.run.createdAt)} · {outcome(item.run)}{hasChanges(item.run) && ` · ${item.run.draft!.undone ? 'visszavonva' : `módosult: ${changedPages(item.run).map(pageName).join(', ')}`}`}</p>
+                <p className="text-xs text-muted-foreground">{spentLine(item.run.spent)}</p></Text>
               <Btn quiet onClick={() => onPast(item.run.id)} className="ml-auto">Megnyitom<ArrowRight aria-hidden /></Btn>
             </Item>)}
       {all && more.map(suggestion)}

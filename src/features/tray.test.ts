@@ -57,6 +57,12 @@ test('parseTodaySummary accepts only a well-formed answer', () => {
   assert.equal(parseTodaySummary({ error: 'Bejelentkezés szükséges' }), null)
 })
 
+test('a member who may not see the revenue gets the orders only, not 0 Ft', () => {
+  const s = parseTodaySummary({ day: '2026-12-18', orders: 3, totalGross: 0, revenueHidden: true })
+  assert.deepEqual(s, { orders: 3, totalGross: null })
+  assert.equal(todayStatsLabel(s!), 'Ma: 3 rendelés')
+})
+
 test('todayStatsLabel keeps the noun singular after a number', () => {
   assert.equal(todayStatsLabel({ orders: 1, totalGross: 4990 }), 'Ma: 1 rendelés · 4 990 Ft')
   assert.equal(todayStatsLabel({ orders: 3, totalGross: 1234567 }), 'Ma: 3 rendelés · 1 234 567 Ft')

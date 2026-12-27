@@ -1,5 +1,7 @@
 // A panel's own conversation as the owner's phone shows it: what may stand in it, and what is taken out of its words before
 // they leave the computer. Its words come from the program's own record (record.ts), or from its screen.
+import type { BlueCommand } from '../../types'
+import { FILE_KEY } from './edited-file'
 import { short } from './far'
 import { oneLine, visible } from './logic'
 import { hideSecrets } from './machine'
@@ -8,14 +10,18 @@ import { hideMore, homeless } from './secrets'
 export type ChatItem = { /** The same between two readings. */ id: string; at?: string } & (
   | { kind: 'owner' | 'blue' | 'agent' | 'screen'; text: string }
   | ChatTool)
-export interface ChatTool { kind: 'tool'; tool: string; title: string; state: 'working' | 'done' | 'failed'; /** Lines. */ added?: number; removed?: number; input?: string; output?: string }
+export interface ChatTool { kind: 'tool'; tool: string; title: string; state: 'working' | 'done' | 'failed'; /** Lines. */ added?: number; removed?: number; input?: string; output?: string
+  /** Of an edit of one file (edited-file.ts): never the way there. */ file?: string; folder?: string
+  /** A helper that has edited files, or may have. */ helpers?: true }
 export interface Chat { source: 'record' | 'screen'; /** Oldest first. */ items: ChatItem[]; /** Earlier ones were left out. */ more?: true
-  /** …and can be asked for with this mark (record.ts). */ before?: string }
+  /** …and can be asked for with this mark (record.ts). */ before?: string;
+  /** What the owner can run there with a slash (commands.ts); only for a server that takes it. */ commands?: BlueCommand[] }
 
 export const ITEMS_MAX = 200
 /** Of the whole chat as JSON, in bytes; the server takes a little more. */
 export const CHAT_MAX = 96 * 1024
 export const TEXT_MAX = { owner: 4000, blue: 4000, agent: 8000, screen: 6000, tool: 80, title: 200, input: 600, output: 1500 }
+const FOLDER_MAX = 60
 const LINES_MAX = 1_000_000
 
 /** So much more than what may go is looked at: hiding keys and paths makes a text shorter. */
@@ -32,7 +38,7 @@ export function wholeWords(t: string): string {
   const after = (...signs: string[]): number => Math.max(...signs.map((c) => t.lastIndexOf(c))) + 1
   return t.slice(0, after(' ', '\n') || after('"', "'", ',', ';', '{', '}'))
 }
-const hidden = (t: string): string => short(homeless(hideSecrets(hideMore(t.replace(RUN, (r) => /\d/.test(r) && /[a-z]/i.test(r) ? '[elrejtve]' : `${r.slice(0, 100)}…`))))).trimEnd()
+const hidden = (t: string): string => homeless(short(hideSecrets(hideMore(t.replace(RUN, (r) => /\d/.test(r) && /[a-z]/i.test(r) ? '[elrejtve]' : `${r.slice(0, 100)}…`))))).trimEnd()
 /** A text as it may leave: no control characters, no key, no folder. Lines and Markdown stay; one that was cut ends with a sign.
  *  end: so much of its end is kept too, with the sign between the two. */
 export function words(text: string, max: number, end = 0): string {
@@ -71,9 +77,13 @@ function cleanOne(item: ChatItem): ChatItem | null {
   const title = oneLine(words(item.title, TEXT_MAX.title)).trim()
   const [input, output] = [words(item.input ?? '', TEXT_MAX.input), words(item.output ?? '', TEXT_MAX.output, OUTPUT_END)]
   const [added, removed] = [lines(item.added), lines(item.removed)]
-  return { ...head, kind: 'tool', tool: toolName(item.tool), title, state: item.state, ...(added === undefined ? {} : { added }), ...(removed === undefined ? {} : { removed }),
+  const folder = oneLine(words(item.folder ?? '', FOLDER_MAX)).trim()
+  return { ...head, kind: 'tool', tool: toolName(item.tool), title, state: item.state, ...(item.file && FILE_KEY.test(item.file) ? { file: item.file, ...(folder && !/[/\\]/.test(folder) ? { folder } : {}) } : {}), ...(item.helpers ? { helpers: true } : {}), ...(added === undefined ? {} : { added }), ...(removed === undefined ? {} : { removed }),
     ...(input && input.trim() !== title ? { input } : {}), ...(output ? { output } : {}) }
 }
+
+/** For a server that does not know these fields yet: it would refuse the whole chat. */
+export const withoutFiles = (chat: Chat): Chat => ({ ...chat, items: chat.items.map((i) => { if (i.kind !== 'tool') return i; const { file: _file, folder: _folder, helpers: _helpers, ...rest } = i; return rest }) })
 
 /** Cleans what fitChat will need, so that it finds all of it done: `pause` lets the app's other work go on in between. */
 export async function cleanFirst(raw: readonly ChatItem[], pause: () => Promise<void> | null): Promise<void> {
@@ -108,7 +118,7 @@ export function fitChat(source: Chat['source'], raw: readonly ChatItem[], more =
 
 /** What stands on the panel's screen, its end. */
 export function screenChat(screen: string): Chat {
-  const text = short(homeless(hideMore(plain(screen)))).replace(/^(?: *\n)+/, '').trimEnd()
+  const text = homeless(short(hideMore(plain(screen)))).replace(/^(?: *\n)+/, '').trimEnd()
   const end = text.length > TEXT_MAX.screen ? text.slice(-TEXT_MAX.screen).replace(/^[^\n]*\n/, '').replace(/^[\udc00-\udfff]/, '') : text
   return { source: 'screen', items: end.trim() ? [{ id: 'screen', kind: 'screen', text: end }] : [] }
 }

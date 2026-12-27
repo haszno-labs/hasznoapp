@@ -8,13 +8,14 @@ import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
 import { BlueMark, moodOf, type Mood } from './BlueMark'
 import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
-import { clock, hasChanges, turns, whoName } from './model'
+import { clock, hasChanges, outcome, turns, whoName } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, ContextLine, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
 import { Ideas } from './Ideas'
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot, Shots } from './Shot'
+import { Spent } from './Spent'
 import { StartCard } from './StartCard'
 import { Tidy } from './Tidy'
 import { Workflow } from './Workflow'
@@ -68,9 +69,9 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const messages = finished && run.summary ? run.messages.filter((m) => !(m.from === 'blue' && m.to === 'owner' && !m.picture && m.text === run.summary)) : run.messages
   const goalShown = messages.some((m) => m.from === 'owner' && m.text === run.goal)
   const talk = turns(messages)
-  const now = unborn ? unborn.kind === 'none' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
-    : finished ? run.survey ? 'Átnézte a webshopod' : 'Kész'
-      : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' || run.workflow?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
+  const now = unborn ? unborn.kind === 'none' || unborn.kind === 'tools' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
+    : finished ? run.drafts ? outcome(run) : run.survey ? 'Átnézte a webshopod' : 'Kész'
+      : run.drafts ? 'Időzített feladaton dolgozik, csak vázlatot menthet' : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' || run.workflow?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
   const mood = alive ? moodOf(state) : 'rest'
   const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 
@@ -114,6 +115,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                       {answer && <CopyAnswer text={answer} />}
                       {last && finished && <ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} />}
                     </div>}
+                    {last && finished && <Spent spent={run.spent} />}
                   </article>
                 </div>
               })}
@@ -139,8 +141,8 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
         {run.prompts.map((p) => <Btn key={p} quiet title="Az üzenetmezőbe teszi, nem küldi el" className="h-auto! py-2 text-left whitespace-normal ring-1 ring-input [overflow-wrap:anywhere]"
           onClick={() => { setText((t) => t.trim() ? `${t.trimEnd()}\n${p}` : p); box.current?.focus() }}>{p}</Btn>)}
       </div>}
-      {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1}
-        placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.shop}</span></Composer>}
+      {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1} commands={() => api.blue.commands(null)}
+        placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.store?.name ?? run.shop}</span></Composer>}
     </div>
   </>
 }

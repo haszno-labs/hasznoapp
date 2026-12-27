@@ -1,5 +1,5 @@
 // What BLUE keeps, asks to keep and tells in the morning: texts and small rules; no React here.
-import type { BlueDigest, BlueDigestItem, BlueHistoryHit, BlueMemory, BlueRule, BlueShop, BlueState, BlueSuggestion, BlueWaiting } from '../../types'
+import type { BlueDigest, BlueDigestItem, BlueHistoryHit, BlueMemory, BlueRule, BlueSchedule, BlueScheduleInput, BlueShop, BlueState, BlueSuggestion, BlueWaiting } from '../../types'
 import { today, type TodayItem } from './model'
 
 export interface DigestPart { key: keyof BlueDigest; title: string; items: BlueDigestItem[] }
@@ -15,7 +15,7 @@ export function firstScreen(state: BlueState, waiting: readonly BlueWaiting[]): 
   })
   const said = parts.flatMap((p) => p.items)
   const agents = new Set(said.filter((i) => i.kind === 'agent').map((i) => i.id))
-  const runs = new Set(said.filter((i) => i.kind === 'run' || i.kind === 'failed').map((i) => i.id))
+  const runs = new Set(said.filter((i) => i.kind === 'run' || i.kind === 'draft' || i.kind === 'failed').map((i) => i.id))
   const { items, more } = today(state, waiting.length)
   return { parts, more, items: items.filter((i) => !(i.kind === 'waiting' && waiting.every((w) => agents.has(w.id))) && !(i.kind === 'last' && runs.has(i.run.id))) }
 }
@@ -48,6 +48,24 @@ export function daysText(days: readonly number[]): string {
 }
 export const toggleDay = (days: readonly number[], day: number): number[] =>
   days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b)
+
+export const NEW_SCHEDULE: BlueScheduleInput = { title: '', task: '', shop: null, days: [1, 2, 3, 4, 5], time: '08:00', drafts: false }
+export const scheduleInput = ({ title, task, shop, days, time, drafts }: BlueSchedule): BlueScheduleInput => ({ title, task, shop, days, time, drafts })
+/** The owner's yes to drafts is for the words and the webshop they read with it: with either changed it is taken back, and asked again.
+ *  Naming the webshop where none stood yet only completes it. */
+export const editSchedule = (old: BlueScheduleInput, change: Partial<BlueScheduleInput>): BlueScheduleInput => {
+  const next = { ...old, ...change }
+  return change.drafts === undefined && (next.task !== old.task || (next.shop !== old.shop && old.shop !== null)) ? { ...next, drafts: false } : next
+}
+/** Saying it. Drafts go to one webshop by name, never to whichever is the default one that night: the only one is filled in, of more the owner picks. */
+export const allowDrafts = (old: BlueScheduleInput, shops: readonly BlueShop[]): BlueScheduleInput => ({ ...old, drafts: true, shop: old.shop ?? (shops.length === 1 ? shops[0].slug : null) })
+
+/** A field that saves when it is left. base: what it held when it was last the same as what is kept. */
+export interface KeptField { text: string; base: string }
+/** What is kept has changed elsewhere: the field shows it, unless the owner is writing in it. */
+export const followKept = (f: KeptField, kept: string): KeptField => f.text === f.base ? { text: kept, base: kept } : f
+/** Only what the owner has written there; null: nothing, so what is kept stays. */
+export const toKeep = (f: KeptField): string | null => f.text.trim() === f.base.trim() ? null : f.text
 
 /** The shop a timed task names, unless it is the only one there is to name. */
 export function scheduleShop(shop: string | null, shops: readonly BlueShop[]): string | null {

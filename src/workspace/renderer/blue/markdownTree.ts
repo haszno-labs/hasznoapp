@@ -3,11 +3,14 @@
 export type Inline =
   | { t: 'text'; v: string }
   | { t: 'code'; v: string }
+  /** The name of a program in a sentence, only from withPrograms(). */
+  | { t: 'program'; kind: 'claude' | 'codex'; v: string }
   | { t: 'strong' | 'em' | 'del'; c: Inline[] }
   /** href: null when the address may not be opened; url is what is shown. */
   | { t: 'link'; href: string | null; url: string; c: Inline[] }
 
 export type Align = 'left' | 'center' | 'right' | null
+export type NoteKind = 'important' | 'warning' | 'next'
 export type Block =
   | { t: 'p'; c: Inline[] }
   | { t: 'h'; level: number; c: Inline[] }
@@ -16,6 +19,8 @@ export type Block =
   | { t: 'list'; ordered: boolean; start: number; items: Block[][] }
   | { t: 'table'; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { t: 'hr' }
+  /** A line the owner must not miss, only from withNotes(). */
+  | { t: 'note'; kind: NoteKind; c: Inline[] }
 
 const MAX_DEPTH = 8
 const MAX_COLUMNS = 24
@@ -216,8 +221,30 @@ function closingParen(s: string, from: number): number {
   return -1
 }
 
-const plain = (c: Inline[]): string => c.map((n) => n.t === 'text' || n.t === 'code' ? n.v : n.t === 'link' ? n.url : plain(n.c)).join('')
+const plain = (c: Inline[]): string => c.map((n) => n.t === 'text' || n.t === 'code' || n.t === 'program' ? n.v : n.t === 'link' ? n.url : plain(n.c)).join('')
 export const textOf = plain
+
+/** "Codex" and "Claude Code" as words of a sentence, also with an ending ("Codexet", "Codex-ügynök"); not in a path, an address or a file's name. */
+const PROGRAM = /(?<![\p{L}\p{N}_./\\@#-])(Codex|Claude[ \u00a0]Code)(?:\p{Ll}{0,8})(?![\p{L}\p{N}_/\\@]|\.[\p{L}\p{N}])/gu
+function named(nodes: Inline[]): Inline[] {
+  return nodes.flatMap((n): Inline[] => {
+    if (n.t === 'strong' || n.t === 'em' || n.t === 'del') return [{ ...n, c: named(n.c) }]
+    if (n.t !== 'text') return [n]
+    const out: Inline[] = []
+    let from = 0
+    for (const m of n.v.matchAll(PROGRAM)) {
+      if (m.index > from) out.push({ t: 'text', v: n.v.slice(from, m.index) })
+      out.push({ t: 'program', kind: m[1] === 'Codex' ? 'codex' : 'claude', v: m[0] })
+      from = m.index + m[0].length
+    }
+    return from ? [...out, ...(from < n.v.length ? [{ t: 'text' as const, v: n.v.slice(from) }] : [])] : [n]
+  })
+}
+/** The same answer with the names of the programs marked; code and links stay as they are. */
+export function withPrograms(blocks: Block[]): Block[] {
+  return blocks.map((b): Block => b.t === 'p' || b.t === 'h' || b.t === 'note' ? { ...b, c: named(b.c) } : b.t === 'quote' ? { ...b, c: withPrograms(b.c) }
+    : b.t === 'list' ? { ...b, items: b.items.map(withPrograms) } : b.t === 'table' ? { ...b, head: b.head.map(named), rows: b.rows.map((r) => r.map(named)) } : b)
+}
 
 interface Open { at: number; mark: string }
 
@@ -330,6 +357,40 @@ export function inline(s: string): Inline[] {
   }
   flush()
   return out
+}
+
+const NOTES: Record<string, NoteKind> = { fontos: 'important', important: 'important', figyelem: 'warning', warning: 'warning', 'következő lépés': 'next', 'next step': 'next' }
+/** "**Fontos:** …" at the start of a line: the sign may stand in the bold or right behind it. */
+function noteOf(line: Inline[]): NoteKind | null {
+  const [first, second] = line
+  if (first?.t !== 'strong' || !second) return null
+  const label = textOf(first.c).trim(), rest = textOf(line.slice(1))
+  if (!label.endsWith(':') && !rest.startsWith(':')) return null
+  return rest.replace(/^:/, '').trim() ? NOTES[label.replace(/:$/, '').toLowerCase()] ?? null : null
+}
+/** The same answer with those lines as blocks of their own; every word stays. */
+export function withNotes(blocks: Block[]): Block[] {
+  return blocks.flatMap((b): Block[] => {
+    if (b.t !== 'p') return [b]
+    const lines: Inline[][] = [[]]
+    for (const n of b.c) {
+      const [first, ...more] = n.t === 'text' ? n.v.split('\n') : []
+      if (first === undefined) lines.at(-1)!.push(n)
+      else {
+        if (first) lines.at(-1)!.push({ t: 'text', v: first })
+        for (const v of more) lines.push(v ? [{ t: 'text', v }] : [])
+      }
+    }
+    if (!lines.some(noteOf)) return [b]
+    const out: Block[] = []
+    for (const line of lines) {
+      const kind = noteOf(line), last = out.at(-1)
+      if (kind) out.push({ t: 'note', kind, c: line })
+      else if (last?.t === 'p') last.c.push({ t: 'text', v: '\n' }, ...line)
+      else if (line.length) out.push({ t: 'p', c: [...line] })
+    }
+    return out
+  })
 }
 
 export interface Token { k: '' | 'str' | 'com' | 'kw'; v: string }

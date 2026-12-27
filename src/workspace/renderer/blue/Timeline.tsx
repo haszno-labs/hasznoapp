@@ -1,12 +1,13 @@
 // "Idővonal": the days backwards, on each what happened in which conversation and who did it.
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, ListChecks, MessageSquare, Save, Search, type LucideIcon } from 'lucide-react'
+import { runTitle } from '../../timed-drafts'
 import type { BlueHistoryHit, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { COLUMN } from './Conversation'
 import { otherHits } from './notes'
-import { clock, day } from './model'
+import { clock, day, outcome } from './model'
 import { Btn, Flags, TopBar } from './parts'
 import { timeline, type Happening, type Talk } from './timelineDays'
 
@@ -83,8 +84,8 @@ function TalkItem({ talk, searching, onOpen }: { talk: Talk; searching: boolean;
     <span aria-hidden className={cx('absolute top-[18px] -left-[4.5px] size-2 rounded-full', running ? 'bg-identity motion-safe:animate-pulse' : run.state === 'finished' ? 'bg-ok' : 'bg-muted-foreground')} />
     <button type="button" onClick={onOpen} className="group -mx-2 flex min-h-11 w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-2 text-left hover:bg-secondary">
       <span className="min-w-0 flex-1">
-        <span dir="auto" className="line-clamp-2 text-read leading-6 font-medium [overflow-wrap:anywhere]">{run.survey ? 'Webshop átnézése' : run.goal}</span>
-        <span className="block text-xs text-muted-foreground">{clock(talk.at)} · {running ? 'Most dolgozik' : run.state === 'stopped' ? 'Leállítva' : 'Kész'}</span>
+        <span dir="auto" className="line-clamp-2 text-read leading-6 font-medium [overflow-wrap:anywhere]">{runTitle(run)}</span>
+        <span className="block text-xs text-muted-foreground">{clock(talk.at)} · {running ? 'Most dolgozik' : outcome(run)}</span>
       </span>
       <ArrowRight aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" /><span className="sr-only">Beszélgetés megnyitása</span>
     </button>

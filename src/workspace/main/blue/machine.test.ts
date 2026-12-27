@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
+import { whyOf } from './sent'
 
 test('Codex is told to keep its conversation to itself only when it knows how', { skip: process.platform === 'win32' ? 'no such shells on Windows' : false }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'hcodex-')), file = path.join(dir, 'codex')
@@ -455,7 +456,7 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const shell = program('shell', `while [ "$1" = -l ] || [ "$1" = -i ]; do shift; done\nif [ "$1" = -c ]; then PATH="${box}:/usr/bin:/bin"; export PATH; exec /bin/sh -c "$2"; fi\nexec cat`)
   // The stand-in: in a folder with a "screen" file it shows that (after the first key what "after" holds) and notes every key; with "exit" it refuses to start.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; if [ -f after ]; then dd bs=1 count=1 >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; cat >> keys; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; if [ -f after ]; then dd bs=1 count=1 >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; if [ -f once ]; then dd bs=1 count=1 >> keys 2>/dev/null; stty sane; printf '\\033[2J\\033[H'; else cat >> keys; fi; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
   const fcc = program('fcc-worker', `[ "$1" = status ] && echo "w-1  running  [kimi] Feladat"`)
   const env = { PATH: process.env.PATH ?? '', HOME: box, SHELL: shell }
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()
@@ -493,6 +494,10 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
     assert.equal(on('display-message', '-p', '-t', 'a:', '#{window_index}'), '0')
 
+    // A task that begins with a slash is words, not a command of the program.
+    const slashed = await m.open({ ...task, folder: '~/work', task: '/deploy éles' })
+    await until(async () => (await m.read(slashed.id)).includes('KAPTAM:Task: /deploy éles'))
+    await m.close(slashed.id)
     // One the owner started: BLUE cannot close it.
     const owners = await m.open({ ...task, folder: '~/work', owners: true })
     assert.equal(owners.own, undefined)
@@ -529,10 +534,23 @@ esac`)
     // A question or an ended program: the panel stays, and the error says what is there.
     folder('trust', 'Do you trust this folder?\n❯ 1. Yes\n  2. No')
     await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/)
+    // With somebody to tell, it is waited for: the owner's answer goes through the usual choice, then the task goes in, once.
+    writeFileSync(path.join(folder('answered', `${rule}${rule}\n Quick safety check: do you trust this folder?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`), 'once'), '')
+    let told = 0
+    const waits = m.open({ ...task, folder: '~/answered' }, undefined, () => { told++ })
+    await until(() => told > 0)
+    const trusting = (await m.waiting()).find((w) => w.kind === 'permission' && w.id.endsWith(on('list-windows', '-t', 'a', '-F', '#{pane_id} #{pane_current_path}').split('\n').find((l) => l.endsWith('/answered'))!.split(' ')[0]!))!
+    const prompt = await m.prompt(trusting.id)
+    assert.deepEqual(prompt?.options.map((x) => x.key), ['1', '2'])
+    await m.choose(trusting.id, '1', prompt!.text)
+    assert.equal((await waits).id, trusting.id)
+    await until(async () => (await m.read(trusting.id)).includes('KAPTAM:Első feladat'))
+    assert.deepEqual([told, readFileSync(path.join(box, 'answered', 'keys'), 'utf8')], [1, '1'])
+    await m.close(trusting.id)
     writeFileSync(path.join(folder('full'), 'exit'), '')
     await assert.rejects(m.open({ ...task, folder: '~/full' }), /program ended[^]*too many agents/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 4)
-    // Stopped while it waits: the caller hears that a panel is there. Refused before that: it hears that none is.
+    // Stopped while it waits: the caller hears that a panel is trusting. Refused before that: it hears that none is.
     let looks = 0
     const stopped = await m.open({ ...task, folder: '~/work' }, () => looks++ < 1).catch((err: unknown) => err)
     assert.ok(stopped instanceof PanelLeft && /^Stopped/.test(stopped.message))
@@ -621,7 +639,9 @@ esac`)
 
     // Two of the refused openings are still BLUE's; fill up to the limit.
     for (let i = 2; i < MAX_OWN_PANELS; i++) on('set-option', '-p', '-t', on('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'a:', 'cat'), '@haszno_blue', '1')
-    await assert.rejects(m.open({ ...task, folder: work }), /open already/)
+    await assert.rejects(m.open({ ...task, folder: work }), (err: Error) => /open already/.test(err.message) && whyOf(err) === 'many')
+    // Refused before that: what the phone may read about it.
+    await assert.rejects(m.open({ ...task, folder: '/' }), (err) => whyOf(err) === 'folder')
   } finally {
     try { on('kill-server') } catch { /* already gone */ }
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })

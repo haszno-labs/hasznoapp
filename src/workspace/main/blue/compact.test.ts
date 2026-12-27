@@ -63,7 +63,7 @@ test('the longest record fits into what Claude Code takes, with the newest words
     plan: { title: long('terv'), steps: many(6, () => ({ name: long('lépés'), agent: null, state: 'done', check: { ok: false, files: 1, text: '' } })) },
     ideas: { topic: long('téma'), state: 'done', startedAt: at(1), endedAt: at(2), thinkers: [], choosing: 'done', list: [] }, pulls: many(9, (n) => ({ repo: `${'a'.repeat(60)}/b`, number: n, title: '', state: 'open', additions: 0, deletions: 0, files: 0 })),
     messages: [...many(60, (i) => msg(i, 'owner', 'blue', long(`kérés-${i}-`))), ...many(60, (i) => msg(i, 'machine', 'blue', long('más'))), ...many(60, (i) => msg(i, 'blue', 'owner', long('válasz'))), ...many(30, (i) => msg(i, `w-${i}`, 'blue', long('jelentés'))), ...many(30, (i) => msg(i, 'blue', `w-${i}`, long('feladat'))), ...many(30, (i) => msg(i, `w-${i}`, 'owner', long(`oldal${i}`), { kind: 'save' }))] }
-  const t = blueBrief({ run, asks: many(12, (i) => ({ ...ASK, id: String(i), title: long(`kérdés ${i}`) }) as BlueAsk), saves: { versions: new Set(many(50, (i) => 100_000 + i)), articles: new Map(many(20, (i) => [`haszno_webshop_blog_save:${i}`, 'x'])) } })
+  const t = blueBrief({ run, asks: many(12, (i) => ({ ...ASK, id: String(i), title: long(`kérdés ${i}`) }) as BlueAsk), saves: { ...noSaves(), versions: new Set(many(50, (i) => 100_000 + i)), articles: new Map(many(20, (i) => [`haszno_webshop_blog_save:${i}`, 'x'])) } })
   assert.ok(t.length <= BRIEF_MAX && t.length > BRIEF_MAX * 0.8, String(t.length))
   for (const kept of ['"cél', 'kérés-59-', 'kérdés 11', 'Munkás 29', '100049', 'Plan "terv', 'you told the owner', 'left out)']) assert.ok(t.includes(kept), kept)
   assert.ok(!t.includes('kérés-0-'))
@@ -88,7 +88,8 @@ test('the hooks hand over the words and the record, and leave the activity alone
     // An older Claude Code knows these two; an event it does not know could cost it the whole file.
     assert.deepEqual(Object.keys(hooks), ['PreCompact', 'SessionStart'])
     assert.equal(hooks.SessionStart[0].matcher, 'compact')
-    const sh = (event: string): string => execFileSync('sh', ['-c', hooks[event][0].hooks[0].command], { encoding: 'utf8', input: '{}' })
+    // The command reads nothing: a text given to it could meet a shell that has ended already.
+    const sh = (event: string): string => execFileSync('sh', ['-c', hooks[event][0].hooks[0].command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
     writeFileSync(path.join(dir, 'compact.txt'), 'Tartsd meg.')
     writeBrief(dir, 'A rekord.')
     for (const activity of ['done', 'working']) {

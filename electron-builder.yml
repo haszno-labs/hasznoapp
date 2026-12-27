@@ -61,6 +61,8 @@ mac:
   # Ad hoc aláírással a hardened runtime nem töltené be az Electron keretrendszerét.
   hardenedRuntime: false
   extendInfo:
+    # Az értesítések gombjaihoz kell (Electron: NotificationAction); a rendszer ezenfelül aláírt appot kér hozzájuk.
+    NSUserNotificationAlertStyle: alert
     NSMicrophoneUsageDescription: A Haszno a mikrofont csak diktáláskor használja, miután rákattintottál.
 protocols:
   - name: Haszno

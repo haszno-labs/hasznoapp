@@ -27,7 +27,7 @@ function rig(disk: PhoneHandled[] = []) {
   const held: { at: number; key: string; signal: AbortSignal; end: (body: unknown, status?: number) => void }[] = []
   const ran: { id: string; written: PhoneHandled | undefined }[] = []
   // Declared before the loop that reads them.
-  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; takesMorePictures?: true; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; picture: { data: string; caption: string } | null } =
+  const knobs: { waits: boolean; key: string | null; goal: string; respond: (s: Sent) => Response | Promise<Response>; command: (c: PhoneCommand, alive: () => boolean) => Promise<void>; messages: PhoneView['messages']; takesFiles?: true; takesMorePictures?: true; more?: Partial<PhoneState>; panels?: PhoneState['panels']; questions?: PhoneState['questions']; tries?: PhoneState['tries']; workflow?: PhoneState['workflow']; app?: PhoneState['app']; ideas?: PhoneState['ideas']; pulls?: PhoneState['pulls']; work?: PhoneState['work']; repos?: PhoneState['repos']; commands?: PhoneState['commands']; picture: { data: string; caption: string } | null } =
     { waits: false, messages: [], picture: { data: 'AAAA', caption: 'Felirat' }, key: 'k1', goal: 'cél', respond: () => answer(), command: async () => undefined }
   const phone = createPhone({
     origin: 'https://haszno.test', name: 'gép',
@@ -49,7 +49,7 @@ function rig(disk: PhoneHandled[] = []) {
     }) as typeof fetch,
     now: () => now,
     later: (fn, ms) => { const timer = { at: now + ms, fn }; timers.push(timer); return () => { timers = timers.filter((x) => x !== timer) } },
-    view: async () => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.takesMorePictures ? { takesMorePictures: knobs.takesMorePictures } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}) }),
+    view: async (_key, listed) => ({ status: 'running', shop: null, goal: knobs.goal, summary: null, agents: [], messages: knobs.messages, approvals: 0, asks: [], ...knobs.more, ...(knobs.panels ? { panels: knobs.panels } : {}), ...(knobs.questions ? { questions: knobs.questions } : {}), ...(knobs.tries ? { tries: knobs.tries } : {}), ...(knobs.takesFiles ? { takesFiles: knobs.takesFiles } : {}), ...(knobs.takesMorePictures ? { takesMorePictures: knobs.takesMorePictures } : {}), ...(knobs.workflow ? { workflow: knobs.workflow } : {}), ...(knobs.app ? { app: knobs.app } : {}), ...(knobs.ideas ? { ideas: knobs.ideas } : {}), ...(knobs.pulls ? { pulls: knobs.pulls } : {}), ...(knobs.work ? { work: knobs.work } : {}), ...(knobs.repos ? { repos: knobs.repos } : {}), ...(listed && knobs.commands ? { commands: knobs.commands } : {}) }),
     picture: () => knobs.picture,
     shops: async () => { throw new Error('no list today') },
     command: async (c, alive) => { ran.push({ id: c.id, written: disk.find((h) => h.id === c.id) }); await knobs.command(c, alive) },
@@ -258,6 +258,38 @@ test('a server that lacks only the newest field keeps the older ones, and hears 
   t.respond = () => answer()
   await t.pass(3_600_000)
   assert.equal(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.pairsAgain, true)
+})
+
+test('a server that does not know the answer „none of my shops” yet gets all the rest', async () => {
+  const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
+  older.more = { takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }] }
+  older.respond = (s) => s.body.state && 'takesNoShop' in s.body.state ? new Response('{}', { status: 400 }) : answer()
+  await older.on()
+  await older.pass(10)
+  const { state } = older.sent.at(-1)!.body
+  assert.deepEqual([state!.takesNoShop, state!.takesStores, state!.store, state!.takesFixes, state!.fixes?.length, older.phone.status().link], [undefined, true, store, true, 1, 'connected'])
+})
+
+test('a server that does not know the ends of the fixes yet gets all the rest', async () => {
+  const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
+  older.more = { takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }] }
+  older.messages = [{ id: A, at: '2026-12-25T10:00:00.000Z', from: 'owner', kind: 'message', text: 'Szia' }]
+  older.respond = (s) => s.body.state && 'fixes' in s.body.state ? new Response('{}', { status: 400 }) : answer()
+  await older.on()
+  await older.pass(10)
+  const { state } = older.sent.at(-1)!.body
+  assert.deepEqual([state!.fixes, state!.messages.map((m) => [m.id, m.text]), state!.takesFixes, state!.store, older.phone.status().link], [undefined, [[undefined, 'Szia']], true, store, 'connected'])
+})
+
+test('a server that does not know connected stores yet gets all the rest', async () => {
+  const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
+  older.panels = [{ name: 'Ablak', state: 'working' }]
+  older.more = { takesStores: true, store }
+  older.respond = (s) => s.body.state && ('takesStores' in s.body.state || 'store' in s.body.state) ? new Response('{}', { status: 400 }) : answer()
+  await older.on()
+  await older.pass(10)
+  const { state } = older.sent.at(-1)!.body
+  assert.deepEqual([state!.takesStores, state!.store, !!state!.panels, state!.pairsAgain, older.phone.status().link], [undefined, undefined, true, true, 'connected'])
 })
 
 test('a server that does not know the times and the stop buttons yet keeps the names, the projects and the last lines', async () => {
@@ -738,6 +770,68 @@ test('without a write key nothing is asked', async () => {
   assert.deepEqual([t.sent.length, t.phone.status().link], [0, 'nokey'])
 })
 
+test('a slash command is taken in its own shape only, on one line', () => {
+  const of = (text: unknown, ask: unknown = B): PhoneCommand | null => parseCommand({ id: A, kind: 'slash', text, shop: null, ask })
+  assert.deepEqual(of('/dep  éles  most '), { id: A, kind: 'slash', text: '/dep éles  most', shop: null, ask: B })
+  assert.deepEqual(of('/dep\néles\tmost'), { id: A, kind: 'slash', text: '/dep éles most', shop: null, ask: B })
+  assert.deepEqual(of('/plug:deep:er', null), { id: A, kind: 'slash', text: '/plug:deep:er', shop: null, ask: null })
+  assert.equal(of(`/dep ${'x'.repeat(2000)}`)?.text.length, 2005)
+  for (const no of ['dep', '', ' ', '/', '/ dep', '/../x', '/dep\u001b[A', '/dep\u0003', `/dep ${'x'.repeat(2100)}`, 5, null]) assert.equal(of(no), null, String(no))
+  for (const no of [undefined, 'x', 5, false]) assert.equal(parseCommand({ id: A, kind: 'slash', text: '/dep', shop: null, ask: no }), null)
+})
+
+const RECIPE = { name: 'esti-zaras', what: 'Zárd le a napot.', from: 'recipe' as const }
+test('the list of commands goes only to a server that has said it takes it, and then at once', async () => {
+  const t = rig()
+  t.commands = [RECIPE]
+  await t.on()
+  await t.pass(10_000)
+  assert.ok(t.sent.length > 2 && t.sent.every((s) => !s.body.state?.commands))
+  const before = t.sent.length
+  t.respond = () => new Response(JSON.stringify({ commands: [], pollSeconds: 3, slash: true }), { status: 200 })
+  await t.pass(3000)
+  assert.equal(t.sent.length, before + 2)
+  assert.deepEqual(t.sent.at(-1)!.body.state!.commands, [RECIPE])
+  await t.pass(3000)
+  assert.equal(t.sent.at(-1)!.body.state, undefined)
+  // Another key may talk to another server.
+  t.key = 'k2'
+  t.respond = () => answer()
+  await t.pass(10_000)
+  assert.ok(t.sent.filter((s) => s.key === 'k2').every((s) => !s.body.state?.commands))
+})
+
+test('while an old and a new server answer in turn, a refused list costs nothing else', async () => {
+  const t = rig()
+  t.commands = [RECIPE]
+  t.panels = [{ name: 'Ablak', state: 'working' }]
+  t.respond = (s) => s.body.state?.commands ? new Response('{}', { status: 400 }) : new Response(JSON.stringify({ commands: [], pollSeconds: 3, slash: true }), { status: 200 })
+  await t.on()
+  await t.pass(5000)
+  assert.equal(t.phone.status().link, 'connected')
+  const last = t.sent.filter((s) => s.body.state).at(-1)!.body.state!
+  assert.deepEqual([last.commands, last.panels?.length, last.pairsAgain], [undefined, 1, true])
+  assert.ok(t.sent.length < 12)
+})
+
+test('a stop overtakes what BLUE was to run, not what an agent was', async () => {
+  const t = rig()
+  let release!: () => void
+  t.command = (c) => c.kind === 'slash' && c.id === A ? new Promise((done) => { release = done }) : Promise.resolve()
+  const slash = (n: string, ask: string | null): object => ({ id: `${A.slice(0, -1)}${n}`, kind: 'slash', text: '/dep', shop: null, ask })
+  t.respond = () => answer([slash('a', B), slash('1', B), slash('2', null), { id: `${A.slice(0, -1)}3`, kind: 'stop', text: '', shop: null }])
+  await t.on()
+  release()
+  await t.pass(10)
+  assert.deepEqual(t.disk.map((h) => [h.id.at(-1), h.ok]), [['a', true], ['1', true], ['2', false], ['3', true]])
+})
+
+test('a state that is too big goes without the list of commands before anything is lost', () => {
+  const messages = Array.from({ length: 30 }, (_, i) => ({ at: 'x', from: 'BLUE', kind: 'message' as const, text: `${i} ${'a'.repeat(1900)}` }))
+  const state = fitState({ status: 'running', shop: null, goal: 'x', summary: null, agents: [], messages, approvals: 0, asks: [], commands: Array.from({ length: 40 }, (_, i) => ({ name: `c${i}`, what: 'á'.repeat(100), from: 'skill' as const })) }, [])
+  assert.deepEqual([state.commands, state.messages.length], [undefined, 30])
+})
+
 test('a malformed command is no command', () => {
   for (const c of [null, 'x', {}, { id: 'x', kind: 'say', text: 'a', shop: null }, { id: A, kind: 'publish', text: 'a', shop: null }, { id: A, kind: 'say', text: '  ', shop: null }, { id: A, kind: 'say', text: 'a', shop: '../x y' }, { id: A, kind: 'say', text: 'a' },
     { id: A, kind: 'answer', text: 'yes', shop: null, ask: null }, { id: A, kind: 'answer', text: 'talán', shop: null, ask: B }]) {
@@ -840,6 +934,16 @@ test('a picture goes up beside the sync, and the state names it only once the se
   assert.equal(t.sent.filter(isPicture).length, 1)
 })
 
+test('pictures go with a store and with none of the shops; a slash and a fix with a picture are refused aloud', () => {
+  const base = { id: A, text: 'Ilyen', shop: null }, with2 = { picture: true, pictures: [B] }, store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu', platform: 'unas' }
+  for (const more of [{ store }, { noShop: true }]) assert.deepEqual(parseCommand({ ...base, kind: 'say', ...more, ...with2 }), { ...base, kind: 'say', ...more, picture: true, pictures: [B.toLowerCase()] })
+  const fix = { action: 'site-pelda.hu', kind: 'site', domain: 'pelda.hu' }
+  for (const c of [{ ...base, kind: 'fix', fix }, { ...base, kind: 'slash', text: '/compact', ask: null }]) {
+    assert.equal('pictures' in parseCommand(c)!, false)
+    for (const more of [{ picture: true }, with2, { pictures: [B] }]) assert.deepEqual(parseCommand({ ...c, ...more }), { ...parseCommand(c), pictures: null })
+  }
+})
+
 test('a message whose pictures are not in their shape does not go, and the phone hears so once', async () => {
   const t = rig()
   t.respond = (s) => answer(s.body.acks.length ? [] : [{ id: A, kind: 'say', text: 'Ilyen', shop: null, picture: true, pictures: ['x'] }])
@@ -848,6 +952,16 @@ test('a message whose pictures are not in their shape does not go, and the phone
   const acks = t.sent.flatMap((s) => s.body.acks)
   assert.deepEqual([t.ran, acks.length, acks[0]!.id, acks[0]!.ok], [[], 1, A, false])
   assert.match(acks[0]!.error!, /^A képek hibásan érkeztek a géphez, ezért az üzenet nem ment át/)
+})
+
+test('a command that takes no picture says so, not that the picture was damaged', async () => {
+  const t = rig()
+  t.respond = (s) => answer(s.body.acks.length ? [] : [{ id: A, kind: 'slash', text: '/compact', shop: null, ask: null, picture: true }])
+  await t.on()
+  await t.pass(5000)
+  const acks = t.sent.flatMap((s) => s.body.acks)
+  assert.deepEqual([t.ran, acks.length, acks[0]!.ok], [[], 1, false])
+  assert.equal(acks[0]!.error, 'Ehhez nem küldhetsz képet, ezért nem indult el. Küldd el újra kép nélkül.')
 })
 
 test('a line about a picture that stays here never makes a message longer than the server takes', async () => {
@@ -924,6 +1038,36 @@ test('a server that knows one picture a message gets the first of each, no more 
   knows = true
   await t.pass(3_700_000)
   assert.deepEqual([idsIn(last()), last().body.state!.takesMorePictures], [[1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 14, 15, ...files].map(numbered), true])
+})
+
+test('several pictures and what came beside them: a server that lacks any mix of the newest fields gets all the others', async () => {
+  const store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }, two = [1, 2].map(numbered)
+  /** What each generation of the server knows, by the words only it has. */
+  const words: Record<string, (s: PhoneState) => boolean> = {
+    pictures: (s) => !!s.takesMorePictures || s.messages.some((m) => !!m.pictures),
+    noShop: (s) => !!s.takesNoShop,
+    fixes: (s) => !!s.fixes || s.messages.some((m) => !!m.id),
+    stores: (s) => !!s.takesStores || !!s.store,
+    takesFixes: (s) => !!s.takesFixes,
+    files: (s) => !!s.takesFiles,
+    terminal: (s) => s.permissions?.terminal !== undefined
+  }
+  const names = Object.keys(words)
+  for (let mix = 0; mix < 2 ** names.length; mix++) {
+    const lacks = names.filter((_, i) => mix & 2 ** i)
+    const t = rig()
+    t.takesMorePictures = true
+    t.takesFiles = true
+    t.more = { takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true } }
+    t.messages = [{ ...sentOnes(...two), id: two[0]! }]
+    const refuses = (s: Sent): boolean => !!s.body.state && lacks.some((n) => words[n]!(s.body.state!))
+    t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : refuses(s) ? new Response('{}', { status: 400 }) : answer()
+    await t.on()
+    await t.pass(60_000)
+    // What the server has in the end: the very last one may have been a try.
+    const last = t.sent.filter((s) => s.body.state && !refuses(s)).at(-1)!
+    assert.deepEqual([t.phone.status().link, names.filter((n) => !words[n]!(last.body.state!)), idsIn(last)], ['connected', lacks, lacks.includes('pictures') ? [two[0]] : two], lacks.join())
+  }
 })
 
 test('an older server without pictures (404) gets none for a while, and the phone gets a line; the rest goes on', async () => {
