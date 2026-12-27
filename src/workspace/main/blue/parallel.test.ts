@@ -120,6 +120,10 @@ test('BLUE is told to run independent tasks side by side and to end only when al
   assert.match(BLUE_TEAM_TOOLS.find((x) => x.name === 'finish_run')!.description, /^ALL of the owner's open tasks/)
 })
 
+test('BLUE does the clear part of a garbled message, comes back to the rest by itself, and takes no guess for a yes', () => {
+  for (const said of [bluePrompt('bolt'), bluePrompt(null, true)]) for (const part of [/Do the clear part at once/, /best guess in one short question/, /Közben rájöttem: …/, /A meaning you are not sure of is never a yes/]) assert.match(said, part)
+})
+
 test('an offered message is one clean, whole line, and never a yes, an outside address or a key', () => {
   const clean = (...v: unknown[]): string[] => cleanPrompts(v, 'https://haszno.test')
   assert.deepEqual(clean('  Nézd meg\n telefonon\u202e is ', 'Nézd meg telefonon is', 'Írj hozzá blogcikket', 'Olvaszd be a #1234-öt', 'Negyedik'), ['Nézd meg telefonon is', 'Írj hozzá blogcikket', 'Olvaszd be a #1234-öt'])
