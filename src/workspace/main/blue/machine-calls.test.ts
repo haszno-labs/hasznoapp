@@ -4,7 +4,7 @@ import type { CodeScreen } from './control'
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState, ProviderUsage } from '../../types'
@@ -1163,6 +1163,32 @@ test('„Frissítés most” on the phone asks the app for the new version, unle
   r.knobs.inbox.push({ id: id(42), kind: 'update', text: '', shop: null })
   await until(t, () => r.phone.acks.some((a) => a.id === id(42)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(42))!.ok, r.wanted()], [false, 1])
+  await r.call('blue.phone', false)
+}))
+
+test('the model and its effort chosen on the phone or in the window hold from the next run, not for the team at work', { skip }, (t) => rig(t, false, async (r) => {
+  const script = async (agent = 'blue'): Promise<string> => readFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, agent, 'start.sh'), 'utf8')
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.brain !== undefined)
+  assert.deepEqual(r.phone.state!.brain, { model: 'opus', effort: 'medium' })
+  const before = await script()
+  assert.match(before, / --model opus /)
+  r.knobs.inbox.push({ id: id(43), kind: 'brain', text: 'sonnet high', shop: null })
+  await until(t, () => r.phone.state?.brain?.model === 'sonnet')
+  assert.equal(r.phone.acks.find((a) => a.id === id(43))!.ok, true)
+  // The run that is at work keeps its own, also for a worker that starts only now.
+  assert.equal(await script(), before)
+  assert.equal((await r.tool('start_agent', { name: 'Panni', page: 'home', task: 'Írd át' })).isError, undefined)
+  assert.match(await script((await r.state()).run!.agents.find((a) => a.name === 'Panni')!.id), / --model opus /)
+  assert.deepEqual((await r.state()).brain, { model: 'sonnet', effort: 'high' })
+  await assert.rejects(r.call('blue.brain', { model: 'opus; rm', effort: 'high' }) as Promise<unknown>, /nem ismeri/)
+  const old = (await r.state()).run!.id
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Új főoldal', null)
+  await until(t, async () => { const s = await r.state(); return !s.starting && !!s.run && s.run.id !== old && s.run.agents.length > 0 })
+  assert.match(await script(), / --model sonnet /)
+  await r.call('blue.brain', { model: 'own', effort: 'high' })
+  assert.deepEqual((await r.state()).brain, { model: 'own', effort: 'high' })
   await r.call('blue.phone', false)
 }))
 
