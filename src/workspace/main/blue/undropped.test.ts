@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, promises, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -69,6 +70,24 @@ test('what could not be cleared away goes when the next run ends', { skip }, (t)
   assert.deepEqual(readdirSync(runs), [])
 }))
 
+test('the app closes while a run begins: the server of that run does not stay open', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.stop')
+  const real = Server.prototype.listen, held: Server[] = []
+  let open = (): void => undefined
+  const slow = t.mock.method(Server.prototype, 'listen', function (this: Server, ...a: unknown[]) {
+    if (a[1] !== '127.0.0.1') return real.apply(this, a as never)
+    held.push(this)
+    open = () => { real.apply(this, a as never) }
+    return this
+  } as never)
+  const begun = r.call('blue.start', 'Másik munka', 'bolt').then(() => 'begun', () => 'refused')
+  await until(t, () => held.length === 1)
+  slow.mock.restore()
+  await r.restart()
+  open()
+  assert.deepEqual([await begun, held[0]!.listening], ['refused', false])
+}))
+
 test('two stops at once: the slower one does not take the run that began in between', { skip }, (t) => rig(t, true, async (r) => {
   const real = promises.rm, runs = path.join(r.box, 'blue', 'runs')
   const waiting: (() => void)[] = []
@@ -76,10 +95,11 @@ test('two stops at once: the slower one does not take the run that began in betw
   const stops = [r.call('blue.stop'), r.call('blue.stop')]
   await until(t, () => waiting.length === 2)
   waiting[0]!()
-  await stops[0]
+  // Either of the two may have come to its folder first.
+  await Promise.race(stops)
   await r.call('blue.start', 'Másik munka', 'bolt')
   waiting[1]!()
-  await stops[1]
+  await Promise.all(stops)
   slow.mock.restore()
   assert.equal((await r.state()).run?.goal, 'Másik munka')
   assert.equal((await r.tool('start_agent', { name: 'Főoldal', page: 'home', task: 'Új cím' })).isError, undefined)

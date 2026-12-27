@@ -255,7 +255,8 @@ esac
   let blue = installBlue(main, deps)
   const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T
   const state = (): Promise<BlueState> => call('blue.state')
-  if (!o.resume) await call('blue.start', 'Munka', 'bolt')
+  // Nobody closes a rig that was never handed over; left open, its socket would keep a failed test from ending.
+  if (!o.resume) await call('blue.start', 'Munka', 'bolt').catch((err: unknown) => { blue.dispose(); throw err })
   /** The key of the run there is now: a new run has a new one. */
   const server = (who: string): { url: string; headers: Record<string, string> } => {
     const runs = path.join(box, 'blue', 'runs')

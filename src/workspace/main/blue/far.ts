@@ -104,7 +104,9 @@ function wholePaths(text: string): string {
 /** A path in a screen's line keeps only its last part, after a colon and as file:// too; a web address stays whole. One with a hidden part
  *  keeps nothing behind that part. */
 export function short(text: string): string {
-  const out = wholePaths(text).replace(WINDOWS, (all, quote?: string, p?: string) => quote ? quote + lastOfWindows(p!) : lastOfWindows(all))
+  const out = wholePaths(text).replace(WINDOWS, (all, quote?: string, p?: string) => quote ? quote + lastOfWindows(p!) : lastOfWindows(all).replace(/^~$/, '~\0'))
+    // The rest of a user's name that has spaces in it, at the end of the path.
+    .replace(/\0(?: \p{Lu}[\p{L}.-]+){0,3}/gu, '')
     .replace(QUOTED_PATHS, (all, quote: string, p: string) => /\s/.test(p) && !/\s[~$]?\//.test(p) && p.indexOf('/') < p.replace(/\/+$/, '').lastIndexOf('/') ? quote + lastOf(p.replace(/\/+$/, '')) : all)
     .replace(PATHS, (p) => p.startsWith('http') ? p : lastOf(p))
   // Where it is left after the paths: in a web address, or in the name of another folder.

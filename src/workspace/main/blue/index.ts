@@ -3357,6 +3357,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         }
       }
     })
+    // The app was closed while it opened: nobody would close it any more, nor may anything begin.
+    if (disposed) {
+      gate.close()
+      throw new UserError('Az app bezárult, mielőtt BLUE elindult.')
+    }
     saved = { ...saved, port: gate.port }
   }
 

@@ -159,6 +159,7 @@ test('a path of Windows without quotes hides its folders too: with spaces in a n
   for (const p of ['C:\\Users\\Kovacs Anna\\Ugyfel Kft\\terv.txt', 'C:\\\\Users\\\\Kovacs Anna\\\\Ugyfel Kft\\\\terv.txt', '\\\\szerver\\ugyfel\\Kovacs Anna\\terv.txt', '\\\\\\\\szerver\\\\ugyfel\\\\terv.txt'])
     assert.equal(words(`type ${p} x`, 4000), 'type …/terv.txt x', p)
   assert.equal(words('dir \\\\szerver\\ugyfel', 4000), 'dir …/ugyfel')
+  for (const [line, told] of [['C:\\Users\\Kiss Anna', '~'], ['C:\\Users\\Kiss Anna Mária: nincs meg', '~: nincs meg'], ['C:\\Users\\kiss is not there', '~ is not there']] as const) assert.equal(words(line, 4000), told)
   for (const plain of ['a\\nb and c', 'C: is full', 'see 12:30 and a / b', 'D:\\ and more']) assert.equal(words(plain, 4000), plain)
   const from = Date.now()
   for (const x of ['C:\\a b ', '\\\\ab\\', 'C:\\a a a a a a a ', '\\\\']) words(x.repeat(4000), 80_000)
