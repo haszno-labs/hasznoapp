@@ -7,6 +7,7 @@ import { after, test } from 'node:test'
 import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
 import { installBlue, teamEnv } from './index'
+import { brainFlags } from '../../brain'
 import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, promptHooks, TOOLS_READY, reportText } from './logic'
 
 const WORKER = { id: 'w-1', page: 'rolunk' }
@@ -58,6 +59,11 @@ test('text that reaches a terminal or a tmux border is harmless', () => {
   assert.equal(cleanText('a\x1b[201~\x03b\r\nc', 100), 'a [201~ b\nc')
   assert.equal(cleanName('Fő#{oldal}  #(rm) "x"'), 'Fő oldal rm x')
   assert.ok(launchScript({ claude: "/a b/cla'ude", dir: '/d', name: 'BLUE' }).includes(`exec '/a b/cla'\\''ude' --tools ''`))
+  assert.deepEqual([parseSaved(JSON.stringify({ version: 1, brain: { model: 'sonnet', effort: 'max' } })).brain, parseSaved(JSON.stringify({ version: 1, brain: { model: 'x y', effort: 'max' } })).brain], [{ model: 'sonnet', effort: 'max' }, { model: 'opus', effort: 'medium' }])
+  const own = launchScript({ claude: '/c/claude', dir: '/d', name: 'BLUE', flags: brainFlags({ model: 'own', effort: 'high' }, '2.1.358') })
+  assert.ok(own.includes("exec '/c/claude' --tools ''") && !own.includes('CLAUDE_CODE_EFFORT_LEVEL'))
+  const told = launchScript({ claude: '/c/claude', dir: '/d', name: 'BLUE', flags: brainFlags(parseSaved('{}').brain, '2.1.358') })
+  assert.match(told, /^unset CLAUDE_CODE_EFFORT_LEVEL\nexec '\/c\/claude' --model opus --effort medium --tools ''/m)
   assert.deepEqual(Object.keys(teamEnv({ PATH: '/bin', HASZNO_API_TOKEN: 'x', MY_SECRET: 'x', TMUX: 'x', CLAUDECODE: '1' })).sort(), ['COLORTERM', 'PATH', 'TERM', 'TERM_PROGRAM'])
   // A count without its keys makes every git call fail, so all of it stays behind together.
   assert.deepEqual(Object.keys(teamEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: 'x', GIT_CONFIG_PARAMETERS: "'a.b=x'", GIT_EDITOR: 'vi' })).filter((k) => k.startsWith('GIT')), ['GIT_EDITOR'])

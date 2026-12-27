@@ -5,6 +5,7 @@
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
 import type { BlueApprovals } from './approvals'
+import type { Brain } from './brain'
 import type { BlueLevel } from './levels'
 import type { BlueSpent, RunSpent } from './spent'
 import type { Look } from './look'
@@ -85,6 +86,8 @@ export interface BluePull { /** owner/name */ repo: string; number: number; titl
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
   steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
+  /** What it was begun with; its whole team keeps to it. Missing: a run of an older app. */
+  brain?: Brain
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
@@ -220,6 +223,8 @@ export interface BlueState {
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]
+  /** Which Claude BLUE and its web team start with, and how hard they think. */
+  brain: Brain
   /** „Csak néz”: BLUE changes, saves, starts and asks for nothing (levels.ts). */
   looksOnly: boolean
   /** The owner lets BLUE see and lead the other agents on this computer. */
@@ -538,6 +543,8 @@ export interface WorkspaceApi {
     history(query: string): Promise<BlueHistoryHit[]>
     mini(on: boolean): Promise<void>
     awake(on: boolean): Promise<void>
+    /** From the next start on. */
+    brain(brain: Brain): Promise<void>
     /** null: ready; otherwise what is missing, for the owner. */
     voiceStatus(): Promise<string | null>
     /** WAV, 16 kHz mono, at most 60 s. The text is only for the composer. */
