@@ -69,12 +69,15 @@ function Appearance() {
 
 /** Which Claude BLUE thinks with, and how hard. */
 function Thinking({ state, onError }: { state: BlueState; onError: OnError }) {
-  const { model, effort } = state.brain
-  const set = (brain: BlueState['brain']): void => void api.blue.brain(brain).catch(onError)
+  // The next click builds on this one, also before the app has answered.
+  const [chosen, setChosen] = useState<BlueState['brain'] | null>(null)
+  useEffect(() => setChosen(null), [state.brain.model, state.brain.effort])
+  const { model, effort } = chosen ?? state.brain
+  const set = (brain: BlueState['brain']): void => { setChosen(brain); void api.blue.brain(brain).catch((err) => { setChosen(null); onError(err) }) }
   return <section aria-labelledby="blue-thinking" className="flex flex-col gap-3 py-4">
     <div>
       <h3 id="blue-thinking" className="font-medium">Claude modell és gondolkodás</h3>
-      <p className="mt-1 text-muted-foreground">Ezzel dolgozik BLUE és a webes csapata. A választásod a következő új beszélgetéstől él, a mostanit nem zavarja meg. A gép többi ügynöke a saját beállításával fut tovább.</p>
+      <p className="mt-1 text-muted-foreground">Ezzel dolgozik BLUE és a webes csapata. A választásod a következő új beszélgetéstől él, a mostanit nem zavarja meg. A gép többi ügynöke a saját beállításával fut tovább. Az itt írt verziókhoz friss Claude Code kell: egy régebbi az általa ismert legújabbat indítja.</p>
     </div>
     <Choice label="Modell" name="model" value={model} options={MODELS} words={MODEL_WORD} best={RECOMMENDED.model} onChange={(m) => set({ model: m, effort })} />
     {model === 'own'

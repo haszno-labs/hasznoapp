@@ -499,7 +499,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
     put('system.txt', o.system)
     put('task.txt', noFiles(o.task))
-    put('start.sh', launchScript({ claude, dir, name: agent.name, flags: brainFlags(saved.brain, version) }))
+    put('start.sh', launchScript({ claude, dir, name: agent.name, flags: brainFlags(r.brain ?? saved.brain, version) }))
     saved = { ...saved, keys: { ...saved.keys, [agent.id]: key } }
     live.delete(agent.id)
     liveOf(agent.id)
@@ -3732,7 +3732,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, account: account(a.token), readElse: !!fix, ...(fix ? { fix: 'over' as const } : {}), ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, ...(store ? { store } : {}), ...(noShop ? { noShop: true as const } : {}), summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' || !!fix, sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
+      saved = { ...saved, run: { id: randomUUID(), goal, brain: saved.brain, account: account(a.token), readElse: !!fix, ...(fix ? { fix: 'over' as const } : {}), ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, ...(store ? { store } : {}), ...(noShop ? { noShop: true as const } : {}), summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' || !!fix, sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
         draft: before && (!survey || drafts) ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       // The tap: from here on, for this run alone.
       if (fix) {
@@ -3916,7 +3916,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dealtWith((r) => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r)
     approvals.undone(activeAccount(), String(id))
   })
-  /** What starts from now on is started with it; whoever works goes on as it is. */
+  /** The next run is started with it; this one keeps its own, also for the workers it starts later. */
   const think = (brain: Brain | null): void => {
     if (!brain) throw new UserError('Ezt a beállítást ez az app nem ismeri. Frissítsd az appot.')
     saved = { ...saved, brain }

@@ -59,6 +59,7 @@ test('text that reaches a terminal or a tmux border is harmless', () => {
   assert.equal(cleanText('a\x1b[201~\x03b\r\nc', 100), 'a [201~ b\nc')
   assert.equal(cleanName('Fő#{oldal}  #(rm) "x"'), 'Fő oldal rm x')
   assert.ok(launchScript({ claude: "/a b/cla'ude", dir: '/d', name: 'BLUE' }).includes(`exec '/a b/cla'\\''ude' --tools ''`))
+  assert.deepEqual([parseSaved(JSON.stringify({ version: 1, brain: { model: 'sonnet', effort: 'max' } })).brain, parseSaved(JSON.stringify({ version: 1, brain: { model: 'x y', effort: 'max' } })).brain], [{ model: 'sonnet', effort: 'max' }, { model: 'opus', effort: 'medium' }])
   const own = launchScript({ claude: '/c/claude', dir: '/d', name: 'BLUE', flags: brainFlags({ model: 'own', effort: 'high' }, '2.1.358') })
   assert.ok(own.includes("exec '/c/claude' --tools ''") && !own.includes('CLAUDE_CODE_EFFORT_LEVEL'))
   const told = launchScript({ claude: '/c/claude', dir: '/d', name: 'BLUE', flags: brainFlags(parseSaved('{}').brain, '2.1.358') })

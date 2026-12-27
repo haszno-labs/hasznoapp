@@ -1165,8 +1165,8 @@ test('„Frissítés most” on the phone asks the app for the new version, unle
   await r.call('blue.phone', false)
 }))
 
-test('the model and its effort chosen on the phone or in the window hold from the next start, not for whoever works', { skip }, (t) => rig(t, false, async (r) => {
-  const script = async (): Promise<string> => readFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'start.sh'), 'utf8')
+test('the model and its effort chosen on the phone or in the window hold from the next run, not for the team at work', { skip }, (t) => rig(t, false, async (r) => {
+  const script = async (agent = 'blue'): Promise<string> => readFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, agent, 'start.sh'), 'utf8')
   await phoned(t, r)
   await until(t, () => r.phone.state?.brain !== undefined)
   assert.deepEqual(r.phone.state!.brain, { model: 'opus', effort: 'medium' })
@@ -1175,10 +1175,17 @@ test('the model and its effort chosen on the phone or in the window hold from th
   r.knobs.inbox.push({ id: id(43), kind: 'brain', text: 'sonnet high', shop: null })
   await until(t, () => r.phone.state?.brain?.model === 'sonnet')
   assert.equal(r.phone.acks.find((a) => a.id === id(43))!.ok, true)
-  // Whoever works is left alone.
+  // The run that is at work keeps its own, also for a worker that starts only now.
   assert.equal(await script(), before)
+  assert.equal((await r.tool('start_agent', { name: 'Panni', page: 'home', task: 'Írd át' })).isError, undefined)
+  assert.match(await script((await r.state()).run!.agents.find((a) => a.name === 'Panni')!.id), / --model opus /)
   assert.deepEqual((await r.state()).brain, { model: 'sonnet', effort: 'high' })
   await assert.rejects(r.call('blue.brain', { model: 'opus; rm', effort: 'high' }) as Promise<unknown>, /nem ismeri/)
+  const old = (await r.state()).run!.id
+  await r.call('blue.stop')
+  await r.call('blue.start', 'Új főoldal', null)
+  await until(t, async () => { const s = await r.state(); return !s.starting && !!s.run && s.run.id !== old && s.run.agents.length > 0 })
+  assert.match(await script(), / --model sonnet /)
   await r.call('blue.brain', { model: 'own', effort: 'high' })
   assert.deepEqual((await r.state()).brain, { model: 'own', effort: 'high' })
   await r.call('blue.phone', false)
