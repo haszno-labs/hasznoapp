@@ -71,7 +71,8 @@ function Appearance() {
 function Thinking({ state, onError }: { state: BlueState; onError: OnError }) {
   // The next click builds on this one, also before the app has answered.
   const [chosen, setChosen] = useState<BlueState['brain'] | null>(null)
-  useEffect(() => setChosen(null), [state.brain.model, state.brain.effort])
+  // Not at the answer to the click before it.
+  useEffect(() => setChosen((c) => c && (c.model !== state.brain.model || c.effort !== state.brain.effort) ? c : null), [state.brain.model, state.brain.effort])
   const { model, effort } = chosen ?? state.brain
   const set = (brain: BlueState['brain']): void => { setChosen(brain); void api.blue.brain(brain).catch((err) => { setChosen(null); onError(err) }) }
   return <section aria-labelledby="blue-thinking" className="flex flex-col gap-3 py-4">
