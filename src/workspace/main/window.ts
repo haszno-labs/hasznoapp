@@ -1,4 +1,4 @@
-import { BrowserWindow, Notification, dialog, ipcMain, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app as electronApp, BrowserWindow, Notification, dialog, ipcMain, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
@@ -127,7 +127,8 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       }
     }
   })
-  const blue = installBlue(main, { app, projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, appFolders: terminals.folders, command: path.join(ctx.assetsDir, 'blue-cli.sh'), eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
+  const blue = installBlue(main, { app, projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, appFolders: terminals.folders, command: path.join(ctx.assetsDir, 'blue-cli.sh'),
+    code: { exec: process.execPath, script: path.join(ctx.assetsDir, '..', 'dist', 'blue-code', 'main.js'), launcher: electronApp?.isPackaged ? process.env.APPIMAGE || process.execPath : null }, eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
   const preview = installPreview(main, () => win, ctx.openExternal)
 
   function open(at?: 'blue'): void {

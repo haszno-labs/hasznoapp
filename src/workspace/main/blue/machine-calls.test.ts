@@ -1,5 +1,6 @@
 // BLUE leading the computer's agents: what waits for the owner's yes, what is tried again and followed, what is dropped.
 // The agents and tmux are stand-ins: nothing here touches a real panel.
+import type { CodeScreen } from './control'
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import assert from 'node:assert/strict'
@@ -1276,4 +1277,20 @@ test('`blue terminal on` too waits for the yes on the phone, one wish at a time;
   assert.equal((await terminal(r, 'POST', '/terminal?to=off')).code, 200)
   assert.equal((await r.state()).machineTerminal, false)
   await r.call('blue.phone', false)
+}))
+
+test('BLUE Code sees the run and the agents, and after shop data only that there is an answer', { skip }, (t) => rig(t, false, async (r) => {
+  await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  const look = async (): Promise<CodeScreen> => { const a = await terminal(r, 'GET', '/screen'); assert.equal(a.code, 200); return JSON.parse(a.text) as CodeScreen }
+  await r.tool('list_machine', {})
+  await r.tool('tell_owner', { text: 'Megnéztem, token=abcdefgh12345678 van benne.' })
+  const before = await look()
+  assert.equal(before.run, (await r.state()).run!.id)
+  assert.ok(before.steps.some((s) => s.from === 'BLUE' && s.tool === 'list_machine' && s.state === 'done' && s.output))
+  assert.ok(before.agents.length > 0 && before.agents.every((a) => a.name))
+  assert.ok(before.messages.some((m) => m.from === 'blue' && /Megnéztem/.test(m.text) && !/abcdefgh12345678/.test(m.text)))
+  assert.equal((await r.tool('use_haszno', { name: 'haszno_list_orders', args: {} })).isError ?? false, false)
+  const after = await look()
+  assert.ok(after.messages.filter((m) => m.from === 'blue').every((m) => /csak a Haszno appban olvasható/.test(m.text)))
+  assert.ok(after.steps.length > 0 && after.steps.every((s) => s.input === undefined && s.output === undefined))
 }))

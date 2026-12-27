@@ -22,7 +22,7 @@ import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } 
 import type { Chat } from './chat'
 import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
 import { createCollide, createSafeGit, type Places } from './collide'
-import { installCommand, openControl, removeCommand, type ControlStatus } from './control'
+import { installCommand, noteProgram, openControl, removeCommand, type CodeProgram, type CodeScreen, type ControlStatus } from './control'
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type Shrink } from './made-video'
 import { createApprovals } from './approvals'
 import { createLevelChange } from './level-change'
@@ -209,6 +209,8 @@ export interface BlueDeps {
   appFolders?: () => string[]
   /** The script behind the `blue` command. */
   command: string
+  /** …and what it opens without a job: BLUE Code. */
+  code?: CodeProgram
   /** Takes the pictures; without it the team works from the text alone. */
   eyes?: Eyes
   /** Makes a video file of what the agent browser filmed. */
@@ -3969,6 +3971,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (run()) await say(text, from, photos, sent, loaded)
     else await start(text, shop, from, false, from === 'phone' && (loaded || keeper.loaded(activeAccount(), text)), alive, photos, sent, undefined, undefined, store, noShop)
   }
+  /** The computer is looked at every few seconds only, however many terminals show it. */
+  let codeSeen: { at: number; agents: Promise<CodeScreen['agents']> } | null = null
+  const codeAgents = (): Promise<CodeScreen['agents']> => {
+    if (!codeSeen || now() - codeSeen.at > FAR_MS) codeSeen = { at: now(), agents: (async () => {
+      const all = await (await machine()).list()
+      await projectNames()
+      return all.filter((a) => (a.kind !== 'worker' || a.state === 'running') && !flows.owns(a.id)).map((a) => ({
+        id: a.id, name: nameOf(a, true), project: projectOf(homeOf(a.folder), seenProjects?.all ?? [], homedir()) ?? null,
+        state: a.state === 'working' || a.state === 'running' ? 'working' as const : a.state === 'question' || a.state === 'permission' ? 'waiting' as const : 'idle' as const
+      }))
+    })().catch((err) => { main.log('blue: agents for the terminal', err); return [] }) }
+    return codeSeen.agents
+  }
   const handlers = {
     async ask(text: string, shop: string | null): Promise<void> {
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
@@ -3985,6 +4000,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // What BLUE read about customers and orders is for the owner, not for whichever agent asks.
       if (r?.sawShopData) return { state, shop, summary: null, agents: r.agents, lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
       return { state, shop, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last, steps: r?.plan?.steps.map((s) => ({ name: s.name, state: s.state })) ?? [] }
+    },
+    async screen(): Promise<CodeScreen> {
+      const r = run(), { state, shop } = handlers.status()
+      // As with status: what BLUE has read about customers and orders is not for whichever program asks.
+      const shut = r?.sawShopData === true
+      const messages = (r?.messages ?? []).flatMap((m): CodeScreen['messages'] => {
+        if (m.kind !== 'message') return []
+        const from = m.to === BLUE_ID && (m.from === 'owner' || m.from === 'machine') ? 'me' as const : m.to !== 'owner' ? null : m.from === BLUE_ID ? 'blue' as const : m.from === 'app' ? 'app' as const : null
+        return from ? [{ at: m.at, from, text: shut && from !== 'me' ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : hideSecrets(cleanText(m.text, 8000)) }] : []
+      })
+      const context = r ? await blueContext(r) : undefined
+      return {
+        run: r?.id ?? null, state, shop, messages, context: context ? { used: context.used } : null,
+        steps: !r ? [] : steps.map(({ at, from, tool, state: how, input, output }) => ({ at, from: from === BLUE_ID ? 'BLUE' : short(r.agents.find((a) => a.id === from)?.name ?? 'Ügynök', 80), tool, state: how, ...(input && !shut ? { input: stepWords(input).slice(0, 600) } : {}), ...(output && !shut ? { output: stepWords(output).slice(0, 1500) } : {}) })),
+        agents: [
+          ...(r ? activeWorkers(r) : []).map((a) => ({ id: null, name: short(a.name, 80), project: null, state: a.state === 'working' ? 'working' as const : a.state === 'waiting' ? 'waiting' as const : 'idle' as const })),
+          ...await codeAgents()
+        ],
+        asks: [...asks.map((a) => shut ? 'BLUE egyik kérése' : a.kind === 'message' ? `Üzenet neki: ${a.to}` : a.title), ...[...starts.values()].map((s) => `${s.name} indulása`)].map((t) => short(hideSecrets(t), 200))
+      }
     },
     stop: (): Promise<void> => stop(),
     phone: (): string => {
@@ -4055,11 +4090,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (process.platform === 'win32' || disposed) return
       if (saved.machine && !control) {
         control = await openControl(root, handlers, main.log)
-        if (disposed) control.close()
-        else if (!installCommand(deps.command, homedir())) throw new UserError('A „blue” parancs nem települt, mert a ~/.local/bin/blue már egy másik program. BLUE enélkül is látja a gépet.')
+        if (disposed) return control.close()
+        noteProgram(root, deps.code)
+        if (!installCommand(deps.command, homedir())) throw new UserError('A „blue” parancs nem települt, mert a ~/.local/bin/blue már egy másik program. BLUE enélkül is látja a gépet.')
       } else if (!saved.machine) {
         control?.close()
         control = null
+        noteProgram(root, undefined)
         removeCommand(homedir())
       }
     })

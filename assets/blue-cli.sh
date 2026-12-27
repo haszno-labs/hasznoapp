@@ -2,6 +2,7 @@
 # haszno-blue: passes a job to BLUE, the chief agent in the Haszno desktop app.
 set -u
 usage() { cat <<'EOF'
+blue                         BLUE Code: beszélgetés BLUE-val itt, a terminálban
 blue "feladat"               átadja BLUE-nak (ha már dolgozik, üzenetként kapja meg)
 blue plan "cél"              tervet készít, szétosztja a szabad paneleid között, és addig megy, amíg a cél megvan
 blue --shop NÉV "feladat"    egy adott webshopon
@@ -25,6 +26,36 @@ EOF
 if [ -n "${HASZNO_BLUE_SOCKET:-}" ]; then sock=$HASZNO_BLUE_SOCKET
 elif [ "$(uname)" = Darwin ]; then sock="$HOME/Library/Application Support/Haszno/blue/control.sock"
 else sock="${XDG_CONFIG_HOME:-$HOME/.config}/Haszno/blue/control.sock"; fi
+
+dir=${sock%/*}
+answers() { [ -S "$sock" ] && curl -s -o /dev/null --max-time 5 --unix-socket "$sock" http://blue/status; }
+# wake: starts the app in the background, without a window, and waits until it answers.
+wake() {
+  app=$(sed -n 3p "$dir/app" 2>/dev/null)
+  [ -n "$app" ] && [ -x "$app" ] || return 1
+  echo 'A Haszno app indul a háttérben…'
+  # Over SSH there is no screen in the environment; the user's own service manager knows the one they sit at.
+  if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --user --collect --quiet "$app" --hidden || return 1
+  else nohup "$app" --hidden >/dev/null 2>&1 & fi
+  n=0
+  while [ $n -lt 45 ]; do
+    sleep 1
+    answers && return 0
+    n=$((n + 1))
+  done
+  return 1
+}
+# Without a job, in a terminal: BLUE Code. Another program that calls it like this still gets the list of commands.
+if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  if ! answers && ! wake; then
+    echo 'BLUE nem érhető el: nyisd meg a Haszno appot, és a BLUE csapata oldalon kapcsold be az „Egész gép” kapcsolót.' >&2
+    exit 3
+  fi
+  run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
+  [ -n "$run" ] && [ -n "$js" ] || { echo 'A BLUE Code-hoz újabb Haszno app kell. Addig: blue help' >&2; exit 3; }
+  ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET=$sock exec "$run" "$js"
+fi
 
 [ -S "$sock" ] || case ${1:-help} in help | -h | --help) ;; *)
   echo 'BLUE nem érhető el: nyisd meg a Haszno appot (0.7 vagy újabb), és a BLUE csapata oldalon kapcsold be az „Egész gép” kapcsolót.' >&2

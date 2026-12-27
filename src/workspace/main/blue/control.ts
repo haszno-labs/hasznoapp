@@ -1,5 +1,5 @@
 // The door for the owner's other agents: the `blue` command talks to the running app through a unix socket only this user can open.
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { connect } from 'node:net'
 import * as path from 'node:path'
@@ -15,10 +15,25 @@ export interface ControlStatus {
   /** Of the plan under way. */
   steps?: { name: string; state: string }[]
 }
+/** What BLUE Code shows (src/blue-code): the conversation of the run, what was done in it, and the agents of the computer. */
+export interface CodeScreen {
+  run: string | null
+  state: ControlStatus['state']
+  shop: string | null
+  /** me: typed by the owner, or passed on with the command. */
+  messages: { at: string; from: 'me' | 'blue' | 'app'; text: string }[]
+  steps: { at: string; from: string; tool: string; state: 'working' | 'done' | 'refused' | 'failed'; input?: string; output?: string }[]
+  /** id: tmux:<server>:%<panel>, or null for one of BLUE's own team. */
+  agents: { id: string | null; name: string; project: string | null; state: 'working' | 'waiting' | 'idle' }[]
+  /** What waits for the owner's yes, in a line each. It cannot be given here. */
+  asks: string[]
+  context: { used: number } | null
+}
 export interface ControlHandlers {
   /** Starts BLUE with this goal, or passes it on when BLUE is already at work. */
   ask(text: string, shop: string | null): Promise<void>
   status(): ControlStatus
+  screen(): Promise<CodeScreen>
   stop(): Promise<void>
   /** What the phone may do here, in words. */
   phone(): string
@@ -81,6 +96,7 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
       const url = new URL(req.url ?? '/', 'http://blue')
       if (req.headers.origin !== undefined) return send(403, 'Nem engedélyezett.')
       if (req.method === 'GET' && url.pathname === '/status') return send(200, statusText(handlers.status()))
+      if (req.method === 'GET' && url.pathname === '/screen') return send(200, JSON.stringify(await handlers.screen()))
       if (req.method === 'POST' && url.pathname === '/ask') {
         await handlers.ask(await readBody(req), url.searchParams.get('shop') || null)
         return send(200, 'BLUE megkapta.')
@@ -110,6 +126,14 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
 }
 
 const isOurs = (file: string): boolean => { try { return readFileSync(file, 'utf8').includes('# haszno-blue:') } catch { return false } }
+
+/** Where `blue` finds the program that shows BLUE Code, and the app itself when it does not run: a line each. */
+export interface CodeProgram { /** Runs JavaScript with ELECTRON_RUN_AS_NODE. */ exec: string; script: string; /** null: not installed, so nothing to start later. */ launcher: string | null }
+export function noteProgram(dir: string, p: CodeProgram | undefined): void {
+  const rows = p && [p.exec, p.script, p.launcher ?? '']
+  if (!rows || rows.some((r) => /[\r\n]/.test(r))) return rmSync(path.join(dir, 'app'), { force: true })
+  writeFileSync(path.join(dir, 'app'), `${rows.join('\n')}\n`, { mode: 0o600 })
+}
 
 /** Puts the `blue` command into the user's own program folder; another program of that name stays untouched, and the answer is false. */
 export function installCommand(script: string, home: string): boolean {
