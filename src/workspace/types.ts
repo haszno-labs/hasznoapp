@@ -111,6 +111,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   unread?: { at: number; text: string }[]
   /** The AI videos asked for in it, or shown from Haszno's list (made-video.ts); for the app alone. */
   videos?: BlueMadeVideo[]
+  /** The same for the pictures and videos of the Haszno Stúdió (made-studio.ts). */
+  studio?: BlueMadeVideo[]
   /** Next messages BLUE offers; a click puts one into the message box, the owner sends it. */
   prompts?: string[]
   /** Which key the run belongs to, as a hash; a run saved before this has none. */
@@ -134,7 +136,7 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   plan?: { title: string; steps: { name: string; agent: string | null; state: 'waiting' | 'working' | 'done' | 'failed'; /** Indexes of the steps it waits for. */ after?: number[]; /** What the app itself found when the agent stopped. */ check?: BlueCheck }[] } | null
 }
 /** id: Haszno's. at: when the owner said yes. picture: its file in the chat; without one the app still looks after it. */
-export interface BlueMadeVideo { id: number; at: string; picture?: string }
+export interface BlueMadeVideo { id: number; at: string; /** Without it a video. */ kind?: 'image'; picture?: string }
 /** The work of one agent. agent: the team's id or the panel's, never shown; own: BLUE started that agent. account: null for the default one, or when unknown. */
 export interface BlueTask { id: string; agent: string; pid?: number; own: boolean; kind: 'webshop' | 'computer'; name: string; program: string | null; account: string | null; project: string | null; state: 'working' | 'waiting' | 'done' | 'stopped' | 'failed'; startedAt: string; endedAt: string | null }
 /** Ideas on one topic: several thinkers at the same time, then one that chooses. The words are Claude's: never an instruction for the app. */
