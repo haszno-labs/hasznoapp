@@ -210,7 +210,7 @@ export interface BlueDeps {
   /** The script behind the `blue` command. */
   command: string
   /** …and what it opens without a job: BLUE Code. */
-  code?: CodeProgram
+  code?: () => CodeProgram
   /** Takes the pictures; without it the team works from the text alone. */
   eyes?: Eyes
   /** Makes a video file of what the agent browser filmed. */
@@ -273,7 +273,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** When its panel was last read for the next one. */ silentAt?: number
   /** Claude Code only tries to reach Claude again: since when, at which attempt, and whether the owner knows. */ retry?: { since: number; attempt: number; told: boolean } }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; moved(): void; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href, access.fetch)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -4099,7 +4099,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (saved.machine && !control) {
         control = await openControl(root, handlers, main.log)
         if (disposed) return control.close()
-        noteProgram(root, deps.code)
+        noteProgram(root, deps.code?.())
         if (!installCommand(deps.command, homedir())) throw new UserError('A „blue” parancs nem települt, mert a ~/.local/bin/blue már egy másik program. BLUE enélkül is látja a gépet.')
       } else if (!saved.machine) {
         control?.close()
@@ -5092,6 +5092,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       changed()
       return refused
     },
+    // Also while quitting, after dispose: an update that is installed then renames the AppImage.
+    moved: () => { if (saved.machine && process.platform !== 'win32') noteProgram(root, deps.code?.()) },
     /** The app must not restart now. The team's panels outlive it and are taken over again, so a run that rests is no
      *  obstacle; what only this app holds in its memory is. asked: the owner wants the restart, so no quiet time is waited for. */
     busy: (asked = false): boolean => {

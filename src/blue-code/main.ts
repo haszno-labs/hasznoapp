@@ -12,6 +12,16 @@ import { agentRows, askRows, head, helpRows, itemsOf, settled, withFolder, workR
 
 // Set only to run this file; the programs started from here must not get it.
 delete process.env.ELECTRON_RUN_AS_NODE
+// An AppImage starts this through its AppRun, which puts its own mount into the paths.
+const mount = process.env.APPDIR
+if (mount && process.execPath.startsWith(`${mount}/`)) {
+  for (const name of ['PATH', 'LD_LIBRARY_PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR']) {
+    const rest = (process.env[name] ?? '').split(':').filter((d) => d && d !== mount && !d.startsWith(`${mount}/`)).join(':')
+    if (rest) process.env[name] = rest
+    else delete process.env[name]
+  }
+  for (const name of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD']) delete process.env[name]
+}
 
 const socketPath = process.env.HASZNO_BLUE_SOCKET ?? ''
 const out = process.stdout, input = process.stdin
@@ -285,7 +295,7 @@ function leave(): void {
 }
 function bye(): void {
   if (leaving) return
-  const busy = screen?.state === 'running'
+  const busy = !away && screen?.state === 'running'
   paint([], [dim(busy ? 'BLUE a háttérben tovább dolgozik. Vissza: blue' : 'Viszlát! Vissza: blue')], null)
   leaving = true
   out.write('\r\n')

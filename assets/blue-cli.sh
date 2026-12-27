@@ -33,13 +33,14 @@ answers() { [ -S "$sock" ] && curl -s -o /dev/null --max-time 5 --unix-socket "$
 wake() {
   app=$(sed -n 3p "$dir/app" 2>/dev/null)
   [ -n "$app" ] && [ -x "$app" ] || return 1
-  echo 'A Haszno app indul a háttérben…'
   # In a session of its own: closing the terminal, or Ctrl+C in it, must not end the app.
   # Over SSH there is no screen in the environment; the user's own service manager knows the one they sit at.
-  if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+  if [ "$(uname)" = Darwin ]; then open -n -g -j "${app%/Contents/MacOS/*}" --args --hidden || return 1
+  elif command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment 2>/dev/null | grep -Eq '^(WAYLAND_)?DISPLAY=.'; then
     systemd-run --user --collect --quiet "$app" --hidden || return 1
-  elif [ "$(uname)" = Darwin ]; then open -g "${app%/Contents/MacOS/*}" --args --hidden || return 1
+  elif [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then return 1
   else env -u CLAUDE_CONFIG_DIR setsid "$app" --hidden </dev/null >/dev/null 2>&1 & fi
+  echo 'A Haszno app indul a háttérben…'
   n=0
   while [ $n -lt 45 ]; do
     sleep 1
@@ -50,13 +51,20 @@ wake() {
 }
 # Without a job, in a terminal: BLUE Code. Another program that calls it like this still gets the list of commands.
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  command -v curl >/dev/null 2>&1 || { echo 'A blue parancshoz a curl program kell. Telepítsd, például: sudo apt install curl' >&2; exit 3; }
   if ! answers && ! wake; then
     echo 'BLUE nem érhető el: nyisd meg a Haszno appot, és a BLUE csapata oldalon kapcsold be az „Egész gép” kapcsolót.' >&2
     exit 3
   fi
   run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
   [ -n "$run" ] && [ -n "$js" ] || { echo 'A BLUE Code-hoz újabb Haszno app kell. Addig: blue help' >&2; exit 3; }
-  ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET=$sock exec "$run" "$js"
+  unset NODE_OPTIONS
+  export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
+  # An AppImage: a mount of its own, which stays when the app closes or updates. The last word keeps AppRun from putting --no-sandbox first, which node refuses.
+  case $js in
+    /*) exec "$run" "$js" ;;
+    *) exec "$run" -e 'require(process.resourcesPath + "/" + process.argv[1])' -- "$js" --no-sandbox ;;
+  esac
 fi
 
 [ -S "$sock" ] || case ${1:-help} in help | -h | --help) ;; *)
