@@ -84,7 +84,7 @@ export interface BluePull { /** owner/name */ repo: string; number: number; titl
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
   steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
-export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
+export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */

@@ -5,10 +5,10 @@ import { request } from 'node:http'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import type { BlueHasznoAsk } from '../../types'
-import type { ToolDef } from './logic'
+import { parseSaved, type ToolDef } from './logic'
 import { fitState, parseCommand, phoneView } from './phone'
 import { rig, skip, until, type Rig } from './rig.test'
-import { parseStore, slugNamed, storeNote, storePrompt, storesIn } from './store'
+import { noDraft, ofNoShop, parseStore, shopNote, slugNamed, storeNote, storePrompt, storesIn } from './store'
 
 const ok = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] })
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -42,6 +42,28 @@ test('a message for a store that cannot be read never becomes one about the defa
   assert.deepEqual(parseCommand(say(1, null)), say(1, undefined))
   assert.equal(parseCommand(say(1, { name: 'x' })), null)
   assert.equal(parseCommand(say(1, KERT, 'bolt')), null)
+})
+
+// As the server hands them out (api/src/blue/fix-text.ts of Haszno, handedOut).
+const FIX = { action: 'site-pelda.hu', kind: 'site', domain: 'pelda.hu' }
+const none = (n: number, kind: 'say' | 'fix', more: object = {}) => ({ id: id(n), kind, text: `Teendő ${n}`, shop: null, noShop: true, ...(kind === 'fix' ? { fix: FIX } : {}), ...more })
+
+test('„none of my shops” is taken in the shapes of the server, and never beside a shop', () => {
+  for (const kind of ['say', 'fix'] as const) {
+    assert.deepEqual(parseCommand({ ...none(1, kind), ask: null }), none(1, kind))
+    for (const odd of [{ shop: 'bolt' }, { store: KERT }, { noShop: false }, { noShop: 'true' }]) assert.equal(parseCommand(none(1, kind, odd)), null, JSON.stringify(odd))
+    assert.equal('noShop' in parseCommand(none(1, kind, { noShop: undefined }))!, false)
+  }
+})
+
+test('a run about no shop stays one when it is read back; one that names a shop too is not read', () => {
+  const run = { id: '1', goal: 'x', createdAt: '2026-12-25T10:00:00.000Z', state: 'running', shop: null, noShop: true, summary: null, agents: [], messages: [] }
+  const read = (more: object) => parseSaved(JSON.stringify({ version: 1, run: { ...run, ...more } })).run
+  assert.equal(read({})!.noShop, true)
+  assert.deepEqual([read({ shop: 'bolt' }), read({ store: KERT }), read({ noShop: 'x' })], [null, null, null])
+  assert.match(noDraft(read({})!)!, /none of their shops/)
+  assert.match(shopNote(read({})), /egyik webshopja sem/)
+  assert.deepEqual(['haszno_market_keyword_metrics', 'haszno_docs_search', 'haszno_api_call', 'haszno_list_orders', 'haszno_store_update_product_texts', 'haszno_webshop_list', 'haszno_markets'].map(ofNoShop), [true, true, false, false, false, false, false])
 })
 
 test('only connected stores can be chosen, and nothing else of the connection comes along', () => {
@@ -247,4 +269,57 @@ test('in a run about a store a new article for haszno.com is asked too; about a 
   await r.call('blue.start', 'Munka', 'bolt')
   await article()
   assert.deepEqual([saved.length, (await r.state()).asks.length], [1, 0])
+}))
+
+test('from the phone: a task about none of the shops takes no shop by itself, reaches none, and goes on as such', { skip }, (t) => rig(t, false, async (r) => {
+  const ran: string[] = []
+  const tool = (name: string, read = true): ToolDef => ({ name, description: name, inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: read, destructiveHint: false } }) as ToolDef
+  r.knobs.tools = [tool('haszno_webshop_list'), tool('haszno_webshop_inspect'), tool('haszno_list_orders'), tool('haszno_store_get_product'), tool('haszno_market_find_product'), tool('haszno_docs_search'), tool('haszno_market_price_watch', false), tool('haszno_api_read')]
+  r.knobs.answer = (name) => { ran.push(name); return undefined }
+  await quiet(r)
+  const to = (c: object) => send(t, r, c as ReturnType<typeof say>)
+  // The run of the rig works on the webshop „bolt”.
+  assert.match((await to(none(1, 'say'))).error!, /bolt/)
+  await r.call('blue.stop')
+  await until(t, () => r.phone.state?.takesNoShop === true)
+  ran.length = 0
+  assert.equal((await to(none(2, 'say'))).error, undefined)
+  const first = (await r.state()).run!
+  assert.deepEqual([first.shop, first.store, first.noShop, first.draft, first.goal], [null, undefined, true, null, 'Teendő 2'])
+  // Not even the default webshop was asked about.
+  assert.deepEqual(ran.filter((name) => name.startsWith('haszno_webshop_')), [])
+  assert.match(brief(r, 'system.txt') || brief(r, 'prompt.txt') || brief(r, 'start.sh'), /none of their shops/)
+  for (const [name, args] of [['haszno_webshop_inspect', {}], ['start_agent', { name: 'Anna', page: 'home', task: 'x' }], ['look_at_page', { page: 'home' }], ['suggest', { page: '', title: 'x', why: 'x', task: 'x' }],
+    ...['haszno_webshop_list', 'haszno_list_orders', 'haszno_store_get_product', 'haszno_api_read', 'haszno_market_price_watch'].map((n) => ['use_haszno', { name: n, args: {}, why: 'x' }] as const)] as const) {
+    const a = await r.tool(name, args)
+    assert.deepEqual([a.isError, /none of their shops/.test(a.content[0]!.text!)], [true, true], `${name} ${JSON.stringify(args)}`)
+  }
+  assert.deepEqual([ran, (await r.asks()).length], [[], 0])
+  // What belongs to no shop is there: free where it always is, and what costs is asked.
+  assert.equal((await r.tool('use_haszno', { name: 'haszno_docs_search', args: {}, why: 'x' })).isError, undefined)
+  assert.equal(ran.includes('haszno_docs_search'), true)
+  assert.equal((await r.tool('use_haszno', { name: 'haszno_market_find_product', args: {}, why: 'x' })).isError, undefined)
+  const [paid] = await r.asks()
+  assert.equal(paid!.kind, 'haszno')
+  await r.call('blue.answer', paid!.id, true)
+  await until(t, () => ran.includes('haszno_market_find_product'))
+  // None named, or none of them again: the talk goes on. A shop: not while it runs.
+  assert.equal((await to(say(3, undefined))).error, undefined)
+  assert.equal((await to(none(4, 'say'))).error, undefined)
+  assert.match((await to(say(5, undefined, 'bolt'))).error!, /egyik webshopodról sem/)
+  assert.match((await to(say(6, KERT))).error!, /egyik webshopodról sem/)
+  assert.equal((await r.state()).run!.id, first.id)
+  await r.restart()
+  assert.equal((await r.state()).run!.noShop, true)
+  // Begun anew after its panel was closed: still about none.
+  writeFileSync(path.join(r.box, 'dead'), '')
+  await until(t, async () => (await r.state()).run?.agents.find((x) => x.id === 'blue')?.state === 'stopped')
+  rmSync(path.join(r.box, 'dead'))
+  assert.equal((await to(say(7, undefined))).error, undefined)
+  const anew = (await r.state()).run!
+  assert.notEqual(anew.id, first.id)
+  assert.deepEqual([anew.noShop, anew.shop, anew.draft], [true, null, null])
+  await finish(r)
+  assert.equal((await to(say(8, KERT))).error, undefined)
+  assert.deepEqual([(await r.state()).run!.store, (await r.state()).run!.noShop], [KERT, undefined])
 }))

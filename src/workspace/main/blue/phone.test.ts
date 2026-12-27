@@ -260,6 +260,16 @@ test('a server that lacks only the newest field keeps the older ones, and hears 
   assert.equal(t.sent.filter((s) => s.body.state).at(-1)!.body.state!.pairsAgain, true)
 })
 
+test('a server that does not know the answer „none of my shops” yet gets all the rest', async () => {
+  const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
+  older.more = { takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }] }
+  older.respond = (s) => s.body.state && 'takesNoShop' in s.body.state ? new Response('{}', { status: 400 }) : answer()
+  await older.on()
+  await older.pass(10)
+  const { state } = older.sent.at(-1)!.body
+  assert.deepEqual([state!.takesNoShop, state!.takesStores, state!.store, state!.takesFixes, state!.fixes?.length, older.phone.status().link], [undefined, true, store, true, 1, 'connected'])
+})
+
 test('a server that does not know the ends of the fixes yet gets all the rest', async () => {
   const older = rig(), store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }
   older.more = { takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }] }

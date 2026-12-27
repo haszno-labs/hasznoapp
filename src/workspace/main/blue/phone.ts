@@ -111,6 +111,8 @@ export interface PhoneState {
   fixes?: { action: string; state: FixState; number?: number; repo?: string }[]
   /** A message may name a connected store (store.ts). */
   takesStores?: true
+  /** …or say that it is about none of the owner's shops (NO_SHOP_PROMPT in store.ts). */
+  takesNoShop?: true
   /** This app can be paired anew after its key was refused (key-watch.ts): the phone may say so. */
   pairsAgain?: true
   app?: PhoneApp
@@ -134,7 +136,7 @@ export type CardAsk = PhoneAsk & { masks?: true }
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). slash: the owner picked a command of the lists; text is /name or /name args, ask the agent, or null for BLUE. */
-export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; /** With 'say': the connected store it is about. */ store?: BlueStore; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; /** With 'say': the connected store it is about. */ store?: BlueStore; /** With 'say' and 'fix': it is about none of the owner's shops. */ noShop?: true; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -353,11 +355,13 @@ export function parseCommand(v: unknown): PhoneCommand | null {
   if (v.kind === 'reply' || v.kind === 'tell') return text && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: v.kind, text, shop: null, ask: v.ask.toLowerCase() } : null
   if (!text || !(v.shop === null || (typeof v.shop === 'string' && /^[\w.-]{1,40}$/.test(v.shop)))) return null
   const shop = v.shop === null ? null : v.shop.toLowerCase()
-  if (v.kind === 'fix') { const fix = parseFix(v.fix); return fix && { id: v.id, kind: 'fix', text, shop, fix } }
   // One that cannot be read must not become a message about the default webshop.
   const store = v.store === undefined || v.store === null ? undefined : parseStore(v.store)
   if (store === null || (store && shop !== null)) return null
-  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop, ...(store ? { store } : {}) }
+  if (v.noShop !== undefined && v.noShop !== null && (v.noShop !== true || shop !== null || store)) return null
+  const none = v.noShop === true ? { noShop: true as const } : {}
+  if (v.kind === 'fix') { const fix = parseFix(v.fix); return fix && { id: v.id, kind: 'fix', text, shop, fix, ...none } }
+  return { id: v.id, kind: 'say', ...(v.picture === true ? { picture: true as const } : {}), ...(v.file !== undefined && v.file !== null ? { file: parseOffer(v.file) } : {}), text, shop, ...(store ? { store } : {}), ...none }
 }
 
 export interface PhoneDeps {
@@ -420,6 +424,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  ({ takesNoShop: _takesNoShop, ...s }) => s,
   ({ fixes: _fixes, ...s }) => ({ ...s, messages: s.messages.map(({ id: _id, ...m }) => m) }),
   ({ takesStores: _takesStores, store: _store, ...s }) => s,
   // It has said that it takes them; but while Haszno is renewed an old server and a new one answer in turn.
@@ -446,11 +451,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first eighteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first nineteen came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 18
+const FREE = 19
 /** Which of them is the switch for terminals. */
-const TERMINAL = 4
+const TERMINAL = 5
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }

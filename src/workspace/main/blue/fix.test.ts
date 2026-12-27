@@ -575,9 +575,9 @@ async function lead(t: TestContext, r: Rig): Promise<void> {
   await until(t, () => r.phone.state !== undefined && r.phone.acks.length > 0)
   await r.call('blue.stop')
 }
-async function tap(t: TestContext, r: Rig, fix: Record<string, unknown> = {}): Promise<{ ok: boolean; error?: string }> {
+async function tap(t: TestContext, r: Rig, fix: Record<string, unknown> = {}, more: object = {}): Promise<{ ok: boolean; error?: string }> {
   const id = `00000000-0000-4000-8000-1${String(ids++).padStart(11, '0')}`
-  r.knobs.inbox.push({ id, kind: 'fix', text: WORDS, shop: null, ask: null, fix: { action: 'site-pelda.hu', kind: 'site', domain: 'pelda.hu', ...fix } } as never)
+  r.knobs.inbox.push({ id, kind: 'fix', text: WORDS, shop: null, ask: null, fix: { action: 'site-pelda.hu', kind: 'site', domain: 'pelda.hu', ...fix }, ...more } as never)
   await until(t, () => r.phone.acks.some((a) => a.id === id))
   return r.phone.acks.find((a) => a.id === id)!
 }
@@ -634,6 +634,26 @@ test('the tap: the owner confirms the project once, the agent works apart, and i
     assert.equal((await r.state()).sites![0]!.domain, 'pelda.hu')
     assert.equal((await r.tool('start_fix', { note: 'Még egyet.' })).isError, true)
     assert.match((await tap(t, r, { action: 'site-masik' })).error!, /máson dolgozik/)
+  }, { gh: hub.gh })
+})
+
+test('the tap for a site that is none of the shops: no shop is taken, the project still needs the owner, and the task says so', { skip }, async (t) => {
+  const hub = github()
+  await rig(t, false, async (r) => {
+    project(r)
+    await lead(t, r)
+    await until(t, () => r.phone.state?.takesFixes === true && r.phone.state.takesNoShop === true)
+    assert.equal((await tap(t, r, {}, { noShop: true })).ok, true)
+    const run = (await r.state()).run!
+    assert.deepEqual([run.shop, run.noShop, run.draft, run.shopOnly, run.ownWords, run.fix], [null, true, null, true, undefined, 'over'])
+    await r.tool('start_fix', { note: 'Javítsd a linket.', project: 'bolt' })
+    const [ask] = await r.asks()
+    assert.deepEqual([ask!.action, opened(r).length], ['start', 0])
+    assert.match(ask!.details.find((d) => d.label === 'Feladat')!.value, /egyik webshopja sem/)
+    await r.call('blue.answer', ask!.id, true)
+    await until(t, async () => (await r.state()).run?.fix === 'open')
+    assert.match(opened(r)[0]!.task, /egyik webshopja sem[\s\S]*Ne olvaszd be, az alapértelmezett ágra ne pusholj/)
+    assert.equal((await r.tool('merge_pull', { folder: '/x', number: 7, why: 'x' })).isError, true)
   }, { gh: hub.gh })
 })
 
