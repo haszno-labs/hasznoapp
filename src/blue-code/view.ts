@@ -13,7 +13,7 @@ const TOOLS: [string, RegExp][] = [
 const toolName = (tool: string): string => TOOLS.find(([, r]) => r.test(tool))?.[0] ?? tool.replace(/^haszno_/, '')
 
 /** rows: made when they are asked for, as most items were written long ago. */
-export interface Item { key: string; rows: () => string[]; over: boolean }
+export interface Item { key: string; rows: () => string[]; over: boolean; said: boolean }
 
 type Step = CodeScreen['steps'][number]
 function stepRows(s: Step, columns: number, now: number): string[] {
@@ -33,17 +33,19 @@ function messageRows(m: CodeScreen['messages'][number], columns: number, sent: S
 }
 /** Messages and steps in the order they came. Those of the same moment keep it: a message before the steps it brought. */
 export function itemsOf(s: CodeScreen, columns: number, now: number, sent: Sent = new Map()): Item[] {
+  // Not by who it is from: after shop data the names are others.
   const count = new Map<string, number>()
   const key = (k: string): string => { const n = count.get(k) ?? 0; count.set(k, n + 1); return `${s.run}/${k}/${n}` }
   return [
-    ...s.messages.map((m) => ({ at: m.at, key: key(`m${m.at}${m.from}`), said: true, over: true, rows: () => messageRows(m, columns, sent) })),
-    ...s.steps.map((x) => ({ at: x.at, key: key(`s${x.at}${x.from}${x.tool}`), said: false, over: x.state !== 'working', rows: () => stepRows(x, columns, now) }))
-  ].map((x, i) => ({ ...x, i })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.i - b.i).map(({ key: k, over, said, rows }, n, all) => ({ key: k, over, rows: () => said || all[n - 1]?.said !== false ? ['', ...rows()] : rows() }))
+    ...s.messages.map((m) => ({ at: m.at, key: key(`m${m.at}`), said: true, over: true, rows: () => messageRows(m, columns, sent) })),
+    ...s.steps.map((x) => ({ at: x.at, key: key(`s${x.at}${x.tool}`), said: false, over: x.state !== 'working', rows: () => stepRows(x, columns, now) }))
+  ].map((x, i) => ({ ...x, i })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.i - b.i).map(({ key: k, over, said, rows }, n, all) => ({ key: k, over, said, rows: () => said || all[n - 1]?.said !== false ? ['', ...rows()] : rows() }))
 }
-/** Up to the first one still at work; what is over behind it waits, so that nothing stands in the wrong order. */
+/** Up to the first one still at work: the steps behind it wait, so that nothing stands in the wrong order. A message does not, nor what came before it: it can be long, and is what the owner waits for. */
 export function settled(items: Item[], written: ReadonlySet<string>): { over: Item[]; open: Item[] } {
   const left = items.filter((i) => !written.has(i.key)), at = left.findIndex((i) => !i.over)
-  return at < 0 ? { over: left, open: [] } : { over: left.slice(0, at), open: left.slice(at) }
+  const to = at < 0 ? left.length : Math.max(at, left.map((i) => i.said).lastIndexOf(true) + 1)
+  return { over: left.filter((x, i) => i < to && x.over), open: left.filter((x, i) => i >= to || !x.over) }
 }
 
 const SIGNS = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']

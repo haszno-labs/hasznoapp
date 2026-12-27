@@ -55,7 +55,8 @@ export function createKeys(on: (key: Key) => void): { feed(data: string): void; 
     }
   }
   // Only a paste may take its time.
-  return { feed(data) { held += data; read(false) }, flush() { if (!held.startsWith(PASTE)) read(true) }, waits: () => held !== '' && !held.startsWith(PASTE) }
+  // The end of a paste can get lost with the line: a Ctrl+C by itself ends it, or the keyboard would stay dead.
+  return { feed(data) { held = data === '\x03' && held.startsWith(PASTE) ? data : held + data; read(false) }, flush() { if (!held.startsWith(PASTE)) read(true) }, waits: () => held !== '' && !held.startsWith(PASTE) }
 }
 
 export interface Editor { text(): string; set(text: string): void; press(key: Key): boolean; rows(columns: number): { rows: string[]; row: number; column: number }; remember(text: string): void }
@@ -63,8 +64,10 @@ export function createEditor(): Editor {
   let before: string[] = [], after: string[] = []
   const past: string[] = []
   let at = 0, draft = ''
+  /** The spinner paints several times a second: a long text is not measured again for it. */
+  let last: { columns: number; found: ReturnType<Editor['rows']> } | null = null
   const text = (): string => [...before, ...after].join('')
-  const put = (t: string): void => { before = split(t); after = [] }
+  const put = (t: string): void => { last = null; before = split(t); after = [] }
   const go = (step: number): boolean => {
     const to = at + step
     if (to < 0 || to > past.length) return true
@@ -79,6 +82,7 @@ export function createEditor(): Editor {
     remember(t) { if (t && past.at(-1) !== t) past.push(t); at = past.length },
     /** False: this key is not the editor's. */
     press(key) {
+      last = null
       if ('text' in key || 'paste' in key) { before.push(...split(plain('text' in key ? key.text : key.paste))); return true }
       switch (key.name) {
         case 'newline': before.push('\n'); return true
@@ -99,12 +103,15 @@ export function createEditor(): Editor {
       }
     },
     rows(columns) {
+      if (last?.columns === columns) return last.found
       // A row is broken where the last column is reached, not between words: so the cursor stands where one thinks it does.
       const cut = (t: string): string[] => t.split('\n').flatMap((l) => hard(l, columns))
       const all = cut(text()), upTo = cut(before.join(''))
-      const last = upTo.at(-1)!, full = width(last) >= columns
+      const end = upTo.at(-1)!, full = width(end) >= columns
       const row = upTo.length - 1 + (full ? 1 : 0)
-      return { rows: full && row >= all.length ? [...all, ''] : all, row, column: full ? 0 : width(last) }
+      const found = { rows: full && row >= all.length ? [...all, ''] : all, row, column: full ? 0 : width(end) }
+      last = { columns, found }
+      return found
     }
   }
 }

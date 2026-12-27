@@ -20,6 +20,9 @@ const NONE = /^[\p{Mn}\p{Me}\p{Cf}]$/u
 const letters = new Intl.Segmenter('hu', { granularity: 'grapheme' })
 export const split = (s: string): string[] => /^[\x20-\x7e]*$/.test(s) ? [...s] : [...letters.segment(s)].map((x) => x.segment)
 const letterWidth = (g: string): number => NONE.test(g) ? 0 : WIDE.test(g) || g.includes('\ufe0f') ? 2 : 1
+/** The most columns a terminal may take for it. They do not agree on the signs outside the usual alphabets, and a row must never be wider than the window. */
+const most = (g: string): number => /^[\x20-\u02ff\u0370-\u052f\u2010-\u22ff\u2500-\u25ff]\p{Mn}*$/u.test(g) ? 1 : Math.max(letterWidth(g), [...g].reduce((n, c) => n + (/[\p{Mn}\p{Me}\p{Cf}]/u.test(c) ? 0 : WIDE.test(c) || c >= '\u{2e80}' ? 2 : 1), 0))
+const mostOf = (s: string): number => split(s).reduce((n, g) => n + most(g), 0)
 export const width = (s: string): number => split(s.replace(SGR, '')).reduce((n, g) => n + letterWidth(g), 0)
 
 /** Cut to that many columns; without colours in it. */
@@ -43,13 +46,13 @@ export function wrap(text: string, max: number): string[] {
     const rows: string[] = []
     let row = '', n = 0
     for (const word of line.match(/\s+|\S+/g) ?? []) {
-      const w = width(word)
+      const w = mostOf(word)
       if (n + w <= room) { row += word; n += w; continue }
       if (!word.trim()) { rows.push(row); row = ''; n = 0; continue }
       if (row.trim()) { rows.push(row.trimEnd()); row = ''; n = 0 }
       if (w <= room) { row = word; n = w; continue }
       for (const g of split(word)) {
-        const gw = letterWidth(g)
+        const gw = most(g)
         if (n + gw > room) { rows.push(row); row = ''; n = 0 }
         row += g
         n += gw

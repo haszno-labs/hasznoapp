@@ -8,7 +8,7 @@ import * as path from 'node:path'
 import type { CodeScreen } from '../workspace/main/blue/control'
 import { createEditor, createKeys, type Key } from './editor'
 import { amber, blue, bold, dim, fit, oneLine, plain, red, width } from './text'
-import { agentRows, askRows, head, helpRows, itemsOf, settled, withFolder, workRow } from './view'
+import { agentRows, askRows, head, helpRows, itemsOf, settled, withFolder, workRow, type Item } from './view'
 
 // Set only to run this file; the programs started from here must not get it.
 delete process.env.ELECTRON_RUN_AS_NODE
@@ -33,7 +33,7 @@ const FIRST = 20
 
 function call(method: 'GET' | 'POST', where: string, body = ''): Promise<string> {
   return new Promise((resolve, reject) => {
-    const r = request({ socketPath, path: where, method, timeout: 150_000 }, (res) => {
+    const r = request({ socketPath, path: where, method, timeout: method === 'GET' ? 15_000 : 150_000 }, (res) => {
       const parts: Buffer[] = []
       res.on('data', (d: Buffer) => parts.push(d))
       res.on('error', reject)
@@ -60,7 +60,8 @@ const lines = (rows: string[]): number => rows.reduce((n, r) => n + Math.max(1, 
 function paint(over: string[], next: string[], at: { row: number; column: number } | null): void {
   if (!over.length && !resized && next.length === live.length && next.every((r, i) => r === live[i]) && at?.row === spot.row && at.column === spot.column) return
   const up = lines(live.slice(0, cursor)) + Math.floor(Math.max(0, spot.column) / columns())
-  let s = '\x1b[?2026h\x1b[?25l\x1b[?7l\r' + (up ? `\x1b[${up}A` : '') + '\x1b[J'
+  // Not cleared from the very first cell: there tmux puts the whole window into its history, at every paint.
+  let s = '\x1b[?2026h\x1b[?25l\x1b[?7l\r' + (up ? `\x1b[${up}A` : '') + ' \x1b[J\r'
   for (const r of over) s += `${r}\r\n`
   s += next.join('\r\n')
   if (at) {
@@ -80,6 +81,8 @@ let resized = false, spot = { row: -1, column: -1 }
 let screen: CodeScreen | null = null, away = false, first = true
 const written = new Set<string>()
 let run: string | null = null
+/** Seen, but not over yet. */
+let unfinished: Item[] = []
 let sending: string | null = null
 const sent = new Map<string, string>()
 let tell: { text: string; until: number } | null = null
@@ -106,6 +109,9 @@ function draw(): void {
   let left = room - keep - 3
   if (screen) {
     const items = itemsOf(screen, cols, now, sent)
+    // Fell off the list, or its conversation ended, before it was over: written as it was last seen.
+    const here = new Set(items.map((i) => i.key))
+    for (const i of unfinished) if (!here.has(i.key)) { written.add(i.key); over.push(...i.rows()) }
     // Between two of them there is none.
     if (screen.run && screen.run !== run) {
       if (run !== null) over.push('', dim(`── új beszélgetés ${'─'.repeat(Math.max(0, cols - 18))}`))
@@ -117,6 +123,7 @@ function draw(): void {
       first = false
     }
     const { over: done, open } = settled(items, written)
+    unfinished = open
     for (const i of done) { written.add(i.key); over.push(...i.rows()) }
     moving = [...open.flatMap((i) => i.rows()), ...(sending ? ['', dim(fit(`❯ ${oneLine(sending)}`, cols))] : []), ...askRows(screen, cols), ...workRow(screen, cols, now)]
     moving = left > 0 ? moving.slice(-left) : []
@@ -201,6 +208,8 @@ async function outside(command: string): Promise<void> {
   })
   live = []
   cursor = 0
+  // What it may have left on (colours, cursor keys, mouse), and a last row without a line break stays: the blanks reach the next row only behind one.
+  out.write(`\x1b[m\x1b[?1l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?7h${' '.repeat(Math.max(1, (out.columns || 80) - 1))}\r`)
   enter()
   busyOutside = false
   if (code !== 0) say(dim(`  ⎿ ${typeof code === 'number' ? `kilépési kód: ${code}` : code}`))
@@ -279,7 +288,7 @@ let pause: NodeJS.Timeout | undefined
 const heard = (data: string): void => {
   clearTimeout(pause)
   keys.feed(data)
-  if (keys.waits()) pause = setTimeout(keys.flush, 60)
+  if (keys.waits()) pause = setTimeout(keys.flush, 120)
 }
 function enter(): void {
   input.setRawMode(true)
@@ -312,6 +321,9 @@ function begin(): void {
   for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, bye)
   // Ctrl+C in a program started from here is for that program.
   for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.on(signal, () => { if (!busyOutside) bye() })
+  process.on('SIGCONT', () => { if (busyOutside || leaving) return; input.setRawMode(false); input.setRawMode(true); out.write('\x1b[?2004h'); resized = true; draw() })
+  // The terminal is gone, and no signal said so.
+  for (const gone of ['end', 'close', 'error']) input.on(gone, () => process.exit(1))
   process.on('uncaughtException', (err) => { try { leave() } catch { /* the terminal is gone */ } process.stderr.write(`\r\n${err.stack}\n`); process.exit(1) })
   out.on('resize', () => { resized = true; draw() })
   enter()

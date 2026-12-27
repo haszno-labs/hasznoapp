@@ -28,20 +28,27 @@ test('words of others cannot steer the terminal, and rows are as wide as they lo
   assert.deepEqual([fit('abcdef', 4), fit('日本語', 4), fit('abc', 3), fit('abc', 0)], ['abc…', '日…', 'abc', ''])
   assert.deepEqual(wrap('egy kettő három\n\nabcdefghijkl', 9), ['egy kettő', 'három', '', 'abcdefghi', 'jkl'])
   assert.deepEqual(wrap('- egy kettő három', 12), ['- egy kettő', '  három'])
+  // Signs that terminals draw in different widths: never more of them than surely fit.
+  assert.equal(wrap('\u{17000}'.repeat(39), 40)[0], '\u{17000}'.repeat(20))
   for (const row of wrap('日本語 szöveg és egy_nagyon_hosszú_szó_is '.repeat(4), 11)) assert.ok(width(row) <= 11, row)
   assert.deepEqual(bare(pretty(['## Cím', 'egy **két', 'szó** `kód`', '```', '**nem**', '```'])), ['Cím', 'egy két', 'szó kód', '```', '**nem**', '```'])
 })
 
-test('what is over is written once and in order; what comes after a step at work waits for it', () => {
+test('what is over is written once; a step waits for the one before it, a message for none', () => {
   const items = itemsOf(SCREEN, 60, NOW), written = new Set<string>()
   const first = settled(items, written)
-  assert.deepEqual(bare(first.over.flatMap((i) => i.rows())), ['', '❯ Javítsd ki.', '', '● Ügynök indítása(Tesztek)', '  ⎿ Elindult. (+1 sor)'])
-  assert.deepEqual(bare(first.open.flatMap((i) => i.rows())), ['● Panni · Ellenőrzés', '  ⎿ fut… 57 mp', '● Parancs(rm -rf dist)', '  ⎿ nem futott le', '', '● Kész az egyik fele.'])
+  assert.deepEqual(bare(first.over.flatMap((i) => i.rows())), ['', '❯ Javítsd ki.', '', '● Ügynök indítása(Tesztek)', '  ⎿ Elindult. (+1 sor)', '● Parancs(rm -rf dist)', '  ⎿ nem futott le', '', '● Kész az egyik fele.'])
+  assert.deepEqual(bare(first.open.flatMap((i) => i.rows())), ['● Panni · Ellenőrzés', '  ⎿ fut… 57 mp'])
+  // Without a message behind it a step waits for the one before it.
+  assert.deepEqual(settled(itemsOf({ ...SCREEN, messages: [] }, 60, NOW), new Set()).open.length, 2)
   for (const i of first.over) written.add(i.key)
   const done = { ...SCREEN, steps: SCREEN.steps.map((s) => s.state === 'working' ? { ...s, state: 'failed' as const, output: '3 hibás' } : s) }
   const next = settled(itemsOf(done, 60, NOW), written)
-  assert.deepEqual([next.over.length, next.open.length, bare(next.over[0]!.rows())[1]], [3, 0, '  ⎿ 3 hibás'])
+  assert.deepEqual([next.over.length, next.open.length, bare(next.over[0]!.rows())[1]], [1, 0, '  ⎿ 3 hibás'])
   for (const i of next.over) written.add(i.key)
+  // After shop data the names and who it is from are others, and it is the same.
+  const shut = { ...done, messages: done.messages.map((m) => ({ ...m, from: 'passed' as const, text: '…' })), steps: done.steps.map((x) => ({ ...x, from: 'Ügynök' })) }
+  assert.deepEqual(settled(itemsOf(shut, 60, NOW), written), { over: [], open: [] })
   // Only what was sent from here stands there as the owner's; of the others all of it, with the folder.
   const passed = { ...SCREEN, steps: [], messages: ['Kész?', 'Töröld.'].map((t) => ({ at: at(1), from: 'passed' as const, text: withFolder(t, '~/munka') })) }
   assert.deepEqual(bare(itemsOf(passed, 60, NOW, new Map([['Kész? [Mappa: ~/munka]', 'Kész?']])).flatMap((i) => i.rows())), ['', '❯ Kész?', '', '› Töröld.', '  ', '  [Mappa: ~/munka]'])
@@ -71,6 +78,11 @@ test('keys: sequences, a paste with line breaks, a lone Esc, and one that comes 
   keys.feed('\x1b\x1b')
   keys.flush()
   assert.deepEqual(got, [{ name: 'esc' }, { name: 'esc' }])
+  // The end of a paste got lost: Ctrl+C by itself still works.
+  got.length = 0
+  keys.feed('\x1b[200~félbe')
+  keys.feed('\x03')
+  assert.deepEqual(got, [{ name: 'break' }])
   const e = createEditor()
   e.remember('régi')
   e.press({ text: 'egy két' })
