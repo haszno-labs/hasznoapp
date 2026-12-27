@@ -3972,13 +3972,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     else await start(text, shop, from, false, from === 'phone' && (loaded || keeper.loaded(activeAccount(), text)), alive, photos, sent, undefined, undefined, store, noShop)
   }
   /** The computer is looked at every few seconds only, however many terminals show it. */
-  let codeSeen: { at: number; agents: Promise<CodeScreen['agents']> } | null = null
-  const codeAgents = (): Promise<CodeScreen['agents']> => {
+  let codeSeen: { at: number; agents: Promise<(CodeScreen['agents'][number] & { /** Its name without what it says of its work. */ kind: string })[]> } | null = null
+  const codeAgents = (): NonNullable<typeof codeSeen>['agents'] => {
     if (!codeSeen || now() - codeSeen.at > FAR_MS) codeSeen = { at: now(), agents: (async () => {
       const all = await (await machine()).list()
       await projectNames()
       return all.filter((a) => (a.kind !== 'worker' || a.state === 'running') && !flows.owns(a.id)).map((a) => ({
-        id: a.id, name: nameOf(a, true), project: projectOf(homeOf(a.folder), seenProjects?.all ?? [], homedir()) ?? null,
+        id: a.id, name: hideSecrets(nameOf(a, true)), kind: nameOf(a, false), project: outwardName(projectOf(homeOf(a.folder), seenProjects?.all ?? [], homedir()) ?? '', 80) || null,
         state: a.state === 'working' || a.state === 'running' ? 'working' as const : a.state === 'question' || a.state === 'permission' ? 'waiting' as const : 'idle' as const
       }))
     })().catch((err) => { main.log('blue: agents for the terminal', err); return [] }) }
@@ -3998,30 +3998,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const busy = lead?.state === 'working' || r?.ideas?.state === 'running' || r?.workflow?.state === 'running' || (r ? activeWorkers(r).some((a) => a.state === 'working') : false)
       const state = !r || r.state === 'stopped' ? 'none' : r.state === 'finished' ? 'finished' : !lead || lead.state === 'stopped' ? 'stopped' : asks.length || lead.state === 'waiting' || (!busy && (last || liveOf(BLUE_ID).failed)) ? 'waiting' : 'running'
       // What BLUE read about customers and orders is for the owner, not for whichever agent asks.
-      if (r?.sawShopData) return { state, shop, summary: null, agents: r.agents, lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
+      if (r?.sawShopData) return { state, shop, summary: null, agents: r.agents.map((a) => a.id === BLUE_ID ? a : { ...a, name: 'Ügynök' }), lastToOwner: 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' }
       return { state, shop, summary: r?.summary ?? null, agents: r?.agents ?? [], lastToOwner: last, steps: r?.plan?.steps.map((s) => ({ name: s.name, state: s.state })) ?? [] }
     },
     async screen(): Promise<CodeScreen> {
+      // First what takes time: from here on nothing waits, so all of it is of one moment.
+      const before = run(), [panels, context] = await Promise.all([codeAgents(), before ? blueContext(before) : undefined])
       const r = run(), { state, shop } = handlers.status()
-      // As with status: what BLUE has read about customers and orders is not for whichever program asks.
+      // The run of another account is not this one's to see, as on the phone.
+      if (r && (r.account ?? saved.account) !== activeAccount()) return { run: null, state: 'none', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
+      // As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too.
       const shut = r?.sawShopData === true
+      const seen = (t: string, max: number): string => hideSecrets(visible(cleanText(t, max)))
+      const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seen(a.name, 80)
       const messages = (r?.messages ?? []).flatMap((m): CodeScreen['messages'] => {
         if (m.kind !== 'message') return []
-        const from = m.to === BLUE_ID && (m.from === 'owner' || m.from === 'machine') ? 'me' as const : m.to !== 'owner' ? null : m.from === BLUE_ID ? 'blue' as const : m.from === 'app' ? 'app' as const : null
-        return from ? [{ at: m.at, from, text: m.from === 'machine' ? hideSecrets(cleanText(m.text, 8000))
-          // A suggestion or a task for a set time is BLUE's own text under the owner's name, and may come from what it read in the shop.
-          : from === 'me' && (shut || r?.ownWords !== true) ? 'Ezt az appban vagy a telefonon kapta, ott olvasható.'
-          : shut ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : hideSecrets(cleanText(m.text, 8000)) }] : []
+        if (m.to === BLUE_ID && m.from === 'machine') return [{ at: m.at, from: 'passed', text: seen(m.text, 8000) }]
+        // A suggestion or a task for a set time is BLUE's own text under the owner's name, and may come from what it read in the shop.
+        if (m.to === BLUE_ID && m.from === 'owner') return [shut || r!.ownWords !== true || r!.survey ? { at: m.at, from: 'passed', text: 'Egy üzenet, amelyet BLUE az appban vagy a telefonon kapott: ott olvasható.' } : { at: m.at, from: 'me', text: seen(m.text, 8000) }]
+        const from = m.to !== 'owner' ? null : m.from === BLUE_ID ? 'blue' as const : m.from === 'app' ? 'app' as const : null
+        return from ? [{ at: m.at, from, text: shut ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : seen(m.text, 8000) }] : []
       })
-      const context = r ? await blueContext(r) : undefined
       return {
-        run: r?.id ?? null, state, shop, messages, context: context ? { used: context.used } : null,
-        steps: !r ? [] : steps.map(({ at, from, tool, state: how, input, output }) => ({ at, from: from === BLUE_ID ? 'BLUE' : short(r.agents.find((a) => a.id === from)?.name ?? 'Ügynök', 80), tool, state: how, ...(input && !shut ? { input: stepWords(input).slice(0, 600) } : {}), ...(output && !shut ? { output: stepWords(output).slice(0, 1500) } : {}) })),
+        run: r?.id ?? null, state, shop, messages, context: context && before?.id === r?.id ? { used: context.used } : null,
+        steps: !r ? [] : steps.map(({ at, from, tool, state: how, input, output }) => ({ at, from: from === BLUE_ID ? 'BLUE' : nameIn(r.agents.find((a) => a.id === from)), tool, state: how, ...(input && !shut ? { input: stepWords(visible(input)).slice(0, 600) } : {}), ...(output && !shut ? { output: stepWords(visible(output)).slice(0, 1500) } : {}) })),
         agents: [
-          ...(r ? activeWorkers(r) : []).map((a) => ({ id: null, name: short(a.name, 80), project: null, state: a.state === 'working' ? 'working' as const : a.state === 'waiting' ? 'waiting' as const : 'idle' as const })),
-          ...await codeAgents()
+          ...(r ? activeWorkers(r) : []).map((a) => ({ id: null, name: nameIn(a), project: null, state: a.state === 'working' ? 'working' as const : a.state === 'waiting' ? 'waiting' as const : 'idle' as const })),
+          ...panels.map(({ kind, ...a }) => shut ? { ...a, name: kind } : a)
         ],
-        asks: [...asks.map((a) => shut ? 'BLUE egyik kérése' : a.kind === 'message' ? `Üzenet neki: ${a.to}` : a.title), ...[...starts.values()].map((s) => `${s.name} indulása`)].map((t) => short(hideSecrets(t), 200))
+        asks: [...asks.map((a) => shut ? 'BLUE egyik kérése' : a.kind === 'message' ? `Üzenet neki: ${a.to}` : a.title), ...[...starts.values()].map((s) => shut ? 'Egy ügynök indulása' : `${s.name} indulása`)].map((t) => short(hideSecrets(visible(t)), 200))
       }
     },
     stop: (): Promise<void> => stop(),

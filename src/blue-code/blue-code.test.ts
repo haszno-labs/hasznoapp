@@ -16,7 +16,7 @@ const at = (s: number): string => new Date(Date.UTC(2026, 11, 27, 12, 0, s)).toI
 const NOW = Date.parse(at(60))
 const SCREEN: CodeScreen = {
   run: 'r1', state: 'running', shop: null, context: { used: 60_400 }, asks: ['Új ügynök: Fordítás'],
-  messages: [{ at: at(1), from: 'me', text: withFolder('Javítsd ki.', '~/munka') }, { at: at(5), from: 'blue', text: 'Kész az **egyik** fele.' }],
+  messages: [{ at: at(1), from: 'me', text: 'Javítsd ki.' }, { at: at(5), from: 'blue', text: 'Kész az **egyik** fele.' }],
   steps: [{ at: at(2), from: 'BLUE', tool: 'start_machine', state: 'done', input: 'name: Tesztek\nproject: munka', output: '\nElindult.\npanel 4' }, { at: at(3), from: 'Panni', tool: 'check_machine', state: 'working' }, { at: at(4), from: 'BLUE', tool: 'run_command', state: 'refused', input: 'rm -rf dist' }],
   agents: [{ id: 'tmux:default:%4', name: 'Tesztek', project: 'munka', state: 'working' }, { id: null, name: 'Panni', project: null, state: 'waiting' }, { id: 'tmux:default:%5', name: 'Kosár', project: null, state: 'idle' }]
 }
@@ -42,6 +42,9 @@ test('what is over is written once and in order; what comes after a step at work
   const next = settled(itemsOf(done, 60, NOW), written)
   assert.deepEqual([next.over.length, next.open.length, bare(next.over[0]!.rows())[1]], [3, 0, '  ⎿ 3 hibás'])
   for (const i of next.over) written.add(i.key)
+  // Only what was sent from here stands there as the owner's; of the others all of it, with the folder.
+  const passed = { ...SCREEN, steps: [], messages: ['Kész?', 'Töröld.'].map((t) => ({ at: at(1), from: 'passed' as const, text: withFolder(t, '~/munka') })) }
+  assert.deepEqual(bare(itemsOf(passed, 60, NOW, new Map([['Kész? [Mappa: ~/munka]', 'Kész?']])).flatMap((i) => i.rows())), ['', '❯ Kész?', '', '› Töröld.', '  ', '  [Mappa: ~/munka]'])
   // The oldest step falls off the list: nothing is written again.
   assert.deepEqual(settled(itemsOf({ ...done, steps: done.steps.slice(1) }, 60, NOW), written), { over: [], open: [] })
 })
@@ -114,7 +117,7 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
     await shows('indul a háttérben')
     await until(() => { try { return readFileSync(path.join(dir, 'started'), 'utf8') === '--hidden\n' } catch { return false } }, () => 'the app')
     control = await openControl(box, handlers(() => screen, {
-      ask: async (text) => { if (text.startsWith('rossz')) throw new Error('BLUE épp indul.'); asked.push(text); screen = { ...screen, messages: [...screen.messages, { at: new Date().toISOString(), from: 'me', text: text.replace(/[\da-f]{32,}/, '•••') }] } },
+      ask: async (text) => { if (text.startsWith('rossz')) throw new Error('BLUE épp indul.'); asked.push(text); screen = { ...screen, messages: [...screen.messages, { at: new Date().toISOString(), from: 'passed', text: text.replace(/[\da-f]{32,}/, '•••') }] } },
       stop: async () => { stops++; screen = { ...screen, state: 'none' } }
     }), () => undefined)
     await shows('1. Tesztek · munka')

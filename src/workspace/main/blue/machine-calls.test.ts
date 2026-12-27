@@ -1294,5 +1294,10 @@ test('BLUE Code sees the run and the agents, and after shop data only that there
   assert.ok(after.messages.filter((m) => m.from === 'blue').every((m) => /csak a Haszno appban olvasható/.test(m.text)))
   assert.ok(after.steps.length > 0 && after.steps.every((s) => s.input === undefined && s.output === undefined))
   // What the owner wrote in the app, or BLUE under the owner's name, stays there too.
-  assert.ok(after.messages.some((m) => m.from === 'me') && after.messages.filter((m) => m.from === 'me').every((m) => /ott olvasható/.test(m.text)))
+  assert.ok(after.messages.some((m) => /ott olvasható/.test(m.text)) && !after.messages.some((m) => m.from === 'me'))
+  assert.ok(after.agents.every((a) => !before.agents.some((b) => b.id === a.id && b.name === a.name && !/^(?:Claude|Codex)/.test(a.name))))
+  // Under the key of another account there is nothing to see.
+  r.knobs.token = `${r.knobs.token}x`
+  const other = await look()
+  assert.deepEqual([other.run, other.messages, other.steps, other.agents], [null, [], [], []])
 }))

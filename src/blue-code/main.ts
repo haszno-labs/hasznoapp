@@ -46,17 +46,18 @@ let live: string[] = [], cursor = 0
 const columns = (): number => Math.max(20, out.columns || 80)
 /** After a change of the window a row may take more than one line. */
 const lines = (rows: string[]): number => rows.reduce((n, r) => n + Math.max(1, Math.ceil(width(r) / columns())), 0)
+/** No row wraps by itself: one that the terminal draws wider than it is counted here would push the others apart. */
 function paint(over: string[], next: string[], at: { row: number; column: number } | null): void {
   if (!over.length && !resized && next.length === live.length && next.every((r, i) => r === live[i]) && at?.row === spot.row && at.column === spot.column) return
   const up = lines(live.slice(0, cursor)) + Math.floor(Math.max(0, spot.column) / columns())
-  let s = '\x1b[?2026h\x1b[?25l\r' + (up ? `\x1b[${up}A` : '') + '\x1b[J'
+  let s = '\x1b[?2026h\x1b[?25l\x1b[?7l\r' + (up ? `\x1b[${up}A` : '') + '\x1b[J'
   for (const r of over) s += `${r}\r\n`
   s += next.join('\r\n')
   if (at) {
     const back = next.length - 1 - at.row
     s += `\r${back ? `\x1b[${back}A` : ''}${at.column ? `\x1b[${at.column}C` : ''}\x1b[?25h`
   }
-  out.write(`${s}\x1b[?2026l`)
+  out.write(`${s}\x1b[?7h\x1b[?2026l`)
   live = next
   cursor = at ? at.row : Math.max(0, next.length - 1)
   spot = at ?? { row: -1, column: -1 }
@@ -70,6 +71,7 @@ let screen: CodeScreen | null = null, away = false, first = true
 const written = new Set<string>()
 let run: string | null = null
 let sending: string | null = null
+const sent = new Map<string, string>()
 let tell: { text: string; until: number } | null = null
 let busyOutside = false, leaving = false
 let stopAt = 0, breakAt = 0
@@ -93,7 +95,7 @@ function draw(): void {
   const keep = Math.min(typed.length, Math.max(1, room - 4)), from = Math.max(0, Math.min(box.row - keep + 1, typed.length - keep))
   let left = room - keep - 3
   if (screen) {
-    const items = itemsOf(screen, cols, now)
+    const items = itemsOf(screen, cols, now, sent)
     // Between two of them there is none.
     if (screen.run && screen.run !== run) {
       if (run !== null) over.push('', dim(`── új beszélgetés ${'─'.repeat(Math.max(0, cols - 18))}`))
@@ -136,6 +138,8 @@ async function look(anew = false): Promise<void> {
     draw()
   })())
 }
+/** Its name goes into a sentence BLUE reads: one that could add words of its own to it is not told. */
+const odd = (dir: string): boolean => oneLine(dir) !== dir || /[[\]]/.test(dir)
 /** The folder is told once in a conversation, and again when it has changed. */
 let told = ''
 async function ask(text: string, shown = text): Promise<void> {
@@ -144,11 +148,13 @@ async function ask(text: string, shown = text): Promise<void> {
     editor.set(shown)
     return draw()
   }
-  const here = folderNow(), folder = here === homedir() ? null : tilde(here), mark = `${screen?.state === 'running' || screen?.state === 'waiting' ? screen.run : ''}|${folder}`
+  const here = folderNow(), folder = here === homedir() || odd(here) ? null : tilde(here), mark = `${screen?.state === 'running' || screen?.state === 'waiting' ? screen.run : ''}|${folder}`
   sending = shown
   draw()
   try {
-    await call('POST', '/ask', withFolder(text, mark === told ? null : folder))
+    const words = withFolder(text, mark === told ? null : folder)
+    sent.set(oneLine(words), shown)
+    await call('POST', '/ask', words)
     await look(true)
     told = `${screen?.run ?? ''}|${folder}`
     sending = null
@@ -221,6 +227,7 @@ async function submit(text: string): Promise<void> {
       return ask(`Tervezd meg ezt a célt, és oszd szét a gépen futó ügynökök között (propose_plan): először a szabad, már nyitott panelek kapjanak feladatot, új panel csak akkor nyíljon, ha nincs megfelelő. Ha megálltak, nézd meg, elérték-e a célt, és ha nem, menj tovább. A cél: ${rest}`, text)
     case 'claude':
       if (!rest) { say(dim('● Így: /claude a feladat')); break }
+      if (odd(folderNow())) { say(red('● Ennek a mappának a nevében olyan jel van, amelyet nem adok tovább. Nevezd át, vagy lépj máshová: !cd')); break }
       return ask(`Nyiss egy új Claude Code ügynököt a gépemen, ebben a mappában: ${tilde(folderNow())}\nFeladat: ${rest}\nTe irányítsd a munkát: nézd át az eredményt, és szólj, ha kész.`, text)
     default: say(red(`● Nincs ilyen parancs: /${m[1]}. /help: az összes.`))
   }

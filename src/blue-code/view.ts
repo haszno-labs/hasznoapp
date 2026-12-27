@@ -2,8 +2,8 @@
 import type { CodeScreen } from '../workspace/main/blue/control'
 import { amber, blue, bold, dim, fit, green, oneLine, plain, pretty, red, took, tokens, width, wrap } from './text'
 
-/** The folder goes with a message, but it need not be read again. */
-const FOLDER = /\n\n\[Mappa: [^\n]+\]$/
+/** What was sent from here, by its words as BLUE got them, and as it was typed. Whatever else came through the socket, another program may have sent. */
+export type Sent = ReadonlyMap<string, string>
 export const withFolder = (text: string, folder: string | null): string => folder ? `${text}\n\n[Mappa: ${folder}]` : text
 
 const TOOLS: [string, RegExp][] = [
@@ -24,18 +24,19 @@ function stepRows(s: Step, columns: number, now: number): string[] {
   const result = s.state === 'working' ? `fut… ${took(now - Date.parse(s.at))}` : s.state === 'refused' ? 'nem futott le' : said.length ? `${said[0]!.trim()}${said.length > 1 ? ` (+${said.length - 1} sor)` : ''}` : s.state === 'failed' ? 'nem sikerült' : 'kész'
   return [`${dot} ${bold(head)}${about && left > 3 ? dim(`(${fit(about, left)})`) : ''}`, (s.state === 'failed' ? red : s.state === 'refused' ? amber : dim)(`  ⎿ ${fit(result, columns - 4)}`)]
 }
-function messageRows(m: CodeScreen['messages'][number], columns: number): string[] {
-  const text = plain(m.text).replace(FOLDER, '').trim(), rows = wrap(text, columns - 2)
-  if (m.from === 'me') return rows.map((r, i) => i ? `  ${bold(r)}` : `${blue('❯')} ${bold(r)}`)
+function messageRows(m: CodeScreen['messages'][number], columns: number, sent: Sent): string[] {
+  const own = m.from === 'passed' ? sent.get(oneLine(m.text)) : undefined, rows = wrap(plain(own ?? m.text).trim(), columns - 2)
+  if (m.from === 'passed' && own === undefined) return rows.map((r, i) => dim(`${i ? ' ' : '›'} ${r}`))
+  if (m.from === 'me' || m.from === 'passed') return rows.map((r, i) => i ? `  ${bold(r)}` : `${blue('❯')} ${bold(r)}`)
   const words = m.from === 'app' ? rows.map(dim) : pretty(rows)
   return words.map((r, i) => i ? `  ${r}` : `${m.from === 'app' ? dim('●') : '●'} ${r}`)
 }
 /** Messages and steps in the order they came. Those of the same moment keep it: a message before the steps it brought. */
-export function itemsOf(s: CodeScreen, columns: number, now: number): Item[] {
+export function itemsOf(s: CodeScreen, columns: number, now: number, sent: Sent = new Map()): Item[] {
   const count = new Map<string, number>()
   const key = (k: string): string => { const n = count.get(k) ?? 0; count.set(k, n + 1); return `${s.run}/${k}/${n}` }
   return [
-    ...s.messages.map((m) => ({ at: m.at, key: key(`m${m.at}${m.from}`), said: true, over: true, rows: () => messageRows(m, columns) })),
+    ...s.messages.map((m) => ({ at: m.at, key: key(`m${m.at}${m.from}`), said: true, over: true, rows: () => messageRows(m, columns, sent) })),
     ...s.steps.map((x) => ({ at: x.at, key: key(`s${x.at}${x.from}${x.tool}`), said: false, over: x.state !== 'working', rows: () => stepRows(x, columns, now) }))
   ].map((x, i) => ({ ...x, i })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.i - b.i).map(({ key: k, over, said, rows }, n, all) => ({ key: k, over, rows: () => said || all[n - 1]?.said !== false ? ['', ...rows()] : rows() }))
 }
@@ -50,7 +51,7 @@ const WORDS = ['Blütyköl', 'Blombinál', 'Blortyog', 'Gondolkodik', 'Szervez',
 const STATE: Record<CodeScreen['agents'][number]['state'], string> = { working: 'dolgozik', waiting: 'rád vár', idle: 'pihen' }
 export function workRow(s: CodeScreen, columns: number, now: number): string[] {
   if (s.state !== 'running') return []
-  const since = Date.parse(s.messages.filter((m) => m.from === 'me').at(-1)?.at ?? '') || now
+  const since = Date.parse(s.messages.filter((m) => m.from === 'me' || m.from === 'passed').at(-1)?.at ?? '') || now
   const more = [took(now - since), ...(s.context ? [`${tokens(s.context.used)} token`] : [])].join(' · ')
   const word = `${WORDS[Math.floor(since / 1000) % WORDS.length]}…`
   return ['', `${amber(`${SIGNS[Math.floor(now / 150) % SIGNS.length]} ${word}`)}${dim(fit(` (${more})`, columns - width(word) - 2))}`]
