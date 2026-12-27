@@ -162,6 +162,9 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
     pty.write('\x03')
     await new Promise((next) => setTimeout(next, 500))
     pty.write('egy két\x1bb\x1bb\x05\x15')
+    // On a Mac the end of the program is told before the Ctrl+C that ended it.
+    pty.write('!(sleep 0.2; kill -INT $PPID; echo ké""sve) &\r')
+    await shows('késve')
     // The name of a folder does not steer the terminal.
     mkdirSync(path.join(dir, 'x\x1b]0;PWN\x07y'))
     symlinkSync(path.join(dir, 'x\x1b]0;PWN\x07y'), path.join(dir, 'odd'))

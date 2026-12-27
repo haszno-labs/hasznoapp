@@ -87,6 +87,8 @@ let sending: string | null = null
 const sent = new Map<string, string>()
 let tell: { text: string; until: number } | null = null
 let busyOutside = false, leaving = false
+/** When the last program started from here ended. */
+let outsideOver = 0
 let stopAt = 0, breakAt = 0
 const editor = createEditor()
 const waiting: string[] = []
@@ -211,6 +213,7 @@ async function outside(command: string): Promise<void> {
   // What it may have left on (colours, cursor keys, mouse), and a last row without a line break stays: the blanks reach the next row only behind one.
   out.write(`\x1b[m\x1b[?1l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?7h${' '.repeat(Math.max(1, (out.columns || 80) - 1))}\r`)
   enter()
+  outsideOver = Date.now()
   busyOutside = false
   if (code !== 0) say(dim(`  ⎿ ${typeof code === 'number' ? `kilépési kód: ${code}` : code}`))
   say('')
@@ -321,8 +324,8 @@ function begin(): void {
   }
   input.setEncoding('utf8')
   for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, bye)
-  // Ctrl+C in a program started from here is for that program.
-  for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.on(signal, () => { if (!busyOutside) bye() })
+  // Ctrl+C in a program started from here is for that program. A Mac tells of the program's end first, and of the key after it.
+  for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.on(signal, () => { if (!busyOutside && Date.now() - outsideOver > 1000) bye() })
   process.on('SIGCONT', () => { if (busyOutside || leaving) return; input.setRawMode(false); input.setRawMode(true); out.write('\x1b[?2004h'); resized = true; draw() })
   // The terminal is gone, and no signal said so.
   for (const gone of ['end', 'close', 'error']) input.on(gone, () => process.exit(1))
