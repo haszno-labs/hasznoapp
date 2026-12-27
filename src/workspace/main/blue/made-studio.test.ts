@@ -112,6 +112,25 @@ test('an order that got no answer is sent again as it was, and one turned down a
   assert.equal(refusedCall('haszno_api_call', { method: 'GET', path: '/api/shop/studio/generations' }), null)
 }))
 
+test('after a lost answer a refusal is not the last word: the owner hears that it may have begun', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.tools = [{ name: MAKE_IN_STUDIO, description: 'x', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: false } }]
+  let sent = 0
+  r.knobs.answer = (name, args) => {
+    if (name !== MAKE_IN_STUDIO) return undefined
+    if ((args as Record<string, unknown>).confirm !== true) return preview()
+    if (++sent === 1) throw new Error('timeout')
+    return { ...ok('Error (409): a price has changed'), isError: true }
+  }
+  await r.tool('use_haszno', { name: MAKE_IN_STUDIO, args: { model: 'soul-2', prompt: 'x' }, why: 'Kép.' })
+  const answered = r.call('blue.answer', (await r.state()).asks[0]!.id, true).catch(() => null)
+  await until(t, () => sent === 2)
+  // Stopped meanwhile: it is not sent once more.
+  await r.call('blue.stop')
+  await answered
+  assert.equal(sent, 2)
+  assert.ok(r.notices.includes('Nem biztos, hogy lefutott'), JSON.stringify(r.notices))
+}))
+
 test('without a price the owner is not asked at all', { skip }, (t) => rig(t, false, async (r) => {
   r.knobs.tools = [{ name: MAKE_IN_STUDIO, description: 'x', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: false } }]
   r.knobs.answer = (name) => name === MAKE_IN_STUDIO ? preview({ willBeRefused: 'The account has 0 Ft.' }) : undefined

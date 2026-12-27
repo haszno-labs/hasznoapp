@@ -184,7 +184,7 @@ export function createMadeVideos(d: MadeVideosDeps, maker: Maker = MARKETING) {
     watch(answer: ToolResult): boolean {
       const looks = d.run() ? maker.looks(answer).filter((look) => !list().some((v) => v.id === look.id)) : [], fresh = looks.filter((look) => look.state !== 'failed')
       // Of several some may have been turned down at once.
-      if (fresh.length) for (const look of looks) if (look.state === 'failed') failed(look)
+      for (const look of looks) if (look.state === 'failed') failed(look)
       if (!fresh.length) return false
       d.save([...list(), ...fresh.map((look) => entryOf(look, new Date(d.now()).toISOString()))])
       for (const look of fresh) next(look.id, look.state === 'done' ? 0 : look.wait)

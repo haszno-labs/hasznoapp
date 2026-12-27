@@ -3333,6 +3333,28 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return job
   }
   const textOf = (result: ToolResult): string => result.content.map((c) => c.text ?? '').join(' ')
+  /** The confirmed order. With no answer it may have begun, and be paid: the very same one again (its requestId) is never paid
+   *  twice, and tells what became of it; a new one would be. Once an answer was lost only a success is certain, for the lost one
+   *  may still be at work: a refusal of the next one says nothing of it. */
+  async function orderInStudio(args: Record<string, unknown>, runId: string): Promise<ToolResult> {
+    const wanted = (): boolean => !disposed && run()?.id === runId && blueRuns() && !saved.looksOnly
+    if (!wanted()) throw new UserError(GONE)
+    let lost: unknown = null
+    for (const pause of [...ORDER_AGAIN_MS, null]) {
+      try {
+        const result = await callShop(MAKE_IN_STUDIO, args)
+        if (!result.isError || !lost) return result
+      } catch (err) {
+        if (err instanceof UserError && !lost) throw err
+        main.log('blue: studio order', err)
+        lost ??= err
+      }
+      if (pause === null) break
+      await new Promise((done) => { setTimeout(done, pause).unref() })
+      if (!wanted()) break
+    }
+    throw lost
+  }
   /** The owner said yes or no. The ask is off the list already, so it cannot run a second time. */
   async function decide(ask: BlueHasznoAsk, what: { run: string; args: string; same: string; slug?: string }, yes: boolean): Promise<void> {
     // Another run must not hear of it (it may hold strangers' words), but the owner always does.
@@ -3345,24 +3367,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const args = JSON.parse(what.args) as Record<string, unknown>
     const webshop = ask.tool.startsWith('haszno_webshop_')
     // In line with the draft writes: each of those saves the whole draft.
-    const job = writing.then(async () => {
+    // An order of the Stúdió writes no draft, and may take minutes: nothing waits for it.
+    const order = ask.tool === MAKE_IN_STUDIO
+    const job = order ? orderInStudio(args, what.run) : writing.then(async () => {
       if (run()?.id !== what.run || !blueRuns() || saved.looksOnly) throw new UserError(GONE)
       // The generic call can write into the draft as well.
       if (webshop || isApiChange(ask.tool, args)) markShop(what.slug)
-      if (ask.tool !== MAKE_IN_STUDIO) return callShop(ask.tool, args)
-      // With no answer it may have begun, and be paid. The very same order again (its requestId) is never paid twice, and
-      // tells what became of it; a new one would be.
-      for (const pause of ORDER_AGAIN_MS) {
-        try { return await callShop(ask.tool, args) } catch (err) {
-          if (err instanceof UserError) throw err
-          main.log('blue: studio order', err)
-          await new Promise((done) => { setTimeout(done, pause).unref() })
-          if (disposed || run()?.id !== what.run) throw err
-        }
-      }
       return callShop(ask.tool, args)
     })
-    writing = job.catch(() => undefined)
+    if (!order) writing = job.catch(() => undefined)
     running.add(what.same)
     if (run()?.id === what.run) heardOthers()
     let result: ToolResult
