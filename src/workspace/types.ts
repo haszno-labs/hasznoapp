@@ -5,6 +5,7 @@
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
 import type { BlueApprovals } from './approvals'
+import type { Brain } from './brain'
 import type { BlueLevel } from './levels'
 import type { BlueSpent, RunSpent } from './spent'
 import type { Look } from './look'
@@ -218,6 +219,8 @@ export interface BlueState {
   starting: boolean
   run: BlueRun | null
   past: BlueRun[]
+  /** Which Claude BLUE and its web team start with, and how hard they think. */
+  brain: Brain
   /** „Csak néz”: BLUE changes, saves, starts and asks for nothing (levels.ts). */
   looksOnly: boolean
   /** The owner lets BLUE see and lead the other agents on this computer. */
@@ -536,6 +539,8 @@ export interface WorkspaceApi {
     history(query: string): Promise<BlueHistoryHit[]>
     mini(on: boolean): Promise<void>
     awake(on: boolean): Promise<void>
+    /** From the next start on. */
+    brain(brain: Brain): Promise<void>
     /** null: ready; otherwise what is missing, for the owner. */
     voiceStatus(): Promise<string | null>
     /** WAV, 16 kHz mono, at most 60 s. The text is only for the composer. */

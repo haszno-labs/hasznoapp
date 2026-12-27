@@ -4,6 +4,7 @@ import { Check, ChevronRight, X } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
+import { EFFORT_WORD, EFFORTS, MODEL_WORD, MODELS, RECOMMENDED } from '../../brain'
 import { rowsOf } from '../../levels'
 import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
 import { phoneUrl } from '../../qr'
@@ -26,6 +27,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
       <div className="min-h-0 divide-y divide-border overflow-y-auto px-5">
         {state.goalsLoaded && <LoadedGoals key={state.goalsLoaded} text={state.goalsLoaded} now={state.goals} onError={onError} />}
         {state.supported && <Levels state={state} onError={onError} />}
+        {state.supported && <Thinking state={state} onError={onError} />}
         {state.supported && <MachineSwitch state={state} onError={onError} />}
         <Reconnect state={state} onError={onError} />
         {state.supported && <PhoneSwitch state={state} onError={onError} />}
@@ -65,14 +67,33 @@ function Appearance() {
   </section>
 }
 
-/** Native radios drawn as one row of three: the arrows move between them, and the chosen one has a check mark. */
-function Choice<T extends string>({ label, name, value, options, words, onChange }: { label: string; name: string; value: T; options: readonly T[]; words: Record<T, string>; onChange: (v: T) => void }) {
+/** Which Claude BLUE thinks with, and how hard. */
+function Thinking({ state, onError }: { state: BlueState; onError: OnError }) {
+  const { model, effort } = state.brain
+  const set = (brain: BlueState['brain']): void => void api.blue.brain(brain).catch(onError)
+  return <section aria-labelledby="blue-thinking" className="flex flex-col gap-3 py-4">
+    <div>
+      <h3 id="blue-thinking" className="font-medium">Claude modell és gondolkodás</h3>
+      <p className="mt-1 text-muted-foreground">Ezzel dolgozik BLUE és a webes csapata. A választásod a következő új beszélgetéstől él, a mostanit nem zavarja meg. A gép többi ügynöke a saját beállításával fut tovább.</p>
+    </div>
+    <Choice label="Modell" name="model" value={model} options={MODELS} words={MODEL_WORD} best={RECOMMENDED.model} onChange={(m) => set({ model: m, effort })} />
+    {model === 'own'
+      ? <p className="text-muted-foreground">BLUE azzal a modellel és erősséggel indul, amelyet a Claude Code a fiókodhoz magától választ.</p>
+      : <>
+        <Choice label="Mennyit gondolkodjon" name="effort" value={effort} options={EFFORTS} words={EFFORT_WORD} best={RECOMMENDED.effort} onChange={(e) => set({ model, effort: e })} />
+        <p className="text-muted-foreground">Minél magasabb, annál alaposabb, de lassabb is, és hamarabb fogy tőle a Claude-kereted.</p>
+      </>}
+  </section>
+}
+
+/** Native radios drawn as one row: the arrows move between them, and the chosen one has a check mark. best: the one we recommend. */
+function Choice<T extends string>({ label, name, value, options, words, best, onChange }: { label: string; name: string; value: T; options: readonly T[]; words: Record<T, string>; best?: T; onChange: (v: T) => void }) {
   return <fieldset className="m-0 min-w-0 border-0 p-0">
     <legend className="mb-1.5 p-0 text-muted-foreground">{label}</legend>
     <div className="flex gap-1 rounded-lg bg-background p-1 ring-1 ring-border">{options.map((o) => <label key={o} className="relative min-w-0 flex-1 cursor-pointer">
       <input type="radio" name={`look-${name}`} checked={o === value} onChange={() => onChange(o)} className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-md" />
       <span className="pointer-events-none flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2 text-center text-muted-foreground peer-checked:bg-accent peer-checked:font-medium peer-checked:text-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-ring">
-        {o === value && <Check aria-hidden className="size-4 shrink-0" />}<span className="min-w-0">{words[o]}</span></span>
+        {o === value && <Check aria-hidden className="size-4 shrink-0" />}<span className="min-w-0">{words[o]}{o === best && <span className="block text-xs font-normal">ajánlott</span>}</span></span>
     </label>)}</div>
   </fieldset>
 }

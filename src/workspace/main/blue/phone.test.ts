@@ -332,6 +332,8 @@ test('a choice and a message to one agent are taken in their own shape only', ()
   assert.deepEqual(parseCommand({ id: A, kind: 'choose', text: '2', shop: null, ask: B.toUpperCase() }), { id: A, kind: 'choose', text: '2', shop: null, ask: B })
   for (const text of ['0', '12', '1\n', '', 'y', 1]) assert.equal(parseCommand({ id: A, kind: 'choose', text, shop: null, ask: B }), null)
   assert.equal(parseCommand({ id: A, kind: 'choose', text: '1', shop: null, ask: null }), null)
+  assert.deepEqual(parseCommand({ id: A, kind: 'brain', text: 'opus high', shop: null, ask: null }), { id: A, kind: 'brain', text: 'opus high', shop: null })
+  for (const text of ['', 'opus', 'opus high; rm', '--help high', 'opus  high', 1]) assert.equal(parseCommand({ id: A, kind: 'brain', text, shop: null, ask: null }), null)
   assert.deepEqual(parseCommand({ id: A, kind: 'tell', text: 'Folytasd', shop: null, ask: B }), { id: A, kind: 'tell', text: 'Folytasd', shop: null, ask: B })
   assert.equal(parseCommand({ id: A, kind: 'tell', text: ' ', shop: null, ask: B }), null)
 })
@@ -1044,6 +1046,7 @@ test('several pictures and what came beside them: a server that lacks any mix of
   const store = { id: 12, name: 'Koronakert', domain: 'koronakert.hu' }, two = [1, 2].map(numbered)
   /** What each generation of the server knows, by the words only it has. */
   const words: Record<string, (s: PhoneState) => boolean> = {
+    brain: (s) => !!s.brain,
     pictures: (s) => !!s.takesMorePictures || s.messages.some((m) => !!m.pictures),
     noShop: (s) => !!s.takesNoShop,
     fixes: (s) => !!s.fixes || s.messages.some((m) => !!m.id),
@@ -1058,7 +1061,7 @@ test('several pictures and what came beside them: a server that lacks any mix of
     const t = rig()
     t.takesMorePictures = true
     t.takesFiles = true
-    t.more = { takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true } }
+    t.more = { brain: { model: 'opus', effort: 'medium' }, takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true } }
     t.messages = [{ ...sentOnes(...two), id: two[0]! }]
     const refuses = (s: Sent): boolean => !!s.body.state && lacks.some((n) => words[n]!(s.body.state!))
     t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : refuses(s) ? new Response('{}', { status: 400 }) : answer()

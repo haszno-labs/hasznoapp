@@ -11,6 +11,7 @@ import { BLUE_ID, cleanText, isObject, oneLine, type PhoneHandled } from './logi
 import { hideOnCard } from './hide'
 import { parseStore } from './store'
 import { hideSecrets } from './machine'
+import { brainOf, type Brain } from '../../brain'
 import { parseSlash } from './commands'
 import { ARGS_MAX } from './slash'
 import { outwardName, withoutPlaces } from './outward'
@@ -105,6 +106,8 @@ export interface PhoneState {
   takesPictures?: true
   /** …and up to five of them with one message. */
   takesMorePictures?: true
+  /** Which Claude BLUE starts with and how hard it thinks (brain.ts); the phone may choose another one. */
+  brain?: Brain
   /** …and files (phone-file.ts). */
   takesFiles?: true
   /** …and starts a „Javítás BLUE-val” with the merge at its end (fix.ts); only while the owner's switch lets the phone lead the computer. */
@@ -138,7 +141,7 @@ export type CardAsk = PhoneAsk & { masks?: true }
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). slash: the owner picked a command of the lists; text is /name or /name args, ask the agent, or null for BLUE. */
-export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; /** With 'say': the connected store it is about. */ store?: BlueStore; /** With 'say' and 'fix': it is about none of the owner's shops. */ noShop?: true; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …and more: their ids, in the owner's order; null: not in their shape, or with a command that takes none. */ pictures?: string[] | null; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** text: the model and the effort, as brainOf reads them. */ 'brain' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; /** With 'say': the connected store it is about. */ store?: BlueStore; /** With 'say' and 'fix': it is about none of the owner's shops. */ noShop?: true; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …and more: their ids, in the owner's order; null: not in their shape, or with a command that takes none. */ pictures?: string[] | null; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -355,9 +358,10 @@ function moreOf(v: Record<string, unknown>): string[] | null {
 const takesNone = (v: Record<string, unknown>): { pictures?: null } => v.picture === true || moreOf(v)?.length !== 0 ? { pictures: null } : {}
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update' && v.kind !== 'try' && v.kind !== 'slash' && v.kind !== 'fix')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update' && v.kind !== 'brain' && v.kind !== 'try' && v.kind !== 'slash' && v.kind !== 'fix')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop' || v.kind === 'update') return { id: v.id, kind: v.kind, text: '', shop: null }
+  if (v.kind === 'brain') return typeof v.text === 'string' && brainOf(v.text) ? { id: v.id, kind: 'brain', text: v.text, shop: null } : null
   if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
   // ask: the open choice; text: the number of one of its options.
   if (v.kind === 'choose') return typeof v.text === 'string' && /^[1-9]$/.test(v.text) && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'choose', text: v.text, shop: null, ask: v.ask.toLowerCase() } : null
@@ -446,6 +450,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  ({ brain: _brain, ...s }) => s,
   // It takes fewer ids too (forOlder).
   ({ takesMorePictures: _more, ...s }) => ({ ...s, messages: s.messages.map(({ pictures: _pictures, ...m }) => m) }),
   ({ takesNoShop: _takesNoShop, ...s }) => s,
@@ -475,11 +480,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first twenty came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first twenty-one came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 20
+const FREE = 21
 /** Which of them is the switch for terminals. */
-const TERMINAL = 6
+const TERMINAL = 7
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -931,7 +936,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && c.kind !== 'try' && !(c.kind === 'slash' && c.ask) && seen !== stops
+    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && c.kind !== 'brain' && c.kind !== 'try' && !(c.kind === 'slash' && c.ask) && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }

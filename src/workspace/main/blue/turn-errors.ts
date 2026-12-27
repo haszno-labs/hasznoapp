@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
 import * as path from 'node:path'
+import { from } from '../../brain'
 import { cleanText, oneLine, visible } from './logic'
 
 /** The first Claude Code that knows StopFailure. An older one throws away all hooks when it finds a name it does not know. */
@@ -11,12 +12,6 @@ const SINCE = [2, 1, 78]
 const CALLS_SINCE = [2, 1, 328]
 export const knowsFailure = (version: string): boolean => from(version, SINCE)
 export const knowsCalls = (version: string): boolean => from(version, CALLS_SINCE)
-function from(version: string, since: readonly number[]): boolean {
-  const have = /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim())?.slice(1).map(Number)
-  if (!have) return false
-  const at = since.findIndex((n, i) => have[i] !== n)
-  return at < 0 || have[at]! > since[at]!
-}
 const known = new Map<string, string>()
 /** Asked of the program itself, once for each installed version (its real path changes with an update). No answer: as an old one, and asked again next time. */
 export async function versionOf(claude: string): Promise<string> {

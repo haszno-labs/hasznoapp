@@ -7,6 +7,7 @@ import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity } from '../agent-hooks'
+import { brainFlags, brainOf, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
 import type { ApprovalFrom, BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
@@ -462,7 +463,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), sites: sites.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -498,7 +499,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
     put('system.txt', o.system)
     put('task.txt', noFiles(o.task))
-    put('start.sh', launchScript({ claude, dir, name: agent.name }))
+    put('start.sh', launchScript({ claude, dir, name: agent.name, flags: brainFlags(saved.brain, version) }))
     saved = { ...saved, keys: { ...saved.keys, [agent.id]: key } }
     live.delete(agent.id)
     liveOf(agent.id)
@@ -3915,6 +3916,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dealtWith((r) => r.id === id && r.draft ? { ...r, draft: { ...r.draft, undone: true } } : r)
     approvals.undone(activeAccount(), String(id))
   })
+  /** What starts from now on is started with it; whoever works goes on as it is. */
+  const think = (brain: Brain | null): void => {
+    if (!brain) throw new UserError('Ezt a beállítást ez az app nem ismeri. Frissítsd az appot.')
+    saved = { ...saved, brain }
+    changed()
+  }
+  main.handle('blue.brain', async (brain): Promise<void> => {
+    await ready
+    think(parseBrain(brain))
+  })
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready
     // From tomorrow: switching it on must not start anything at once.
@@ -4788,7 +4799,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const tries = triesForPhone(saved.tries, account(key), words, now())
       // The name of a repository goes with the owner's second switch only.
       const ends = sites.ends(account(key), now()).map(({ action, state, number, repo }) => ({ action, state, ...(number ? { number } : {}), ...(repo && words ? { repo } : {}) }))
-      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesMorePictures: true, takesFiles: true, takesStores: true, takesNoShop: true, ...(switches().lead && !saved.looksOnly && (mine ? fromAfar() : idle()) ? { takesFixes: true as const } : {}), ...(ends.length ? { fixes: ends } : {}), ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...(words && can.length ? { commands: can } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesMorePictures: true, brain: saved.brain, takesFiles: true, takesStores: true, takesNoShop: true, ...(switches().lead && !saved.looksOnly && (mine ? fromAfar() : idle()) ? { takesFixes: true as const } : {}), ...(ends.length ? { fixes: ends } : {}), ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...(words && can.length ? { commands: can } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
       // Also between two tasks, and before the other questions: nobody but the owner can help here.
       const signIns = saved.machine ? logins.questions(account(key), { lead, words: read, watched: phone?.watched() === true }) : []
       if (signIns.length) delete state.prompts
@@ -4854,6 +4865,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'slash' && c.ask) return runThere(c.ask, c.text, alive)
       if (c.kind === 'try') return answerTry(c, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
+      if (c.kind === 'brain') return think(brainOf(c.text))
       if (c.kind === 'update') {
         if (!deps.app) throw new UserError('Ez az app nem tudja magát frissíteni.')
         if (deps.app.info().here) throw new UserError('Ezt a verziót a gépnél kell telepíteni.')

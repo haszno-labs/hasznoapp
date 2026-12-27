@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState, ProviderUsage } from '../../types'
@@ -1162,6 +1162,25 @@ test('„Frissítés most” on the phone asks the app for the new version, unle
   r.knobs.inbox.push({ id: id(42), kind: 'update', text: '', shop: null })
   await until(t, () => r.phone.acks.some((a) => a.id === id(42)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(42))!.ok, r.wanted()], [false, 1])
+  await r.call('blue.phone', false)
+}))
+
+test('the model and its effort chosen on the phone or in the window hold from the next start, not for whoever works', { skip }, (t) => rig(t, false, async (r) => {
+  const script = async (): Promise<string> => readFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'start.sh'), 'utf8')
+  await phoned(t, r)
+  await until(t, () => r.phone.state?.brain !== undefined)
+  assert.deepEqual(r.phone.state!.brain, { model: 'opus', effort: 'medium' })
+  const before = await script()
+  assert.match(before, / --model opus /)
+  r.knobs.inbox.push({ id: id(43), kind: 'brain', text: 'sonnet high', shop: null })
+  await until(t, () => r.phone.state?.brain?.model === 'sonnet')
+  assert.equal(r.phone.acks.find((a) => a.id === id(43))!.ok, true)
+  // Whoever works is left alone.
+  assert.equal(await script(), before)
+  assert.deepEqual((await r.state()).brain, { model: 'sonnet', effort: 'high' })
+  await assert.rejects(r.call('blue.brain', { model: 'opus; rm', effort: 'high' }) as Promise<unknown>, /nem ismeri/)
+  await r.call('blue.brain', { model: 'own', effort: 'high' })
+  assert.deepEqual((await r.state()).brain, { model: 'own', effort: 'high' })
   await r.call('blue.phone', false)
 }))
 
