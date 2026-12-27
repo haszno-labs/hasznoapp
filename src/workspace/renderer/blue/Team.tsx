@@ -14,7 +14,7 @@ import { Btn, Composer, ContextLine, CopyLine, Flags, IconBtn, Limit, TopBar, ty
 import { Ideas } from './Ideas'
 import { Plan } from './Plan'
 import { Compare, ResultActions, UNDONE } from './Result'
-import { Shot } from './Shot'
+import { Shot, Shots } from './Shot'
 import { Spent } from './Spent'
 import { StartCard } from './StartCard'
 import { Tidy } from './Tidy'
@@ -104,8 +104,8 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 const summary = last && finished ? run.summary : null
                 const answer = summary ?? turn.answers.at(-1)?.text
                 return <div key={i} className="flex flex-col gap-4">
-                  {turn.ask && <Bubble meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
-                  {turn.ask?.picture && <div className="ml-auto w-full max-w-[85%] sm:max-w-xs"><Shot runId={run.id} id={turn.ask.picture} caption="A képed" /></div>}
+                  {turn.ask && <Bubble above={turn.ask.picture && turn.ask.pictures?.length ? <Shots runId={run.id} ids={[turn.ask.picture, ...turn.ask.pictures]} className="my-1 justify-end" /> : undefined} meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
+                  {turn.ask?.picture && !turn.ask.pictures?.length && <div className="ml-auto w-full max-w-[85%] sm:max-w-xs"><Shot runId={run.id} id={turn.ask.picture} caption="A képed" /></div>}
                   {turn.ask?.file && <p className="ml-auto flex max-w-[85%] items-center gap-2 text-sm text-muted-foreground"><FileText aria-hidden className="size-4 shrink-0" /><span className="min-w-0 truncate">{turn.ask.file.name}</span></p>}
                   <article aria-label="BLUE válasza" className="flex flex-col gap-2">
                     <Status run={run} steps={turn.steps} label={last ? now : 'Kész'} mood={last ? mood : null} />

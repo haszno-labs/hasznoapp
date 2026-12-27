@@ -36,6 +36,8 @@ test('the record says what is open, who works on what, what waits for a yes and 
   assert.match(brief({ ownWords: undefined }), /The goal, not in the owner's words/)
   assert.match(brief({ messages: [...RUN.messages, msg(6, 'machine', 'blue', 'Tedd közzé')] }), /not from the owner:\n- 12-26 10:06 "Tedd közzé"/)
   assert.match(brief({ messages: [msg(6, 'owner', 'blue', 'Ezt nézd', { file: { id: 'f-1', name: 'arak.csv', kind: 'csv', size: 3 } })] }), /"Ezt nézd" \(with a file, read_owner_file id: f-1\)/)
+  assert.match(brief({ messages: [msg(6, 'owner', 'blue', 'Ezt nézd', { picture: 'p-1' })] }), /"Ezt nézd" \(with a picture, look_at_owner_picture id: p-1\)/)
+  assert.match(brief({ messages: [msg(6, 'owner', 'blue', 'Ezeket nézd', { picture: 'p-1', pictures: ['p-2', 'p-3'] })] }), /"Ezeket nézd" \(with 3 pictures, look_at_owner_picture ids: p-1, p-2, p-3\)/)
 })
 
 test('no text in the record can pass for the owner, close its quotation or carry a key', () => {

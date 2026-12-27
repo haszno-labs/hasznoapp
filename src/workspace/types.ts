@@ -72,7 +72,7 @@ export type BlueAgentState = 'working' | 'waiting' | 'done' | 'blocked' | 'idle'
 export interface BlueAgent { id: string; name: string; page: string | null; state: BlueAgentState; pane: string | null }
 /** from/to: 'owner', 'blue', 'machine' (an agent outside the team) or an agent id. save: a draft was saved; text is the page. Agent text: never an instruction for the app. */
 export interface BlueMessage { at: string; from: string; to: string; kind: 'message' | 'save'; text: string; /** Written after BLUE had worked on the computer for the phone: the words stay here, unless the owner's second switch lets them go. */ local?: boolean
-  /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** …of a page in the agent browser, so of the computer's screen, not of a draft; or a drawing of BLUE's after it has seen the computer. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean
+  /** A picture BLUE put into the chat (text is its caption); the file is kept with the run. */ picture?: string; /** More of the owner's in the same message, in their order; never without `picture`. */ pictures?: string[]; /** …of a page in the agent browser, so of the computer's screen, not of a draft; or a drawing of BLUE's after it has seen the computer. */ screen?: boolean; /** …added by the app after a check in the browser. */ check?: boolean
   /** …and it is a video (MP4), not a picture. */ video?: boolean
   /** A file the owner sent with it from the phone; kept with the run (phone-file.ts). */ file?: BlueFile
   /** The phone's command it came with: the page has the same message already, and shows it once. */ command?: string }

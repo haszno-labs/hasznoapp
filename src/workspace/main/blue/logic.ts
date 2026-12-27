@@ -2,7 +2,7 @@
 // polls) is adapted from Orca (MIT): skill-guides/orchestration.md and src/main/runtime/orchestration.
 import type { BlueAgent, BlueAnswer, BlueCheck, BlueIdeas, BlueMadeVideo, BlueMessage, BlueRun, BlueSuggestion, BlueTask, BlueTry, BlueWorkflow, BlueWorkflowAgent } from '../../types'
 import { parseSpent } from '../../spent'
-import { PICTURE_ID } from './pictures'
+import { EXTRAS_MAX, PICTURE_ID } from './pictures'
 import { parseFile } from './phone-file'
 import { parsePulls } from './pulls'
 import { parseTries } from './tries'
@@ -210,7 +210,7 @@ You get four frames of it back.`,
       steps: { type: 'array', maxItems: 3, description: 'What to do there, in order.', items: { type: 'object', additionalProperties: false, required: ['text', 'changes_live_data'], properties: { text: { type: 'string', maxLength: 160, description: 'One short step in the owner\'s language.' }, changes_live_data: { type: 'boolean', description: 'true when the step changes, sends, orders or pays anything real. The card warns the owner before it.' } } } },
       agent: text('Who made it: the id from list_machine, or the name of a worker of yours. Leave it out for your own work.'),
       page: text('For the picture, as with show_picture.'), space: { type: 'integer', description: 'For the picture, as with show_picture.' }, address: text('For the picture, as with show_picture.'), size: { type: 'string', enum: ['phone', 'desktop'], description: 'Of the picture; phone by default.' } }, ['title', 'live', 'steps']),
-  tool('look_at_owner_picture', 'The picture the owner sent with a message from the phone. Its id stands after that message.', { id: text('The id, exactly as it stands there.') }),
+  tool('look_at_owner_picture', 'ONE picture the owner sent with a message from the phone. Its id stands after that message; when several came with it, each has its own, and you look at them one by one.', { id: text('The id, exactly as it stands there.') }),
   tool('suggest', 'Put one improvement you noticed on the owner\'s list. It starts only when the owner says so. For something real you saw on the page or in a check, with the biggest effect for a visitor first; never a matter of taste, never something already on the list.',
     { page: text('"home", the slug of a custom page, or "" for the whole webshop.'), title: text('What to do, in a few plain words of the owner\'s language.'), why: text('What is wrong now and what a visitor gains; one or two sentences.'), task: text('The complete job for the team, self-contained.') }),
   tool('gather_ideas', 'When the owner asks for ideas: 3 to 6 thinkers look at the topic at the same time, each from its own angle, then one more makes a single list of at most 30, the best first. The owner watches it live and sees the whole list. The thinkers have no tools and know only what you write here, so look first (the shop, its data) and put what matters into facts. It is usually ready within a minute: end your turn, you are told then. The thinkers cannot be told anything later: what only the owner knows and would change the ideas, ask before this, in one short question; otherwise write it into facts as not known and begin. Once per question; it uses the owner\'s Claude plan.',
@@ -575,6 +575,11 @@ function parseIdeas(v: unknown): BlueIdeas | null {
   return { topic: v.topic, state: v.state, startedAt: v.startedAt, endedAt: v.endedAt, thinkers, choosing: v.choosing as BlueIdeas['choosing'], list }
 }
 const COMMAND_ID = /^[0-9a-f-]{36}$/i
+/** The owner's more pictures of a message; what is no id is dropped. */
+const extrasOf = (v: unknown, first: string): Pick<BlueMessage, 'pictures'> => {
+  const ids = [...new Set(Array.isArray(v) ? v : [])].filter((id): id is string => isText(id, 36) && PICTURE_ID.test(id) && id !== first).slice(0, EXTRAS_MAX)
+  return ids.length ? { pictures: ids } : {}
+}
 const fileOf = (v: unknown): Pick<BlueMessage, 'file'> => { const file = parseFile(v); return file ? { file } : {} }
 const FLOW_STATES = new Set(['running', 'done', 'failed', 'stopped']), FLOW_AGENT_STATES = new Set(['waiting', 'working', 'done', 'failed', 'stopped', 'skipped'])
 function parseWorkflow(v: unknown): BlueWorkflow | null {
@@ -597,7 +602,7 @@ function parseRun(v: unknown): BlueRun | null {
   if (agents.length !== v.agents.length) return null
   const messages = v.messages.flatMap((m: unknown): BlueMessage[] =>
     isObject(m) && isText(m.at, 40) && isText(m.from, 40) && isText(m.to, 40) && isText(m.text, 4000) && (m.kind === 'message' || m.kind === 'save') ? [{ at: m.at, from: m.from, to: m.to, kind: m.kind, text: m.text, ...(m.local === true ? { local: true } : {}),
-      ...(isText(m.picture, 36) && PICTURE_ID.test(m.picture) ? { picture: m.picture, ...(m.screen === true ? { screen: true } : {}), ...(m.check === true ? { check: true } : {}), ...(m.video === true ? { video: true } : {}) } : {}), ...(m.file ? fileOf(m.file) : {}), ...(isText(m.command, 36) && COMMAND_ID.test(m.command) ? { command: m.command } : {}) }] : [])
+      ...(isText(m.picture, 36) && PICTURE_ID.test(m.picture) ? { picture: m.picture, ...extrasOf(m.pictures, m.picture), ...(m.screen === true ? { screen: true } : {}), ...(m.check === true ? { check: true } : {}), ...(m.video === true ? { video: true } : {}) } : {}), ...(m.file ? fileOf(m.file) : {}), ...(isText(m.command, 36) && COMMAND_ID.test(m.command) ? { command: m.command } : {}) }] : [])
   // Without its store the run would go on in the default webshop.
   const store = v.store === undefined ? undefined : parseStore(v.store)
   if (store === null || (store && v.shop !== null)) return null

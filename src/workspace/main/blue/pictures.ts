@@ -1,9 +1,12 @@
 // The pictures and videos BLUE puts into the chat: how big a picture may be, and the files they are kept in, beside the saved runs.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
+import type { BlueMessage } from '../../types'
 
-/** In one run; the oldest gives way. The phone's state may carry as many. */
-export const PICTURES_MAX = 6
+/** In one run; the oldest gives way. The phone's state may carry as many. Room for two full messages of the owner and some of BLUE's. */
+export const PICTURES_MAX = 12
+/** Beside the first one, in one message of the owner. */
+export const EXTRAS_MAX = 4
 /** Of these, the ones the app adds by itself after a check. */
 export const CHECK_PICTURES_MAX = 2
 export const LONGEST_MAX = 1600
@@ -41,6 +44,21 @@ export function fitPicture(jpeg: Buffer, smaller?: Smaller): Buffer | null {
     if (next && fits(next)) return next
   }
   return null
+}
+
+type Pictured = Pick<BlueMessage, 'picture' | 'pictures'>
+/** All of a message, in the order the owner chose them. */
+export const picturesOf = (m: Pictured): string[] => m.picture ? [m.picture, ...m.pictures ?? []] : []
+/** The newest messages with at most so many pictures in all. Those of one message stay or go together. */
+export function newestPictured<T extends Pictured>(messages: readonly T[], max: number): Set<T> {
+  const kept = new Set<T>()
+  let n = 0
+  for (const m of messages.filter((x) => x.picture).reverse()) {
+    n += picturesOf(m).length
+    if (n > max) break
+    kept.add(m)
+  }
+  return kept
 }
 
 const RUN = /^[0-9a-f-]{1,60}$/
