@@ -3917,14 +3917,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     approvals.undone(activeAccount(), String(id))
   })
   /** The next run is started with it; this one keeps its own, also for the workers it starts later. */
-  const think = (brain: Brain | null): void => {
+  const setBrain = (brain: Brain | null): void => {
     if (!brain) throw new UserError('Ezt a beállítást ez az app nem ismeri. Frissítsd az appot.')
     saved = { ...saved, brain }
     changed()
   }
   main.handle('blue.brain', async (brain): Promise<void> => {
     await ready
-    think(parseBrain(brain))
+    setBrain(parseBrain(brain))
   })
   main.handle('blue.daily', async (on, shop): Promise<void> => {
     await ready
@@ -4865,7 +4865,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'slash' && c.ask) return runThere(c.ask, c.text, alive)
       if (c.kind === 'try') return answerTry(c, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
-      if (c.kind === 'brain') return think(brainOf(c.text))
+      if (c.kind === 'brain') return setBrain(brainOf(c.text))
       if (c.kind === 'update') {
         if (!deps.app) throw new UserError('Ez az app nem tudja magát frissíteni.')
         if (deps.app.info().here) throw new UserError('Ezt a verziót a gépnél kell telepíteni.')
