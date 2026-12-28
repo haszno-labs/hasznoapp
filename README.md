@@ -192,7 +192,7 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - **Ne aludjon el a gép, amíg BLUE dolgozik** (BLUE beállításai, alapból be): amíg BLUE vagy a csapata dolgozik, az app nem hagyja elaludni a gépet; a képernyő közben kikapcsolhat. Ha mindenki pihen vagy rád vár, és ha a laptop akkumulátorról megy, nem tartja ébren. Lehajtott fedéllel a laptop így is elalszik.
 - **Rád vár:** a BLUE oldalán egy listában látszik, melyik ügynököd vár a válaszodra vagy az engedélyedre. Az engedélykérést itt és a **Gépem** oldalon is elolvashatod,
   és egy gombbal megadhatod vagy elutasíthatod. Ha a teljes kérdés nem olvasható biztosan, gomb sincs: azt a terminálban döntöd el. Az **Odaugrom** gomb a terminálodban
-  előtérbe hozza a paneljét, válaszolni ott tudsz. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.
+  előtérbe hozza a paneljét, a kérdésekre ott tudsz válaszolni. Az app csak a képernyőjüket olvassa, helyetted alapból nem felel.
 - **Válaszol az ügynökök kérdéseire** (külön kapcsoló, alapból ki): ha egy ügynök kérdez, és egy percig nem felelsz neki, BLUE válaszol a beállításokban
   leírt céljaid szerint. A fájlból betöltött célokat addig semmire nem használja, amíg a beállításaiban végig nem olvasod és el nem fogadod őket. Az engedélykérésekre, és arra, ami pénzről, kulcsról, fiókról, törlésről, éles kiadásról vagy ügyfélnek küldött üzenetről szól, soha: ezekről,
   és amiben nem biztos, értesítést kapsz a gépen, és ha a telefonos elérés be van kapcsolva, a telefonodon is. Minden válasza jelzi, hogy BLUE-tól jön, nem a te engedélyed. A legutóbbi 30 a **Gépem**
