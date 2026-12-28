@@ -3,6 +3,7 @@
 set -u
 usage() { cat <<'EOF'
 blue                         BLUE Code: beszélgetés BLUE-val itt, a terminálban
+blue agent AZONOSÍTÓ         egy ügynök követése és üzenet neki (például tmux:default:%4)
 blue "feladat"               átadja BLUE-nak (ha már dolgozik, üzenetként kapja meg)
 blue plan "cél"              tervet készít, szétosztja a szabad paneleid között, és addig megy, amíg a cél megvan
 blue --shop NÉV "feladat"    egy adott webshopon
@@ -76,7 +77,11 @@ if [ "${1:-}" = test ]; then
   ' -- "${js%/*}/test-run.js" "$@" --no-sandbox
 fi
 # Without a job, in a terminal: BLUE Code. Another program that calls it like this still gets the list of commands.
-if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+if [ "${1:-}" = agent ] && { [ $# -ne 2 ] || [ ! -t 0 ] || [ ! -t 1 ]; }; then
+  echo 'Terminálban így használhatod: blue agent tmux:default:%4' >&2
+  exit 2
+fi
+if { [ $# -eq 0 ] || [ "$1" = agent ]; } && [ -t 0 ] && [ -t 1 ]; then
   command -v curl >/dev/null 2>&1 || { echo 'A blue parancshoz a curl program kell. Telepítsd, például: sudo apt install curl' >&2; exit 3; }
   if ! answers && ! wake; then
     echo 'BLUE nem érhető el: nyisd meg a Haszno appot, és a BLUE csapata oldalon kapcsold be az „Egész gép” kapcsolót.' >&2
@@ -88,8 +93,8 @@ if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
   # An AppImage: a mount of its own, which stays when the app closes or updates. The last word keeps AppRun from putting --no-sandbox first, which node refuses.
   case $js in
-    /*) exec "$run" "$js" ;;
-    *) exec "$run" -e 'require(process.resourcesPath + "/" + process.argv[1])' -- "$js" --no-sandbox ;;
+    /*) exec "$run" "$js" "$@" ;;
+    *) exec "$run" -e 'process.argv.pop(); require(process.resourcesPath + "/" + process.argv[1])' -- "$js" "$@" --no-sandbox ;;
   esac
 fi
 

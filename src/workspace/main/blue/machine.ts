@@ -8,13 +8,14 @@ import { freemem, homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
+import { agentCommand, NO_SERVER, placeOf } from './control'
 import { bringToFront } from './front'
-import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
+import { cleanName, cleanText, noFiles, notView, TMUX_SEP, tmuxFields, visible } from './logic'
 import { createMail, NotSure } from './mail'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { hideSecrets } from './hide'
 import { notedBusy } from './session'
-import { createShells, NO_SERVER, type Shells } from './shells'
+import { createShells, type Shells } from './shells'
 import { typeSlash, type SlashTo } from './slash'
 import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, openRequest, OUT_OF_SIGHT, steady, surePart, TOP, wants } from './waiting'
 import { as, because, FCC, whyOf } from './sent'
@@ -52,6 +53,8 @@ export interface MachineDeps {
   /** BLUE's own tmux server: its team has its own tools. */
   ownSocket: string
   socketDir?: string
+  /** Where the blue launcher finds the running app. */
+  blueDir?: string
   /** Settings for a new Claude Code: it asks before a command that cannot be undone. Null: it starts without them. */
   guard?: () => string | null
   /** Bytes of memory that can still be had; os.freemem() unless a test says otherwise. */
@@ -68,6 +71,8 @@ export interface Machine extends Shells {
   waiting(missed?: Set<string>): Promise<BlueWaiting[]>
   /** Shows an agent's panel in the terminal the owner used last, and brings that terminal's window to the front. */
   show(id: string): Promise<void>
+  /** A second window for a panel already given its task. */
+  openView?(id: string): Promise<boolean>
   /** The same agent still runs in that panel. Far quicker than list(): it looks at no screen and asks no fcc-worker. */
   same(to: MachineAgent): Promise<boolean>
   /** Types the text into the agent's input line and sends it. With `mail` a Claude Code whose input line is taken gets it through
@@ -460,8 +465,6 @@ function inTurnOf<T>(key: string, work: () => Promise<T>): Promise<T> {
   return job
 }
 
-/** What tmux says where only a socket is left, or not even that, or a server without a session. */
-
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {
     const child = execFile(file, args, { env: deps.env, timeout: 8000, maxBuffer: 4_000_000, windowsHide: true }, (err, out) => err ? reject(err) : resolve(out))
@@ -481,7 +484,7 @@ export function createMachine(deps: MachineDeps): Machine {
     const agentOf = agentsByProcess(await run('ps', ['-A', '-o', 'pid=,ppid=,stat=,args=']))
     const lists = await Promise.all(servers().map(async (server) => {
       // A socket without a server is left behind after a restart.
-      const out = await tmux(server, ['list-panes', '-a', '-F', PANE_FORMAT]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
+      const out = await tmux(server, ['list-panes', '-a', '-F', notView(PANE_FORMAT)]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
       return out.split('\n').flatMap((line): MachineAgent[] => {
         const [pane, pid, dead, where, short, folder, own, title = ''] = tmuxFields(line)
         const agent = /^%\d+$/.test(pane) && dead === '0' ? agentOf(Number(pid)) : null
@@ -496,7 +499,7 @@ export function createMachine(deps: MachineDeps): Machine {
     })().filter((n) => n !== deps.ownSocket)
     if (sockets.length && !deps.tmux) throw new Error('tmux is running, but it was not found.')
     return (await Promise.all(sockets.map(async (server) => {
-      const out = await tmux(server, ['list-panes', '-a', '-F', ['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP)]).catch((err: unknown) => {
+      const out = await tmux(server, ['list-panes', '-a', '-F', notView(['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP))]).catch((err: unknown) => {
         // A socket without a server is left behind after a restart: nobody is there.
         if (NO_SERVER.test(String(err))) return ''
         throw err
@@ -709,7 +712,34 @@ export function createMachine(deps: MachineDeps): Machine {
   }
 
   const ownPanels = async (server: string): Promise<string[]> =>
-    (await tmux(server, ['list-panes', '-a', '-F', '#{pane_id} #{@haszno_blue}']).catch(() => '')).split('\n').flatMap((l) => /^(%\d+) 1$/.exec(l)?.[1] ?? [])
+    (await tmux(server, ['list-panes', '-a', '-F', notView('#{pane_id} #{@haszno_blue}')]).catch(() => '')).split('\n').flatMap((l) => /^(%\d+) 1$/.exec(l)?.[1] ?? [])
+
+  /** The owner's format follows the mark unchanged, on this window alone. */
+  async function badge(server: string, pane: string): Promise<void> {
+    await Promise.all(['window-status-format', 'window-status-current-format'].map(async (option) => {
+      const format = (await tmux(server, ['show-options', '-gwv', option]).catch(() => '')).replace(/\n$/, '')
+      if (!format || format.includes('@haszno_blue')) return
+      await tmux(server, ['set-option', '-w', '-t', pane, option, `#[fg=#2f7df6,bold]b#[default] ${format.replace(/;$/, '\\;')}`]).catch(() => {})
+    }))
+  }
+
+  async function openView(id: string): Promise<boolean> {
+    const place = placeOf(id)
+    if (!place || !deps.tmux || !deps.blueDir || process.platform === 'win32') return false
+    const { server, pane } = place
+    const args = agentCommand(deps.blueDir, id).map((a) => a.replace(/;$/, '\\;'))
+    const [window, target, own] = (await tmux(server, ['display-message', '-p', '-t', pane, '#{window_id} #{pane_id} #{@haszno_blue}'])).trim().split(' ')
+    if (!/^@\d+$/.test(window) || target !== pane || own !== '1') return false
+    const view = (await tmux(server, ['new-window', '-d', '-a', '-t', window, '-P', '-F', '#{pane_id}', '-n', 'BLUE Code', ...args])).trim()
+    if (!/^%\d+$/.test(view) || view === pane) return false
+    try {
+      await tmux(server, ['set-option', '-p', '-t', view, '@haszno_blue_view', '1', ';', 'set-option', '-p', '-t', view, '@haszno_blue_for', pane])
+      return true
+    } catch {
+      await tmux(server, ['kill-pane', '-t', view]).catch(() => {})
+      return false
+    }
+  }
 
   return {
     ...createShells({ env: deps.env, tmux: deps.tmux ? tmux : null, program: deps.tmux, socket: (server) => path.join(dir, server), servers, ownersSession, inTurn, hide: hideSecrets }),
@@ -718,6 +748,7 @@ export function createMachine(deps: MachineDeps): Machine {
       return (await Promise.all([panels(missed).then((all) => Promise.all(all.map(withState))).catch(none('ps')), workers().catch(none(FCC))])).flat()
     },
     folders,
+    openView: (id) => inPanel(id, () => openView(id)).catch(() => false),
     async read(id) {
       const agent = await find(id)
       if (agent.kind === 'worker') return hideSecrets(cleanText((await run(deps.fcc!, [agent.state === 'running' || agent.state === 'queued' ? 'log' : 'result', id.slice(4)])).slice(-6000), 6000))
@@ -792,6 +823,7 @@ export function createMachine(deps: MachineDeps): Machine {
         if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
         if (!owners) await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
           .catch(() => { throw new PanelLeft('The new panel could not be marked as BLUE\'s; the task was not given.', `tmux:${server}:${pane}`) })
+        if (!owners) await badge(server, pane)
         return { server, pane }
       })
       const id = `tmux:${server}:${pane}`
@@ -920,6 +952,12 @@ export function createMachine(deps: MachineDeps): Machine {
       if (agent && (await lookAt(agent)).state === 'working') throw because('works', new Error('It is still working. Stop it with interrupt_machine first.'))
       if (!still()) throw because('stopped', new Error(STOPPED))
       await tmux(server, ['kill-pane', '-t', pane])
+      // The pane options survive an app restart. Never close another pane the owner put in that window.
+      const views = await tmux(server, ['list-panes', '-a', '-F', '#{pane_id} #{@haszno_blue_view} #{@haszno_blue_for}']).catch(() => '')
+      for (const line of views.split('\n')) {
+        const [view, mark, target] = line.split(' ')
+        if (mark === '1' && target === pane && /^%\d+$/.test(view)) await tmux(server, ['kill-pane', '-t', view]).catch(() => {})
+      }
     })
   }
 }
