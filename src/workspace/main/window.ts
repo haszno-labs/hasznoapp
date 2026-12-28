@@ -145,7 +145,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     code: () => electronApp?.isPackaged && process.env.APPIMAGE && process.env.APPDIR && process.execPath.startsWith(`${process.env.APPDIR}/`) // not inherited from another AppImage
       ? { exec: process.env.APPIMAGE, script: 'app.asar/dist/blue-code/main.js', launcher: process.env.APPIMAGE }
       : { exec: process.execPath, script: path.join(ctx.assetsDir, '..', 'dist', 'blue-code', 'main.js'), launcher: electronApp?.isPackaged ? process.execPath : null }, eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
-  const preview = installPreview(main, ctx.openExternal)
+  const preview = installPreview(main, ctx.openExternal, () => view && !view.webContents.isDestroyed() ? view.webContents.getZoomFactor() : 1)
   const frameFile = path.join(userDataDir, 'workspace-frame.json')
   let where: FrameState['where'] = readJson(frameFile, 1000) === 'window' ? 'window' : 'inside'
   let rect: unknown = null
@@ -155,13 +155,17 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   const state = () => ({ where, open: !!current() })
   let last = state()
 
+  function tellPage(): void {
+    const wc = ctx.getWindow()?.webContents
+    if (wc && !wc.isDestroyed() && URL.parse(wc.getURL())?.origin === ctx.appOrigin) wc.send('haszno:workspace-state-changed', state())
+  }
+
   function publish(): void {
     const next = state()
     if (last.where === where && last.open === next.open) return
     if (last.where !== where) main.send('frame', { where })
     last = next
-    const wc = ctx.getWindow()?.webContents
-    if (wc && !wc.isDestroyed() && URL.parse(wc.getURL())?.origin === ctx.appOrigin) wc.send('haszno:workspace-state-changed', next)
+    tellPage()
   }
 
   function change(action: Parameters<typeof frameChange>[0]): void {
@@ -234,7 +238,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     }
     host = next
     if (view && area) view.setBounds(area)
-    preview.move(next, area, view && !view.webContents.isDestroyed() ? view.webContents.getZoomFactor() : 1)
+    preview.move(next, area)
     if (focus && next?.isFocused()) view?.webContents.focus()
     publish()
   }
@@ -303,7 +307,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     w.on('resize', layout)
     w.once('closed', clear)
     const wc = w.webContents
-    wc.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) clear() })
+    // Not when it only starts: a download never arrives anywhere, and the page would not say its place again.
     wc.on('did-navigate', clear)
     wc.on('did-navigate-in-page', (_e, url, top) => {
       if (!top) return
@@ -377,6 +381,8 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   ipcMain.on('workspace:frame.get', (e) => { e.returnValue = trusted(e) ? { where } : null })
   main.handle('frame.attach', attach)
   main.handle('frame.detach', detach)
+  // The page can be faster than this and have asked in vain.
+  tellPage()
 
   return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: current, watch, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { cancel(); release(); closeHost(); credits.dispose(); blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
 }

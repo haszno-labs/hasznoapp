@@ -367,10 +367,10 @@ export interface ProviderUsage {
   measuredAt: string | null
 }
 
-/** Exposed as window.workspace by the preload. Every call rejects with a Hungarian, user-readable Error message. */
 /** Where the workspace stands: in the main window beside the menu of Haszno, or in a window of its own. */
 export interface FrameState { where: 'inside' | 'window' }
 
+/** Exposed as window.workspace by the preload. Every call rejects with a Hungarian, user-readable Error message. */
 export interface WorkspaceApi {
   projects: {
     list(): Promise<Project[]>

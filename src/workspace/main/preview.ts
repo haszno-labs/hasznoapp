@@ -61,11 +61,10 @@ function picker(): Promise<{ selector: string; tag: string; text: string } | nul
   })
 }
 
-export function installPreview(main: WorkspaceMainContext, openExternal: (url: string) => void) {
+export function installPreview(main: WorkspaceMainContext, openExternal: (url: string) => void, zoom: () => number) {
   let host: BrowserWindow | null = null
   let area: PreviewBounds | null = null
   let bounds: unknown = null
-  let zoom = 1
   let view: WebContentsView | null = null
   let picking = 0
   let error: string | null = null
@@ -91,20 +90,19 @@ export function installPreview(main: WorkspaceMainContext, openExternal: (url: s
 
   function layout(): void {
     if (!view) return
-    const b = area && clip(bounds, zoom, area.width, area.height)
+    const b = area && clip(bounds, zoom(), area.width, area.height)
     if (!area || !b) return view.setVisible(false)
     view.setBounds({ ...b, x: area.x + b.x, y: area.y + b.y })
     view.setVisible(true)
   }
 
-  function move(next: BrowserWindow | null, rect: PreviewBounds | null, factor: number): void {
+  function move(next: BrowserWindow | null, rect: PreviewBounds | null): void {
     if (host !== next && view) {
       if (host && !host.isDestroyed()) host.contentView.removeChildView(view)
       next?.contentView.addChildView(view)
     }
     host = next
     area = rect
-    zoom = factor
     layout()
   }
 

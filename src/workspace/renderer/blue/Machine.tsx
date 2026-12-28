@@ -31,10 +31,10 @@ interface Props {
 export function Machine({ state, onBack, ...props }: Props) {
   const open = !!state.machine && !!props.selected
   // The container: the list and one agent stand side by side only when both have room (980px).
-  return <div className="@container flex min-h-0 flex-1 flex-col">
+  return <div className="group/machine @container flex min-h-0 flex-1 flex-col">
     {/* Over a list that is a column at the left edge, the way back stands there too. */}
     {/* With the agent alone on the screen its own "Vissza" is the one, back to the list. */}
-    <div className={cx('contents', open && '[&>header]:pl-2')}><TopBar left={<div className="flex items-center gap-2"><span className={open ? 'hidden @min-[980px]:contents' : 'contents'}><Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn></span><h1 className={cx('text-sm font-medium', open && '@max-[980px]:pl-2')}>Gépem</h1></div>}>
+    <div className={cx('contents', open && '[&>header]:pl-2')}><TopBar left={<div className="flex items-center gap-2"><span className="contents group-has-data-agent/machine:@max-[980px]:hidden"><Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn></span><h1 className={cx('text-sm font-medium', open && '@max-[980px]:pl-2')}>Gépem</h1></div>}>
       <Flags state={state} onSettings={props.onSettings} />
     </TopBar></div>
     {/* The question itself is in the conversation, with what has to be read before a yes. */}
@@ -306,7 +306,7 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
     <p role="status" className={cx('shrink-0 px-1 text-xs text-muted-foreground', !note && 'sr-only')}>{note}</p>
     {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder={question ? 'Válaszolj neki' : 'Üzenj neki'} commands={row.kind === 'claude' ? () => api.blue.commands(row.id) : undefined} />}
   </>
-  return <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+  return <div data-agent className="flex min-h-0 flex-1 flex-col overflow-y-auto">
     <header className="flex min-h-15 shrink-0 flex-wrap items-center gap-x-3 border-b border-border py-1.5 pr-2 pl-4">
       <span className="contents @min-[980px]:hidden"><Btn quiet aria-label="Vissza a listához" onClick={onClose}><ArrowLeft aria-hidden />Vissza</Btn></span>
       <Program kind={row.kind} />
