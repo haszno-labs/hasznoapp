@@ -2,19 +2,19 @@
 // this program, with these options, on these files. A command, an option or a place that is missing here is asked, never guessed at.
 // What passes is then read once more by danger-rules.ts with auto-rules.ts, which know nothing of this file. It writes nothing; it reads
 // the project's files and starts git, which only says what the project holds (own-check.ts).
-import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs'
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix as path } from 'node:path'
 import { readPlain, type Cmd, type Tok } from './auto-plain'
 import { AWK_COMPARES, HARMLESS, HOLDS, MAINS, MORE, SCRIPT, SED_STEP, type Holds } from './auto-rules'
-import { KEPT, MAC_TEMP, readText, real, SAMPLE, stampOf, stat } from './danger-rules'
+import { commonOf, KEPT, MAC_TEMP, readText, real, SAMPLE, stampOf, stat } from './danger-rules'
 import { askGit, asInMain, inGit, knownCheck, standsAs, textInMain, twoMains } from './own-check'
 
 type Verdict = Holds | null
 type Words = readonly Tok[]
 interface Options { until: number; /** Its bash is an old one. */ mac?: boolean }
 /** One text, or a script or a check it starts. */
-interface At { cwd: string; deep: number; /** One of the scripts of the project. */ script?: boolean }
+interface At { cwd: string; deep: number; /** One of the scripts of the project. */ script?: boolean; /** What the project's own check runs somewhere else. */ remote?: boolean }
 
 const DEEP = 6
 /** How many files are looked at before a program may read a whole folder. */
@@ -25,14 +25,27 @@ const base = (p: string): string => p.slice(p.lastIndexOf('/') + 1)
 /** Folders that a build makes again. */
 const BUILT = set('dist build out coverage .turbo .next .nuxt .vite .svelte-kit .parcel-cache .cache storybook-static __pycache__ .pytest_cache .mypy_cache .ruff_cache')
 /** In a project these say what programs, agents and servers do there. Whatever begins with a dot is one of them. */
-const STEERS = /^(?:claude|agents|gemini|skill|copilot-instructions)\.md$|^(?:[jt]sconfig.*\.json|deno\.jsonc?|rakefile|gemfile(?:\.lock)?|(?:cloudbuild|render|railway|app|mise|skaffold|chart|kustomization)\.(?:ya?ml|json|toml)|.*\.(?:tf|tfvars|hcl)|k8s|kubernetes|helm|terraform|(?:db-?)?migrations?)$|^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|bunfig\.toml|pnpmfile\.\w+|(?:gnu)?makefile|justfile|procfile|jenkinsfile|dockerfile.*|(?:docker-)?compose.*\.ya?ml|vercel\.json|netlify\.toml|wrangler\.\w+|fly\.toml|firebase\.json|turbo\.json|nx\.json|lerna\.json|lefthook.*|commitlint.*|lint-staged.*|conftest\.py|setup\.(?:py|cfg)|pyproject\.toml|tox\.ini|[^/]*-pipelines\.yml|crontab)$|^node_modules$/
+const STEERS = /^(?:claude(?:\.local)?|agents(?:\.override)?|gemini|skill|copilot-instructions)\.md$|^(?:[jt]sconfig.*\.json|deno\.jsonc?|rakefile|gemfile(?:\.lock)?|(?:cloudbuild|serverless|render|railway|app|mise|skaffold|chart|kustomization)\.(?:ya?ml|json|toml)|.*\.(?:tf|tfvars|hcl)|k8s|kubernetes|helm|terraform|(?:db-?)?migrations?)$|^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|bunfig\.toml|pnpmfile\.\w+|(?:gnu)?makefile|justfile|procfile|caddyfile|jenkinsfile|dockerfile.*|(?:docker-)?compose.*\.ya?ml|vercel\.json|netlify\.toml|wrangler\.\w+|fly\.toml|firebase\.json|turbo\.json|nx\.json|lerna\.json|lefthook.*|commitlint.*|lint-staged.*|conftest\.py|setup\.(?:py|cfg)|pyproject\.toml|tox\.ini|[^/]*-pipelines\.yml|crontab)$|^node_modules$/
+/** What a release runs on the live database once the new version is there. */
+const CONTRACT = /(?:^|\/)db\/contract(?:\/|$)/i
+/** at: from the project's root. */
+const steers = (at: string): boolean => CONTRACT.test(at) || at.toLowerCase().split('/').some((x) => x.startsWith('.') || STEERS.test(x))
+/** A shell reads such a script line by line while it runs. */
+const SHELL = /\.(?:(?:ba|z|da|k|fi)?sh|command)$/i
+/** A single &: what stands before it goes on beside the rest. */
+const BESIDE = /(?<![&>|\\])&(?![&>])/
+/** What repeats by itself: a small filter that never ends, or fills the memory. */
+const JQ_REPEATS = /\b(?:def|range|limit|repeat|until|while|recurse\w*|combinations)\b/
 /** Beside KEPT: what else holds a key, a login or somebody's private data, by its name. Whatever reads, takes a whole folder or fills in a * goes by
  *  this one list (keeps). */
 const PRIVATE = /\/(?:\.env[^/]*|[^/]*\.env(?:\.[^/]*)?|env\.(?:local|dev\w*|stag\w*|prod\w*|test)|\.dev\.vars[^/]*|\.yarnrc\.yml|settings\.local\.json|auth\.json|\.vault-token|\.my\.cnf|\.s3cfg|\.boto|kubeconfig[^/]*|[^/]*\.(?:tfvars|tfstate|nmconnection|ovpn|keytab|agekey)|[^/]*(?:passwords?|passwd|jelsz[oó]\w*|secrets?|credentials?)[^/]*\.(?:txt|json|ya?ml|toml|ini|csv|conf|cfg|properties))$|\/(?:secrets?|credentials?)\/(?!.*\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kt|swift|vue|svelte|css|md)$)[^/]|\/tmux-\d/i
+/** …and these words anywhere in a name, but for a source file: token.ts tells nobody a token. */
+const NAMED = /\/(?:rclone\.conf|[^/]*\.p8|[^/]*(?:token|api[-_]?key|adminsdk|service[-_]?account|storage[-_]?state|secret|credential)[^/]*|[^/]*\.key\.[^/]*)$/i
+const SOURCE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kts?|swift|dart|vue|svelte|astro|s?css|less|sass|html?|mdx?|sql|graphql|proto|cs|[ch]|cpp|hpp|svg)$/i
 /** …but not where the texts of a page stand. */
 const TEXTS = /\/(?:locales?|i18n|translations?)\/.*\.json$/i
 /** A copy of a file is as private as the file. */
-const COPY = /(?:~|\.(?:bak|old|orig|save|copy|sw[op]|\d+))+$/i
+const COPY = /(?:~|[-._ ](?:(?:backup|bak|old|orig|save|copy|sw[op])\d*|\d+))+$/i
 /** Of the computer itself: what says nothing about anybody. */
 const PUBLIC = /^\/(?:usr|opt|bin|lib|Applications)(?:\/|$)|^\/etc(?:\/(?:passwd|group|hosts|hostname|os-release|lsb-release|debian_version|issue|timezone|resolv\.conf|shells))?$|^\/$/
 /** In the folder for temporary files: where other programs meet. */
@@ -89,14 +102,14 @@ const GIT: Readonly<Record<string, { one?: RegExp; two?: RegExp }>> = Object.ass
 export function allowed(text: string, folder: string, o: Options): { why: Verdict; stands: Map<string, string>; /** It changes files of the project, or its branch. */ changes: boolean } {
   const stands = new Map<string, string>(), home = real(homedir()), temps = [...new Set(['/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp'].flatMap((t) => [t, real(t)]))].filter((t) => t !== home)
   const root = rootOf(real(folder)), common = root && commonOf(root)
-  /** What the text has done so far. beside: an & stands in it, and then nobody knows what comes first. */
-  let wrote = false, ran = false, beside = false, merged = false, switched = false, onMain = false, moved = false, removed = false, count = 0
+  /** What the text has done so far. */
+  let wrote = false, ran = false, merged = false, switched = false, onMain = false, moved = false, removed = false, count = 0
   /** late: something else than cd and taking in the newest main stands before it. slept: it waits, and who knows what is there after that. */
   let late = false, stored = false, brings = false, slept = false, hookDirs: string[] | null = null
   const targets = new Set<string>(), scans = new Map<string, Scan>(), scripts = new Map<string, Record<string, string> | null>()
   let why: Verdict
   try { why = process.platform === 'win32' ? HOLDS.unseen : read(text, { cwd: real(folder), deep: 0 }) } catch { why = HOLDS.unseen }
-  return { why: why ?? ((beside && ran && (wrote || merged)) || Date.now() > o.until ? HOLDS.unseen : null), stands, changes: wrote || moved || merged || switched || removed }
+  return { why: why ?? (Date.now() > o.until ? HOLDS.unseen : null), stands, changes: wrote || moved || merged || switched || removed }
 
   // ── Places ──────────────────────────────────────────────────────────────
 
@@ -107,13 +120,6 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (stat(path.join(p, 'HEAD')) && stat(path.join(p, 'objects'))) return null
     }
     return null
-  }
-  /** Where the whole repository lies, of which this may be one of the work trees. */
-  function commonOf(p: string): string | null {
-    const git = path.join(p, '.git'), s = stat(git)
-    if (s?.isDirectory()) return real(git)
-    const dir = /^gitdir: (.+?)\s*$/.exec(readText(git).text || '')?.[1]
-    return dir ? real(path.resolve(p, dir)).replace(/\/worktrees\/[^/]+$/, '') : null
   }
   /** In the project the command was given for, or in another work tree of it. */
   function mine(p: string): boolean {
@@ -141,7 +147,19 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const p = path.resolve(t.startsWith('~/') ? home : cwd, t.startsWith('~/') ? t.slice(2) || '.' : t), at = near(p)
     return at === p ? real(p) : path.join(real(at), p.slice(at.length))
   }
-  function keeps(p: string): boolean { const its = `/${p}`.slice(-300).replace(COPY, ''); return (KEPT.test(its) || (PRIVATE.test(its) && !TEXTS.test(its))) && !SAMPLE.test(its) }
+  function keeps(p: string): boolean { const its = `/${p}`.slice(-300).replace(COPY, ''); return (KEPT.test(its) || ((PRIVATE.test(its) || (NAMED.test(its) && !SOURCE.test(its))) && !TEXTS.test(its))) && !SAMPLE.test(its) }
+  /** A script for a shell, by its name or by how it begins. One that runs may be another program after every line that is written into it. */
+  function shell(p: string): boolean {
+    if (SHELL.test(p)) return true
+    const s = stat(p)
+    if (!s?.isFile()) return false
+    let at: number | undefined
+    try {
+      const start = Buffer.alloc(80)
+      const said = start.toString('latin1', 0, readSync(at = openSync(p, 'r'), start, 0, 80, 0))
+      return said.startsWith('#!') ? !base(p).includes('.') || /sh\b/.test(said.split('\n')[0]!) : !base(p).includes('.') && (s.mode & 0o111) !== 0
+    } catch { return true } finally { if (at !== undefined) closeSync(at) }
+  }
   /** Such a file that git has holds only settings. */
   function plainOne(p: string): boolean { return /\/(?:\.npmrc|\.yarnrc\.yml)$/.test(p) && plainSettings(p) }
   /** A file that a program reads, or only names. */
@@ -204,10 +222,11 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   function writes(t: string, cwd: string, how: { adds?: boolean; makes?: boolean; /** Not even over a log. */ copies?: boolean } = {}): Verdict {
     const p = place(t, cwd)
     if (p === null || t.includes('^')) return HOLDS.unseen
-    const own = ours(p), its = own ? rootOf(near(path.dirname(p)))! : null, at = (own ? p.slice(its!.length + 1) : p).toLowerCase()
+    const own = ours(p), its = own ? rootOf(near(path.dirname(p)))! : null, at = own ? p.slice(its!.length + 1) : p
     if (!own && (!temp(p) || meets(p))) return HOLDS.away
     if (!at || keeps(p)) return HOLDS.secret
-    if (at.split('/').some((x) => x.startsWith('.') || STEERS.test(x)) || hooked(p)) return HOLDS.away
+    if (steers(at) || hooked(p)) return HOLDS.away
+    if (shell(p)) return HOLDS.unseen
     // Another project may be kept in the folder for temporary files.
     if (!own && rootOf(near(p))) return HOLDS.away
     try { if (lstatSync(path.resolve(cwd, t.startsWith('~/') ? path.join(home, t.slice(2)) : t)).isSymbolicLink()) return HOLDS.away } catch { /* there is none yet */ }
@@ -237,7 +256,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     let cwd = at.cwd
     for (const [i, c] of list.entries()) {
       if (++count > 60) return HOLDS.unseen
-      if (c.after === '&') beside = true
+      // It would go on when nobody waits for it any more, and beside it nobody knows what comes first.
+      if (c.after === '&') return HOLDS.unseen
       if (c.words[0]!.t === 'cd') {
         const p = c.words.length === 2 && !c.words[1]!.raw && i === 0 && c.after === '&&' && !c.sets.length && !c.outs.length ? place(c.words[1]!.t, cwd) : null
         if (!p || c.words[1]!.t.startsWith('-') || !stat(p)?.isDirectory() || !mine(p) || /\/\.git(?:\/|$)/.test(p)) return HOLDS.unseen
@@ -380,6 +400,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       p.known = !p.lines
       // In jq they name other programs, or everything in the environment.
       if (name === 'jq' && /\$|\\\(|@|\b(?:env|import|include|input\w*|debug|halt\w*|getpath|builtins|modulemeta|get_search_list)\b/.test(p.t)) return HOLDS.secret
+      if (name === 'jq' && JQ_REPEATS.test(p.t)) return HOLDS.unknown
     }
     if (max && files.length > max) return HOLDS.unknown
     // It reads what is in a folder, or a file of the same name there.
@@ -491,10 +512,17 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   function did(): Verdict { if (slept || ran) return HOLDS.unseen; wrote = true; return null }
   function awk(rest: Words, cwd: string): Verdict {
     const left = args(rest, /^-F.{1,3}$/, /^-F$/), p = left?.shift()
-    if (!left || !p || p.glob || rest.some((w) => w.lines) || /system|getline|environ|arg[cvi]|symtab|functab|procinfo|close|fflush|include|load|extension|eval|[|>@`&]/i.test(p.t.replace(AWK_COMPARES, '').replace(/\|\||&&/g, ''))) return HOLDS.unknown
+    if (!left || !p || p.glob || rest.some((w) => w.lines) || /system|getline|environ|arg[cvi]|symtab|functab|procinfo|close|fflush|include|load|extension|eval|[|>@`&]/i.test(p.t.replace(AWK_COMPARES, '').replace(/\|\||&&/g, '')) || repeats(p.t)) return HOLDS.unknown
     p.known = true
     rest.forEach((w) => { if (w.t.startsWith('-F')) w.known = !/[$`!]/.test(w.t) })
     return firstOf(left, (w) => w.glob ? many(w, cwd) : w.t.includes('=') ? HOLDS.unknown : reads(w.t, cwd))
+  }
+  /** It may go round for ever: only `for (k in a)` and `for (i=1; i<=NF; i++)` surely end, and the last only where nothing moves i or NF. */
+  function repeats(program: string): boolean {
+    let counts = false
+    const left = program.replace(/\bfor\s*\(\s*(\w+)\s+in\s+\w+\s*\)/g, ' ;$1; ').replace(/\bfor\s*\(\s*(\w+)\s*=\s*\d+\s*;\s*\1\s*<=?\s*(?:NF|\d{1,4})\s*;\s*(?:\1\+\+|\+\+\1)\s*\)/g, (_, v: string) => { counts = true; return ` ;${v}; ` })
+    const names = [...left.matchAll(/;(\w+); /g)].map((m) => m[1]!)
+    return /\b(?:while|for|do|func(?:tion)?)\b/.test(left) || (counts && (new Set(names).size < names.length || /\$[^=;{}\n]*[^=;{}\n!<>~]?=(?!=)/.test(left.replace(/[!<>=]=/g, ' ')) || ['NF', ...names].some((v) => new RegExp(`(?:\\+\\+|--)\\s*${v}\\b|\\b${v}\\s*(?:\\+\\+|--|[-+*/%^]?=(?!=))|\\bg?sub\\(`).test(left))))
   }
   /** Only a look whether a program on this very computer is there: any other address may do something. */
   function curl(rest: Words): Verdict {
@@ -524,7 +552,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     if (!api && !LOOKS[what]?.test(verb)) return HOLDS.code
     for (let i = 0; i < words.length; i++) {
       const t = words[i]!.t, v = words[i + 1]
-      if (/^(?:--jq|-q)$/.test(t)) { if (!v || /\$|\\\(|\b(?:env|import|include|input\w*|debug|halt\w*|builtins)\b/.test(v.t)) return HOLDS.secret; v.known = !v.lines; i++; continue }
+      if (/^(?:--jq|-q)$/.test(t)) { if (!v || /\$|\\\(|\b(?:env|import|include|input\w*|debug|halt\w*|builtins)\b/.test(v.t)) return HOLDS.secret; if (JQ_REPEATS.test(v.t)) return HOLDS.unknown; v.known = !v.lines; i++; continue }
       if (api ? /^(?:-X|--method)$/.test(t) : /^(?:--(?:json|state|limit|author|assignee|label|head|base|job|branch|workflow|search|interval|repo)|-[LRbsABlS])$/.test(t)) {
         if (!v || v.raw || v.glob || v.t.startsWith('-') || (api && v.t !== 'GET') || (/^(?:-R|--repo)$/.test(t) && !/^[\w.-]+\/[\w.-]+$/.test(v.t))) return HOLDS.code
         i++
@@ -556,27 +584,29 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (/(?:^|\/)\.{1,2}\/?$|\/$/.test(w.t)) return HOLDS.unknown
       stands.set(from, stampOf(s))
       if (s?.isDirectory() && stat(place(end, cwd)!)) return HOLDS.deletes
-      if (s?.isDirectory() && scanSteers(from)) return HOLDS.away
+      if (s?.isDirectory() ? scanSteers(from, end) : steers(end)) return HOLDS.away
+      if (shell(from)) return HOLDS.unseen
       const wrong = writes(end, cwd, { copies: true }) ?? (ends[1] ? writes(ends[1], cwd, { makes: true }) : null)
       if (wrong) return wrong
       if (name !== 'mv') continue
       moved = true
       const its = ours(from) ? rootOf(near(path.dirname(from))) : null
-      if (its === null ? !temp(from) : from === its || from.slice(its.length + 1).toLowerCase().split('/').some((x) => x.startsWith('.') || STEERS.test(x)) || hooked(from)) return HOLDS.away
+      if (its === null ? !temp(from) : from === its || steers(from.slice(its.length + 1)) || hooked(from)) return HOLDS.away
       // Where it goes nobody would look for the only copy.
       const goes = place(end, cwd)!
       if (its !== null && (!ours(goes) || goes.slice(its.length + 1).split('/').some((x) => BUILT.has(x) || x === 'node_modules' || x === 'target'))) return HOLDS.deletes
     }
     return did()
   }
-  /** A folder that brings settings with it, or a link. */
-  function scanSteers(p: string): boolean {
+  /** A folder that brings settings with it, a script for a shell, or a link. to: where it goes. */
+  function scanSteers(p: string, to: string): boolean {
     const open = [p]
     for (let n = 0; open.length;) {
       const dir = open.pop()!
       for (const e of readdirSync(dir, { withFileTypes: true })) {
-        if (++n > 5000 || e.isSymbolicLink() || e.name.startsWith('.') || STEERS.test(e.name.toLowerCase())) return true
-        if (e.isDirectory()) open.push(path.join(dir, e.name))
+        const at = path.join(dir, e.name)
+        if (++n > 5000 || e.isSymbolicLink() || steers(e.name) || CONTRACT.test(path.join(to, at.slice(p.length))) || shell(at)) return true
+        if (e.isDirectory()) open.push(at)
       }
     }
     return false
@@ -585,6 +615,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const p = place(t, cwd)
     if (!p || t.includes('^') || /\/$|(?:^|\/)\.{1,2}$/.test(t.replace(/(?<=\w)\/$/, ''))) return HOLDS.deletes
     try { if (lstatSync(path.resolve(cwd, t)).isSymbolicLink()) return HOLDS.deletes } catch { /* it is not there */ }
+    if (shell(p)) return HOLDS.deletes
     if (ours(p)) { removed = true; return built(p, rootOf(near(path.dirname(p)))!) || modules(p) ? null : HOLDS.deletes }
     // A single file there; a folder may be somebody's work tree, or what another program needs.
     return temp(p) && !all && !moved && !rootOf(near(p)) && !meets(p) && (stat(p)?.isFile() ?? true) ? null : HOLDS.deletes
@@ -649,8 +680,10 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       const { text, stamp } = readBig(f)
       if (!text || /\\u/.test(text) || (!same(its, f.slice(its.length + 1)) && (writes || /tsbuildinfo|incremental|composite/i.test(text)))) return HOLDS.unseen
       stands.set(f, stamp)
-      // A name without a dot is a package.
-      for (const [, list] of text.matchAll(/"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")/g)) for (const [, t] of list!.matchAll(/"([^"]*)"/g)) if (/^[./]/.test(t!)) { const p = path.resolve(path.dirname(f), t!); open.push(stat(p)?.isFile() ? p : `${p}.json`) }
+      const more = [...text.matchAll(/"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")/g)].flatMap(([, list]) => [...list!.matchAll(/"([^"]*)"/g)].map(([, t]) => t!))
+      // A name without a dot is a package, which nobody has read.
+      if (!more.every((t) => /^[./]/.test(t)) || (more.length === 0 && text.includes('"extends"'))) return HOLDS.unseen
+      for (const t of more) { const p = path.resolve(path.dirname(f), t); open.push(stat(p)?.isFile() ? p : `${p}.json`) }
       if (/"references"/.test(text)) for (const [, t] of text.matchAll(/"path"\s*:\s*"([^"]*)"/g)) { const p = path.resolve(path.dirname(f), t!); open.push(stat(p)?.isDirectory() ? path.join(p, 'tsconfig.json') : p) }
     }
     return null
@@ -683,14 +716,14 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   /** One of the project's own checks, as main has it, with nothing but what is written beside it in own-check.ts. It stands first: nobody
    *  can have put another one there between this look and its turn. What else it could hear must not be there. null: it is one. */
   function check(file: Tok, rest: Words, c: Cmd, at: At): Verdict {
-    const p = place(file.t, at.cwd), its = p && mine(p) ? rootOf(near(path.dirname(p))) : null, name = its ? p!.slice(its.length + 1) : '', known = knownCheck(name, rest.map((w) => w.t))
+    const p = place(file.t, at.cwd), its = p && mine(p) ? rootOf(near(path.dirname(p))) : null, name = its ? p!.slice(its.length + 1) : '', known = knownCheck(name, rest.map((w) => w.t), at.remote)
     if (!its || c.before === '|' || late || slept || !known || !same(its, name)) return HOLDS.unseen
     const w = rest[known.command]
     if (rest.some((x) => x.glob || x.lines)) return HOLDS.unseen
     if (!w) return null
     w.known = true
     // It may start it here or in the project's own folder.
-    return anew(() => read(w.t, { cwd: at.cwd, deep: at.deep + 1 })) ?? (at.cwd === its ? null : anew(() => read(w.t, { cwd: its, deep: at.deep + 1 })))
+    return anew(() => read(w.t, { cwd: at.cwd, deep: at.deep + 1, remote: true })) ?? (at.cwd === its ? null : anew(() => read(w.t, { cwd: its, deep: at.deep + 1, remote: true })))
   }
   /** A text of its own: what stands first there has nothing of it before it. */
   function anew(work: () => Verdict): Verdict { const was = late; const bad = work(); late = was; return bad }
@@ -704,7 +737,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       const lines = text.split('\n'), n = lines.findIndex((l) => new RegExp(`^${name.replace(/[.+]/g, '\\$&')}\\s*:(?!=)`).test(l))
       if (n < 0) return !!stat(path.join(cwd, name)) && !SCRIPT.test(name)
       const own = lines.slice(n + 1), end = own.findIndex((l) => l !== '' && !l.startsWith('\t'))
-      return !MORE.test(own.slice(0, end < 0 ? undefined : end).join('\n')) && !/[%$*]/.test(lines[n]!) && lines[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
+      const does = own.slice(0, end < 0 ? undefined : end).join('\n')
+      return !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(lines[n]!) && lines[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
     }
     return rest.every((w) => looks(w.t)) ? runs() : HOLDS.unseen
   }
@@ -757,6 +791,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
         const said = more!.split(/[\s"')]+/).filter(Boolean), at = said.findIndex((t) => /^(?:-p|--project|-b|--build)$/.test(t)), named = at < 0 ? [] : said.slice(at + 1).filter((t) => !t.startsWith('-') && (/[./]/.test(t) || !!stat(path.join(where, t)))).slice(0, /^-?-b/.test(said[at]!) ? undefined : 1)
         for (const t of named.length ? named : ['.']) { const bad = compiles(path.resolve(where, t), !/--noEmit\b(?! +false)/.test(more!) || /\s(?:-b|--build|--incremental|--composite)\b/.test(more!)); if (bad) return bad }
       }
+      if (BESIDE.test(text)) return HOLDS.unseen
       texts.push({ dir: where, text })
       const all = /(?:^|\s)(?:-r|--recursive|--filter|-F|-C|--prefix|--dir|--workspaces?|-w)\b|\b(?:turbo|nx|lerna)\b/.test(text) ? [where, ...packagesIn(its)] : [where]
       for (const d of all) for (const other of Object.keys(scriptsOf(d) ?? {})) if (new RegExp(`(?:^|[\\s"':])${other.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"';&|])`).test(text)) for (const part of [`pre${other}`, other, `post${other}`]) { const bad = takes(d, part); if (bad) return bad }
@@ -793,7 +828,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (!only) i++
     }
     const verb = rest[i]?.t ?? '', left = rest.slice(i + 1), texts = left.map((w) => w.t)
-    if (/^(?:install|i|ci)$/.test(verb)) return texts.includes('--ignore-scripts') && (verb === 'ci' || texts.includes('--frozen-lockfile')) && texts.every((t) => /^--(?:frozen-lockfile|offline|prefer-offline|ignore-scripts|no-audit|no-fund|silent)$/.test(t)) ? did() : HOLDS.net
+    if (/^(?:install|i|ci)$/.test(verb)) return texts.includes('--offline') && texts.includes('--ignore-scripts') && (verb === 'ci' || texts.includes('--frozen-lockfile')) && texts.every((t) => /^--(?:frozen-lockfile|offline|prefer-offline|ignore-scripts|no-audit|no-fund|silent)$/.test(t)) ? did() : HOLDS.net
     if (/^(?:ls|list|why)$/.test(verb)) return texts.every((t) => /^(?:-r|--depth=\d+|--depth|\d+|--json|(?:@[\w.-]+\/)?[\w.-]+)$/.test(t)) ? null : HOLDS.unknown
     if (verb === 'exec' && name === 'pnpm') return left[0] && !all && (left[0].t in TOOLS || /^(?:vue-)?tsc$/.test(left[0].t)) ? tool(left[0].t, left.slice(1), dir) : HOLDS.unknown
     const run = verb === 'run', called = (run ? texts[0] : verb === 't' ? 'test' : verb) ?? '', told = run ? left.slice(1) : left, known = scriptsOf(dir)
@@ -956,7 +991,9 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       const t = w.t
       if (w.glob || w.raw || !/^(?![:-])[\w./@~^:=+, áéíóöőúüűÁÉÍÓÖŐÚÜŰ-]+$/.test(t)) return HOLDS.unseen
       const names = [t, ...t.split(':').slice(1)].filter(Boolean)
-      if (names.some((x) => keeps(`/${x}`) || keeps(path.resolve(cwd, x)))) return HOLDS.secret
+      // The name of a branch says nothing of what is in it: what it would show is looked at below.
+      const rev = !t.includes(':') && !stat(place(t, cwd) ?? '/') && t.replace(/^\^/, '').split(/\.{2,3}/).every((x) => askGit(its, ['rev-parse', '--verify', '--quiet', `${x || 'HEAD'}^{commit}`], o.until) !== null)
+      if (!rev && names.some((x) => keeps(`/${x}`) || keeps(path.resolve(cwd, x)))) return HOLDS.secret
       // Outside of the project git would compare any two files.
       const p = /^[/.~]|(?:^|\/)\.\.(?:\/|$)/.test(t) || !place(t, cwd) || stat(place(t, cwd)!) ? inProject(t.includes(':') ? '.' : t, cwd) : its
       return p ? null : HOLDS.away

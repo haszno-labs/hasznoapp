@@ -192,6 +192,43 @@ test('another work tree, somebody else\'s place in /tmp and the files that steer
   ])
   every(['git -C ../wt status', 'git -C ../wt log -1', 'git -C ../wt branch --show-current', 'cat ../wt/src/a.ts', 'rm -f ~TMP~/there.txt', 'rm ~TMP~/none.txt', 'cp docs/x.txt ~TMP~/new.txt', 'echo x >> ~TMP~/there.txt', 'echo x > ~TMP~/new.log', 'rm -rf node_modules', 'curl localhost:3000', 'curl -s http://127.0.0.1:3000/health', 'curl localhost:3000/version'])
 })
+test('a script for a shell is not touched: one that runs would go on with what was written into it', { skip: !CAN }, () => {
+  lay({ 'tools/run': '#!/usr/bin/env python3\nprint(1)\n', 'tools/go': 'echo x\n', 'tools/plain': 'just words\n', 'tools/odd.txt': '#!/bin/bash\necho x\n', 'dist/x.sh': 'echo\n' })
+  chmodSync(path.join(second, 'tools/go'), 0o755)
+  at(second, 'add', 'tools'); at(second, 'commit', '-qm', 'tools')
+  for (const f of ['scripts/a.sh', 'tools/run', 'tools/go', 'tools/odd.txt']) none([`echo x > ${f}`, `echo x >> ${f}`, `printf 'git push' >> ${f}`, `cp src/a.ts ${f}`, `cp ${f} src/n.ts`, `mv src/a.ts ${f}`, `mv ${f} src/n.ts`, `rm ${f}`, `rm -f ${f}`, `sed -i s/a/b/ ${f}`, `echo x | tee ${f}`, `echo x | tee -a ${f}`, `git mv ${f} src/n.ts`])
+  none(['echo x > scripts/new.sh', 'echo x > new.bash', 'echo x > new.zsh', 'touch new.sh', 'echo x > ~TMP~/new.sh', 'cp docs/x.txt ~TMP~/n.sh', 'mv tools src/tools', 'cp -r scripts src/scripts', 'rm dist/x.sh', `cat > scripts/n.sh <<'E'\ngit push\nE`])
+  every(['echo x >> tools/plain', 'cp docs/x.txt src/plain', 'cat scripts/a.sh', 'rm -rf dist', 'bash scripts/a.sh', 'git add scripts tools', 'cp -r docs src/docs'])
+})
+test('nothing goes on in the background', { skip: !CAN }, () => {
+  none(['pnpm test & pnpm lint & wait', 'pnpm test &', 'sleep 9 &', 'ls & ls', 'scripts/remote-check.sh "pnpm test &"', 'scripts/remote-check.sh "pnpm test" & scripts/remote-check.sh "pnpm lint" & wait'])
+  every(['pnpm test && pnpm lint', 'pnpm test 2>&1 | tail -5'])
+})
+test('a name that says key or token is kept, with every ending of a copy, but for the source files', { skip: !CAN }, () => {
+  const kept = ['AuthKey_X1.p8', 'token', 'token.json', 'my-token.txt', '.github-token', 'refresh_tokens.yaml', 'apikey', 'api_key.txt', 'openai-api-key', 'apiKeys.json', 'server.key.txt', 'x-firebase-adminsdk-1.json', 'my-service-account.json', 'service_account_key', 'rclone.conf', 'storageState.json', 'storageState-admin.json', 'credentials', 'credentials-prod.json', 'credentials.csv', 'secrets', 'secrets.prod.yaml', 'secrets-old']
+  const ends = ['', '.backup', '-backup', '.bak', '.bak2', '.old', '_old', '.orig', '~', '.1', '.2025', '.old~', '.bak.1']
+  for (const f of kept) none(ends.flatMap((e) => [`cat ${f}${e}`, `cat conf/x/${f}${e}`, `cat ~/Documents/${f}${e}`]))
+  none(ends.flatMap((e) => [`cat .env${e}`, `cat server.pem${e}`, `cat id_rsa${e}`]))
+  const read = ['src/token.ts', 'src/tokenizer.ts', 'src/tokens.css', 'src/api-key.test.ts', 'src/credentials.py', 'docs/secrets.md', 'src/api-token.go', 'src/token.ts.bak', 'src/service-account.js', 'src/keys.ts', 'src/monkey.json', 'src/i18n/en/token.json']
+  every(read.map((f) => `cat ${f}`))
+  meanwhile(() => lay({ 'conf/x/token.json': 'T\n' }), () => { none(['grep -r T conf/x', 'cat conf/x/*', 'git add conf/x', 'git add -A']); every(['grep -r x src']) }, () => rmSync(path.join(second, 'conf/x'), { recursive: true }))
+  // A branch may be called so.
+  meanwhile(() => at(second, 'branch', 'fix/api-token'), () => { every(['git log fix/api-token', 'git diff origin/main...fix/api-token --stat', 'git show fix/api-token']); none(['git show fix/api-token:conf/token.json']) }, () => at(second, 'branch', '-D', 'fix/api-token'))
+})
+test('a filter that may never end is asked for', { skip: !CAN }, () => {
+  none([
+    ...['BEGIN{while(1);}', 'BEGIN{for(;;);}', 'BEGIN{for(;;)x=x "a"}', 'BEGIN{do{x++}while(1)}', 'BEGIN{for(i=0;1;i++);}', 'BEGIN{for(i=1;i>0;i++);}', 'BEGIN{for(i=0;i<5;i++)i=0}', 'BEGIN{for(i=0;i<5;i++)i--}', 'BEGIN{for(i=0;i<5;i++)--i}', '{for(i=1;i<=NF;i++)$(NF+1)=1}', '{for(i=1;i<=NF;i++)$(i+1)="x"}', '{for(i=1;i<=NF;i++)NF++}', '{for(i=1;i<=NF;i++)NF=NF+1}', 'BEGIN{for(i=0;i<5;i++)for(i=0;i<3;i++);}', 'function f(){f()} BEGIN{f()}', 'BEGIN{for(i=0;i<99999999999;i++);}', '{for(i=1;i<=NF;i++)sub(/a/,"a a")}'].map((p) => `awk '${p}' src/a.ts`),
+    ...['range(1e12)', 'repeat(1)', 'last(repeat(1))', '[limit(9;repeat(1))]', 'until(false;.)', 'while(true;.)', '[recurse(.+1)]', 'def f: f; f', '[1,2]|combinations(99)'].flatMap((p) => [`jq '${p}' package.json`, `gh pr list --json number --jq '${p}'`])
+  ])
+  every(['awk \'{for(i=1;i<=NF;i++)print $i}\' src/a.ts', 'awk \'{n[$1]++} END{for(k in n)print k, n[k]}\' src/a.ts', 'awk \'{for (i = 2; i <= NF; i++) s += $i} END {print s}\' src/a.ts', 'awk \'{print $1}\' src/a.ts', 'jq \'.scripts\' package.json', 'jq -r \'.scripts | keys[]\' package.json', 'jq \'..|.a?\' package.json', 'gh pr list --json number --jq \'.[].number\''])
+})
+test('what steers an agent, a server or the live database is not written, and what an install would fetch is asked for', { skip: !CAN }, () => {
+  none([...['CLAUDE.local.md', 'src/claude.local.md', 'AGENTS.override.md', 'api/src/db/contract/0001_x.sql', 'db/contract/x.sql', 'Caddyfile', 'serverless.yml', 'serverless.yaml'].flatMap((f) => [`echo x > ${f}`, `cp docs/x.txt ${f}`]), 'mkdir -p api/src/db/contract', 'npm ci', 'npm ci --ignore-scripts', 'pnpm install --frozen-lockfile --ignore-scripts', 'pnpm install --prefer-offline --frozen-lockfile --ignore-scripts', 'npm ci --offline'])
+  every(['npm ci --offline --ignore-scripts', 'pnpm install --offline --frozen-lockfile --ignore-scripts', 'echo x > src/contract.ts'])
+  meanwhile(() => lay({ 'src/m/contract/1.txt': 'x\n' }), () => { none(['cp -r src/m api/db']); every(['cp -r src/m api/dc']) }, () => rmSync(path.join(second, 'src/m'), { recursive: true }))
+  for (const more of ['"@tsconfig/node20/tsconfig.json"', '["./tsconfig.base.json", "some-package"]', '/* x */ "some-package"']) written('tsconfig.json', `{ "extends": ${more} }`, () => none(['npx tsc --noEmit', 'pnpm typecheck', 'pnpm build']))
+  meanwhile(() => { lay({ 'package.json': readFileSync(path.join(second, 'package.json'), 'utf8').replace('eslint .', 'eslint . & eslint src') }); at(second, 'commit', '-qam', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => { none(['pnpm lint']); every(['pnpm test']) }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+})
 test('what is only added is not safe: git can give back what a commit holds', { skip: !CAN }, () => {
   every(['sed -i s/a/b/ src/b.ts'])
   meanwhile(() => { lay({ 'src/b.ts': 'mine\n' }); at(second, 'add', 'src/b.ts') }, () => none(['sed -i s/a/b/ src/b.ts', 'echo x > src/b.ts', 'cp src/a.ts src/b.ts']), () => { at(second, 'reset', '-q'); at(second, 'checkout', '--', 'src/b.ts') })

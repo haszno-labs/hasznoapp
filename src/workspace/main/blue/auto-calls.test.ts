@@ -252,6 +252,98 @@ test('nothing that changes a project goes by itself while a command that did sti
   assert.equal(r.did('command').length, 5)
 }))
 
+test('what the owner has let go counts too, in the whole repository, for as long as it runs, and after a restart', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r), other = repoIn(r, 'masik'), tree = path.join(path.dirname(folder), 'fa'), write = 'echo x > uj.ts'
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'munka2', tree], { cwd: folder, stdio: 'pipe' })
+  const asked = async (at: string, text = write): Promise<boolean> => {
+    const before = r.did('command').length
+    await runs(r, at, text)
+    const ask = (await r.asks()).at(-1)
+    if (!ask) { assert.equal(r.did('command').length, before + 1); return false }
+    assert.match(ask.why, /még fut egy parancs/)
+    await r.call('blue.answer', ask.id, false)
+    return true
+  }
+  /** The owner says yes to it, and it goes on. */
+  const starts = async (text: string, at: string): Promise<number> => {
+    await runs(r, at, text)
+    r.knobs.exit = null
+    const n = r.did('command').length, yes = r.call('blue.answer', (await r.asks()).at(-1)!.id, true)
+    await until(t, () => r.did('command').length > n)
+    r.knobs.exit = 0
+    r.knobs.skew += 60_000
+    await yes
+    return n
+  }
+  const ends = (n: number): void => { Object.assign(r.knobs.shells[n], { ended: true, exit: 0 }) }
+  const first = await starts('bash kiad.sh', tree)
+  assert.deepEqual([await asked(folder), await asked(tree), await asked(other)], [true, true, false])
+  assert.equal(await asked(folder, 'git status'), false)
+  // An hour is nothing to a command that is seen to run.
+  r.knobs.skew += 5 * 3600_000
+  assert.equal(await asked(folder), true)
+  ends(first)
+  assert.equal(await asked(folder), false)
+  // One that goes somewhere else may be anywhere.
+  const second = await starts(`cd ${folder} && bash kiad.sh`, other)
+  assert.equal(await asked(folder), true)
+  ends(second)
+  assert.equal(await asked(folder), false)
+  await starts('bash kiad.sh', folder)
+  await r.restart()
+  r.knobs.waiting = [{ id: ONE, title: 'Agent 1', where: 'a:0.1', kind: 'permission', text: write }]
+  wants(r, write, folder)
+  const { id: choice } = await r.call<{ id: string }>('blue.machineChoice', ONE)
+  // The app gives no yes of its own there; the owner still can.
+  await new Promise((done) => setTimeout(done, 6000))
+  assert.equal(r.did('choose').length, 0)
+  await r.call('blue.machineChoose', ONE, '1', choice)
+  assert.equal(r.did('choose').length, 1)
+}))
+test('a command of another agent that the owner let go counts until its record has the answer', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r)
+  wants(r, 'bash kiad.sh', folder)
+  await chooses(r)
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  assert.equal(r.did('choose').length, 1)
+  await runs(r, folder, 'echo x > uj.ts')
+  assert.match((await r.asks())[0]!.why, /még fut egy parancs/)
+  await r.call('blue.answer', (await r.asks())[0]!.id, false)
+  r.knobs.calls = []
+  await runs(r, folder, 'echo x > uj.ts')
+  assert.equal(r.did('command').length, 1)
+}))
+test('a command that went by itself is stopped after 30 minutes; one the owner let go is not', { skip }, (t) => {
+  mockClock(t)
+  return rig(t, false, async (r) => {
+    const folder = await on(r)
+    r.knobs.exit = null
+    for (const text of ['git status', 'bash kiad.sh']) {
+      const n = r.did('command').length
+      let over = false
+      const sent = runs(r, folder, text)
+      if (n) await sent
+      const work = n ? r.call('blue.answer', (await r.asks())[0]!.id, true) : sent
+      void work.then(() => { over = true })
+      await until(t, () => r.did('command').length > n)
+      // Nobody waits longer for its end than this.
+      r.knobs.skew += 60_000
+      await until(t, () => over, 1000)
+    }
+    const minutes = async (n: number): Promise<void> => { r.knobs.skew += n * 60_000; await tick(t, 30_000); for (let i = 0; i < 10; i++) await settle() }
+    await minutes(27)
+    assert.deepEqual(r.did('closeShell'), [])
+    await minutes(3)
+    await until(t, () => r.did('closeShell').length > 0)
+    assert.deepEqual(r.did('closeShell'), [['closeShell', 'shell:default:%20']])
+    assert.match(JSON.stringify(await view(r)), /30 perc után leállította[^"]*git status/)
+    // BLUE hears why, instead of an end like any other.
+    r.knobs.shells.shift()
+    await until(t, () => /Befejeződött a parancs: git status.*stopped it after 30 minutes/.test(r.told()), 3000)
+    await minutes(60)
+    assert.equal(r.did('closeShell').length, 1)
+  })
+})
 test('switched off while the agent is being answered, nothing is pressed', { skip }, (t) => rig(t, false, async (r) => {
   wants(r, 'git status', await on(r, false))
   let go!: () => void
@@ -352,6 +444,7 @@ test('„Egész gép” off, or a lower level, that cannot be written is told, a
   const offs: [string, (r: Rig) => Promise<unknown>, RegExp][] = [
     ['machine', (r) => r.call('blue.machine', false, false), /Egész gép.*ki van kapcsolva.*nem tudta elmenteni/],
     ['free', (r) => r.call('blue.machine', true, false), /Kérdezés nélkül irányíthat.*ki van kapcsolva.*nem tudta elmenteni/],
+    ['terminal', (r) => r.call('blue.machineTerminal', false), /Terminált is használhat.*ki van kapcsolva.*nem tudta elmenteni/],
     ['ask', (r) => r.call('blue.level', 'ask'), /A szint most .*nem tudta elmenteni.*a régi szint jöhet vissza/],
     ['look', (r) => r.call('blue.level', 'look'), /A szint most .*nem tudta elmenteni.*a régi szint jöhet vissza/]
   ]
@@ -366,7 +459,7 @@ test('„Egész gép” off, or a lower level, that cannot be written is told, a
     await assert.rejects(off(r), told)
     assert.deepEqual(kept(), [true, true, true])
     const { machine, machineFree, machineAuto } = await r.state()
-    assert.deepEqual([machine, machineFree, machineAuto], [name === 'free', false, name === 'free'])
+    assert.deepEqual([machine, machineFree, machineAuto], [name === 'free' || name === 'terminal', name === 'terminal', name === 'free' || name === 'terminal'])
     for (const d of [block, `${file}.tmp`]) rmSync(d, { recursive: true })
     const again = off(r)
     // At once: nothing that waits for the disk can have run by now.
@@ -378,6 +471,19 @@ test('„Egész gép” off, or a lower level, that cannot be written is told, a
     assert.deepEqual([after.machine, after.machineFree, after.machineAuto], [machine, machineFree, machineAuto])
   }))
 })
+
+test('switching „Egész gép” on says nothing of something that is off, though it cannot be written', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machine', false, false)
+  const file = path.join(r.box, 'blue', 'state.json')
+  await until(t, () => existsSync(file) && !parseSaved(readFileSync(file, 'utf8')).machine)
+  await until(t, () => !existsSync(`${file}.tmp`))
+  for (const d of [`${file}.last`, `${file}.tmp`]) mkdirSync(d)
+  await r.call('blue.machine', true, false)
+  assert.equal((await r.state()).machine, true)
+  // Now it is on, and „Kérdezés nélkül” is what somebody has just switched off.
+  await assert.rejects(r.call('blue.machine', true, false), /Kérdezés nélkül irányíthat.*ki van kapcsolva/)
+  for (const d of [`${file}.last`, `${file}.tmp`]) rmSync(d, { recursive: true })
+}))
 
 test('what could not be written is written by itself once there is room', { skip }, (t) => {
   mockClock(t)
@@ -457,6 +563,13 @@ test('a run the owner has not worded asks, whatever the switch says', { skip }, 
       assert.equal((await r.state()).machineAuto, true)
       await runs(r, repoIn(r))
       assert.equal(r.did('command').length, free)
+      // The app's own yes to another agent: not beside a run that nobody watches, or that has read a shop's data. No model gives it, so words of others count for nothing.
+      if (!('scheduled' in more || 'sawShopData' in more || 'strangers' in more)) return
+      const folder = repoIn(r, 'masik')
+      wants(r, 'git status', folder)
+      r.knobs.waiting = [{ id: ONE, title: 'Agent 1', where: 'a:0.1', kind: 'permission', text: 'git status' }]
+      for (let i = 0; i < ('strangers' in more ? 100 : 35) && !r.did('choose').length; i++) await new Promise((done) => setTimeout(done, 200))
+      assert.equal(r.did('choose').length, 'strangers' in more ? 1 : 0)
     }, { resume: true, state: { port, account, machineTerminal: true, machineAuto: true, run: { ...saved, ...more }, keys: { blue: 'a'.repeat(64) } } }))
   }
 })

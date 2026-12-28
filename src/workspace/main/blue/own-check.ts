@@ -16,14 +16,17 @@ const GIT_MS = 1500
 /** The checks that may go by themselves, by their exact place in the project, and what each may be told: just these words. No rule looks at
  *  a name: „check-and-fix” and „test-email” say that they check, too. */
 const CHECKS: Readonly<Record<string, readonly string[]>> = Object.assign(Object.create(null) as Record<string, never>, {
-  'scripts/check.sh': [], 'scripts/gate.mjs': [], 'scripts/merge-gate.mjs': [], 'scripts/docs-coverage.mjs': [], 'scripts/build-docs.mjs': ['--check'], 'bolt/check.sh': []
+  'scripts/check.sh': [], 'scripts/gate.mjs': [], 'scripts/merge-gate.mjs': [], 'scripts/docs-coverage.mjs': [], 'scripts/build-docs.mjs': ['--check']
 })
+/** …and one that starts whole programs and fetches them: only where the next one runs it, not on the owner's computer. */
+const THERE = 'bolt/check.sh'
 /** This one runs a command somewhere else: it is told these, and then one command that is looked at like any other. */
 const REMOTE = 'scripts/remote-check.sh', HOW = ['--db', '--ready']
-/** Whether this script, told this, is one of them. at: from the project's root. command: which of the words is a command. */
-export function knownCheck(at: string, told: readonly string[]): { command: number } | null {
+/** Whether this script, told this, is one of them. at: from the project's root. command: which of the words is a command. remote:
+ *  it stands in the command of remote-check.sh. */
+export function knownCheck(at: string, told: readonly string[], remote = false): { command: number } | null {
   if (at === REMOTE) return told.length > 0 && told.at(-1)!.trim() !== '' && !told.at(-1)!.startsWith('-') && told.slice(0, -1).every((t, i, all) => HOW.includes(t) && all.indexOf(t) === i) ? { command: told.length - 1 } : null
-  const its = CHECKS[at]
+  const its = remote && at === THERE ? [] : CHECKS[at]
   return its && its.length === told.length && its.every((t, i) => t === told[i]) ? { command: -1 } : null
 }
 

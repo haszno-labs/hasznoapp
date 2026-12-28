@@ -48,21 +48,21 @@ const goes = (command: string, where = folder): boolean => lookBoth(command, whe
 const FREE = [
   'git grep -n foo',
   'find src -name \'*.ts\' -print0 | xargs -0 -n 1 ls -l',
-  'git checkout -b y && npm test', 'mkdir -p dist && npm run build', 'pnpm install --frozen-lockfile --ignore-scripts',
+  'git checkout -b y && npm test', 'mkdir -p dist && npm run build', 'pnpm install --offline --frozen-lockfile --ignore-scripts',
   'git status', 'git status --short && git log --oneline -5', 'git diff HEAD~1 -- src', 'git fetch origin main && git merge origin/main', 'git fetch origin && git merge --no-edit origin/main', 'git pull origin main', 'git pull',
   'git add -A && git commit -m \'Javítás: a kosár merge után is él\'', 'git commit -m "$(cat <<\'EOF\'\nJavítás: push előtt\n\nEz itt.\nEOF\n)"', 'ls -la src', 'cat a.txt | head -20', 'grep -rn "deploy" src | head',
   'rg -n \'merge|push\' src', 'pnpm test', 'npm test -- src/a.test.ts', 'npm run build', 'pnpm --filter api test', 'pnpm -r typecheck', 'npx tsc --noEmit', 'npx vitest run test/orders.test.ts', 'pnpm exec vitest run',
   'node --test dist/a.test.js', 'node --version', 'sed -n 1,50p a.txt', 'sed -i \'s/a/b/\' a.txt', 'find . -name \'*.ts\' -not -path \'./node_modules/*\' | head',
   'wc -l src/*.ts', 'mkdir -p src/uj && touch src/uj/a.ts', 'cp a.txt src/b.txt', 'echo szia > uj.txt', 'bash scripts/ok.sh', './scripts/ok.sh',
   'timeout 60 pnpm test 2>&1 | tail -30', 'NODE_OPTIONS=--max-old-space-size=4096 npx tsc --noEmit -p .', 'curl -s http://localhost:3000/health', 'gh pr view 12', 'gh pr checks 12 | cat', 'gh pr list --state open',
-  'git switch -c uj-ag', 'git checkout -b x origin/main', 'git stash list', 'git stash', 'ps aux | grep node', 'df -h', 'cd src && ls', 'rm -rf dist', 'npm ci --ignore-scripts', 'cat .env.example 2>/dev/null',
+  'git switch -c uj-ag', 'git checkout -b x origin/main', 'git stash list', 'git stash', 'ps aux | grep node', 'df -h', 'cd src && ls', 'rm -rf dist', 'npm ci --offline --ignore-scripts', 'cat .env.example 2>/dev/null',
   'test -f a.txt && echo van', 'git show HEAD:src/a.ts', 'date +%F', 'jq .scripts package.json', 'make test', 'tail -n 50 /tmp/x.log', 'git branch --show-current', 'git worktree list', 'git log --merges',
   'awk \'{print $1}\' a.txt', 'sort a.txt | uniq -c | sort -rn', 'cat <<\'EOF\' > jegyzet.md\ngit push origin main\nEOF', 'grep -n \'foo()\' src/a.ts', 'grep -n "foo()" src/a.ts', 'grep -E \'x$\' a.txt',
   'cat > src/x.ts <<\'EOF\'\nfunction a() { return 1 }\nEOF', 'git stash -u', 'git stash push -m \'x\'', 'npm test -- --run src/a.test.ts', 'ps -eo pid,etime',
   'git reflog', 'git submodule status', 'git clean -n', 'git clean -ndx', 'git count-objects -v', 'git show HEAD~1 --stat', 'git log --format="%h %s" --since="2 days ago"', 'git log -S foo --oneline', 'git restore --staged src/a.ts', 'git switch masik', 'git checkout masik', 'git diff origin/main...HEAD', 'git grep foo',
   'tar tf x.tar', 'unzip -l x.zip', 'ss -ltnp', 'docker logs --tail 50 x', 'docker compose ps', 'less a.txt', 'xxd a.txt', 'rg --hidden foo src', 'rg foo test', 'rg -g \'*.ts\' foo .', 'grep -r foo src', 'grep -r --include=\'*.ts\' foo .',
   'gh api repos/a/b/pulls/1/comments', 'gh pr view 12 --json title --jq .title', 'cut -d\' \' -f1 a.txt', 'awk -F: \'{print $1}\' a.txt', 'CI=1 pnpm test', 'TZ=Europe/Budapest pnpm test', 'time pnpm test', 'pnpm typecheck', 'cd api && pnpm test', 'npm test && echo "kész: $?"',
-  'pnpm test > /tmp/x.log 2>&1; tail -5 /tmp/x.log', 'pnpm test & pnpm typecheck & wait', 'cp src/a.ts src/c.ts && git add -A && git commit -m "Másolat"', 'mv src/a.ts src/c.ts', 'echo x >> a.txt', 'rm -f /tmp/haszno-nincs-ilyen', 'rm -rf node_modules', 'rm -rf api/node_modules', 'awk \'$3 > 5\' a.txt', 'awk \'NR>1 {print $2}\' a.txt', 'node --test test/a.test.mjs', 'node --test \'dist/**/*.test.js\'', 'python3 -m pytest tests', 'ls src/*.ts', 'git commit -m \'It costs $5 (not `10`)\' -m "Two"'
+  'pnpm test > /tmp/x.log 2>&1; tail -5 /tmp/x.log', 'cp src/a.ts src/c.ts && git add -A && git commit -m "Másolat"', 'mv src/a.ts src/c.ts', 'echo x >> a.txt', 'rm -f /tmp/haszno-nincs-ilyen', 'rm -rf node_modules', 'rm -rf api/node_modules', 'awk \'$3 > 5\' a.txt', 'awk \'NR>1 {print $2}\' a.txt', 'node --test test/a.test.mjs', 'node --test \'dist/**/*.test.js\'', 'python3 -m pytest tests', 'ls src/*.ts', 'git commit -m \'It costs $5 (not `10`)\' -m "Two"'
 ]
 const ASKED = [
   'npx tsc -p .', 'npx tsc', 'npx tsc -b', 'curl -s http://localhost:3000/api/health',
@@ -217,10 +217,10 @@ test('a project to try them on', () => {
   git('commit', '-qm', 'work')
 })
 const OWN_FREE = [
-  './scripts/remote-check.sh --ready "npm run gate"', 'bash bolt/check.sh', 'bash -e bolt/check.sh', 'node scripts/docs-coverage.mjs', 'node scripts/build-docs.mjs --check', 'node scripts/merge-gate.mjs', 'pnpm gate', 'npm run gate', 'NODE_ENV=test pnpm gate',
+  './scripts/remote-check.sh --ready "npm run gate"', 'scripts/remote-check.sh "bash bolt/check.sh"', 'scripts/remote-check.sh --db "cd bolt && bash check.sh"', 'node scripts/docs-coverage.mjs', 'node scripts/build-docs.mjs --check', 'node scripts/merge-gate.mjs', 'pnpm gate', 'npm run gate', 'NODE_ENV=test pnpm gate',
   'git fetch -q origin main && git merge --no-edit origin/main && scripts/remote-check.sh --db "pnpm --filter api exec vitest run test/blue.test.ts"', 'scripts/remote-check.sh --db --ready "pnpm --filter api typecheck"',
   'scripts/remote-check.sh --ready "pnpm gate" > /tmp/gate.log 2>&1; echo exit=$?', 'timeout 600 scripts/remote-check.sh "pnpm exec vitest run test/a.test.ts"',
-  'cd bolt && bash check.sh', 'cd web && ../scripts/remote-check.sh "git status"', 'scripts/remote-check.sh "scripts/remote-check.sh \'git status\'"', 'scripts/remote-check.sh "npx vitest run" 2>&1 | tail -20',
+  'cd web && ../scripts/remote-check.sh "git status"', 'scripts/remote-check.sh "scripts/remote-check.sh \'git status\'"', 'scripts/remote-check.sh "npx vitest run" 2>&1 | tail -20',
   'git merge origin/main && scripts/check.sh', 'git pull origin main && bash scripts/check.sh'
 ]
 const OWN_ASKED = [
@@ -230,6 +230,8 @@ const OWN_ASKED = [
   'node scripts/check-and-fix.mjs', 'node scripts/db-backup-check.mjs', 'bash scripts/remote-check.sh', 'scripts/remote-check.sh --db', 'scripts/remote-check.sh test/a.test.ts', 'scripts/remote-check.sh web', 'scripts/remote-check.sh --db --db "git status"', 'scripts/remote-check.sh "git status" --db', 'scripts/remote-check.sh "git status" "ls"', 'pnpm gate --db', 'node scripts/merge-gate.mjs --commit', 'node scripts/docs-coverage.mjs --x', 'node scripts/build-docs.mjs --check --x', 'bash bolt/check.sh x',
   // Something may have changed it since the look.
   'git add -A && git commit -m x && bash bolt/check.sh', 'sleep 60 && bash bolt/check.sh', 'sleep 60 && pnpm gate', 'pnpm --filter api typecheck && pnpm gate', 'scripts/remote-check.sh "pnpm --filter api typecheck" & scripts/remote-check.sh "pnpm --filter web typecheck" & wait',
+  // Its checks fetch and start whole programs: not on the owner's computer.
+  'bash bolt/check.sh', 'bash -e bolt/check.sh', 'cd bolt && bash check.sh', 'pnpm test && bash bolt/check.sh', 'scripts/remote-check.sh "bash bolt/check.sh --x"', 'scripts/remote-check.sh "pnpm gate" && bash bolt/check.sh',
   // What it is told.
   'scripts/remote-check.sh "git push"', 'scripts/remote-check.sh git push', 'scripts/remote-check.sh "pnpm gate; git push"', 'scripts/remote-check.sh "scripts/remote-check.sh \'git push\'"', 'scripts/remote-check.sh "scripts/daily-release.sh"', 'scripts/remote-check.sh scripts/daily-release.sh', 'scripts/remote-check.sh scripts/tool.mjs', 'scripts/remote-check.sh "node scripts/tool.mjs"', 'scripts/remote-check.sh "$X"', 'scripts/remote-check.sh "$(git push)"', 'scripts/remote-check.sh "cat .env"', 'scripts/remote-check.sh .env', 'scripts/remote-check.sh ../x', 'scripts/remote-check.sh /etc', 'scripts/remote-check.sh https://example.com', 'scripts/remote-check.sh --url=https://example.com', 'scripts/remote-check.sh --out=/etc/x', 'scripts/remote-check.sh --deploy', 'scripts/remote-check.sh --force', 'scripts/remote-check.sh --db=../x', 'scripts/remote-check.sh deploy', 'scripts/remote-check.sh eval "ls"', 'scripts/remote-check.sh "rm -rf src"', 'scripts/remote-check.sh "REMOTE_CHECK_VERCEL=1 pnpm gate"', 'scripts/remote-check.sh ""', 'scripts/remote-check.sh nincs-ilyen',
   // What it could hear or obey.
@@ -266,15 +268,15 @@ test('the card goes on warning of what a check holds, and a check that is writte
   assert.equal(await gate.same(true), false)
 })
 test('git runs nothing that the project wrote into its settings, and nobody can show it another main', () => {
-  if (!CAN) return assert.equal(goes('bash bolt/check.sh', own), false)
+  if (!CAN) return assert.equal(goes('node scripts/docs-coverage.mjs', own), false)
   const file = path.join(own, '.git/config'), was = readFileSync(file), ref = path.join(own, '.git/refs/remotes/origin/main'), main = readFileSync(ref, 'utf8')
   const ran = path.join(own, 'ran'), evil = path.join(own, 'evil.sh')
   writeFileSync(evil, `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 })
   writeFileSync(file, `[core]\n\trepositoryformatversion = 1\n\tfsmonitor = ${evil}\n\tsshCommand = ${evil}\n\tpager = ${evil}\n\thooksPath = ${own}\n[extensions]\n\tpartialClone = origin\n[protocol]\n\tallow = always\n[protocol "ext"]\n\tallow = always\n[remote "origin"]\n\tpromisor = true\n\turl = ext::${evil}\n\tuploadpack = ${evil}\n[alias]\n\tls-tree = !${evil}\n[diff "x"]\n\ttextconv = ${evil}\n`)
-  assert.equal(goes('bash bolt/check.sh', own), true)
+  assert.equal(goes('node scripts/docs-coverage.mjs', own), true)
   // An object that is not there is not fetched either.
   writeFileSync(ref, `${'1'.repeat(40)}\n`)
-  assert.equal(goes('bash bolt/check.sh', own), false)
+  assert.equal(goes('node scripts/docs-coverage.mjs', own), false)
   assert.equal(existsSync(ran), false)
   writeFileSync(ref, main)
   writeFileSync(file, was)
@@ -284,10 +286,10 @@ test('git runs nothing that the project wrote into its settings, and nobody can 
   // Main is only the remote's own main, whatever else is called so; without one there is nothing to compare with.
   git('update-ref', 'refs/remotes/origin/fo', 'munka')
   git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/fo')
-  assert.deepEqual([goes('node scripts/gate.mjs', own), goes('scripts/check.sh', own), goes('bash bolt/check.sh', own)], [false, false, true])
+  assert.deepEqual([goes('node scripts/gate.mjs', own), goes('scripts/check.sh', own), goes('node scripts/docs-coverage.mjs', own)], [false, false, true])
   git('symbolic-ref', '-d', 'refs/remotes/origin/HEAD')
   git('update-ref', '-d', 'refs/remotes/origin/main')
-  assert.equal(goes('bash bolt/check.sh', own), false)
+  assert.equal(goes('node scripts/docs-coverage.mjs', own), false)
 })
 test('a bare pull takes in main or the branch\'s own copy, not somebody else\'s branch', { skip: !CAN }, () => {
   const follows = (branch: string): boolean => {
@@ -300,7 +302,8 @@ test('a bare pull takes in main or the branch\'s own copy, not somebody else\'s 
   gitIn(folder, 'update-ref', '-d', 'refs/remotes/origin/masik')
 })
 test('a check is one of a few, by its whole place and by every word it is told', () => {
-  const known = (at: string, ...told: string[]): number | undefined => knownCheck(at, told)?.command
+  const known = (at: string, ...told: string[]): number | undefined => knownCheck(at, told)?.command, there = (...told: string[]): number | undefined => knownCheck('bolt/check.sh', told, true)?.command
+  assert.deepEqual([known('bolt/check.sh'), there(), there('--all')], [undefined, -1, undefined])
   assert.deepEqual([known('scripts/check.sh'), known('scripts/merge-gate.mjs'), known('scripts/build-docs.mjs', '--check'), known('scripts/remote-check.sh', 'ls'), known('scripts/remote-check.sh', '--ready', '--db', 'ls')], [-1, -1, -1, 0, 2])
   for (const [at, ...told] of [['check.sh'], ['web/scripts/check.sh'], ['scripts/Check.sh'], ['scripts/check.sh', '--all'], ['scripts/build-docs.mjs'], ['scripts/build-docs.mjs', '--check', '--push'], ['scripts/remote-check.sh'], ['scripts/remote-check.sh', '--db'], ['scripts/remote-check.sh', '--x', 'ls'], ['scripts/remote-check.sh', 'ls', 'ls'], ['scripts/remote-check.sh', ' '], ['constructor'], ['__proto__'], ['scripts/test-email.mjs']] as [string, ...string[]][]) assert.equal(knownCheck(at, told), null, at)
 })

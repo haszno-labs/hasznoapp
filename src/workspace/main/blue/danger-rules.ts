@@ -37,7 +37,7 @@ export interface Judged {
 
 /** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. sent: maybe on the owner's own test
  *  server. That has the last commit of the project, and nothing goes there while the project differs from it; but no other file from here. */
-interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number; sent?: boolean }
+interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number; sent?: boolean; /** What the project's own check runs somewhere else. */ remote?: boolean }
 
 const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
 const FILLED = /[$`*?[\]{}]/
@@ -272,7 +272,7 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     // Through a link it would have another name; without a / a shell looks for a program.
     if (!p || !p.startsWith(`${project}/`) || real(p) !== p || (by ? !by.test(p) : !file!.text.includes('/')) || !stat(p)) return false
     const name = p.slice(project.length + 1)
-    const known = knownCheck(name, rest.map((w) => w.text))
+    const known = knownCheck(name, rest.map((w) => w.text), at.remote)
     if (!known) return false
     const same = asInMain(onDisk(project), name, { merged: owners.merged(), until })
     if (!same || !hears(rest, known.command, at)) return false
@@ -286,7 +286,7 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     const said = words[command]?.text
     if (said === undefined) return true
     // It may start it here or in the project's own folder.
-    for (const cwd of new Set([at.cwd, project])) look(said, { ...at, cwd })
+    for (const cwd of new Set([at.cwd, project])) look(said, { ...at, cwd, remote: true })
     all.told.push(said)
     return true
   }
@@ -673,7 +673,7 @@ const SYSTEM = new Set(['/etc', '/usr', '/usr/bin', '/usr/lib', '/usr/local', '/
 /** A macOS account's own temporary folder; no other place is taken for one there. */
 export const MAC_TEMP = /^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T\/./
 /** Files that hold a key, a login or a database, by their names. */
-export const KEPT = /\/\.(?:ssh|aws|gnupg|kube|azure)\/|\/\.docker\/config\.json$|\/(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|(?:secrets?|credentials?|service[-_]?account[^/]*)(?:\.(?:json|ya?ml|toml|ini|txt|env))?|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|gpg|db|db3|sqlite3?|sqlitedb|mdb|rdb|realm|dump)(?:[-.](?:wal|shm|journal|gz|zst|xz|bz2|zip))?|[^/]*(?:dump|backup|mentes|mentés)[^/]*\.(?:sql|tar|tgz|zip)(?:\.\w+)?)$/i
+export const KEPT = /\/\.(?:ssh|aws|gnupg|kube|azure)\/|\/\.docker\/config\.json$|\/(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|(?:secrets?|credentials?|service[-_]?account(?![^/]*\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kts?|cs|mdx?)$)[^/]*)(?:\.(?:json|ya?ml|toml|ini|txt|env))?|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|gpg|db|db3|sqlite3?|sqlitedb|mdb|rdb|realm|dump)(?:[-.](?:wal|shm|journal|gz|zst|xz|bz2|zip))?|[^/]*(?:dump|backup|mentes|mentés)[^/]*\.(?:sql|tar|tgz|zip)(?:\.\w+)?)$/i
 /** …and those that only show how one looks. */
 export const SAMPLE = /\.env\.(?:[^/]*\.)?(?:example|sample|template|dist|defaults?)$/i
 const DISKS = /^\/dev\/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|r?disk\d|mapper\/|dm-\d|md\d|loop\d|disk\/)/
@@ -810,8 +810,15 @@ function far(name: string, texts: string[]): boolean {
 const WINDOWS = process.platform === 'win32'
 const inShell = (p: string): string => WINDOWS ? p.replaceAll('\\', '/').replace(/^([A-Za-z]):(?=\/|$)/, (_, drive: string) => `/${drive.toLowerCase()}`) : p
 const onDisk = (p: string): string => WINDOWS ? p.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:').replace(/^[A-Za-z]:$/, '$&/') : p
-/** The project a folder lies in, by its own .git; without one the folder itself. */
-export function repoOf(folder: string): string { const at = real(folder); for (let p = at, up = ''; p !== up; up = p, p = path.dirname(p)) if (stat(path.join(p, '.git'))) return p; return at }
+/** Where the whole repository lies, of which this may be one of the work trees. */
+export function commonOf(p: string): string | null {
+  const git = path.join(p, '.git'), s = stat(git)
+  if (s?.isDirectory()) return real(git)
+  const dir = /^gitdir: (.+?)\s*$/.exec(readText(git).text || '')?.[1]
+  return dir ? real(path.resolve(p, dir)).replace(/\/worktrees\/[^/]+$/, '') : null
+}
+/** The repository a folder lies in, the same one for all of its work trees; without one the folder itself. */
+export function repoOf(folder: string): string { const at = real(folder); for (let p = at, up = ''; p !== up; up = p, p = path.dirname(p)) if (stat(path.join(p, '.git'))) return commonOf(p) ?? p; return at }
 export function real(p: string): string { const at = onDisk(p); try { return inShell(realpathSync(at)) } catch { return inShell(resolve(at)) } }
 export function stat(p: string): Stats | null { try { return statSync(onDisk(p)) } catch { return null } }
 function account(): string { try { return userInfo().homedir } catch { return homedir() } }

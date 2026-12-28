@@ -32,9 +32,9 @@ export const STAYS = 'Nem változik: a telefonos elérés, a reggeli átnézés,
 
 /** „Automata mód” in full, the same words wherever the owner says yes to it: what goes without them, what never does, and what it cannot see. */
 export const AUTO_FREE = 'Lefuttatja azt a parancsot, amelyet az app teljesen végignézett, és nem talált benne semmit, ami a te döntésed. A többi ügynöknek az ilyen parancsra egyszeri igent ad, akkor is, ha BLUE épp nem dolgozik, felel a hétköznapi kérdésükre, és nemet is mondhat nekik. Ügynököt indít, megállít, szüneteltet és bezár, és üzen nekik.'
-export const AUTO_WHEN = 'Saját parancsot csak akkor futtat, ha a „Terminált is használhat” is be van kapcsolva. Telefonos feladatnál csak akkor nem kérdez, ha a „Telefonról is irányíthatja a gépet” is be van kapcsolva.'
+export const AUTO_WHEN = 'Saját parancsot csak akkor futtat, ha a „Terminált is használhat” is be van kapcsolva, és ami így indult, azt 30 perc után leállítja. Telefonos feladatnál csak akkor nem kérdez, ha a „Telefonról is irányíthatja a gépet” is be van kapcsolva.'
 export const AUTO_ASKED = 'Törlés (a build, a letöltött csomagok és egy-egy ideiglenes fájl kivételével), kód feltöltése, beolvasztás a mainbe, közzététel, pénz és kredit, rendelés, levél, kulcsok, telepítés és letöltés, módosítás a Hasznóban, és minden, amit az app nem ismer vagy nem tudott végignézni.'
-export const AUTO_LIMIT = 'Egy projekt tesztjei és buildje a projekt saját kódját futtatják, amelyet az ügynök talán épp most írt: abba az app nem lát bele.'
+export const AUTO_LIMIT = 'Egy projekt tesztjei és buildje a projekt saját kódját futtatják, amelyet az ügynök talán épp most írt, akár egy másik ágon vagy munkafában: abba az app nem lát bele.'
 
 /** Named as in the settings below them. */
 const ROWS: readonly { key: keyof Switches; name: string; on: string; off: string }[] = [

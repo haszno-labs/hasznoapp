@@ -146,6 +146,8 @@ const notGone = (err: unknown): string => notSure(err) ? 'Nem biztos, hogy megé
 const retryIn = (left: number): number => (RETRY_S[RETRIES - left] ?? 10) * 1000
 /** BLUE is told of a command that ends within this together with the yes; a longer one is reported when it ends. */
 const COMMAND_WAIT_MS = 45_000
+/** A command that went without the owner is stopped after this. */
+const FREE_MAX_MS = 30 * 60_000
 /** Panels say working; fcc-worker has its own words. */
 const BUSY_STATES = new Set(['working', 'running', 'queued'])
 /** At work or open: these count against how many may run. */
@@ -1144,6 +1146,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           if (free && !await clear!.same()) throw because('script', new UserError('Nothing was answered: what this command runs has changed since the app looked at it. Look at prompt_machine again.'))
           await theirs.choose(to.id, option.key, p.text, free ? holds : undefined)
           if (free) clear!.began()
+          else await ownersYes(to)
           return 'Answered. Use follow_machine to be told when it stops.'
         }, undefined, { title: 'Válasz egy másik ügynök kérdésére', why, risk: 'high', details: [{ label: 'Ügynök', value: farName(to) }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'BLUE válasza', value: chosen }] }, false, clear !== null)
       }
@@ -1162,26 +1165,70 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!clear) return null
     return !await alone() ? BUSY : {
       same: async () => await same(true) && await alone(),
-      began: () => goesOn(`${to.id} ${command}`, folder, async () => {
-        const open = await (deps.calls ?? records.calls)(to)
-        return open ? !open.some((c) => 'command' in c && c.command === command) : !(await (await machine()).list()).some((a) => a.id === to.id)
-      })
+      began: () => agentRuns(to, command, folder, true)
     }
   }
   /** It may go, but not now. */
   const BUSY = 'busy'
-  /** What went by itself and may still run, and where: a command that changes a project does not go beside one that reads or runs it. */
-  const underWay = new Map<string, { at: string; since: number; over: () => Promise<boolean> }>()
-  const goesOn = (id: string, folder: string, over: () => Promise<boolean>): void => { underWay.set(id, { at: repoOf(folder), since: now(), over }) }
-  async function nothingRuns(folder: string): Promise<boolean> {
-    const at = repoOf(folder)
-    for (const [id, c] of underWay) {
-      // One that cannot be seen counts as running, but not for ever.
-      if (now() - c.since > 60 * 60_000 || await c.over().catch(() => false)) underWay.delete(id)
-      else if (c.at === at) return false
-    }
-    return true
+  /** What runs, as far as the app knows, whoever let it go, and where: no command that changes a project goes by itself beside it. at: its
+   *  repository, with all the work trees; null: it may reach anywhere. over: null when nobody can tell. free: it went without the owner. */
+  interface Under { at: string | null; since: number; over: () => Promise<boolean | null>; free?: string; told?: true }
+  const underWay = new Map<string, Under>()
+  /** Words of a command that lead out of the folder it starts in. */
+  const ELSEWHERE = /(?:^|[\s;&|("'=])(?:cd|pushd|-C|--(?:dir|cwd|prefix)|~|\.\.(?=[/\s;&|)"']|$)|\/(?!dev\/null|usr\/|bin\/))/
+  /** checked: the app has read it whole, and it stays in its project. */
+  const goesOn = (id: string, command: string, folder: string, checked: boolean, over: Under['over']): Under => {
+    const c: Under = { at: !checked && ELSEWHERE.test(command) ? null : repoOf(folder), since: now(), over }
+    underWay.set(id, c)
+    return c
   }
+  /** Another agent's command has got its yes: it runs until the agent's record has the answer. */
+  const agentRuns = (to: MachineAgent, command: string, folder: string, checked: boolean): void => {
+    goesOn(`${to.id} ${command}`, command, folder, checked, async () => {
+      const open = await (deps.calls ?? records.calls)(to)
+      return open ? !open.some((c) => c.command === command) : (await (await machine()).list()).some((a) => a.id === to.id) ? null : true
+    })
+  }
+  /** The owner has answered an agent: what it has called and not got back may run now. */
+  async function ownersYes(to: MachineAgent): Promise<void> {
+    const open = await (deps.calls ?? records.calls)(to).catch((err) => { main.log('blue: calls of an agent', err); return null })
+    for (const c of open ?? []) if (c.command) agentRuns(to, c.command, c.folder ?? to.folder ?? '/', false)
+  }
+  async function nothingRuns(folder: string): Promise<boolean> {
+    const here = repoOf(folder), meets = (at: string | null): boolean => at === null || `${at}/`.startsWith(`${here}/`) || `${here}/`.startsWith(`${at}/`)
+    for (const [id, c] of underWay) {
+      const over = await c.over().catch(() => null)
+      // One that cannot be seen counts as running, but not for ever; one that is seen, as long as it runs.
+      if (over || (over === null && now() - c.since > 60 * 60_000)) { if (underWay.get(id) === c) underWay.delete(id) } else if (meets(c.at)) return false
+    }
+    // Those from before the app was started again, too; and a command may have gone to another folder since.
+    const shells = await machine().then((m) => m.shells()).catch(() => null)
+    return !!shells && !shells.some((s) => s.own && !s.ended && meets(s.folder && repoOf(s.folder)) && (s.folder !== null || !underWay.has(s.id)))
+  }
+  /** Commands the app has stopped, because they went without the owner and did not end. */
+  const stoppedLate = new Set<string>()
+  let stopping = false
+  async function stopLate(): Promise<void> {
+    if (stopping) return
+    stopping = true
+    for (const [id, c] of underWay) {
+      if (!c.free || now() - c.since < FREE_MAX_MS) continue
+      try {
+        if (await c.over() !== false) continue
+        const title = `Az app 30 perc után leállította, mert kérdés nélkül indult: ${short(c.free, 200)}`
+        // It is stopped even if the log cannot be written.
+        if (!c.told && !trace.own(title)) main.log('blue: a command is stopped after 30 minutes, and the log cannot be written')
+        c.told = true
+        stoppedLate.add(id)
+        await (await machine()).closeShell(id, () => underWay.get(id) === c)
+        underWay.delete(id)
+        if (run()) note(BLUE_ID, 'machine', title)
+      } catch (err) { stoppedLate.delete(id); main.log('blue: stopping a command', err) }
+    }
+    stopping = false
+  }
+  const lateTimer = setInterval(() => void stopLate(), 30_000)
+  lateTimer.unref()
   const NO_PROMPT = 'No choice is open in that panel, or it cannot be shown whole (too long, or it holds something like a password). Then only its owner answers it, in the panel; interrupt_machine can refuse it unseen, once the owner has approved that.'
   /** The yes was for this agent; after a restart of tmux its id may belong to another one. */
   async function sameAgent(m: Machine, to: MachineAgent): Promise<void> {
@@ -1443,7 +1490,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const clear = checked && plainText(command) && alone
     const ask = card(rows)
     if (auto() && !rows.length && owners) ask.why += BECAUSE(owners)
-    if (auto() && checked && !alone) ask.why += ' Ugyanebben a projektben még fut egy parancs, és ez közben módosítaná a fájljait.'
+    if (auto() && checked && !alone) ask.why += ' Közben még fut egy parancs, amely ugyanezt a projektet érintheti, ez pedig módosítaná a fájljait.'
     if (auto() && clear && rows.length) ask.why += ' A figyelmeztetés a projekt saját ellenőrző scriptjéről szól, amely ugyanaz, mint a main ágon.'
     const { action: _action, ...far } = ask
     return actOut(ask, `Parancs (${folder}): ${command}`, async (m, free, holds) => {
@@ -1452,7 +1499,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!await same(free) || (free && changes && !await nothingRuns(folder))) throw because('script', new UserError('Nothing has run: a script file this command runs has changed since the owner was asked, or another command runs in this project now. If it is still needed, call run_command again, and the owner is asked anew.'))
       const id = await m.runCommand({ command, folder, keep: awaited }, () => era === began && mayUseTerminal() && (!free || holds()))
       awaited.add(id)
-      if (free) goesOn(id, folder, async () => (await (await machine()).shells()).find((s) => s.id === id)?.ended ?? true)
+      const its = goesOn(id, command, folder, free, async () => (await (await machine()).shells()).find((s) => s.id === id)?.ended ?? true)
+      if (free) its.free = command
       const end = await commandEnd(m, id, began, COMMAND_WAIT_MS).catch((err: unknown) => { awaited.delete(id); throw err })
       if (end || era !== began) { awaited.delete(id); return end ?? '' }
       void (async () => {
@@ -1467,7 +1515,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const until = now() + wait
     for (let pause = 250; era === began; pause = Math.min(pause * 1.5, 3000)) {
       const found = (await m.shells()).find((s) => s.id === id)
-      if (!found) return 'Its panel is gone.'
+      if (!found) return stoppedLate.has(id) ? 'The app stopped it after 30 minutes, because it had started without the owner\'s yes. Do not start the same again; tell the owner.' : 'Its panel is gone.'
       if (found.ended) {
         const how = `Ended${found.exit === null || found.exit === undefined ? '' : ` with exit code ${found.exit}`}, id ${id}.`
         // After a message from the phone nothing of the computer's screens reaches BLUE without the switch.
@@ -4475,6 +4523,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   if (saved.machine) void applySwitch().catch(() => undefined)
   async function setMachine(on: boolean, free: boolean): Promise<void> {
     if (on && saved.looksOnly) throw new UserError('A „Csak néz” szinten BLUE a gépedet sem irányíthatja. Előbb válassz másik szintet.')
+    const was = saved.machine
     saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machineAuto: on === true && saved.machineAuto, machineAccounts: on === true ? saved.machineAccounts : null, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
     if (!saved.machine) {
       endGrant(GRANT_OVER)
@@ -4489,7 +4538,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     changed()
     // Off is on disk at once, or whoever switched it hears that it is not; the rest is done all the same.
-    const kept = saved.machineFree || saveNow()
+    const off = !saved.machine ? 'Az „Egész gép”' : was && !saved.machineFree ? 'A „Kérdezés nélkül irányíthat”' : null, kept = !off || saveNow()
     // An ego-browser from before `team` knows nothing of a chief; then BLUE only lacks the browser part.
     // One after the other, each with the switch as it is by then: a late grant must not outlive "off".
     await (appointing = appointing.then(async () => {
@@ -4498,7 +4547,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       changed()
     }))
     await applySwitch()
-    if (!kept) throw new UserError(OFF_NOT_KEPT(`${saved.machine ? 'A „Kérdezés nélkül irányíthat”' : 'Az „Egész gép”'} most ki van kapcsolva`))
+    if (!kept) throw new UserError(OFF_NOT_KEPT(`${off} most ki van kapcsolva`))
   }
   main.handle('blue.machine', async (on, free): Promise<void> => { await ready; await setMachine(on === true, free === true) })
 
@@ -4650,6 +4699,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (err instanceof NotTaken) throw new UserError('Elküldtem a választ, de nem látom, hogy elfogadta-e. Nézd meg a gépnél.')
         throw new UserError(reasonOf(err, 'act') ?? 'Nem sikerült: lehet, hogy a kérdés már nincs ott, vagy valaki épp görget az ablakában.')
       }
+      await ownersYes(agent)
       if (open.blocked && digit === LEAVE_IT) leftBlocked.set(w.id, { asked: questionId(w), choice: id })
       seenFar = null
       return
@@ -4793,7 +4843,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   answersTimer.unref()
   /** „Automata mód” for the agents that stand before a permission while BLUE does nothing: the app itself gives the one-time yes to a
    *  command it has read whole and found harmless. No model decides here, so no stranger's words can talk it into anything. */
-  const autoOn = (): boolean => !disposed && saved.machine && saved.machineAuto
+  // In a run that nobody watches, or that has read a shop's data, the owner answers the agents, too.
+  const autoOn = (): boolean => !disposed && saved.machine && saved.machineAuto && !run()?.scheduled && !run()?.sawShopData
   /** Questions that were looked at and are the owner's: how often. A record may be written a moment after the question stands there. */
   let autoLooked = new Map<string, number>()
   let autoLooking = false
@@ -4851,6 +4902,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!saved.machineTerminal) dropAsks((a) => a.kind === 'machine' && a.action === 'command')
     if (grant?.what === 'terminal') endGrant(saved.machineTerminal ? 'A tulajdonos bekapcsolta a terminált. Küldd el újra a parancsot (run_command): azt külön hagyja jóvá.' : GRANT_OVER)
     changed()
+    if (!on && !saveNow()) throw new UserError(OFF_NOT_KEPT('A „Terminált is használhat” most ki van kapcsolva'))
   }
   main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
   /** Only from the window, the owner's phone, or their yes on the phone to `blue auto on`: no tool of BLUE leads here. What waits for the
@@ -5176,6 +5228,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (err instanceof NotTaken) throw new UserError('Elküldtem a választ, de nem látom, hogy elfogadta-e. Nézd meg a paneljét.')
       throw new UserError(reasonOf(err, 'act') ?? 'Nem sikerült: lehet, hogy a kérdés már nincs ott, vagy épp görgetsz a paneljében.')
     }
+    await ownersYes(agent)
     seenFar = null
   })
   main.handle('blue.machineShow', async (id): Promise<void> => {
@@ -5619,6 +5672,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       clearInterval(daily)
       clearInterval(answersTimer)
       clearInterval(autoTimer)
+      clearInterval(lateTimer)
       clearInterval(pullsTimer)
       clearInterval(loginTimer)
       clearInterval(tidyTimer)

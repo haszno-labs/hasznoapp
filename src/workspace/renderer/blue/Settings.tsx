@@ -188,7 +188,7 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
         on={state.machineTerminal} onChange={(on) => void api.blue.machineTerminal(on).catch(onError)} />
       <Setting icon={<Zap />} name="Automata mód" line="BLUE nem vár rád ott, ahol az app maga is végignézte a parancsot, és nem talált benne semmit, ami a te döntésed."
         points={[`Kérdezés nélkül: ${AUTO_FREE}`, AUTO_WHEN,
-          { lead: 'Mindig megkérdez:', text: `${AUTO_ASKED} Időzített feladatban, bolti adatok olvasása és más ügynök üzenete után is kérdez.` },
+          { lead: 'Mindig megkérdez:', text: `${AUTO_ASKED} Időzített feladatban és bolti adatok olvasása után is kérdez, a többi ügynök parancsánál is. Más ügynök üzenete után BLUE saját lépéseit kérdezi meg.` },
           { warn: true, text: `Ez biztonsági háló, nem garancia. ${AUTO_LIMIT} Ami így megy, azt a „Mire mondtál igent?” oldalon látod.` }]}
         on={state.machineAuto} onChange={(on) => on ? setSureAuto(true) : auto(false)} />
     </Group>}
