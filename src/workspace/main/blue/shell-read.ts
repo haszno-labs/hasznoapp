@@ -88,6 +88,9 @@ function endOf(text: string, at: number, close: string): number {
   return -1
 }
 
+/** What stands in a $( ) is a sum, $(( )): its first ( is closed by its last ). $((a); (b)) are two commands. */
+const counts = (inside: string): boolean => inside.startsWith('(') && endOf(inside, 1, ')') === inside.length - 1
+
 /** What may stand before the first word of a command. */
 const BEFORE = /^(?:if|then|else|elif|do|while|until|time|!|\{)$/
 const SPACE = /[ \t\r]/, ENDS = /[ \t\r\n;&|()<>]/
@@ -100,7 +103,7 @@ export function readShell(text: string): Read {
   /** Where the last word ended: a number right before a > is none of the words. */
   let ended = -1
   /** So many (( are followed to their end; nobody writes more. */
-  let counts = 100
+  let tries = 100
   /** The case … esac that are open, each with the depth it stands at. pattern: what comes now is not a command but what fits, up to its ). */
   const cases: number[] = []
   let pattern = false
@@ -129,7 +132,7 @@ export function readShell(text: string): Read {
         if (end < 0) whole = false
         const inside = text.slice(i + 2, end < 0 ? undefined : end)
         // $(( )) only counts, and what ${ } fills in may hold a command of its own.
-        if (round ? !(inside.startsWith('(') && inside.endsWith(')')) : false) w.inner.push(inside)
+        if (round && !counts(inside)) w.inner.push(inside)
         else if (/\$\(|`/.test(inside)) w.inner.push(...insides(inside))
         i = end < 0 ? text.length : end + 1
       } else i++
@@ -231,8 +234,15 @@ export function readShell(text: string): Read {
     if (c === '|') { finish(next !== '|'); i += next === '|' || next === '&' ? 2 : 1; continue }
     if (c === '(') {
       // (( )) only counts.
-      const end = next === '(' && !now?.words.length && counts-- > 0 ? endOf(text, i + 2, ')') : -1
-      if (end > 0 && text[end + 1] === ')') { finish(); i = end + 2; continue }
+      const end = next === '(' && !now?.words.length && tries-- > 0 ? endOf(text, i + 2, ')') : -1
+      if (end > 0 && text[end + 1] === ')') {
+        finish()
+        // …but a $( ) in it runs.
+        const inner = insides(text.slice(i + 2, end))
+        if (inner.length) { begin().inner.push(...inner); finish() }
+        i = end + 2
+        continue
+      }
       finish(); i++; depth++; opened++
       continue
     }
@@ -289,7 +299,8 @@ export function insides(text: string): string[] {
     if (from < 0) continue
     const end = endOf(text, from, c === '`' ? '`' : ')')
     const inside = text.slice(from, end < 0 ? undefined : end)
-    if (!inside.startsWith('(')) list.push(inside)
+    if (counts(inside)) list.push(...insides(inside.slice(1, -1)))
+    else list.push(inside)
     if (end < 0) break
     i = end
   }

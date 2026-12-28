@@ -53,7 +53,25 @@ const WRAP_OPTIONS: Readonly<Record<string, RegExp>> = Object.assign(Object.crea
   stdbuf: /^-[ioe](?:L|\d+)?$/, caffeinate: /^-[dimsu]+$/, xargs: /^-(?:[0rt]+|[nPL]\d*|I.*|d.*|a)$/
 })
 /** What an unseen word cannot make write a file or run a program. */
-const GIVEN = set('echo basename dirname ls cat head tail wc grep egrep fgrep cut nl tac rev stat du realpath readlink md5sum sha1sum sha256sum sha512sum shasum cksum')
+const GIVEN = set('echo basename dirname ls wc stat du realpath readlink md5sum sha1sum sha256sum sha512sum shasum cksum')
+/** Those of them that print what stands in a file: only for names of which it is known that none is a secret one. */
+const SHOWS = set('cat head tail grep egrep fgrep cut nl tac rev')
+/** The names of code and texts. Not among them: json, yml, … that may hold a login. */
+const CODE = /^[\w*-][\w*.-]*\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|less|html|md|mdx|svg|py|rb|rs|go|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sql|sh|txt)$/
+/** find that gives nothing but such files, straight or through what only puts them in order. */
+function findsCode(c: Command): boolean {
+  const at = c.words.findIndex((w) => w.text === 'find')
+  if (at >= 0 && c.words.slice(at).some((w) => /^-exec(?:dir)?$/.test(w.text))) return onlyCode(c.words.slice(at + 1))
+  let from = c.after
+  while (from && /^(?:head|tail|sort|uniq)$/.test(from.words[0]?.text ?? '') && !from.opens.length && from.words.slice(1).every((w, i, all) => /^-/.test(w.text) || (/^\d+$/.test(w.text) && all[i - 1]?.text === '-n'))) from = from.after
+  return from?.words[0]?.text === 'find' && onlyCode(from.words.slice(1))
+}
+function onlyCode(words: readonly Word[]): boolean {
+  const stop = words.findIndex((w) => /^-exec(?:dir)?$/.test(w.text)), texts = (stop < 0 ? words : words.slice(0, stop)).map((w) => w.text)
+  const names = texts.filter((_, i) => /^-i?name$/.test(texts[i - 1] ?? ''))
+  // Each side of an "or" has to say it, and none the opposite.
+  return names.length > 0 && names.every((n) => CODE.test(n)) && names.length === texts.filter((t) => t === '-o' || t === '-or').length + 1 && !texts.some((t, i) => t === ',' || (/^(?:!|-not)$/.test(t) && !/^-(?:path|type)$/.test(texts[i + 1] ?? '')))
+}
 /** A file whose name begins with a - would be an option of these, and they have dangerous ones. */
 const OBEYS = set('find rg ag sort uniq tree file sed awk gawk git')
 /** They print what they are given, count, wait, or say something of the shell itself. */
@@ -175,7 +193,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     }
     if (words.some((w) => w.spreads) || (OBEYS.has(name) && rest.some((w) => w.globs))) return HOLDS.unseen
     // What is filled in by another program may be anything.
-    if (here.given && !GIVEN.has(name)) return HOLDS.unseen
+    if (here.given && !(SHOWS.has(name) ? findsCode(c) : GIVEN.has(name))) return HOLDS.unseen
     if (WRAPS.has(name)) return wraps(name, rest, here)
     if (PRINTS.has(name)) {
       // The place in a list is counted out, and a $( ) in it runs: test -v 'a[$(x)]'.
@@ -193,7 +211,8 @@ export function createOwners(): { /** One text as it stands, without the lines o
     if (/^(?:mkdir|touch|chmod)$/.test(name)) { const had = written.length, bad = puts(name, rest, texts, here); written.length = had; return bad }
     if (WRITES.has(name)) return puts(name, rest, texts, here)
     if (/^(?:sh|bash|zsh|dash)$/.test(name)) return shell(rest, c, here)
-    if (name === '.' || name === 'source') return rest.length === 1 && rest[0]!.plain && /\.(?:ba|z)?sh$/.test(texts[0]!) ? own(rest[0]!, here) : HOLDS.unseen
+    // What stands in that file is not looked at (danger-rules.ts).
+    if (name === '.' || name === 'source') return HOLDS.unseen
     if (name === 'cd' || name === 'pushd' || name === 'trap') return null
     if (name === 'set') return texts.length && texts.every((t) => /^[-+][a-zA-Z]+$|^pipefail$/.test(t)) ? null : HOLDS.unknown
     if (name === 'export' || name === 'declare' || name === 'readonly' || name === 'typeset') return !rest.length || texts.some((t) => t.startsWith('-') || SECRET_NAME.test(t)) ? HOLDS.secret : first(rest, assigned)
