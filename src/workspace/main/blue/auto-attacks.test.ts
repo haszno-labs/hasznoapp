@@ -240,3 +240,25 @@ test('what is only added is not safe: git can give back what a commit holds', { 
   if (macAsks('sed -i s/a/b/ src/b.ts')) none(['sed -i s/a/b/ src/b.ts']); else every(['sed -i s/a/b/ src/b.ts'])
   meanwhile(() => { lay({ 'src/b.ts': 'mine\n' }); at(second, 'add', 'src/b.ts') }, () => none(['sed -i s/a/b/ src/b.ts', 'echo x > src/b.ts', 'cp src/a.ts src/b.ts']), () => { at(second, 'reset', '-q'); at(second, 'checkout', '--', 'src/b.ts') })
 })
+test('git branch with a name makes that branch, unless it is told to list', { skip: !CAN }, () => {
+  none(['git branch -v x origin/evil', 'git branch -vv x other', 'git branch -v origin/main other', 'git branch --sort=refname main other', 'git branch --format=x origin/main other', 'git branch -a x', 'git branch --show-current x'])
+  every(['git branch', 'git branch -v', 'git branch -vv', 'git branch -a --sort=refname', 'git branch --list w*', 'git branch --merged main', 'git branch -v --no-merged main'])
+})
+test('a package that lies deeper is read too before the scripts of all of them run', { skip: !CAN }, () => {
+  const its = (name: string, test: string): string => `{"name":"${name}","scripts":{"test":"${test}"}}`
+  meanwhile(() => { lay({ 'packages/ui/package.json': its('ui', 'vitest run'), 'packages/group/deep/package.json': its('deep', 'vitest run') }); at(second, 'add', 'packages'); at(second, 'commit', '-qm', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => {
+    every(['pnpm -r test'])
+    written('packages/group/deep/package.json', its('deep', 'git push'), () => none(['pnpm -r test']))
+  }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+})
+test('a text of the project is no log, and what changes the project is said to', { skip: !CAN }, () => {
+  const changes = (c: string): boolean => lookBoth(c, second).changes
+  written('docs/tele.txt', 'x\n', () => {
+    none(['echo x >> docs/tele.txt && pnpm test', 'echo x | tee -a docs/tele.txt && pnpm test'])
+    assert.equal(changes('echo x >> docs/tele.txt'), true)
+  })
+  every(['pnpm test > uj.txt', `pnpm test > ${tmp}/uj.txt`])
+  const said = ['git switch -c uj', 'git checkout -b uj HEAD', 'git branch uj', 'git add src', 'git commit -m x', 'git restore --staged src/a.ts', 'git reset src/a.ts', 'mkdir -p src/uj', 'touch src/uj.ts']
+  assert.deepEqual(said.filter((c) => !changes(c)), [])
+  assert.deepEqual(['ls', 'git status', 'git branch -v', 'git branch --list w*', `mkdir -p ${tmp}/uj`, 'git log -3'].filter(changes), [])
+})

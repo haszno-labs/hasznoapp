@@ -1403,7 +1403,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const title = `Új ügynök indítása: ${name}`
     const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
-      { label: 'Megjelenés', value: blueView ? 'BLUE Code' : kind === 'claude' ? 'Claude Code' : 'Codex' }, ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), ...(pay.who && pay.who !== 'own' ? [{ label: PAYS, value: payer(pay.who) }] : []), { label: 'Feladat', value: task }]
+      { label: 'Megjelenés', value: blueView ? 'BLUE Code' : kind === 'claude' ? 'Claude Code' : 'Codex' }, ...(cue ? [{ label: 'Cue-profil', value: cue }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), ...(pay.who && pay.who !== 'own' ? [{ label: PAYS, value: payer(pay.who) }] : []), { label: 'Feladat', value: task }]
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]

@@ -105,11 +105,11 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   /** What the text has done so far. */
   let wrote = false, ran = false, merged = false, switched = false, onMain = false, moved = false, removed = false, count = 0
   /** late: something else than cd and taking in the newest main stands before it. slept: it waits, and who knows what is there after that. */
-  let late = false, stored = false, brings = false, slept = false, hookDirs: string[] | null = null
+  let late = false, stored = false, /** Made in the project: a folder, a file, a branch. */ made = false, brings = false, slept = false, hookDirs: string[] | null = null
   const targets = new Set<string>(), scans = new Map<string, Scan>(), scripts = new Map<string, Record<string, string> | null>()
   let why: Verdict
   try { why = process.platform === 'win32' ? HOLDS.unseen : read(text, { cwd: real(folder), deep: 0 }) } catch { why = HOLDS.unseen }
-  return { why: why ?? (Date.now() > o.until ? HOLDS.unseen : null), stands, changes: wrote || moved || merged || switched || removed }
+  return { why: why ?? (Date.now() > o.until ? HOLDS.unseen : null), stands, changes: wrote || moved || merged || switched || removed || stored || made }
 
   // ── Places ──────────────────────────────────────────────────────────────
 
@@ -282,7 +282,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     for (const { to, adds } of c.outs) {
       const bad = writes(to.t, at.cwd, { adds })
       if (bad) return bad
-      if (/\.(?:log|txt|out)$/.test(to.t)) continue
+      if (keepsLog(to.t, at.cwd)) continue
       const early = did()
       if (early) return early
     }
@@ -326,7 +326,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       case 'lsof': return texts.length && texts.every((t) => /^-(?:nP|n|P|t|i(?:tcp|udp)?(?::\d+)?|sTCP:LISTEN)$/i.test(t) || /^:\d+$/.test(t)) ? null : HOLDS.unknown
       case 'pgrep': return texts.every((t) => /^-[fal]+$|^[\w./ -]+$/.test(t)) ? null : HOLDS.unknown
       case 'xargs': return xargs(rest, c, cwd)
-      case 'mkdir': case 'touch': { const left = args(rest, name === 'mkdir' ? /^-[pv]+$/ : undefined); return left?.length ? firstOf(left, (w) => writes(w.t, cwd, { makes: true })) : HOLDS.unknown }
+      case 'mkdir': case 'touch': { const left = args(rest, name === 'mkdir' ? /^-[pv]+$/ : undefined); if (left?.some((w) => { const p = place(w.t, cwd); return !p || ours(p) })) made = true; return left?.length ? firstOf(left, (w) => writes(w.t, cwd, { makes: true })) : HOLDS.unknown }
       case 'cp': case 'mv': case 'tee': case 'rm': return changes(name, rest, cwd)
       case 'git': return git(rest, cwd)
       case 'gh': return gh(rest)
@@ -511,6 +511,12 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   }
   /** It changed something. After a wait, or after what runs the project's code, somebody else may be at it by then. */
   function did(): Verdict { if (slept || ran) return HOLDS.unseen; wrote = true; return null }
+  /** What is written there is only kept to be read: a log, or a text that is not in the project or holds nothing yet. */
+  function keepsLog(t: string, cwd: string): boolean {
+    if (/\.log$/.test(t)) return true
+    const p = /\.(?:txt|out)$/.test(t) ? place(t, cwd) : null
+    return !!p && (!ours(p) || !stat(p)?.size)
+  }
   function awk(rest: Words, cwd: string): Verdict {
     const left = args(rest, /^-F.{1,3}$/, /^-F$/), p = left?.shift()
     if (!left || !p || p.glob || rest.some((w) => w.lines) || /system|getline|environ|arg[cvi]|symtab|functab|procinfo|close|fflush|include|load|extension|eval|[|>@`&]/i.test(p.t.replace(AWK_COMPARES, '').replace(/\|\||&&/g, '')) || repeats(p.t)) return HOLDS.unknown
@@ -573,7 +579,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const left = args(rest, name === 'rm' ? /^-[rRfv]+$/ : name === 'tee' ? /^-a$/ : name === 'cp' ? /^-[rRapnv]+$/ : /^-[nv]+$/)
     if (!left?.length || left.some((w) => w.glob || w.raw || w.lines || !w.t)) return HOLDS.unknown
     if (name === 'rm') return firstOf(left, (w) => removes(w.t, cwd, rest.some(({ t }) => /^-\w*[rR]/.test(t))))
-    if (name === 'tee') return firstOf(left, (w) => writes(w.t, cwd, { adds: rest.some((x) => x.t === '-a') })) ?? (rest.every((w) => w.t.startsWith('-') || /\.(?:log|txt|out)$/.test(w.t)) ? null : ran ? HOLDS.unseen : did())
+    if (name === 'tee') return firstOf(left, (w) => writes(w.t, cwd, { adds: rest.some((x) => x.t === '-a') })) ?? (rest.every((w) => w.t.startsWith('-') || keepsLog(w.t, cwd)) ? null : ran ? HOLDS.unseen : did())
     const to = left.pop()!, into = place(to.t, cwd), isDir = !!into && !!stat(into)?.isDirectory()
     if (!left.length || !into || (left.length > 1 && !isDir)) return HOLDS.unknown
     for (const w of left) {
@@ -759,8 +765,16 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   }
   /** The folders of the project that are packages of their own. */
   function packagesIn(its: string): string[] {
-    const dirs = (p: string): string[] => { try { return readdirSync(p, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules').map((e) => path.join(p, e.name)) } catch { return [] } }
-    return dirs(its).flatMap((d) => [d, ...dirs(d)]).slice(0, 2000).filter((d) => stat(path.join(d, 'package.json')))
+    const dirs = (p: string): string[] => readdirSync(p, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules').map((e) => path.join(p, e.name))
+    const found: string[] = [], open = dirs(its)
+    for (let n = 0; open.length;) {
+      // Who cannot see all of them cannot say what would run: allowed() asks then.
+      if (++n > FILES_MAX || Date.now() > o.until) throw new Error('not all folders were seen')
+      const d = open.pop()!
+      if (stat(path.join(d, 'package.json'))) found.push(d)
+      open.push(...dirs(d))
+    }
+    return found
   }
   function packageNamed(its: string, name: string): string | null {
     if (/^\.\/[\w./-]+$/.test(name)) { const p = inProject(name, its); return p && stat(path.join(p, 'package.json')) ? p : null }
@@ -896,6 +910,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
           const [, to, start, ...more] = words
           if (!branch(to) || MAINS.test(to!) || !started(start) || more.length) return HOLDS.code
           onMain = false
+          made = true
           if (!start || start === 'HEAD') return null
           // Its own hooks would run at once.
           return hooks().length ? HOLDS.setting : did()
@@ -909,7 +924,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
         return did()
       }
       case 'branch': {
-        if (!left.length || (plain(/^(?:-(?:a|r|v|vv|l)|--(?:show-current|list|all|remotes|merged|no-merged|contains|sort=[\w:-]+|format=.+))$/, texts.filter((t) => t.startsWith('-'))) && texts.some((t) => t.startsWith('-')) && plain(/^[\w./*-]+$/, texts.filter((t) => !t.startsWith('-'))))) { left.forEach((w) => { if (w.quoted) w.known = true }); return null }
+        if (!left.length || (plain(/^(?:-(?:a|r|v|vv|l)|--(?:show-current|list|all|remotes|merged|no-merged|contains|sort=[\w:-]+|format=.+))$/, texts.filter((t) => t.startsWith('-'))) && texts.some((t) => t.startsWith('-')) && /* With a name, git only lists when one of these is said: else it makes that branch. */ (texts.every((t) => t.startsWith('-')) || texts.some((t) => /^(?:-l|--(?:list|merged|no-merged|contains))$/.test(t))) && plain(/^[\w./*-]+$/, texts.filter((t) => !t.startsWith('-'))))) { left.forEach((w) => { if (w.quoted) w.known = true }); return null }
+        made = true
         return !theirs && left.length < 3 && branch(texts[0]) && !MAINS.test(texts[0]!) && started(texts[1]) ? null : HOLDS.code
       }
       case 'tag': return !left.length || (/^(?:-l|--list|--points-at)$/.test(texts[0]!) && plain(/^[\w.*-]+$/)) ? null : HOLDS.live
