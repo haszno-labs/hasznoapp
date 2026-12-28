@@ -179,6 +179,20 @@ test('a script that could not be read is said to be unread', () => {
   assert.deepEqual(files('bash takarit.sh'), ['takarit.sh'])
 })
 
+test('a script that goes to the test server is the one of the last commit; one from beside the project is not read there', () => {
+  writeFileSync(path.join(folder, 'web', 'csak-itt.sh'), 'git push -f\n')
+  writeFileSync(path.join(box, 'kinti.sh'), 'echo a\n')
+  for (const wrapper of ['blue test', 'hasznoserver check --db']) {
+    assert.match(words(`${wrapper} "sh takarit.sh"`), /saját mappádat/)
+    assert.doesNotMatch(labels(`${wrapper} "sh takarit.sh"`), new RegExp(UNCHECKED))
+    assert.match(labels(`${wrapper} "sh ../kinti.sh"`), new RegExp(UNCHECKED))
+  }
+  assert.equal(labels('sh ../kinti.sh'), '')
+  // The server starts at the top of the project, where there is no such file.
+  assert.match(words('cd web && blue test "sh csak-itt.sh"'), /Felülírja/)
+  assert.match(labels('cd web && hasznoserver check "sh csak-itt.sh"'), new RegExp(UNCHECKED))
+})
+
 test('the parts of a command are read as the shell reads them', () => {
   const read = (t: string): string[][] => readShell(t).commands.map((c) => c.words.map((w) => w.text))
   assert.deepEqual(read('a \'b c\' "d\\"e" f\\ g;h&&i||j|k&l\nm'), [['a', 'b c', 'd"e', 'f g'], ['h'], ['i'], ['j'], ['k'], ['l'], ['m']])

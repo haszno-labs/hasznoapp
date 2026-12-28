@@ -75,6 +75,10 @@ test('the saved server gets one argument and its result is final', unix, async (
   env.BELOW = "a b/it's/"
   assert.equal((await blue('true')).out, `check\ncd 'a b/it'\\''s' && true\n`)
   assert.equal((await blue('true; false')).out, `check\ncd 'a b/it'\\''s' || exit 96; true; false\n`)
+  env.BELOW = ' web/'
+  assert.equal((await blue('true')).out, `check\ncd ' web' && true\n`)
+  env.BELOW = '-web/'
+  assert.equal((await blue('true')).out, 'check\ncd ./-web && true\n')
   env.UNKNOWN = '128'
   const unknown = await blue('echo local')
   assert.deepEqual([unknown.code, unknown.out], [96, ''])
@@ -143,6 +147,12 @@ test('the command of a killed runner keeps its place until it ends', unix, async
   const next = await blue('echo next >> order')
   assert.match(next.err, /várok/)
   assert.equal(readFileSync(file, 'utf8'), 'start\nend\nnext\n')
+})
+
+test('what an ended command left running does not go on beside the next one', unix, async (t) => {
+  const { blue, home } = fixture(t)
+  assert.equal((await blue('sleep 30 & echo $! > pid; exit 6')).code, 6)
+  assert.throws(() => process.kill(Number(readFileSync(join(home, 'pid'), 'utf8')), 0))
 })
 
 test('a killed local command and missing Docker give no result', unix, async (t) => {

@@ -26,8 +26,9 @@ export interface Judged {
   wrapped: string[]
 }
 
-/** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. */
-interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number }
+/** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. sent: maybe on the owner's own test
+ *  server. That has the last commit of the project, and nothing goes there while the project differs from it; but no other file from here. */
+interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number; sent?: boolean }
 
 const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
 const FILLED = /[$`*?[\]{}]/
@@ -186,11 +187,12 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (at.far || p === null) { if (must) all.unread = true; return }
     const { text, stamp } = readText(p)
     keep(p, stamp)
+    if (at.sent && !(project !== null && real(p).startsWith(`${project}/`))) all.unread = true
     // Without the name of a script it may be any program: that is no reason to warn.
     if (typeof text !== 'string') { if (must || /\.(?:ba|z)?sh$/.test(p)) all.unread = true; return }
     if (!must && !/^#!.*\b(?:ba|z|da|k)?sh\b/.test(text) && !/\.(?:ba|z)?sh$/.test(p)) return
     // One that starts itself, or is started a hundred times, says the same each time.
-    const key = `${at.cwd} ${p}`
+    const key = `${at.cwd} ${!!at.sent} ${p}`
     if (!seen.has(key)) { seen.add(key); look(text, at) }
   }
 
@@ -242,7 +244,9 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
       const args = rest.slice(at0)
       if (args[0]) {
         all.wrapped.push(args[0].text)
-        return shell(c, [bare('-c'), bare('--'), ...args], at, given, say)
+        // hasznoserver starts at the top of the project, blue test in this folder on either computer.
+        const top = name === 'hasznoserver' && !at.far && project !== null && at.cwd?.startsWith(`${project}/`)
+        return shell(c, [bare('-c'), bare('--'), ...args], { ...at, sent: true, ...(top ? { cwd: project } : {}) }, given, say)
       }
     }
     if (SHELLS.has(name)) return shell(c, rest, at, given, say)

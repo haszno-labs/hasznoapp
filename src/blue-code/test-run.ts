@@ -178,7 +178,7 @@ async function run(args: string[]): Promise<number> {
     if (changed.stdout.trim()) return fail('A követett fájlok módosításait előbb commitold, a szerver az utolsó commitot futtatja.', 2)
     // The server starts at the top of the repository. Without the folder nothing of the command may run; a plain chain
     // stays one, by which the server knows a small check.
-    const below = prefix.stdout.trim().replace(/\/$/, ''), chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
+    const below = prefix.stdout.replace(/\/?\n$/, '').replace(/^-/, './-'), chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
     if (below) there = `cd ${/^[\w./-]+$/.test(below) ? below : `'${below.replaceAll("'", `'\\''`)}'`} ${chain ? '&&' : '|| exit 96;'} ${command}`
   }
 
@@ -230,15 +230,16 @@ async function run(args: string[]): Promise<number> {
       child.once('exit', (code) => done(code))
     })
     // A shell may report a signal as 128 + its number.
-    if (signal.aborted || result === null || (why && [129, 130, 137, 143].includes(result))) {
-      // The shell may be over before what it started. Said only once: many programs take a second signal as "at once".
+    const cut = signal.aborted || result === null || (why && [129, 130, 137, 143].includes(result))
+    // The shell may be over before what it started, also when it ended by itself: none of that runs on beside the next
+    // test. Said only once: many programs take a second signal as "at once".
+    if (cut || (why && !nested)) {
       if (!signal.aborted) tell('SIGTERM')
       if (!nested) for (let i = 0; i < GRACE_MS / 100 && tell(0); i++) await sleep(100)
       tell('SIGKILL')
-      return killed()
     }
     pid = undefined
-    return result
+    return cut ? killed() : result
   } finally {
     clearTimeout(late)
     if (container) await docker(undefined, 'rm', '-f', container).catch(() => console.error('Ellenőrizd a Dockerben, hogy az ideiglenes adatbázis törlődött-e.'))
