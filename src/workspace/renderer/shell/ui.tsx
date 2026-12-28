@@ -17,7 +17,7 @@ export function Button({ primary, danger, className, ...rest }: ButtonHTMLAttrib
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }) {
   return <div role="group" aria-label={label} className="flex rounded-lg bg-background/60 p-0.5 ring-1 ring-border">
     {options.map(([id, text]) => <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}
-      className={cx('h-6 flex-1 rounded-md px-2.5 whitespace-nowrap text-muted-foreground', id === value && 'bg-accent font-medium text-foreground')}>{text}</button>)}
+      className={cx('h-6 flex-1 rounded-md px-2.5 pointer-coarse:h-11 whitespace-nowrap text-muted-foreground', id === value && 'bg-accent font-medium text-foreground')}>{text}</button>)}
   </div>
 }
 

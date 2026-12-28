@@ -1,6 +1,6 @@
 // BLUE's sidebar: a new conversation, the team, what waits, earlier runs and the settings. Narrow windows get icons that open it.
 import { useState, type ReactNode } from 'react'
-import { BookOpen, CalendarClock, ClipboardCheck, FolderGit2, History, Inbox, Monitor, Plus, Settings as Gear, Users, X, type LucideIcon } from 'lucide-react'
+import { BookOpen, CalendarClock, ClipboardCheck, FolderGit2, History, Inbox, MessageCircle, Monitor, Plus, Settings as Gear, Users, X, type LucideIcon } from 'lucide-react'
 import { runTitle } from '../../timed-drafts'
 import type { BlueState, BlueWaiting } from '../../types'
 import { Modal, cx } from '../shell/ui'
@@ -18,6 +18,8 @@ interface Props {
   onNew: () => void
   screen: Screen
   waiting: BlueWaiting[]
+  /** The running conversation, or the start screen when there is none. */
+  onChat: () => void
   onMachine: () => void
   onWork: () => void
   /** Work sessions with an agent at work. */
@@ -62,6 +64,7 @@ export function Side(props: Props) {
     <nav aria-label="BLUE menü" className="flex w-14 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border py-2 lg:hidden">
       <IconBtn label="BLUE menü megnyitása" onClick={() => setOpen(true)}><BlueMark className="size-6! text-foreground" /></IconBtn>
       {rail('Új beszélgetés', <Plus />, props.onNew)}
+      {rail('Chat', <MessageCircle />, props.onChat, 0, props.screen === 'talk')}
       {rail('Gépem', <Monitor />, props.onMachine, waiting.length, props.screen === 'machine')}
       {rail('Munkamenetek', <FolderGit2 />, props.onWork, props.working, props.screen === 'work', cx(props.screen === 'work' ? 'bg-background' : 'bg-accent', 'text-foreground'))}
       {rail('Idővonal', <CalendarClock />, props.onTimeline, 0, props.screen === 'timeline')}
@@ -74,14 +77,14 @@ export function Side(props: Props) {
     </nav>
     {open && <Modal label="BLUE menü" onClose={() => setOpen(false)} className="m-0! h-dvh max-h-dvh! w-[min(290px,86vw)] rounded-none!">
       <div className="flex h-full flex-col">
-        <Full {...props} onNew={away(props.onNew)} onMachine={away(props.onMachine)} onWork={away(props.onWork)} onTimeline={away(props.onTimeline)} onKnowledge={away(props.onKnowledge)} onApprovals={away(props.onApprovals)} onCurrent={away(props.onCurrent)} onPast={away(props.onPast)} onShow={away(props.onShow)} onSettings={away(props.onSettings)}
+        <Full {...props} onNew={away(props.onNew)} onChat={away(props.onChat)} onMachine={away(props.onMachine)} onWork={away(props.onWork)} onTimeline={away(props.onTimeline)} onKnowledge={away(props.onKnowledge)} onApprovals={away(props.onApprovals)} onCurrent={away(props.onCurrent)} onPast={away(props.onPast)} onShow={away(props.onShow)} onSettings={away(props.onSettings)}
           close={<IconBtn label="Menü bezárása" onClick={() => setOpen(false)}><X /></IconBtn>} />
       </div>
     </Modal>}
   </>
 }
 
-function Full({ state, pastId, onNew, screen, onMachine, onWork, working, onTimeline, onKnowledge, onApprovals, onCurrent, onPast, onShow, onSettings, onError, waiting, close }: Props & { close?: ReactNode }) {
+function Full({ state, pastId, onNew, screen, onChat, onMachine, onWork, working, onTimeline, onKnowledge, onApprovals, onCurrent, onPast, onShow, onSettings, onError, waiting, close }: Props & { close?: ReactNode }) {
   const run = state.run
   const proposed = state.memories.filter((m) => m.state === 'proposed').length
   const talk = screen === 'talk'
@@ -100,6 +103,7 @@ function Full({ state, pastId, onNew, screen, onMachine, onWork, working, onTime
       {close}
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 text-sm">
+      <Place icon={MessageCircle} label="Chat" onClick={onChat} active={talk} />
       <Place icon={Monitor} label="Gépem" onClick={onMachine} active={screen === 'machine'} count={waiting.length} said="ügynök vár rád" />
       <Place icon={FolderGit2} label="Munkamenetek" onClick={onWork} active={screen === 'work'} count={working} said="dolgozik" tone={COUNTS} />
       <Place icon={CalendarClock} label="Idővonal" onClick={onTimeline} active={screen === 'timeline'} />

@@ -29,9 +29,12 @@ interface Props {
 }
 
 export function Machine({ state, onBack, ...props }: Props) {
-  return <>
+  const open = !!state.machine && !!props.selected
+  // The container: the list and one agent stand side by side only when both have room (980px).
+  return <div className="@container flex min-h-0 flex-1 flex-col">
     {/* Over a list that is a column at the left edge, the way back stands there too. */}
-    <div className={cx('contents', state.machine && props.selected && '[&>header]:pl-2')}><TopBar left={<div className="flex items-center gap-2"><Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn><h1 className="text-sm font-medium">Gépem</h1></div>}>
+    {/* With the agent alone on the screen its own "Vissza" is the one, back to the list. */}
+    <div className={cx('contents', open && '[&>header]:pl-2')}><TopBar left={<div className="flex items-center gap-2"><span className={open ? 'hidden @min-[980px]:contents' : 'contents'}><Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn></span><h1 className={cx('text-sm font-medium', open && '@max-[980px]:pl-2')}>Gépem</h1></div>}>
       <Flags state={state} onSettings={props.onSettings} />
     </TopBar></div>
     {/* The question itself is in the conversation, with what has to be read before a yes. */}
@@ -42,7 +45,7 @@ export function Machine({ state, onBack, ...props }: Props) {
         <p className="text-muted-foreground">Itt látod a gépeden futó ügynököket, ha a beállításokban bekapcsolod az „Egész gép” elérést.</p>
         <Btn primary className="mt-3" onClick={props.onSettings}>Beállítások megnyitása</Btn>
       </div>}
-  </>
+  </div>
 }
 
 function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'onBack' | 'onSettings'> & { answers: BlueAnswer[] }) {
@@ -113,12 +116,12 @@ function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'st
   }
 
   const trouble = error && <p role="alert" className={cx('rounded-lg bg-destructive/15 px-3 py-2 text-destructive [overflow-wrap:anywhere]', selected && view ? 'm-2 shrink-0' : 'mb-3')}>{error}{view && ` A lista ekkori: ${clock(view.at)}.`}</p>
-  return <div className="@container flex min-h-0 flex-1 flex-col">
+  return <div className="flex min-h-0 flex-1 flex-col">
     {selected && view && trouble}
     <p role="status" className="sr-only">{view ? `${waiting ? `${waiting} ügynök vár rád.` : ''} ${view.collisions.length ? 'Van, ahol ketten dolgoznak ugyanazon.' : ''}` : ''}</p>
-    <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
+    <div className="flex min-h-0 flex-1 flex-col @min-[980px]:flex-row">
       {/* Beside an open conversation a narrow column; where there is no room for both, the conversation alone. */}
-      <div ref={list} className={cx('min-h-0 min-w-0 overflow-x-hidden overflow-y-auto', selected && view ? 'hidden w-72 shrink-0 border-r border-border @3xl:block @5xl:w-80' : 'flex-1')}>
+      <div ref={list} className={cx('min-h-0 min-w-0 overflow-x-hidden overflow-y-auto', selected && view ? 'hidden w-72 shrink-0 border-r border-border @min-[980px]:block @min-[1024px]:w-80' : 'flex-1')}>
         <div className={cx(COLUMN, '@container py-3', selected && 'px-2!')}>
           {!(selected && view) && trouble}
           {!view ? !error && <>
@@ -305,13 +308,14 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   </>
   return <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
     <header className="flex min-h-15 shrink-0 flex-wrap items-center gap-x-3 border-b border-border py-1.5 pr-2 pl-4">
+      <span className="contents @min-[980px]:hidden"><Btn quiet aria-label="Vissza a listához" onClick={onClose}><ArrowLeft aria-hidden />Vissza</Btn></span>
       <Program kind={row.kind} />
       <div className="min-w-40 flex-1">
         <h2 ref={heading} tabIndex={-1} dir="auto" title={title} className="truncate text-base font-semibold outline-none!">{title}</h2>
         <p title={metaOf(row)} className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden className={cx('size-2 shrink-0 rounded-full', stateDot(row.state))} /><span className="min-w-0 truncate"><span className="text-foreground">{stateWord(row.state)}</span> · {metaOf(row)}</span></p>
       </div>
       {talk.chat && <Segmented label="Mit mutasson" value={terminal ? 'screen' : 'talk'} options={VIEWS} onChange={(v) => setTerminal(v === 'screen')} />}
-      <IconBtn label="Részletek bezárása" onClick={onClose}><X /></IconBtn>
+      <span className="hidden @min-[980px]:contents"><IconBtn label="Részletek bezárása" onClick={onClose}><X /></IconBtn></span>
     </header>
     {row.stuck && <div className={cx(COLUMN, 'shrink-0 pt-3')}><Stuck text={row.stuck} /></div>}
     {raw ? <div className={cx(COLUMN, 'flex min-h-28 flex-1 flex-col pt-3')}>
