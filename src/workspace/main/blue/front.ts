@@ -10,7 +10,7 @@ export function frontCommands(env: Record<string, string | undefined>): { file: 
   return [
     ...display && /^[1-9]\d*$/.test(win ?? '') ? [{ file: 'xdotool', args: ['windowactivate', win!] }] : [],
     ...kitty?.startsWith('unix:') && /^\d+$/.test(pane ?? '')
-      ? [...home && path.isAbsolute(home) ? [path.join(home, '../../bin/kitten')] : [], 'kitten'].map((file) => ({ file, args: ['@', '--to', kitty, 'focus-window', '--match', `id:${pane}`] })) : []
+      ? [...home && path.posix.isAbsolute(home) ? [path.posix.join(home, '../../bin/kitten')] : [], 'kitten'].map((file) => ({ file, args: ['@', '--to', kitty, 'focus-window', '--match', `id:${pane}`] })) : []
   ]
 }
 
