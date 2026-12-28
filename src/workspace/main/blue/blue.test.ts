@@ -8,7 +8,7 @@ import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
 import { installBlue, teamEnv } from './index'
 import { brainFlags } from '../../brain'
-import { cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, promptHooks, TOOLS_READY, reportText } from './logic'
+import { MACHINE_MESSAGES_MAX, tooManyToMachine, cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, promptHooks, TOOLS_READY, reportText } from './logic'
 
 const WORKER = { id: 'w-1', page: 'rolunk' }
 const batch = (...ops: unknown[]) => guardCall(WORKER, null, 'haszno_webshop_page_batch', { ops })
@@ -317,4 +317,16 @@ test('the morning look-around comes once a day', () => {
 test('a yes given when BLUE could only send messages does not let it start and stop agents', () => {
   const old = { version: 1, machine: true, machineFree: true }
   assert.deepEqual([old, { ...old, freeAll: true }].map((v) => { const s = parseSaved(JSON.stringify(v)); return [s.machine, s.machineFree] }), [[true, false], [true, true]])
+})
+
+test('messages to agents are counted from the owner\'s last own message', () => {
+  const m = (from: string, to: string): { from: string; to: string } => ({ from, to })
+  const sent = (n: number) => Array.from({ length: n }, () => m('blue', 'machine'))
+  const start = m('owner', 'blue')
+  assert.equal(tooManyToMachine([start, ...sent(MACHINE_MESSAGES_MAX - 1)]), false)
+  assert.equal(tooManyToMachine([start, ...sent(MACHINE_MESSAGES_MAX)]), true)
+  for (const other of [m('machine', 'blue'), m('app', 'owner'), m('app', 'blue'), m('blue', 'owner'), m('blue1', 'blue')]) assert.equal(tooManyToMachine([start, ...sent(MACHINE_MESSAGES_MAX), other]), true, other.from)
+  // A new count, not no count.
+  assert.equal(tooManyToMachine([start, ...sent(MACHINE_MESSAGES_MAX), start]), false)
+  assert.equal(tooManyToMachine([start, ...sent(MACHINE_MESSAGES_MAX), start, ...sent(MACHINE_MESSAGES_MAX)]), true)
 })
