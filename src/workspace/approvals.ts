@@ -26,6 +26,9 @@ export const LOST = 'Nem vonható vissza', WATCH = 'Figyelem', UNCHECKED = 'Nem 
 
 export type Card = Pick<BlueApproval, 'title' | 'why' | 'details' | 'after'>
 
+/** The title of a stop at an open request begins with it: its yes refuses that request. */
+export const REFUSE = 'Nyitott kérés elutasítása'
+
 /** What happens after a yes, in one sentence. */
 export function afterYes(ask: BlueAsk): string {
   if (ask.kind === 'message') return `Ha igent mondasz, BLUE elküldi ezt az üzenetet neki: „${ask.to}”.`
@@ -36,6 +39,7 @@ export function afterYes(ask: BlueAsk): string {
     return (ask.phases?.length ?? 0) > 1 ? `Ha igent mondasz, elindul az első fázis, utána magától a többi: összesen ${n} ügynök.` : `Ha igent mondasz, mind a ${n} ügynök elindul egyszerre.`
   }
   if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
+  if (ask.action === 'interrupt' && ask.title.startsWith(`${REFUSE}: `)) return 'Ha igent mondasz, BLUE elutasítja ezt az egy nyitott kérést: amit az ügynök kért, nem történik meg, amit eddig csinált, az megmarad.'
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
   if (ask.action === 'close' && ask.title.startsWith('Munkamenet törlése: ')) return 'Ha igent mondasz, BLUE törli ezt a munkafát a gépedről.'
   if (ask.action === 'close') return 'Ha igent mondasz, BLUE bezárja ezt a panelt.'
