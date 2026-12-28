@@ -12,6 +12,7 @@ import { RaceDialog } from '../race/RaceDialog'
 import { Races } from '../race/Races'
 import { TerminalSplit } from '../terminal/TerminalSplit'
 import { TerminalView } from '../terminal/TerminalView'
+import { CreditStatus } from '../usage/CreditStatus'
 import { UsageStatus } from '../usage/UsageStatus'
 import { FilePanel, FileView } from './FilePanel'
 import { HasznoProjects, useHasznoProjects } from './HasznoProjects'
@@ -384,6 +385,7 @@ export function Shell() {
     </div>
     <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-border px-2 text-xs text-muted-foreground">
       <UsageStatus version={version} />
+      <CreditStatus version={version} />
       <span className="ml-auto flex items-center gap-1.5 truncate">{worktree && <><GitBranch className="size-3.5 shrink-0" /><span className="max-w-72 truncate">{worktree.branch}</span>{!!worktree.changes && <span>· {worktree.changes} módosítás</span>}</>}</span>
       <span className="flex shrink-0 items-center gap-1.5 pr-1" title="Futó terminálok"><SquareTerminal className="size-3.5" />{terminals.filter((t) => t.running).length} fut</span>
     </footer>

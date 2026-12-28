@@ -5,6 +5,7 @@
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
 import type { BlueApprovals } from './approvals'
+import type { CreditState } from './credits'
 import type { Brain } from './brain'
 import type { BlueLevel } from './levels'
 import type { BlueSpent, RunSpent } from './spent'
@@ -432,6 +433,14 @@ export interface WorkspaceApi {
     openExternally(artifactId: string): Promise<void>
   }
   usage: { get(refresh: boolean): Promise<ProviderUsage[]> }
+  credits: {
+    /** null: nobody is signed in in the main window, or they may not see the shop's credits. */
+    get(refresh: boolean): Promise<CreditState | null>
+    /** Shows the credit page in the main window. */
+    open(): Promise<void>
+    /** Another account signed in: what was read is not its. */
+    onChange(listener: () => void): () => void
+  }
   blue: {
     state(): Promise<BlueState>
     onState(listener: (state: BlueState) => void): () => void
