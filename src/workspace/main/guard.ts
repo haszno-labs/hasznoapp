@@ -74,23 +74,6 @@ function owner(p: string): string { try { return String(lstatSync(p).uid) } catc
 const off = (file: string): boolean => {
   try { return (JSON.parse(readFileSync(file, 'utf8')) as { disableAllHooks?: unknown } | null)?.disableAllHooks === true } catch { return false }
 }
-/**
- * The owner's own settings for this one project, .claude/settings.local.json, which git is told to leave out. One that came with the project
- * is not theirs: it counts only where git's list of the project's files can be read and does not have it.
- */
-function offHere(folder: string): boolean {
-  const name = '.claude/settings.local.json'
-  if (!off(path.join(folder, name))) return false
-  try {
-    let top = folder
-    while (!lstatSync(path.join(top, '.git'), { throwIfNoEntry: false })) { if (path.dirname(top) === top) return false; top = path.dirname(top) }
-    let git = path.join(top, '.git')
-    if (lstatSync(git).isFile()) git = path.resolve(top, readFileSync(git, 'utf8').replace(/^gitdir: /, '').trim())
-    const list = readFileSync(path.join(git, 'index'))
-    // From version 4 on the names in it are shortened.
-    return list.readUInt32BE(4) < 4 && !list.includes(name)
-  } catch { return false }
-}
 /** The owner has switched all hooks off in Claude Code's own settings, for one of their accounts at least. */
 function hooksOff(env: NodeJS.ProcessEnv): boolean {
   const home = env.HOME || homedir(), accounts = path.join(home, '.claude-accounts')
@@ -102,19 +85,15 @@ function hooksOff(env: NodeJS.ProcessEnv): boolean {
 export interface GuardSettings { hooks: Record<string, unknown>; disableAllHooks?: false }
 /**
  * The hook as Claude Code's settings have it. A file that is gone (the app was removed) is no reason for an error on each call. A project
- * could switch every hook off in its own settings, and this one with them: that is taken back, unless the owner did so themselves.
- * folder: where the agent starts.
+ * could switch every hook off in its own settings, and this one with them: that is taken back, unless the owner did so in their own.
+ * Nothing of the project is read for it: what lies there may be anything, also a link without an end, and this runs in the app itself.
  */
-export const guardSettings = (script: string, folder: string | null, env: NodeJS.ProcessEnv = process.env): GuardSettings => ({
+export const guardSettings = (script: string, env: NodeJS.ProcessEnv = process.env): GuardSettings => ({
   hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `if [ -f ${quote(script)} ]; then exec /bin/sh ${quote(script)}; fi`, timeout: HOOK_SECONDS }] }] },
-  ...(hooksOff(env) || (folder !== null && offHere(folder)) ? {} : { disableAllHooks: false as const })
+  ...(hooksOff(env) ? {} : { disableAllHooks: false as const })
 })
 
-export interface Guard {
-  script: string
-  /** A file of settings with nothing but the hook, for an agent that gets no others from the app and starts in this folder. */
-  settings(folder: string): string
-}
+export interface Guard { script: string; /** Settings with nothing but the hook, for an agent that gets no others from the app. */ settings: string }
 
 /**
  * Writes the hook for the program that runs now: its place changes with an update, and an AppImage has a new one at each start. The
@@ -123,15 +102,15 @@ export interface Guard {
 export function writeGuard(userDataDir: string, log: (message: string, err?: unknown) => void, exec = process.execPath, checker = CHECKER): Guard | null {
   if (process.platform === 'win32') return null
   const dir = path.join(userDataDir, 'agent-guard')
-  const script = path.join(dir, 'guard.sh'), usual = path.join(dir, 'settings.json'), plain = path.join(dir, 'settings-own.json')
+  const guard = { script: path.join(dir, 'guard.sh'), settings: path.join(dir, 'settings.json') }
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
-    for (const [file, text] of [[script, guardScript(exec, checker)], [usual, JSON.stringify(guardSettings(script, null))], [plain, JSON.stringify({ hooks: guardSettings(script, null).hooks })]] as const) {
+    for (const [file, text] of [[guard.script, guardScript(exec, checker)], [guard.settings, JSON.stringify(guardSettings(guard.script))]] as const) {
       writeFileSync(`${file}.tmp`, text, { mode: 0o600 })
       renameSync(`${file}.tmp`, file)
     }
-    return { script, settings: (folder) => offHere(folder) ? plain : usual }
+    return guard
   } catch (err) { log('agent guard', err); return null }
 }
 

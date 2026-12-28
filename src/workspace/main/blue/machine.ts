@@ -52,7 +52,7 @@ export interface MachineDeps {
   ownSocket: string
   socketDir?: string
   /** Settings for a new Claude Code: it asks before a command that cannot be undone. Null: it starts without them. */
-  guard?: (folder: string) => string | null
+  guard?: () => string | null
   /** Bytes of memory that can still be had; os.freemem() unless a test says otherwise. */
   freeMemory?: () => number
 }
@@ -723,7 +723,7 @@ export function createMachine(deps: MachineDeps): Machine {
       if (kind !== 'claude' && (profile || account)) throw new Error('A profile or an account can be chosen for claude only.')
       if (profile || account) await programs.validate({ profile, account })
       const words = kind === 'claude'
-        ? claudeWords(await programs.launchOf(from ? realpathSync(from.startsWith('~/') ? path.join(deps.env.HOME || homedir(), from.slice(2)) : from) : cwd, { profile, account }), !!deps.cue, deps.env, deps.guard?.(cwd) ?? null)
+        ? claudeWords(await programs.launchOf(from ? realpathSync(from.startsWith('~/') ? path.join(deps.env.HOME || homedir(), from.slice(2)) : from) : cwd, { profile, account }), !!deps.cue, deps.env, deps.guard?.() ?? null)
         : codexWords(deps.env.SHELL || (process.platform === 'darwin' ? 'zsh' : 'bash'))
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {

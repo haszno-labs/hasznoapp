@@ -168,7 +168,7 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       settingsFile = path.join(dir, 'settings.json')
       const guard = writeGuard(main.userDataDir, main.log)
-      writeFileSync(settingsFile, claudeSettings(dir, userStatusLine(), guard ? guardSettings(guard.script, cwd) : {}), { mode: 0o600 })
+      writeFileSync(settingsFile, claudeSettings(dir, userStatusLine(), guard ? guardSettings(guard.script) : {}), { mode: 0o600 })
     }
     const resume = !!o.resume && (kind === 'codex' || !!o.resume.sessionId)
     const newSessionId = kind === 'claude' ? o.resume?.sessionId ?? randomUUID() : null

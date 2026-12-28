@@ -852,7 +852,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, fcc, cue] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker'), deps.find('cue')])
     // The same one while the programs are the same: it writes into panels one after another, never two at once.
     const programs = `${tmux}\n${fcc}\n${cue}`
-    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, guard: (folder) => writeGuard(main.userDataDir, main.log)?.settings(folder) ?? null }) }
+    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, guard: () => writeGuard(main.userDataDir, main.log)?.settings ?? null }) }
     return made.machine
   }
   const keptPrograms = keepPrograms(teamEnv(process.env))
