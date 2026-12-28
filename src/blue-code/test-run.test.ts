@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
   const save = (name: string, value: string) => writeFileSync(join(home, name), value, { mode: 0o700 })
   save('app', `${process.execPath}\n${join(__dirname, 'main.js')}\n\n`)
   const fake = () => {
-    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
+    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; cat-file) exit "${MISSING:-0}" ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
     save('.local/bin/hasznoserver', `#!/bin/sh
 if [ "$1 $2" = "status --json" ]; then echo '{}'; exit "\${STATUS:-0}"; fi
 printf '%s\\n' "$@"
@@ -79,6 +79,9 @@ test('the saved server gets one argument and its result is final', unix, async (
   assert.equal((await blue('true')).out, `check\ncd ' web' && true\n`)
   env.BELOW = '-web/'
   assert.equal((await blue('true')).out, 'check\ncd ./-web && true\n')
+  env.MISSING = '128'
+  const missing = await blue('true')
+  assert.deepEqual([missing.code, missing.out], [96, ''])
   env.UNKNOWN = '128'
   const unknown = await blue('echo local')
   assert.deepEqual([unknown.code, unknown.out], [96, ''])
@@ -159,10 +162,11 @@ test('a killed local command and missing Docker give no result', unix, async (t)
   const { blue, save, home } = fixture(t)
   assert.equal((await blue('kill -KILL $$')).code, 96)
   assert.equal((await blue('--db', 'exit 1')).code, 96)
-  save('bin/docker', '#!/bin/sh\ncase "$1" in port) echo 127.0.0.1:4567 ;; rm) echo removed > cleanup ;; esac\n')
+  save('bin/docker', '#!/bin/sh\ncase "$1" in port) echo 127.0.0.1:4567 ;; ps) echo old1 old2 ;; rm) echo "$@" >> cleanup ;; esac\n')
   const db = await blue('--db', 'test "$DATABASE_URL" = "$TEST_DATABASE_ADMIN_URL" && echo "$DATABASE_URL"')
   assert.match(db.out, /:4567\/postgres/)
-  assert.ok(existsSync(join(home, 'cleanup')))
+  // Those of a killed runner go before, its own afterwards.
+  assert.match(readFileSync(join(home, 'cleanup'), 'utf8'), /^rm -f old1 old2\nrm -f blue-test-[\w-]+\n$/)
 })
 
 test('a stopped command cleans up after itself, and nothing of it is left', unix, async (t) => {

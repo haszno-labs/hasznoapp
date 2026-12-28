@@ -191,6 +191,11 @@ test('a script that goes to the test server is the one of the last commit; one f
   // The server starts at the top of the project, where there is no such file.
   assert.match(words('cd web && blue test "sh csak-itt.sh"'), /Felülírja/)
   assert.match(labels('cd web && hasznoserver check "sh csak-itt.sh"'), new RegExp(UNCHECKED))
+  // Another repository inside this one has a top of its own.
+  mkdirSync(path.join(folder, 'masik', '.git'), { recursive: true })
+  writeFileSync(path.join(folder, 'masik', 'takarit.sh'), 'git push -f\n')
+  assert.match(words('cd masik && hasznoserver check "sh takarit.sh"'), /Felülírja/)
+  assert.doesNotMatch(words('cd masik && hasznoserver check "sh takarit.sh"'), /saját mappádat/)
 })
 
 test('the parts of a command are read as the shell reads them', () => {

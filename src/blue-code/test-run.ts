@@ -126,8 +126,11 @@ const docker = async (signal: AbortSignal | undefined, ...args: string[]): Promi
   (await execute('docker', args, { signal, timeout: args[0] === 'run' ? 180000 : 10000 })).stdout.trim()
 
 async function database(name: string, signal: AbortSignal): Promise<string> {
-  const password = randomUUID()
-  await docker(signal, 'run', '-d', '--rm', '--name', name, '--tmpfs', '/var/lib/postgresql/data',
+  const password = randomUUID(), own = 'haszno.blue-test=' + homedir()
+  // Only one test runs at a time: a database that is still there was left by a runner that was killed.
+  const left = await docker(signal, 'ps', '-aq', '--filter', 'label=' + own)
+  if (left) await docker(signal, 'rm', '-f', ...left.split(/\s+/))
+  await docker(signal, 'run', '-d', '--rm', '--name', name, '--label', own, '--tmpfs', '/var/lib/postgresql/data',
     '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=' + password, 'postgres:16')
   const port = /^127\.0\.0\.1:(\d+)$/.exec(await docker(signal, 'port', name, '5432/tcp'))?.[1]
   // The temporary server during init only listens on a Unix socket.
@@ -178,6 +181,7 @@ async function run(args: string[]): Promise<number> {
     if (changed.stdout.trim()) return fail('A követett fájlok módosításait előbb commitold, a szerver az utolsó commitot futtatja.', 2)
     // The server starts at the top of the repository. Without the folder nothing of the command may run; a plain chain
     // stays one, by which the server knows a small check.
+    if (prefix.stdout.trim() && git('cat-file', '-e', 'HEAD:./').status !== 0) return fail('Ez a mappa nincs benne az utolsó commitban, ezért a szerveren sincs meg.')
     const below = prefix.stdout.replace(/\/?\n$/, '').replace(/^-/, './-'), chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
     if (below) there = `cd ${/^[\w./-]+$/.test(below) ? below : `'${below.replaceAll("'", `'\\''`)}'`} ${chain ? '&&' : '|| exit 96;'} ${command}`
   }
