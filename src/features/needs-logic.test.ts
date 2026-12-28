@@ -64,7 +64,7 @@ test('needs: a server is optional either way', () => {
   const absent = row(input({ server: false }), 'server')
   assert.deepEqual([absent.state, absent.action?.id, absent.text], ['ok', 'server', 'Nincs. A tesztek ezen a gépen futnak, egyszerre egy.'])
   assert.equal(row(input(), 'server').text, 'Megvan: a tesztek ott futnak.')
-  assert.ok(!describeNeeds(input({ platform: 'win32' })).extras.some((r) => r.id === 'server'))
+  assert.ok(!describeNeeds(input({ platform: 'win32', blue: blue({ supported: false }) })).extras.some((r) => r.id === 'server'))
 })
 
 test('needs: Windows hears that the team does not run there', () => {

@@ -237,7 +237,9 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
       return again(rest.slice(i + (off.skip ?? 0)), {}, given || name === 'xargs' || name === 'parallel')
     }
     if ((name === 'blue' && texts[0] === 'test') || (name === 'hasznoserver' && texts[0] === 'check')) {
-      const args = rest.slice(texts[1] === '--db' ? 2 : 1)
+      let at0 = 1
+      while (texts[at0]?.startsWith('--')) at0++
+      const args = rest.slice(at0)
       if (args[0]) {
         all.wrapped.push(args[0].text)
         return shell(c, [bare('-c'), bare('--'), ...args], at, given, say)

@@ -15,7 +15,7 @@ function fixture(t: TestContext) {
   mkdirSync(bin)
   mkdirSync(local, { recursive: true })
   // Only these programs exist for the runner. No real server, Docker or user session.
-  for (const name of ['sh', 'nice', 'sed', 'sleep']) {
+  for (const name of ['sh', 'nice', 'sed', 'sleep', 'ps']) {
     const file = '/bin/' + name
     symlinkSync(existsSync(file) ? file : '/usr/bin/' + name, join(bin, name))
   }
@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
   const save = (name: string, value: string) => writeFileSync(join(home, name), value, { mode: 0o700 })
   save('app', `${process.execPath}\n${join(__dirname, 'main.js')}\n\n`)
   const fake = () => {
-    save('bin/git', '#!/bin/sh\necho "$DIRTY"\n')
+    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; *) echo "$DIRTY" ;; esac\n')
     save('.local/bin/hasznoserver', `#!/bin/sh
 if [ "$1 $2" = "status --json" ]; then echo '{}'; exit "${STATUS:-0}"; fi
 printf '%s\\n' "$@"
@@ -69,6 +69,11 @@ test('the saved server gets one argument and its result is final', unix, async (
     assert.equal(result.code, code)
     assert.equal(result.out, 'check\n--db\necho local; exit 5\n')
   }
+  env.RESULT = '0'
+  env.BELOW = 'web/'
+  assert.equal((await blue('pnpm test')).out, 'check\ncd web && pnpm test\n')
+  env.BELOW = "a b/it's/"
+  assert.equal((await blue('true')).out, `check\ncd 'a b/it'\\''s' && true\n`)
   env.DIRTY = '1'
   const dirty = await blue('echo local')
   assert.deepEqual([dirty.code, dirty.out], [2, ''])
@@ -110,6 +115,10 @@ test('a dead holder is reclaimed, nested calls run directly and a second caller 
   const lock = join(home, '.cache', 'haszno', 'blue-test')
   mkdirSync(lock, { recursive: true })
   writeFileSync(join(lock, '99999999-dead'), '')
+  assert.equal((await blue('true')).code, 0)
+  // After a restart of the computer its number is another program's.
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, `${process.pid}-dead`), '')
   const first = blue('echo start > order; sh "$HOME/bin/blue" test "echo nested >> order"; n=0; while [ ! -f waiting ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n+1)); done; echo end >> order')
   const file = join(home, 'order')
   for (let i = 0; i < 100 && !existsSync(file); i++) await sleep(25)
@@ -127,4 +136,23 @@ test('a killed local command and missing Docker give no result', unix, async (t)
   const db = await blue('--db', 'test "$DATABASE_URL" = "$TEST_DATABASE_ADMIN_URL" && echo "$DATABASE_URL"')
   assert.match(db.out, /:4567\/postgres/)
   assert.ok(existsSync(join(home, 'cleanup')))
+})
+
+test('a stopped command cleans up after itself, and nothing of it is left', unix, async (t) => {
+  const { home, env } = fixture(t)
+  const child = execFile('/bin/sh', [join(home, 'bin', 'blue'), 'test', 'sh -c \'trap "echo clean > cleaned; exit 0" TERM; echo $$ > pid; while :; do sleep 0.1; done\' & wait'], { cwd: home, env, timeout: 15000 })
+  const over = new Promise<number | null>((done) => child.once('exit', done))
+  const pid = join(home, 'pid')
+  for (let i = 0; i < 200 && !(existsSync(pid) && readFileSync(pid, 'utf8').trim()); i++) await sleep(25)
+  child.kill('SIGINT')
+  assert.equal(await over, 96)
+  assert.equal(readFileSync(join(home, 'cleaned'), 'utf8'), 'clean\n')
+  assert.throws(() => process.kill(Number(readFileSync(pid, 'utf8')), 0))
+})
+
+test('the command sees no keyboard, and the options of node that it was called with', unix, async (t) => {
+  const { blue, env } = fixture(t)
+  env.NODE_OPTIONS = '--max-old-space-size=3000'
+  const seen = await blue('test -t 0 && echo keyboard; read x || echo nothing; echo "$NODE_OPTIONS"')
+  assert.equal(seen.out, 'nothing\n--max-old-space-size=3000\n')
 })

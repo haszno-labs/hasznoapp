@@ -20,8 +20,8 @@ export function installCommand(manager: Manager | null, program: 'tmux' | 'gh'):
 export const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash'
 export const EGO_PAGE = 'https://github.com/opencue/agenticbrowser'
 
-/** signIn: the sign-in page of haszno.com; connect: the key of this computer; ego: the page of ego-browser. */
-export type NeedAction = 'server' | 'signIn' | 'connect' | 'ego'
+/** signIn: the sign-in page of haszno.com; connect: the key of this computer; ego: the page of ego-browser; server: the guide of the Hasznoserver. */
+export type NeedAction = 'signIn' | 'connect' | 'ego' | 'server'
 export interface NeedRow {
   id: string
   title: string
@@ -41,6 +41,7 @@ export interface NeedsInput {
   haszno: boolean | null
   claude: { version: string | null; signedIn: boolean | null }
   gh: { found: boolean; signedIn: boolean | null }
+  /** An own Hasznoserver is set up. */
   server: boolean
   ego: boolean
   adapter: { found: boolean; version?: string; installHint: string; loginHint: string }
@@ -122,7 +123,7 @@ function extraRows(i: NeedsInput): NeedRow[] {
 }
 
 export function describeNeeds(i: NeedsInput): NeedsView {
-  if (i.platform === 'win32' || !i.blue.supported) return {
+  if (!i.blue.supported) return {
     title: 'BLUE csapata Windowson nem fut',
     lead: 'A csapat paneljeihez tmux kell, ezért Linux vagy macOS szükséges hozzá. Windowson BLUE oldalsó panelje használható, ahhoz ez kell:',
     needed: [adapterRow(i), keyRow(i)], extras: [adsRow(i)]

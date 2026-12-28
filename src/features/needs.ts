@@ -1,8 +1,8 @@
 // „Mi hiányzik?” window (Súgó menu and BLUE's first page): reads what is on this computer and shows needs-logic.ts.
 // It looks and shows commands; it never runs an installer. The two buttons only open what the app has anyway.
-import { serverConfigured } from '../blue-code/test-run'
 import { clipboard, type BrowserWindow } from 'electron'
 import { signInUrl } from '../auth-guard-logic'
+import { serverConfigured } from '../blue-code/test-run'
 import type { BlueState } from '../workspace/types'
 import { detectAdapter, detectAds, findProgram } from './agent/detect'
 import { askProgram } from './ask-program'

@@ -1,3 +1,5 @@
+// `blue test`: a test, type check or build on the owner's own Hasznoserver, or without one here, one at a time for the whole account.
+// Started by assets/blue-cli.sh, also while the app is closed, and by /teszt in BLUE Code.
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
@@ -9,6 +11,9 @@ import { promisify } from 'node:util'
 export function cleanEnvironment(): void {
   // Set only to run this file; the programs started from here must not get it.
   delete process.env.ELECTRON_RUN_AS_NODE
+  // Put aside by blue-cli.sh, because Electron does not start with all of them: a build may need its --max-old-space-size.
+  if (process.env.HASZNO_NODE_OPTIONS) process.env.NODE_OPTIONS = process.env.HASZNO_NODE_OPTIONS
+  delete process.env.HASZNO_NODE_OPTIONS
   // An AppImage starts this through its AppRun, which puts its own mount into the paths.
   const mount = process.env.APPDIR
   if (mount && process.execPath.startsWith(`${mount}/`)) {
@@ -31,10 +36,14 @@ function projectTest(): string | undefined {
   try {
     const script: unknown = JSON.parse(readFileSync('package.json', 'utf8'))?.scripts?.test
     if (typeof script !== 'string' || !script.trim() || /no test specified/i.test(script)) return
-    if (existsSync('pnpm-lock.yaml')) return 'pnpm test'
-    if (existsSync('yarn.lock')) return 'yarn test'
-    if (existsSync('bun.lock') || existsSync('bun.lockb')) return 'bun run test'
-    return 'npm test'
+    // One package of several: the lock file stands at the top of the repository.
+    for (let dir = process.cwd(); ; dir = dirname(dir)) {
+      const has = (file: string): boolean => existsSync(join(dir, file))
+      if (has('pnpm-lock.yaml')) return 'pnpm test'
+      if (has('yarn.lock')) return 'yarn test'
+      if (has('bun.lock') || has('bun.lockb')) return 'bun run test'
+      if (has('package-lock.json') || has('.git') || dir === dirname(dir)) return 'npm test'
+    }
   } catch { return }
 }
 
@@ -52,6 +61,13 @@ function destination(): { why: string; server?: never } | { server: string; why?
 
 const fail = (message: string, code = 96): number => { console.error(message); return code }
 const killed = (): number => fail('A parancs megszakadt, nincs eredmény.')
+
+/** Whether the holder of the lock is still at it. After a restart of the computer its number may belong to any other program. */
+function atWork(pid: number): boolean {
+  try { process.kill(pid, 0) } catch { return false }
+  const ps = spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
+  return typeof ps.stdout !== 'string' || ps.stdout.includes('test-run')
+}
 
 // Publish a nonempty directory in one step. A late waiter can only remove the dead owner's file.
 async function lock(stopped: () => boolean): Promise<() => void> {
@@ -79,19 +95,18 @@ async function lock(stopped: () => boolean): Promise<() => void> {
       }
       if (!file) continue
       const pid = Number(file.split('-')[0])
-      // A stale PID may have been given to this runner after a restart.
-      if (pid === process.pid) { rmSync(join(held, file), { force: true }); continue }
-      try { process.kill(pid, 0) } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ESRCH') { rmSync(join(held, file), { force: true }); continue }
-        throw e
-      }
+      // This runner may have got the number of the dead one.
+      if (pid === process.pid || !atWork(pid)) { rmSync(join(held, file), { force: true }); continue }
       if (!waiting) console.error('Egy másik teszt fut ezen a gépen, várok rá…')
       waiting = true
-      await sleep(250)
+      await sleep(500)
     }
     return () => {}
   } finally { rmSync(mine, { recursive: true, force: true }) }
 }
+
+/** How long a stopped command may take to end by itself. */
+const GRACE_MS = 5000
 
 const execute = promisify(execFile)
 const docker = async (signal: AbortSignal | undefined, ...args: string[]): Promise<string> =>
@@ -116,7 +131,7 @@ function localCommand(command: string): string[] {
   const shell = ['nice', '-n', '10', 'sh', '-c', command]
   if (process.platform !== 'linux') return shell
   const limit = Math.min(6 * 1024 ** 3, Math.floor(totalmem() * 0.75))
-  const scope = ['--user', '--scope', '--quiet', '-p', 'MemoryMax=' + limit]
+  const scope = ['--user', '--scope', '--quiet', '-p', 'MemoryMax=' + limit, '-p', 'MemorySwapMax=1G']
   return spawnSync('systemd-run', [...scope, 'true'], { timeout: 5000, stdio: 'ignore' }).status === 0
     ? ['systemd-run', ...scope, ...shell] : shell
 }
@@ -139,28 +154,39 @@ async function run(args: string[]): Promise<number> {
   if (args.length > 1 || !command?.trim()) return usage()
   const nested = process.env.HASZNO_BLUE_TEST === '1'
   const { why, server } = nested ? { why: 'a külső teszt részeként', server: undefined } : destination()
-  const disabled = () => fail(`A helyi futtatás ki van kapcsolva, ${why}.`)
+  const disabled = () => fail(`Nem futott le: ${why}, ezen a gépen pedig ki van kapcsolva a futtatás (blue test local).`)
   if (why && existsSync(off)) return disabled()
+  let there = command
   if (server) {
     // Check both the index and the working tree, even if the two changes cancel out.
     const git = spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' })
     if (git.stdout?.trim()) return fail('A követett fájlok módosításait előbb commitold, a szerver az utolsó commitot futtatja.', 2)
+    // The server starts at the top of the repository.
+    const below = spawnSync('git', ['rev-parse', '--show-prefix'], { encoding: 'utf8' }).stdout?.trim().replace(/\/$/, '')
+    if (below) there = `cd ${/^[\w./-]+$/.test(below) ? below : `'${below.replaceAll("'", `'\\''`)}'`} && ${command}`
   }
 
   const abort = new AbortController()
   const { signal } = abort
   let pid: number | undefined, release: (() => void) | undefined, container: string | undefined
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  /** To the command and everything it started; false: nothing of it is left. */
+  const tell = (signal: NodeJS.Signals | 0): boolean => {
+    if (!pid) return false
+    try { process.kill(nested ? pid : -pid, signal); return true } catch { return false }
+  }
+  let late: NodeJS.Timeout | undefined
+  // It gets time to clean up after itself.
   const stop = (): void => {
     abort.abort()
-    if (pid) try { process.kill(nested ? pid : -pid, 'SIGKILL') } catch { /* already over */ }
+    if (tell('SIGTERM')) late ??= setTimeout(() => tell('SIGKILL'), GRACE_MS)
   }
   for (const signal of signals) process.on(signal, stop)
   try {
     const env: NodeJS.ProcessEnv = { ...process.env }
     let call: string[]
     if (why) {
-      console.error(`Ezen a gépen fut, ${why}.`)
+      console.error(`Ezen a gépen fut: ${why}.`)
       if (!nested) release = await lock(() => signal.aborted)
       if (signal.aborted) return killed()
       if (existsSync(off)) return disabled()
@@ -176,23 +202,28 @@ async function run(args: string[]): Promise<number> {
       call = nested ? ['sh', '-c', command] : localCommand(command)
     } else {
       console.error('A saját Hasznoservereden fut.')
-      call = [server!, 'check', ...(db ? ['--db'] : []), command]
+      call = [server!, 'check', ...(db ? ['--db'] : []), there]
     }
     if (signal.aborted) return killed()
+    // Without an input: a test runner that sees a keyboard would wait for changes, and never end.
     const result = await new Promise<number | null>((done) => {
-      const child = spawn(call[0]!, call.slice(1), { detached: !nested, stdio: 'inherit', env })
+      const child = spawn(call[0]!, call.slice(1), { detached: !nested, stdio: ['ignore', 'inherit', 'inherit'], env })
       pid = child.pid
       child.once('error', () => done(null))
       child.once('exit', (code) => done(code))
     })
     // A shell may report a signal as 128 + its number.
     if (signal.aborted || result === null || (why && [129, 130, 137, 143].includes(result))) {
-      if (!nested) stop()
+      // The shell may be over before what it started. Said only once: many programs take a second signal as "at once".
+      if (!signal.aborted) tell('SIGTERM')
+      if (!nested) for (let i = 0; i < GRACE_MS / 100 && tell(0); i++) await sleep(100)
+      tell('SIGKILL')
       return killed()
     }
     pid = undefined
     return result
   } finally {
+    clearTimeout(late)
     if (container) await docker(undefined, 'rm', '-f', container).catch(() => console.error('Ellenőrizd a Dockerben, hogy az ideiglenes adatbázis törlődött-e.'))
     release?.()
     for (const signal of signals) process.off(signal, stop)
@@ -201,6 +232,8 @@ async function run(args: string[]): Promise<number> {
 
 export function start(args: string[]): void {
   cleanEnvironment()
+  // The terminal was closed: what is left to clean up still has to happen.
+  for (const out of [process.stdout, process.stderr]) out.on('error', () => {})
   run(args).then((code) => { process.exitCode = code }, () => { process.exitCode = fail('A tesztet nem sikerült elindítani.') })
 }
 

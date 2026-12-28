@@ -1,12 +1,14 @@
 // The line one writes in: keys in, text and cursor out.
 import { plain, split, width } from './text'
 
-export type Key = { text: string } | { paste: string } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' | 'tab' }
+export type Key = { text: string } | { paste: string } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' | 'tab' | 'looked' | 'left it' }
 type Name = Extract<Key, { name: string }>['name']
 
 const SEQUENCES: Record<string, Name> = {
   '[A': 'up', '[B': 'down', '[C': 'right', '[D': 'left', 'OA': 'up', 'OB': 'down', 'OC': 'right', 'OD': 'left',
   '[H': 'home', '[F': 'end', 'OH': 'home', 'OF': 'end', '[1~': 'home', '[4~': 'end', '[3~': 'delete', '\r': 'newline', '\n': 'newline', '\x7f': 'word',
+  // The window has the keyboard, or has it no more: the terminal tells when it is asked to.
+  '[I': 'looked', '[O': 'left it',
   '[1;5D': 'back word', '[1;3D': 'back word', b: 'back word', '[1;5C': 'next word', '[1;3C': 'next word', f: 'next word'
 }
 const CONTROLS: Record<string, Name> = {
@@ -59,11 +61,12 @@ export function createKeys(on: (key: Key) => void): { feed(data: string): void; 
   return { feed(data) { held = data === '\x03' && held.startsWith(PASTE) ? data : held + data; read(false) }, flush() { if (!held.startsWith(PASTE)) read(true) }, waits: () => held !== '' && !held.startsWith(PASTE) }
 }
 
-export interface Editor { text(): string; set(text: string): void; press(key: Key): boolean; rows(columns: number): { rows: string[]; row: number; column: number }; remember(text: string): void }
-export function createEditor(): Editor {
+export interface Editor { text(): string; set(text: string): void; press(key: Key): boolean; rows(columns: number): { rows: string[]; row: number; column: number }; remember(text: string): void; /** What stands before the cursor. */ before(): string; /** The last of it, so many letters, gives way to this. */ swap(last: string, by: string): void }
+/** past: what ↑ brings back from earlier terminals. */
+export function createEditor(earlier: readonly string[] = []): Editor {
   let before: string[] = [], after: string[] = []
-  const past: string[] = []
-  let at = 0, draft = ''
+  const past = [...earlier]
+  let at = past.length, draft = ''
   /** The spinner paints several times a second: a long text is not measured again for it. */
   let last: { columns: number; found: ReturnType<Editor['rows']> } | null = null
   const text = (): string => [...before, ...after].join('')
@@ -79,6 +82,8 @@ export function createEditor(): Editor {
   return {
     text,
     set(t) { put(t); at = past.length },
+    before: () => before.join(''),
+    swap(was, by) { last = null; before = split(before.join('').slice(0, -was.length || undefined) + by) },
     remember(t) { if (t && past.at(-1) !== t) past.push(t); at = past.length },
     /** False: this key is not the editor's. */
     press(key) {

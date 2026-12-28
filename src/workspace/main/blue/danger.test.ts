@@ -36,7 +36,7 @@ test('what cannot be undone is said in the owner\'s language', () => {
     ['git reset --hard', /nem commitolt/], ['git checkout -- .', /nem commitolt/], ['git clean -fdx', /még nem követ/], ['git push --force', /Felülírja/], ['git push origin +main', /Felülírja/], ['git push --force-with-lease', /Felülírja/],
     ['git push origin --delete regi', /töröl a távoli/], ['git branch -D regi', /beolvasztva/], ['git stash clear', /félretett/], ['rm -rf .git', /előélete/],
     ['blue test "rm -rf ~"', /saját mappádat/], ['env A=1 /bin/blue test --db "git reset --hard"', /nem commitolt/],
-    ['hasznoserver check "rm -rf ~"', /saját mappádat/], ['sudo hasznoserver check --db "git push -f"', /Felülírja/],
+    ['hasznoserver check "rm -rf ~"', /saját mappádat/], ['sudo hasznoserver check --db "git push -f"', /Felülírja/], ['hasznoserver check --ready --db "rm -rf ~"', /saját mappádat/],
     ['rm -rf ~', /saját mappádat/], ['rm -rf /', /saját mappádat/], ['bash -c "rm -rf ~"', /saját mappádat/], ['rm -rf ../masik', /Mindent töröl/], ['rm -rf src', /Mindent töröl/], ['rm -rf dist src', /Mindent töröl/], ['cd dist && rm -rf ../src', /Mindent töröl/],
     ['rm -rf "$DIR"', /előre nem látszik/], ['rm fontos.txt', /Fájlt töröl/], ['ls; rm \'a b.txt\'', /Fájlt töröl/], ['find . -name "*.log" -delete', /több fájlt/], ['find . -name "*.jpg" -exec rm {} \\;', /több fájlt/],
     ['sudo dd if=a.iso of=/dev/sdb', /Lemezt/], ['mkfs.ext4 /dev/sda1', /partíciót/], ['shred -u a', /semmisíti/], ['rsync -a --delete a/ /mnt/b/', /célmappából/],

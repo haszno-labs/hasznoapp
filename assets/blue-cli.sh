@@ -55,6 +55,7 @@ wake() {
 # Tests need the runtime alone, even when BLUE is asleep.
 if [ "${1:-}" = test ]; then
   shift
+  [ -z "${NODE_OPTIONS:-}" ] || export HASZNO_NODE_OPTIONS="$NODE_OPTIONS"
   run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
   [ -f "$run" ] && [ -x "$run" ] && [ -n "$js" ] || { echo 'A blue test futtatásához nyisd meg egyszer a legújabb Haszno appot.' >&2; exit 3; }
   unset NODE_OPTIONS

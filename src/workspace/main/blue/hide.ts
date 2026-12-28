@@ -83,7 +83,7 @@ function plainName(run: string): boolean {
     && parts.every((p) => words.includes(p) || /^(?:\d{1,4}|20\d{6}|v\d{1,3})$/.test(p)) && words.join('').length * 2 >= run.length - parts.length
 }
 /** A word for a secret, in Hungarian with any ending; a "kulcsszó" is none. */
-const SECRET_WORD = /jelsz|jelmondat|kulcs(?!sz[óoa])|kulcc|tit(?:ok|k(?!ár))|passw|passz?phrase|passcode|secret|token|credential|(?<!\p{L})(?:(?:pass|pwd?|pin)(?:-\p{L}{1,6}|j[ae]\p{L}{0,3}|[aeo]?t)?|auth|hiteles\p{L}*)(?!\p{L})|(?<!\p{L})(?:\p{L}{2,12}[ _-]?)?keys?(?!\p{L})|(?<=\p{Ll})Keys?(?!\p{Ll})/iu
+export const SECRET_WORD = /jelsz|jelmondat|kulcs(?!sz[óoa])|kulcc|tit(?:ok|k(?!ár))|passw|passz?phrase|passcode|secret|token|credential|(?<!\p{L})(?:(?:pass|pwd?|pin)(?:-\p{L}{1,6}|j[ae]\p{L}{0,3}|[aeo]?t)?|auth|hiteles\p{L}*)(?!\p{L})|(?<!\p{L})(?:\p{L}{2,12}[ _-]?)?keys?(?!\p{L})|(?<=\p{Ll})Keys?(?!\p{Ll})/iu
 /** These also stand in plain sentences about the work ("a login oldal ága"), so they count only where the run is not plainly a commit, a path or a branch. */
 const SIGN_IN = /(?<!\p{L})(?:login|bel[ée]p[éeőo])\p{L}*/iu
 /** "kód" is mostly the source: a secret only right beside the run, as in "a wifi kódja x", "kód: x" and "x a kódja". */
