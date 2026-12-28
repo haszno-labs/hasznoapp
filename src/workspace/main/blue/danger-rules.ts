@@ -441,8 +441,9 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     if (name === 'diskutil' && /^(?:erase|partition|zero|secureErase|reformat)/.test(texts[0] ?? '')) return say('disk')
     if (name === 'rsync') {
       if (has('n', '--dry-run')) return true
-      if (!texts.some((t) => /^--(?:delete|del$|remove-source)/.test(t))) return false
-      return say(/^(?:rsync:\/\/|[^/]+:)/.test(parted(rest, ['-e', '--rsh', '--exclude', '--include', '--filter', '-f', '--exclude-from', '--include-from', '--port']).args.at(-1)?.text ?? '') ? 'farSync' : 'sync')
+      const far = /^(?:rsync:\/\/|[^/]+:)/.test(parted(rest, ['-e', '--rsh', '--exclude', '--include', '--filter', '-f', '--exclude-from', '--include-from', '--port']).args.at(-1)?.text ?? '')
+      if (!texts.some((t) => /^--(?:delete|del$|remove-source)/.test(t))) return far ? say('copies') : false
+      return say(far ? 'farSync' : 'sync')
     }
     if (name === 'scp') return /^(?:scp:\/\/|[^/]+:)/.test(parted(rest, ['-P', '-i', '-o', '-F', '-c', '-l', '-J', '-S']).args.at(-1)?.text ?? '') ? say('copies') : false
     if (/^(?:nc|ncat|netcat)$/.test(name) && has('ec', '--exec', '--sh-exec')) return say('opens')
