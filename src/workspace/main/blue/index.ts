@@ -47,7 +47,7 @@ import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { createLimits, newestUsage, RUNNING_MAX, systemFreeMemory, windowsLeft, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, FIX_TOOLS, fromApp, fromBlue, fromOther, fromOwner, fromRecipe, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
-  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHooks, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TOOLS_READY, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
+  MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHooks, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TOOLS_READY, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef, tooManyToMachine
 } from './logic'
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
@@ -2239,8 +2239,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return 'The new agent is there, but asks its owner a question first. Nothing has failed and the owner sees it. After the answer the app gives it its task by itself, and tells you. Do not start it again and do not write to it; end your turn when nothing else is left.'
   }
 
-  const TOO_MANY = 'Too many messages in this run. Ask the owner with tell_owner.'
-  // Two agents that answer each other would never stop.
+  const TOO_MANY = `Too many messages (${MACHINE_MESSAGES_MAX}) since the owner last wrote. Tell the owner with tell_owner what is left; their next message lets you go on.`
   const GONE_MEANWHILE = 'The owner has stopped this run or changed a switch meanwhile. Nothing was asked.'
   /** The same ask by what it would do. What the app found in a command is no part of that: it may read a little differently the next time. */
   const sameOf = (ask: Omit<BlueMachineAsk, 'id' | 'kind'>): string =>
@@ -2252,7 +2251,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if ([...acts.values()].some((x) => x.same === same)) return refused(ALREADY)
     return asks.filter((a) => a.kind === 'machine').length >= ASKS_MAX ? refused('The owner has not answered your earlier requests yet.') : null
   }
-  const tooMany = (): boolean => (run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX
+  const tooMany = (): boolean => tooManyToMachine(run()?.messages ?? [])
   /** The same rule as for a message; an answer to another agent's prompt is asked, it may let that one run a command.
    *  always 'rule': the switch is no yes to it, the owner's own rule is. clear: the app has read all of it and found nothing that is the
    *  owner's to decide, so „Automata mód” lets even a command go. Go then hears that nobody was asked, and holds() says whether that still counts. */

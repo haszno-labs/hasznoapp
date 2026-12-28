@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState, ProviderUsage } from '../../types'
 import { taskId } from './far'
+import { MACHINE_MESSAGES_MAX } from './logic'
 import { agent, CHOICE, mockClock, repoIn, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const START = { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki\u202e a hibát' }
@@ -1460,4 +1461,23 @@ test('BLUE Code gets the offers, the past and the model; after shop data only th
   r.knobs.token = `${r.knobs.token}x`
   assert.deepEqual(await get<Past>('/past'), [])
   assert.equal((await terminal(r, 'GET', `/past?run=${own}`)).code, 404)
+}))
+
+test('the owner\'s own message lets BLUE write to agents again; another agent\'s message or a notice of the app does not', { skip }, (t) => rig(t, true, async (r) => {
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  const write = async (text: string): Promise<string | null> => { const said = await r.tool('message_machine', { ...ONE, text }); return said.isError ? said.content[0]!.text! : null }
+  r.knobs.choice = CHOICE
+  await r.tool('choose_machine', { ...ONE, key: '1', why: 'Kell.' })
+  const [open] = await r.asks()
+  for (let i = 0; i < MACHINE_MESSAGES_MAX; i++) assert.equal(await write(`Lépés ${i}`), null)
+  assert.match((await write('Még egy'))!, /^Too many messages/)
+  await r.call('blue.answer', open!.id, false)
+  await until(t, () => r.told().includes('nem engedte'))
+  assert.match((await write('Az app szólt'))!, /^Too many messages/)
+  assert.equal((await terminal(r, 'POST', '/ask', 'Írj nekem vissza')).code, 200)
+  assert.match((await write('Egy ügynök írt'))!, /^Too many messages/)
+  assert.equal(r.did('send').length, MACHINE_MESSAGES_MAX)
+  await r.call('blue.say', 'Folytasd, és szólj nekik')
+  assert.equal(await write('A tulajdonos írt'), null)
+  assert.equal(r.did('send').length, MACHINE_MESSAGES_MAX + 1)
 }))

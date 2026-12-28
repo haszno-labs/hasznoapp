@@ -26,9 +26,8 @@ export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { s
   // An answer or its outcome comes with a new state of BLUE's, and those come thick while it works.
   useEffect(() => { const id = setTimeout(() => void load(), log ? 400 : 0); return () => clearTimeout(id) }, [state])
   const clear = (): void => void api.blue.approvalsClear().then(load, onError).then(() => { setSure(false); heading.current?.focus() })
-  const list = log?.list.filter((a) => fits(a, filter)) ?? []
-  // One box for each day; the list comes newest first.
-  // One that was asked again after midnight stands between older ones: each day has one box all the same.
+  const list = log?.list.filter((a) => fits(a, filter)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)) ?? []
+  // One box for each day. The log itself is not in order of time: what was asked again stands where it was first asked.
   const days = new Map<string, BlueApproval[]>()
   for (const a of list.slice(0, shown)) days.set(day(a.at), [...days.get(day(a.at)) ?? [], a])
   const talk = (run: string | null): (() => void) | null => run === null ? null : state.run?.id === run ? onCurrent : state.past.some((r) => r.id === run) ? () => onPast(run) : null
