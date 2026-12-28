@@ -259,7 +259,7 @@ test('a folder is not a temporary one because a variable says so', () => {
   try {
     for (const dir of [homedir(), path.join(homedir(), 'projekt')]) {
       process.env.TMPDIR = dir
-      assert.match(labels(`rm -rf ${homedir()}/projekt/src`), new RegExp(`^${LOST}`), dir)
+      assert.match(labels(`rm -rf "${homedir()}/projekt/src"`), new RegExp(`^${LOST}`), dir)
       assert.match(labels('rm -rf "$TMPDIR/src"'), new RegExp(`^${LOST}`), dir)
     }
     process.env.TMPDIR = '/tmp'
