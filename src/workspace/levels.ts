@@ -30,13 +30,19 @@ export const CUSTOM_ABOUT = 'A kapcsolóid most egyik szinttel sem egyeznek meg 
 export const ALWAYS_ASKED = 'Minden szinten külön megkérdez, mielőtt közzétenne, fizetne vagy kreditet költene, vevőnek vagy beszállítónak írna, törölne, rendeléshez nyúlna, vagy kódot töltene fel és olvasztana be. Egy kivétel van: a „Javítás BLUE-val” gomb egy egyszerű linkjavítást kérdés nélkül is beolvaszthat, ha minden ellenőrzése zöld. Az ügynököknek szánt feladatokban és üzenetekben ezt a szavakról ismeri fel: ez biztonsági háló, nem garancia.'
 export const STAYS = 'Nem változik: a telefonos elérés, a reggeli átnézés, a kis ablak, az időzített feladataid és a „többé ne kérdezd” engedélyeid.'
 
+/** „Automata mód” in full, the same words wherever the owner says yes to it: what goes without them, what never does, and what it cannot see. */
+export const AUTO_FREE = 'Lefuttatja azt a parancsot, amelyet az app teljesen végignézett, és nem talált benne semmit, ami a te döntésed. A többi ügynöknek az ilyen parancsra egyszeri igent ad, akkor is, ha BLUE épp nem dolgozik, felel a hétköznapi kérdésükre, és nemet is mondhat nekik. Ügynököt indít, megállít, szüneteltet és bezár, és üzen nekik.'
+export const AUTO_WHEN = 'Saját parancsot csak akkor futtat, ha a „Terminált is használhat” is be van kapcsolva, és ami így indult, azt 30 perc után leállítja. Telefonos feladatnál csak akkor nem kérdez, ha a „Telefonról is irányíthatja a gépet” is be van kapcsolva.'
+export const AUTO_ASKED = 'Törlés (a build, a letöltött csomagok és egy-egy ideiglenes fájl kivételével), kód feltöltése, beolvasztás a mainbe, közzététel, pénz és kredit, rendelés, levél, kulcsok, telepítés és letöltés, módosítás a Hasznóban, és minden, amit az app nem ismer vagy nem tudott végignézni.'
+export const AUTO_LIMIT = 'Egy projekt tesztjei és buildje a projekt saját kódját futtatják, amelyet az ügynök talán épp most írt, akár egy másik ágon vagy munkafában: abba az app nem lát bele.'
+
 /** Named as in the settings below them. */
 const ROWS: readonly { key: keyof Switches; name: string; on: string; off: string }[] = [
   { key: 'looksOnly', name: 'Csak nézhet', on: 'Vázlatot sem ment, csapatot nem indít, és módosítást sem kér. Az időzített feladatai is csak körülnéznek.', off: 'A webshop vázlatába dolgozhat, csapatot indíthat, és módosítást kérhet tőled.' },
   { key: 'machine', name: 'Egész gép', on: 'Látja a géped Claude- és Codex-paneleit, üzenhet nekik, és újat indíthat.', off: 'A géped többi ügynökét nem látja, és nem éri el.' },
   { key: 'machineFree', name: 'Kérdezés nélkül irányíthat', on: 'Magától indít külön munkafában, megállít és üzen. Skillnél, telefonos üzenet, bolti adat és terv után így is kérdez. Az ügynökök is csak a legsúlyosabb parancsok előtt állnak meg, és mielőtt curl, wget, scp vagy rsync paranccsal adatot küldenek ki.', off: 'Minden indítást, megállítást és üzenetet te hagysz jóvá.' },
   { key: 'machineTerminal', name: 'Terminált is használhat', on: 'Látja a terminálablakaidat, és parancsot kérhet. Mindegyiket te hagyod jóvá, hacsak az Automata mód át nem engedi.', off: 'A terminálablakaidat nem látja, parancsot nem kérhet.' },
-  { key: 'machineAuto', name: 'Automata mód', on: 'Kérdezés nélkül lefut az a parancs és engedélykérés, amiben az app semmi veszélyeset nem talált, telefonos feladatnál is. Minden más kérdez.', off: 'Minden parancsot és engedélykérést te hagysz jóvá.' },
+  { key: 'machineAuto', name: 'Automata mód', on: `Kérdezés nélkül: ${AUTO_FREE} ${AUTO_WHEN} Mindig megkérdez: ${AUTO_ASKED} ${AUTO_LIMIT}`, off: 'Minden parancsot és engedélykérést te hagysz jóvá.' },
   { key: 'machineAccounts', name: 'Másik Claude-fiókodat is használhatja', on: 'Ha fogytán a keret, kérdezés nélkül másik fiókoddal indít.', off: 'Másik fiókodhoz a te igened kell.' },
   { key: 'machineAnswers', name: 'Válaszol az ügynökök kérdéseire', on: 'Egy perc után helyetted felel, a céljaid szerint.', off: 'Az ügynökeid kérdései rád várnak.' },
   { key: 'machinePhone', name: 'Telefonról is irányíthatja a gépet', on: 'A telefonos üzeneteid után is látja és vezeti a gépedet.', off: 'Telefonos üzenet után a gépedhez nem nyúl.' },

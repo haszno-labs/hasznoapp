@@ -1,6 +1,6 @@
-// A project's own check: a script whose name says that it checks, and that stands on the disk exactly as in the project's main branch.
-// The owner has let that text in already, so for „Automata mód” only its name and what it is told count, not what it holds
-// (danger-rules.ts asks here). One that somebody has changed, or a new one, is no such script.
+// A project's own check: one of a short list of scripts, that stands on the disk exactly as in the project's main branch. The owner has let
+// that text in already, so for „Automata mód” only its place and what it is told count, not what it holds (danger-rules.ts and
+// auto-allow.ts ask here). One that somebody has changed, or a new one, is no such script.
 //
 // Main is the last one that came from the remote. git reads it, and nothing a project can write into its git settings may run by that:
 // no replaced object, nothing fetched for a part that is missing, none of the owner's or the computer's settings. It only names what
@@ -13,45 +13,71 @@ import * as path from 'node:path'
 /** Such a script is written by hand; whatever is longer is something else. */
 const SIZE_MAX = 512 * 1024
 const GIT_MS = 1500
-const CHECKS = /^(?:checks?|tests?|lint|gate|typecheck|verify|coverage)$/
-/** A word of a name or an option that says that more happens than a check. */
-const DOES = /^(?:deploy|releas|publish|upload|ship|push|post|prod$|production|live$|migrat|renumber|seed|sync|send|mail|sms|notif|pay|charge|order|invoice|merge|land$|train$|rollback|promot|delet|remov|destroy|drop|reset|wipe|purge|prune|truncat|clean|kill|restore|install|setup|admin|token|secret|key$|vercel|netlify|cloudflare|wrangler|fly$|heroku|aws$|gcloud|azure|kube|docker|terraform|stripe|ssh$|remote$)/
-/** …of an option alone. */
-const DARES = /^(?:force|yes|apply|write|fix|update|exec|eval|run|command|cmd|require|import|loader)$/
-const wordsOf = (t: string): string[] => t.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean)
-/** „merge-gate” is a gate, and „remote-check” checks somewhere else. */
-const doing = (words: string[]): boolean => words.some((w, i) => DOES.test(w) && !(w === 'merge' && words[i + 1] === 'gate') && !(w === 'remote' && words[i + 1] === 'check'))
-
-/** Whether the name of this script says that it checks, and neither that nor its folder says more. at: from the project's root. docs: it is
- *  told to --check, and then one that makes the documentation only looks whether that is up to date. */
-export function namedCheck(at: string, told: readonly string[] = []): boolean {
-  const file = /^(?:[\w-][\w.-]*\/)*([\w-][\w.-]*)\.(?:sh|bash|mjs|cjs|js|ts)$/.exec(at)
-  if (!file || at.split('/').some((p) => p === 'node_modules')) return false
-  const own = wordsOf(file[1]!)
-  return (own.some((w) => CHECKS.test(w)) || (own.includes('docs') && told.includes('--check'))) && !doing(wordsOf(at))
+/** The checks that may go by themselves, by their exact place in the project, and what each may be told: just these words. No rule looks at
+ *  a name: „check-and-fix” and „test-email” say that they check, too. */
+const CHECKS: Readonly<Record<string, readonly string[]>> = Object.assign(Object.create(null) as Record<string, never>, {
+  'scripts/check.sh': [], 'scripts/gate.mjs': [], 'scripts/merge-gate.mjs': [], 'scripts/docs-coverage.mjs': [], 'scripts/build-docs.mjs': ['--check']
+})
+/** …and one that starts whole programs and fetches them: only where the next one runs it, not on the owner's computer. */
+const THERE = 'bolt/check.sh'
+/** This one runs a command somewhere else: it is told these, and then one command that is looked at like any other. */
+const REMOTE = 'scripts/remote-check.sh', HOW = ['--db', '--ready']
+/** Whether this script, told this, is one of them. at: from the project's root. command: which of the words is a command. remote:
+ *  it stands in the command of remote-check.sh. */
+export function knownCheck(at: string, told: readonly string[], remote = false): { command: number } | null {
+  if (at === REMOTE) return told.length > 0 && told.at(-1)!.trim() !== '' && !told.at(-1)!.startsWith('-') && told.slice(0, -1).every((t, i, all) => HOW.includes(t) && all.indexOf(t) === i) ? { command: told.length - 1 } : null
+  const its = remote && at === THERE ? [] : CHECKS[at]
+  return its && its.length === told.length && its.every((t, i) => t === told[i]) ? { command: -1 } : null
 }
-/** An option that only says how to check: letters, digits and - ; a value of the same signs may follow. */
-export const plainOption = (t: string): boolean => /^--?[A-Za-z][\w-]*(?:=[\w.]+)?$/.test(t) && !doing(wordsOf(t)) && !wordsOf(t).some((w) => DARES.test(w))
+
+/** Main as the remote has it, by the first that there is; only by its whole name, for a branch or a tag may be called origin/main, too. */
+const MAIN = ['refs/remotes/origin/main', 'refs/remotes/origin/master']
+/** Whether git may take „origin/main” for something else than the remote's: then nothing is merged by that name. */
+export function twoMains(project: string, common: string, until: number): boolean {
+  try { lstatSync(path.join(common, 'origin')); return true } catch { /* the usual */ }
+  return askGit(project, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/origin', 'refs/heads/origin', 'refs/tags/origin', 'refs/heads/refs', 'refs/tags/refs', 'refs/heads/remotes', 'refs/tags/remotes'], until) !== ''
+}
+/** What git says of the project, or null when it says nothing, or no. It runs nothing by it that the project could have written into its
+ *  settings (gitEnv). */
+export function askGit(project: string, args: readonly string[], until: number, o: { max?: number; input?: string } = {}): string | null {
+  const ms = Math.min(GIT_MS, until - Date.now())
+  if (ms < 20) return null
+  try { return execFileSync('git', [...args[0] === 'check-ignore' ? [] : ['--literal-pathspecs'], '-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never', '-C', project, ...args], { env: gitEnv(project), timeout: ms, killSignal: 'SIGKILL', maxBuffer: o.max ?? 64 * 1024, encoding: 'utf8', stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], input: o.input, windowsHide: true }) } catch { return null }
+}
+/** The text of a file as main has it; null: main has none, or there is no main. */
+export function textInMain(project: string, at: string, until: number): string | null {
+  const main = MAIN.find((ref) => askGit(project, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], until) !== null)
+  const blob = main && /^100(?:644|755) blob ([0-9a-f]{40,64})\t/.exec(askGit(project, ['ls-tree', '-z', '--full-tree', main, '--', at], until) ?? '')?.[1]
+  return blob ? askGit(project, ['cat-file', 'blob', blob], until, { max: SIZE_MAX }) : null
+}
+/** Whether the file stands on the disk as the last commit has it: then git can give it back, whatever is written over it. What is only added
+ *  is not safe yet. */
+export function inGit(project: string, at: string, until: number): boolean {
+  const blob = /^100(?:644|755) blob ([0-9a-f]{40,64})\t/.exec(askGit(project, ['ls-tree', '-z', '--full-tree', 'HEAD', '--', at], until) ?? '')?.[1]
+  return !!blob && standsAs(project, at, blob)
+}
+/** Whether the file on the disk is this one of git's. */
+export function standsAs(project: string, at: string, blob: string): boolean {
+  const had = read(path.join(project, ...at.split('/')))
+  return !!had && blob === blobOf(had.bytes, blob.length)
+}
+const blobOf = (bytes: Buffer, length: number): string => createHash(length === 40 ? 'sha1' : 'sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
 
 /** merged: main is merged into the branch before it runs. Then the script may also stand as it did where the branch left main: nobody has
  *  touched it since, so the merge brings main's own. */
 export function asInMain(project: string, at: string, o: { merged: boolean; until: number }): { stat: Stats } | null {
   const had = read(path.join(project, ...at.split('/')))
   if (!had) return null
-  const git = (...args: string[]): string | null => {
-    const ms = Math.min(GIT_MS, o.until - Date.now())
-    if (ms < 20) return null
-    try { return execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never', '-C', project, ...args], { env: gitEnv(project), timeout: ms, killSignal: 'SIGKILL', maxBuffer: 64 * 1024, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) } catch { return null }
-  }
+  const git = (...args: string[]): string | null => askGit(project, args, o.until)
   /** null: there is no such commit. */
   const same = (commit: string): boolean | null => {
     const said = git('ls-tree', '-z', '--full-tree', commit, '--', at)
     if (said === null) return null
     // Only a file: a link or another repository in that place is none.
     const found = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/.exec(said)
-    return !!found && found[2] === at && found[1] === createHash(found[1]!.length === 40 ? 'sha1' : 'sha256').update(`blob ${had.bytes.length}\0`).update(had.bytes).digest('hex')
+    return !!found && found[2] === at && found[1] === blobOf(had.bytes, found[1]!.length)
   }
-  for (const main of ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+  for (const main of MAIN) {
     const it = same(main)
     if (it === null) continue
     if (it) return had

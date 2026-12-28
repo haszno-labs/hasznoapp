@@ -3,6 +3,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
+import { NO_SERVER } from './control'
 import { cleanText, COMMAND_MAX, notView, oneLine, TMUX_SEP, tmuxFields, visible } from './logic'
 import { as, because } from './sent'
 
@@ -20,12 +21,13 @@ export interface Shell {
   ended?: boolean
 }
 export interface Shells {
-  shells(): Promise<Shell[]>
+  /** missed: takes the servers that gave no answer; what runs there is not in the list. */
+  shells(missed?: Set<string>): Promise<Shell[]>
   readShell(id: string): Promise<string>
   /** Starts the command in a panel of BLUE's own; does not wait for its end. */
   runCommand(o: { command: string; folder: string; /** Ended ones somebody still reads: not to be used again. */ keep?: ReadonlySet<string> }, alive?: () => boolean): Promise<string>
   /** Closes a panel in which BLUE runs a command, with the command. Any other one is refused. */
-  closeShell(id: string): Promise<void>
+  closeShell(id: string, still?: () => boolean): Promise<void>
 }
 export interface ShellDeps {
   env: Record<string, string>
@@ -80,11 +82,11 @@ export function createShells(deps: ShellDeps): Shells {
     const m = /^shell:([\w.-]+):(%\d+)$/.exec(id)
     return m ? { server: m[1], pane: m[2] } : null
   }
-  async function all(): Promise<Shell[]> {
+  async function all(missed?: Set<string>): Promise<Shell[]> {
     const { tmux } = deps
     if (!tmux) return []
     return (await Promise.all(deps.servers().map(async (server) => {
-      const out = await tmux(server, ['list-panes', '-a', '-F', notView(SHELL_FORMAT)]).catch(() => '')
+      const out = await tmux(server, ['list-panes', '-a', '-F', notView(SHELL_FORMAT)]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
       return out.split('\n').flatMap((line): Shell[] => {
         const [pane, dead, known, written, mark, where, program = '', folder = ''] = tmuxFields(line)
         if (!/^%\d+$/.test(pane)) return []
@@ -146,9 +148,10 @@ export function createShells(deps: ShellDeps): Shells {
       await tmux(server, ['respawn-pane', ...(old ? [] : ['-k']), '-t', pane, '-c', word(cwd.replaceAll('#', '##')), '/bin/sh', '-c', RUNNER, 'sh', deps.program!, deps.socket(server), shell, '-l', '-i', '-c', word(text)])
       return `shell:${server}:${pane}`
     }),
-    closeShell: (id) => deps.inTurn(async () => {
+    closeShell: (id, still = () => true) => deps.inTurn(async () => {
       const { own, server, pane } = await find(id)
       if (!own) throw new Error('BLUE did not open that terminal, so it does not close it.')
+      if (!still()) throw because('stopped', new Error('Stopped before it was closed.'))
       await deps.tmux!(server, ['kill-pane', '-t', pane])
     })
   }

@@ -8,7 +8,7 @@ import { posix as path, resolve } from 'node:path'
 import { LOST } from '../../approvals'
 import { createOwners, HOLDS, type Here } from './auto-rules'
 import { SAYS, type Says } from './danger-words'
-import { asInMain, namedCheck, plainOption } from './own-check'
+import { asInMain, knownCheck } from './own-check'
 import { readShell, type Command, type Word } from './shell-read'
 
 /** No script is longer that somebody would read before a yes; a longer one is not looked at, and the card says so. */
@@ -39,7 +39,7 @@ export interface Judged {
 
 /** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. sent: maybe on the owner's own test
  *  server. That has the last commit of the project, and nothing goes there while the project differs from it; but no other file from here. */
-interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number; sent?: boolean }
+interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number; sent?: boolean; /** What the project's own check runs somewhere else. */ remote?: boolean }
 
 const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
 const FILLED = /[$`*?[\]{}]/
@@ -171,7 +171,7 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
         owners.stays(real(file))
         try { const v = (JSON.parse(text || '') as { scripts?: Record<string, unknown> }).scripts?.[name]; return v === undefined ? null : String(v) } catch { return 'eval' }
       },
-      ...(checks && !at.far && !given ? { judge: (text: string) => look(text, at), told: (words: readonly Word[]) => hears(words, at) } : {})
+      ...(checks && !at.far && !given ? { judge: (text: string) => look(text, at) } : {})
     }
   }
 
@@ -276,27 +276,23 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     // Through a link it would have another name; without a / a shell looks for a program.
     if (!p || !p.startsWith(`${project}/`) || real(p) !== p || (by ? !by.test(p) : !file!.text.includes('/')) || !stat(p)) return false
     const name = p.slice(project.length + 1)
-    if (!namedCheck(name, rest.map((w) => w.text))) return false
+    const known = knownCheck(name, rest.map((w) => w.text), at.remote)
+    if (!known) return false
     const same = asInMain(onDisk(project), name, { merged: owners.merged(), until })
-    if (!same || !hears(rest, at)) return false
+    if (!same || !hears(rest, known.command, at)) return false
     all.stands.set(onDisk(p), stampOf(same.stat))
     owners.stays(p, true)
     return true
   }
-  /** Options that only say how, places in the project, and commands: those go through the whole look. */
-  function hears(words: readonly Word[], at: At): boolean {
-    return words.every((w) => {
-      if (!w.plain || w.tilde) return false
-      if (plainOption(w.text)) return true
-      const p = /[\s;&|<>()]/.test(w.text) ? null : place(w, at), s = p ? stat(p) : null, here = hereOf(at)
-      // One that could itself be run is a command: a check may start what it is told. A folder's bare name may be an order as well.
-      if (p && here.mine(real(p)) && !here.keeps(p) && (s ? (s.isDirectory() && (w.text.includes('/') || plainOption(`--${w.text}`))) || (s.isFile() && !(s.mode & 0o111) && /(?:\.(?:test|spec)\.\w+|\.(?:tsx?|jsx|json|css|html|md|vue|svelte))$/.test(p)) : /\/.*\.(?:test|spec)\.\w+$/.test(p))) return true
-      if (!w.text.trim()) return false
-      // It may start it here or in the project's own folder.
-      for (const cwd of new Set([at.cwd, project])) look(w.text, { ...at, cwd })
-      all.told.push(w.text)
-      return true
-    })
+  /** The one command among what it is told goes through the whole look. */
+  function hears(words: readonly Word[], command: number, at: At): boolean {
+    if (words.some((w) => !w.plain || w.tilde)) return false
+    const said = words[command]?.text
+    if (said === undefined) return true
+    // It may start it here or in the project's own folder.
+    for (const cwd of new Set([at.cwd, project])) look(said, { ...at, cwd, remote: true })
+    all.told.push(said)
+    return true
   }
 
   // ── One command ───────────────────────────────────────────────────────
@@ -605,7 +601,8 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
       case 'merge':
       case 'cherry-pick':
       case 'revert':
-      case 'am': return has('', '--abort') ? say('abort') : false
+      // What „Automata mód” takes back so is main's newest state, which can be merged again.
+      case 'am': return has('', '--abort') ? checks && args.length === 0 && verb === 'merge' ? true : say('abort') : false
     }
     return false
   }
@@ -679,11 +676,11 @@ const WRAPPERS: Record<string, { takes: readonly string[]; skip?: number }> = {
 const ANYWHERE = new Set<Says>(['data', 'shape', 'docker', 'remote', 'push', 'unpush', 'publish', 'fetched', 'opens', 'secret', 'sends', 'unseen'])
 const SYSTEM = new Set(['/etc', '/usr', '/usr/bin', '/usr/lib', '/usr/local', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/var', '/var/lib', '/opt', '/root', '/srv', '/dev', '/proc', '/sys', '/System', '/Library', '/Applications', '/Users', '/home'])
 /** A macOS account's own temporary folder; no other place is taken for one there. */
-const MAC_TEMP = /^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T\/./
+export const MAC_TEMP = /^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T\/./
 /** Files that hold a key, a login or a database, by their names. */
-const KEPT = /\/\.(?:ssh|aws|gnupg|kube|azure)\/|\/\.docker\/config\.json$|\/(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|(?:secrets?|credentials?|service[-_]?account[^/]*)(?:\.(?:json|ya?ml|toml|ini|txt|env))?|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|gpg|db|db3|sqlite3?|sqlitedb|mdb|rdb|realm|dump)(?:[-.](?:wal|shm|journal|gz|zst|xz|bz2|zip))?|[^/]*(?:dump|backup|mentes|mentés)[^/]*\.(?:sql|tar|tgz|zip)(?:\.\w+)?)$/i
+export const KEPT = /\/\.(?:ssh|aws|gnupg|kube|azure)\/|\/\.docker\/config\.json$|\/(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|(?:secrets?|credentials?|service[-_]?account(?![^/]*\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kts?|cs|mdx?)$)[^/]*)(?:\.(?:json|ya?ml|toml|ini|txt|env))?|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|gpg|db|db3|sqlite3?|sqlitedb|mdb|rdb|realm|dump)(?:[-.](?:wal|shm|journal|gz|zst|xz|bz2|zip))?|[^/]*(?:dump|backup|mentes|mentés)[^/]*\.(?:sql|tar|tgz|zip)(?:\.\w+)?)$/i
 /** …and those that only show how one looks. */
-const SAMPLE = /\.env\.(?:[^/]*\.)?(?:example|sample|template|dist|defaults?)$/i
+export const SAMPLE = /\.env\.(?:[^/]*\.)?(?:example|sample|template|dist|defaults?)$/i
 const DISKS = /^\/dev\/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|r?disk\d|mapper\/|dm-\d|md\d|loop\d|disk\/)/
 const ALWAYS_REMADE = new Set(['node_modules', '.next', '.nuxt', '.turbo', '.vite', '.parcel-cache', '.svelte-kit', '__pycache__', '.pytest_cache'])
 /** Such a folder of a project; in the home folder itself it may be anything. */
@@ -818,8 +815,17 @@ function far(name: string, texts: string[]): boolean {
 const WINDOWS = process.platform === 'win32'
 const inShell = (p: string): string => WINDOWS ? p.replaceAll('\\', '/').replace(/^([A-Za-z]):(?=\/|$)/, (_, drive: string) => `/${drive.toLowerCase()}`) : p
 const onDisk = (p: string): string => WINDOWS ? p.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:').replace(/^[A-Za-z]:$/, '$&/') : p
-function real(p: string): string { const at = onDisk(p); try { return inShell(realpathSync(at)) } catch { return inShell(resolve(at)) } }
-function stat(p: string): Stats | null { try { return statSync(onDisk(p)) } catch { return null } }
+/** Where the whole repository lies, of which this may be one of the work trees. */
+export function commonOf(p: string): string | null {
+  const git = path.join(p, '.git'), s = stat(git)
+  if (s?.isDirectory()) return real(git)
+  const dir = /^gitdir: (.+?)\s*$/.exec(readText(git).text || '')?.[1]
+  return dir ? real(path.resolve(p, dir)).replace(/\/worktrees\/[^/]+$/, '') : null
+}
+/** The repository a folder lies in, the same one for all of its work trees; without one the folder itself. */
+export function repoOf(folder: string): string { const at = real(folder); for (let p = at, up = ''; p !== up; up = p, p = path.dirname(p)) if (stat(path.join(p, '.git'))) return commonOf(p) ?? p; return at }
+export function real(p: string): string { const at = onDisk(p); try { return inShell(realpathSync(at)) } catch { return inShell(resolve(at)) } }
+export function stat(p: string): Stats | null { try { return statSync(onDisk(p)) } catch { return null } }
 function account(): string { try { return userInfo().homedir } catch { return homedir() } }
 /** The nearest folder with a git of its own, else the folder itself; null where it would be the home folder or lie above it. */
 function projectOf(folder: string, homeOrAbove: (p: string) => boolean): string | null {
@@ -830,7 +836,7 @@ function projectOf(folder: string, homeOrAbove: (p: string) => boolean): string 
 export const stampOf = (s: Stats | null): string => s ? `${s.ino} ${s.size} ${s.ctimeMs}` : 'none'
 /** The text of a short regular file. null: there is none, or it is none; false: too long. Whatever else lies there is not opened, for it may
  *  never answer. stamp: of the very file that was read, taken before that: what is written to it later is a change. */
-function readText(p: string): { text: string | null | false; stamp: string } {
+export function readText(p: string): { text: string | null | false; stamp: string } {
   const s = stat(p), as = (text: string | null | false, of = s) => ({ text, stamp: stampOf(of) })
   if (!s?.isFile()) return as(null)
   if (s.size > SCRIPT_MAX) return as(false)
