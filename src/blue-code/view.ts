@@ -151,7 +151,8 @@ export function statusRow(s: CodeScreen | null, away: boolean, columns: number):
     { forms: all && allOf(all) ? [`${tokens(allOf(all), long)} token`, tokens(allOf(all), long)] : !s?.swarm && s?.context ? [`${tokens(s.context.used, long)} token`] : [], rank: 0 },
     { forms: free === null ? [] : [`kontextus: ${free}% szabad`], rank: 3 },
     { forms: least ? [`keretből maradt: ${left.map((l) => `${oneLine(l.label)} ${l.left}%`).join(', ')}`, `${oneLine(least.label)}: ${least.left}% maradt`] : [], rank: 2 },
-    { forms: working && !s?.swarm ? [`${working} ügynök dolgozik`] : [], rank: 4 }, { forms: s?.shop ? [fit(oneLine(s.shop), 24)] : [], rank: 5 }
+    { forms: working && !s?.swarm ? [`${working} ügynök dolgozik`] : [], rank: 4 }, { forms: s?.shop ? [fit(oneLine(s.shop), 24)] : [], rank: 5 },
+    { forms: s?.credits ? ['Haszno-kredittel'] : [], rank: 3 }
   ], columns - width(state) - 3)
   if (width(state) > columns) return fit(plain(state), columns)
   const row = state + more.map((m) => dim(` · ${m}`)).join(''), n = width(row)

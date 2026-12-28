@@ -29,7 +29,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A view with its own local page and preload, in the main window or in
  * one of its own: the haszno.com page can never reach a terminal or a file, it only says where the view goes.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; watch(w: BrowserWindow): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; moved(): void; busy(asked?: boolean): boolean; dispose(): void; look(): Look; setLook(v: Look): void; blue: { state(): Promise<BlueState>; set: ReturnType<typeof createExtras>['set']; take: ReturnType<typeof installBlue>['take'] } } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'> & { /** A POST with `{}` on haszno.com with the main window's sign-in. */ post(path: string): Promise<Response> }, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; watch(w: BrowserWindow): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; moved(): void; busy(asked?: boolean): boolean; dispose(): void; look(): Look; setLook(v: Look): void; blue: { state(): Promise<BlueState>; set: ReturnType<typeof createExtras>['set']; take: ReturnType<typeof installBlue>['take'] } } {
   let view: WebContentsView | null = null
   let host: BrowserWindow | null = null
   let detached: BrowserWindow | null = null
@@ -100,11 +100,12 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
   const usage = installUsage(main, terminals.claudeUsage)
-  const credits = installCredits(main, { get: haszno.get, openPage: (p) => ctx.navigate(ctx.appOrigin + p), onAccountChange: ctx.onAccountChange, onPageLoad: (listener) => {
+  const signedIn = { onAccountChange: ctx.onAccountChange, onPageLoad: (listener: () => void) => {
     const page = ctx.getWindow()?.webContents
     page?.on('did-navigate', listener)
     return () => void page?.removeListener('did-navigate', listener)
-  } })
+  } }
+  const credits = installCredits(main, { ...signedIn, get: haszno.get, openPage: (p) => ctx.navigate(ctx.appOrigin + p) })
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
   const extras = createExtras(main, path.join(userDataDir, 'blue'), {
@@ -141,7 +142,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       }
     }
   })
-  const blue = installBlue(main, { app, projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, appFolders: terminals.folders, command: path.join(ctx.assetsDir, 'blue-cli.sh'),
+  const blue = installBlue(main, { app, credits: { ...signedIn, post: haszno.post, origin: ctx.appOrigin, spent: credits.refresh }, projects: () => repos.projects.list(), usage, extra: extras, access, find: findProgram, attach: terminals.attach, isRunning: terminals.isRunning, appShells: terminals.shells, appFolders: terminals.folders, command: path.join(ctx.assetsDir, 'blue-cli.sh'),
     code: () => electronApp?.isPackaged && process.env.APPIMAGE && process.env.APPDIR && process.execPath.startsWith(`${process.env.APPDIR}/`) // not inherited from another AppImage
       ? { exec: process.env.APPIMAGE, script: 'app.asar/dist/blue-code/main.js', launcher: process.env.APPIMAGE }
       : { exec: process.execPath, script: path.join(ctx.assetsDir, '..', 'dist', 'blue-code', 'main.js'), launcher: electronApp?.isPackaged ? process.execPath : null }, eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })

@@ -14,6 +14,7 @@ import { followKept, toKeep } from './notes'
 import { Levels, More } from './Levels'
 import { Fold, Pill, Tile } from './marks'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
+import { PayerChoice } from './Credits'
 import { Btn, CopyLine, IconBtn, type OnError } from './parts'
 import { FixSites } from './FixSites'
 import { Group, Setting } from './SettingRow'
@@ -46,11 +47,11 @@ export function Settings({ state, shop, at, onClose, onError }: { state: BlueSta
       {state.supported && <Levels state={state} onError={onError} />}
       <FixSites list={state.sites ?? []} onError={onError} />
     </>,
-    model: () => <Thinking state={state} onError={onError} />,
+    model: () => <><PayerChoice state={state} onError={onError} /><Thinking state={state} onError={onError} /></>,
     machine: () => <MachineSwitch state={state} onError={onError} />,
     phone: () => <PhoneSwitch state={state} onMachine={() => open('machine')} onError={onError} />,
     daily: () => <Group>
-      <Setting icon={<Sunrise />} name="Reggeli átnézés" line="BLUE minden reggel magától átnézi (holnaptól, a Claude-keretedből, ha fut az app)"
+      <Setting icon={<Sunrise />} name="Reggeli átnézés" line={`BLUE minden reggel magától átnézi (holnaptól, a ${state.credits?.on ? 'Haszno-kreditedből' : 'Claude-keretedből'}, ha fut az app)`}
         on={state.daily} disabled={!state.supported} onChange={(on) => void api.blue.daily(on, shop).catch(onError)} />
       <Setting icon={<Moon />} name="Ne aludjon el a gép, amíg BLUE dolgozik" line="A képernyő közben kikapcsolhat. Akkumulátorról nem tartja ébren a gépet, és ha lehajtod a laptop fedelét, az így is elalszik."
         on={state.awake} disabled={!state.supported} onChange={(on) => void api.blue.awake(on).catch(onError)} />
@@ -120,16 +121,16 @@ function Thinking({ state, onError }: { state: BlueState; onError: OnError }) {
   const set = (brain: BlueState['brain']): void => { setChosen(brain); void api.blue.brain(brain).catch((err) => { setChosen(null); onError(err) }) }
   return <>
     <div className="px-1 text-muted-foreground">
-      <p>Ezzel dolgozik BLUE és a webes csapata. A választásod a következő új beszélgetéstől él, a mostanit nem zavarja meg.</p>
-      <Fold label="Részletek"><p>A gép többi ügynöke a saját beállításával fut tovább. Az itt írt verziókhoz friss Claude Code kell: egy régebbi az általa ismert legújabbat indítja.</p></Fold>
+      <p>Ezzel a modellel dolgozik BLUE és a webes csapata. A választásod a következő új beszélgetéstől él, a mostanit nem zavarja meg.</p>
+      <Fold label="Részletek"><p>{state.credits?.on ? 'Haszno-kredittel a BLUE által a gépen indított Claude-ügynökök is ezzel a modellel dolgoznak, a többi a saját beállításával fut tovább.' : 'A gép többi ügynöke a saját beállításával fut tovább.'} Az itt írt verziókhoz friss Claude Code kell: egy régebbi az általa ismert legújabbat indítja.</p></Fold>
     </div>
     <Group title="Claude modell">{MODELS.map((m) => <label key={m} className="relative flex min-h-15 cursor-pointer items-center gap-3 px-4 py-2.5 hover:bg-secondary/50">
       <input type="radio" name="look-model" checked={m === model} onChange={() => set({ model: m, effort })} aria-label={m === RECOMMENDED.model ? `${MODEL_WORD[m]}, ajánlott` : MODEL_WORD[m]} aria-describedby={`model-${m}`} className="absolute inset-0 m-0 cursor-pointer appearance-none rounded-2xl" />
       <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2 text-read font-medium">{MODEL_WORD[m]}{m === RECOMMENDED.model && <Pill tone="wait">Ajánlott</Pill>}</span>
-        <span id={`model-${m}`} className="mt-0.5 block text-muted-foreground">{MODEL_ABOUT[m]}</span></span>
+        <span id={`model-${m}`} className="mt-0.5 block text-muted-foreground">{m === 'own' && state.credits?.on ? 'Haszno-kredittel ilyenkor is az ajánlott modellel indul.' : m === 'sonnet' && state.credits?.on ? 'Gyorsabb, és lassabban fogy tőle a kredited.' : MODEL_ABOUT[m]}</span></span>
       {m === model && <Check aria-hidden className="size-5 shrink-0 text-identity-fg motion-safe:animate-pop" />}
     </label>)}</Group>
-    {model !== 'own' && <Group title="Gondolkodás"><Pick icon={<Workflow />} label="Mennyit gondolkodjon" line="Minél magasabb, annál alaposabb, de lassabb is, és hamarabb fogy tőle a Claude-kereted.">
+    {model !== 'own' && <Group title="Gondolkodás"><Pick icon={<Workflow />} label="Mennyit gondolkodjon" line={`Minél magasabb, annál alaposabb, de lassabb is, és hamarabb fogy tőle a ${state.credits?.on ? 'kredited' : 'Claude-kereted'}.`}>
       <Choice label="Mennyit gondolkodjon" name="effort" value={effort} options={EFFORTS} words={EFFORT_WORD} best={RECOMMENDED.effort} onChange={(e) => set({ model, effort: e })} /></Pick></Group>}
   </>
 }
@@ -173,11 +174,12 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
           state.machineFree
             ? 'A „Kérdezés nélkül irányíthat” is be van kapcsolva, így az ügynök indítását sem kell jóváhagynod. Tervnél, más cue-profilnál, telefonos üzenet és bolti adat után továbbra is kérdez.'
             : 'Az ügynök indítását így is te hagyod jóvá. Ha azt sem szeretnéd, kapcsold be fent a „Kérdezés nélkül irányíthat” kapcsolót is.',
-          'Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik.']}
+          'Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik.',
+          ...(state.credits?.on ? ['Most nincs hatása, mert BLUE Haszno-kredittel dolgozik.'] : [])]}
         on={state.machineAccounts} disabled={!state.account} onChange={(on) => void api.blue.machineAccounts(on).catch(onError)} />
       <Setting icon={<MessageCircleQuestion />} name="Válaszol az ügynökök kérdéseire" line="Ha egy ügynököd kérdez, és egy percig nem felelsz neki, BLUE válaszol helyetted a céljaid szerint."
         points={['Ami a te döntésed (pénz, kulcs, fiók, törlés, éles kiadás, ügyfélnek küldött üzenet, engedélykérés), vagy amiben nem biztos, arra nem felel: arról értesítést kapsz itt, és ha a telefonos elérés be van kapcsolva, a telefonodon is.',
-          'Minden válaszát látod a „Gépem” oldalon.', 'Csak akkor megy, ha fut az app, és a Claude-keretedből fogyaszt.']}
+          'Minden válaszát látod a „Gépem” oldalon.', `Csak akkor megy, ha fut az app, és a ${state.credits?.on ? 'Haszno-kreditedből' : 'Claude-keretedből'} fogyaszt.`]}
         on={state.machineAnswers} onChange={(on) => void api.blue.machineAnswers(on).catch(onError)}>
         {state.machineAnswers && <Goals saved={state.goals} onError={onError} />}
       </Setting>

@@ -8,6 +8,7 @@ import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
 import { BlueMark, moodOf } from './BlueMark'
 import { Answer, Bubble, COLUMN, Opened, Past, Steps, Under, type Now } from './Conversation'
+import { CreditTrouble } from './Credits'
 import { Pill } from './marks'
 import { clock, hasChanges, whoName } from './model'
 import { Offers } from './Offer'
@@ -133,7 +134,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                       {summary && <Under text={summary} time={lastClock(run)} />}
                       <div className="flex flex-wrap items-center gap-2 empty:hidden"><ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} /></div>
                     </div>}
-                    {last && finished && <div className="-my-2"><Spent spent={run.spent} /></div>}
+                    {last && finished && <div className="-my-2"><Spent spent={run.spent} credits={run.credits} /></div>}
                     {last && !now && <Stands word={stands.word} tone={stands.tone} mark={<BlueMark mood={mood} className="size-5 shrink-0" />} />}
                   </article>
                 </div>
@@ -159,6 +160,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
       {!past && !state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}
       {!alive && !unborn && <p role="alert" className="rounded-2xl bg-pill-bad px-4 py-3 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
+      {!past && <CreditTrouble state={state} onError={onError} />}
       {!past && <Limit text={state.limit} />}
       {!past && <ContextLine context={state.context} />}
       {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1} commands={() => api.blue.commands(null)}

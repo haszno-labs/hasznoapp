@@ -56,7 +56,7 @@ export interface Need { title: string; text: string; copy?: string; connect?: st
 export function missing(s: BlueState): Need | null {
   if (!s.supported) return { title: 'Windowson még nem megy', text: 'BLUE csapata tmux-panelekben dolgozik, ez egyelőre Linuxon és macOS-en érhető el.' }
   if (!s.tmux) return { title: 'Hiányzik a tmux', text: 'Ez nyitja a paneleket. Linuxon ezzel telepítheted, macOS-en: brew install tmux.', copy: 'sudo apt install tmux' }
-  if (!s.claude) return { title: 'Hiányzik a Claude Code', text: 'BLUE és a csapata a saját Claude-előfizetéseddel dolgozik.', copy: 'curl -fsSL https://claude.ai/install.sh | bash' }
+  if (!s.claude) return { title: 'Hiányzik a Claude Code', text: `BLUE és a csapata ezzel dolgozik, ${s.credits?.on ? 'Haszno-kreditből' : 'a saját Claude-előfizetéseddel vagy Haszno-kreditből'}.`, copy: 'curl -fsSL https://claude.ai/install.sh | bash' }
   if (s.access === 'none' && s.keyTrouble === 'revoked') return { title: 'Kösd össze újra a Haszno-fiókoddal', text: 'A Haszno visszavonta ennek a gépnek a kulcsát: megváltozott a jelszavad, vagy leválasztottad a gépet. ' + keptOrNot(s), connect: 'Összekötés újra' }
   if (s.access === 'none' && s.keyTrouble === 'unreadable') return { title: 'A Haszno-kulcs nem olvasható', text: 'A rendszer kulcstartója nem adja ki. Oldd fel a kulcstartót, és nyisd meg újra ezt az oldalt. Ha így sem megy, kösd össze újra: a mostani kulcsfájlt az app félreteszi, ha a rendszer engedi. ' + keptOrNot(s), connect: 'Összekötés újra' }
   if (s.access === 'none') return { title: 'Kösd össze a Haszno-fiókoddal', text: 'BLUE így éri el a webshopod. A kulcs ezen a gépen, titkosítva marad, az ügynökök nem látják.', connect: 'Összekötés' }

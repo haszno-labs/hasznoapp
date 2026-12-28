@@ -56,7 +56,7 @@ const RETRIES = / · (?:retrying(?:…|\.{3}| in \d| once\b|, waiting\b)|will re
 const NETWORK = /connection|network|\bE(?:CONN|NOTFOUND|AI_AGAIN|TIMEDOUT|HOSTUNREACH|NETUNREACH|PIPE)|timed? ?out|unable to connect|fetch failed|socket|certificate|\b(?:SSL|TLS|DNS)\b|no response|waiting for api/i
 export const RETRY_TOLD = 'A Claude több mint egy perce nem válaszol BLUE-nak'
 /** What the owner reads while Claude Code only tries again, and at which attempt it is (0: it does not say); null: it is not doing that. */
-export function retrying(screen: string): { attempt: number; text: string } | null {
+export function retrying(screen: string, /** BLUE works on Haszno credits. */ credits = false): { attempt: number; text: string } | null {
   const rows = screen.split('\n'), at = rows.map((l) => STATUS.test(l)).lastIndexOf(true)
   if (at < 0) return null
   // In a narrow panel it goes on in the next rows, indented by two.
@@ -67,9 +67,9 @@ export function retrying(screen: string): { attempt: number; text: string } | nu
   // What a server says goes no further: only its kind is told.
   const said = line.slice(0, sign.index), status = Number(/^(\d{3})\b/.exec(said)?.[1] ?? 0), again = 'A Claude Code magától újra és újra próbálkozik'
   const why = status === 401 || (!status && /\/login|authenticat|oauth/i.test(said))
-    ? `nem fogadja el a gépeden a Claude Code bejelentkezését. ${again}. Ha pár perc múlva sem megy tovább, jelentkezz be a gépnél (claude, majd /login), aztán írj BLUE-nak újra.`
+    ? credits ? `nem fogadja el BLUE Haszno-kulcsát. Állítsd le, és indíts új beszélgetést.` : `nem fogadja el a gépeden a Claude Code bejelentkezését. ${again}. Ha pár perc múlva sem megy tovább, jelentkezz be a gépnél (claude, majd /login), aztán írj BLUE-nak újra.`
     : status === 429 ? `most túl sok kérést kap. ${again}, neked most nincs dolgod vele.`
     : !status && NETWORK.test(said) ? `a géped most nem éri el, vagy akadozik a kapcsolat. ${again}. Nézd meg, van-e internet a gépen; ha van, várj pár percet.`
-    : `most hibát ad, vagy túlterhelt. ${again}, neked most nincs dolgod vele. Hogy náluk van-e hiba, a status.claude.com oldalon látod.`
+    : `most hibát ad, vagy túlterhelt. ${again}, neked most nincs dolgod vele.${credits ? '' : ' Hogy náluk van-e hiba, a status.claude.com oldalon látod.'}`
   return { attempt: Number(/ · attempt (\d+)\/\d/.exec(line)?.[1] ?? 0), text: `${RETRY_TOLD}: ${why}` }
 }

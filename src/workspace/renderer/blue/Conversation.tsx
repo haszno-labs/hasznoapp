@@ -153,7 +153,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
       <div className="-mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground">
         {how.endsWith('nézd át') ? <Pill tone="wait">{how}</Pill> : <span>{how}</span>}{changed && <><span aria-hidden>·</span><span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{changed}</span></>}
       </div>
-      <div className="-mt-3"><Spent spent={run.spent} /></div>
+      <div className="-mt-3"><Spent spent={run.spent} credits={run.credits} /></div>
     </div>
     <p className="border-t border-border pt-3 text-xs text-muted-foreground">Ez egy korábbi beszélgetés, csak olvasható.</p>
   </div>

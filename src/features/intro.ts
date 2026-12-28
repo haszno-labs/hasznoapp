@@ -46,7 +46,7 @@ window.show=(v)=>{
     $('printers').replaceChildren(...[['','Maradjon a mentés, kérdezzen'],...v.label.printers].map(([value,text])=>el('label',{className:'row'},el('span',{text}),el('input',{type:'radio',name:'printer',value,checked:value===v.label.chosen,on:{change:()=>set('label',value)}}))));
     if(keep){const c=document.querySelector('[name=printer]:checked');if(c)c.focus();}}
   if(v.blue){const b=v.blue;
-    $('blueText').textContent=b.supported?(b.needs.every((x)=>x[1])?'A saját Claude-előfizetéseddel dolgozik a boltodon. Minden megvan hozzá.':'A saját Claude-előfizetéseddel dolgozik a boltodon. Ez kell hozzá:'):'BLUE csapatához Linux vagy macOS kell. Windowson az oldalsó panelje használható: Súgó, majd BLUE.';
+    $('blueText').textContent=b.supported?(b.needs.every((x)=>x[1])?'A saját Claude-előfizetéseddel vagy Haszno-kredittel dolgozik a boltodon. Minden megvan hozzá.':'A saját Claude-előfizetéseddel vagy Haszno-kredittel dolgozik a boltodon. Ez kell hozzá:'):'BLUE csapatához Linux vagy macOS kell. Windowson az oldalsó panelje használható: Súgó, majd BLUE.';
     $('blueNeeds').replaceChildren(...b.needs.map(([text,ok])=>el('li',{style:'padding:8px 0'},(ok?'✓ ':'')+text,ok?null:el('span',{className:'muted',text:' – még hiányzik'}))));
     $('team').hidden=!b.supported;$('phone').hidden=!b.phone;if(b.phone&&!drawn){drawn=true;$('qr').append(qr(b.phone));$('address').textContent=b.phone.address;}
   }else $('blueText').textContent='Megnézzük, mi van meg…';
