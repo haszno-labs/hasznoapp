@@ -4667,11 +4667,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       for (const a of await m.list()) if (a.own && a.state === 'working') await stopOne(m, a.id, stopped)
     } catch (err) { main.log('blue: level', err) }
   }
-  /** One that has only just got its task may not look like working yet. A second Esc would be another key to Claude Code. */
+  /** One that has only just got its task may not look like working yet, and one look may fail: no key has gone then. A second Esc would be another key to Claude Code. */
   async function stopOne(m: Machine, id: string, stopped: Set<string>, looks = 1): Promise<void> {
     for (; !stopped.has(id); looks--) {
       try { await m.interrupt(id); stopped.add(id) } catch (err) {
-        if (looks <= 1 || whyOf(err) !== 'idle') return main.log('blue: level', err)
+        if (looks <= 1 || !['idle', 'unseen'].includes(whyOf(err) ?? '')) return main.log('blue: level', err)
         await new Promise((done) => setTimeout(done, 1000).unref())
       }
     }

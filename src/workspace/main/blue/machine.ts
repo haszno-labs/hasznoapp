@@ -493,7 +493,7 @@ export function createMachine(deps: MachineDeps): Machine {
     return (await Promise.all(sockets.map(async (server) => {
       const out = await tmux(server, ['list-panes', '-a', '-F', ['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP)]).catch((err: unknown) => {
         // A socket without a server is left behind after a restart: nobody is there.
-        if (/no server running|\((?:No such file or directory|Connection refused)\)/.test(err instanceof Error ? err.message : '')) return ''
+        if (NO_SERVER.test(String(err))) return ''
         throw err
       })
       return out.split('\n').flatMap((line) => {
@@ -689,7 +689,8 @@ export function createMachine(deps: MachineDeps): Machine {
       return shownOf(await capture(server, pane)).split('\n').filter(Boolean).slice(-60).join('\n')
     },
     async waiting(missed) {
-      const found = await Promise.all((await panels(missed)).map(async (a): Promise<BlueWaiting[]> => {
+      const all = await panels(missed).catch((err) => { if (!missed) throw err; missed.add('ps'); return [] })
+      const found = await Promise.all(all.map(async (a): Promise<BlueWaiting[]> => {
         const { server, pane } = split(a.id)
         const screen = await capture(server, pane).catch(() => { missed?.add(server); return '' }), w = wants(screen)
         if (!w) return []

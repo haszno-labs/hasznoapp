@@ -12,6 +12,7 @@ import { ALL_TOOLS } from './all-tools.test'
 import { ok } from './gate'
 import { createLevelChange, YES_MS } from './level-change'
 import { BLUE_TEAM_TOOLS, isTeamTool, MACHINE_TOOLS, parseSaved, TERMINAL_TOOLS, WORKER_TEAM_TOOLS } from './logic'
+import { because } from './sent'
 import { taskId } from './far'
 import { mayGoFree, needsOwner } from './needs-owner'
 import { agent, repoIn, rig, settle, skip, until, type Rig } from './rig.test'
@@ -312,6 +313,24 @@ test('while a lower level still stops the agents nothing goes out any more, and 
     assert.deepEqual(r.did('interrupt').map((c) => c[1]).sort(), [agent(3).id, made.id].sort(), to)
     r.knobs.late = false
   }
+}))
+
+test('a start under way is stopped on „look” also when the first looks at its panel fail', { skip }, (t) => rig(t, false, async (r) => {
+  await level(r, 'free')
+  r.knobs.agents = []
+  let go = (): void => undefined, reads = 0
+  r.knobs.hold = new Promise((done) => { go = done })
+  r.knobs.late = true
+  const under = r.tool('start_machine', { kind: 'claude', folder: repoIn(r), name: 'elso', task: 'Javítsd ki a gombot' })
+  await until(t, () => r.did('open').length === 1)
+  const lowered = r.call('blue.level', 'look')
+  await until(t, async () => (await r.state()).looksOnly)
+  // Three times, more often than the switch itself looks; what waits for the start has to go on. Each failure is read twice.
+  Object.defineProperty(r.knobs, 'refusal', { get: () => ++reads <= 6 ? because('unseen', new Error('tmux does not answer')) : undefined })
+  go()
+  await Promise.all([lowered, under])
+  await until(t, () => r.did('interrupt').length > 0)
+  assert.deepEqual([reads, r.did('interrupt').map((c) => c[1])], [7, [r.knobs.agents[0]!.id]])
 }))
 
 test('a member of the team whose start is under way does not begin on „look”', { skip }, (t) => rig(t, false, async (r) => {

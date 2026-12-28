@@ -192,6 +192,10 @@ test('a tmux that gives no answer hides whether the agent runs; one that has end
     for (const p of [m.choose(id, '1', open.text), m.interrupt(id)]) await assert.rejects(p, (err: unknown) => whyOf(err) === 'unseen' && staysOpen(err))
     const missed = new Set<string>()
     assert.deepEqual([await m.waiting(missed), [...missed]], [[], ['default']])
+    const noPs = createMachine({ tmux, fcc: null, env: { PATH: box }, ownSocket: 'haszno-blue', socketDir: sockets })
+    missed.clear()
+    assert.deepEqual([await noPs.waiting(missed), [...missed]], [[], ['ps']])
+    await assert.rejects(noPs.waiting())
     writeFileSync(fails, '')
     // Nothing was pressed: the question still stands there.
     assert.equal((await m.prompt(id))!.text, open.text)
