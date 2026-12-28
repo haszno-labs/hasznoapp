@@ -84,7 +84,7 @@ import { BLOG_SAVED, madeDrafts, waitsForLook } from '../../timed-drafts'
 import { mayDraft, scheduledGoal, type Schedule } from './schedule'
 import { isStoreId, NAME_SLUG, NO_SHOP, NO_SHOP_PROMPT, noDraft, ofNoShop, shopNote, slugNamed, storePrompt, storesIn } from './store'
 import { attachArgs, createPanels, Unanswered, type Panels } from './tmux'
-import { createTrees, DirtyTree, shortName, type MadeTree } from './tree'
+import { createTrees, DirtyTree, oldStart, oldStartLine, shortName, type MadeTree } from './tree'
 import { isBusy, startAsk } from './waiting'
 import { createWatch } from './watch'
 import { createWork, forBlue, noTree, placeIn, type Stand } from './work'
@@ -172,9 +172,9 @@ const farName = (a: MachineAgent): string => `${a.kind === 'claude' ? 'Claude Co
 const farSpace = (id: number | string): string => `ügynök-böngésző, ${id}. ablak`
 /** The collision warning without the names, which are other agents' own words. */
 const CROWDED = ' Figyelem: ebben a mappában már dolgozik valaki.'
-/** A new work tree begins with the last commit, and the folder it is made from has more than that. */
-const LEFT = ' Ami a mappádban nincs commitolva, az ott marad: az új munkafa az utolsó commitból indul.'
-const LEFT_TOLD = 'Note: the folder has uncommitted changes. They stay there; a new work tree begins with the last commit. If the task needs them, tell the owner.'
+/** A new work tree begins with the newest main (or the last commit), and the folder it is made from has more than that. */
+const LEFT = ' Ami a mappádban nincs commitolva, az ott marad, az új munkafába nem kerül be.'
+const LEFT_TOLD = 'Note: the folder has uncommitted changes. They stay there; a new work tree does not have them. If the task needs them, tell the owner.'
 /** The agent works in the owner's own folder: BLUE wants it so, or no work tree can be made of it. */
 const IN_FOLDER = ' Figyelem: közvetlenül a te mappádban dolgozna, nem külön munkafában.'
 const DIRECT_TOLD = 'It works directly in the owner\'s own folder, on the branch that is checked out there: do not have it commit unless the owner asks for that.'
@@ -1254,7 +1254,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         throw new UserError(`Its own work tree could not be made.${asked ? '' : ' With ownTree: false it would work in the folder itself.'}`)
       })
       const at = !tree ? folder : asked ? tree.path : placeIn(tree)
-      if (tree && era === began) note('app', 'owner', `Saját munkafa készült (${name}): ${tree.path}`)
+      if (tree && era === began) note('app', 'owner', `Saját munkafa készült (${name}): ${tree.path}${tree.old ? `.${oldStart(tree)}` : ''}`)
       const mark = await (await checker()).mark(atHome(at))
       if (era !== began) {
         // Made just now, and no agent was opened in it.
@@ -1279,7 +1279,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         tellAccount(name, use)
         follow(a.id, `${name} (${at})`, 2)
       }
-      return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}.${inFolder ? ` ${noTree(stands)?.line ?? ''} ${DIRECT_TOLD}`.replace(/ +/g, ' ') : ''} You will be told once when it stops working; do not poll.`
+      return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}.${tree ? oldStartLine(tree) : ''}${inFolder ? ` ${noTree(stands)?.line ?? ''} ${DIRECT_TOLD}`.replace(/ +/g, ' ') : ''} You will be told once when it stops working; do not poll.`
     // A rule of the owner covers a plain start only, one in the owner's own folder that BLUE wants there never, and none where git did not say how it stands.
     }), asked || direct || profile || (account && !anyAccount()) || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { masks: true, title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, profile || (account && !anyAccount()) ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
   }
@@ -1636,7 +1636,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         throw new UserError('Its own work tree could not be made.')
       })
       treeOf.set(s, tree)
-      if (era === began) note('app', 'owner', `Saját munkafa készült (${s.name}): ${tree.path}`)
+      if (era === began) note('app', 'owner', `Saját munkafa készült (${s.name}): ${tree.path}${tree.old ? `.${oldStart(tree)}` : ''}`)
     }
     const folder = !tree ? s.folder : madeOf.get(s)?.asked === false ? placeIn(tree) : tree.path
     const mark = await (await checker()).mark(atHome(folder))
@@ -1699,7 +1699,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   const flows = createWorkflows({
     find: () => deps.find('fcc-worker'), env: teamEnv(process.env), now, log: main.log, lookMs: deps.workflowMs,
-    tree: async (folder, name) => { const tree = await trees.create(atHome(folder), name); return { path: tree.path, at: placeIn(tree) } },
+    tree: async (folder, name) => { const tree = await trees.create(atHome(folder), name); if (tree.old) note('app', 'owner', `${name}:${oldStart(tree)}`); return { path: tree.path, at: placeIn(tree) } },
     tidy: async (tree) => (await works.clear(tree, await machine())).removed,
     get: () => run()?.workflow,
     set: (workflow) => patch({ workflow }),
@@ -1976,6 +1976,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       try {
         const main = (await repos().then((r) => r.place(site.folder)))?.main ?? null
         tree = await trees.create(site.folder, name, undefined, 'claude')
+        if (tree.old && era === began) note('app', 'owner', `${name}:${oldStart(tree)}`)
         const at = placeIn(tree), mark = await (await checker()).mark(at)
         if (!one.holds() || !tree.base) throw new UserError(GONE)
         const a = await openIn(m, { kind: 'claude', folder: at, name, task: `${task}${fixRules(tree.branch, main)}`, from: site.folder }, () => era === began && one.holds(), asks)

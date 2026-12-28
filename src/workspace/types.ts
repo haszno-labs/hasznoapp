@@ -171,8 +171,9 @@ export interface BlueWork {
   /** null: made by an app that did not write it down. */ madeAt: string | null
   /** closed: no agent is open in it. */ state: 'working' | 'waiting' | 'idle' | 'closed'
   /** The agent open in it, as in BlueMachineRow.id. */ agent: string | null
+  /** Said when GitHub could not be asked, so it began at an older main. */ oldStart?: string
   /** false: git has not answered yet, so the numbers say nothing. */ looked: boolean
-  /** Against the commit it began at, committed or not. */ added: number; removed: number; files: number
+  /** Against the commit it began at, or the main brought in since; committed or not. */ added: number; removed: number; files: number
   /** Files that are in no commit yet. */ uncommitted: number
   pull: BlueWorkPull | null
 }

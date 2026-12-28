@@ -181,6 +181,35 @@ test('the list says what stands in each tree against the commit it began at', { 
   assert.equal((await work().list([], LONG))[1]!.work.id, a.id)
 }))
 
+test('what came from main later is not the work of the agent, and work merged into main still is', { skip }, sandbox(async ({ box, repo, git, write, commit, trees, work }) => {
+  const origin = path.join(box, 'origin'), other = path.join(box, 'other')
+  git(box, 'clone', '-q', '--bare', repo, origin)
+  git(repo, 'remote', 'add', 'origin', origin)
+  git(repo, 'fetch', '-q', 'origin')
+  git(box, 'clone', '-q', origin, other)
+  const main = (file: string): void => { write(other, file, 'x\n'.repeat(500)); commit(other); git(other, 'push', '-q', 'origin', 'main'); git(repo, 'fetch', '-q', 'origin') }
+  const look = async (): Promise<number[][]> => (await work().list([], LONG)).map((w) => numbers(w.work))
+  const t = await trees.create(repo, 'Munka')
+  write(t.path, 'mine.txt', 'a\nb\n')
+  commit(t.path)
+  main('one.txt')
+  assert.deepEqual(await look(), [[2, 0, 1, 0]])
+  git(t.path, 'merge', '-q', '--no-edit', 'origin/main')
+  assert.deepEqual(await look(), [[2, 0, 1, 0]])
+  main('two.txt')
+  assert.deepEqual(await look(), [[2, 0, 1, 0]])
+  // Brought in without a commit of its own: nothing was done in this one.
+  const idle = await trees.create(repo, 'Semmi')
+  main('three.txt')
+  git(idle.path, 'merge', '-q', '--ff-only', 'origin/main')
+  assert.deepEqual(await look(), [[0, 0, 0, 0], [2, 0, 1, 0]])
+  // The work is merged into main.
+  git(other, 'fetch', '-q', repo, t.branch)
+  git(other, 'merge', '-q', '--no-ff', '--no-edit', 'FETCH_HEAD')
+  main('four.txt')
+  assert.deepEqual((await look())[1], [2, 0, 1, 0])
+}))
+
 test('trees of an older app are listed, and one whose folder is gone or another repository\'s is not', { skip }, sandbox(async ({ box, repo, file, git, write, commit, trees, work }) => {
   const old = await trees.create(repo, 'Kosár gomb')
   write(old.path, 'c.txt', '1\n2\n')

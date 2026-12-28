@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { createTrees, DirtyTree, shortName } from './tree'
+import { createTrees, DirtyTree, oldStart, shortName } from './tree'
 
 interface Box { box: string; repo: string; file: string; env: NodeJS.ProcessEnv; git: (cwd: string, ...args: string[]) => string; trees: ReturnType<typeof createTrees> }
 
@@ -254,6 +254,61 @@ test('a tree built on another begins with its commits, and not past its uncommit
   git(first.path, 'commit', '-q', '-m', 'work')
   const second = await trees.create(repo, 'három', first)
   assert.ok(existsSync(path.join(second.path, 'b.txt')))
+}))
+
+/** origin is one commit ahead of the folder, which has not heard of it. */
+function behind({ box, repo, git }: Box, branch = 'main'): { origin: string; newest: string } {
+  const origin = path.join(box, 'origin'), other = path.join(box, 'other')
+  git(box, 'clone', '-q', '--bare', repo, origin)
+  if (branch !== 'main') { git(origin, 'branch', branch, 'main'); git(origin, 'symbolic-ref', 'HEAD', `refs/heads/${branch}`) }
+  git(repo, 'remote', 'add', 'origin', origin)
+  git(repo, 'fetch', '-q', 'origin')
+  if (branch !== 'main') git(repo, 'remote', 'set-head', 'origin', branch)
+  git(box, 'clone', '-q', origin, other)
+  writeFileSync(path.join(other, 'new.txt'), 'x\n')
+  git(other, 'add', '-A')
+  git(other, 'commit', '-q', '-m', 'newer')
+  git(other, 'push', '-q', 'origin', `HEAD:${branch}`)
+  return { origin, newest: git(other, 'rev-parse', 'HEAD').trim() }
+}
+
+for (const branch of ['main', 'fejlesztes']) test(`a tree begins at the newest ${branch} of the remote, also from a folder that is behind and has changes`, sandbox(async (s) => {
+  const { repo, git, trees } = s
+  const { newest } = behind(s, branch)
+  writeFileSync(path.join(repo, 'a.txt'), 'mine\n')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'only here')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  const made = await trees.create(repo, 'friss')
+  assert.deepEqual([made.base, made.old, git(made.path, 'rev-parse', 'HEAD').trim(), existsSync(path.join(made.path, 'new.txt'))], [newest, undefined, newest, true])
+  // The folder itself is as it was.
+  assert.deepEqual([git(repo, 'rev-parse', 'HEAD'), readFileSync(path.join(repo, 'a.txt'), 'utf8')], [head, 'mine\n'])
+  // A step that builds on another still begins with that one's commits.
+  git(made.path, 'commit', '-q', '--allow-empty', '-m', 'step')
+  const next = await trees.create(repo, 'ra', made)
+  assert.deepEqual([next.base, next.old], [git(made.path, 'rev-parse', 'HEAD').trim(), undefined])
+}))
+
+test('without a network a tree begins at the last downloaded main, and says so', sandbox(async (s) => {
+  const { repo, git, trees } = s
+  const { origin } = behind(s)
+  git(repo, 'fetch', '-q', 'origin')
+  const last = git(repo, 'rev-parse', 'origin/main').trim()
+  rmSync(origin, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  const made = await trees.create(repo, 'offline')
+  assert.equal(made.base, last)
+  assert.notEqual(made.base, git(repo, 'rev-parse', 'HEAD').trim())
+  assert.match(made.old!.day, /^\d{4}-\d\d-\d\d$/)
+  assert.match(oldStart(made), /nem sikerült letölteni, ezért a legutóbb letöltött main az alapja/)
+  assert.equal((await trees.list())[0]!.old!.main, 'main')
+}))
+
+test('nothing is downloaded where the folder\'s own config names a program for it', sandbox(async (s) => {
+  const { box, repo, git, trees } = s
+  behind(s)
+  const last = git(repo, 'rev-parse', 'origin/main').trim()
+  git(repo, 'config', 'remote.origin.uploadpack', `echo ran > "${path.join(box, 'pack.marker')}"; git-upload-pack`)
+  const made = await trees.create(repo, 'gyanus')
+  assert.deepEqual([made.base, made.old?.main, existsSync(path.join(box, 'pack.marker'))], [last, 'main', false])
 }))
 
 test('only an untouched tree goes by itself', sandbox(async ({ git, repo, trees }) => {

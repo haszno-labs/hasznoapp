@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { unfinishedOperation } from './check'
-import { createSafeGit } from './collide'
+import { createSafeGit, type SafeGit } from './collide'
 import { cleanText, oneLine, visible } from './logic'
 import { repoAmong, walk } from './walk'
 
@@ -17,6 +17,7 @@ export interface Removed { removed: boolean; /** For the owner. */ text: string;
   /** …and each of them by name, for the owner to read before that yes. */ names?: string[] }
 /** A tree as it is written down. An older app wrote down less. */
 export interface MadeTree extends OwnTree { /** The repository's shared git folder and the folder git is asked from. */ common: string; root: string; /** The commit it began at. */ base?: string
+  /** GitHub could not be asked, so it began at what had been downloaded last: that branch, and the day of its last commit. */ old?: { main: string; day: string }
   /** What the work is called, when it began, and which program it was given to. */ name?: string; at?: string; kind?: 'claude' | 'codex'
   /** It was made for this folder of the repository, not for its top. */ below?: string
   /** The owner started it, so BLUE does not remove it. An older app did not write down who did. */ owners?: boolean }
@@ -34,6 +35,24 @@ const NAMED_MAX = 6, SHOWN_MAX = 200
 const clean = (file: string, max: number): string => oneLine(visible(cleanText(file, max))) || '?'
 const named = (files: readonly string[], more: (n: number) => string): string =>
   files.slice(0, NAMED_MAX).map((f) => clean(f, 120)).join(', ') + (files.length > NAMED_MAX ? more(files.length - NAMED_MAX) : '')
+
+/** A download that takes longer is given up, and the last one is used. */
+const FETCH_MS = 60_000
+/** The folder's own config could name a program for these, or send the download elsewhere. The owner's global config stays in force. */
+const STEERS = '^(core\\.(sshcommand|gitproxy|askpass)|credential\\..*|url\\..*|http\\..*|remote\\.origin\\.(uploadpack|vcs|proxy.*|promisor|partialclonefilter))$'
+
+/** The remote's default branch as a work tree of it knows it; null without one. */
+export async function mainOf(git: SafeGit, cwd: string): Promise<{ name: string; ref: string } | null> {
+  const prefix = 'refs/remotes/origin/'
+  const head = (await git.run(cwd, ['symbolic-ref', '--quiet', `${prefix}HEAD`], { ok: [1, 128] })).trim()
+  for (const ref of [head, `${prefix}main`, `${prefix}master`]) {
+    if (ref.startsWith(prefix) && (await git.run(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { ok: [1] })).trim()) return { name: ref.slice(prefix.length), ref }
+  }
+  return null
+}
+/** For the owner and for BLUE; '' when the tree began at the newest. */
+export const oldStart = (t: MadeTree): string => t.old ? ` A GitHubról most nem sikerült letölteni, ezért a legutóbb letöltött ${clean(t.old.main, 80)} az alapja (${t.old.day}).` : ''
+export const oldStartLine = (t: MadeTree): string => t.old ? ` The newest ${clean(t.old.main, 80)} could not be downloaded, so it began at the last downloaded one, of ${t.old.day}.` : ''
 
 export const shortName = (name: string): string =>
   name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24).replace(/^-+|-+$/g, '') || 'step'
@@ -94,12 +113,33 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
     return (await git.run(on.path, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
   }
 
+  /** Where new work begins: the newest commit of the remote's default branch, not what the folder happens to stand at. null: there is no such branch. */
+  async function newest(top: string): Promise<{ head: string; old?: MadeTree['old'] } | null> {
+    const main = await mainOf(git, top)
+    if (!main) return null
+    const fetched = async (): Promise<boolean> => {
+      const steered = (await git.run(top, ['config', '-z', '--show-scope', '--name-only', '--get-regexp', STEERS], { ok: [1] })).split('\0')
+      if (steered.some((scope, i) => i % 2 === 0 && (scope === 'local' || scope === 'worktree'))) return false
+      // FETCH_HEAD belongs to whoever works in the folder.
+      const args = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-auto-maintenance', '--no-recurse-submodules', 'origin', `+refs/heads/${main.name}:${main.ref}`]
+      const get = (): Promise<string> => git.run(top, args, { net: true, timeout: FETCH_MS })
+      // Another download of the same branch may hold it for a moment.
+      await get().catch((err: { stderr?: string }) => { if (/cannot lock ref/.test(err.stderr ?? '')) return get(); throw err })
+      return true
+    }
+    const fresh = await fetched().catch(() => false)
+    const [head, day] = (await git.run(top, ['log', '-1', '--no-show-signature', '--format=%H %cs', main.ref, '--'])).trim().split(' ') as [string, string]
+    return { head, ...(fresh ? {} : { old: { main: main.name, day } }) }
+  }
+
   async function create(folder: string, name: string, on?: OwnTree & { anyway?: boolean }, kind?: MadeTree['kind'], owners?: true): Promise<MadeTree> {
     const cwd = await realpath(folder)
     const top = await realpath((await git.run(cwd, ['rev-parse', '--show-toplevel'])).trim())
     const common = await commonOf(cwd)
     const root = path.basename(common) === '.git' ? path.dirname(common) : top
-    const head = (on ? await tipOf(on, top, common) : '') || (await git.run(top, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
+    const built = on ? await tipOf(on, top, common) : ''
+    const start = built ? null : await newest(top)
+    const head = built || start?.head || (await git.run(top, ['rev-parse', '--verify', '--quiet', 'HEAD'], { ok: [1] })).trim()
     if (!head) throw new Error('This repository has no commit yet, so no work tree can be made of it.')
     const off = await git.off(top)
     const short = shortName(name)
@@ -113,7 +153,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
       dir = await claim(path.join(path.dirname(root), `${path.basename(root)}-blue-${short}`))
       await git.run(top, [...off, 'worktree', 'add', '--quiet', '--no-checkout', '-b', branch, '--', dir, head], { hooks, timeout: 60_000 })
       added = true
-      const made: MadeTree = { path: await realpath(dir), branch, common, root, base: head, name: name.slice(0, 80), at: new Date().toISOString(), ...(kind ? { kind } : {}), owners: owners === true }
+      const made: MadeTree = { path: await realpath(dir), branch, common, root, base: head, ...(start?.old ? { old: start.old } : {}), name: name.slice(0, 80), at: new Date().toISOString(), ...(kind ? { kind } : {}), owners: owners === true }
       const below = path.relative(top, cwd)
       // Asked again inside the new tree: config can be included for one branch or one folder only.
       const inside = await git.off(made.path)
