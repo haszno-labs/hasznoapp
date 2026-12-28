@@ -16,7 +16,7 @@ import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
 import { typeSlash, type SlashTo } from './slash'
 import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
-import { as, because, whyOf } from './sent'
+import { as, because, FCC, whyOf } from './sent'
 
 export { hideSecrets }
 
@@ -58,12 +58,13 @@ export interface MachineDeps {
 }
 export interface Prompt { text: string; options: { key: string; label: string }[]; /** Auto mode's own question: its options are the app's (RUN_ONCE, LEAVE_IT). */ blocked?: true }
 export interface Machine extends Shells {
-  list(): Promise<MachineAgent[]>
+  /** missed: gets a word for each place that gave no answer, so that its agents are not taken for gone. */
+  list(missed?: Set<string>): Promise<MachineAgent[]>
   /** The folder every open panel stands in, whatever runs there. Throws when that is not known for certain, where list() just has fewer. */
   folders(): Promise<string[]>
   read(id: string): Promise<string>
   /** What the agents in the panels want from the owner. */
-  waiting(): Promise<BlueWaiting[]>
+  waiting(missed?: Set<string>): Promise<BlueWaiting[]>
   /** Brings an agent's panel to the front in the owner's own tmux. */
   show(id: string): Promise<void>
   /** The same agent still runs in that panel. Far quicker than list(): it looks at no screen and asks no fcc-worker. */
@@ -453,6 +454,9 @@ function inTurnOf<T>(key: string, work: () => Promise<T>): Promise<T> {
   return job
 }
 
+/** What tmux says where only a socket is left, or not even that, or a server without a session. */
+const NO_SERVER = /no server running on |error connecting to .*\((?:No such file or directory|Connection refused)\)|no current target/
+
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {
     const child = execFile(file, args, { env: deps.env, timeout: 8000, maxBuffer: 4_000_000, windowsHide: true }, (err, out) => err ? reject(err) : resolve(out))
@@ -466,12 +470,13 @@ export function createMachine(deps: MachineDeps): Machine {
   }
   const tmux = (server: string, args: string[], input?: string): Promise<string> => run(deps.tmux!, ['-u', '-S', path.join(dir, server), ...args], input)
 
-  async function panels(): Promise<MachineAgent[]> {
+  /** missed: gets the servers that gave no answer. One where tmux says that none runs is not missed: it has no panels. */
+  async function panels(missed?: Set<string>): Promise<MachineAgent[]> {
     if (!deps.tmux) return []
     const agentOf = agentsByProcess(await run('ps', ['-A', '-o', 'pid=,ppid=,stat=,args=']))
     const lists = await Promise.all(servers().map(async (server) => {
       // A socket without a server is left behind after a restart.
-      const out = await tmux(server, ['list-panes', '-a', '-F', PANE_FORMAT]).catch(() => '')
+      const out = await tmux(server, ['list-panes', '-a', '-F', PANE_FORMAT]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
       return out.split('\n').flatMap((line): MachineAgent[] => {
         const [pane, pid, dead, where, short, folder, own, title = ''] = tmuxFields(line)
         const agent = /^%\d+$/.test(pane) && dead === '0' ? agentOf(Number(pid)) : null
@@ -488,7 +493,7 @@ export function createMachine(deps: MachineDeps): Machine {
     return (await Promise.all(sockets.map(async (server) => {
       const out = await tmux(server, ['list-panes', '-a', '-F', ['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP)]).catch((err: unknown) => {
         // A socket without a server is left behind after a restart: nobody is there.
-        if (/no server running|\((?:No such file or directory|Connection refused)\)/.test(err instanceof Error ? err.message : '')) return ''
+        if (NO_SERVER.test(String(err))) return ''
         throw err
       })
       return out.split('\n').flatMap((line) => {
@@ -503,9 +508,15 @@ export function createMachine(deps: MachineDeps): Machine {
     const all = parseWorkers(await run(deps.fcc, ['status']))
     return [...all.filter((w) => w.state === 'running' || w.state === 'queued'), ...all.filter((w) => w.state !== 'running' && w.state !== 'queued').slice(-8)]
   }
+  /** The list this agent would be on. When it could not be read nobody knows whether the agent still runs: that is not 'gone'. */
+  async function listFor(id: string): Promise<MachineAgent[]> {
+    const missed = new Set<string>(), all = await (id.startsWith('fcc:') ? workers() : panels(missed)).catch(as('unseen'))
+    if (missed.has(split(id).server)) throw because('unseen', new Error('That panel cannot be looked at right now. Try later.'))
+    return all
+  }
   /** Only what is on the list right now, so an id can neither be made up nor carry an option or a path. */
   async function find(id: string): Promise<MachineAgent> {
-    const found = (await (id.startsWith('fcc:') ? workers() : panels())).find((a) => a.id === id)
+    const found = (await listFor(id)).find((a) => a.id === id)
     if (!found) throw because('gone', new Error('There is no such agent on this computer now. Look at list_machine again.'))
     return found
   }
@@ -520,11 +531,11 @@ export function createMachine(deps: MachineDeps): Machine {
     return ''
   }
   const capture = (server: string, pane: string): Promise<string> => tmux(server, ['capture-pane', '-p', '-J', '-S', '-60', '-t', pane])
+  const withState = (a: MachineAgent): Promise<MachineAgent> => lookAt(a).catch((err) => { if (whyOf(err) !== 'unseen') throw err; return { ...a, state: 'unknown' } })
   /** The screen says more than the title: a question, a permission, or work under way. */
-  async function withState(a: MachineAgent): Promise<MachineAgent> {
+  async function lookAt(a: MachineAgent): Promise<MachineAgent> {
     const { server, pane } = split(a.id)
-    const screen = await capture(server, pane).catch(() => null)
-    if (screen === null) return { ...a, state: 'unknown' }
+    const screen = await capture(server, pane).catch(as('unseen'))
     const state = wants(screen)?.kind ?? (busy(screen) ? 'working' : a.state)
     return { ...a, state: state === 'idle' && a.kind === 'claude' && a.pid && await notedBusy(a.pid, deps.env.HOME || homedir()) ? 'working' : state }
   }
@@ -555,7 +566,7 @@ export function createMachine(deps: MachineDeps): Machine {
       try {
         return await inPanel(id, async () => {
           if (!alive()) throw because('stopped', new Error(STOPPED))
-          const agent = await find(id).catch(as('unseen'))
+          const agent = await find(id)
           if (agent.kind === 'worker') {
             if (agent.state !== 'running') throw because('gone', new Error('This worker is not running.'))
             await run(deps.fcc!, ['msg', id.slice(4), message]).catch(as('unsure'))
@@ -666,7 +677,10 @@ export function createMachine(deps: MachineDeps): Machine {
 
   return {
     ...createShells({ env: deps.env, tmux: deps.tmux ? tmux : null, program: deps.tmux, socket: (server) => path.join(dir, server), servers, ownersSession, inTurn, hide: hideSecrets }),
-    list: async () => (await Promise.all([panels().then((all) => Promise.all(all.map(withState))).catch(() => []), workers().catch(() => [])])).flat(),
+    list: async (missed) => {
+      const none = (what: string) => (): MachineAgent[] => { missed?.add(what); return [] }
+      return (await Promise.all([panels(missed).then((all) => Promise.all(all.map(withState))).catch(none('ps')), workers().catch(none(FCC))])).flat()
+    },
     folders,
     async read(id) {
       const agent = await find(id)
@@ -674,10 +688,11 @@ export function createMachine(deps: MachineDeps): Machine {
       const { server, pane } = split(id)
       return shownOf(await capture(server, pane)).split('\n').filter(Boolean).slice(-60).join('\n')
     },
-    async waiting() {
-      const found = await Promise.all((await panels()).map(async (a): Promise<BlueWaiting[]> => {
+    async waiting(missed) {
+      const all = await panels(missed).catch((err) => { if (!missed) throw err; missed.add('ps'); return [] })
+      const found = await Promise.all(all.map(async (a): Promise<BlueWaiting[]> => {
         const { server, pane } = split(a.id)
-        const screen = await capture(server, pane).catch(() => ''), w = wants(screen)
+        const screen = await capture(server, pane).catch(() => { missed?.add(server); return '' }), w = wants(screen)
         if (!w) return []
         // Hidden on the screen itself: once its lines are taken apart, a broken key is not known any more.
         const hidden = wants(shownOf(screen)), text = hidden?.kind === w.kind ? hidden.text : hideOnScreen(w.text)
@@ -695,11 +710,11 @@ export function createMachine(deps: MachineDeps): Machine {
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
     },
-    same: async (to) => (await (to.kind === 'worker' ? workers() : panels())).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
+    same: async (to) => (await listFor(to.id)).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
     send,
     slash: (to, name, args, alive) => inTurnOf(`${dir} ${to.id} send`, () => inPanel(to.id, async () => {
-      const there = async (): Promise<MachineAgent | undefined> => (await panels()).find((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid)
-      const agent = await there().catch(as('unseen'))
+      const there = async (): Promise<MachineAgent | undefined> => (await listFor(to.id)).find((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid)
+      const agent = await there()
       if (!agent || agent.kind !== 'claude' || !agent.pid) throw because('gone', new Error('There is no such agent on this computer now.'))
       const { server, pane } = split(agent.id)
       await typeSlash({
@@ -791,7 +806,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
-      if ((await withState(agent)).state !== 'working') throw because('idle', new Error('It is not working right now; there is nothing to stop.'))
+      if ((await lookAt(agent)).state !== 'working') throw because('idle', new Error('It is not working right now; there is nothing to stop.'))
       if (!still(agent)) throw new Error(STOPPED)
       const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')
       const now = plain(await screen())
@@ -824,7 +839,7 @@ export function createMachine(deps: MachineDeps): Machine {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
-      const now = await promptOf(id, agent.kind, blocked)
+      const now = await promptOf(id, agent.kind, blocked).catch(as('unseen'))
       if (!now || now.text !== text || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
       if (!now.options.some((o) => o.key === key)) throw because('changed', new Error('There is no such option in this question.'))
       if (!still(agent)) throw because('stopped', new Error(STOPPED))
@@ -845,8 +860,8 @@ export function createMachine(deps: MachineDeps): Machine {
       // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
       const { server, pane } = split(id)
       if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')
-      const agent = (await panels()).find((a) => a.id === id)
-      if (agent && (await withState(agent)).state === 'working') throw because('works', new Error('It is still working. Stop it with interrupt_machine first.'))
+      const agent = (await listFor(id)).find((a) => a.id === id)
+      if (agent && (await lookAt(agent)).state === 'working') throw because('works', new Error('It is still working. Stop it with interrupt_machine first.'))
       await tmux(server, ['kill-pane', '-t', pane])
     })
   }

@@ -10,6 +10,7 @@ import { MESSAGE, STANDS_MS, taskId, WATCHED_MS, type FarQuestion } from './far'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import { hideSecrets, notSure, PanelBusy, type Machine, type MachineAgent } from './machine'
 import { namesPlace, outwardName } from './outward'
+import { orUnseen } from './sent'
 
 /** Memory is short: every space kept open is a page in the browser. */
 export const LOGINS_MAX = 3
@@ -213,7 +214,8 @@ export function createLogins(deps: LoginDeps) {
     try {
       if (w.agent) {
         const m = await deps.machine()
-        if (!(await m.list()).some((a) => isAgent(w, a))) throw new UserError('Ez az ügynök most nincs ott. Nézd meg a gépnél.')
+        const missed = new Set<string>()
+        if (!(await m.list(missed)).some((a) => isAgent(w, a))) throw new UserError(orUnseen(missed, 'Ez az ügynök most nincs ott. Nézd meg a gépnél.', 'message'))
         await m.send(w.agent.id, MESSAGE + say(w), may)
       } else {
         if (!may()) throw new UserError('Közben kikapcsoltad.')

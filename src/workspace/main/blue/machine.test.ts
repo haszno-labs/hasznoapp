@@ -372,6 +372,11 @@ test('where the panels stand is known for all of them, or it is an error', { ski
     writeFileSync(broken, '#!/bin/sh\necho "out of memory" >&2\nexit 1\n')
     chmodSync(broken, 0o755)
     await assert.rejects(at(sockets, broken))
+    // Nor is anybody where a server runs without a session.
+    on('set', '-g', 'exit-empty', 'off')
+    on('kill-session', '-t', 'a')
+    assert.deepEqual(await at(sockets), [])
+    on('new-session', '-d', '-s', 'a', 'cat')
     // The socket of a server that has ended stays behind. While it is ending the answer is still an error.
     process.kill(Number(on('display-message', '-p', '#{pid}')), 'SIGKILL')
     let left: unknown

@@ -171,3 +171,77 @@ test('the reasons as real panels and fcc-worker give them', { skip: tmux ? false
     rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
+
+test('a tmux that gives no answer hides whether the agent runs; one that has ended does not', { skip: tmux ? false : 'no tmux here' }, async () => {
+  const box = mkdtempSync(path.join(tmpdir(), 'hs-')), sockets = path.join(box, 's'), fails = path.join(box, 'fails')
+  mkdirSync(sockets, { mode: 0o700 })
+  const program = (name: string, body: string): string => { const f = path.join(box, name); writeFileSync(f, `#!/bin/sh\n${body}\n`); chmodSync(f, 0o755); return f }
+  const asks = program('claude', `printf '${'─'.repeat(40)}\\n Bash command\\n   ls\\n Do you want to proceed?\\n ❯ 1. Yes\\n   2. No\\n'; read -r l`)
+  // Fails with the command whose name stands in the file.
+  const shaky = program('tmux', `if [ -s '${fails}' ]; then case "$*" in *"$(cat '${fails}')"*) echo 'server exited unexpectedly' >&2; exit 1;; esac; fi\nexec '${tmux}' "$@"`)
+  const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8' })
+  try {
+    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '30', '-c', box, asks)
+    const m = createMachine({ tmux: shaky, fcc: null, env: { PATH: process.env.PATH ?? '' }, ownSocket: 'haszno-blue', socketDir: sockets })
+    for (let i = 0; i < 100 && !on('capture-pane', '-p', '-t', '%0').includes('2. No'); i++) await new Promise((done) => setTimeout(done, 100))
+    const id = 'tmux:default:%0', to = (await m.list())[0]!, open = (await m.prompt(id))!
+    const whys = async (): Promise<unknown[]> => Promise.all([m.send(id, TOLD), m.same(to), m.interrupt(id), m.choose(id, '1', open.text)].map((p) => p.then((x) => x ?? null, whyOf)))
+    writeFileSync(fails, 'list-panes')
+    assert.deepEqual(await whys(), ['unseen', 'unseen', 'unseen', 'unseen'])
+    writeFileSync(fails, 'capture-pane')
+    for (const p of [m.choose(id, '1', open.text), m.interrupt(id)]) await assert.rejects(p, (err: unknown) => whyOf(err) === 'unseen' && staysOpen(err))
+    const missed = new Set<string>()
+    assert.deepEqual([await m.waiting(missed), [...missed]], [[], ['default']])
+    const noPs = createMachine({ tmux, fcc: null, env: { PATH: box }, ownSocket: 'haszno-blue', socketDir: sockets })
+    missed.clear()
+    assert.deepEqual([await noPs.waiting(missed), [...missed]], [[], ['ps']])
+    await assert.rejects(noPs.waiting())
+    writeFileSync(fails, '')
+    // Nothing was pressed: the question still stands there.
+    assert.equal((await m.prompt(id))!.text, open.text)
+    // A server may stay without a session, or its socket without a server; then that is gone too.
+    on('set', '-g', 'exit-empty', 'off')
+    on('kill-session', '-t', 'a')
+    assert.deepEqual(await whys(), ['gone', false, 'gone', 'gone'])
+    on('kill-server')
+    assert.deepEqual(await whys(), ['gone', false, 'gone', 'gone'])
+    rmSync(path.join(sockets, 'default'), { force: true })
+    assert.deepEqual(await whys(), ['gone', false, 'gone', 'gone'])
+  } finally {
+    try { on('kill-server') } catch { /* already gone */ }
+    rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('from the phone: while tmux gives no answer nobody is said to be gone, and a choice that did not go says why', { skip }, (t) => rig(t, false, async (r) => {
+  const said = async (kind: 'tell' | 'halt' | 'choose' | 'reply' | 'slash', ask: string): Promise<string | undefined> => {
+    const id = uuid(500 + commands++)
+    r.knobs.inbox.push({ id, kind, text: kind === 'halt' ? '' : kind === 'slash' ? '/dep' : '1', shop: null, ask })
+    await until(t, () => r.phone.acks.some((a) => a.id === id))
+    return r.phone.acks.find((a) => a.id === id)!.error
+  }
+  r.knobs.waiting = [{ id: ONE, title: 'x', where: 'x', kind: 'permission', text: 'x' }]
+  await link(t, r)
+  await r.call('blue.machinePhoneWords', true)
+  await r.call('blue.machinePhonePicks', true)
+  r.knobs.skew += 60_000
+  await until(t, () => !!r.phone.state?.panels?.length && r.phone.state.questions?.[0]?.options !== undefined)
+  const panel = r.phone.state!.panels![0]!.id!, question = r.phone.state!.questions![0]!.id
+  r.knobs.refusal = failed('unseen')
+  assert.equal(await said('choose', question), reasonOf(failed('unseen'), 'act'))
+  assert.equal(await said('halt', panel), reasonOf(failed('unseen'), 'act'))
+  r.knobs.refusal = undefined
+  r.knobs.unread = true
+  assert.equal(await said('choose', question), reasonOf(failed('unseen'), 'act'))
+  r.knobs.unread = false
+  r.knobs.blind = true
+  assert.equal(await said('slash', panel), reasonOf(failed('unseen'), 'act'))
+  assert.deepEqual([await said('tell', panel), await said('reply', question), await said('halt', panel), await said('choose', question)], (['message', 'message', 'act', 'act'] as const).map((k) => reasonOf(failed('unseen'), k)))
+  r.knobs.blind = false
+  r.knobs.agents = []
+  assert.deepEqual([await said('tell', panel), await said('halt', panel)], ['Ez az ügynök már nincs ott.', 'Ez az ügynök már nem dolgozik.'])
+  // A worker's list says nothing about a panel; the stop may have been meant for a worker.
+  r.knobs.noWorkers = true
+  assert.deepEqual([await said('tell', panel), await said('halt', panel)], ['Ez az ügynök már nincs ott.', reasonOf(failed('unseen'), 'act')])
+  await r.call('blue.phone', false)
+}))
