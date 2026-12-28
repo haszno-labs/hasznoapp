@@ -23,6 +23,8 @@ A legfrissebb verzió mindig itt van: **[Kiadások → legújabb](https://github
 
 - **Saját ablak**, menüsor nélkül, Haszno-ikonnal és betöltőképernyővel.
 - **Tálca:** bezáráskor a háttérben fut tovább (kikapcsolható), és indulhat a gép bekapcsolásakor.
+- **Kredit a munkaterület alján:** mennyi Haszno-kredited van, és egy körben, hogy a 100%-ból mennyi fogyott el. Rákattintva a havi
+  rész megújulása és a Kredit oldal is ott van. A főablakban bejelentkezett fiókot mutatja; ha a tag nem láthatja a kreditet, nincs ott.
 - **Értesítések** új rendelésről, új üzenetről, hibás és elakadt rendelésről, visszaküldési kérelemről, fogyó készletről és
   kifizetetlen Haszno-előfizetésről, olvasatlan-számlálóval az ikonon. A **Beállítások → Értesítések** menüben fajtánként kikapcsolhatók.
   A **Megnyitás** gomb a rendelést nyitja meg; ha már kész a címkéje, egy másik gomb kinyomtatja (közvetlen nyomtatás nélkül letölti).
