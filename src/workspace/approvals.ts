@@ -21,6 +21,9 @@ export interface BlueApproval {
 /** trouble: the last write failed; what is on the list then is only in the app's memory. */
 export interface BlueApprovals { list: BlueApproval[]; trouble: boolean }
 
+/** The labels of what the app itself says about a command, and no other row of its card has them (main/blue/danger.ts). */
+export const LOST = 'Nem vonható vissza', WATCH = 'Figyelem', UNCHECKED = 'Nem ellenőrizve'
+
 export type Card = Pick<BlueApproval, 'title' | 'why' | 'details' | 'after'>
 
 /** What happens after a yes, in one sentence. */

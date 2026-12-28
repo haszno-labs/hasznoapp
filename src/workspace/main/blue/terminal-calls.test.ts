@@ -97,6 +97,25 @@ test('from the phone a command is read whole and allowed there, only with the sw
   await r.call('blue.phone', false)
 }))
 
+test('a command that destroys something says so on both cards, and waits for the same yes', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.machineTerminal', true)
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.phone', true)
+  r.knobs.phone = true
+  await until(t, async () => (await r.state()).run!.phone === true)
+  const command = 'git reset --hard'
+  await r.tool('run_command', { ...RUN, command })
+  const [ask] = await r.asks()
+  assert.deepEqual(ask.details.map((d) => d.label), ['Parancs', 'Nem vonható vissza', 'Mappa'])
+  await until(t, () => r.phone.state?.asks.length === 1)
+  assert.deepEqual(r.phone.state!.asks[0]!.details, ask.details)
+  assert.equal(r.did('command').length, 0)
+  await r.call('blue.answer', ask.id, true)
+  await until(t, () => r.did('command').length === 1)
+  assert.deepEqual(r.did('command'), [['command', command, realpathSync(homedir())]])
+  await r.call('blue.phone', false)
+}))
+
 /** A run with a message from the phone, in which the phone leads the computer; terminals are off. */
 async function led(t: Parameters<typeof until>[0], r: Rig): Promise<void> {
   await r.call('blue.machinePhone', true)

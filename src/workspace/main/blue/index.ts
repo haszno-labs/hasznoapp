@@ -50,6 +50,7 @@ import {
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
+import { dangers } from './danger'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner, type Taken } from './owner'
@@ -1336,7 +1337,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (short(folder, 500) !== folder) return refused('The name of this folder cannot be shown to the owner as it is.')
     if (!mayUseTerminal()) return askTerminal(command, folder, why)
     const began = era
-    const ask = { action: 'command' as const, title: 'Parancs futtatása a gépeden', why, risk: 'high' as const, details: [{ label: 'Parancs', value: command }, { label: 'Mappa', value: folder }] }
+    const ask = { action: 'command' as const, title: 'Parancs futtatása a gépeden', why, risk: 'high' as const, details: [{ label: 'Parancs', value: command }, ...dangers(command, folder), { label: 'Mappa', value: folder }] }
     const { action: _action, ...far } = ask
     return actOut(ask, `Parancs (${folder}): ${command}`, async (m) => {
       if (!mayUseTerminal()) throw new UserError(GONE)
