@@ -36,6 +36,10 @@ test('the bell: something new waits for a yes, or longer work is over; not for w
   assert.deepEqual(keyed([[0, s('waiting'), 0], [4, s('waiting', ['a']), 1], [5, s('waiting', ['a']), 1], [7, s('waiting', ['a']), 1], [9, s('waiting', ['a']), 1]]), [false, false, false, true, false])
   assert.deepEqual(keyed([[0, s('waiting'), 0], [4, s('waiting', ['a']), 1], [9, s('waiting', ['a']), 5], [20, s('waiting', ['a']), 5]]), [false, false, false, false])
   assert.deepEqual(keyed([[0, s('waiting'), 0], [4, s('waiting', ['a']), 1], [9, s('running'), 1], [20, s('running'), 1]]), [false, false, false, false])
+  // Dealt with elsewhere before it could ring: stopped, answered with the work over soon after, or answered while an older one is still open.
+  for (const next of [s('none'), s('finished'), s('waiting', ['régi'])]) assert.deepEqual(keyed([[0, s('waiting', ['régi']), 0], [4, s('waiting', ['régi', 'a']), 1], [9, next, 1], [20, next, 1]]), [false, false, false, false])
+  // It came in front of the owner, who then went to another window.
+  assert.deepEqual(play([[0, s('waiting')], [4, s('waiting', ['a']), true], [5, s('waiting', ['a']), false], [9, s('waiting', ['a']), false]]), [false, false, false, false])
   // Stopped by the owner, and another conversation: nothing to come back for.
   assert.deepEqual([play([[0, s('running')], [20, s('none')]])[1], play([[0, s('running')], [20, s('finished', [], 'r2')]])[1]], [false, false])
   assert.deepEqual([titleOf(null, false), titleOf(s('running'), true), titleOf(s('running', ['Titkos']), false), titleOf(s('running'), false), titleOf(s('finished'), false)], ['BLUE', 'BLUE', '! BLUE rád vár', 'BLUE dolgozik', '✓ BLUE kész'])
