@@ -52,6 +52,17 @@ export function fit(s: string, max: number): string {
   }
   return max > 0 ? `${out}…` : ''
 }
+/** The same, but the beginning goes: of a path the end tells more. */
+export function fitEnd(s: string, max: number): string {
+  if (width(s) <= max) return s
+  let out = '', n = 1
+  for (const g of split(s).reverse()) {
+    n += letterWidth(g)
+    if (n > max) break
+    out = g + out
+  }
+  return max > 0 ? `…${out}` : ''
+}
 /** Breaks between words where it can. Without colours in it: they go on afterwards. */
 export function wrap(text: string, max: number): string[] {
   const room = Math.max(1, max)

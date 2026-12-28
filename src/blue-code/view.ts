@@ -158,6 +158,10 @@ export function statusRow(s: CodeScreen | null, away: boolean, columns: number):
   const help = '? billentyűk'
   return n + 3 + help.length <= columns ? `${row}${' '.repeat(columns - n - help.length)}${dim(help)}` : row
 }
+/** What BLUE offers as the next message. None that would be a command here: those words are BLUE's, and Enter would run them. */
+export const offers = (s: CodeScreen | null): string[] => (s?.prompts ?? []).map(oneLine).filter((p) => p && !/^[/!]/.test(p))
+/** The first of them stands in the empty box, with the key that takes it. */
+export const offered = (p: string, columns: number): string => { const key = '  (Tab)'; return columns < 24 ? fit(p, columns) : fit(p, columns - key.length) + key }
 export const placeholder = (s: CodeScreen | null): string => s?.state === 'running' ? 'Írhatsz közben is, BLUE megkapja…' : s?.state === 'waiting' ? 'Válaszolj BLUE-nak…' : 'Írd le, mit szeretnél…'
 
 /** rows: what is typed, cut to `boxRoom`. x: how far the first letter is from the edge. */

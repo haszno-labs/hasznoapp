@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, wr
 import { createServer, type IncomingMessage } from 'node:http'
 import { connect } from 'node:net'
 import * as path from 'node:path'
+import type { Brain } from '../../brain'
 
 export interface ControlStatus {
   /** waiting: BLUE needs the owner. stopped: its panel is gone. */
@@ -32,7 +33,13 @@ export interface CodeScreen {
   swarm?: CodeSwarm
   /** What is left of the Claude plan BLUE works with; missing where the app does not know it. */
   limits?: { label: string; left: number; resetsAt: string | null }[]
+  /** Next messages BLUE offers (prompts.ts), while nothing else waits for the owner. Never after shop data: they are BLUE's words. */
+  prompts?: string[]
+  /** What BLUE thinks with. now: in the run there is; missing where nobody wrote it down. next: what the next one is started with. */
+  brain?: { now?: Brain; next: Brain }
 }
+/** A conversation that is over. first: its first message, as `messages` has it. */
+export interface CodePast { id: string; at: string; state: 'finished' | 'stopped'; shop: string | null; first: string; count: number }
 /** Tokens as Claude counts them (src/workspace/spent.ts): input is what was read anew, the rest of what went in came from the cache or went into it. */
 export interface CodeUsed { input: number; output: number; cacheRead: number; cacheWrite: number; /** Calls of the model; missing: not told. */ calls?: number }
 export interface CodeWorker {
@@ -63,6 +70,12 @@ export interface ControlHandlers {
   ask(text: string, shop: string | null): Promise<void>
   status(): ControlStatus
   screen(): Promise<CodeScreen>
+  /** The conversations of this account that are over, the newest first; what the screen would not show of them is not here either. */
+  past(): Promise<CodePast[]>
+  /** One of them. null: there is no such one. */
+  talk(id: string): Promise<CodeScreen['messages'] | null>
+  /** "opus medium", from the next conversation on; the answer says it in words. */
+  setBrain(text: string): Promise<string>
   stop(): Promise<void>
   /** What the phone may do here, in words. */
   phone(): string
@@ -126,6 +139,13 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
       if (req.headers.origin !== undefined) return send(403, 'Nem engedélyezett.')
       if (req.method === 'GET' && url.pathname === '/status') return send(200, statusText(handlers.status()))
       if (req.method === 'GET' && url.pathname === '/screen') return send(200, JSON.stringify(await handlers.screen()))
+      if (req.method === 'GET' && url.pathname === '/past') {
+        const id = url.searchParams.get('run')
+        if (id === null) return send(200, JSON.stringify(await handlers.past()))
+        const talk = await handlers.talk(id)
+        return talk ? send(200, JSON.stringify(talk)) : send(404, 'Ez a beszélgetés már nincs meg.')
+      }
+      if (req.method === 'POST' && url.pathname === '/brain') return send(200, await handlers.setBrain((await readBody(req)).trim()))
       if (req.method === 'POST' && url.pathname === '/ask') {
         await handlers.ask(await readBody(req), url.searchParams.get('shop') || null)
         return send(200, 'BLUE megkapta.')

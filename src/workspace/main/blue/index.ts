@@ -7,7 +7,7 @@ import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
-import { brainFlags, brainOf, parseBrain, type Brain } from '../../brain'
+import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
 import { LOST, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
@@ -24,7 +24,7 @@ import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } 
 import type { Chat } from './chat'
 import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
 import { createCollide, createSafeGit, type Places } from './collide'
-import { installCommand, noteProgram, openControl, removeCommand, type CodeProgram, type CodeScreen, type ControlStatus } from './control'
+import { installCommand, noteProgram, openControl, removeCommand, type CodePast, type CodeProgram, type CodeScreen, type ControlStatus } from './control'
 import { LOOK_IN_STUDIO, MAKE_IN_STUDIO, orderOf, priceOf, priceQuestion, STUDIO } from './made-studio'
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type MadeVideosDeps, type Shrink } from './made-video'
 import { createApprovals } from './approvals'
@@ -4161,6 +4161,21 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too,
    *  and so may a task that is not in the owner's own words (a suggestion, one for a set time). */
   const shutFor = (r: BlueRun): boolean => r.sawShopData === true || r.survey || (r.shopOnly && r.ownWords !== true)
+  const seenCode = (t: string, max: number): string => hideSecrets(visible(cleanText(t, max)))
+  /** The conversation of a run as BLUE Code may show it. */
+  const codeMessages = (r: BlueRun): CodeScreen['messages'] => {
+    const shut = shutFor(r)
+    return r.messages.flatMap((m): CodeScreen['messages'] => {
+      if (m.kind !== 'message') return []
+      if (m.to === BLUE_ID && m.from === 'machine') return [{ at: m.at, from: 'passed', text: seenCode(m.text, 8000) }]
+      // A suggestion or a task for a set time is BLUE's own text under the owner's name, and may come from what it read in the shop.
+      if (m.to === BLUE_ID && m.from === 'owner') return [shut || r.ownWords !== true || r.survey ? { at: m.at, from: 'passed', text: 'Egy üzenet, amelyet BLUE az appban vagy a telefonon kapott: ott olvasható.' } : { at: m.at, from: 'me', text: seenCode(m.text, 8000) }]
+      const from = m.to !== 'owner' ? null : m.from === BLUE_ID ? 'blue' as const : m.from === 'app' ? 'app' as const : null
+      return from ? [{ at: m.at, from, text: shut ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : seenCode(m.text, 8000) }] : []
+    })
+  }
+  /** Only those of the account there is now; one from before runs had an account is nobody's for certain. */
+  const codePast = (): BlueRun[] => { const mine = activeAccount(); return mine ? saved.past.filter((r) => r.account === mine).reverse() : [] }
   const handlers = {
     async ask(text: string, shop: string | null): Promise<void> {
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
@@ -4186,19 +4201,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // The run of another account is not this one's to see, as on the phone.
       if (r && (r.account ?? saved.account) !== activeAccount()) return { run: null, state: 'none', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
       const shut = !!r && shutFor(r)
-      const seen = (t: string, max: number): string => hideSecrets(visible(cleanText(t, max)))
-      const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seen(a.name, 80)
-      const messages = (r?.messages ?? []).flatMap((m): CodeScreen['messages'] => {
-        if (m.kind !== 'message') return []
-        if (m.to === BLUE_ID && m.from === 'machine') return [{ at: m.at, from: 'passed', text: seen(m.text, 8000) }]
-        // A suggestion or a task for a set time is BLUE's own text under the owner's name, and may come from what it read in the shop.
-        if (m.to === BLUE_ID && m.from === 'owner') return [shut || r!.ownWords !== true || r!.survey ? { at: m.at, from: 'passed', text: 'Egy üzenet, amelyet BLUE az appban vagy a telefonon kapott: ott olvasható.' } : { at: m.at, from: 'me', text: seen(m.text, 8000) }]
-        const from = m.to !== 'owner' ? null : m.from === BLUE_ID ? 'blue' as const : m.from === 'app' ? 'app' as const : null
-        return from ? [{ at: m.at, from, text: shut ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : seen(m.text, 8000) }] : []
-      })
+      const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seenCode(a.name, 80)
+      const messages = r ? codeMessages(r) : []
+      const prompts = r && !shut && !starting && state !== 'running' && !asks.length && !starts.size ? r.prompts ?? [] : []
       return {
         run: r?.id ?? null, state, shop, messages, context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
+        ...(prompts.length ? { prompts } : {}), brain: { ...(r?.brain ? { now: r.brain } : {}), next: saved.brain },
         steps: !r ? [] : steps.map(({ at, from, tool, state: how, input, output }) => ({ at, from: from === BLUE_ID ? 'BLUE' : nameIn(r.agents.find((a) => a.id === from)), tool, state: how, ...(input && !shut ? { input: stepWords(visible(input)).slice(0, 600) } : {}), ...(output && !shut ? { output: stepWords(visible(output)).slice(0, 1500) } : {}) })),
         agents: [
           ...(r ? activeWorkers(r) : []).map((a) => ({ id: null, name: nameIn(a), project: null, state: a.state === 'working' ? 'working' as const : a.state === 'waiting' ? 'waiting' as const : 'idle' as const })),
@@ -4206,6 +4215,24 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         ],
         asks: [...asks.map((a) => shut ? 'BLUE egyik kérése' : a.kind === 'message' ? `Üzenet neki: ${a.to}` : a.title), ...[...starts.values()].map((s) => shut ? 'Egy ügynök indulása' : `${s.name} indulása`)].map((t) => short(hideSecrets(visible(t)), 200))
       }
+    },
+    async past(): Promise<CodePast[]> {
+      await ready
+      return codePast().map((r) => {
+        const all = codeMessages(r)
+        return { id: r.id, at: r.createdAt, state: r.state === 'finished' ? 'finished' : 'stopped', shop: r.shop ?? r.store?.name ?? null, first: short(all[0]?.text ?? '', 200), count: all.length }
+      })
+    },
+    async talk(id: string): Promise<CodeScreen['messages'] | null> {
+      await ready
+      const r = codePast().find((x) => x.id === id)
+      return r ? codeMessages(r) : null
+    },
+    async setBrain(text: string): Promise<string> {
+      await ready
+      if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
+      setBrain(brainOf(text))
+      return `A következő beszélgetéstől: ${brainWords(saved.brain)}.`
     },
     stop: (): Promise<void> => stop(),
     phone: (): string => {

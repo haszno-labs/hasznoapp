@@ -1,0 +1,75 @@
+// /valtozasok: what is different in a folder from where its branch began, and the pull request it is in.
+import { readFile, stat } from 'node:fs/promises'
+import * as path from 'node:path'
+import { createSafeGit } from '../workspace/main/blue/collide'
+import { createRepo } from '../workspace/main/blue/repo'
+import { parseNumstat } from '../workspace/main/diff-parse'
+import type { BluePull } from '../workspace/types'
+import { bold, blue, cyan, dim, digits, fit, fitEnd, oneLine, red, teal, width } from './text'
+
+/** added, removed: null for a picture and the like. fresh: git does not know it yet. */
+export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean }
+export interface Changes { branch: string | null; /** The branch they are counted from; null: from the last commit. */ from: string | null; files: Change[] }
+
+const SHOWN = 30, READ = 300, LARGE = 1_000_000
+/** The tree with nothing in it, for a repository without a commit. */
+const EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+/** null: the folder is not in git. Git only reads, and nothing runs that the folder's own config names. */
+export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<Changes | null> {
+  const git = createSafeGit({ git: 'git', env })
+  const top = await git.run(folder, ['rev-parse', '--show-toplevel']).then((o) => o.replace(/\n$/, ''), (err: { stderr?: string }) => { if (/not a git repository/.test(err.stderr ?? '')) return null; throw err })
+  if (!top) return null
+  const off = await git.off(top), one = async (args: string[]): Promise<string> => (await git.run(top, args, { ok: [1, 128] })).trim()
+  const [branch, head, main] = await Promise.all([one(['symbolic-ref', '--quiet', '--short', 'HEAD']), one(['rev-parse', '--verify', '--quiet', 'HEAD']), one(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])])
+  let base = '', from: string | null = null
+  for (const ref of head ? [main, 'origin/main', 'origin/master'] : []) {
+    base = ref && await one(['merge-base', 'HEAD', `refs/remotes/${ref}`])
+    if (base) { from = ref; break }
+  }
+  const [numbers, others] = await Promise.all([
+    git.run(top, [...off, 'diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', base || head || EMPTY, '--']),
+    git.run(top, ['ls-files', '--others', '--exclude-standard', '-z'])
+  ])
+  const files: Change[] = [...parseNumstat(numbers)].map(([file, n]) => ({ file, ...n, fresh: false }))
+  for (const [i, file] of others.split('\0').filter(Boolean).entries()) files.push({ file, added: i < READ ? await linesOf(path.join(top, file)) : null, removed: 0, fresh: true })
+  return { branch: branch || null, from, files: files.sort((a, b) => a.file < b.file ? -1 : 1) }
+}
+async function linesOf(file: string): Promise<number | null> {
+  try {
+    const s = await stat(file)
+    if (!s.isFile() || s.size > LARGE) return null
+    const text = await readFile(file)
+    if (text.includes(0)) return null
+    const n = text.reduce((k, b) => k + (b === 10 ? 1 : 0), 0)
+    return n + (text.length && text.at(-1) !== 10 ? 1 : 0)
+  } catch { return null }
+}
+
+/** The newest pull request of the branch the folder is on. null: there is none; throws when GitHub was not reached. */
+export async function pullIn(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<BluePull | null> {
+  const repo = createRepo({ git: 'git', gh: 'gh', env }), at = await repo.place(folder)
+  return at?.repo && at.branch ? (await repo.onBranch(at.repo, at.branch, 0)).at(-1) ?? null : null
+}
+
+const sum = (list: readonly (number | null)[]): number => list.reduce<number>((n, x) => n + (x ?? 0), 0)
+export function changeRows(c: Changes, columns: number, title = 'Változások'): string[] {
+  const about = `${c.branch ? oneLine(c.branch) : 'ág nélkül'} · ${c.from ? `${oneLine(c.from)} óta` : 'az utolsó commit óta'}`
+  const head = [bold(blue(fit(title, columns))), dim(fit(about, columns))]
+  if (!c.files.length) return [...head, dim(fit('Nincs változás.', columns))]
+  const shown = c.files.slice(0, SHOWN), rest = c.files.length - shown.length
+  const plus = shown.map((f) => f.added === null ? '' : `+${digits(f.added)}`), minus = shown.map((f) => f.removed === null || (f.fresh && !f.removed) ? '' : `−${digits(f.removed)}`)
+  const a = Math.max(...plus.map(width)), b = Math.max(...minus.map(width))
+  return [
+    ...head,
+    ...shown.map((f, i) => {
+      const left = columns - a - b - 5, mark = f.fresh ? ' új' : f.added === null ? ' nem szöveg' : ''
+      return `  ${teal(plus[i]!.padStart(a))} ${red(minus[i]!.padEnd(b))}  ${left > mark.length + 4 ? `${fitEnd(oneLine(f.file), left - mark.length)}${dim(mark)}` : fitEnd(oneLine(f.file), Math.max(1, left))}`
+    }),
+    ...(rest > 0 ? [dim(fit(`  +${rest} további fájl`, columns))] : []),
+    fit(`${c.files.length} fájl, +${digits(sum(c.files.map((f) => f.added)))} −${digits(sum(c.files.map((f) => f.removed)))} sor`, columns)
+  ]
+}
+const STATE: Record<BluePull['state'], string> = { open: 'nyitva', draft: 'vázlat', merged: 'összevonva', closed: 'lezárva' }
+/** The address in a row of its own, so that a terminal makes a link of it. */
+export const pullRows = (p: BluePull, columns: number): string[] => [fit(`Pull request #${p.number} (${STATE[p.state]}): ${oneLine(p.title)}`, columns), cyan(`https://github.com/${p.repo}/pull/${p.number}`)]

@@ -1050,11 +1050,11 @@ test('an answer to another agent\'s prompt is allowed on the phone only while th
   await r.call('blue.phone', false)
 }))
 
-const terminal = (r: Rig, method: string, at: string): Promise<{ code: number; text: string }> => new Promise((resolve, reject) => {
+const terminal = (r: Rig, method: string, at: string, body = ''): Promise<{ code: number; text: string }> => new Promise((resolve, reject) => {
   request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: at, method }, (res) => {
     let text = ''
     res.setEncoding('utf8').on('data', (d: string) => { text += d }).on('end', () => resolve({ code: res.statusCode!, text }))
-  }).on('error', reject).end()
+  }).on('error', reject).end(body)
 })
 
 /** The app asks the phone's server every two seconds, and an answer goes back with the turn after. */
@@ -1345,4 +1345,47 @@ test('BLUE Code sees the run and the agents, and after shop data only that there
   r.knobs.token = `${r.knobs.token}x`
   const other = await look()
   assert.deepEqual([other.run, other.messages, other.steps, other.agents, other.swarm, other.limits], [null, [], [], [], undefined, undefined])
+}))
+
+test('BLUE Code gets the offers, the past and the model; after shop data only that there was an answer, and nothing of another account', { skip }, (t) => rig(t, false, async (r) => {
+  await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  const get = async <T>(at: string): Promise<T> => { const a = await terminal(r, 'GET', at); assert.equal(a.code, 200, a.text); return JSON.parse(a.text) as T }
+  type Past = { id: string; state: string; first: string; count: number }[]
+  type Talk = CodeScreen['messages']
+  const own = (await r.state()).run!.id
+  assert.deepEqual(await get<Past>('/past'), [])
+  await r.tool('tell_owner', { text: 'Kész az első, token=abcdefgh12345678.', prompts: ['Nézd meg telefonon is'] })
+  // While BLUE is still at work there is none.
+  assert.deepEqual([(await get<CodeScreen>('/screen')).state, (await get<CodeScreen>('/screen')).prompts], ['running', undefined])
+  assert.equal((await r.tool('finish_run', { summary: 'Kész.', prompts: ['Nézd meg telefonon is'] })).isError ?? false, false)
+  assert.deepEqual((await get<CodeScreen>('/screen')).prompts, ['Nézd meg telefonon is'])
+  // The model: from the next conversation on, and only words the app knows.
+  const was = (await r.state()).brain
+  assert.deepEqual((await get<CodeScreen>('/screen')).brain!.next, was)
+  assert.equal((await terminal(r, 'POST', '/brain', 'sonnet --dangerously')).code, 400)
+  assert.deepEqual((await r.state()).brain, was)
+  assert.match((await terminal(r, 'POST', '/brain', 'sonnet high')).text, /^A következő beszélgetéstől: Sonnet .*, magas gondolkodás\.\n$/)
+  const after = await get<CodeScreen>('/screen')
+  assert.deepEqual([(await r.state()).brain, after.brain], [{ model: 'sonnet', effort: 'high' }, { ...(after.brain!.now ? { now: was } : {}), next: { model: 'sonnet', effort: 'high' } }])
+  await r.call('blue.stop')
+  const [first] = await get<Past>('/past')
+  assert.deepEqual([first!.id, first!.state], [own, 'finished'])
+  const talk = await get<Talk>(`/past?run=${own}`)
+  assert.equal(talk.length, first!.count)
+  assert.ok(talk.some((m) => m.from === 'blue' && /Kész az első/.test(m.text) && !/abcdefgh12345678/.test(m.text)))
+  assert.equal((await terminal(r, 'GET', '/past?run=nincs')).code, 404)
+  // The next one reads orders: its words stay in the app, now and when it is over.
+  await r.call('blue.start', 'Titkos cél', null)
+  assert.equal((await r.tool('use_haszno', { name: 'haszno_list_orders', args: {} })).isError ?? false, false)
+  await r.tool('tell_owner', { text: 'Kovács Panni rendelt.' })
+  await r.tool('finish_run', { summary: 'Kovács Panni rendelt.', prompts: ['Írj Kovács Panninak'] })
+  assert.deepEqual((await r.state()).run!.prompts, ['Írj Kovács Panninak'])
+  assert.equal((await get<CodeScreen>('/screen')).prompts, undefined)
+  await r.call('blue.stop')
+  const all = await get<Past>('/past')
+  assert.equal(all.length, 2)
+  assert.doesNotMatch(JSON.stringify([all, await get<Talk>(`/past?run=${all[0]!.id}`)]), /Kovács|Titkos cél/)
+  r.knobs.token = `${r.knobs.token}x`
+  assert.deepEqual(await get<Past>('/past'), [])
+  assert.equal((await terminal(r, 'GET', `/past?run=${own}`)).code, 404)
 }))
