@@ -183,7 +183,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     past: async () => [{ id: 'r0', at: '2026-12-27T12:00:00.000Z', state: 'finished', shop: null, first: 'Régi feladat', count: 2 }],
     talk: async (id) => id === 'r0' ? [{ at: '2026-12-27T12:00:00.000Z', from: 'me', text: 'Régi feladat' }, { at: '2026-12-27T12:01:00.000Z', from: 'blue', text: 'Régi **válasz**' }] : null,
     setBrain: async (t) => { asked.push(`brain ${t}`); return '' },
-    status: () => ({ state: 'none', shop: null, summary: null, agents: [], lastToOwner: null }), phone: () => '', setPhone: async () => '', terminal: () => '', setTerminal: async () => '', logins: () => '', login: async () => ''
+    status: () => ({ state: 'none', shop: null, summary: null, agents: [], lastToOwner: null }), phone: () => '', setPhone: async () => '', terminal: () => '', setTerminal: async () => '', auto: () => '', setAuto: async () => '', logins: () => '', login: async () => ''
   }, () => undefined)
   let seen = ''
   const start = (): ReturnType<typeof spawn> => { const p = spawn(process.execPath, [path.join(__dirname, 'main.js')], { cwd: at, env, cols: 80, rows: 30 }); p.onData((d) => { seen += d }); return p }

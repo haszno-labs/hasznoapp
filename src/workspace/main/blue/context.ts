@@ -125,6 +125,75 @@ export function toolIn(lines: readonly string[], kind: 'claude' | 'codex'): stri
   }
   return undefined
 }
+/** A tool that was called and has not come back, as far as „Automata mód” has to know it (auto.ts). */
+export interface Call {
+  /** The whole command of a shell call, with nothing beside it that changes how it runs. */
+  command?: string
+  /** What the agent wrote to it for its owner. */
+  note?: string
+  /** Where it would run. */
+  folder?: string
+  /** The choices the agent puts before its owner. */
+  questions?: { header: string; question: string; options: { label: string; description: string }[] }[]
+}
+const text = (v: unknown): string => typeof v === 'string' ? v : ''
+const absolute = (v: unknown): { folder?: string } => typeof v === 'string' && path.isAbsolute(v) ? { folder: v } : {}
+/** All calls that have not come back; null: these lines do not tell. */
+export function callsIn(lines: readonly string[], kind: 'claude' | 'codex'): Call[] | null {
+  const back = new Set<unknown>(), calls: Call[] = []
+  let answer: unknown
+  /** Of Codex: found, but not yet where they run. */
+  let open = false
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!
+    if (!(kind === 'claude' ? /"type":"(?:user|assistant)"/ : /"type":"(?:response_item|event_msg|turn_context)"/).test(line)) continue
+    const d = parsed(line)
+    // The newest line may still be being written: then it says nothing for certain.
+    if (!d) return null
+    if (kind === 'claude') {
+      if (d.isSidechain) continue
+      const m = isObject(d.message) ? d.message : null, parts = (Array.isArray(m?.content) ? m.content as unknown[] : []).filter(isObject)
+      if (d.type === 'user') {
+        const results = parts.filter((p) => p.type === 'tool_result')
+        if (!results.length) { if (d.isMeta) continue; return calls }
+        for (const p of results) back.add(p.tool_use_id)
+      } else if (d.type === 'assistant') {
+        if (answer !== undefined && answer !== m?.id) return calls
+        answer = m?.id ?? null
+        for (const p of parts) if (p.type === 'tool_use' && !back.has(p.id)) calls.push(claudeCall(p, d.cwd))
+      }
+      continue
+    }
+    const p = isObject(d.payload) ? d.payload : null, type = p?.type
+    if (!p) continue
+    if (d.type === 'turn_context') return calls.map((c) => c.command && !c.folder ? { ...c, ...absolute(p.cwd) } : c)
+    if (open || typeof type !== 'string') continue
+    if (/^(?:function|custom_tool)_call_output$/.test(type)) back.add(p.call_id)
+    else if (/^(?:function|custom_tool|local_shell)_call$/.test(type)) { if (!back.has(p.call_id)) calls.push(codexCall(p)) }
+    else if (type === 'message' || /^(?:user_message|agent_message|(?:task|turn)_(?:started|complete|aborted))$/.test(type)) { if (!calls.length) return calls; open = true }
+  }
+  return calls
+}
+function claudeCall(p: Record<string, unknown>, cwd: unknown): Call {
+  const input = isObject(p.input) ? p.input : {}
+  // Another field, such as the one that switches its sandbox off, makes it another command than what is read here.
+  if (p.name === 'Bash') return typeof input.command === 'string' && Object.keys(input).every((k) => /^(?:command|description|timeout|run_in_background)$/.test(k)) ? { command: input.command, note: text(input.description), ...absolute(cwd) } : {}
+  if (p.name !== 'AskUserQuestion' || !Array.isArray(input.questions)) return {}
+  return { questions: input.questions.filter(isObject).filter((q) => q.multiSelect !== true).map((q) => ({ header: text(q.header), question: text(q.question), options: (Array.isArray(q.options) ? q.options : []).filter(isObject).map((o) => ({ label: text(o.label), description: text(o.description) })) })) }
+}
+/** Only its plain call: a program of its own may put its commands together while it runs. */
+function codexCall(p: Record<string, unknown>): Call {
+  if (p.type !== 'function_call' || p.name !== 'exec_command') return {}
+  const input = parsed(text(p.arguments))
+  if (!input || typeof input.cmd !== 'string' || !Object.keys(input).every((k) => /^(?:cmd|workdir|yield_time_ms|max_output_tokens|sandbox_permissions|justification|prefix_rule)$/.test(k))) return {}
+  if (input.workdir !== undefined && !absolute(input.workdir).folder) return {}
+  return { command: input.cmd, note: text(input.justification), ...absolute(input.workdir) }
+}
+/** Read anew each time: a permission hangs on it. */
+export async function readCalls(file: string, kind: 'claude' | 'codex'): Promise<Call[] | null> {
+  const f = await open(file, 'r')
+  try { return callsIn(await tail(f, (await f.stat()).size, TAILS[1]!), kind) } finally { await f.close() }
+}
 /** As the server takes it. */
 export const nameOf = (v: unknown): string | undefined => typeof v === 'string' && /^[A-Za-z][\w.-]{0,119}$/.test(v) ? v : undefined
 
