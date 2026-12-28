@@ -1,8 +1,8 @@
 // The line one writes in: keys in, text and cursor out.
 import { plain, split, width } from './text'
 
-export type Key = { text: string } | { paste: string } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' | 'tab' | 'looked' | 'left it' }
-type Name = Extract<Key, { name: string }>['name']
+export type Key = { text: string } | { paste: string } | { name: 'agent'; number: number } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' | 'tab' | 'looked' | 'left it' | 'window' }
+type Name = Exclude<Extract<Key, { name: string }>['name'], 'agent'>
 
 const SEQUENCES: Record<string, Name> = {
   '[A': 'up', '[B': 'down', '[C': 'right', '[D': 'left', 'OA': 'up', 'OB': 'down', 'OC': 'right', 'OD': 'left',
@@ -13,7 +13,7 @@ const SEQUENCES: Record<string, Name> = {
 }
 const CONTROLS: Record<string, Name> = {
   '\r': 'enter', '\n': 'newline', '\t': 'tab', '\x7f': 'back', '\b': 'back', '\x01': 'home', '\x05': 'end', '\x02': 'left', '\x06': 'right',
-  '\x10': 'up', '\x0e': 'down', '\x17': 'word', '\x15': 'all', '\x0b': 'rest', '\x03': 'break', '\x04': 'eof', '\x0c': 'redraw'
+  '\x10': 'up', '\x0e': 'down', '\x17': 'word', '\x15': 'all', '\x0b': 'rest', '\x03': 'break', '\x04': 'eof', '\x0c': 'redraw', '\x0f': 'window'
 }
 const PASTE = '\x1b[200~', PASTED = '\x1b[201~'
 
@@ -36,7 +36,8 @@ export function createKeys(on: (key: Key) => void): { feed(data: string): void; 
         if (m) {
           held = held.slice(m[0].length)
           const name = m[0].startsWith('\x1b\x1b') ? { '[D': 'back word' as const, '[C': 'next word' as const }[m[1]!] : SEQUENCES[m[1]!]
-          if (name) on({ name })
+          if (/^\d$/.test(m[1]!)) on({ name: 'agent', number: Number(m[1]) })
+          else if (name) on({ name })
           continue
         }
         if (/^\x1b\x1b?(?:\[[0-?]*[ -/]*|O)?$/.test(held)) {

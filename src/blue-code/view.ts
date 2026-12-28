@@ -114,7 +114,7 @@ export function agentRows(s: CodeScreen, columns: number, most: number): string[
   const room = Math.max(1, columns - first - 15), wide = Math.min(room, Math.max(0, ...names.map(([a, b]) => width(a) + (b ? width(b) + 2 : 0))))
   const rows = shown.map((a, i) => {
     const name = fit(names[i]![0], wide), left = wide - width(name) - 2, project = names[i]![1] && left > 3 ? fit(names[i]![1], left) : ''
-    return `${dim(`${i + 1}.`.padStart(first))} ${badge(names[i]![0])} ${name}${project ? `  ${dim(project)}` : ''}${' '.repeat(Math.max(0, wide - width(name) - (project ? width(project) + 2 : 0)))}  ${STATE[a.state]}`
+    return `${dim(`${i + 1}.`.padStart(first))} ${badge(names[i]![0])} ${a.state === 'waiting' ? amber(name) : name}${project ? `  ${dim(project)}` : ''}${' '.repeat(Math.max(0, wide - width(name) - (project ? width(project) + 2 : 0)))}  ${STATE[a.state]}`
   })
   return [bold(blue(fit(`Ügynökök · ${s.agents.length}`, columns))), ...rows, ...(rest ? [dim(fit(`${' '.repeat(first)} +${rest} további: /agents`, columns))] : [])]
 }

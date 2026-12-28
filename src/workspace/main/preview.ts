@@ -1,6 +1,7 @@
 // The owner's own site next to the agent. A separate sandboxed view without a preload: the page can reach nothing here.
 import { WebContentsView, type BrowserWindow } from 'electron'
 import type { PickedElement, PreviewBounds, PreviewState, WorkspaceMainContext } from '../types'
+import { clip } from './frame'
 import { UserError } from './repos'
 
 const WORLD = 1200
@@ -60,7 +61,10 @@ function picker(): Promise<{ selector: string; tag: string; text: string } | nul
   })
 }
 
-export function installPreview(main: WorkspaceMainContext, window: () => BrowserWindow | null, openExternal: (url: string) => void): { dispose(): void } {
+export function installPreview(main: WorkspaceMainContext, openExternal: (url: string) => void, zoom: () => number) {
+  let host: BrowserWindow | null = null
+  let area: PreviewBounds | null = null
+  let bounds: unknown = null
   let view: WebContentsView | null = null
   let picking = 0
   let error: string | null = null
@@ -78,13 +82,31 @@ export function installPreview(main: WorkspaceMainContext, window: () => Browser
     view = null
     picking = 0
     error = null
+    bounds = null
     if (!old) return
-    const w = window()
-    if (w && !w.isDestroyed()) w.contentView.removeChildView(old)
+    if (host && !host.isDestroyed()) host.contentView.removeChildView(old)
     old.webContents.close()
   }
 
-  function create(w: BrowserWindow): WebContentsView {
+  function layout(): void {
+    if (!view) return
+    const b = area && clip(bounds, zoom(), area.width, area.height)
+    if (!area || !b) return view.setVisible(false)
+    view.setBounds({ ...b, x: area.x + b.x, y: area.y + b.y })
+    view.setVisible(true)
+  }
+
+  function move(next: BrowserWindow | null, rect: PreviewBounds | null): void {
+    if (host !== next && view) {
+      if (host && !host.isDestroyed()) host.contentView.removeChildView(view)
+      next?.contentView.addChildView(view)
+    }
+    host = next
+    area = rect
+    layout()
+  }
+
+  function create(): WebContentsView {
     const v = new WebContentsView({ webPreferences: { partition: 'workspace-preview', sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false } })
     const wc = v.webContents
     wc.session.setPermissionRequestHandler((_wc, _permission, cb) => cb(false))
@@ -108,30 +130,22 @@ export function installPreview(main: WorkspaceMainContext, window: () => Browser
       report()
     })
     v.setVisible(false)
-    w.contentView.addChildView(v)
+    host?.contentView.addChildView(v)
     return v
   }
 
   main.handle('preview.open', async (raw) => {
     const url = localUrl(raw)
     if (!url) throw new UserError('Csak a saját gépeden futó oldal nyitható meg.')
-    const w = window()
-    if (!w) return
-    view ??= create(w)
+    view ??= create()
+    layout()
     error = null
     // A failed load is reported through did-fail-load.
     await view.webContents.loadURL(url).catch(() => undefined)
   })
   main.on('preview.place', (raw) => {
-    const w = window()
-    if (!view || !w) return
-    const b = raw as PreviewBounds | null
-    if (!b || ![b.x, b.y, b.width, b.height].every(Number.isFinite)) return view.setVisible(false)
-    const [width = 0, height = 0] = w.getContentSize()
-    const x = Math.min(width, Math.max(0, Math.round(b.x)))
-    const y = Math.min(height, Math.max(0, Math.round(b.y)))
-    view.setBounds({ x, y, width: Math.max(0, Math.min(width - x, Math.round(b.width))), height: Math.max(0, Math.min(height - y, Math.round(b.height))) })
-    view.setVisible(true)
+    bounds = raw
+    layout()
   })
   main.on('preview.reload', () => view?.webContents.reload())
   main.on('preview.close', dispose)
@@ -153,5 +167,5 @@ export function installPreview(main: WorkspaceMainContext, window: () => Browser
       if (el) main.send('preview.picked', { url, selector: String(el.selector).slice(0, 500), tag: String(el.tag).slice(0, 40), text: String(el.text).slice(0, 300) } satisfies PickedElement)
     }, () => { if (turn === picking) { picking = 0; report() } })
   })
-  return { dispose }
+  return { dispose, move }
 }

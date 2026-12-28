@@ -373,6 +373,9 @@ export interface ProviderUsage {
   measuredAt: string | null
 }
 
+/** Where the workspace stands: in the main window beside the menu of Haszno, or in a window of its own. */
+export interface FrameState { where: 'inside' | 'window' }
+
 /** Exposed as window.workspace by the preload. Every call rejects with a Hungarian, user-readable Error message. */
 export interface WorkspaceApi {
   projects: {
@@ -598,6 +601,14 @@ export interface WorkspaceApi {
   needs(): Promise<void>
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void
+  /** The page itself goes over, with everything open in it: it is not loaded again. */
+  frame: {
+    /** Answers at once: the first drawing already needs it. */
+    get(): FrameState
+    onChange(listener: (state: FrameState) => void): () => void
+    detach(): Promise<void>
+    attach(): Promise<void>
+  }
 }
 
 /** What each main-process module gets. */
