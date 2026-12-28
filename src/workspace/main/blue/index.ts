@@ -9,7 +9,7 @@ import type { BlueAgent, BlueAsk, BlueCheck, BlueChoice, BlueCommand, BlueHaszno
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
-import { LOST, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
+import { LOST, REFUSE, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
 import { writeGuard } from '../guard'
@@ -1083,19 +1083,25 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         return ok(p ?? NO_PROMPT)
       }
       case 'interrupt_machine': {
-        const why = 'BLUE megállítaná, amit most csinál (egy Esc). A panel nyitva marad.'
-        return actOut({ action: 'interrupt', title: `Megállítás: ${label}`, why, risk: 'normal',
-        details: [{ label: 'Ügynök', value: label }] }, `Megállítás: ${label}`, async (theirs) => {
+        const open = to.state === 'permission' ? await m.request(to.id) : null
+        if (to.state === 'permission' && !open) return refused('Its request has just changed or gone. Look at list_machine again.')
+        const why = open ? 'Az ügynök egy nyitott kérésnél vár. BLUE ezt a kérést elutasítaná (egy Esc), jóváhagyni nem tudja. Az ügynök a munkáját megtartja, a panelje nyitva marad, és utána lehet neki üzenni.'
+          : 'BLUE megállítaná, amit most csinál (egy Esc). A panel nyitva marad.'
+        const title = `${open ? REFUSE : 'Megállítás'}: ${label}`
+        const asked = open ? [{ label: 'Amit kér', value: open.prompt ? visible(open.prompt.text) : 'Itt nem mutatható meg egészben: túl hosszú, vagy jelszó is lehet benne. A paneljében elolvashatod.' }] : []
+        return actOut({ action: 'interrupt', title, why, risk: 'normal',
+        details: [{ label: 'Ügynök', value: label }, ...asked] }, title, async (theirs, _unread, holds) => {
         await sameAgent(theirs, to)
-        await theirs.interrupt(to.id)
+        await theirs.interrupt(to.id, (now) => holds() && now.kind === to.kind && now.pid === to.pid, open?.mark)
         halted.add(to.id)
         // Before over(), which uses it up for a task of the run.
         tasks.halted(to.id)
         tasks.over(to.id, 'stopped')
         // One of the plan is still to be reported, or the plan would never be over.
         if (!run()?.plan?.steps.some((s) => s.agent === to.id)) followed.delete(to.id)
-        return 'Stopped what it was doing; the panel is open.'
-      }, ruleAsk('interrupt', to.kind, to.folder, to.own), { title: 'Megállítás egy másik ügynöknél', why, risk: 'normal', details: [{ label: 'Ügynök', value: farName(to) }] })
+        return open ? 'Its open request was refused, not approved, and has left the screen. The panel is open; message_machine reaches it.' : 'Stopped what it was doing; the panel is open.'
+      // A refusal answers for the owner: asked always, and it counts towards no rule.
+      }, open ? undefined : ruleAsk('interrupt', to.kind, to.folder, to.own), { title: open ? `${REFUSE}: egy másik ügynök` : 'Megállítás egy másik ügynöknél', why, risk: 'normal', details: [{ label: 'Ügynök', value: farName(to) }] }, !!open)
       }
       case 'choose_machine': {
         const why = visible(cleanText(args.why, 600))
@@ -1129,7 +1135,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { clear, same } = await dangers(choice.command, choice.folder, { ms: AUTO_LOOK_MS, log: main.log })
     return clear ? () => same(true) : null
   }
-  const NO_PROMPT = 'No choice is open in that panel, or it cannot be shown whole (too long, or it holds something like a password). Then only its owner answers it, in the panel.'
+  const NO_PROMPT = 'No choice is open in that panel, or it cannot be shown whole (too long, or it holds something like a password). Then only its owner answers it, in the panel; interrupt_machine can refuse it unseen, once the owner has approved that.'
   /** The yes was for this agent; after a restart of tmux its id may belong to another one. */
   async function sameAgent(m: Machine, to: MachineAgent): Promise<void> {
     if (!await m.same(to).catch(as('unseen'))) throw because('gone', new UserError('That agent is gone.'))
@@ -2183,6 +2189,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     folder ? { action, program, folder, own: own === true, ownTree: ownTree === true, risk: 'normal', phone: run()?.phone === true, sawShopData: run()?.sawShopData === true } : undefined
   /** A rule of the owner lets it go without a card; never for a goal that is not the owner's own words. */
   const ruled = (ask: RuleAsk): boolean => run()?.ownWords === true && run()?.readElse === false && !!saved.account && keeper.rules.use(saved.account, ask)
+  /** Why it did not happen, in one sentence; null when nothing is known but that nobody can say. */
+  const reasonToo = (err: unknown): string | null => !notSure(err) || whyOf(err) === 'blind' ? reasonOf(err, 'act') : null
   /** Written down before it is done, so nothing happens without a trace. */
   const perform = (act: Act, unread = false, theirs = false): Promise<string> => hold(() => carryOut(act, unread, theirs))
   async function carryOut(act: Act, unread: boolean, /** The yes came from the phone. */ theirs: boolean): Promise<string> {
@@ -2190,13 +2198,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (era !== act.era) throw because('stopped', new UserError(GONE))
     note(BLUE_ID, 'machine', act.said)
     try { return await act.go(m, unread, () => era === act.era && saved.account === activeAccount() && (!theirs || fromAfar())) } catch (err) {
-      if (era === act.era) note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'}: ${act.title}`)
+      const reason = reasonToo(err)
+      if (era === act.era) note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'}: ${reason ? `${ended(act.title)} ${reason}` : act.title}`)
       throw err
     }
   }
   /** One sentence of the app's own for the owner in the chat. It says no more of the computer than the card on the phone did, so the
    *  phone may always read it. */
-  const tellAfar = (what: string, err: unknown): void => note('app', 'owner', `${what} ${(!notSure(err) && reasonOf(err, 'act')) || 'Nézd meg a gépnél.'}`, 'message', { local: false })
+  const tellAfar = (what: string, err: unknown): void => note('app', 'owner', `${what} ${reasonToo(err) ?? 'Nézd meg a gépnél.'}`, 'message', { local: false })
   /** The yes on the phone: whether it still counts, and what its card is called there. */
   interface Afar { alive(): boolean; title: string }
   /** Its card hears how the work has ended, when that is known soon; a stop ends the wait. What fails later is told in the chat. */
@@ -2221,9 +2230,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       async (said) => { if (era === act.era) await toldByApp(ask.action === 'command' ? `Jóváhagyva: ${short(ask.details[0].value, 200)}. ${said}` : `Jóváhagyva, lefutott: ${ended(ask.title)} ${said}`) },
       async (err: unknown) => {
         // A plan has taken its steps already, and some may have gone further than the one that says why.
-        const open = ask.action !== 'plan' && staysOpen(err) && back() ? ` ${STILL_OPEN}` : '', how = notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült'
-        if (era === act.era) await toldByApp((run()?.phone ? `${how}: ${ended(ask.title)}${whyOf(err) === 'script' ? ` ${reasonOf(err, 'act')}` : ''}` : `${how} (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}`) + open)
-        const why = whyOf(err), said = new UserError(`${how}: ${ended(ask.title)} ${(!notSure(err) && reasonOf(err, 'act')) || 'Nézd meg a paneljét.'}`)
+        const open = ask.action !== 'plan' && staysOpen(err) && back() ? ` ${STILL_OPEN}` : '', how = notSure(err) ? 'Nem biztos, hogy sikerült' : 'Nem sikerült', reason = reasonToo(err)
+        if (era === act.era) await toldByApp((run()?.phone ? `${how}: ${ended(ask.title)}${reason ? ` ${reason}` : ''}` : `${how} (${ask.title}): ${err instanceof Error ? err.message.split(' On its screen:')[0] : 'ismeretlen hiba'}${reason ? ` ${reason}` : ''}`) + open)
+        const why = whyOf(err), said = new UserError(`${how}: ${ended(ask.title)} ${reasonToo(err) ?? 'Nézd meg a paneljét.'}`)
         throw why ? because(why, said) : said
       }))
     if (ask.action !== 'start' && ask.action !== 'plan' && ask.action !== 'merge' && ask.action !== 'command') return job
@@ -4825,7 +4834,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function stopOne(m: Machine, id: string, stopped: Set<string>, looks = 1): Promise<void> {
     for (; !stopped.has(id); looks--) {
       try { await m.interrupt(id); stopped.add(id) } catch (err) {
-        if (looks <= 1 || !['idle', 'unseen'].includes(whyOf(err) ?? '')) return main.log('blue: level', err)
+        if (looks <= 1 || !['idle', 'unseen', 'asking', 'waits'].includes(whyOf(err) ?? '')) return main.log('blue: level', err)
         await new Promise((done) => setTimeout(done, 1000).unref())
       }
     }

@@ -191,6 +191,27 @@ export function wants(screen: string): Wants | null {
   return { kind: 'question', text: tidy(said.slice(first)) }
 }
 
+/**
+ * The permission or choice that stands open on this screen, to tell it from any other one: its rows from its top to the last,
+ * without the breaks and the mark that moves with the arrow keys. It may hold a key or a password, so it is never shown.
+ * cancels: one Escape certainly only refuses it. The program says so itself under the choices; where "no" would end the program,
+ * as in its question about a folder, Escape does that too.
+ */
+export function openRequest(screen: string): { text: string; cancels: boolean } | null {
+  if (wants(screen)?.kind !== 'permission') return null
+  const rows = mainPart(screen).split('\n').map((l) => l.trimEnd())
+  const chosen = lastWhere(rows, (l) => /^\s*[│|]?\s*[❯›]\s*\S/.test(l))
+  // A question may have one more rule among its choices: its top is above the first of them.
+  const first = lastWhere(rows.slice(0, chosen + 1), (l) => /^\s*[│|]?\s*(?:[❯›]\s*)?1[.)]\s/.test(l))
+  const above = rows.slice(0, first < 0 ? chosen + 1 : first)
+  const codex = CODEX_KEYS.test(rows.filter(Boolean).at(-1) ?? '')
+  const top = codex ? above.findIndex((l) => CODEX_TOP.test(l)) : lastWhere(above, (l) => TOP.test(l))
+  const asked = rows.slice(Math.max(0, top))
+  const below = chosen < 0 ? '' : rows.slice(chosen).join(' ').replace(/[\s│]+/g, ' ')
+  const leaves = asked.some((l) => /^\s*[│|]?\s*(?:[❯›]\s*)?(?:\d+[.)]\s+)?No, (?:exit|quit)\b/i.test(l))
+  return { text: asked.join('').replace(/[\s❯›]+/g, ''), cancels: !leaves && /\besc to cancel\b|\(esc\)/i.test(below) }
+}
+
 /** Claude Code is in the middle of a turn: so it says under its input line. */
 export const isBusy = (screen: string): boolean => screen.split('\n').filter((l) => l.trim()).slice(-8).some((l) => /esc to interrupt/.test(l))
 
