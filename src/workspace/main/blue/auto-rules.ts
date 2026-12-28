@@ -37,8 +37,6 @@ export interface Here {
   script(name: string): string | null
   /** Only where a project's own checks count (own-check.ts): the text goes through the whole look like a command of its own. */
   judge?(text: string): void
-  /** …and what such a check is told, word by word. */
-  told?(words: readonly Word[]): boolean
 }
 type Verdict = Holds | null
 
@@ -77,6 +75,8 @@ const RUNS_MORE = /^--?(?:exec|toolexec|ldflags|overlay|modfile|config=\w+\.|glo
 /** Scripts of a project that check it or build it here. */
 export const SCRIPT = /^(?:test|tests|typecheck|type-check|types|tsc|lint|build|check|format|fmt|unit|e2e|coverage|dev|preview|gate)(?::[\w:.-]+)?$/
 /** …but not when its name or its text says more. */
+/** awk's $3 > 5 before its { }: there it only compares; anywhere else a > writes a file. */
+export const AWK_COMPARES = /^\s*(?:\$\d+|\$?NF|NR|length)\s*>=?\s*\d+(?:\.\d+)?(?=\s*(?:\{|$))/
 export const MORE = /deploy|releas|publish|upload|\bpush|\bprod|\blive\b|migrat|\bseed|\bsync|\bsend|mail|\bpay|order|merge|\bland\b|rollback|promot|delet|remov|destroy|\bdrop|\breset|\bwipe|purge|truncat|\brm\b(?! (?:-\w+ )*(?:\.\/)?(?:dist|build|out|coverage|node_modules|\.next|\.turbo|\.cache)(?:\s|$))|\b(?:gh|gx|ssh|scp|sftp|rsync|curl|wget|nc|sudo|vercel|netlify|wrangler|flyctl?|firebase|supabase|heroku|aws|gcloud|az|kubectl|helm|terraform|docker|eval)\b/i
 /** Another script it starts has to be one of these too. */
 const STARTS = /\b(?:npm|pnpm|yarn|bun)\s+(?:-\S+\s+)*(?:run(?:-script)?\s+)(?:-\S+\s+)*([^\s;&|]+)/g
@@ -282,7 +282,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
       // Without a sign before it an e shows what stands in the environment of every program.
       case 'ps': return texts.some((t, i) => /^-\w*E/.test(t) || (/^[^-]*e/.test(t) && !/^-\w*[oCup]$/.test(texts[i - 1] ?? ''))) ? HOLDS.secret : null
       case 'awk':
-      case 'gawk': return has(/system|getline|ENVIRON|ARG[VC]|[|>@]/) || has(/^-(?:[^Fv]|-)/) ? HOLDS.unknown : null
+      case 'gawk': return texts.some((t) => /system|getline|ENVIRON|ARG[VC]|[|>@]/.test(t.replace(AWK_COMPARES, ''))) || has(/^-(?:[^Fv]|-)/) ? HOLDS.unknown : null
       case 'sed': return sed(rest, here)
     }
     return null
@@ -327,7 +327,8 @@ export function createOwners(): { /** One text as it stands, without the lines o
       here.judge(text)
       more = true
     }
-    return more && !here.told?.(args) ? HOLDS.unseen : null
+    // Nobody knows what it would do with a word more.
+    return more && args.length ? HOLDS.unseen : null
   }
   function packages(name: string, words: readonly Word[], c: Command, here: Here): Verdict {
     const rest = words.slice(1), runner = /x$/.test(name)

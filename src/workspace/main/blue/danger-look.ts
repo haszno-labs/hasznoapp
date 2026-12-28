@@ -23,6 +23,8 @@ export interface Looked {
   /** Nothing in it is the owner's to decide, and nothing is lost by it: „Automata mód” may let it go. The rows may still warn of what a
    *  check of the project holds. */
   clear?: boolean
+  /** …and it changes files of the project, or its branch: not while another command still runs there. */
+  changes?: boolean
 }
 type Settings = { level: 'standard' | 'strict'; secrets: boolean; allDeletes: boolean }
 type Library = { rule(command: string, cwd: string, settings: Settings): string | null }
@@ -116,10 +118,10 @@ export function look(command: string, folder: string, o: { until?: number; tell?
 export function lookBoth(command: string, folder: string, o: { until?: number; tell?: (now: Looked) => void } = {}): Looked {
   const card = look(command, folder, o), until = o.until ?? Infinity, free = (l: Looked): boolean => !l.rows.length && l.owners === null
   o.tell?.(card)
-  const { why, stands } = allowed(command, folder, { until })
+  const { why, stands, changes } = allowed(command, folder, { until })
   if (why) return { ...card, owners: card.owners ?? why }
   const files = [...card.stands, ...[...stands].map(([path, stamp]) => ({ path, stamp }))]
-  if (free(card)) return { ...card, clear: true, stands: files }
+  if (free(card)) return { ...card, clear: true, changes, stands: files }
   const auto = look(command, folder, { until, checks: true })
-  return free(auto) ? { ...card, clear: true, owners: null, stands: [...files, ...auto.scripts, ...auto.stands] } : card
+  return free(auto) ? { ...card, clear: true, changes, owners: null, stands: [...files, ...auto.scripts, ...auto.stands] } : card
 }

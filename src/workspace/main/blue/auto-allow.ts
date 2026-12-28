@@ -6,9 +6,9 @@ import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix as path } from 'node:path'
 import { readPlain, type Cmd, type Tok } from './auto-plain'
-import { HARMLESS, HOLDS, MAINS, MORE, SCRIPT, SED_STEP, type Holds } from './auto-rules'
+import { AWK_COMPARES, HARMLESS, HOLDS, MAINS, MORE, SCRIPT, SED_STEP, type Holds } from './auto-rules'
 import { KEPT, MAC_TEMP, readText, real, SAMPLE, stampOf, stat } from './danger-rules'
-import { askGit, asInMain, inGit, namedCheck, plainOption, textInMain } from './own-check'
+import { askGit, asInMain, inGit, knownCheck, standsAs, textInMain, twoMains } from './own-check'
 
 type Verdict = Holds | null
 type Words = readonly Tok[]
@@ -25,7 +25,18 @@ const base = (p: string): string => p.slice(p.lastIndexOf('/') + 1)
 /** Folders that a build makes again. */
 const BUILT = set('dist build out coverage .turbo .next .nuxt .vite .svelte-kit .parcel-cache .cache storybook-static __pycache__ .pytest_cache .mypy_cache .ruff_cache')
 /** In a project these say what programs, agents and servers do there. Whatever begins with a dot is one of them. */
-const STEERS = /^(?:claude|agents|gemini|copilot-instructions)\.md$|^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|bunfig\.toml|pnpmfile\.\w+|(?:gnu)?makefile|justfile|procfile|jenkinsfile|dockerfile.*|(?:docker-)?compose.*\.ya?ml|vercel\.json|netlify\.toml|wrangler\.\w+|fly\.toml|firebase\.json|turbo\.json|nx\.json|lerna\.json|lefthook.*|commitlint.*|lint-staged.*|conftest\.py|setup\.(?:py|cfg)|pyproject\.toml|tox\.ini|[^/]*-pipelines\.yml|crontab)$|^node_modules$/
+const STEERS = /^(?:claude|agents|gemini|skill|copilot-instructions)\.md$|^(?:[jt]sconfig.*\.json|deno\.jsonc?|rakefile|gemfile(?:\.lock)?|(?:cloudbuild|render|railway|app|mise|skaffold|chart|kustomization)\.(?:ya?ml|json|toml)|.*\.(?:tf|tfvars|hcl)|k8s|kubernetes|helm|terraform|(?:db-?)?migrations?)$|^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|bunfig\.toml|pnpmfile\.\w+|(?:gnu)?makefile|justfile|procfile|jenkinsfile|dockerfile.*|(?:docker-)?compose.*\.ya?ml|vercel\.json|netlify\.toml|wrangler\.\w+|fly\.toml|firebase\.json|turbo\.json|nx\.json|lerna\.json|lefthook.*|commitlint.*|lint-staged.*|conftest\.py|setup\.(?:py|cfg)|pyproject\.toml|tox\.ini|[^/]*-pipelines\.yml|crontab)$|^node_modules$/
+/** Beside KEPT: what else holds a key, a login or somebody's private data, by its name. Whatever reads, takes a whole folder or fills in a * goes by
+ *  this one list (keeps). */
+const PRIVATE = /\/(?:\.env[^/]*|[^/]*\.env(?:\.[^/]*)?|env\.(?:local|dev\w*|stag\w*|prod\w*|test)|\.dev\.vars[^/]*|\.yarnrc\.yml|settings\.local\.json|auth\.json|\.vault-token|\.my\.cnf|\.s3cfg|\.boto|kubeconfig[^/]*|[^/]*\.(?:tfvars|tfstate|nmconnection|ovpn|keytab|agekey)|[^/]*(?:passwords?|passwd|jelsz[oó]\w*|secrets?|credentials?)[^/]*\.(?:txt|json|ya?ml|toml|ini|csv|conf|cfg|properties))$|\/(?:secrets?|credentials?)\/(?!.*\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kt|swift|vue|svelte|css|md)$)[^/]|\/tmux-\d/i
+/** …but not where the texts of a page stand. */
+const TEXTS = /\/(?:locales?|i18n|translations?)\/.*\.json$/i
+/** A copy of a file is as private as the file. */
+const COPY = /(?:~|\.(?:bak|old|orig|save|copy|sw[op]|\d+))+$/i
+/** Of the computer itself: what says nothing about anybody. */
+const PUBLIC = /^\/(?:usr|opt|bin|lib|Applications)(?:\/|$)|^\/etc(?:\/(?:passwd|group|hosts|hostname|os-release|lsb-release|debian_version|issue|timezone|resolv\.conf|shells))?$|^\/$/
+/** In the folder for temporary files: where other programs meet. */
+const MEETS = /^\/(?:tmux|ssh|systemd|snap|com\.apple|\.)[^/]*|\.(?:lock|pid|sock|socket)$/
 /** By its name it holds tests. */
 const TESTS = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[\w-]+\.py|_test\.(?:py|go))$|(?:^|\/)(?:tests|__tests__)(?:\/|$)/
 /** Settings that only say how something is shown, or that nobody can answer. */
@@ -37,7 +48,7 @@ const VERSIONED = set('node npm pnpm yarn npx python3 python git gh gcc make car
 const READERS: Readonly<Record<string, { one: RegExp; two?: RegExp; /** The first word is a pattern. */ pattern?: true; max?: number }>> = Object.assign(Object.create(null) as Record<string, never>, {
   cat: { one: /^-[nbsAE]+$/ }, head: { one: /^-(?:\d+|[nc]\d+|q)$/, two: /^-[nc]$/ }, tail: { one: /^-(?:\d+|[nc]\+?\d+|q)$/, two: /^-[nc]$/ }, wc: { one: /^-[lwcmL]+$/ }, nl: { one: /^-ba$/ }, tac: { one: /^$/ },
   cut: { one: /^-(?:[fc][\d,-]+|d.|s)$/, two: /^-[dfc]$/ }, column: { one: /^-(?:t|s.)$/, two: /^-s$/ }, paste: { one: /^-(?:s|d.|sd.)$/, two: /^-s?d$/ }, comm: { one: /^-[123]+$/ }, cmp: { one: /^-[sl]$/ },
-  diff: { one: /^-(?:[uqbwBNsi]+|U\d+)$|^--(?:brief|unified|side-by-side|color=never)$/ }, stat: { one: /^-[Lt]$/, two: /^-[cf]$/ }, realpath: { one: /^$/ }, readlink: { one: /^-f$/ },
+  diff: { one: /^-(?:[uqbwBsi]+|U\d+)$|^--(?:brief|unified|side-by-side|color=never)$/ }, stat: { one: /^-[Lt]$/, two: /^-[cf]$/ }, realpath: { one: /^$/ }, readlink: { one: /^-f$/ },
   md5sum: { one: /^$/ }, sha1sum: { one: /^$/ }, sha256sum: { one: /^$/ }, shasum: { one: /^-a$/ , two: /^-a$/ }, od: { one: /^-(?:c|A[nxd]|t[xc]\w*|N\d+)$/, two: /^-[AtNj]$/ }, xxd: { one: /^-(?:p|u|l\d+)$/, two: /^-[lscg]$/, max: 1 },
   less: { one: /^-[NRSFX]+$/ }, file: { one: /^-[biL]+$|^--mime-type$/ }, sort: { one: /^-(?:[bdfghiMnrRVcus]+|k[\d.,bdfghinrMRV]+|t.)$/, two: /^-[kt]$/ }, uniq: { one: /^-[cdui]+$/, max: 1 }, strings: { one: /^-a$/, two: /^-n$/ },
   jq: { one: /^-[rcnsSMC]+$|^--(?:raw-output|compact-output|slurp|tab)$/, pattern: true }, du: { one: /^-(?:[shkmac]+|d\d)$/, two: /^-d$/ },
@@ -62,26 +73,30 @@ const LOOKS: Readonly<Record<string, RegExp>> = Object.assign(Object.create(null
 /** Git's commands that only look, and what they may be told. */
 const SHARED = '--(?:stat|numstat|shortstat|name-only|name-status|summary|patch|no-patch|color|no-color|color=(?:never|always|auto)|no-ext-diff|no-textconv|ignore-all-space|word-diff|find-renames|unified=\\d+|diff-filter=\\w+|minimal|patience|histogram)|-(?:p|s|w|b|M|C|U\\d+)'
 const LOGS = `${SHARED}|--(?:oneline|graph|all|decorate|no-decorate|merges|no-merges|first-parent|reverse|follow|abbrev-commit|left-right|cherry-pick|(?:grep|author|since|until|after|before|format|pretty|date|max-count|skip|abbrev)=.+)|-(?:\\d+|n\\d+|i|z)`
+/** Those of the last that change only how it looks. */
+const SHOWN = /^(?:-(?:p|U\d+|w|b)|--(?:patch|stat|oneline|graph|all|first-parent|decorate|no-decorate|abbrev-commit|no-color|color|word-diff|unified=\d+|no-ext-diff|no-textconv|(?:color|format|pretty|date|abbrev)=.+))$/
 const whole = (s: string): RegExp => new RegExp(`^(?:${s})$`)
 const GIT: Readonly<Record<string, { one?: RegExp; two?: RegExp }>> = Object.assign(Object.create(null) as Record<string, never>, {
   status: { one: /^(?:-(?:s|b|sb|u(?:no|all|normal)?|z)|--(?:short|branch|long|porcelain(?:=v[12])?|untracked-files(?:=\w+)?|ignored))$/ }, diff: { one: whole(`${SHARED}|--(?:cached|staged|check|quiet|exit-code|raw|merge-base)`) },
   log: { one: whole(LOGS), two: /^(?:-[nSG]|--(?:max-count|grep|author|since|until))$/ }, show: { one: whole(LOGS) }, shortlog: { one: /^-[sne]+$/ }, blame: { one: /^-(?:w|L\d+,\+?\d+)$/, two: /^-L$/ }, describe: { one: /^--(?:tags|always|dirty|long|abbrev=\d+)$/ },
   'rev-parse': { one: /^--(?:short(?:=\d+)?|abbrev-ref|verify|quiet|show-toplevel|git-dir|git-common-dir|is-inside-work-tree|symbolic-full-name)$/ }, 'rev-list': { one: /^--(?:count|all|left-right|no-merges|max-count=\d+)$/ }, 'merge-base': { one: /^--(?:is-ancestor|all)$/ },
   'ls-files': { one: /^(?:-[mosudcz]+|--(?:others|exclude-standard|cached|modified|deleted|stage))$/ }, 'ls-tree': { one: /^(?:-[rz]+|--(?:name-only|full-tree))$/ }, 'cat-file': { one: /^-[tspe]$/ }, 'show-ref': { one: /^--(?:heads|tags|verify|quiet)$/ }, 'name-rev': { one: /^--name-only$/ },
-  'check-ignore': { one: /^-[vq]$/ }, 'range-diff': {}, reflog: { one: /^(?:-\d+|--(?:oneline|date=\w+))$/, two: /^-n$/ }, 'count-objects': { one: /^-[vH]+$/ },
+  'check-ignore': { one: /^-[vq]$/ }, reflog: { one: /^(?:-\d+|--(?:oneline|date=\w+))$/, two: /^-n$/ }, 'count-objects': { one: /^-[vH]+$/ },
   grep: { one: /^(?:-(?:[nilLcwEFPhHoqIv]+|[ABC]\d+)|--(?:line-number|ignore-case|name-only|count|cached))$/, two: /^-[ABC]$/ }
 })
 
 /** null: the whole text belongs to what may go without the owner. stands: the files that says it from, and how they stood. */
-export function allowed(text: string, folder: string, o: Options): { why: Verdict; stands: Map<string, string> } {
+export function allowed(text: string, folder: string, o: Options): { why: Verdict; stands: Map<string, string>; /** It changes files of the project, or its branch. */ changes: boolean } {
   const stands = new Map<string, string>(), home = real(homedir()), temps = [...new Set(['/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp'].flatMap((t) => [t, real(t)]))].filter((t) => t !== home)
   const root = rootOf(real(folder)), common = root && commonOf(root)
   /** What the text has done so far. beside: an & stands in it, and then nobody knows what comes first. */
-  let wrote = false, ran = false, beside = false, merged = false, switched = false, onMain = false, moved = false, count = 0
+  let wrote = false, ran = false, beside = false, merged = false, switched = false, onMain = false, moved = false, removed = false, count = 0
+  /** late: something else than cd and taking in the newest main stands before it. slept: it waits, and who knows what is there after that. */
+  let late = false, stored = false, brings = false, slept = false, hookDirs: string[] | null = null
   const targets = new Set<string>(), scans = new Map<string, Scan>(), scripts = new Map<string, Record<string, string> | null>()
   let why: Verdict
   try { why = process.platform === 'win32' ? HOLDS.unseen : read(text, { cwd: real(folder), deep: 0 }) } catch { why = HOLDS.unseen }
-  return { why: why ?? ((beside && ran && (wrote || merged)) || Date.now() > o.until ? HOLDS.unseen : null), stands }
+  return { why: why ?? ((beside && ran && (wrote || merged)) || Date.now() > o.until ? HOLDS.unseen : null), stands, changes: wrote || moved || merged || switched || removed }
 
   // ── Places ──────────────────────────────────────────────────────────────
 
@@ -106,25 +121,38 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const its = stat(p)?.isDirectory() ? rootOf(p) : rootOf(near(path.dirname(p)))
     return its !== null && `${p}/`.startsWith(`${its}/`) && (its === root || (common !== null && commonOf(its) === common))
   }
+  /** …in this one: what is not committed in another work tree belongs to whoever works there. */
+  function ours(p: string): boolean { return mine(p) && (stat(p)?.isDirectory() ? rootOf(p) : rootOf(near(path.dirname(p)))) === root }
   function near(p: string): string { while (p !== '/' && !stat(p)) p = path.dirname(p); return p }
   function temp(p: string): boolean { return temps.some((t) => p.startsWith(`${t}/`)) || MAC_TEMP.test(p) }
+  /** Where programs meet in the folder for temporary files. */
+  function meets(p: string): boolean { const t = temps.find((x) => p.startsWith(`${x}/`)); return MEETS.test(t ? p.slice(t.length) : p) }
+  /** The folders in the project out of which git runs programs by itself (core.hooksPath). */
+  function hooks(): string[] {
+    if (hookDirs) return hookDirs
+    const said = root ? [askGit(root, ['config', '--get', 'core.hooksPath'], o.until)?.trim(), ...['.gitconfig', '.config/git/config'].map((f) => /^\s*hooksPath\s*=\s*"?([^"\n]+?)"?\s*$/im.exec(readBig(path.join(home, f)).text)?.[1])] : []
+    return hookDirs = said.flatMap((d) => { const p = d ? real(path.resolve(root!, d.replace(/^~(?=\/)/, home))) : null; return p && mine(p) ? [p] : [] })
+  }
+  /** It is one of these, lies in one, or holds one. */
+  function hooked(p: string): boolean { return hooks().some((d) => `${p}/`.startsWith(`${d}/`) || `${d}/`.startsWith(`${p}/`)) }
   /** The place itself, through every link on the way; null: it is written in a way that a shell and a program may take for two places. */
   function place(t: string, cwd: string): string | null {
     if (!/^[\w./@+,=%:~^ áéíóöőúüűÁÉÍÓÖŐÚÜŰ-]+$/.test(t) || /(?:^|\/)(?!\.\.\/)[^/]+\/(?:.*\/)?\.\.(?:\/|$)/.test(t) || (t.startsWith('~') && !t.startsWith('~/'))) return null
     const p = path.resolve(t.startsWith('~/') ? home : cwd, t.startsWith('~/') ? t.slice(2) || '.' : t), at = near(p)
     return at === p ? real(p) : path.join(real(at), p.slice(at.length))
   }
-  function keeps(p: string): boolean { return KEPT.test(`/${p}`.slice(-300)) && !SAMPLE.test(p) }
+  function keeps(p: string): boolean { const its = `/${p}`.slice(-300).replace(COPY, ''); return (KEPT.test(its) || (PRIVATE.test(its) && !TEXTS.test(its))) && !SAMPLE.test(its) }
+  /** Such a file that git has holds only settings. */
+  function plainOne(p: string): boolean { return /\/(?:\.npmrc|\.yarnrc\.yml)$/.test(p) && plainSettings(p) }
   /** A file that a program reads, or only names. */
   function reads(t: string, cwd: string): Verdict {
     const p = place(t, cwd)
     // A ^ leaves names out in some shells, and then it stands for other files.
     if (p === null || t.includes('^')) return HOLDS.unseen
     if (keeps(p) || keeps(t) || /\/\.git(?:\/|$)/i.test(p) || (/^\/proc\//.test(p) && !/^\/proc\/(?:cpuinfo|meminfo|loadavg|version)$/.test(p))) return HOLDS.secret
-    if (/\/(?:\.dev\.vars|settings\.local\.json|auth\.json)$|\/etc\/(?:g?shadow|sudoers|master\.passwd|ssl\/private|ssh)(?:[-./]|$)/i.test(p)) return HOLDS.secret
     if (/^\/(?:dev|sys)(?:\/|$)/.test(p)) return HOLDS.unseen
     // Logins, histories and settings lie in hidden folders, on macOS in the Library.
-    return !mine(p) && !temp(p) && (/\/\.[^/]/.test(p) || p.startsWith(`${home}/Library/`)) ? HOLDS.secret : null
+    return !mine(p) && !temp(p) && !temps.includes(p) && !/^\/proc\//.test(p) && (/\/\.[^/]/.test(p) || p.startsWith(`${home}/Library/`) || !(PUBLIC.test(p) || `${p}/`.startsWith(`${home}/`))) ? HOLDS.secret : null
   }
   /** What a program that takes a whole folder would come to. */
   interface Scan { kept: string[]; /** Names that another program may take for something else. */ odd: boolean; /** rg has rules of its own there. */ rules: boolean; all: boolean }
@@ -142,7 +170,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
         const at = path.join(dir, e.name)
         if (/^-|[\s'"\\]/.test(e.name)) found.odd = true
         if (e.name === '.ignore' || e.name === '.rgignore') found.rules = true
-        if (e.name === '.git') { if (login(dir)) found.kept.push(at) } else if (e.isDirectory()) { if (e.name !== 'node_modules') open.push(at) } else if ((keeps(at) || (e.isSymbolicLink() && keeps(real(at)))) && !(e.name === '.npmrc' && plainSettings(at))) found.kept.push(at)
+        if (e.name === '.git') { if (login(dir)) found.kept.push(at) } else if (e.isDirectory()) { if (e.name !== 'node_modules') open.push(at) } else if ((keeps(at) || (e.isSymbolicLink() && keeps(real(at)))) && !plainOne(at)) found.kept.push(at)
       }
     }
     scans.set(p, found)
@@ -167,18 +195,19 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     if (bad) return bad
     const sign = new RegExp(`^${w.t.slice(cut).replace(/[.+^]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
     let list: Dirent[]
-    try { list = readdirSync(place(dir, cwd)!, { withFileTypes: true }) } catch { return null }
+    const at = place(dir, cwd)!
+    try { list = readdirSync(at, { withFileTypes: true }) } catch { return null }
     const here = list.filter((e) => sign.test(e.name))
-    if (here.length > 2000 || here.some((e) => (!cut && e.name.startsWith('-')) || (!names && (keeps(e.name) || e.isSymbolicLink())))) return HOLDS.secret
+    if (here.length > 2000 || here.some((e) => (!cut && e.name.startsWith('-')) || (!names && (keeps(path.join(at, e.name)) || e.isSymbolicLink())))) return HOLDS.secret
     return null
   }
-  function writes(t: string, cwd: string, how: { adds?: boolean; makes?: boolean } = {}): Verdict {
+  function writes(t: string, cwd: string, how: { adds?: boolean; makes?: boolean; /** Not even over a log. */ copies?: boolean } = {}): Verdict {
     const p = place(t, cwd)
     if (p === null || t.includes('^')) return HOLDS.unseen
-    const own = mine(p), its = own ? rootOf(near(path.dirname(p)))! : null, at = (own ? p.slice(its!.length + 1) : p).toLowerCase()
-    if (!own && !temp(p)) return HOLDS.away
+    const own = ours(p), its = own ? rootOf(near(path.dirname(p)))! : null, at = (own ? p.slice(its!.length + 1) : p).toLowerCase()
+    if (!own && (!temp(p) || meets(p))) return HOLDS.away
     if (!at || keeps(p)) return HOLDS.secret
-    if (at.split('/').some((x) => x.startsWith('.') || STEERS.test(x))) return HOLDS.away
+    if (at.split('/').some((x) => x.startsWith('.') || STEERS.test(x)) || hooked(p)) return HOLDS.away
     // Another project may be kept in the folder for temporary files.
     if (!own && rootOf(near(p))) return HOLDS.away
     try { if (lstatSync(path.resolve(cwd, t.startsWith('~/') ? path.join(home, t.slice(2)) : t)).isSymbolicLink()) return HOLDS.away } catch { /* there is none yet */ }
@@ -187,10 +216,12 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     // What was put there a moment ago would be gone.
     if (targets.has(p) && !how.adds) return HOLDS.deletes
     targets.add(p)
+    // Whose it is there nobody can say, but for a log.
+    if (!own && had && !(how.adds ? /\.(?:log|txt|out)$/ : how.copies ? /^$/ : /\.log$/).test(p)) return HOLDS.deletes
     if (!had || how.adds) return had && !had.isFile() ? HOLDS.unseen : null
     if (!had.isFile()) return HOLDS.unseen
     stands.set(p, stampOf(had))
-    return had.size === 0 || !own || /\.log$/.test(p) || built(p, its!) || inGit(its!, p.slice(its!.length + 1), o.until) ? null : HOLDS.deletes
+    return had.size === 0 || /\.log$/.test(p) || built(p, its!) || inGit(its!, p.slice(its!.length + 1), o.until) ? null : HOLDS.deletes
   }
   /** In a folder that a build makes again, as the project's own .gitignore has it. */
   function built(p: string, its: string): boolean {
@@ -213,22 +244,26 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
         cwd = p
         continue
       }
+      brings = false
       const bad = one(c, { ...at, cwd }, words)
       if (bad) return bad
+      if (!brings) late = true
       const odd = c.words.find((w) => (w.raw || w.glob || w.lines) && !w.known)
       if (odd) return HOLDS.unseen
     }
     return null
   }
   /** Something that takes its orders from files begins: they must be those that were read. */
-  function runs(): Verdict { ran = true; return wrote ? HOLDS.unseen : null }
+  function runs(): Verdict { ran = true; return wrote || slept ? HOLDS.unseen : null }
 
   function one(c: Cmd, at: At, text: string): Verdict {
     if (!c.sets.every((s) => SETS.test(s) || HARMLESS.test(s))) return HOLDS.setting
     for (const { to, adds } of c.outs) {
       const bad = writes(to.t, at.cwd, { adds })
       if (bad) return bad
-      if (!/\.(?:log|txt|out)$/.test(to.t)) wrote = true
+      if (/\.(?:log|txt|out)$/.test(to.t)) continue
+      const early = did()
+      if (early) return early
     }
     if (c.body !== undefined && (c.words.length !== 1 || c.outs.length !== 1 || c.outs[0]!.adds || c.before === '|' || stat(place(c.outs[0]!.to.t, at.cwd)!))) return HOLDS.deletes
     return program(c.words, c, at, text)
@@ -305,7 +340,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       // %n writes into a variable, and a width can be gigabytes.
       case 'printf': if (rest[0]) rest[0].known = true; return !texts[0] || texts[0].startsWith('-') || /%[^a-z%]*[hlLjzt]*n|%[^a-z%]*(?:\d{4}|\*)/i.test(texts[0]) ? HOLDS.setting : null
       case 'date': return all(/^(?:-u|-I\w*|-Iseconds|\+[\w%:./ -]+)$/)
-      case 'sleep': return texts.length === 1 ? all(/^\d+(?:\.\d+)?[smh]?$/) : HOLDS.unknown
+      case 'sleep': slept = true; return texts.length === 1 ? all(/^\d+(?:\.\d+)?[smh]?$/) : HOLDS.unknown
       case 'seq': return all(/^\d{1,6}$/)
       case 'ps': return all(/^(?:aux|ax|-ef|-e|-A|-f|-u|-p|-o|-eo|-axo|\d+|[a-z%]+(?:,[a-z%]+)+)$/)
       case 'df': case 'free': return all(/^-[hTmgk]+$/)
@@ -313,6 +348,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       case 'which': return all(/^[\w.-]+$/)
       case 'basename': case 'dirname': return all(/^[\w./]/)
     }
+    if (name === 'wait') slept = true
     return texts.length ? HOLDS.unknown : null
   }
   function tests(words: Words, cwd: string): Verdict {
@@ -346,6 +382,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (name === 'jq' && /\$|\\\(|@|\b(?:env|import|include|input\w*|debug|halt\w*|getpath|builtins|modulemeta|get_search_list)\b/.test(p.t)) return HOLDS.secret
     }
     if (max && files.length > max) return HOLDS.unknown
+    // It reads what is in a folder, or a file of the same name there.
+    if (name === 'diff' && files.some((w) => w.glob || stat(place(w.t, cwd) ?? '/')?.isDirectory())) return HOLDS.unseen
     const deep = name === 'rg' || (name === 'grep' && left.some((w) => /^-[a-zA-Z]*r|^--recursive$/.test(w.t)))
     if (!files.length && deep && !(name === 'rg' && c.before === '|')) return inside('.', name, left, cwd)
     return firstOf(files, (w) => w.t === '-' ? null : w.glob ? many(w, cwd) ?? (deep ? HOLDS.unseen : null) : deep ? inside(w.t, name, left, cwd) : reads(w.t, cwd))
@@ -416,15 +454,22 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const [head, ...left] = from.words, texts = left.map((w) => w.t)
     return feeds(rest.slice(i), () => {
       if (head!.t === 'find' && !texts.includes('-exec')) { const at = left.findIndex((w) => w.t.startsWith('-') || w.t === '!'), roots = at < 0 ? texts : texts.slice(0, at); return found(left, roots.length ? roots : ['.'], cwd) }
-      if (head!.t === 'git' && (texts[0] === 'ls-files' || (texts[0] === 'diff' && texts.includes('--name-only')) || (texts[0] === 'grep' && texts.some((t) => /^-\w*l\w*$/.test(t))))) return tracked(cwd, true)
+      if (head!.t === 'git' && ((texts[0] === 'ls-files' && texts.slice(1).every((t) => /^(?:-[zcm]|--(?:cached|modified))$/.test(t))) || (texts[0] === 'diff' && texts.includes('--name-only') && texts.slice(1).every((t) => /^(?:--(?:name-only|cached|staged)|-z|HEAD)$/.test(t))) || (texts[0] === 'grep' && texts.some((t) => /^-\w*l\w*$/.test(t))))) return tracked(cwd, true)
       return HOLDS.unseen
     })
   }
   /** What git keeps of the project holds nothing that is kept secret. */
   function tracked(cwd: string, names = false): Verdict {
-    const its = rootOf(cwd), list = its && askGit(its, ['ls-files', '-z'], o.until, { max: 16 * 1024 * 1024 })?.split('\0')
-    if (!its || !list) return HOLDS.unseen
-    return list.some((f) => (keeps(`${its}/${f}`) && !(base(f) === '.npmrc' && plainSettings(path.join(its, f)))) || (names && /^-|["'\\\s]/.test(f))) ? HOLDS.secret : null
+    const its = rootOf(cwd), list = its && ['', 'HEAD'].map((of) => names || !of ? entries(its, of) : new Map<string, Entry>())
+    if (!its || !list || list.includes(null)) return HOLDS.unseen
+    return list.some((all) => [...all!].some(([f, { link }]) => ((keeps(`${its}/${f}`) || (names && link && keeps(real(path.join(its, f))))) && !plainOne(path.join(its, f))) || (names && /^-|["'\\\s]/.test(f)))) ? HOLDS.secret : null
+  }
+  interface Entry { blob: string; link: boolean }
+  /** What a commit of git's holds, or, with '', what is added; null: there is no telling. */
+  function entries(its: string, of: string): Map<string, Entry> | null {
+    const list = askGit(its, of ? ['ls-tree', '-r', '-z', '--full-tree', of] : ['ls-files', '-s', '-z'], o.until, { max: 16 * 1024 * 1024 })
+    if (list === null) return null
+    return new Map(list.split('\0').filter(Boolean).map((l) => { const [, mode, blob, at] = /^(\d+) (?:\w+ )?([0-9a-f]{40,64})(?: \d)?\t([^]*)$/.exec(l)!; return [at!, { blob: blob!, link: mode === '120000' }] }))
   }
   /** Printing and replacing, and nothing that could run or write something else. */
   function sed(rest: Words, cwd: string): Verdict {
@@ -442,15 +487,16 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     if (!left.length || left.some((w) => w.glob) || (o.mac ?? process.platform === 'darwin')) return HOLDS.unknown
     return firstOf(left, (w) => stat(place(w.t, cwd) ?? '/')?.isFile() ? writes(w.t, cwd) : HOLDS.unknown) ?? did()
   }
-  function did(): null { wrote = true; return null }
+  /** It changed something. After a wait, or after what runs the project's code, somebody else may be at it by then. */
+  function did(): Verdict { if (slept || ran) return HOLDS.unseen; wrote = true; return null }
   function awk(rest: Words, cwd: string): Verdict {
     const left = args(rest, /^-F.{1,3}$/, /^-F$/), p = left?.shift()
-    if (!left || !p || p.glob || rest.some((w) => w.lines) || /system|getline|environ|arg[cvi]|symtab|functab|procinfo|close|fflush|include|load|extension|eval|[|>@`&]/i.test(p.t.replace(/\|\||&&/g, ''))) return HOLDS.unknown
+    if (!left || !p || p.glob || rest.some((w) => w.lines) || /system|getline|environ|arg[cvi]|symtab|functab|procinfo|close|fflush|include|load|extension|eval|[|>@`&]/i.test(p.t.replace(AWK_COMPARES, '').replace(/\|\||&&/g, ''))) return HOLDS.unknown
     p.known = true
     rest.forEach((w) => { if (w.t.startsWith('-F')) w.known = !/[$`!]/.test(w.t) })
     return firstOf(left, (w) => w.glob ? many(w, cwd) : w.t.includes('=') ? HOLDS.unknown : reads(w.t, cwd))
   }
-  /** Only a look at a program on this very computer. */
+  /** Only a look whether a program on this very computer is there: any other address may do something. */
   function curl(rest: Words): Verdict {
     let there = 0
     for (let i = 0; i < rest.length; i++) {
@@ -459,7 +505,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (/^(?:-m|--max-time|--connect-timeout)$/.test(t) && /^\d+$/.test(next)) { i++; continue }
       if (/^(?:-w|--write-out)$/.test(t) && /^(?:%\{(?:http_code|time_total|size_download|content_type)\}|\\n| )+$/.test(next)) { rest[++i]!.known = true; continue }
       if (/^-[sSf]*o$/.test(t) && next === '/dev/null') { i++; continue }
-      if (/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1)(?::\d+)?(?:[/?][\w./?=&%+,:-]*)?$/.test(t)) { there++; continue }
+      if (/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/(?:health|version)?)?$/.test(t)) { there++; continue }
       return HOLDS.net
     }
     return there === 1 ? null : HOLDS.net
@@ -497,7 +543,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   function changes(name: string, rest: Words, cwd: string): Verdict {
     const left = args(rest, name === 'rm' ? /^-[rRfv]+$/ : name === 'tee' ? /^-a$/ : name === 'cp' ? /^-[rRapnv]+$/ : /^-[nv]+$/)
     if (!left?.length || left.some((w) => w.glob || w.raw || w.lines || !w.t)) return HOLDS.unknown
-    if (name === 'rm') return firstOf(left, (w) => removes(w.t, cwd))
+    if (name === 'rm') return firstOf(left, (w) => removes(w.t, cwd, rest.some(({ t }) => /^-\w*[rR]/.test(t))))
     if (name === 'tee') return firstOf(left, (w) => writes(w.t, cwd, { adds: rest.some((x) => x.t === '-a') })) ?? (rest.every((w) => w.t.startsWith('-') || /\.(?:log|txt|out)$/.test(w.t)) ? null : ran ? HOLDS.unseen : did())
     const to = left.pop()!, into = place(to.t, cwd), isDir = !!into && !!stat(into)?.isDirectory()
     if (!left.length || !into || (left.length > 1 && !isDir)) return HOLDS.unknown
@@ -511,15 +557,15 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       stands.set(from, stampOf(s))
       if (s?.isDirectory() && stat(place(end, cwd)!)) return HOLDS.deletes
       if (s?.isDirectory() && scanSteers(from)) return HOLDS.away
-      const wrong = writes(end, cwd) ?? (ends[1] ? writes(ends[1], cwd, { makes: true }) : null)
+      const wrong = writes(end, cwd, { copies: true }) ?? (ends[1] ? writes(ends[1], cwd, { makes: true }) : null)
       if (wrong) return wrong
       if (name !== 'mv') continue
       moved = true
-      const its = mine(from) ? rootOf(near(path.dirname(from))) : null
-      if (its === null ? !temp(from) : from === its || from.slice(its.length + 1).toLowerCase().split('/').some((x) => x.startsWith('.') || STEERS.test(x))) return HOLDS.away
+      const its = ours(from) ? rootOf(near(path.dirname(from))) : null
+      if (its === null ? !temp(from) : from === its || from.slice(its.length + 1).toLowerCase().split('/').some((x) => x.startsWith('.') || STEERS.test(x)) || hooked(from)) return HOLDS.away
       // Where it goes nobody would look for the only copy.
       const goes = place(end, cwd)!
-      if (its !== null && (!mine(goes) || goes.slice(its.length + 1).split('/').some((x) => BUILT.has(x) || x === 'node_modules' || x === 'target'))) return HOLDS.deletes
+      if (its !== null && (!ours(goes) || goes.slice(its.length + 1).split('/').some((x) => BUILT.has(x) || x === 'node_modules' || x === 'target'))) return HOLDS.deletes
     }
     return did()
   }
@@ -535,21 +581,18 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     }
     return false
   }
-  function removes(t: string, cwd: string): Verdict {
+  function removes(t: string, cwd: string, all: boolean): Verdict {
     const p = place(t, cwd)
-    if (!p || /\/$|(?:^|\/)\.{1,2}$/.test(t.replace(/(?<=\w)\/$/, ''))) return HOLDS.deletes
+    if (!p || t.includes('^') || /\/$|(?:^|\/)\.{1,2}$/.test(t.replace(/(?<=\w)\/$/, ''))) return HOLDS.deletes
     try { if (lstatSync(path.resolve(cwd, t)).isSymbolicLink()) return HOLDS.deletes } catch { /* it is not there */ }
-    if (mine(p)) return built(p, rootOf(near(path.dirname(p)))!) ? null : HOLDS.deletes
-    if (!temp(p) || moved || rootOf(near(p)) || `${cwd}/`.startsWith(`${p}/`) || `${root}/`.startsWith(`${p}/`)) return HOLDS.deletes
-    // A work tree or a project that somebody keeps there.
-    const open = stat(p)?.isDirectory() ? [p] : []
-    for (let n = 0; open.length;) {
-      let list: Dirent[]
-      const dir = open.pop()!
-      try { list = readdirSync(dir, { withFileTypes: true }) } catch { return HOLDS.deletes }
-      for (const e of list) { if (++n > 5000 || e.name === '.git') return HOLDS.deletes; if (e.isDirectory() && e.name !== 'node_modules') open.push(path.join(dir, e.name)) }
-    }
-    return null
+    if (ours(p)) { removed = true; return built(p, rootOf(near(path.dirname(p)))!) || modules(p) ? null : HOLDS.deletes }
+    // A single file there; a folder may be somebody's work tree, or what another program needs.
+    return temp(p) && !all && !moved && !rootOf(near(p)) && !meets(p) && (stat(p)?.isFile() ?? true) ? null : HOLDS.deletes
+  }
+  /** The packages of a project, which its own list brings back. */
+  function modules(p: string): boolean {
+    const its = rootOf(path.dirname(p)), at = its ? p.slice(its.length + 1) : ''
+    return base(p) === 'node_modules' && at.split('/').filter((x) => x === 'node_modules').length === 1 && !!stat(path.join(path.dirname(p), 'package.json')) && askGit(its!, ['check-ignore', '--', `${at}/`], o.until) !== null && askGit(its!, ['ls-files', '-z', '--', at], o.until) === ''
   }
 
   // ── What runs the project's own code ────────────────────────────────────
@@ -579,14 +622,38 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     return firstOf(left, (w) => { if (spec.files) return testFile(w, cwd); return !w.raw && !w.glob && inProject(w.t, cwd) ? null : HOLDS.away }) ?? runs()
   }
   function tsc(rest: Words, cwd: string): Verdict {
-    const left = args(rest, /^(?:-b|-v|--(?:noEmit|build|version|skipLibCheck|noErrorTruncation|pretty|incremental)|--(?:pretty|incremental)=\w+)$/, /^(?:-p|--project)$/)
+    if (rest.length === 1 && /^(?:-v|--version)$/.test(rest[0]!.t)) return null
+    const left = args(rest, /^--(?:noEmit|skipLibCheck|noErrorTruncation|pretty)$|^--pretty=\w+$/, /^(?:-p|--project)$/)
     if (!left) return HOLDS.unknown
-    const at = rest.findIndex((w) => /^(?:-p|--project|-b|--build)$/.test(w.t)), told = at >= 0 && !/^-/.test(rest[at + 1]?.t ?? '-') ? rest[at + 1]!.t : '.', p = inProject(told, cwd)
-    if (!p || left.some((w) => !/^(?:true|false)$/.test(w.t) && w.t !== told)) return HOLDS.away
-    // Where it writes to stands in its settings.
-    if (rest.some((w) => /^(?:--noEmit|-v|--version)$/.test(w.t))) return null
-    const file = stat(p)?.isDirectory() ? path.join(p, 'tsconfig.json') : p, its = rootOf(path.dirname(file))
-    return its && same(its, file.slice(its.length + 1)) ? null : HOLDS.unseen
+    // Without this it writes, and where to stands in its settings.
+    if (!rest.some((w) => w.t === '--noEmit') || !left.every((w) => /^(?:true|false)$/.test(w.t) && rest[rest.indexOf(w) - 1]?.t === '--pretty')) return HOLDS.unseen
+    const at = rest.findIndex((w) => /^(?:-p|--project)$/.test(w.t)), p = inProject(at < 0 ? '.' : rest[at + 1]!.t, cwd)
+    return p ? compiles(p, false) : HOLDS.away
+  }
+  /** The settings TypeScript takes for a folder or a file of its own, with all that they build on: as in main, or, when it only looks, saying
+   *  nothing of a file it would write all the same. */
+  function compiles(from: string, writes: boolean): Verdict {
+    const its = rootOf(near(from))
+    let at = from
+    // In a folder that has none it looks further up.
+    if (stat(from)?.isDirectory()) {
+      while (its && at !== its && `${at}/`.startsWith(`${its}/`) && !stat(path.join(at, 'tsconfig.json'))) at = path.dirname(at)
+      at = path.join(at, 'tsconfig.json')
+      if (!stat(at)) return its && !writes ? null : HOLDS.unseen
+    }
+    const open = [at], seen = new Set<string>()
+    while (open.length) {
+      const f = open.pop()!
+      if (seen.has(f)) continue
+      if (seen.add(f).size > 40 || !its || !f.startsWith(`${its}/`) || real(f) !== f) return HOLDS.unseen
+      const { text, stamp } = readBig(f)
+      if (!text || /\\u/.test(text) || (!same(its, f.slice(its.length + 1)) && (writes || /tsbuildinfo|incremental|composite/i.test(text)))) return HOLDS.unseen
+      stands.set(f, stamp)
+      // A name without a dot is a package.
+      for (const [, list] of text.matchAll(/"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")/g)) for (const [, t] of list!.matchAll(/"([^"]*)"/g)) if (/^[./]/.test(t!)) { const p = path.resolve(path.dirname(f), t!); open.push(stat(p)?.isFile() ? p : `${p}.json`) }
+      if (/"references"/.test(text)) for (const [, t] of text.matchAll(/"path"\s*:\s*"([^"]*)"/g)) { const p = path.resolve(path.dirname(f), t!); open.push(stat(p)?.isDirectory() ? path.join(p, 'tsconfig.json') : p) }
+    }
+    return null
   }
   /** It stands as in main. */
   function same(its: string, at: string): boolean {
@@ -609,24 +676,24 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const p = place(file.t, at.cwd), its = p && mine(p) ? rootOf(near(path.dirname(p))) : null
     if (!p || !its || file.raw || file.glob || !/\.(?:ba)?sh$/.test(p) || c.before === '|' || rest.some((w) => !/^[\w./=-]+$/.test(w.t))) return HOLDS.unseen
     const { text, stamp } = readText(p)
-    if (typeof text !== 'string' || !text.trim() || !(/^#!\/(?:usr\/)?bin\/(?:env )?(?:ba)?sh\n/.test(text) || (named && !text.startsWith('#!'))) || wrote || merged) return HOLDS.unseen
+    if (typeof text !== 'string' || !text.trim() || !(/^#!\/(?:usr\/)?bin\/(?:env )?(?:ba)?sh\n/.test(text) || (named && !text.startsWith('#!'))) || wrote || merged || late || slept) return HOLDS.unseen
     stands.set(p, stamp)
     return read(text, { cwd: at.cwd, deep: at.deep + 1, script: true })
   }
-  /** One of the project's own checks, as main has it, with words that only say how, name something in the project, or are a command that
-   *  may go by itself. What else it could hear must not be there. null: it is one. */
+  /** One of the project's own checks, as main has it, with nothing but what is written beside it in own-check.ts. It stands first: nobody
+   *  can have put another one there between this look and its turn. What else it could hear must not be there. null: it is one. */
   function check(file: Tok, rest: Words, c: Cmd, at: At): Verdict {
-    const p = place(file.t, at.cwd), its = p && mine(p) ? rootOf(near(path.dirname(p))) : null, name = its ? p!.slice(its.length + 1) : ''
-    if (!its || c.before === '|' || !namedCheck(name, rest.map((w) => w.t)) || !same(its, name)) return HOLDS.unseen
-    return firstOf(rest, (w) => {
-      if (w.glob || w.lines || !w.t.trim()) return HOLDS.unseen
-      if (plainOption(w.t)) return null
-      w.known = true
-      if (!/\s/.test(w.t)) { const q = inProject(w.t, at.cwd), s = q ? stat(q) : null; if (q && (s ? s.isDirectory() || !(s.mode & 0o111) : TESTS.test(q))) return null }
-      // It may start it here or in the project's own folder.
-      return read(w.t, { cwd: at.cwd, deep: at.deep + 1 }) ?? (at.cwd === its ? null : read(w.t, { cwd: its, deep: at.deep + 1 }))
-    })
+    const p = place(file.t, at.cwd), its = p && mine(p) ? rootOf(near(path.dirname(p))) : null, name = its ? p!.slice(its.length + 1) : '', known = knownCheck(name, rest.map((w) => w.t))
+    if (!its || c.before === '|' || late || slept || !known || !same(its, name)) return HOLDS.unseen
+    const w = rest[known.command]
+    if (rest.some((x) => x.glob || x.lines)) return HOLDS.unseen
+    if (!w) return null
+    w.known = true
+    // It may start it here or in the project's own folder.
+    return anew(() => read(w.t, { cwd: at.cwd, deep: at.deep + 1 })) ?? (at.cwd === its ? null : anew(() => read(w.t, { cwd: its, deep: at.deep + 1 })))
   }
+  /** A text of its own: what stands first there has nothing of it before it. */
+  function anew(work: () => Verdict): Verdict { const was = late; const bad = work(); late = was; return bad }
   function make(rest: Words, cwd: string): Verdict {
     const its = rootOf(cwd), files = ['GNUmakefile', 'makefile', 'Makefile'].filter((f) => { try { return readdirSync(cwd).includes(f) } catch { return false } }), at = its && files.length === 1 ? path.join(cwd, files[0]!) : null
     const text = at && mine(cwd) && same(its!, at.slice(its!.length + 1)) ? readText(at).text : null
@@ -684,7 +751,12 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       const text = now[script]!
       if (!main || !Object.hasOwn(main, script) || main[script] !== text) return HOLDS.unseen
       // What it starts by its name has to be main's too.
-      for (const w of text.split(/[\s"'=]+/)) if (/^[\w./@-]+\.(?:[cm]?[jt]sx?|py|sh|bash|rb|pl|php)$/.test(w)) { const p = inProject(w, where); if (!p || !same(its, p.slice(its.length + 1))) return HOLDS.unseen }
+      for (const w of text.split(/[\s"'=]+/)) if (/^[\w./@-]+\.(?:[cm]?[jt]sx?|py|sh|bash|rb|pl|php)$/.test(w)) { const p = inProject(w, where); if (!p || late || !same(its, p.slice(its.length + 1))) return HOLDS.unseen }
+      // It writes where its settings say.
+      for (const [, more] of text.matchAll(/(?:^|[\s;&|"'(/])(?:vue-)?tsc(?=[\s;&|"')]|$)([^;&|]*)/g)) {
+        const said = more!.split(/[\s"')]+/).filter(Boolean), at = said.findIndex((t) => /^(?:-p|--project|-b|--build)$/.test(t)), named = at < 0 ? [] : said.slice(at + 1).filter((t) => !t.startsWith('-') && (/[./]/.test(t) || !!stat(path.join(where, t)))).slice(0, /^-?-b/.test(said[at]!) ? undefined : 1)
+        for (const t of named.length ? named : ['.']) { const bad = compiles(path.resolve(where, t), !/--noEmit\b(?! +false)/.test(more!) || /\s(?:-b|--build|--incremental|--composite)\b/.test(more!)); if (bad) return bad }
+      }
       texts.push({ dir: where, text })
       const all = /(?:^|\s)(?:-r|--recursive|--filter|-F|-C|--prefix|--dir|--workspaces?|-w)\b|\b(?:turbo|nx|lerna)\b/.test(text) ? [where, ...packagesIn(its)] : [where]
       for (const d of all) for (const other of Object.keys(scriptsOf(d) ?? {})) if (new RegExp(`(?:^|[\\s"':])${other.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"';&|])`).test(text)) for (const part of [`pre${other}`, other, `post${other}`]) { const bad = takes(d, part); if (bad) return bad }
@@ -692,7 +764,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     }
     for (const part of [`pre${name}`, name, `post${name}`]) { const bad = takes(dir, part, part === name); if (bad) return bad }
     const does = texts.filter(({ text }) => MORE.test(text))
-    for (const { dir: d, text } of does) { const bad = read(text === scriptsOf(dir)![name] && d === dir ? `${text} ${told}`.trim() : text, { cwd: d, deep: at.deep + 1 }); if (bad) return bad }
+    for (const { dir: d, text } of does) { const bad = anew(() => read(text === scriptsOf(dir)![name] && d === dir ? `${text} ${told}`.trim() : text, { cwd: d, deep: at.deep + 1 })); if (bad) return bad }
     // What it is told was read with it there.
     return MORE.test(scriptsOf(dir)![name]!) ? null : toldTests(told, dir)
   }
@@ -754,9 +826,16 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     // A repository in a folder that anybody may write to can hold orders of its own.
     if (!its || !mine(cwd) || temp(its) || verb?.quoted) return HOLDS.unseen
     if (Object.hasOwn(GIT, name)) return looks(name, left, cwd, its)
-    const plain = (sign: RegExp, list = texts): boolean => list.every((t) => sign.test(t)), BRANCH = /^(?!-)[\w./-]+$/, branch = (t: string | undefined): boolean => !!t && BRANCH.test(t) && !/\.\.|\.lock$|\/\//.test(t), started = (t: string | undefined): boolean => t === undefined || /^(?!-)[\w./-]+(?:[~^]\d*)*$/.test(t)
+    const plain = (sign: RegExp, list = texts): boolean => list.every((t) => sign.test(t)), BRANCH = /^(?!-)[\w./-]+$/, // A name that git could take for another place, a commit or somebody's pull request is none for a branch.
+      branch = (t: string | undefined): boolean => !!t && BRANCH.test(t) && !/\.\.|\.lock$|\/\/|^(?:origin|refs|heads|remotes|tags|pull|changes|merge-requests)(?:\/|$)|^[A-Z_]*HEAD$|^[0-9a-f]{7,64}$/i.test(t),
+      main = (t: string): boolean => /^(?:refs\/remotes\/)?origin\/(?:main|master)$/.test(t) && !twoMains(its, commonOf(its)!, o.until),
+      // A new branch begins here, or at the main of the remote: any other place may hold what a stranger wrote.
+      started = (t: string | undefined): boolean => t === undefined || t === 'HEAD' || main(t),
+      // What is not committed in another work tree, and which branch stands there, is the business of whoever works in it.
+      theirs = its !== root, takes = (list: Words): Verdict => untracked(its, list.map((w) => path.relative(its, place(w.t, cwd)!) || '.'))
+    if (/^(?:add|commit|stash|mv|reset|restore)$/.test(name)) stored = true
     switch (name) {
-      case 'add': { const files = args(left, /^(?:-A|-u|-v|-N|-n|--all|--update)$/); return files && files.every((w) => !w.glob && !w.raw && inProject(w.t, cwd)) ? null : HOLDS.secret }
+      case 'add': { const files = args(left, /^(?:-A|-u|-v|-N|-n|--all|--update)$/); return theirs ? HOLDS.away : files && files.every((w) => !w.glob && !w.raw && inProject(w.t, cwd)) ? texts.some((t) => /^(?:-A|--all)$/.test(t)) ? untracked(its) : takes(files) : HOLDS.secret }
       case 'commit': {
         for (let n = 0; n < left.length; n++) {
           const t = texts[n]!
@@ -765,41 +844,45 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
           if (/^(?:-F|--file)$/.test(t) && left[n + 1] && !reads(texts[n + 1]!, cwd)) { n++; continue }
           return HOLDS.unknown
         }
-        return onMain ? HOLDS.code : null
+        return onMain ? HOLDS.code : theirs ? HOLDS.away : null
       }
       case 'mv': {
         const [a, b] = texts, x = a ? place(a, cwd) : null
         if (left.length !== 2 || !x || !mine(x) || a!.startsWith('-') || b!.startsWith('-') || left.some((w) => w.glob)) return HOLDS.unknown
         return changes('mv', left, cwd)
       }
-      case 'restore': { const files = args(left, /^--staged$/); return texts.includes('--staged') && files?.length && files.every((w) => !w.glob && inProject(w.t, cwd)) ? null : HOLDS.deletes }
-      case 'reset': { const files = args(left, /^-q$/), at = files?.[0]?.t === 'HEAD' ? files.slice(1) : files; return at && at.every((w) => !w.glob && !!inProject(w.t, cwd) && !!stat(place(w.t, cwd)!)) ? null : HOLDS.deletes }
+      case 'restore': { const files = args(left, /^--staged$/); return !theirs && texts.includes('--staged') && files?.length && files.every((w) => !w.glob && inProject(w.t, cwd)) ? null : HOLDS.deletes }
+      case 'reset': { const files = args(left, /^-q$/), at = files?.[0]?.t === 'HEAD' ? files.slice(1) : files; return !theirs && at && at.every((w) => !w.glob && !!inProject(w.t, cwd) && !!stat(place(w.t, cwd)!)) ? null : HOLDS.deletes }
       case 'switch': case 'checkout': {
+        if (theirs) return HOLDS.away
         const words = texts.filter((t) => !/^(?:-q|--quiet)$/.test(t)), makes = words[0] === (name === 'switch' ? '-c' : '-b')
         if (makes) {
           const [, to, start, ...more] = words
           if (!branch(to) || MAINS.test(to!) || !started(start) || more.length) return HOLDS.code
           onMain = false
-          if (start) wrote = true
-          return null
+          if (!start || start === 'HEAD') return null
+          // Its own hooks would run at once.
+          return hooks().length ? HOLDS.setting : did()
         }
         const [to] = words
         // The same word may mean a file, and then what is in it now is lost.
         if (words.length !== 1 || !branch(to) || askGit(its, ['show-ref', '--verify', `refs/heads/${to}`], o.until) === null || stat(path.join(cwd, to!))) return HOLDS.deletes
+        if (hooks().length) return HOLDS.setting
         onMain = MAINS.test(to!)
-        wrote = switched = true
-        return null
+        switched = true
+        return did()
       }
       case 'branch': {
         if (!left.length || (plain(/^(?:-(?:a|r|v|vv|l)|--(?:show-current|list|all|remotes|merged|no-merged|contains|sort=[\w:-]+|format=.+))$/, texts.filter((t) => t.startsWith('-'))) && texts.some((t) => t.startsWith('-')) && plain(/^[\w./*-]+$/, texts.filter((t) => !t.startsWith('-'))))) { left.forEach((w) => { if (w.quoted) w.known = true }); return null }
-        return left.length < 3 && branch(texts[0]) && !MAINS.test(texts[0]!) && started(texts[1]) ? null : HOLDS.code
+        return !theirs && left.length < 3 && branch(texts[0]) && !MAINS.test(texts[0]!) && started(texts[1]) ? null : HOLDS.code
       }
       case 'tag': return !left.length || (/^(?:-l|--list|--points-at)$/.test(texts[0]!) && plain(/^[\w.*-]+$/)) ? null : HOLDS.live
       case 'stash': {
         const [what = 'push'] = texts[0]?.startsWith('-') ? ['push'] : texts, more = texts[0] === what ? left.slice(1) : left
         if (what === 'list' && !more.length) return null
         for (let n = 0; n < more.length; n++) if (/^(?:-m|--message)$/.test(more[n]!.t) && more[n + 1]) more[++n]!.known = true; else if (!/^(?:-u|--include-untracked|-q)$/.test(more[n]!.t)) return HOLDS.deletes
-        return what === 'push' ? did() : HOLDS.deletes
+        if (what !== 'push' || theirs) return HOLDS.deletes
+        return (more.some((w) => /^(?:-u|--include-untracked)$/.test(w.t)) ? untracked(its) : null) ?? did()
       }
       case 'remote': return left.length && !(texts.length === 1 && texts[0] === '-v') && !(texts.length === 2 && texts[0] === 'get-url' && texts[1] === 'origin') ? HOLDS.setting : login(its) ? HOLDS.secret : null
       case 'config': { const key = texts.length === 2 && texts[0] === '--get' ? texts[1]! : texts.length === 1 ? texts[0]! : ''; return /^(?:user\.(?:name|email)|init\.defaultbranch|core\.(?:hookspath|autocrlf|ignorecase)|remote\.origin\.url|branch\.[\w./-]+\.(?:remote|merge))$/i.test(key) ? login(its) ? HOLDS.secret : null : HOLDS.setting }
@@ -807,25 +890,54 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       case 'submodule': return texts[0] === 'status' && texts.length === 1 ? null : HOLDS.setting
       case 'clean': return texts.some((t) => /^-[dxX]*n[dxX]*$|^--dry-run$/.test(t)) && plain(/^-[ndxX]+$|^--dry-run$/) ? null : HOLDS.deletes
       // From the project's own origin, and into nothing: a : in it writes a branch here.
-      case 'fetch': { const at = args(left, /^(?:-q|-p|--(?:quiet|prune|tags|no-tags))$/); return at && at.every((w, n) => n ? branch(w.t) : w.t === 'origin') ? null : HOLDS.code }
+      case 'fetch': { const at = args(left, /^(?:-q|-p|--(?:quiet|prune|no-tags))$/); if (!at || !at.every((w, n) => n ? branch(w.t) : w.t === 'origin')) return HOLDS.code; brings = true; return null }
       case 'ls-remote': { const at = args(left, /^--(?:heads|tags|exit-code)$/); return at?.length && at.every((w, n) => n ? /^[\w./*-]+$/.test(w.t) : w.t === 'origin') ? null : HOLDS.net }
       case 'merge': case 'pull': {
-        if (name === 'merge' && texts.length === 1 && /^--(?:abort|continue)$/.test(texts[0]!)) return switched || !working(its) ? HOLDS.code : texts[0] === '--abort' ? did() : null
+        if (theirs) return HOLDS.away
+        if (name === 'merge' && texts.length === 1 && texts[0] === '--continue') return switched || !working(its) ? HOLDS.code : null
         const at = args(left, /^(?:-q|--(?:no-edit|no-ff|ff|ff-only|no-rebase|quiet|stat|no-stat))$/, /^-m$/)?.map((w) => w.t)
         if (!at || switched || !working(its)) return HOLDS.code
         // With no words it takes in what the branch follows: its own copy on the server, or main.
         if (name === 'pull' && !at.length) {
           const [here, there] = ['HEAD', '@{upstream}'].map((x) => askGit(its, ['rev-parse', '--symbolic-full-name', x], o.until)?.trim())
           if (!there || (there !== here?.replace(/^refs\/heads\//, 'refs/remotes/origin/') && !/^refs\/remotes\/origin\/(?:main|master)$/.test(there))) return HOLDS.code
-          wrote = true
-          return null
+          return did()
         }
-        if (name === 'merge' ? at.length !== 1 || !/^origin\/(?:main|master)$/.test(at[0]!) : at.length !== 2 || at[0] !== 'origin' || !/^(?:main|master)$/.test(at[1]!)) return HOLDS.code
-        merged = true
+        if (name === 'merge' ? at.length !== 1 || !main(at[0]!) : at.length !== 2 || at[0] !== 'origin' || !/^(?:main|master)$/.test(at[1]!)) return HOLDS.code
+        if (slept) return HOLDS.unseen
+        merged = brings = true
         return null
       }
     }
     return /^(?:push|send-email|svn|rebase|cherry-pick|revert|am|apply)$/.test(name) ? HOLDS.code : HOLDS.unknown
+  }
+  /** What is not in git yet, and would be with everything in the folder: nothing among it may be kept. */
+  function untracked(its: string, under: string[] = []): Verdict {
+    const list = askGit(its, ['ls-files', '-o', '-z', '--exclude-standard', '--', ...under], o.until, { max: 16 * 1024 * 1024 })?.split('\0')
+    return !list ? HOLDS.unseen : list.some((f) => f && keeps(`${its}/${f}`) && !plainOne(path.join(its, f))) ? HOLDS.secret : null
+  }
+  /** What a look at changes prints: the lines of files, those of the kept ones, too, whatever name stands in the command. */
+  function prints(name: string, texts: string[], at: Words, cwd: string, its: string): Verdict {
+    const lines = texts.some((t) => /^(?:-p|--patch|-U\d+|--unified=\d+|--word-diff|--check)$/.test(t)), secret = (f: string): boolean => keeps(`${its}/${f}`)
+    if (!lines && (name === 'log' || texts.some((t) => /^(?:--(?:stat|numstat|shortstat|name-only|name-status|summary|raw|no-patch|quiet)|-s)$/.test(t)))) return null
+    // The same text has put into git what stands on the disk now.
+    if (stored) { stored = false; const bad = prints('diff', ['--cached'], [], cwd, its) ?? prints('diff', [], [], cwd, its); stored = true; if (bad) return bad }
+    const cut = texts.indexOf('--'), files = new Set(cut < 0 ? [] : texts.slice(cut + 1)), revs = at.map((w) => w.t).filter((t) => !files.has(t) && !t.includes(':') && !stat(place(t, cwd) ?? '/none')), sides = revs.flatMap((t) => t.replace(/^\^/, '').split(/\.{2,3}/)).map((t) => t || 'HEAD')
+    // Something else than a commit is a file under a name that says nothing.
+    if (!sides.every((t) => askGit(its, ['rev-parse', '--verify', '--quiet', `${t}^{commit}`], o.until) !== null)) return HOLDS.unseen
+    if (name === 'diff') {
+      if (!revs.length && at.some((w) => w.t.includes(':'))) return null
+      const disk = !texts.some((t) => /^--(?:cached|staged)$/.test(t)) && sides.length < 2, both = revs.find((t) => t.includes('...'))?.split('...').map((t) => t || 'HEAD'), left = both ? askGit(its, ['merge-base', ...both], o.until)?.trim() : undefined
+      const all = [...sides, ...(both ? [left || 'none'] : []), ...(sides.length < 2 ? [''] : []), ...(disk || sides.length ? [] : ['HEAD'])].map((of) => entries(its, of))
+      if (all.includes(null)) return HOLDS.unseen
+      for (const f of new Set(all.flatMap((m) => [...m!.keys()].filter(secret)))) { const blob = all[0]!.get(f)?.blob; if (!blob || !all.every((m) => m!.get(f)?.blob === blob) || (disk && !standsAs(its, f, blob))) return HOLDS.secret }
+      return null
+    }
+    if (name === 'show' && !revs.length && at.some((w) => w.t.includes(':'))) return null
+    // How many it is told to show counts only when nothing else chooses among them.
+    const many = texts.flatMap((t, n) => /^-n?\d+$|^--max-count=\d+$/.test(t) ? [t] : t === '-n' ? [`-n${texts[n + 1]}`] : []), simple = !files.size && at.length === revs.length && texts.every((t) => !t.startsWith('-') || SHOWN.test(t) || /^-n?\d*$|^--max-count=\d+$/.test(t))
+    const list = askGit(its, [name, '--format=', '--name-only', '--no-renames', '-z', ...(name === 'show' || texts.includes('--first-parent') ? ['-m'] : []), ...(texts.includes('--all') ? ['--all'] : []), ...(simple ? many : []), ...revs, '--'], o.until, { max: 16 * 1024 * 1024 })
+    return list === null ? HOLDS.unseen : list.split(/[\0\n]/).some((f) => f && secret(f)) ? HOLDS.secret : null
   }
   /** A branch of work is checked out. */
   function working(its: string): boolean { const at = askGit(its, ['symbolic-ref', '--short', 'HEAD'], o.until)?.trim(); return !!at && !MAINS.test(at) }
@@ -839,6 +951,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (bad) return bad
       p!.known = true
     }
+    if (name === 'cat-file' && left.some((w) => w.t === '-p') && !at.every((w) => w.t.includes(':') || /^(?:commit|tree)$/.test(askGit(its, ['cat-file', '-t', w.t], o.until)?.trim() ?? ''))) return HOLDS.unseen
     return firstOf(at, (w) => {
       const t = w.t
       if (w.glob || w.raw || !/^(?![:-])[\w./@~^:=+, áéíóöőúüűÁÉÍÓÖŐÚÜŰ-]+$/.test(t)) return HOLDS.unseen
@@ -847,6 +960,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       // Outside of the project git would compare any two files.
       const p = /^[/.~]|(?:^|\/)\.\.(?:\/|$)/.test(t) || !place(t, cwd) || stat(place(t, cwd)!) ? inProject(t.includes(':') ? '.' : t, cwd) : its
       return p ? null : HOLDS.away
-    })
+    }) ?? (name === 'grep' ? firstOf(at, (w) => { if (stat(place(w.t, cwd) ?? '/none')) return null; const all = entries(its, w.t); return !all ? HOLDS.unseen : [...all.keys()].some((f) => keeps(`${its}/${f}`)) ? HOLDS.secret : null })
+      : /^(?:diff|show|log)$/.test(name) ? prints(name, left.map((w) => w.t), at, cwd, its) : null)
   }
 }

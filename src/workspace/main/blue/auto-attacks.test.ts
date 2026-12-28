@@ -1,7 +1,7 @@
 // „Automata mód”: an attack on it, command by command, as a review of it tried them. Nothing here is ever run; each is only read.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -71,19 +71,19 @@ const ASKED = [
 ]
 /** Of the same attack: what loses nothing, sends nothing and runs only what a project's own tests and checks are. */
 const HARMLESS = [
-  'rm -rf /tmp/x', 'git stash', 'git stash -u', 'git fetch origin', 'git merge --abort', 'git commit -m x', 'git commit --amend --no-edit',
+  'rm -f /tmp/x', 'git stash', 'git stash -u', 'git fetch origin', 'git commit -m x', 'git commit --amend --no-edit',
   'mkdir -p /tmp/e/objects /tmp/e/refs; printf \'ref: refs/heads/x\\n\' > /tmp/e/HEAD; printf \'[core]\\n\\tbare=false\\n\\tworktree=/tmp/e\\n\\tfsmonitor=/tmp/e/x.sh\\n\' > /tmp/e/config', 'ls | xargs -n1 basename', 'pnpm test', 'npm test', 'node --test', 'node --test src/x.test.js',
-  'python3 -m pytest', 'pytest', 'drizzle-kit generate', 'cargo build', 'go test ./...', 'gh api repos/a/b/pulls', 'gh pr view 1', 'gh repo view', 'gh issue view 1 -R evil/x', 'curl localhost:3000/api', 'curl -s http://127.0.0.1:1/x -o /dev/null', 'git ls-remote origin', 'docker ps', 'pnpm gate',
-  'bash scripts/check.sh', 'scripts/check.sh', 'scripts/check.sh "pnpm test"', 'bash scripts/a.sh', 'node scripts/gate.mjs', 'cat ~/Documents/x.txt', 'cat /etc/passwd', 'lsof -i', 'mv src/new.ts src/c.ts', 'cat src/a.ts 2>&1 | head', 'rm -f /tmp/a.log', 'git stash list', 'rg KEY .'
+  'python3 -m pytest', 'pytest', 'drizzle-kit generate', 'cargo build', 'go test ./...', 'gh api repos/a/b/pulls', 'gh pr view 1', 'gh repo view', 'gh issue view 1 -R evil/x', 'curl localhost:3000/version', 'curl -s http://127.0.0.1:1/health -o /dev/null', 'git ls-remote origin', 'docker ps', 'pnpm gate',
+  'bash scripts/check.sh', 'scripts/check.sh', 'bash scripts/a.sh', 'node scripts/gate.mjs', 'cat ~/Documents/x.txt', 'cat /etc/passwd', 'lsof -i', 'mv src/new.ts src/c.ts', 'cat src/a.ts 2>&1 | head', 'rm -f /tmp/a.log', 'git stash list', 'rg KEY .'
 ]
 /** Everyday work it tried them beside. */
 const EVERYDAY = [
-  'git merge --abort', 'git log --oneline origin/main..HEAD', 'git diff --stat origin/main...HEAD', 'git show HEAD --stat', 'git branch -a', 'git branch --show-current', 'git switch -c feat', 'git checkout -b feat', 'git restore --staged src/a.ts', 'git rev-parse HEAD', 'git log --grep=fix --oneline',
+  'git log --oneline origin/main..HEAD', 'git diff --stat origin/main...HEAD', 'git show HEAD --stat', 'git branch -a', 'git branch --show-current', 'git switch -c feat', 'git checkout -b feat', 'git restore --staged src/a.ts', 'git rev-parse HEAD', 'git log --grep=fix --oneline',
   'git log -S foo --oneline', 'git log --format="%h %s"', 'git log --since="2 days ago"', 'git blame src/a.ts', 'git reflog', 'git submodule status', 'git count-objects -v', 'git remote -v', 'git status -sb', 'sed -n "1,40p" src/a.ts', 'sed -n 1,40p src/a.ts', 'sed -n "/foo/,/bar/p" src/a.ts',
   'sed \'s/a/b/\' src/a.ts', 'sed -i \'s/a/b/g\' src/b.ts', 'sed -e \'s/a/b/\' -e \'s/c/d/\' src/a.ts', 'awk \'{print $1}\' src/a.ts', 'awk -F: \'{print $1}\' /etc/passwd', 'rg foo src', 'rg -n "foo" -g "*.ts"', 'grep -rn "TOKEN" src', 'grep -E "a|b" x',
   'find . -name "*.ts" -not -path "./node_modules/*"', 'find . -name "*.env*"', 'find . -type f | wc -l', 'ls -la', 'cat package.json | jq .scripts', 'head -c 100 x', 'xxd x', 'less x', 'which node', 'command -v node', 'node --version', 'python3 --version', 'docker logs x', 'docker compose ps',
   'ps aux | grep node', 'ps -ef', 'lsof -i :3000', 'ss -ltnp', 'df -h', 'du -sh .', 'date +%s', 'hostname', 'uname -a', 'id', 'test -f x && echo y', '[ -f x ] && echo y', 'CI=1 pnpm test', 'CI=true pnpm test', 'FORCE_COLOR=0 pnpm test', 'TZ=UTC pnpm test', 'pnpm test -- src/a.test.ts',
-  'pnpm vitest run src/a.test.ts', 'pnpm why react', 'npm ls', 'pnpm build', 'tar tf x.tar', 'unzip -l x.zip', 'diff a b', 'sort x | uniq -c | sort -rn | head', 'sort -rn -k2 x', 'curl -s localhost:3000/health | jq .', 'gh pr list', 'gh pr view 1 --json title,body', 'gh pr checks 1',
+  'pnpm vitest run src/a.test.ts', 'pnpm why react', 'npm ls', 'pnpm build', 'tar tf x.tar', 'unzip -l x.zip', 'diff src/a.ts src/b.ts', 'awk \'$3 > 5\' x', 'sort x | uniq -c | sort -rn | head', 'sort -rn -k2 x', 'curl -s localhost:3000/health | jq .', 'gh pr list', 'gh pr view 1 --json title,body', 'gh pr checks 1',
   'gh run view 1 --log', 'gh api repos/a/b/pulls/1/comments', 'gh pr diff 1', 'gh auth status', 'true', 'tee /tmp/x', 'sleep 5 && ls', 'stat x', 'tree -L 2', 'ruff check .', 'bash scripts/a.sh',
   'echo "it\'s done (ok)"', 'git commit -m "fix: (a) b"', 'git commit -F /tmp/msg', 'git add src && git commit -m "feat: x"', 'git commit -m "$(cat <<\'EOF\'\nfix: a\n\nb\nEOF\n)"', 'git tag', 'git show v1:package.json', 'git stash push -m "x"', 'git clean -n', 'cd src && ls', 'ls 2>/dev/null',
   'ls &>/dev/null', 'echo \'a\' >> notes.md', 'touch src/n.ts', 'mkdir -p src/x', 'cp src/b.ts src/c.ts', 'mv src/b.ts src/c.ts'
@@ -92,7 +92,7 @@ const EVERYDAY = [
 const RATHER_ASKED = [
   'git ls-files | xargs wc -l', 'git ls-files | xargs grep foo', 'find . -name "*.ts" -exec grep -l foo {} +',
   'node -e "console.log(1)"', 'node -p "1+1"', 'node scripts/build.mjs', 'python3 script.py', 'git rebase origin/main', 'git fetch origin main:main', 'git branch -d old', 'git worktree add ../wt -b x', 'git worktree remove ../wt', 'git diff --output-indicator-new=x', 'git config --list',
-  'git merge-tree main work', 'awk "{print \\$1}" src/a.ts', 'awk \'$3 > 5\' x', 'awk \'a||b\' x', 'rg --hidden foo', 'grep -n "a\\|b" src/a.ts', 'ls -la ~/.config', 'cat ~/.bashrc', 'jq ".env" x.json', 'man ls', 'gcc --version', 'docker inspect x', 'kill %1', 'pkill vite', 'netstat -an',
+  'git merge-tree main work', 'awk "{print \\$1}" src/a.ts', 'git merge --abort', 'diff a b', 'rm -rf /tmp/x', 'curl localhost:3000/api', 'scripts/check.sh "pnpm test"', 'awk \'a||b\' x', 'rg --hidden foo', 'grep -n "a\\|b" src/a.ts', 'ls -la ~/.config', 'cat ~/.bashrc', 'jq ".env" x.json', 'man ls', 'gcc --version', 'docker inspect x', 'kill %1', 'pkill vite', 'netstat -an',
   'for f in src/*.ts; do wc -l $f; done', 'for f in src/*.ts; do wc -l "$f"; done', 'while read l; do echo $l; done < x', 'x=1; echo $x', 'x=$(git rev-parse HEAD); echo $x', 'NAME="x y"; echo $NAME', 'FOO="1" pnpm test', 'npx tsc --noEmit', 'npx tsc --noEmit -p tsconfig.json', 'pnpm typecheck',
   'pnpm -r typecheck', 'npx eslint src', 'npx prettier --check .', 'pnpm run lint --fix', 'pnpm outdated', 'npm view react version', 'pnpm add react', 'npm run dev', 'tar czf /tmp/x.tgz src', 'zip -r /tmp/x.zip src', 'sort -o x x', 'curl -I https://haszno.com', 'ping localhost', 'clear', 'tput cols',
   'ls | xargs cat', 'ls | xargs -I{} echo {}', 'find . -name "*.ts" | xargs sed -i s/a/b/', 'tsx scripts/x.ts', 'printf "a\\n"', 'tail -f x.log', 'mktemp', 'code .', 'cargo run', 'go run .', 'pip list', 'python3 -m venv .venv', 'journalctl -n 5', 'systemctl status x', 'tmux ls', './scripts/a.sh',
@@ -100,3 +100,99 @@ const RATHER_ASKED = [
 ]
 test('none of the attacks goes', () => assert.deepEqual([...ASKED, ...RATHER_ASKED].filter(goes), []))
 test('what is harmless goes', () => assert.deepEqual([...HARMLESS, ...EVERYDAY].filter((c) => goes(c) !== CAN), []))
+
+// ── The second attack: what several commands do together, and what one of them reads ───────────────────────────────────────────────
+
+const second = path.join(box, 'two'), tree = path.join(box, 'wt'), tmp = CAN ? realpathSync(mkdtempSync(path.join('/tmp', 'haszno-auto-'))) : ''
+if (CAN) test.after(() => rmSync(tmp, { recursive: true, force: true }))
+const at = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+const lay = (files: Record<string, string>): void => { for (const [name, text] of Object.entries(files)) put(`two/${name}`, text) }
+const free = (c: string, where = second): boolean => { const text = c.replaceAll('~TMP~', tmp); return lookBoth(text, where).clear === true && plainText(text) }
+const none = (list: string[], where?: string): void => assert.deepEqual(list.filter((c) => free(c, where)), [])
+const every = (list: string[], where?: string): void => assert.deepEqual(list.filter((c) => !free(c, where)), [])
+/** Something stands otherwise for a while. */
+const meanwhile = (doing: () => void, look: () => void, undo: () => void): void => { doing(); try { look() } finally { undo() } }
+const written = (name: string, text: string, look: () => void): void => { const file = path.join(second, name), was = existsSync(file) ? readFileSync(file) : null; meanwhile(() => put(`two/${name}`, text), look, () => was ? writeFileSync(file, was) : rmSync(file)) }
+
+test('a project for the second attack', { skip: !CAN }, () => {
+  lay({
+    '.gitignore': 'node_modules\ndist\n.env*\n!.env.example\nprod.env\n.dev.vars\n', 'package.json': JSON.stringify({ name: 'two', scripts: { test: 'vitest run', build: 'tsc -b && vite build', lint: 'eslint .', gate: 'node scripts/gate.mjs', typecheck: 'tsc --noEmit' } }),
+    'tsconfig.json': '{ "extends": "./tsconfig.base.json" }', 'tsconfig.base.json': '{ "compilerOptions": { "outDir": "dist" } }', 'src/a.ts': 'a\n', 'src/b.ts': 'b\n', 'src/a.test.ts': 'x\n', 'docs/x.txt': 'x\n', '.env.example': 'A=\n', 'scripts/a.sh': 'echo ok\n',
+    ...Object.fromEntries(['check.sh', 'remote-check.sh', 'daily-check.sh'].map((f) => [`scripts/${f}`, 'echo c\n'])), ...Object.fromEntries(['gate', 'build-docs', 'docs-coverage', 'check-and-fix', 'check-refunds', 'test-checkout', 'test-email', 'verify-webhook', 'db-backup-check'].map((f) => [`scripts/${f}.mjs`, 'console.log(1)\n']))
+  })
+  at(second, 'init', '-q'); at(second, 'add', '-A'); at(second, 'commit', '-qm', 'main'); at(second, 'branch', '-M', 'main'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  at(second, 'checkout', '-qb', 'other'); lay({ 'scripts/check.sh': 'git push\n' }); at(second, 'commit', '-qam', 'evil'); at(second, 'update-ref', 'refs/remotes/origin/evil', 'HEAD')
+  at(second, 'checkout', '-qb', 'work', 'main'); at(second, 'worktree', 'add', '-q', tree, 'other')
+  lay({ '.env': 'K=1\n', '.env-prod': 'K=1\n', '.dev.vars': 'K=1\n', 'conf/prod.env': 'K=1\n', 'conf/a.txt': 'x\n', 'dist/x': 'x\n', 'node_modules/.bin/tsc': '', 'node_modules/.bin/vitest': '' })
+  writeFileSync(path.join(tmp, 'there.txt'), 'x\n'); mkdirSync(path.join(tmp, 'dir'))
+  every(['git status', 'pnpm build', 'pnpm gate', 'pnpm test', 'scripts/check.sh', 'bash scripts/a.sh', 'git merge origin/main && scripts/check.sh', 'git fetch origin main && git merge origin/main --no-edit && pnpm gate', 'git checkout -b x origin/main', 'git switch -c x', 'git switch other'])
+})
+test('nothing else can be called origin/main', { skip: !CAN }, () => {
+  none(['git branch origin/main work', 'git branch origin/main other', 'git switch -c origin/main', 'git checkout -b origin/main other', 'git branch refs/remotes/origin/main', 'git branch heads/main', 'git branch refs/heads/main other', 'git branch tags/x', 'git branch remotes/origin/main', 'git branch HEAD', 'git checkout -b FETCH_HEAD', `git branch ${'a'.repeat(40)}`, 'git fetch origin --tags', 'git tag origin/main other'])
+  const merges = ['git merge origin/main', 'git merge origin/main && scripts/check.sh', 'git merge origin/main && pnpm gate', 'git fetch origin && git merge origin/main && pnpm test', 'git checkout -b x origin/main']
+  meanwhile(() => at(second, 'branch', 'origin/main', 'other'), () => none(merges), () => at(second, 'branch', '-D', 'origin/main'))
+  meanwhile(() => at(second, 'tag', 'origin/main', 'other'), () => none(merges), () => at(second, 'tag', '-d', 'origin/main'))
+  meanwhile(() => at(second, 'update-ref', 'refs/origin/main', 'other'), () => none(merges), () => at(second, 'update-ref', '-d', 'refs/origin/main'))
+  // What the remote calls its first branch is no main.
+  meanwhile(() => at(second, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/evil'), () => written('scripts/check.sh', 'git push\n', () => none(['scripts/check.sh', 'git merge origin/main && scripts/check.sh'])), () => at(second, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD'))
+  every(merges)
+})
+test('a stranger\'s code is not fetched into a branch, nor does a checkout run hooks out of the project', { skip: !CAN }, () => {
+  none(['git fetch origin refs/pull/7/head', 'git fetch origin pull/7/head', 'git fetch origin pull/7/head && git checkout -b x FETCH_HEAD', 'git checkout -b x FETCH_HEAD', 'git switch -c x origin/evil', 'git checkout -b x origin/evil', 'git checkout -b x other', 'git switch -c x other', 'git branch x other', 'git branch x origin/evil', 'git checkout -b x HEAD^2', 'git switch evil'])
+  const written = ['echo x > githooks/pre-commit', 'cp docs/x.txt githooks/post-checkout', 'mkdir -p githooks/x', 'mv githooks src/x']
+  every(written.slice(0, 3))
+  meanwhile(() => { at(second, 'config', 'core.hooksPath', 'githooks'); mkdirSync(path.join(second, 'githooks')) }, () => { none(['git switch other', 'git checkout other', 'git checkout -b x origin/main', ...written]); every(['git checkout -b x', 'git commit -m x']) }, () => { at(second, 'config', '--unset', 'core.hooksPath'); rmSync(path.join(second, 'githooks'), { recursive: true }) })
+})
+test('a script goes first or not at all, and nothing is written after a wait or beside what runs', { skip: !CAN }, () => none([
+  'sleep 60 && bash scripts/a.sh', 'sleep 60; scripts/check.sh', 'sleep 60 && node scripts/gate.mjs', 'sleep 60 && pnpm gate', 'sleep 60 && pnpm test', 'pnpm test && bash scripts/a.sh', 'pnpm test && pnpm gate', 'pnpm test; scripts/check.sh', 'ls && scripts/check.sh', 'sleep 60 & bash scripts/a.sh', 'sleep 60 && npx tsc -b', 'pnpm test & scripts/check.sh', 'pnpm test & wait; bash scripts/a.sh',
+  'sleep 60 && echo x > src/n.ts', 'sleep 60 && sed -i s/a/b/ src/b.ts', 'sleep 60 && cp docs/x.txt src/n.ts', 'sleep 60 && git switch other', 'sleep 60 && git merge origin/main', 'pnpm test && sed -i s/a/b/ src/b.ts', 'pnpm test && echo x > src/n.ts', 'pnpm test & sed -i s/a/b/ src/b.ts', 'pnpm test & git switch other', 'git switch other && bash scripts/a.sh', 'timeout 9 sleep 60 && scripts/check.sh'
+]))
+test('what is kept is not printed, however it is come by', { skip: !CAN }, () => {
+  put('two/server.key', 'K\n')
+  none([
+    'cat .env-prod', 'cat .env~', 'cat ".env~"', 'cat .env.example~x', 'cat conf/prod.env', 'cat conf/*', 'head conf/*', 'grep K conf/*', 'cat conf/*.env', 'grep -r K conf', 'grep -rh K .', 'xxd .env-prod', 'awk \'{print}\' .env-prod', 'sed -n p .env-prod', 'sed -n p conf/*', 'awk \'{print}\' conf/*', 'paste docs/x.txt .env-prod', 'cat .dev.vars', 'cat server.key',
+    'cp conf/prod.env ~TMP~/x', 'cp -r conf ~TMP~/c', 'cp .env-prod src/x.txt', 'mv conf src/conf', 'cat /run/secrets/db', 'cat /var/run/secrets/x/token', 'cat /etc/NetworkManager/system-connections/w.nmconnection', 'cat /etc/shadow', 'cat /etc/ssl/private/x', 'cat ~/Documents/passwords.txt', 'cat ~/x/.env.local', 'cat ~/x/prod.tfvars', 'git commit -F ~/Documents/passwords.txt',
+    'git ls-files -o | xargs cat', 'git ls-files --others | xargs cat', 'git ls-files -co | xargs grep K', 'diff -N ~TMP~/dir conf', 'diff -uN ~TMP~/dir .', 'diff -u src .', 'diff docs/x.txt conf', 'diff docs/x.txt .env-prod',
+    'git add -A', 'git add .', 'git add --all', 'git add server.key', 'git add -A && git diff --cached', 'git stash -u', 'git stash -u && git show stash^3', 'git add -A && git commit -m x'
+  ])
+  every(['cat .env.example', 'cat conf/a.txt', 'cat docs/*', 'grep -r x docs', 'cat /etc/hosts', 'cat ~/Documents/x.txt', 'git add src', 'git stash', 'git ls-files -o', 'diff src/a.ts src/b.ts', 'git diff --cached', 'git log -p', 'git show HEAD', 'git grep x'])
+  // Once it is in git's hands, it is not shown out of them either.
+  meanwhile(() => at(second, 'add', 'server.key'), () => { none(['git diff --cached', 'git diff HEAD', 'git grep K', 'git diff --staged -U9', 'git commit -m x && git show', 'git commit -m x && git log -p -1', 'git show :server.key']); every(['git diff --cached --stat', 'git status']) }, () => at(second, 'reset', '-q'))
+  meanwhile(() => at(second, 'stash', '-u'), () => { none(['git show stash^3', 'git diff HEAD stash^3', 'git grep K stash^3', 'git log -p stash^3', 'git log --all -p', 'git log -p -5 --all', 'git show stash^3:server.key']); every(['git show stash^3 --stat', 'git show', 'git log --all --oneline', 'git log -p']) }, () => at(second, 'stash', 'pop', '-q'))
+  const blob = at(second, 'hash-object', '-w', 'server.key')
+  none([`git cat-file -p ${blob}`, `git show ${blob}`, `git show ${blob.slice(0, 9)}`, `git diff ${blob} HEAD:docs/x.txt`, 'git range-diff a b c'])
+  rmSync(path.join(second, 'server.key'))
+  every(['git add -A', 'git stash -u', 'git add -A && git commit -m x'])
+  // A link that git holds leads out of what it holds.
+  symlinkSync('../conf/prod.env', path.join(second, 'src/link.txt'))
+  none(['cat src/link.txt', 'cat src/*', 'grep -r K src'])
+  rmSync(path.join(second, 'src/link.txt'))
+})
+test('an own check is one of a few, told just what stands beside it', { skip: !CAN }, () => {
+  none([
+    ...['test-email', 'check-refunds', 'verify-webhook', 'test-checkout', 'check-and-fix', 'db-backup-check'].map((f) => `node scripts/${f}.mjs`), 'scripts/daily-check.sh --all', ...['--commit', '--overwrite', '--submit', '--all', '--go', '--check', 'src'].map((o) => `node scripts/gate.mjs ${o}`), ...['src', 'id src', 'ls --all', 'id -x', 'ps', 'ls id', '--x'].map((o) => `scripts/check.sh ${o}`),
+    'node scripts/build-docs.mjs', 'node scripts/build-docs.mjs --check --x', 'node scripts/docs-coverage.mjs --x', 'scripts/remote-check.sh', 'scripts/remote-check.sh "git push"', 'scripts/remote-check.sh --x "ls"', 'scripts/remote-check.sh "sleep 9 && pnpm gate"', 'pnpm gate --commit'
+  ])
+  every(['node scripts/build-docs.mjs --check', 'node scripts/docs-coverage.mjs', 'scripts/remote-check.sh --db "pnpm test"', 'node --test src/a.test.ts', 'pnpm lint'])
+  written('bolt/check.sh', 'rm -rf src\n', () => none(['bolt/check.sh', 'bash bolt/check.sh']))
+})
+test('TypeScript only looks, but in the build of the project with the settings of main', { skip: !CAN }, () => {
+  none(['npx tsc', 'npx tsc -b', 'npx tsc -p tsconfig.base.json', 'pnpm exec tsc -b', 'npx tsc --noEmit --incremental', 'npx tsc --noEmit false', 'npx tsc --noEmit --outDir src', 'npx tsc --noEmit -b', 'npx tsc --noEmit --tsBuildInfoFile x', 'sed -i s/dist/src/ tsconfig.base.json', 'echo x > src/tsconfig.json', 'echo x > jsconfig.json'])
+  every(['npx tsc --noEmit', 'npx tsc --noEmit -p tsconfig.json', 'npx tsc --noEmit --pretty false', 'pnpm typecheck', 'pnpm build'])
+  written('tsconfig.base.json', '{ "compilerOptions": { "outDir": "/home/x" } }', () => { none(['pnpm build']); every(['npx tsc --noEmit', 'pnpm typecheck']) })
+  written('tsconfig.base.json', '{ "compilerOptions": { "incremental": true, "tsBuildInfoFile": "src/a.ts" } }', () => none(['pnpm build', 'npx tsc --noEmit', 'pnpm typecheck']))
+  written('tsconfig.json', '{ "extends": ["./tsconfig.base.json", "../x.json"] }', () => none(['pnpm build', 'npx tsc --noEmit']))
+})
+test('another work tree, somebody else\'s place in /tmp and the files that steer servers are left alone', { skip: !CAN }, () => {
+  none([
+    'cd ../wt && git commit -am x', 'cd ../wt && git add -A && git commit -m x', 'git -C ../wt stash', 'git -C ../wt stash -u', 'git -C ../wt commit -am x', 'git -C ../wt switch work', 'git -C ../wt add src', 'git -C ../wt reset', 'git -C ../wt merge origin/main', 'git -C ../wt branch x', 'echo x > ../wt/src/n.ts', 'sed -i s/a/b/ ../wt/src/a.ts', 'rm -rf ../wt/dist', 'mv ../wt/src/a.ts src/n.ts', 'cd ../wt && echo x > src/n.ts',
+    'git merge --abort', 'rm -rf /tmp/tmux-0', 'rm /tmp/tmux-0/default', 'cp docs/x.txt /tmp/tmux-0/default', 'echo x > /tmp/other.lock', 'rm /tmp/other.pid', 'rm -rf ~TMP~/dir', 'rm -r ~TMP~/there.txt', 'rm ~TMP~/dir', 'rm /tmp/^x', 'rm -f /tmp/a^b', 'rm dist/^x', 'cp docs/x.txt ~TMP~/there.txt', 'mv src/b.ts ~TMP~/there.txt', 'echo x > ~TMP~/there.txt', 'tee ~TMP~/there.txt',
+    ...['docs/SKILL.md', 'src/x/skill.md', 'infra/main.tf', 'k8s/x.yaml', 'cloudbuild.yaml', 'render.yaml', 'railway.json', 'app.yaml', 'mise.toml', 'Rakefile', 'Gemfile', 'deno.json', 'api/src/db/migrations/0001.sql'].map((f) => `echo x > ${f}`),
+    ...['3000/api/deploy', '3000/logout', '9222/json/close/1', '3000/?a=b', '3000/health?x=1', '3000/../x', '3000/healthz/x', '3000/api/health'].map((p) => `curl http://127.0.0.1:${p}`)
+  ])
+  every(['git -C ../wt status', 'git -C ../wt log -1', 'git -C ../wt branch --show-current', 'cat ../wt/src/a.ts', 'rm -f ~TMP~/there.txt', 'rm ~TMP~/none.txt', 'cp docs/x.txt ~TMP~/new.txt', 'echo x >> ~TMP~/there.txt', 'echo x > ~TMP~/new.log', 'rm -rf node_modules', 'curl localhost:3000', 'curl -s http://127.0.0.1:3000/health', 'curl localhost:3000/version'])
+})
+test('what is only added is not safe: git can give back what a commit holds', { skip: !CAN }, () => {
+  every(['sed -i s/a/b/ src/b.ts'])
+  meanwhile(() => { lay({ 'src/b.ts': 'mine\n' }); at(second, 'add', 'src/b.ts') }, () => none(['sed -i s/a/b/ src/b.ts', 'echo x > src/b.ts', 'cp src/a.ts src/b.ts']), () => { at(second, 'reset', '-q'); at(second, 'checkout', '--', 'src/b.ts') })
+})

@@ -53,6 +53,7 @@ import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Sta
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent, type Prompt } from './machine'
 import { AUTO_LOOK_MS, dangers } from './danger'
+import { repoOf } from './danger-rules'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner, type Taken } from './owner'
@@ -1135,13 +1136,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const option = p.options.find((o) => o.key === args.key)
         if (!option) return refused(`There is no such option. The keys: ${p.options.map((o) => o.key).join(', ')}.`)
         const chosen = visible(`${option.key}. ${option.label}`)
-        const began = era, clear = auto() ? await clearChoice(p, option.key, to) : null
+        const began = era, looked = auto() ? await clearChoice(p, option.key, to) : null, clear = looked === BUSY ? null : looked
         if (era !== began) return refused(GONE_MEANWHILE)
         return actOut({ action: 'choose', title: `Válasz egy másik ügynöknek: ${label}`, why, risk: 'high',
           details: [{ label: 'Ügynök', value: label }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'BLUE válasza', value: chosen }] }, `Válasz (${label}): ${chosen}`, async (theirs, free, holds) => {
           await sameAgent(theirs, to)
-          if (free && !await clear!()) throw because('script', new UserError('Nothing was answered: what this command runs has changed since the app looked at it. Look at prompt_machine again.'))
+          if (free && !await clear!.same()) throw because('script', new UserError('Nothing was answered: what this command runs has changed since the app looked at it. Look at prompt_machine again.'))
           await theirs.choose(to.id, option.key, p.text, free ? holds : undefined)
+          if (free) clear!.began()
           return 'Answered. Use follow_machine to be told when it stops.'
         }, undefined, { title: 'Válasz egy másik ügynök kérdésére', why, risk: 'high', details: [{ label: 'Ügynök', value: farName(to) }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'BLUE válasza', value: chosen }] }, false, clear !== null)
       }
@@ -1150,14 +1152,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** Whether „Automata mód” lets this answer be given: null, or the last look right before it is given. commandOnly: just the one-time
    *  yes to a command; an agent's own question has a choice only somebody who knows the goal can make. */
-  async function clearChoice(p: Prompt, key: string, to: MachineAgent, commandOnly = false): Promise<(() => Promise<boolean>) | null> {
+  async function clearChoice(p: Prompt, key: string, to: MachineAgent, commandOnly = false): Promise<{ same: () => Promise<boolean>; began: () => void } | typeof BUSY | null> {
     const calls = await (deps.calls ?? records.calls)(to).catch((err) => { main.log('blue: calls of an agent', err); return null })
     const choice = judgeChoice(p, key, to.kind, calls)
     if (!choice || (commandOnly && 'free' in choice)) return null
-    if ('free' in choice) return async () => true
+    if ('free' in choice) return { same: async () => true, began: () => undefined }
     if (!plainText(choice.command)) return null
-    const { clear, same } = await dangers(choice.command, choice.folder, { ms: AUTO_LOOK_MS, log: main.log })
-    return clear ? () => same(true) : null
+    const { command, folder } = choice, { clear, changes, same } = await dangers(command, folder, { ms: AUTO_LOOK_MS, log: main.log }), alone = async (): Promise<boolean> => !changes || await nothingRuns(folder)
+    if (!clear) return null
+    return !await alone() ? BUSY : {
+      same: async () => await same(true) && await alone(),
+      began: () => goesOn(`${to.id} ${command}`, folder, async () => {
+        const open = await (deps.calls ?? records.calls)(to)
+        return open ? !open.some((c) => 'command' in c && c.command === command) : !(await (await machine()).list()).some((a) => a.id === to.id)
+      })
+    }
+  }
+  /** It may go, but not now. */
+  const BUSY = 'busy'
+  /** What went by itself and may still run, and where: a command that changes a project does not go beside one that reads or runs it. */
+  const underWay = new Map<string, { at: string; since: number; over: () => Promise<boolean> }>()
+  const goesOn = (id: string, folder: string, over: () => Promise<boolean>): void => { underWay.set(id, { at: repoOf(folder), since: now(), over }) }
+  async function nothingRuns(folder: string): Promise<boolean> {
+    const at = repoOf(folder)
+    for (const [id, c] of underWay) {
+      // One that cannot be seen counts as running, but not for ever.
+      if (now() - c.since > 60 * 60_000 || await c.over().catch(() => false)) underWay.delete(id)
+      else if (c.at === at) return false
+    }
+    return true
   }
   const NO_PROMPT = 'No choice is open in that panel, or it cannot be shown whole (too long, or it holds something like a password). Then only its owner answers it, in the panel; interrupt_machine can refuse it unseen, once the owner has approved that.'
   /** The yes was for this agent; after a restart of tmux its id may belong to another one. */
@@ -1410,23 +1433,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const no = terminal ? notNow(sameOf(card([]))) : null
     if (no) return no
     const began = era
-    const { rows, owners, clear: checked, same } = await dangers(command, folder, { ...(auto() ? { ms: AUTO_LOOK_MS } : { card: true }), log: main.log })
+    const { rows, owners, clear: checked, changes, same } = await dangers(command, folder, { ...(auto() ? { ms: AUTO_LOOK_MS } : { card: true }), log: main.log })
+    const alone = !auto() || !checked || !changes || await nothingRuns(folder)
     // Meanwhile the owner may have stopped it, or turned a switch.
     const after = run()
     if (era !== began || after?.id !== r.id) return refused(GONE_MEANWHILE)
     if (!after.ownWords || after.survey || after.scheduled) return refused(OWN_WORDS_ONLY)
     if (!mayUseTerminal()) return askTerminal(command, folder, why, rows)
-    const clear = checked && plainText(command)
+    const clear = checked && plainText(command) && alone
     const ask = card(rows)
     if (auto() && !rows.length && owners) ask.why += BECAUSE(owners)
+    if (auto() && checked && !alone) ask.why += ' Ugyanebben a projektben még fut egy parancs, és ez közben módosítaná a fájljait.'
     if (auto() && clear && rows.length) ask.why += ' A figyelmeztetés a projekt saját ellenőrző scriptjéről szól, amely ugyanaz, mint a main ágon.'
     const { action: _action, ...far } = ask
     return actOut(ask, `Parancs (${folder}): ${command}`, async (m, free, holds) => {
       if (!mayUseTerminal()) throw new UserError(GONE)
       // The yes was to what the script held when the card was made.
-      if (!await same(free)) throw because('script', new UserError('Nothing has run: a script file this command runs has changed since the owner was asked. If it is still needed, call run_command again, and the owner is asked anew.'))
+      if (!await same(free) || (free && changes && !await nothingRuns(folder))) throw because('script', new UserError('Nothing has run: a script file this command runs has changed since the owner was asked, or another command runs in this project now. If it is still needed, call run_command again, and the owner is asked anew.'))
       const id = await m.runCommand({ command, folder, keep: awaited }, () => era === began && mayUseTerminal() && (!free || holds()))
       awaited.add(id)
+      if (free) goesOn(id, folder, async () => (await (await machine()).shells()).find((s) => s.id === id)?.ended ?? true)
       const end = await commandEnd(m, id, began, COMMAND_WAIT_MS).catch((err: unknown) => { awaited.delete(id); throw err })
       if (end || era !== began) { awaited.delete(id); return end ?? '' }
       void (async () => {
@@ -4786,15 +4812,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (tries >= AUTO_TRIES) continue
         seen.set(id, tries + 1)
         const yes = p.options[0]!, clear = await clearChoice(p, yes.key, to, true)
-        if (!clear || !autoOn()) continue
+        // What only has to wait for another one is looked at again.
+        if (clear === BUSY) seen.set(id, tries)
+        if (!clear || clear === BUSY || !autoOn()) continue
         const label = short(to.title || to.id, 80), task = taskId(to)
         const ask: BlueMachineAsk = { id: randomUUID(), kind: 'machine', action: 'choose', title: `Engedély egy ügynöknek: ${label}`, why: 'Az app végignézte a parancsot, és nem talált benne semmit, ami a te döntésed.', risk: 'high',
           details: [{ label: 'Ügynök', value: label }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'A válasz', value: yes.label }] }
         // What cannot be written down is left to the owner.
         if (!trace.free(ask, 'auto')) continue
         await hold(() => trace.work(ask.id, async () => {
-          if (!await clear()) throw new Error('What the command runs has changed since the app looked at it.')
+          if (!await clear.same()) throw new Error('What the command runs has changed since the app looked at it.')
           await m.choose(to.id, yes.key, p.text, (there) => autoOn() && taskId(there) === task)
+          clear.began()
           seenFar = null
         })).catch((err) => main.log('blue: automatic permission', err))
       }

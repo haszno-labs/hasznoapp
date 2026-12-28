@@ -17,7 +17,7 @@ export const MEMORY_MB = 192
 const ANSWER_MAX = 256 * 1024
 export const CHECKER = path.join(__dirname, 'danger-check.js')
 
-export interface Dangers { rows: Row[]; /** What is the owner's to decide though nothing is lost by it, for the card; null: the whole command was read, and it holds nothing of the kind. */ owners: string | null; /** Nothing in it has to be asked: „Automata mód” may let it go, also when the rows warn of what a check of the project holds. */ clear: boolean; /** Whether the files it takes its commands from are still what was looked at. all: also those `owners` was told from, such as the branch. */ same: (all?: boolean) => Promise<boolean> }
+export interface Dangers { rows: Row[]; /** It changes files of the project, or its branch: it does not go by itself while another command that did still runs there. */ changes: boolean; /** What is the owner's to decide though nothing is lost by it, for the card; null: the whole command was read, and it holds nothing of the kind. */ owners: string | null; /** Nothing in it has to be asked: „Automata mód” may let it go, also when the rows warn of what a check of the project holds. */ clear: boolean; /** Whether the files it takes its commands from are still what was looked at. all: also those `owners` was told from, such as the branch. */ same: (all?: boolean) => Promise<boolean> }
 
 /** Only what a program needs to start and to know the home folder: nothing that makes Node or Electron run, write or read something else. */
 const NEEDS = ['HOME', 'TMPDIR', 'PATH', 'LD_LIBRARY_PATH', 'USERPROFILE', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP']
@@ -57,7 +57,7 @@ export async function dangers(command: string, folder: string, o: { ms?: number;
   const found = last?.rows ?? []
   const rows = done || found.some((r) => r.label === UNCHECKED) ? found : [...found, { label: UNCHECKED, value: found.length ? NOT_ALL : CANNOT }]
   const files = last?.scripts ?? [], clear = done && last?.clear === true && last.owners === null
-  return { rows, clear, owners: clear ? null : rows.length ? HOLDS.unseen : last?.owners === null ? null : last?.owners || HOLDS.unseen, same: (all) => still(all ? [...files, ...Array.isArray(last?.stands) ? last.stands : []] : files) }
+  return { rows, clear, changes: last?.changes !== false, owners: clear ? null : rows.length ? HOLDS.unseen : last?.owners === null ? null : last?.owners || HOLDS.unseen, same: (all) => still(all ? [...files, ...Array.isArray(last?.stands) ? last.stands : []] : files) }
 }
 
 /** Whether the files stand as they did when the check read them. A disk that does not answer counts as changed. */

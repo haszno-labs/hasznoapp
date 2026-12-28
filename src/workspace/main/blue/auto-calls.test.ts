@@ -75,24 +75,25 @@ test('a command the app has read goes, and is in the log; what is the owner\'s i
 }))
 
 test('the project\'s own check goes though it holds a deletion; changed, or with the switch off, its card warns', { skip }, (t) => rig(t, false, async (r) => {
-  const folder = await on(r), script = path.join(folder, 'check.sh'), git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'pipe' })
+  const folder = await on(r), script = path.join(folder, 'scripts/check.sh'), git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'pipe' })
+  mkdirSync(path.dirname(script))
   writeFileSync(script, '#!/bin/bash\nrm -rf src\n', { mode: 0o755 })
   git('add', '-A')
   git('commit', '-qm', 'check')
   git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-  await runs(r, folder, './check.sh --ready')
+  await runs(r, folder, './scripts/check.sh')
   assert.deepEqual([(await r.asks()).length, r.did('command').length], [0, 1])
   // The log says why it went in spite of the warning.
   assert.equal((await view(r))[0]!.from, 'auto')
   assert.match((await view(r))[0]!.why, /saját ellenőrző scriptj/)
   await r.call('blue.machineAuto', false)
-  await runs(r, folder, './check.sh --ready')
+  await runs(r, folder, './scripts/check.sh')
   const [ask] = await r.asks()
   assert.deepEqual([ask!.details.map((d) => d.label), r.did('command').length], [['Parancs', 'Nem vonható vissza', 'Mappa'], 1])
   await r.call('blue.answer', ask!.id, false)
   await r.call('blue.machineAuto', true)
   writeFileSync(script, '#!/bin/bash\nrm -rf web\n')
-  await runs(r, folder, './check.sh --ready')
+  await runs(r, folder, './scripts/check.sh')
   assert.deepEqual([(await r.asks()).length, r.did('command').length], [1, 1])
 }))
 
@@ -212,6 +213,44 @@ test('a permission that stands there is given by the app itself, with BLUE at re
     assert.equal((await view(r)).length, before)
   })
 })
+
+test('nothing that changes a project goes by itself while a command that did still runs there', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r), other = repoIn(r, 'masik')
+  r.knobs.exit = null
+  const first = runs(r, folder, 'ls')
+  await until(t, () => r.did('command').length === 1)
+  r.knobs.skew += 60_000
+  await first
+  r.knobs.exit = 0
+  for (const text of ['echo x > uj.ts', 'git switch -c uj && echo x > uj.ts']) {
+    await runs(r, folder, text)
+    const ask = (await r.asks()).at(-1)!
+    assert.match(ask.why, /még fut egy parancs/, text)
+    await r.call('blue.answer', ask.id, false)
+  }
+  // The same for another agent's; a look goes, and so does another project.
+  wants(r, 'echo x > uj.ts', folder)
+  await chooses(r)
+  assert.equal(r.did('choose').length, 0)
+  await r.call('blue.answer', (await r.asks()).at(-1)!.id, false)
+  await runs(r, folder, 'git status')
+  await runs(r, other, 'echo x > uj.ts')
+  assert.deepEqual([r.did('command').length, (await r.asks()).length], [3, 0])
+  // Ended, it is in nobody's way.
+  Object.assign(r.knobs.shells[0], { ended: true, exit: 0 })
+  await runs(r, folder, 'echo x > uj.ts')
+  assert.equal(r.did('command').length, 4)
+  // An agent's that was let go counts until its record has the answer.
+  wants(r, 'ls', folder)
+  await chooses(r)
+  assert.equal(r.did('choose').length, 1)
+  await runs(r, folder, 'echo x > masik.ts')
+  assert.deepEqual([r.did('command').length, (await r.asks()).length], [4, 1])
+  await r.call('blue.answer', (await r.asks()).at(-1)!.id, false)
+  r.knobs.calls = []
+  await runs(r, folder, 'echo x > harmadik.ts')
+  assert.equal(r.did('command').length, 5)
+}))
 
 test('switched off while the agent is being answered, nothing is pressed', { skip }, (t) => rig(t, false, async (r) => {
   wants(r, 'git status', await on(r, false))

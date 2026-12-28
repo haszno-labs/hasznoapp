@@ -8,7 +8,7 @@ import { posix as path, resolve } from 'node:path'
 import { LOST } from '../../approvals'
 import { createOwners, HOLDS, type Here } from './auto-rules'
 import { SAYS, type Says } from './danger-words'
-import { asInMain, namedCheck, plainOption } from './own-check'
+import { asInMain, knownCheck } from './own-check'
 import { readShell, type Command, type Word } from './shell-read'
 
 /** No script is longer that somebody would read before a yes; a longer one is not looked at, and the card says so. */
@@ -167,7 +167,7 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
         owners.stays(real(file))
         try { const v = (JSON.parse(text || '') as { scripts?: Record<string, unknown> }).scripts?.[name]; return v === undefined ? null : String(v) } catch { return 'eval' }
       },
-      ...(checks && !at.far && !given ? { judge: (text: string) => look(text, at), told: (words: readonly Word[]) => hears(words, at) } : {})
+      ...(checks && !at.far && !given ? { judge: (text: string) => look(text, at) } : {})
     }
   }
 
@@ -272,27 +272,23 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     // Through a link it would have another name; without a / a shell looks for a program.
     if (!p || !p.startsWith(`${project}/`) || real(p) !== p || (by ? !by.test(p) : !file!.text.includes('/')) || !stat(p)) return false
     const name = p.slice(project.length + 1)
-    if (!namedCheck(name, rest.map((w) => w.text))) return false
+    const known = knownCheck(name, rest.map((w) => w.text))
+    if (!known) return false
     const same = asInMain(onDisk(project), name, { merged: owners.merged(), until })
-    if (!same || !hears(rest, at)) return false
+    if (!same || !hears(rest, known.command, at)) return false
     all.stands.set(onDisk(p), stampOf(same.stat))
     owners.stays(p, true)
     return true
   }
-  /** Options that only say how, places in the project, and commands: those go through the whole look. */
-  function hears(words: readonly Word[], at: At): boolean {
-    return words.every((w) => {
-      if (!w.plain || w.tilde) return false
-      if (plainOption(w.text)) return true
-      const p = /[\s;&|<>()]/.test(w.text) ? null : place(w, at), s = p ? stat(p) : null, here = hereOf(at)
-      // One that could itself be run is a command: a check may start what it is told. A folder's bare name may be an order as well.
-      if (p && here.mine(real(p)) && !here.keeps(p) && (s ? (s.isDirectory() && (w.text.includes('/') || plainOption(`--${w.text}`))) || (s.isFile() && !(s.mode & 0o111) && /(?:\.(?:test|spec)\.\w+|\.(?:tsx?|jsx|json|css|html|md|vue|svelte))$/.test(p)) : /\/.*\.(?:test|spec)\.\w+$/.test(p))) return true
-      if (!w.text.trim()) return false
-      // It may start it here or in the project's own folder.
-      for (const cwd of new Set([at.cwd, project])) look(w.text, { ...at, cwd })
-      all.told.push(w.text)
-      return true
-    })
+  /** The one command among what it is told goes through the whole look. */
+  function hears(words: readonly Word[], command: number, at: At): boolean {
+    if (words.some((w) => !w.plain || w.tilde)) return false
+    const said = words[command]?.text
+    if (said === undefined) return true
+    // It may start it here or in the project's own folder.
+    for (const cwd of new Set([at.cwd, project])) look(said, { ...at, cwd })
+    all.told.push(said)
+    return true
   }
 
   // ── One command ───────────────────────────────────────────────────────
@@ -814,6 +810,8 @@ function far(name: string, texts: string[]): boolean {
 const WINDOWS = process.platform === 'win32'
 const inShell = (p: string): string => WINDOWS ? p.replaceAll('\\', '/').replace(/^([A-Za-z]):(?=\/|$)/, (_, drive: string) => `/${drive.toLowerCase()}`) : p
 const onDisk = (p: string): string => WINDOWS ? p.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:').replace(/^[A-Za-z]:$/, '$&/') : p
+/** The project a folder lies in, by its own .git; without one the folder itself. */
+export function repoOf(folder: string): string { const at = real(folder); for (let p = at, up = ''; p !== up; up = p, p = path.dirname(p)) if (stat(path.join(p, '.git'))) return p; return at }
 export function real(p: string): string { const at = onDisk(p); try { return inShell(realpathSync(at)) } catch { return inShell(resolve(at)) } }
 export function stat(p: string): Stats | null { try { return statSync(onDisk(p)) } catch { return null } }
 function account(): string { try { return userInfo().homedir } catch { return homedir() } }
