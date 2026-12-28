@@ -419,6 +419,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The second switch for the phone, with a run or without. */
   const wordsOn = (): boolean => saved.machine && saved.machinePhoneWords !== null && saved.machinePhoneWords === saved.machinePhone
   let wordsWere = wordsOn()
+  let waitedFor = ''
   let fixes: Fixes | null = null
   let guardFree: boolean | null = null
   /** The agents' own guard follows the switch „Kérdezés nélkül irányíthat”. */
@@ -442,8 +443,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       stored = upTo
     }).catch((err) => main.log('blue: save', err))
     show()
+    const waits = [...asks, ...starts.values(), ...tidy.view()?.items ?? [], ...[grantNow()].flatMap((g) => g ?? [])].map((a) => a.id).join()
     if (wordsWere && !wordsOn()) phone?.withdraw()
-    else phone?.poke()
+    else phone?.poke(waits !== waitedFor)
+    waitedFor = waits
     wordsWere = wordsOn()
   }
   function show(): void {
@@ -4409,7 +4412,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       grant = next
     // The card of `blue terminal on` says that a program asked: the owner, who gave BLUE the task, would say no to it.
     } else if (blue && !waits.blue) grant = { ...next, at: waits.at }
-    phone.poke()
+    changed()
     return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
   }
   let switching: Promise<void> = ready
@@ -4899,7 +4902,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The wish is over; BLUE is told when it was its own. */
   function endGrant(text: string): void {
     const blue = grant?.blue
-    grant = null
+    if (grant) {
+      grant = null
+      changed()
+    }
     if (blue && waitsForGrant(blue)) void toldByApp(text)
   }
   const grantAsk = ({ id, what, blue }: NonNullable<typeof grant>): PhoneAsk => what === 'terminal' ? {

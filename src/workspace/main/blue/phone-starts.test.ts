@@ -118,6 +118,28 @@ test('no memory for one more agent is said on the card too', { skip }, (t) => ri
   assert.deepEqual([ack(r, 11)!.ok, ack(r, 11)!.error, r.did('open').length], [false, reasonOf(failed('room'), 'act'), 0])
 }))
 
+test('a request reaches the phone within a second also while nobody has its page open, and so does its end', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  await link(t, r, 250)
+  r.knobs.poll = 20
+  // The next answer tells the app that the page is closed.
+  await tick(t, 4000)
+  await tick(t, 4000)
+  assert.equal((await r.tool('start_machine', START)).isError, undefined)
+  const [ask] = await r.asks()
+  const there = (): boolean => r.phone.state?.asks.some((a) => a.id === ask!.id) === true
+  let waited = 0
+  while (!there() && waited < 20_000) { await tick(t, 250); waited += 250 }
+  assert.ok(waited <= 1250, `${waited} ms`)
+  // Not waited for: its end needs the clock too.
+  let said = false
+  void r.call('blue.answer', ask!.id, false).then(() => { said = true })
+  waited = 0
+  while (there() && waited < 20_000) { await tick(t, 250); waited += 250 }
+  assert.ok(waited <= 1250, `${waited} ms`)
+  await until(t, () => said, 250)
+}))
+
 test('a slow start is acked in a few seconds; its failure is told once in the chat, and the same yes never opens twice', { skip }, (t) => rig(t, false, async (r) => {
   mockClock(t)
   await link(t, r, 250)
