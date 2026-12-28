@@ -2,7 +2,9 @@
 import { useEffect, useState } from 'react'
 import { spentLine, spentRows, sumRows, type BlueSpent, type RunSpent } from '../../spent'
 import type { BlueRun, BlueSchedule } from '../../types'
+import { BY_CREDITS } from '../../approvals'
 import { api } from '../api'
+import { Coin } from '../shell/PayerLogos'
 import { Fold } from './marks'
 import type { OnError } from './parts'
 import { day } from './model'
@@ -12,7 +14,7 @@ export const NO_BILL = 'Nem számla: a Claude a saját előfizetésed keretébő
 const ON_CREDITS = 'Nem számla: a Claude Haszno-kreditből dolgozott, és amit ezért levontak, itt nem látszik. A pontos egyenleged a Kredit oldalon van.'
 
 function Rows({ rows }: { rows: { label: string; value: string }[] }) {
-  return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">{rows.map((r) => <div key={r.label} className="contents"><dt>{r.label}</dt><dd className="m-0 text-foreground tabular-nums">{r.value}</dd></div>)}</dl>
+  return <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">{rows.map((r) => <div key={r.label} className="contents"><dt>{r.label === BY_CREDITS && <Coin className="mr-1.5 inline-block size-3.5 align-[-0.15em]" />}{r.label}</dt><dd className="m-0 text-foreground tabular-nums">{r.value}</dd></div>)}</dl>
 }
 
 /** Under a finished answer. A run from before the measuring says that nothing is known of it. */

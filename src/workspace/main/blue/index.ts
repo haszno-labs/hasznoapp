@@ -9,7 +9,7 @@ import type { BlueAgent, BlueAsk, BlueChat, BlueCheck, BlueChoice, BlueCommand, 
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
-import { LOST, REFUSE, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
+import { ACCOUNT, LOST, REFUSE, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
 import { setGuardFree, writeGuard } from '../guard'
@@ -190,7 +190,6 @@ const IN_FOLDER = ' Figyelem: közvetlenül a te mappádban dolgozna, nem külö
 const DIRECT_TOLD = 'It works directly in the owner\'s own folder, on the branch that is checked out there: do not have it commit unless the owner asks for that.'
 /** So many pieces of work are told to BLUE. */
 const WORK_TOLD = 40
-const ACCOUNT = 'Claude-fiók'
 /** Instead of the account's name and what is left of its plan, which go to the phone only with the second switch. */
 const OTHER_ACCOUNT = 'nem az alapértelmezett (a neve a gépen látszik)'
 /** A plan's steps as rows, so that the phone shows every one whole. names: with the names of the accounts. */

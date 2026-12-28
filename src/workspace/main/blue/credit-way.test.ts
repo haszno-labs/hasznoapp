@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState } from '../../types'
+import { payerOf } from '../../approvals'
 import { redact } from '../../../features/diagnostics-logic'
 import { statusRow } from '../../../blue-code/view'
 import { SETTLE_MS } from './answers'
 import { createCreditKeys, KEY_PATH, parseKey, type CreditKey } from './credit-key'
-import { CHOOSE, createCreditWay, creditSettings, creditTurnError, managedAddress, otherAddress, OWN_SETTINGS, servedFlags, startLines, wordsBefore } from './credit-way'
+import { CHOOSE, createCreditWay, creditSettings, creditTurnError, managedAddress, otherAddress, OWN_SETTINGS, payer, PAYS, servedFlags, startLines, wordsBefore } from './credit-way'
 import { noteProgram, type CodeScreen } from './control'
 import { guardSettings, setGuardFree, writeGuard, type GuardSettings } from '../guard'
 import { hideSecrets } from './hide'
@@ -800,4 +801,12 @@ test('with „Automata mód” a start goes on credits, a plan step with another
     const made = r.did('open').slice(1).map((c) => c[1] as { name: string; account?: string; credit?: unknown })
     assert.deepEqual(made.map((o) => [o.name, o.account ?? null, !!o.credit]).sort(), [['egy', null, true], ['ketto', 'claude4', false]])
   }, b.options())
+})
+
+test('the logo of who pays stands in the rows the app writes about it, and in no other', () => {
+  const row = (label: string, value: string) => payerOf({ label, value })
+  assert.equal(row(PAYS, payer('credits')), 'credits')
+  assert.equal(row(PAYS, payer('other')), 'own')
+  assert.equal(row('Claude-fiók', 'iroda'), 'own')
+  assert.deepEqual([row('Feladat', payer('credits')), row('Név', payer('other')), row(PAYS, 'más')], [null, null, null])
 })

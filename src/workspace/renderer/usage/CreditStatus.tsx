@@ -4,12 +4,10 @@ import { ArrowUpRight } from 'lucide-react'
 import { creditLines, creditNumber, usedPct, type CreditState } from '../../credits'
 import { api } from '../api'
 import { Btn } from '../blue/parts'
+import { COIN, Coin } from '../shell/PayerLogos'
 import { cx } from '../shell/ui'
 import { Ring } from './Ring'
 
-/** The coin that the creature keeps: the same drawing as on haszno.com (web/src/components/marks/CreditMark.tsx). */
-const COIN = <><circle cx="16" cy="16" r="16" fill="#f59e0b" /><path d="M16 8v16" stroke="#fff" strokeWidth="5" strokeLinecap="round" /></>
-const Coin = ({ className }: { className: string }) => <svg aria-hidden viewBox="0 0 32 32" fill="none" className={cx('shrink-0', className)}>{COIN}</svg>
 /** As on haszno.com: the credits warn later than the plans of the agents. */
 const WARN = { warn: 80, bad: 95 }
 const Creature = ({ className }: { className: string }) => <svg aria-hidden viewBox="0 0 64 64" fill="none" className={cx('shrink-0', className)}>

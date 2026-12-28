@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
+import { BY_CREDITS, BY_OWN, PAYS } from '../../approvals'
 import type { Brain } from '../../brain'
 import type { BlueCredits } from '../../types'
 import { UserError } from '../repos'
@@ -113,7 +114,7 @@ const RENEW_AGAIN_MS = 5 * 60_000
 /** For BLUE, beside the accounts it could choose from. */
 export const CREDITS_TOLD = 'BLUE and the Claude agents you start run on the owner\'s Haszno credits. Leave out account and profile: with one of them that agent uses the owner\'s own Claude plan instead, and the owner is asked each time; so it is in a folder that has a cue profile. An agent that is open already goes on as it was started, on whichever of the two that was.'
 export const NOT_ON_CREDITS = 'The owner lets you work on Haszno credits, and the claude agents of a workflow would use the owner\'s own Claude plan. Leave out claude, so that they run on the free models, or use start_machine or propose_plan.'
-export const PAYS = 'Ki fizeti'
+export { PAYS }
 /** Credits were switched on for another account than the one that is connected now: the owner says anew. */
 export const CHOOSE = 'BLUE eddig Haszno-kreditből dolgozott, de azóta másik fiók vagy kulcs van összekötve. Válaszd ki az appban, BLUE oldalán, hogy ezután kinek a Claude-jával dolgozzon.'
 const CHANGED = 'Nothing was started: meanwhile the owner has changed whose Claude BLUE works with, or the cue profile of the folder is another one. If it is still needed, call the tool again, and the owner is asked.'
@@ -121,7 +122,7 @@ export const payerChanged = (): Error => because('payer', new UserError(CHANGED)
 
 /** Who pays for an agent. other: credits are on, but it runs with another account or a cue profile, which is the owner's own plan. */
 export type Payer = 'own' | 'credits' | 'other'
-export const payer = (who: Payer): string => who === 'credits' ? 'Haszno-kredit' : 'A saját Claude-előfizetésed, nem Haszno-kredit'
+export const payer = (who: Payer): string => who === 'credits' ? BY_CREDITS : BY_OWN
 
 export interface AgentCredit { /** What goes before and after `claude` in the owner's shell. settings: a file whose settings it gets as well. Throws when the switch has changed. */ words(shell: string, settings?: string | null): { before: string[]; after: string[] }; /** The panel is open, or will not be. */ over(): void }
 export interface CreditWay {

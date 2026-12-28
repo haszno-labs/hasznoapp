@@ -1,8 +1,9 @@
 // Everything the owner sets once: kept out of the way, in one dialog. The sections stand at the left, the chosen one beside them.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Bot, Check, ChartNoAxesColumn, ChevronRight, Contrast, KeyRound, MessageCircle, MessageCircleQuestion, Monitor, Moon, PictureInPicture2, Play, ShieldCheck, ShieldQuestion, Smartphone, Sunrise, Terminal, Type, UserRound, Workflow, X, Zap } from 'lucide-react'
+import { Bot, Check, ChartNoAxesColumn, ChevronRight, Contrast, KeyRound, MessageCircle, MessageCircleQuestion, Monitor, Moon, PictureInPicture2, Play, ShieldCheck, ShieldQuestion, Smartphone, Sunrise, Terminal, Type, Workflow, X, Zap } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
+import { ClaudeLogo } from '../shell/PayerLogos'
 import { Modal, cx } from '../shell/ui'
 import { EFFORT_WORD, EFFORTS, MODEL_WORD, MODELS, RECOMMENDED, type Model } from '../../brain'
 import { rowOn, rowsOf } from '../../levels'
@@ -169,7 +170,7 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
           'Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat (hacsak az Automata mód nincs bekapcsolva), és minden szinten megkérdez, ha közzétételről, fizetésről, törlésről, rendelésről, vevőnek szánt üzenetről, kód feltöltéséről vagy skill futtatásáról van szó.',
           { warn: true, text: 'Az ügynökök parancsokat is futtathatnak a gépeden, és törlés előtt is csak a legsúlyosabb esetekben állnak meg (adatbázis, kulcs, rendszer, másik gép, a git előélete). A Claude Code-ügynökök akkor is kérdeznek, mielőtt curl, wget, scp vagy rsync paranccsal adatot küldenének ki a gépedről; a sima git push és amit egy saját program küld, nem tartozik ide. BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.' }]}
         on={state.machineFree} onChange={(on) => on ? setSure(true) : set(true, false)} />
-      <Setting icon={<UserRound />} name="Másik Claude-fiókodat is használhatja kérdezés nélkül" line="Ha az alapértelmezett Claude-fiókod kerete fogytán van, BLUE az új ügynököt egy másik fiókoddal indítja, amelyikkel ezen a gépen az authmuxban már be vagy jelentkezve."
+      <Setting icon={<ClaudeLogo />} name="Másik Claude-fiókodat is használhatja kérdezés nélkül" line="Ha az alapértelmezett Claude-fiókod kerete fogytán van, BLUE az új ügynököt egy másik fiókoddal indítja, amelyikkel ezen a gépen az authmuxban már be vagy jelentkezve."
         points={['A fiók miatt nem kérdez, a beszélgetésben megírja, melyikre váltott és miért.',
           state.machineFree
             ? 'A „Kérdezés nélkül irányíthat” is be van kapcsolva, így az ügynök indítását sem kell jóváhagynod. Tervnél, más cue-profilnál, telefonos üzenet és bolti adat után továbbra is kérdez.'
