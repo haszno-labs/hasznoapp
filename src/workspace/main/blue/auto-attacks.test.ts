@@ -272,3 +272,16 @@ test('a cut file name, a second project of tsc, a commit on main and a lockfile 
   every(['git commit -m x'])
   meanwhile(() => at(second, 'symbolic-ref', 'HEAD', 'refs/heads/main'), () => { none(['git commit -m x', 'git add src && git commit -m x']); every(['git switch -c uj && git commit -m x']) }, () => at(second, 'symbolic-ref', 'HEAD', was))
 })
+test('what a Makefile starts is read too, and nothing is taken from another program or out of the home folder', { skip: !CAN }, () => {
+  meanwhile(() => { lay({ Makefile: 'test: lint\n\tnpm test\nlint:\n\t@bash scripts/check.sh\nbuild:\n\techo a\nbuild:\n\techo b\n' }); at(second, 'add', 'Makefile'); at(second, 'commit', '-qm', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => {
+    every(['make test', 'make lint'])
+    none(['make build'])
+    const scripts = JSON.parse(readFileSync(path.join(second, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+    written('package.json', JSON.stringify({ ...scripts, scripts: { ...scripts.scripts, test: 'git push' } }), () => none(['make test']))
+    written('scripts/check.sh', 'git push\n', () => none(['make test', 'make lint']))
+  }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+  meanwhile(() => { writeFileSync(path.join(tmp, 'other.pid'), '1\n'); mkdirSync(path.join(tmp, 'other')); writeFileSync(path.join(tmp, 'f'), 'x\n'); symlinkSync(path.join(tmp, 'f'), path.join(box, 'link')) }, () => {
+    none(['mv ~TMP~/other.pid src/n.txt', 'mv ~TMP~/other src/other', 'rm ~/link'])
+    every(['rm ~TMP~/f'])
+  }, () => { rmSync(path.join(box, 'link')); for (const f of ['other.pid', 'other', 'f']) rmSync(path.join(tmp, f), { recursive: true }) })
+})

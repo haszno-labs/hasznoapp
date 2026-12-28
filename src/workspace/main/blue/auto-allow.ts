@@ -333,7 +333,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       case 'gx': return /^(?:overlap|status)$/.test(texts[0] ?? '') && texts.slice(1).every((t) => /^[\wáéíóöőúüű-]+$/i.test(t) && (!t.startsWith('-') || t === '--days')) ? null : HOLDS.code
       case 'curl': return curl(rest)
       case 'docker': return docker(texts)
-      case 'make': return make(rest, cwd)
+      case 'make': return make(rest, at)
       case 'node': return node(rest, c, at, text)
       case 'bash': case 'sh': { const left = args(rest, /^-[eux]+$/); return left?.length && (rest.indexOf(left[0]!) + left.length === rest.length) ? script(left[0]!, left.slice(1), c, at, true) : HOLDS.unseen }
       case 'python3': case 'python': return texts[0] === '-m' && /^(?:pytest|unittest|mypy|ruff|py_compile)$/.test(texts[1] ?? '') ? tool(texts[1]!, rest.slice(2), cwd) : HOLDS.unseen
@@ -599,7 +599,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (name !== 'mv') continue
       moved = true
       const its = ours(from) ? rootOf(near(path.dirname(from))) : null
-      if (its === null ? !temp(from) : from === its || steers(from.slice(its.length + 1)) || hooked(from)) return HOLDS.away
+      if (its === null ? !temp(from) || meets(from) || !!s?.isDirectory() : from === its || steers(from.slice(its.length + 1)) || hooked(from)) return HOLDS.away
       // Where it goes nobody would look for the only copy.
       const goes = place(end, cwd)!
       if (its !== null && (!ours(goes) || goes.slice(its.length + 1).split('/').some((x) => BUILT.has(x) || x === 'node_modules' || x === 'target'))) return HOLDS.deletes
@@ -622,7 +622,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   function removes(t: string, cwd: string, all: boolean): Verdict {
     const p = place(t, cwd)
     if (!p || t.includes('^') || /\/$|(?:^|\/)\.{1,2}$/.test(t.replace(/(?<=\w)\/$/, ''))) return HOLDS.deletes
-    try { if (lstatSync(path.resolve(cwd, t)).isSymbolicLink()) return HOLDS.deletes } catch { /* it is not there */ }
+    try { if (lstatSync(path.resolve(cwd, t.startsWith('~/') ? path.join(home, t.slice(2)) : t)).isSymbolicLink()) return HOLDS.deletes } catch { /* it is not there */ }
     if (shell(p)) return HOLDS.deletes
     if (ours(p)) { removed = true; return built(p, rootOf(near(path.dirname(p)))!) || modules(p) ? null : HOLDS.deletes }
     // A single file there; a folder may be somebody's work tree, or what another program needs.
@@ -737,20 +737,27 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   }
   /** A text of its own: what stands first there has nothing of it before it. */
   function anew(work: () => Verdict): Verdict { const was = late; const bad = work(); late = was; return bad }
-  function make(rest: Words, cwd: string): Verdict {
-    const its = rootOf(cwd), files = ['GNUmakefile', 'makefile', 'Makefile'].filter((f) => { try { return readdirSync(cwd).includes(f) } catch { return false } }), at = its && files.length === 1 ? path.join(cwd, files[0]!) : null
-    const text = at && mine(cwd) && same(its!, at.slice(its!.length + 1)) ? readText(at).text : null
-    if (!rest.length || typeof text !== 'string' || !rest.every((w) => SCRIPT.test(w.t) && !w.t.includes('=')) || /^\s*-?include\b|\$\((?:shell|eval)|^\s*[\w.]+\s*!=/m.test(text)) return HOLDS.unseen
+  /** Each target asked for: the Makefile is main's, and every line it would run is read as a command of its own. */
+  function make(rest: Words, at: At): Verdict {
+    const cwd = at.cwd, its = rootOf(cwd), files = ['GNUmakefile', 'makefile', 'Makefile'].filter((f) => { try { return readdirSync(cwd).includes(f) } catch { return false } }), file = its && files.length === 1 ? path.join(cwd, files[0]!) : null
+    const text = file && mine(cwd) && same(its!, file.slice(its!.length + 1)) ? readText(file).text : null
+    if (!rest.length || typeof text !== 'string' || !rest.every((w) => SCRIPT.test(w.t) && !w.t.includes('=')) || /^\s*-?include\b|\$\((?:shell|eval)|^\s*[\w.]+\s*!=|^\s*(?:if(?:n?eq|n?def)|else|endif|define)\b|^\.(?:RECIPEPREFIX|ONESHELL)\b|^[^\t\n=#]*%/m.test(text)) return HOLDS.unseen
+    const all = text.split('\n').filter((l) => !l.startsWith('#')), recipes: string[] = []
     const seen = new Set<string>(), looks = (name: string): boolean => {
       if (seen.has(name)) return true
       seen.add(name)
-      const lines = text.split('\n'), n = lines.findIndex((l) => new RegExp(`^${name.replace(/[.+]/g, '\\$&')}\\s*:(?!=)`).test(l))
+      const rule = new RegExp(`^${name.replace(/[.+]/g, '\\$&')}\\s*:(?!=)`), n = all.findIndex((l) => rule.test(l))
+      // Of two with that name make takes the second.
+      if (all.filter((l) => rule.test(l)).length > 1) return false
       if (n < 0) return !!stat(path.join(cwd, name)) && !SCRIPT.test(name)
-      const own = lines.slice(n + 1), end = own.findIndex((l) => l !== '' && !l.startsWith('\t'))
+      const own = all.slice(n + 1), end = own.findIndex((l) => l !== '' && !l.startsWith('\t'))
       const does = own.slice(0, end < 0 ? undefined : end).join('\n')
-      return !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(lines[n]!) && lines[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
+      recipes.push(...does.replace(/\\\n\t?/g, ' ').split('\n').map((l) => l.replace(/^[\s@+-]+/, '').trim()).filter((l) => l && !l.startsWith('#')))
+      return !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(all[n]!) && all[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
     }
-    return rest.every((w) => looks(w.t)) ? runs() : HOLDS.unseen
+    if (!rest.every((w) => looks(w.t))) return HOLDS.unseen
+    for (const line of recipes) { const bad = anew(() => read(line, { cwd, deep: at.deep + 1 })); if (bad) return bad }
+    return runs()
   }
 
   // ── Packages ────────────────────────────────────────────────────────────
