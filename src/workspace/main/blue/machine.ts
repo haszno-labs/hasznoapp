@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { agentCommand, NO_SERVER, placeOf } from './control'
+import { bringToFront } from './front'
 import { cleanName, cleanText, noFiles, notView, TMUX_SEP, tmuxFields, visible } from './logic'
 import { createMail, NotSure } from './mail'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
@@ -68,7 +69,7 @@ export interface Machine extends Shells {
   read(id: string): Promise<string>
   /** What the agents in the panels want from the owner. */
   waiting(missed?: Set<string>): Promise<BlueWaiting[]>
-  /** Brings an agent's panel to the front in the owner's own tmux. */
+  /** Shows an agent's panel in the terminal the owner used last, and brings that terminal's window to the front. */
   show(id: string): Promise<void>
   /** A second window for a panel already given its task. */
   openView?(id: string): Promise<boolean>
@@ -770,11 +771,12 @@ export function createMachine(deps: MachineDeps): Machine {
     async show(id) {
       if ((await find(id)).kind === 'worker') return
       const { server, pane } = split(id)
-      const client = (await tmux(server, ['list-clients', '-F', '#{client_activity} #{client_name}'])).split('\n').filter(Boolean).sort().at(-1)?.replace(/^\d+ /, '')
+      const client = (await tmux(server, ['list-clients', '-F', '#{client_activity} #{client_pid} #{client_name}'])).split('\n').filter(Boolean).sort().at(-1)?.match(/^\d+ (\d+) (.+)$/)
       if (!client) throw new Error('No terminal shows this tmux server.')
-      await tmux(server, ['switch-client', '-c', client, '-t', pane])
+      await tmux(server, ['switch-client', '-c', client[2], '-t', pane])
       await tmux(server, ['select-window', '-t', pane])
       await tmux(server, ['select-pane', '-t', pane])
+      await bringToFront(Number(client[1]), deps.env)
     },
     same: async (to) => (await listFor(to.id)).some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
     send,

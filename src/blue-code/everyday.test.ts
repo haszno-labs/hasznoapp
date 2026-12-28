@@ -326,7 +326,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     type('\x15csak neked\r')
     await shows('KAPTAM:csak neked')
     screen = { ...screen, agents: [] }
-    await shows('Kosaras most nem dolgozik itt')
+    await shows('Kosaras most nem látszik itt')
     screen = { ...screen, agents: [{ ...all[0]!, state: 'waiting' }] }
     await shows('saját ablakában válaszolj')
     type('1\r')
