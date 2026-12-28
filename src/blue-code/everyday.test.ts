@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { spawn } from 'node-pty'
-import { openControl, type CodeScreen } from '../workspace/main/blue/control'
+import { noteProgram, openControl, type CodeScreen } from '../workspace/main/blue/control'
 import { changeRows, changesIn, pullRows } from './changes'
 import { createEditor, createKeys, type Key } from './editor'
 import { askedFile, fileRows, filesFor, filesIn, named, withoutSigns } from './files'
@@ -224,9 +224,13 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     type('/változások 1\r')
     await shows('Változások · Kosaras')
     await shows('3 fájl, +5 −1 sor')
-    type('/agent 1\r')
+    type('\x1b1')
     await shows('élőben látod')
     await shows('▏ ❯')
+    type('\x1b0')
+    await shows('BLUE dolgozik')
+    type('/agent 1\r')
+    await shows('élőben látod')
     type('igazítsd meg\r')
     await shows('→  Kosaras: igazítsd meg')
     await shows('KAPTAM:igazítsd meg')
@@ -299,5 +303,40 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     await shows('› /exit')
     for (let i = 0; i < 20 && !plain(seen).includes('› nézd @src'); i++) { type('\x1b[A'); await new Promise((next) => setTimeout(next, 250)) }
     await shows('› nézd @src/kosar.ts hibáját')
+    const closed = new Promise((done) => pty.onExit(done))
+    type('\x15\x03\x03')
+    await closed
+
+    // The single-agent command cannot switch addressees or run a command of BLUE's.
+    noteProgram(box, { exec: process.execPath, script: path.join(__dirname, 'main.js'), launcher: null })
+    const single = (): void => {
+      seen = ''
+      pty = spawn('sh', [path.join(process.cwd(), 'assets', 'blue-cli.sh'), 'agent', all[0]!.id!], { cwd: at, env, cols: 40, rows: 18 })
+      pty.onData((d) => { seen += d })
+    }
+    const before = [...asked]
+    screen = { ...screen, agents: all }
+    single()
+    await shows('Ctrl+O')
+    await shows('b▌ Kosaras')
+    type('\x1b0/stop\r')
+    await shows('KAPTAM:/stop')
+    type('csak neked\r')
+    await shows('KAPTAM:csak neked')
+    screen = { ...screen, agents: [{ ...all[0]!, state: 'waiting' }] }
+    await shows('saját ablakában válaszolj')
+    type('1\r')
+    await shows('Az ügynök saját ablakában válaszolj.')
+    assert.deepEqual(asked, before)
+    const left = new Promise((done) => pty.onExit(done))
+    type('\x03\x03')
+    await left
+    assert.doesNotMatch(on('capture-pane', '-p', '-t', pane), /KAPTAM:1/)
+    single()
+    await shows('b▌ Kosaras')
+    const gone = new Promise((done) => pty.onExit(done))
+    on('kill-pane', '-t', pane)
+    await shows('Az ügynök panelje bezárult.')
+    await gone
   } finally { control.close(); try { pty.kill() } catch { /* it has ended */ } try { on('kill-server') } catch { /* none */ } rmSync(dir, { recursive: true, force: true }) }
 })

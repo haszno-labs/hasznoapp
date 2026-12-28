@@ -233,7 +233,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
   A színek közepes világosságúak, hogy sötét és világos ablakban is olvashatók legyenek (a kontrasztjuk mindkettőn legalább 3,5 : 1); ha neked ez kevés, kapcsold ki őket. `NO_COLOR=1`: színek nélkül, `HASZNO_BLUE_STILL=1`: mozgás nélkül, a számok azonnal a helyükre ugranak.
   Ha BLUE egy hosszabb munkával végzett, vagy a jóváhagyásodra vár, a terminál csenget, és az ablak címe is kiírja („BLUE rád vár”, „BLUE kész”; a beszélgetésből semmi nem kerül bele). Nem csenget, ha épp ezt az ablakot nézed, már ahol a terminál ezt elárulja.
   Üres sorban BLUE következő javaslata áll halványan: a Tab beírja, az Enter küldi el. Az `@` után a mappád fájljai közül választhatsz. A `/valtozasok` megmutatja, mi változott abban a mappában, ahol állsz (vagy `/valtozasok 2`: ahol a 2. ügynök dolgozik), és az ág pull requestjét, ha van `gh` a gépeden.
-  Az `/agent 2` élőben követi a 2. ügynök képernyőjét, és amit ott írsz, az ő beviteli sorába kerül; ha épp kérdez, nem megy el semmi. Esc: vissza BLUE-hoz. A `/korabbi` a lezárt beszélgetéseidet mutatja, a `/modell sonnet magas` a következő beszélgetés modelljét állítja be.
+  Az `/agent 2` vagy az Alt+2 a második ügynököt követi (Alt+1–9), az Alt+0 vagy az Esc visszavisz BLUE-hoz.
+  A tmuxban kék „b” jelzi az ügynök ablakát, és ha csak követnéd a munkáját, BLUE külön BLUE Code-ablakot is nyithat mellé (például `blue agent tmux:default:%4`).
+  Amit ott írsz, az ügynök kapja meg, de ha kérdez vagy engedélyt kér, a saját ablakában válaszolj a Ctrl+O megnyomása után.
+  A `/korabbi` a lezárt beszélgetéseidet mutatja, a `/modell sonnet magas` a következő beszélgetés modelljét állítja be.
   A ↑ a korábbi terminálokban írt üzeneteidet is hozza: az utolsó 200 a gépeden marad (`~/.config/Haszno/blue/code-typed.jsonl`, macOS-en `~/Library/Application Support/Haszno/blue/`), csak a te felhasználód olvashatja. A `!parancsok`, és amelyik üzenet jelszóról, kulcsról vagy tokenről szól, nem kerül bele.
   Jóváhagyni itt nem lehet, csak az appban vagy a telefonon, mert ebbe a terminálba a géped bármelyik programja írhat. Ugyanezért amit itt írsz, az annyit ér, mint egy másik ügynök feladata: például parancsfuttatást BLUE erre nem kérhet.
   Ha BLUE bolti adatot olvasott, a válasza csak az appban olvasható.

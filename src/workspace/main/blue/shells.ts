@@ -3,7 +3,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
-import { cleanText, COMMAND_MAX, oneLine, TMUX_SEP, tmuxFields, visible } from './logic'
+import { cleanText, COMMAND_MAX, NOT_VIEW, oneLine, TMUX_SEP, tmuxFields, visible } from './logic'
 import { as, because } from './sent'
 
 export interface Shell {
@@ -84,7 +84,7 @@ export function createShells(deps: ShellDeps): Shells {
     const { tmux } = deps
     if (!tmux) return []
     return (await Promise.all(deps.servers().map(async (server) => {
-      const out = await tmux(server, ['list-panes', '-a', '-F', SHELL_FORMAT]).catch(() => '')
+      const out = await tmux(server, ['list-panes', '-a', '-f', NOT_VIEW, '-F', SHELL_FORMAT]).catch(() => '')
       return out.split('\n').flatMap((line): Shell[] => {
         const [pane, dead, known, written, mark, where, program = '', folder = ''] = tmuxFields(line)
         if (!/^%\d+$/.test(pane)) return []

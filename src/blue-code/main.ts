@@ -17,7 +17,7 @@ import { closingRow, swarmRows, swarms, useRows } from './swarm'
 import { changeRows, changesIn, pullIn, pullRows } from './changes'
 import { askedFile, fileRows, filesFor, filesIn, named, withoutSigns } from './files'
 import { brainFrom, brainRows } from './model'
-import { followRows, panelFolder, panelRows, placeOf, tellPanel } from './panel'
+import { followRows, panelFolder, panelGone, panelRows, placeOf, showPanel, tellPanel } from './panel'
 import { createTyped, pastRows, when } from './past'
 import { createBell, titleOf } from './signal'
 import { cleanEnvironment } from './test-run'
@@ -25,6 +25,11 @@ import { bold, cyan, dim, fit, oneLine, STILL, width } from './text'
 import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, offered, offers, paper, placeholder, settled, statusRow, withFolder, workRow, type Item } from './view'
 
 cleanEnvironment()
+const single = process.argv[2] === 'agent' && process.argv.length === 4 ? placeOf(process.argv[3]!) : null
+if (process.argv[2] === 'agent' && !single) {
+  process.stderr.write('Így add meg az ügynök azonosítóját: blue agent tmux:default:%4\n')
+  process.exit(2)
+}
 const socketPath = process.env.HASZNO_BLUE_SOCKET ?? ''
 const out = process.stdout, input = process.stdin
 const LOOK_MS = 700, REST_MS = 2000, SPIN_MS = 150, FRAME_MS = 50
@@ -112,7 +117,7 @@ let busyOutside = false, leaving = false
 /** When the last program started from here ended. */
 let outsideOver = 0
 let stopAt = 0, breakAt = 0
-const typedBefore = createTyped(socketPath ? path.join(path.dirname(socketPath), 'code-typed.jsonl') : null)
+const typedBefore = createTyped(socketPath && !single ? path.join(path.dirname(socketPath), 'code-typed.jsonl') : null)
 const editor = createEditor(typedBefore.all())
 const remember = (text: string): void => { editor.remember(text); typedBefore.add(text) }
 /** The agent whose panel is shown, and to whom what is typed goes. rows: undefined until the first look. */
@@ -120,7 +125,7 @@ let watched: {
   id: string; name: string; rows: string[] | null | undefined; gone: boolean
   /** Its panel was away and came back under another name: another agent may work there now. When Enter was last pressed since, 0: not yet; null: it is the same. */
   other: number | null
-} | null = null
+} | null = single ? { id: process.argv[3]!, name: '', rows: undefined, gone: false, other: null } : null
 /** A second Enter so soon is a key held down, not a yes. */
 const SURE_MS = 1000
 /** Whom the text in the box is for. It changes by a key of the owner's only, never by itself: else words meant for one would go to another. */
@@ -129,7 +134,7 @@ const addressee = (): string | null => watched?.id ?? null
 function giveBack(text: string, to: string | null): void {
   if (addressee() === to && !editor.text()) return editor.set(text)
   editor.remember(text)
-  tellNote('Az el nem küldött üzeneted a ↑ alatt van.')
+  if (!single) tellNote('Az el nem küldött üzeneted a ↑ alatt van.')
 }
 let pressed = -Infinity
 /** null: the terminal does not tell whether its window has the keyboard. */
@@ -184,20 +189,30 @@ const began = Date.now()
 function draw(): void {
   if (busyOutside || leaving) return
   const cols = columns() - 1, rows = out.rows || 24, now = Date.now(), over: string[] = []
-  if (!headed && (screen || away || now - began > HEAD_MS)) {
+  if (!single && !headed && (screen || away || now - began > HEAD_MS)) {
     headed = true
     over.push(...head({ version, folder: tilde(folderNow()), shop: screen?.shop ?? null }, cols, rows))
   }
   if (headed) over.push(...waiting.splice(0))
   if (over.length) afterStep = false
   // The keyboard of a phone leaves few rows: the text box first, then what works, then the agents. With hardly any the text stands alone.
-  const room = Math.max(1, rows - 1), framed = room >= 5, box = editor.rows(boxRoom(cols, framed)), typed = box.rows
-  const keep = Math.min(typed.length, Math.max(1, room - 4)), from = Math.max(0, Math.min(box.row - keep + 1, typed.length - keep))
+  const room = Math.max(1, single ? rows : rows - 1), framed = room >= 5, box = editor.rows(boxRoom(cols, framed)), typed = box.rows
+  const keep = Math.min(typed.length, Math.max(1, room - (single ? 9 : 4))), from = Math.max(0, Math.min(box.row - keep + 1, typed.length - keep))
   let left = room - keep - (framed ? 2 : 0)
   if (tell && tell.until < now) tell = null
+  const agent = watched && screen?.agents.find((a) => a.id === watched!.id)
+  if (single) {
+    const below = left > 0 ? [dim(fit('Ctrl+O: saját ablak · 2× Ctrl+C: kilép', cols))] : []
+    const message = tell?.text ?? (sending ? 'Küldöm…' : away ? 'A Haszno app nem válaszol.' : '')
+    if (message && left > 1) below.unshift(cyan(fit(oneLine(message), cols)))
+    left -= below.length
+    const above = agent && screen && watched ? followRows(agent, watched.rows ?? null, cols, left, { screen, now }) : left > 0 ? [dim(fit('Keresem az ügynököt…', cols))] : []
+    while (above.length < left) above.push('')
+    const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : agent?.state === 'waiting' ? 'A saját ablakában válaszolj.' : 'Írj az ügynöknek…', away || !agent || agent.state === 'waiting')
+    return paint([], [...above, ...field.rows, ...below], { row: above.length + (framed ? 1 : 0) + box.row - from, column: field.x + box.column })
+  }
   const shown = screen?.swarm && screen.run ? { ...screen, swarm: shownAt(counter, screen.run, screen.swarm, now) } : screen
   const list = choices(), found = list.length ? [] : fileChoices(), lacks = lacking(editor.text()), next = offers(screen), at = next.indexOf(editor.text())
-  const agent = watched && screen?.agents.find((a) => a.id === watched!.id)
   under = left < 1 ? 'no room' : list.length ? 'list' : found.length ? 'files' : keysShown ? 'keys' : ''
   const below = under === 'no room' ? [] : under === 'list' ? menuRows(list, chosen, cols, Math.min(left, 8)) : under === 'files' ? fileRows(found, chosen, cols, Math.min(left, 8)) : under === 'keys' ? keyRows(cols, left)
     : tell ? [cyan(fit(tell.text, cols))]
@@ -276,10 +291,12 @@ async function look(anew = false): Promise<void> {
     try {
       screen = JSON.parse(await call('GET', '/screen')) as CodeScreen
       away = false
-      heed(screen)
-      signal(screen)
+      if (!single) { heed(screen); signal(screen) }
       await watch(screen)
-    } catch { away = true; signal(null) } finally { looking = null }
+    } catch { away = true; if (!single) signal(null) } finally {
+      if (single && (away || watched?.gone || !watched?.rows) && await panelGone(single)) bye('Az ügynök panelje bezárult.')
+      looking = null
+    }
     draw()
   })())
 }
@@ -296,7 +313,7 @@ async function watch(s: CodeScreen): Promise<void> {
   if (!f || !place) return
   const a = s.agents.find((x) => x.id === f.id)
   if (!a) { f.gone = true; return }
-  if (f.gone && oneLine(a.name) !== f.name) f.other = 0
+  if (f.gone && f.name && oneLine(a.name) !== f.name) f.other = 0
   f.gone = false
   f.name = oneLine(a.name)
   const rows = await panelRows(place)
@@ -391,7 +408,12 @@ async function tellAgent(id: string, name: string, text: string): Promise<void> 
   draw()
   const { fault, arrived } = await tellPanel(id, text).catch(() => ({ fault: 'Az üzenet nem ment el.', arrived: false }))
   sending = null
-  if (fault) { tellFault(`${name}: ${fault}`); if (arrived === false) giveBack(text, id) } else say('', `${cyan('→')}  ${bold(fit(`${name}: ${oneLine(text)}`, columns() - 4))}`)
+  if (fault) {
+    if (single) hint(fault, 6000)
+    else tellFault(`${name}: ${fault}`)
+    if (arrived === false) giveBack(text, id)
+  } else if (single) hint('Az üzenet elment.')
+  else say('', `${cyan('→')}  ${bold(fit(`${name}: ${oneLine(text)}`, columns() - 4))}`)
   await look(true)
 }
 async function changes(n: number | null): Promise<void> {
@@ -443,10 +465,15 @@ async function model(rest: string): Promise<void> {
 async function submit(text: string): Promise<void> {
   remember(text)
   editor.set('')
-  if (text.startsWith('!') && text.length > 1) return outside(text.slice(1))
-  if (sending && !/^\/(?!claude|plan)/.test(text)) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
-  const m = /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
+  if (!single && text.startsWith('!') && text.length > 1) return outside(text.slice(1))
+  if (sending && (single || !/^\/(?!claude|plan)/.test(text))) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
+  const m = single ? null : /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
   const to = watched && screen?.agents.find((a) => a.id === watched!.id)
+  if (single && (!to || away || !watched?.rows || to.state === 'waiting')) {
+    editor.set(text)
+    hint(to?.state === 'waiting' ? 'Az ügynök saját ablakában válaszolj.' : 'Az ügynök most nem érhető el.')
+    return draw()
+  }
   if (!m && watched && !to) { editor.set(text); hint(`${watched.name} most nem látszik, ezért nem ment el. Esc: vissza BLUE-hoz`, 6000); return draw() }
   if (!m && to && watched?.other != null) {
     const now = Date.now(), before = watched.other
@@ -463,7 +490,7 @@ async function submit(text: string): Promise<void> {
     case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; afterStep = false; break
     case 'stop': return stop()
     case 'status': case 'agents': if (screen?.agents.length) say('', ...agentRows(screen, columns() - 1, 1000)); else tellNote('Most egy ügynök sincs nyitva.'); break
-    case 'agent': if (n !== null) await followAgent(n); else tellNote('Így: /agent 2'); break
+    case 'agent': if (n !== null) await followAgent(n); else tellNote('Így: /agent 2 vagy Alt+2. Alt+0: vissza BLUE-hoz.'); break
     case 'valtozasok': case 'diff': if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
     case 'korabbi': case 'resume': case 'history': await earlier(rest); break
     case 'modell': case 'model': await model(rest); break
@@ -491,6 +518,23 @@ function press(key: Key): void {
   if (!('name' in key) || key.name !== 'esc') stopAt = 0
   const list = under === 'list' ? choices() : [], found = under === 'files' ? fileChoices() : [], asked = keysShown
   keysShown = false
+  if ('name' in key && key.name === 'agent') {
+    if (single) return
+    menu = false
+    const before = addressee()
+    if (key.number) void followAgent(key.number)
+    else watched = null
+    // A draft for one must not become a message to another.
+    if (before !== addressee()) { editor.remember(editor.text()); editor.set(''); tell = null }
+    return draw()
+  }
+  if (single && 'name' in key) {
+    if (key.name === 'window') {
+      void showPanel(watched!.id).catch(() => { hint('Nem tudok átváltani az ablakára.'); draw() })
+      return
+    }
+    if (key.name === 'esc') { editor.remember(editor.text()); editor.set(''); return draw() }
+  }
   // It only closes what is open, and is not the first of the two that stop BLUE.
   if ('name' in key && key.name === 'esc' && (list.length || asked)) { stopAt = 0; menu = false; if (list.length) editor.set(''); return draw() }
   if (found.length && 'name' in key) {
@@ -510,7 +554,7 @@ function press(key: Key): void {
     if (!watched && next.length && (!editor.text() || at >= 0)) editor.set(next[(at + 1) % next.length]!)
     return draw()
   }
-  if ('text' in key && key.text === '?' && !editor.text() && under !== 'no room') { keysShown = !asked; return draw() }
+  if (!single && 'text' in key && key.text === '?' && !editor.text() && under !== 'no room') { keysShown = !asked; return draw() }
   // It was the first letter of a message, not a question about the keys. / and ! are what the panel itself offers.
   if (asked && !('name' in key) && !/^[/!]/.test('text' in key ? key.text : key.paste)) editor.press({ text: '?' })
   if (list.length && 'name' in key) {
@@ -521,7 +565,7 @@ function press(key: Key): void {
     if (key.name === 'enter') { menu = false; void submit(`/${c.name}`); return }
   }
   // Not for a text that ↑ brought back: there the arrows go on in what was sent before.
-  menu = !('name' in key && (key.name === 'up' || key.name === 'down'))
+  menu = !single && !('name' in key && (key.name === 'up' || key.name === 'down'))
   chosen = 0
   if (!('name' in key)) { editor.press(key); return draw() }
   if (key.name === 'enter') {
@@ -538,8 +582,8 @@ function press(key: Key): void {
     stopAt = now
     hint('Még egy Esc, és BLUE a csapatával leáll.')
   } else if (key.name === 'break') {
-    if (editor.text()) editor.set('')
-    else if (watched) watched = null
+    if (!single && editor.text()) editor.set('')
+    else if (!single && watched) watched = null
     else if (now - breakAt < 2000) return bye()
     else { breakAt = now; hint('Kilépéshez nyomj még egy Ctrl+C-t.', 2000) }
   } else if (key.name === 'eof') {
@@ -563,10 +607,12 @@ function enter(): void {
   input.setRawMode(true)
   input.on('data', heard)
   input.resume()
+  if (single) out.write('\x1b[?1049h\x1b[H')
   out.write(`\x1b[?2004h\x1b[?1004h${TITLES ? '\x1b[22;2t' : ''}`)
   title = ''
 }
 function leave(): void {
+  if (single) out.write('\x1b[?1049l')
   // The title goes back to what it was; a terminal that keeps none has an empty one, and its shell writes its own.
   out.write(`\x1b[?2004l\x1b[?1004l\x1b[?25h${TITLES ? '\x1b]2;\x07\x1b[23;2t' : ''}`)
   looked = null
@@ -574,8 +620,14 @@ function leave(): void {
   input.setRawMode(false)
   input.pause()
 }
-function bye(): void {
+function bye(message = 'Az ügynök ablaka nyitva maradt.'): void {
   if (leaving) return
+  if (single) {
+    leaving = true
+    leave()
+    out.write(`${message}\r\n`, () => process.exit(0))
+    return
+  }
   paint(finished(), ['', dim(fit(!away && screen?.state === 'running' ? 'BLUE a háttérben tovább dolgozik. Vissza: blue' : 'Viszlát! Vissza: blue', columns() - 1))], null)
   leaving = true
   out.write('\r\n')
@@ -591,7 +643,7 @@ function begin(): void {
     process.exit(2)
   }
   input.setEncoding('utf8')
-  for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, bye)
+  for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, () => bye())
   // Ctrl+C in a program started from here is for that program. A Mac tells of the program's end first, and of the key after it.
   for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.on(signal, () => { if (!busyOutside && Date.now() - outsideOver > 1000) bye() })
   process.on('SIGCONT', () => { if (busyOutside || leaving) return; input.setRawMode(false); input.setRawMode(true); out.write('\x1b[?2004h\x1b[?1004h'); resized = true; draw() })
@@ -603,6 +655,6 @@ function begin(): void {
   draw()
   const turn = (): void => { void look().finally(() => { setTimeout(turn, !away && (busy() || watched) ? LOOK_MS : REST_MS) }) }
   turn()
-  setInterval(() => { if (busy() || tell || !headed) draw() }, STILL ? 1000 : SPIN_MS)
+  setInterval(() => { if (busy() || tell || !headed) draw() }, single || STILL ? 1000 : SPIN_MS)
 }
 begin()

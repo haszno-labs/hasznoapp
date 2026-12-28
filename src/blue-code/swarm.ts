@@ -17,10 +17,11 @@ function lasted(w: CodeWorker, now: number): string {
   const from = Date.parse(w.since ?? ''), to = w.ended ? Date.parse(w.ended) : over(w) ? NaN : now
   return w.under === null || w.state === 'queued' || w.state === 'idle' || Number.isNaN(from) || Number.isNaN(to) ? '' : took(to - from + (w.before ?? 0))
 }
-/** head: what it does stands before the figures, not under them. more: what its helpers come to, in shorter and shorter words. */
-function figures(w: CodeWorker, room: number, now: number, long: boolean, head: boolean, more: readonly string[] = []): string {
-  const used = w.used && allOf(w.used), amount = used === null ? [w.state === 'queued' ? '' : UNKNOWN] : used ? [`${tokens(used, long)} token`, tokens(used)] : []
-  const parts = fitting([{ forms: head ? [doing(w)] : [], rank: w.state === 'waiting' ? 0 : over(w) ? 1.5 : 3 }, { forms: w.tools ? [`${w.tools} hívás`] : [], rank: 4 }, { forms: amount, rank: used === null ? 5 : 1 }, { forms: [lasted(w, now)], rank: 2 }, { forms: more, rank: 1.7 }], room)
+/** head: what it does stands before the figures, not under them. In its own panel even a known zero is worth showing. */
+export function figures(w: CodeWorker, room: number, now: number, long: boolean, head: boolean | 'panel', more: readonly string[] = []): string {
+  const used = w.used && allOf(w.used), amount = used === null ? [w.state === 'queued' ? '' : UNKNOWN] : used || head === 'panel' ? [`${tokens(used, long)} token`, tokens(used)] : []
+  const tools = w.tools || (head === 'panel' && w.tools === 0) ? [`${w.tools} hívás`] : []
+  const parts = fitting([{ forms: head === true ? [doing(w)] : [], rank: w.state === 'waiting' ? 0 : over(w) ? 1.5 : 3 }, { forms: tools, rank: 4 }, { forms: amount, rank: used === null ? 5 : 1 }, { forms: [lasted(w, now)], rank: 2 }, { forms: more, rank: 1.7 }], room)
   return parts.map((p) => w.state === 'waiting' && p === WORD.waiting ? amber(p) : dim(p)).join(dim(' · '))
 }
 
@@ -47,7 +48,7 @@ export function swarmRows(s: CodeScreen, columns: number, most: number, now: num
     const before = width(lead) + 2 + width(number) + width(sign), room = Math.max(1, Math.min(wide + (w.under === top.key ? numbers - width(number) : 0), columns - before)), cut = fit(name, room)
     const project = w.project && width(cut) + width(w.project) + 2 <= room ? `  ${dim(oneLine(w.project))}` : '', left = columns - before - room - 2
     const said = figures(w, left, now, long, head, more)
-    return `${blue(lead)}${MARK[w.state]} ${dim(number)}${sign}${over(w) ? dim(cut) : cut}${project}${said ? `${' '.repeat(Math.max(0, room - width(cut) - width(project)))}  ${said}` : ''}`
+    return `${blue(lead)}${MARK[w.state]} ${dim(number)}${sign}${w.state === 'waiting' ? amber(cut) : over(w) ? dim(cut) : cut}${project}${said ? `${' '.repeat(Math.max(0, room - width(cut) - width(project)))}  ${said}` : ''}`
   }
   const wideOf = (list: readonly CodeWorker[], withProject: boolean): number => Math.min(Math.max(8, Math.floor(columns * 0.42)), Math.max(1, ...list.map((w) => width(oneLine(w.name)) + (withProject && w.project ? width(oneLine(w.project)) + 2 : 0))))
   const sumOf = (list: readonly CodeWorker[]): number => list.reduce((n, h) => n + (h.used ? allOf(h.used) : 0), 0)
@@ -72,7 +73,8 @@ export function swarmRows(s: CodeScreen, columns: number, most: number, now: num
   for (const [detail, shows] of [[2, () => true], [2, works], [1, works]] as const) { const rows = tree(all, detail, shows, true, false); if (rows.length <= room) return [blueRow, ...rows, ...beside] }
   // Each its row as far as they go: those at work, their helpers at work, who waits for work, then the ones that ended last.
   const rank = (b: Branch): number => /^(?:working|waiting)$/.test(b.worker.state) || b.helpers.some(works) ? 0 : over(b.worker) ? 2 : 1
-  const order = [...all].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? Date.parse(b.worker.ended ?? '') - Date.parse(a.worker.ended ?? '') || 0 : 0)), first = order.filter((b) => rank(b) === 0)
+  // Keep the numbers in place, but when space runs out keep a question before other work.
+  const order = [...all].sort((a, b) => rank(a) - rank(b) || Number(b.worker.state === 'waiting') - Number(a.worker.state === 'waiting') || (rank(a) === 2 ? Date.parse(b.worker.ended ?? '') - Date.parse(a.worker.ended ?? '') || 0 : 0)), first = order.filter((b) => rank(b) === 0)
   const units = [...first.map((b) => b.worker), ...first.flatMap((b) => b.helpers.filter(works)), ...order.slice(first.length).map((b) => b.worker)]
   const fill = (n: number): Set<CodeWorker> => new Set(units.slice(0, Math.max(0, n)))
   // The row that says who is missing is needed only where somebody is.

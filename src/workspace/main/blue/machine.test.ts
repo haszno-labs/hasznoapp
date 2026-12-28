@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import { test } from 'node:test'
 import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
 import { whyOf } from './sent'
+import { noteProgram } from './control'
 
 test('Codex is told to keep its conversation to itself only when it knows how', { skip: process.platform === 'win32' ? 'no such shells on Windows' : false }, () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'hcodex-')), file = path.join(dir, 'codex')
@@ -451,6 +452,11 @@ process.stdin.on('data', (d) => {
   }
 })
 
+test('without tmux a BLUE Code view is unavailable', async () => {
+  const m = createMachine({ tmux: null, fcc: null, env: {}, ownSocket: 'haszno-blue', blueDir: '/missing' })
+  assert.equal(await m.openView!('tmux:default:%1'), false)
+})
+
 test('BLUE opens, stops, answers and closes panels only as far as it may', { skip: tmux ? false : 'no tmux here' }, async () => {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hm-')))
   const sockets = path.join(box, 's')
@@ -481,7 +487,9 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     const none = createMachine({ tmux, fcc: null, env, ownSocket: 'haszno-blue', socketDir: sockets })
     await assert.rejects(none.open({ kind: 'claude', folder: work, name: 'x', task: 'x' }), /start tmux/)
 
-    on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '30', 'cat')
+    const conf = path.join(box, 'tmux.conf')
+    writeFileSync(conf, "set -gw window-status-format 'az enyém #W'\nset -gw window-status-current-format '#{?@haszno_blue,b,}#W'\n")
+    on('-f', conf, 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '30', 'cat')
     on('set-option', '-g', 'default-shell', shell)
     const deps = { tmux, fcc, env, ownSocket: 'haszno-blue', socketDir: sockets, freeMemory: () => MIN_FREE_MEMORY }
     const m = createMachine(deps)
@@ -498,11 +506,35 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     // A new window beside the current one; the owner's view did not move.
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
     assert.equal(on('display-message', '-p', '-t', 'a:', '#{window_index}'), '0')
+    const pane = opened.id.split(':')[2]!
+    const status = (target: string, option = 'window-status-format'): string => on('show-options', '-wqv', '-t', target, option)
+    assert.equal(status(pane), '#[fg=#2f7df6,bold]b#[default] az enyém #W')
+    assert.equal(status(pane, 'window-status-current-format'), '')
+    assert.equal(status('a:0'), '')
+    assert.equal(on('show-options', '-gwv', 'window-status-format'), 'az enyém #W')
 
     // A task that begins with a slash is words, not a command of the program.
     const slashed = await m.open({ ...task, folder: '~/work', task: '/deploy éles' })
     await until(async () => (await m.read(slashed.id)).includes('KAPTAM:Task: /deploy éles'))
+    // Even a view whose process looks just like an agent is neither listed nor addressed.
+    const blue = createMachine({ ...deps, blueDir: box })
+    assert.equal(await blue.openView!(slashed.id), false)
+    assert.ok((await m.list()).some((a) => a.id === slashed.id))
+    const run = program('BLUE Code', `printf '%s\\n' "$@" > "${box}/args"\nexec "${claude}"`)
+    noteProgram(box, { exec: run, script: shell, launcher: null })
+    assert.equal(await blue.openView!('tmux:default:%1;kill-pane'), false)
+    const before = await m.folders()
+    assert.equal(await blue.openView!(slashed.id), true)
+    await until(() => existsSync(path.join(box, 'args')))
+    assert.deepEqual(readFileSync(path.join(box, 'args'), 'utf8').trim().split('\n'), [shell, 'agent', slashed.id])
+    const panes = (): string[] => on('list-panes', '-a', '-F', '#{pane_id} #{@haszno_blue_view} #{@haszno_blue}').split('\n')
+    const view = panes().find((l) => /^%\d+ 1\s*$/.test(l))!.split(' ')[0]!
+    assert.equal(on('display-message', '-p', '-t', view, '#{window_index}'), '2')
+    assert.deepEqual(await m.folders(), before)
+    assert.ok(!(await m.list()).some((a) => a.id === `tmux:default:${view}`))
+    await assert.rejects(m.send(`tmux:default:${view}`, 'nem neki'), /no such agent/)
     await m.close(slashed.id)
+    assert.ok(!panes().some((l) => l.startsWith(`${view} `)))
     // One the owner started: BLUE cannot close it.
     const owners = await m.open({ ...task, folder: '~/work', owners: true })
     assert.equal(owners.own, undefined)
@@ -645,13 +677,15 @@ esac`)
     assert.equal(held.keys(), '\x18o')
 
     await assert.rejects(m.close(asking.id), /did not open/)
+    // Two of the refused openings are still BLUE's. Its view must leave the last slot free.
+    assert.equal(await blue.openView!(opened.id), true)
+    for (let i = 3; i < MAX_OWN_PANELS - 1; i++) on('set-option', '-p', '-t', on('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'a:', 'cat'), '@haszno_blue', '1')
+    await m.open({ ...task, folder: work })
+    await assert.rejects(m.open({ ...task, folder: work }), (err: Error) => /open already/.test(err.message) && whyOf(err) === 'many')
     await m.close(opened.id)
     assert.ok(!(await m.list()).some((a) => a.id === opened.id))
     assert.ok((await m.list()).some((a) => a.id === asking.id))
 
-    // Two of the refused openings are still BLUE's; fill up to the limit.
-    for (let i = 2; i < MAX_OWN_PANELS; i++) on('set-option', '-p', '-t', on('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'a:', 'cat'), '@haszno_blue', '1')
-    await assert.rejects(m.open({ ...task, folder: work }), (err: Error) => /open already/.test(err.message) && whyOf(err) === 'many')
     // Refused before that: what the phone may read about it.
     await assert.rejects(m.open({ ...task, folder: '/' }), (err) => whyOf(err) === 'folder')
   } finally {
