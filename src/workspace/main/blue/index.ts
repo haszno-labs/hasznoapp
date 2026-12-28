@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
@@ -38,7 +38,7 @@ import { createReporter } from './report'
 import { as, because, ended, orUnseen, reasonOf, staysOpen, whyOf } from './sent'
 import { createRunFolders } from './run-folders'
 import { historyForBlue, searchRuns } from './history'
-import { createClock, createRest, createStanding, farOf, memberId, nameOf, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, QUESTIONS_MAX, workOf, type Choice, type FarWork } from './far'
+import { createClock, createRest, createStanding, farOf, memberId, nameOf, projectOf, questionId, REPLY, taskId, type Far, allSeen, choiceId, showsWhole, MESSAGE, QUESTIONS_MAX, workOf, type Choice, type FarWork } from './far'
 import { judgeSpace, lookAtPane, readProcs, type Verdict } from './space-owner'
 import { createTidy, REST_MS, type Space } from './tidy'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
@@ -4997,6 +4997,34 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     halted.add(which)
     tasks.halted(which)
   })
+  /** What the owner's window offers for an agent's prompt. What auto mode has blocked stays so without a key: only the yes is a button. */
+  async function choiceOf(m: Machine, a: MachineAgent | undefined): Promise<BlueChoice | null> {
+    const p = a && a.kind !== 'worker' ? await m.prompt(a.id, true) : null
+    if (!a || !p || !allSeen(p)) return null
+    // The options are the last lines of the text; as buttons they need not stand there twice.
+    const tail = p.options.map((o) => `\n${o.key}. ${o.label}`).join('')
+    return { id: choiceId(a, p.text), text: p.text.endsWith(tail) ? p.text.slice(0, -tail.length) : p.text, options: p.blocked ? p.options.filter((o) => o.key !== LEAVE_IT) : p.options }
+  }
+  main.handle('blue.machineChoice', async (id): Promise<BlueChoice | null> => {
+    const m = await ownersMachine(), which = agentId(id)
+    return choiceOf(m, (await m.list()).find((a) => a.id === which)).catch(() => null)
+  })
+  /** The owner's own click in this window. No tool of BLUE, no `blue` command and no phone leads here. */
+  main.handle('blue.machineChoose', async (id, key, choice): Promise<void> => {
+    const m = await ownersMachine(), which = agentId(id), began = ownerEra
+    const GONE_THERE = 'Ez a kérdés már nem vár válaszra.'
+    const agent = (await m.list()).find((a) => a.id === which)
+    const open = agent && agent.kind !== 'worker' ? await m.prompt(which, true).catch(() => null) : null
+    if (!agent || !open || !allSeen(open) || choiceId(agent, open.text) !== choice) throw new UserError(GONE_THERE)
+    if (!open.options.some((o) => o.key === key)) throw new UserError('Ennél a kérdésnél nincs ilyen válasz.')
+    const task = taskId(agent)
+    try { await hold(() => m.choose(which, String(key), open.text, (there) => ownerEra === began && saved.machine && taskId(there) === task, !!open.blocked)) } catch (err) {
+      main.log('blue: choice', err)
+      if (err instanceof NotTaken) throw new UserError('Elküldtem a választ, de nem látom, hogy elfogadta-e. Nézd meg a paneljét.')
+      throw new UserError(reasonOf(err, 'act') ?? 'Nem sikerült: lehet, hogy a kérdés már nincs ott, vagy épp görgetsz a paneljében.')
+    }
+    seenFar = null
+  })
   main.handle('blue.machineShow', async (id): Promise<void> => {
     const m = await ownersMachine()
     const which = agentId(id)
@@ -5365,9 +5393,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   main.handle('blue.startAnswer', (id, what) => startAnswer(id, what, 'computer'))
   main.handle('blue.waiting', async (): Promise<BlueWaiting[]> => {
     await ready
-    const list = saved.machine ? await (await machine()).waiting() : []
+    if (!saved.machine) { if (outside) { outside = 0; show() } return [] }
+    const m = await machine(), list = await m.waiting()
     if (list.length !== outside) { outside = list.length; show() }
-    return list
+    const agents = list.some((w) => w.kind === 'permission') ? await m.list().catch(() => []) : []
+    return Promise.all(list.map(async (w) => {
+      const choice = w.kind === 'permission' ? await choiceOf(m, agents.find((a) => a.id === w.id)).catch(() => null) : null
+      return choice ? { ...w, choice } : w
+    }))
   })
   main.handle('blue.showWaiting', async (id): Promise<void> => {
     try { await (await machine()).show(String(id)) } catch { throw new UserError('Nem sikerült odaugrani: az ablak már bezárult, vagy a tmux-munkamenete nincs megnyitva egyetlen terminálban sem.') }

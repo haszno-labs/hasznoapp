@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parsePrompt } from './machine'
-import { startAsk, wants } from './waiting'
+import { startAsk, steady, wants } from './waiting'
 
 const RULE = '─'.repeat(40)
 const screen = (answer: string, input = '❯ ', below = '  ⏵⏵ auto mode on (shift+tab to cycle)'): string => `❯ folytasd\n${answer}\n✻ Worked for 2m · done 10:09 PM\n${RULE}\n${input}\n${RULE}\n${below}`
@@ -21,6 +21,17 @@ test('nothing to answer', () => {
   assert.equal(wants(screen('● Kész.', '❯ kiadjam most?')), null)
   assert.equal(wants(screen('● Mehet?', '❯ ', '  ⏵⏵ auto mode on · esc to interrupt')), null)
   for (const other of ['', '~/bolt\n❯ ', '$ ls']) assert.equal(wants(other), null)
+})
+
+test('the seconds that are left do not make another question of it, any other word does', () => {
+  const ask = (left: string, command = 'rm -rf build'): string => `${RULE}\n Bash command\n\n   ${command}\n\n ⚠ Claude Code will automatically block this request in ${left}, to\n avoid holding up an unattended session\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel`
+  const text = (...a: Parameters<typeof ask>): string => parsePrompt(ask(...a))!.text
+  assert.match(text('0:49'), /in 0:49, to/)
+  assert.notEqual(text('0:49'), text('0:48'))
+  assert.equal(steady(text('0:49')), steady(text('0:48')))
+  assert.equal(steady(text('10:00')), steady(text('9:59')))
+  assert.notEqual(steady(text('0:49')), steady(text('0:49', 'rm -rf src')))
+  assert.equal(steady('sleep 10 && echo in 0:49'), 'sleep 10 && echo in 0:49')
 })
 
 test('a prompt is a permission, with the command but without the choices', () => {

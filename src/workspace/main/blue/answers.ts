@@ -7,6 +7,7 @@ import { WATCHED_MS } from './far'
 import { cleanText, isObject, oneLine, visible } from './logic'
 import { hideSecrets, notSure, PanelBusy } from './machine'
 import { fold } from './memory'
+import { steady } from './waiting'
 
 /** A question stands this long before BLUE looks at it: the owner may be about to answer. */
 export const SETTLE_MS = 60_000
@@ -111,7 +112,7 @@ export function createAnswers<Agent>(deps: AnswersDeps<Agent>): { /** seen: what
   let shown = new Set<string>()
   const openOnes = (): Entry<Agent>[] => [...entries.values()].filter((e) => e.state === 'owner' && shown.has(e.w.id))
 
-  const keyOf = (w: BlueWaiting): string => `${w.kind} ${w.text.replace(/\s+/g, ' ')}`
+  const keyOf = (w: BlueWaiting): string => `${w.kind} ${steady(w.text).replace(/\s+/g, ' ')}`
   function toOwner(e: Entry<Agent>, why: string): void {
     e.state = 'owner'
     e.why = why
