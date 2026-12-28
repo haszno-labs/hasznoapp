@@ -1,5 +1,5 @@
 // The warnings on the card of a command: what it would destroy, in plain words. They only warn: whatever is found, or not found, the
-// command still waits for the same yes; only „Automata mód” lets one go in which nothing at all was found (owners). The look itself is a small program of its own (danger-check.ts) with a short time and little
+// command still waits for the same yes; only „Automata mód” lets one go in which nothing at all was found (clear). The look itself is a small program of its own (danger-check.ts) with a short time and little
 // memory: a file of a project can be made so that reading it takes for ever, and the app must not stand still for that.
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
@@ -24,7 +24,11 @@ const NEEDS = ['HOME', 'TMPDIR', 'PATH', 'LD_LIBRARY_PATH', 'USERPROFILE', 'Syst
 export const checkerEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...Object.fromEntries(NEEDS.flatMap((k) => env[k] === undefined ? [] : [[k, env[k]]])), ELECTRON_RUN_AS_NODE: '1' })
 const isLooked = (v: unknown): v is Looked => typeof v === 'object' && v !== null && Array.isArray((v as Looked).rows) && Array.isArray((v as Looked).scripts)
 
-/** The warnings for the card of this command, for the app and the phone alike; none for an ordinary one. Never fails, and is ready in time. */
+/** The warnings for the card of this command, for the app and the phone alike; none for an ordinary one. Never fails, and is ready in time.
+ *  Its `clear` is the only door through which a command goes without its owner, whoever asks: behind it stand both locks (lookBoth in
+ *  danger-look.ts), and nothing beside it may say that a command is harmless. Whoever uses it for another agent's command gives it the exact
+ *  text and folder of that agent's own record (judgeChoice), never what its screen shows, which may be cut, wrapped or made up; and calls
+ *  same(true) right before the act, for the files that were read may have changed. */
 export async function dangers(command: string, folder: string, o: { ms?: number; /** Only the rows are wanted: clear stays false where it would need a second look. */ card?: boolean; script?: string; log?: (message: string, err?: unknown) => void } = {}): Promise<Dangers> {
   const ms = o.ms ?? LOOK_MS
   const { last, done } = await new Promise<{ last: Looked | null; done: boolean }>((resolve) => {

@@ -5,7 +5,7 @@ import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
 import { EFFORT_WORD, EFFORTS, MODEL_WORD, MODELS, RECOMMENDED } from '../../brain'
-import { rowOn, rowsOf } from '../../levels'
+import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, rowOn, rowsOf } from '../../levels'
 import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
 import { phoneUrl } from '../../qr'
 import { look, onLook, setLook } from './look'
@@ -142,8 +142,9 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
     </label>}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Automata mód</span>
-        <span className="mt-1 block text-muted-foreground">BLUE nem vár rád ott, ahol az app maga is végignézte a parancsot, és nem talált benne semmit, ami a te döntésed: tesztet futtat, fájlt néz, commitol, a munkaágba behozza a main frissítéseit, és egyszeri igennel felel a többi ügynök ilyen engedélykérésére. Magától indít, megállít és üzen is, telefonos feladatnál is.{!state.machineTerminal && ' Saját parancsot csak akkor futtat, ha fent a „Terminált is használhat” is be van kapcsolva.'}</span>
-        <span className="mt-1 block text-muted-foreground">Továbbra is megkérdez: törlés, kód feltöltése és beolvasztása, közzététel, pénz és kredit, rendelés, levél, kulcsok, módosítás a Hasznóban, és minden, amit az app nem ismer vagy nem tudott végignézni. Időzített feladatban, bolti adatok olvasása és más ügynök üzenete után is kérdez. Ez biztonsági háló, nem garancia. Ami így megy, azt a „Mire mondtál igent?” oldalon látod.</span></span>
+        <span className="mt-1 block text-muted-foreground">Kérdezés nélkül, telefonos feladatnál is: {AUTO_FREE}{!state.machineTerminal && ' Saját parancsot csak akkor futtat, ha fent a „Terminált is használhat” is be van kapcsolva.'}</span>
+        <span className="mt-1 block text-muted-foreground">Mindig megkérdez: {AUTO_ASKED} Időzített feladatban, bolti adatok olvasása és más ügynök üzenete után is kérdez.</span>
+        <span className="mt-1 block text-muted-foreground">Ez biztonsági háló, nem garancia. {AUTO_LIMIT} Ami így megy, azt a „Mire mondtál igent?” oldalon látod.</span></span>
       <Switch checked={state.machineAuto} onChange={(e) => e.target.checked ? setSureAuto(true) : auto(false)} />
     </label>}
     {sureAuto && <More title="Bekapcsolod az Automata módot?" rows={rowOn('machineAuto')} busy={false} onNo={() => setSureAuto(false)} onYes={() => { setSureAuto(false); auto(true) }} />}

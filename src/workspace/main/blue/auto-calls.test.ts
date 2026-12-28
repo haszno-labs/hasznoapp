@@ -2,20 +2,24 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
+import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueApproval, BlueApprovals } from '../../approvals'
 import type { Call } from './context'
 import { parseSaved } from './logic'
 import { parsePrompt } from './machine'
-import { agent, repoIn, rig, skip, until, type Rig } from './rig.test'
+import { agent, repoIn, rig as plainRig, skip, until, type Options, type Rig } from './rig.test'
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ONE = agent(1).id
 const view = async (r: Rig): Promise<BlueApproval[]> => (await r.call<BlueApprovals>('blue.approvals')).list
+/** The mode lets nothing of git's go in the temp folder, so these run in the home folder. */
+const under = homedir()
+const rig = (t: TestContext, free: boolean, work: (r: Rig) => Promise<void>, o: Options = {}): Promise<void> => plainRig(t, free, work, { under, ...o })
 const on = async (r: Rig, terminal = true): Promise<string> => {
   if (terminal) await r.call('blue.machineTerminal', true)
   await r.call('blue.machineAuto', true)
@@ -183,6 +187,67 @@ test('switched off while the agent is being answered, nothing is pressed', { ski
   go()
   assert.equal((await answer).isError, true)
   assert.deepEqual(r.did('choose'), [])
+}))
+
+test('switched off a moment before, nothing is typed, stopped, closed or paused', { skip }, async (t) => {
+  const acts: [string, string, (r: Rig) => Promise<{ isError?: boolean }>][] = [
+    ['send', 'typing', (r) => r.tool('message_machine', { id: ONE, text: 'Nézd meg a tesztet is.' })],
+    ['interrupt', 'hold', (r) => r.tool('interrupt_machine', { id: ONE })],
+    ['close', 'hold', (r) => r.tool('close_machine', { id: ONE })]
+  ]
+  for (const [name, waits, act] of acts) for (const off of [false, true]) await t.test(`${name}, ${off ? 'off' : 'on'}`, (t) => rig(t, false, async (r) => {
+    // In a run the phone has written to every change is asked, but for this switch.
+    await phoned(t, r)
+    await r.call('blue.machinePhone', true)
+    await on(r, false)
+    if (name === 'close') r.knobs.agents = [agent(1, { own: true, state: 'idle' })]
+    let go!: () => void
+    Object.assign(r.knobs, { [waits]: new Promise<void>((done) => { go = done }) })
+    const doing = act(r)
+    await until(t, async () => (await view(r)).some((x) => x.from === 'auto'))
+    if (off) await r.call('blue.machineAuto', false)
+    go()
+    assert.equal((await doing).isError === true, off)
+    assert.deepEqual([(await r.asks()).length, r.did(name).length - r.did('unsent').length], [0, off ? 0 : 1])
+    await r.call('blue.phone', false)
+  }))
+})
+
+test('after a phone message it holds only while the phone may lead the computer', { skip }, (t) => rig(t, false, async (r) => {
+  const says = () => r.tool('message_machine', { id: ONE, text: 'Nézd meg a tesztet is.' })
+  await on(r, false)
+  await says()
+  assert.deepEqual([(await r.asks()).length, r.did('send').length], [0, 1])
+  await phoned(t, r)
+  await says()
+  assert.equal(r.did('send').length, 1)
+  await r.call('blue.machinePhone', true)
+  await says()
+  assert.equal(r.did('send').length, 2)
+  await r.call('blue.phone', false)
+}))
+
+test('off that cannot be written holds until a restart, and nobody is told that it is done', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  await on(r, false)
+  await r.call('blue.machinePhone', true)
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  // A folder stands where the state is written before it is put in place.
+  const block = path.join(r.box, 'blue', 'state.json.last')
+  mkdirSync(block)
+  command(r, 1, 'off')
+  const ack = await acked(t, r, 1)
+  assert.equal(ack.ok, false)
+  assert.match(ack.error!, /most ki van kapcsolva, de az app nem tudta elmenteni/)
+  assert.equal((await r.state()).machineAuto, false)
+  await assert.rejects(r.call('blue.machineAuto', false), /nem tudta elmenteni/)
+  assert.equal((await socket(r, 'POST', '/auto?to=off')).code, 400)
+  rmSync(block, { recursive: true })
+  await r.call('blue.machineAuto', true)
+  command(r, 2, 'off')
+  assert.equal((await acked(t, r, 2)).ok, true)
+  assert.equal(parseSaved(readFileSync(path.join(r.box, 'blue', 'state.json'), 'utf8')).machineAuto, false)
+  await r.call('blue.phone', false)
 }))
 
 test('the phone switches it on when it may lead the computer, and off always', { skip }, (t) => rig(t, false, async (r) => {

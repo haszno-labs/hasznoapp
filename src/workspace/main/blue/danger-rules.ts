@@ -585,7 +585,8 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
       case 'merge':
       case 'cherry-pick':
       case 'revert':
-      case 'am': return has('', '--abort') ? say('abort') : false
+      // What „Automata mód” takes back so is main's newest state, which can be merged again.
+      case 'am': return has('', '--abort') ? checks && args.length === 0 && verb === 'merge' ? true : say('abort') : false
     }
     return false
   }
@@ -659,11 +660,11 @@ const WRAPPERS: Record<string, { takes: readonly string[]; skip?: number }> = {
 const ANYWHERE = new Set<Says>(['data', 'shape', 'docker', 'remote', 'push', 'unpush', 'publish', 'fetched', 'opens', 'secret', 'sends', 'unseen'])
 const SYSTEM = new Set(['/etc', '/usr', '/usr/bin', '/usr/lib', '/usr/local', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/var', '/var/lib', '/opt', '/root', '/srv', '/dev', '/proc', '/sys', '/System', '/Library', '/Applications', '/Users', '/home'])
 /** A macOS account's own temporary folder; no other place is taken for one there. */
-const MAC_TEMP = /^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T\/./
+export const MAC_TEMP = /^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T\/./
 /** Files that hold a key, a login or a database, by their names. */
-const KEPT = /\/\.(?:ssh|aws|gnupg|kube|azure)\/|\/\.docker\/config\.json$|\/(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|(?:secrets?|credentials?|service[-_]?account[^/]*)(?:\.(?:json|ya?ml|toml|ini|txt|env))?|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|gpg|db|db3|sqlite3?|sqlitedb|mdb|rdb|realm|dump)(?:[-.](?:wal|shm|journal|gz|zst|xz|bz2|zip))?|[^/]*(?:dump|backup|mentes|mentés)[^/]*\.(?:sql|tar|tgz|zip)(?:\.\w+)?)$/i
+export const KEPT = /\/\.(?:ssh|aws|gnupg|kube|azure)\/|\/\.docker\/config\.json$|\/(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|(?:secrets?|credentials?|service[-_]?account[^/]*)(?:\.(?:json|ya?ml|toml|ini|txt|env))?|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|gpg|db|db3|sqlite3?|sqlitedb|mdb|rdb|realm|dump)(?:[-.](?:wal|shm|journal|gz|zst|xz|bz2|zip))?|[^/]*(?:dump|backup|mentes|mentés)[^/]*\.(?:sql|tar|tgz|zip)(?:\.\w+)?)$/i
 /** …and those that only show how one looks. */
-const SAMPLE = /\.env\.(?:[^/]*\.)?(?:example|sample|template|dist|defaults?)$/i
+export const SAMPLE = /\.env\.(?:[^/]*\.)?(?:example|sample|template|dist|defaults?)$/i
 const DISKS = /^\/dev\/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|r?disk\d|mapper\/|dm-\d|md\d|loop\d|disk\/)/
 const ALWAYS_REMADE = new Set(['node_modules', '.next', '.nuxt', '.turbo', '.vite', '.parcel-cache', '.svelte-kit', '__pycache__', '.pytest_cache'])
 /** Such a folder of a project; in the home folder itself it may be anything. */
@@ -798,8 +799,8 @@ function far(name: string, texts: string[]): boolean {
 const WINDOWS = process.platform === 'win32'
 const inShell = (p: string): string => WINDOWS ? p.replaceAll('\\', '/').replace(/^([A-Za-z]):(?=\/|$)/, (_, drive: string) => `/${drive.toLowerCase()}`) : p
 const onDisk = (p: string): string => WINDOWS ? p.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:').replace(/^[A-Za-z]:$/, '$&/') : p
-function real(p: string): string { const at = onDisk(p); try { return inShell(realpathSync(at)) } catch { return inShell(resolve(at)) } }
-function stat(p: string): Stats | null { try { return statSync(onDisk(p)) } catch { return null } }
+export function real(p: string): string { const at = onDisk(p); try { return inShell(realpathSync(at)) } catch { return inShell(resolve(at)) } }
+export function stat(p: string): Stats | null { try { return statSync(onDisk(p)) } catch { return null } }
 function account(): string { try { return userInfo().homedir } catch { return homedir() } }
 /** The nearest folder with a git of its own, else the folder itself; null where it would be the home folder or lie above it. */
 function projectOf(folder: string, homeOrAbove: (p: string) => boolean): string | null {
@@ -810,7 +811,7 @@ function projectOf(folder: string, homeOrAbove: (p: string) => boolean): string 
 export const stampOf = (s: Stats | null): string => s ? `${s.ino} ${s.size} ${s.ctimeMs}` : 'none'
 /** The text of a short regular file. null: there is none, or it is none; false: too long. Whatever else lies there is not opened, for it may
  *  never answer. stamp: of the very file that was read, taken before that: what is written to it later is a change. */
-function readText(p: string): { text: string | null | false; stamp: string } {
+export function readText(p: string): { text: string | null | false; stamp: string } {
   const s = stat(p), as = (text: string | null | false, of = s) => ({ text, stamp: stampOf(of) })
   if (!s?.isFile()) return as(null)
   if (s.size > SCRIPT_MAX) return as(false)

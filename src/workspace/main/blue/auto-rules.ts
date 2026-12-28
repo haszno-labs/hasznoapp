@@ -2,6 +2,8 @@
 // here stands what is the owner's to decide though nothing is lost by it: pushing, merging into main, publishing, reading keys, sending
 // something out. It is a list of what may go, never of what may not: a program, an option or a place that is not known here is asked.
 // danger-rules.ts hands it every command it comes to, also those inside a wrapper, a $( ) or a shell script. It reads and runs nothing itself.
+// It is the second lock and says on the card what a command holds; the first, which alone knows what a command may look like at all, is
+// auto-allow.ts. Nothing goes that only one of them lets go.
 import type { Command, Word } from './shell-read'
 
 /** What a command holds that is the owner's to decide, as it stands on the card („szerepel benne: …”). */
@@ -46,9 +48,9 @@ const set = (words: string): ReadonlySet<string> => new Set(words.split(' '))
 /** They only wrap another command, which comes by itself. */
 const WRAPS = set('command builtin time nohup setsid nice ionice timeout gtimeout stdbuf caffeinate noglob chronic unbuffer env xargs')
 /** They print what they are given, count, wait, or say something of the shell itself. */
-const PRINTS = set('echo printf true false : test [ [[ expr seq date basename dirname pwd sleep wait exit return break continue shift read local let unset for whoami id uname uptime free df nproc which type whereis popd')
+const PRINTS = set('echo printf true false : test [ [[ expr seq date basename dirname pwd sleep wait exit return break continue shift read local let unset for whoami id uname uptime hostname free df nproc which type whereis popd')
 /** They read files and print. */
-const READS = set('ls cat head tail wc grep egrep fgrep rg ag cut tr column nl tac rev paste comm join diff cmp stat du realpath readlink md5sum sha1sum sha256sum sha512sum shasum cksum od strings fold fmt jq tree sort uniq find sed awk gawk file pgrep lsof ps')
+const READS = set('ls cat head tail wc grep egrep fgrep rg ag cut tr column nl tac rev paste comm join diff cmp stat du realpath readlink md5sum sha1sum sha256sum sha512sum shasum cksum od strings fold fmt jq tree sort uniq find sed awk gawk file pgrep lsof ps ss less xxd tar unzip')
 /** They look through whole folders. */
 const SEARCHES = set('grep egrep fgrep rg ag find tree')
 /** They write files, and every one they name has to be in the project. */
@@ -62,9 +64,9 @@ const TOOLS: Readonly<Record<string, RegExp | null>> = Object.assign(Object.crea
 /** Options by which such a tool runs another program or takes its settings from elsewhere. */
 const RUNS_MORE = /^--?(?:exec|toolexec|ldflags|overlay|modfile|config=\w+\.|globalSetup|setupFiles|require|import|loader|resolve-plugins-relative-to|rulesdir|rsc|plugin|override-ini|rootdir|host)(?:=|$)/
 /** Scripts of a project that check it or build it here. */
-const SCRIPT = /^(?:test|tests|typecheck|type-check|types|tsc|lint|build|check|format|fmt|unit|e2e|coverage|dev|preview|gate)(?::[\w:.-]+)?$/
+export const SCRIPT = /^(?:test|tests|typecheck|type-check|types|tsc|lint|build|check|format|fmt|unit|e2e|coverage|dev|preview|gate)(?::[\w:.-]+)?$/
 /** …but not when its name or its text says more. */
-const MORE = /deploy|releas|publish|upload|\bpush|\bprod|\blive\b|migrat|\bseed|\bsync|\bsend|mail|\bpay|order|merge|\bland\b|rollback|promot|delet|remov|destroy|\bdrop|\breset|\bwipe|purge|truncat|\brm\b(?! (?:-\w+ )*(?:\.\/)?(?:dist|build|out|coverage|node_modules|\.next|\.turbo|\.cache)(?:\s|$))|\b(?:gh|gx|ssh|scp|sftp|rsync|curl|wget|nc|sudo|vercel|netlify|wrangler|flyctl?|firebase|supabase|heroku|aws|gcloud|az|kubectl|helm|terraform|docker|eval)\b/i
+export const MORE = /deploy|releas|publish|upload|\bpush|\bprod|\blive\b|migrat|\bseed|\bsync|\bsend|mail|\bpay|order|merge|\bland\b|rollback|promot|delet|remov|destroy|\bdrop|\breset|\bwipe|purge|truncat|\brm\b(?! (?:-\w+ )*(?:\.\/)?(?:dist|build|out|coverage|node_modules|\.next|\.turbo|\.cache)(?:\s|$))|\b(?:gh|gx|ssh|scp|sftp|rsync|curl|wget|nc|sudo|vercel|netlify|wrangler|flyctl?|firebase|supabase|heroku|aws|gcloud|az|kubectl|helm|terraform|docker|eval)\b/i
 /** Another script it starts has to be one of these too. */
 const STARTS = /\b(?:npm|pnpm|yarn|bun)\s+(?:-\S+\s+)*(?:run(?:-script)?\s+)(?:-\S+\s+)*([^\s;&|]+)/g
 /** Tools that only look, unless one of these options tells them to write somewhere. */
@@ -72,20 +74,24 @@ const QUIET = set('tsc vue-tsc svelte-check vitest jest mocha eslint knip')
 const PUTS = /^-(?!-frozen-lockfile$).*(?:out|write|dir|fix|file|update|save|init|\breport(?!er))|^-[ou]$/i
 /** The part of a place before its first pattern. */
 const fixed = (p: string): string => { const at = p.search(/[*?[{]/); return at < 0 ? p : p.slice(0, p.lastIndexOf('/', at)) || '/' }
-const MAINS = /^(?:main|master|trunk|develop|staging|stable|live|prod\w*|release\b.*)$/i
+export const MAINS = /^(?:main|master|trunk|develop|staging|stable|live|prod\w*|release\b.*)$/i
 /** The newest state of the project's own main branch, taken into a branch of work. */
 const FROM_MAIN = /^(?:(?:refs\/remotes\/)?origin\/)?(?:main|master)$/
 /** By name something secret that the environment holds. */
 const SECRET_NAME = /\$\{?[#!]?\w*(?:KEY|TOKEN|SECRET|PASS|PWD_|CRED|AUTH|COOKIE|SESSION|DATABASE|DSN|_URL)\w*|\$\{!/i
 /** Variables by which a program is made to run another one, or to work on something else. */
 const STEERS = /^(?:PATH|HOME|IFS|ENV|SHELL\w*|BASH\w*|PS4|PROMPT_COMMAND|CDPATH|TMPDIR|CC|CXX|VISUAL|\w*(?:EDITOR|PAGER|BROWSER|PROXY|CONFIG|COMMAND|PROGRAM|WRAPPER|OPTS|OPTIONS)|(?:LD|DYLD|GIT|GH|SSH|NODE|NPM|PNPM|YARN|PYTHON|PERL|RUBY|JAVA|CARGO|RUST\w*|GO|DOCKER|XDG|LESS|AWS|VERCEL)\w*)$/i
-const HARMLESS = /^(?:NODE_ENV=(?:test|development)|NODE_OPTIONS=--max-old-space-size=\d+|NODE_NO_WARNINGS=1|(?:GIT_)?PAGER=cat|GIT_EDITOR=true)$/
+export const HARMLESS = /^(?:NODE_ENV=(?:test|development)|NODE_OPTIONS=--max-old-space-size=\d+|NODE_NO_WARNINGS=1|(?:GIT_)?PAGER=cat|GIT_EDITOR=true)$/
 const ASSIGNS = /^([A-Za-z_]\w*)\+?=([\s\S]*)$/
 /** In a project these say what programs do there: git's hooks, an agent's own rights. */
 const STEERING = /\/\.(?:git|claude|codex|cursor|husky|vscode|github)(?:\/|$)|\/\.(?:mcp\.json|npmrc|envrc|yarnrc[^/]*|pnpmfile\.cjs|gitconfig|gitmodules)$/
 /** Plain text with the letters of the languages written in Latin ones. Not among them: letters of another script that look the same,
  *  hidden signs, and those that turn a line around. */
 export const plainText = (text: string): boolean => /^[\t\n\x20-\x7e\u00a1-\u00ac\u00ae-\u024f€–—‘’‚“”„…→]*$/.test(text)
+
+/** One step of a sed script that only prints, deletes a line or replaces. */
+const SED_AT = '(?:\\d+|\\$|/(?:\\\\.|[^/\\\\\\n])+/)'
+export const SED_STEP = new RegExp(`^(?:${SED_AT}(?:,(?:\\+?${SED_AT}))?!?)?\\s*(?:[pdq=]|s([/|#,~])(?:\\\\.|(?!\\1)[^\\\\\\n])*\\1(?:\\\\.|(?!\\1)[^\\\\\\n])*\\1[gpIi\\d]*)$`)
 
 const base = (t: string): string => t.slice(t.lastIndexOf('/') + 1)
 const option = (w: Word): boolean => /^-./.test(w.text)
@@ -189,7 +195,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
       return here.works ? tool(name, words, texts, c, here) : HOLDS.unseen
     }
     if (name === 'curl') return curl(rest)
-    if (name === 'docker') return /^(?:ps|images|version)$/.test(texts[0] ?? '') && texts.slice(1).every((t) => /^-/.test(t)) ? null : HOLDS.unknown
+    if (name === 'docker') return (/^(?:ps|images|version)$/.test(texts[0] ?? '') && texts.slice(1).every((t) => /^-/.test(t))) || /^(?:logs|compose (?:ps|logs))(?: |$)/.test(texts.join(' ')) ? null : HOLDS.unknown
     if (/^(?:vercel|vc|netlify|wrangler|flyctl?|firebase|supabase|heroku|kubectl|helm|terraform|tofu|pulumi|aws|gcloud|az|twine)$/.test(name)) return HOLDS.live
     if (/^(?:wget|http|https|ssh|scp|sftp|rsync|nc|ncat|netcat|telnet|ftp|rclone|mail|mailx|sendmail|mutt|msmtp)$/.test(name)) return HOLDS.net
     if (/^(?:printenv|pass|op|gpg|security|secret-tool|bw|ssh-add|history)$/.test(name)) return HOLDS.secret
@@ -238,12 +244,17 @@ export function createOwners(): { /** One text as it stands, without the lines o
     if (SEARCHES.has(name) && (rest.some((w) => { const p = here.path(w); return p !== null && !option(w) && here.home(p) && /^[/~.$]/.test(w.text) }) || ((!/grep$/.test(name) || has(/^-\w*[rR]|^--(?:dereference-)?recursive$/)) && here.home(here.cwd)))) return HOLDS.secret
     switch (name) {
       case 'find': return has(/^-(?:fprint\w*|fls|ok|okdir)$/) || texts.filter((t) => /^-exec(?:dir)?$/.test(t)).length > 1 ? HOLDS.unknown : has(/^-delete$/) ? HOLDS.deletes : null
-      case 'rg': return has(/^--(?:pre|hostname-bin)/) ? HOLDS.unknown : has(/^--(?:hidden|no-ignore)|^-\w*[u.]/) ? HOLDS.secret : null
+      case 'rg': return has(/^--(?:pre|hostname-bin)/) ? HOLDS.unknown : has(/^--no-ignore|^-\w*[u.]/) ? HOLDS.secret : null
       case 'ag': return has(/^--(?:pager|hidden|unrestricted)|^-\w*u/) ? HOLDS.unknown : null
       case 'sort': return rest.every((w) => !option(w) || /^-(?:[bdfghiMnRrVcCmsuz]+|k[\d.,bdfghinrMRV]*|t.?)$|^--(?:reverse|unique|numeric-sort|version-sort|human-numeric-sort)$/.test(w.text)) ? null : HOLDS.unknown
       // The second name is where it writes to.
       case 'uniq': return rest.filter((w) => !option(w)).length > 1 ? HOLDS.unknown : null
       case 'tree': return has(/^-o|^--output/) ? HOLDS.unknown : null
+      case 'xxd': return has(/^-\w*r/) || rest.filter((w, i) => !option(w) && !/^-[lscgo]$/.test(texts[i - 1] ?? '')).length > 1 ? HOLDS.unknown : null
+      case 'less': return has(/^\+|^-\w*[oOkT]|^--/) ? HOLDS.unknown : null
+      case 'ss': return has(/^-\w*[KDF]|^--/) ? HOLDS.unknown : null
+      case 'tar': return /^-?t[vzjJ]*f$/.test(texts[0] ?? '') && texts.length === 2 && !texts[1]!.includes(':') ? null : HOLDS.unknown
+      case 'unzip': return texts[0] === '-l' && texts.length === 2 ? null : HOLDS.unknown
       case 'file': return has(/^-\w*C|^--compile/) ? HOLDS.unknown : null
       case 'jq': return has(/\benv\b|\$ENV/) ? HOLDS.secret : null
       // Without a sign before it an e shows what stands in the environment of every program.
@@ -259,8 +270,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     const args = rest.filter((w) => !option(w)), options = rest.filter(option).map((w) => w.text), edits = options.some((t) => /^-\w*i|^--in-place/.test(t))
     if (options.some((t) => !/^-(?:[nEr]+|[nEr]*i|e|[nEr]+e)$/.test(t))) return HOLDS.unknown
     const scripts = options.some((t) => /e$/.test(t)) ? rest.filter((_, i) => /^-\w*e$/.test(rest[i - 1]?.text ?? '')) : args.slice(0, 1)
-    const at = '(?:\\d+|\\$|/(?:\\\\.|[^/\\\\\\n])+/)', step = new RegExp(`^(?:${at}(?:,(?:\\+?${at}))?!?)?\\s*(?:[pdq=]|s([/|#,~])(?:\\\\.|(?!\\1)[^\\\\\\n])*\\1(?:\\\\.|(?!\\1)[^\\\\\\n])*\\1[gpIi\\d]*)$`)
-    if (!scripts.length || !scripts.every((w) => w.plain && (step.test(w.text.trim()) || w.text.split(';').every((s) => step.test(s.trim()))))) return HOLDS.unknown
+    if (!scripts.length || !scripts.every((w) => w.plain && (SED_STEP.test(w.text.trim()) || w.text.split(';').every((s) => SED_STEP.test(s.trim()))))) return HOLDS.unknown
     return edits ? here.given ? HOLDS.unseen : first(args.filter((w) => !scripts.includes(w)), (w) => writes(w, here)) : null
   }
 
@@ -388,11 +398,17 @@ export function createOwners(): { /** One text as it stands, without the lines o
       case 'push': case 'send-pack': case 'send-email': case 'request-pull': case 'svn': return HOLDS.code
       case 'status': case 'diff': case 'log': case 'show': case 'blame': case 'shortlog': case 'describe': case 'rev-parse': case 'rev-list': case 'merge-base': case 'ls-files': case 'ls-tree': case 'cat-file': case 'show-ref': case 'range-diff': case 'name-rev': case 'check-ignore': return null
       case 'grep': return has(/^-O/) ? HOLDS.setting : null
-      case 'add': case 'commit': case 'mv': case 'apply': case 'cherry-pick': case 'revert': return has(/^--uns/) ? HOLDS.away : null
+      // A patch may write anywhere in the project, its settings included.
+      case 'apply': case 'am': return verb.text === 'apply' && texts.some((t) => /^--(?:check|stat)$/.test(t)) && texts.every((t) => /^--(?:check|stat|numstat|summary)$|^[^-]/.test(t)) ? null : HOLDS.unseen
+      case 'add': case 'commit': case 'mv': case 'cherry-pick': case 'revert': return has(/^--uns/) ? HOLDS.away : null
       case 'restore': case 'reset': return null
       case 'rm': return has(/^--cached$/) ? null : HOLDS.deletes
       case 'checkout': case 'switch': moves = true; return null
       case 'branch': return has(/^-\w*[dDmMfcC]|^--(?:d|m|f|c(?!on)|e)/) ? HOLDS.deletes : null
+      case 'reflog': return !left.length || /^(?:show$|-)/.test(texts[0]!) ? null : HOLDS.deletes
+      case 'count-objects': return null
+      case 'submodule': return texts.length === 1 && texts[0] === 'status' ? null : HOLDS.setting
+      case 'clean': return has(/^(?:-\w*n\w*|--dry-run)$/) ? null : HOLDS.deletes
       case 'tag': return !left.length || /^(?:-l|--list|-n\d*)$/.test(texts[0]!) && !has(/^-\w*[dfasu]|^--d/) ? null : HOLDS.live
       case 'stash': return /^(?:push|list|show|apply|pop)?$/.test(args[0] ?? '') ? null : HOLDS.deletes
       case 'remote': return !left.length || (texts.length === 1 && texts[0] === '-v') || texts[0] === 'get-url' ? null : HOLDS.setting
@@ -403,6 +419,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
       case 'ls-remote': return args.every((t, n) => n ? /^[\w./*-]+$/.test(t) : t === 'origin') ? null : HOLDS.net
       case 'merge': case 'pull': {
         merges = true
+        if (verb.text === 'merge' && !elsewhere && texts.length === 1 && texts[0] === '--abort') return null
         const at = elsewhere ? null : here.branch(), pull = verb.text === 'pull', going = !pull && texts.length === 1 && texts[0] === '--continue'
         const from = pull ? !args.length || (args[0] === 'origin' && (args.length === 1 || (args.length === 2 && /^(?:main|master)$/.test(args[1]!)))) : args.length === 1 && FROM_MAIN.test(args[0]!)
         const flags = left.every((w) => said(w) || !option(w) || /^(?:--no-edit|--no-ff|--ff|--ff-only|--no-rebase|--no-commit|-q|--quiet|--stat|--no-stat|-m|--continue)$/.test(w.text))

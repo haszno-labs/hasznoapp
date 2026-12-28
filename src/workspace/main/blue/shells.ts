@@ -25,7 +25,7 @@ export interface Shells {
   /** Starts the command in a panel of BLUE's own; does not wait for its end. */
   runCommand(o: { command: string; folder: string; /** Ended ones somebody still reads: not to be used again. */ keep?: ReadonlySet<string> }, alive?: () => boolean): Promise<string>
   /** Closes a panel in which BLUE runs a command, with the command. Any other one is refused. */
-  closeShell(id: string): Promise<void>
+  closeShell(id: string, still?: () => boolean): Promise<void>
 }
 export interface ShellDeps {
   env: Record<string, string>
@@ -146,9 +146,10 @@ export function createShells(deps: ShellDeps): Shells {
       await tmux(server, ['respawn-pane', ...(old ? [] : ['-k']), '-t', pane, '-c', word(cwd.replaceAll('#', '##')), '/bin/sh', '-c', RUNNER, 'sh', deps.program!, deps.socket(server), shell, '-l', '-i', '-c', word(text)])
       return `shell:${server}:${pane}`
     }),
-    closeShell: (id) => deps.inTurn(async () => {
+    closeShell: (id, still = () => true) => deps.inTurn(async () => {
       const { own, server, pane } = await find(id)
       if (!own) throw new Error('BLUE did not open that terminal, so it does not close it.')
+      if (!still()) throw because('stopped', new Error('Stopped before it was closed.'))
       await deps.tmux!(server, ['kill-pane', '-t', pane])
     })
   }

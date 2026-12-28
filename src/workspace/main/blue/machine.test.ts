@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
+import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, notSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
 import { whyOf } from './sent'
 
 test('Codex is told to keep its conversation to itself only when it knows how', { skip: process.platform === 'win32' ? 'no such shells on Windows' : false }, () => {
@@ -625,9 +625,16 @@ esac`)
     await assert.rejects(m.choose(asking.id, '3', asked.text), /no such option/)
     await assert.rejects(m.choose(asking.id, '1', asked.text.replace('build', 'src')), /not on the screen/)
     await assert.rejects(m.choose(asking.id, '2', asked.text, () => false), /Stopped/)
-    await m.choose(asking.id, '2', asked.text)
-    await until(() => asking.keys() !== '')
+    // This one goes on standing there: the key is out, and nobody can say whether it was taken.
+    await assert.rejects(m.choose(asking.id, '2', asked.text), (err: unknown) => err instanceof NotTaken && notSure(err))
     assert.equal(asking.keys(), '2')
+    // Two answers to one question at once: the second must not fall on the question that comes after it.
+    writeFileSync(path.join(folder('next', PROMPT), 'after'), PROMPT.replace('build', 'src'))
+    const next = await panel('next', PROMPT), both = await Promise.allSettled([m.choose(next.id, '1', asked.text), m.choose(next.id, '1', asked.text)])
+    assert.deepEqual(both.map((x) => x.status), ['fulfilled', 'rejected'])
+    assert.match(String((both[1] as PromiseRejectedResult).reason), /not on the screen/)
+    assert.deepEqual([(await m.prompt(next.id))?.text.includes('rm -rf src'), next.keys()], [true, '1'])
+    on('kill-pane', '-t', next.pane)
 
     // Auto mode's own question: only who asks for it by name sees it, "no" presses nothing, "once" its two keys, and a box that stays is told.
     const held = await panel('held', blocked())

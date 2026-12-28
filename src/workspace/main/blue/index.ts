@@ -8,7 +8,7 @@ import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
-import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
+import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
 import { LOST, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
@@ -351,11 +351,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const fromAfar = (): boolean => saved.machine && saved.machinePhone !== null && saved.machinePhone === phoneKey() && saved.account === activeAccount()
   /** The owner's switch for plain terminals and commands. */
   const mayUseTerminal = (): boolean => saved.machine && saved.machineTerminal
-  /** „Automata mód” holds for this run at this moment: only for the owner's own words, also from the phone, and never once strangers' words of
-   *  the webshop or another agent's message have come into it. Asked again right before anything happens. */
+  /** „Automata mód” holds for this run at this moment: only for the owner's own words, those from the phone only while it may lead the computer,
+   *  and never once strangers' words of the webshop or another agent's message have come into it. Asked again right before anything happens. */
   const auto = (): boolean => {
     const r = run()
-    return saved.machine && saved.machineAuto && r?.ownWords === true && !r.survey && !r.scheduled && !r.sawShopData && !r.strangers
+    return saved.machine && saved.machineAuto && r?.ownWords === true && !r.survey && !r.scheduled && !r.sawShopData && !r.strangers && (!r.phone || fromAfar())
   }
   /** …and this run has a phone message, so the switch is what opens the computer. */
   const afar = (): boolean => run()?.phone === true && fromAfar()
@@ -915,9 +915,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const what = pause ? 'Megállítás' : 'Folytatás'
       const title = `${what} a böngészőben`
       const why = pause ? 'BLUE elvenné ezt a böngészőablakot az ügynökétől. Az oldal nyitva marad.' : 'BLUE visszaadná ezt a böngészőablakot az ügynökének.'
-      return actOut({ action: 'pause', title: `${title}: ${where}`, why, risk: 'normal', details: [{ label: 'Böngésző', value: where }, { label: 'Mit', value: what }] }, said, async () => {
+      return actOut({ action: 'pause', title: `${title}: ${where}`, why, risk: 'normal', details: [{ label: 'Böngésző', value: where }, { label: 'Mit', value: what }] }, said, async (_theirs, _free, holds) => {
         const again = await browser()
         if (!(await again.spaces()).some((x) => x.id === space.id && x.name === space.name)) throw new UserError('There is no such browser space now.')
+        if (!holds()) throw because('stopped', new UserError(GONE))
         await again.command(pause ? 'pause' : 'resume', space.id)
         return done
       }, undefined, { title, why, risk: 'normal', details: [{ label: 'Böngésző', value: farSpace(space.id) }, { label: 'Mit', value: what }] })
@@ -1082,9 +1083,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       case 'interrupt_machine': {
         const why = 'BLUE megállítaná, amit most csinál (egy Esc). A panel nyitva marad.'
         return actOut({ action: 'interrupt', title: `Megállítás: ${label}`, why, risk: 'normal',
-        details: [{ label: 'Ügynök', value: label }] }, `Megállítás: ${label}`, async (theirs) => {
+        details: [{ label: 'Ügynök', value: label }] }, `Megállítás: ${label}`, async (theirs, _free, holds) => {
         await sameAgent(theirs, to)
-        await theirs.interrupt(to.id)
+        await theirs.interrupt(to.id, holds)
         halted.add(to.id)
         // Before over(), which uses it up for a task of the run.
         tasks.halted(to.id)
@@ -1148,9 +1149,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const alone = run()?.phone ? null : trace.own(`Bezárás: ${label}`)
     if (!alone) {
       const why = 'BLUE bezárná ezt a panelt, amit ő maga nyitott.'
-      return actOut({ action: 'close', title: `Bezárás: ${label}`, why, risk: 'normal', details: [{ label: 'Ügynök', value: label }] }, `Bezárás: ${label}`, async (theirs) => {
+      return actOut({ action: 'close', title: `Bezárás: ${label}`, why, risk: 'normal', details: [{ label: 'Ügynök', value: label }] }, `Bezárás: ${label}`, async (theirs, _free, holds) => {
         if (to) await sameAgent(theirs, to)
-        await shut(theirs, id, (await theirs.list()).find((a) => a.id === id))
+        await shut(theirs, id, (await theirs.list()).find((a) => a.id === id), holds)
         return 'Closed.'
       }, undefined, { title: 'Bezárás: BLUE egyik saját panelje', why, risk: 'normal', details: [{ label: 'Ügynök', value: to ? farName(to) : id }] })
     }
@@ -1182,11 +1183,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return text
     }, undefined, { title: 'Egy munkamenet törlése', why, risk: 'normal', details: far }, true)
   }
-  async function shut(m: Machine, id: string, to: MachineAgent | undefined): Promise<void> {
+  async function shut(m: Machine, id: string, to: MachineAgent | undefined, still?: () => boolean): Promise<void> {
     // One closed at work has not finished its step.
     const working = run()?.plan?.steps.some((s) => s.agent === id && s.state === 'working')
     const checked = !working ? null : !to || OPEN_STATES.has(to.state) ? unchecked('A panelt BLUE bezárta, mielőtt végzett.', 'the panel was closed before it had finished') : await looked(id)
-    await m.close(id)
+    await m.close(id, still)
     followed.delete(id)
     watch.forget(id)
     settle(id, 'done', checked?.check)
@@ -1334,7 +1335,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const why = 'BLUE bezárná ezt a panelt, és ezzel leállítaná a benne futó parancsot, amit ő indított.'
       const ask = { action: 'close' as const, title: 'Futó parancs leállítása', why, risk: 'normal' as const, details: [{ label: 'Terminál', value: id }, { label: 'Program', value: found.program }] }
       const { action: _action, ...far } = ask
-      return actOut(ask, `Parancs leállítása: ${id}`, async (theirs) => { await theirs.closeShell(id); return 'Closed.' }, undefined, far)
+      return actOut(ask, `Parancs leállítása: ${id}`, async (theirs, _free, holds) => { await theirs.closeShell(id, holds); return 'Closed.' }, undefined, far)
     }
     note(BLUE_ID, 'machine', `Terminál bezárása: ${id}`)
     await trace.work(alone, () => m.closeShell(id))
@@ -2410,6 +2411,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (ego) {
         const b = await browser(), id = Number(ask.agent.slice(4))
         if (!(await b.spaces().catch(as('unseen'))).some((s) => s.id === id)) throw because('gone', new Error('That browser space is gone.'))
+        // The browser may have taken a while to answer.
+        if (era !== began || (letters.get(ask)?.auto && !auto())) throw because('stopped', new UserError(GONE))
         await b.command('say', id, worded(ask)).catch(as('unsure'))
       }
       else way = await typedTo(ask, began)
@@ -4698,11 +4701,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
   /** Only from the window, the owner's phone, or their yes on the phone to `blue auto on`: no tool of BLUE leads here. What waits for the
-   *  owner already goes on waiting, and what is off lets nothing more go (auto). */
+   *  owner already goes on waiting, and what is off lets nothing more go (auto). Off is on disk before anyone hears that it is done; where it
+   *  cannot be written, it is off all the same until the app is started again, and whoever switched it is told so. */
   function setAuto(on: boolean): void {
     saved = { ...saved, machineAuto: on && saved.machine }
     if (grant?.what === 'auto') grant = null
     changed()
+    if (!on && !saveNow()) throw new UserError('Az Automata mód most ki van kapcsolva, de az app nem tudta elmenteni: újraindítás után megint be lehet kapcsolva. Nézd meg, van-e szabad hely a gépen, és kapcsold ki újra.')
   }
   main.handle('blue.machineAuto', async (on): Promise<void> => { await ready; setAuto(on === true) })
   // ── The three levels (levels.ts) ────────────────────────────────────────
@@ -4805,8 +4810,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     id, title: 'Bekapcsolod az Automata módot?', risk: 'high',
     why: 'Valaki a gépeden futtatta ezt: blue auto on. Csak akkor mondj igent, ha te kérted.',
     details: [
-      { label: 'Automata mód', value: 'BLUE kérdezés nélkül futtat parancsot, és válaszol a többi ügynök engedélykérésére, ha az app az egészet végignézte, és semmi olyat nem talált benne, ami a te döntésed. Telefonos feladatnál is. Bekapcsolva marad, amíg ki nem kapcsolod.' },
-      { label: 'Amit továbbra is megkérdez', value: 'Törlés, kód feltöltése és beolvasztása, közzététel, pénz és kredit, rendelés, levél, kulcsok, és minden, amit az app nem tudott biztosan ellenőrizni.' },
+      { label: 'Amit BLUE kérdezés nélkül megtesz', value: `${AUTO_FREE} Telefonos feladatnál is. Bekapcsolva marad, amíg ki nem kapcsolod.` },
+      { label: 'Amit mindig megkérdez', value: AUTO_ASKED },
+      { label: 'Amit nem lát', value: AUTO_LIMIT },
       { label: 'Kikapcsolás', value: 'Az appban, a telefonon, vagy a gépen: blue auto off' }
     ]
   } : ({
