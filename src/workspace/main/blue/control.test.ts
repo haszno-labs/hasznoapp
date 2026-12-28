@@ -30,6 +30,8 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
     setPhone: async (to: 'on' | 'off') => { asked.push([`phone ${to}`, null]); return 'Rendben.' },
     terminal: () => 'Terminált is használhat: ki',
     setTerminal: async (to: 'on' | 'off') => { asked.push([`terminal ${to}`, null]); return 'Rendben.' },
+    auto: () => 'Automata mód: ki',
+    setAuto: async (to: 'on' | 'off') => { asked.push([`auto ${to}`, null]); return 'Rendben.' },
     logins: () => 'Egyetlen felület sem vár belépésre.',
     login: async (space: number, what: string, from: string | null) => { asked.push([`login ${space} ${what}`, from]); return 'Rendben.' }
   }
@@ -63,6 +65,8 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       assert.equal((await blue('terminal')).out, 'Terminált is használhat: ki\n')
       assert.equal((await blue('terminal', 'on')).out, 'Rendben.\n')
       assert.deepEqual([asked.at(-1), (await blue('terminal', 'yes')).code], [['terminal on', null], 2])
+      assert.equal((await blue('auto')).out, 'Automata mód: ki\n')
+      assert.deepEqual([(await blue('auto', 'on')).out, asked.at(-1), (await blue('auto', 'off')).out, asked.at(-1), (await blue('auto', 'yes')).code], ['Rendben.\n', ['auto on', null], 'Rendben.\n', ['auto off', null], 2])
       assert.equal((await blue('login')).out, 'Egyetlen felület sem vár belépésre.\n')
       for (const [args, what] of [[['12'], 'login'], [['12', '--kod'], 'code'], [['12', '--kesz'], 'done']] as const) {
         assert.equal((await blue('login', ...args)).code, 0)

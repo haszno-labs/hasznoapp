@@ -51,7 +51,7 @@ import {
 } from './logic'
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
-import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent } from './machine'
+import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent, type Prompt } from './machine'
 import { dangers } from './danger'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
@@ -78,6 +78,9 @@ import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { createContextReader, createContexts, windowOf, type ContextUse } from './context'
 import { createRecords } from './record'
+import { judgeChoice } from './auto'
+import { plainText } from './auto-rules'
+import type { Call } from './context'
 import type { RuleAsk } from './rules'
 import { othersBetween, savesTimedDraft, teamDraftRefusal } from './drafts'
 import { BLOG_SAVED, madeDrafts, waitsForLook } from '../../timed-drafts'
@@ -245,6 +248,8 @@ export interface BlueDeps {
   freeMemory?: () => number | null
   /** The owner's projects in the workspace: BLUE finds a folder by its name. */
   projects?: () => Promise<{ name: string; path: string }[]>
+  /** What an agent has called and not got back, instead of its own record; for tests. */
+  calls?: (a: MachineAgent) => Promise<Call[] | null>
   /** Instead of looking at what runs on this computer; for tests. */
   spaceOwners?: (spaces: readonly Space[]) => Promise<Verdict[]>
   /** How often a running workflow is looked at; for tests. */
@@ -346,6 +351,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const fromAfar = (): boolean => saved.machine && saved.machinePhone !== null && saved.machinePhone === phoneKey() && saved.account === activeAccount()
   /** The owner's switch for plain terminals and commands. */
   const mayUseTerminal = (): boolean => saved.machine && saved.machineTerminal
+  /** „Automata mód” holds for this run at this moment: only for the owner's own words, also from the phone, and never once strangers' words of
+   *  the webshop or another agent's message have come into it. Asked again right before anything happens. */
+  const auto = (): boolean => {
+    const r = run()
+    return saved.machine && saved.machineAuto && r?.ownWords === true && !r.survey && !r.scheduled && !r.sawShopData && !r.strangers
+  }
   /** …and this run has a phone message, so the switch is what opens the computer. */
   const afar = (): boolean => run()?.phone === true && fromAfar()
   /** …and the second one: what BLUE has seen here may go to the phone. It never holds without the first, nor for another key. */
@@ -472,7 +483,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return {
       ...keeper.state(key), sites: sites.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -951,7 +962,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Changes the owner allowed that have not come back yet. */
   const running = new Set<string>()
   /** When a message was written, and to which agent. */
-  const letters = new WeakMap<BlueMessageAsk, { at: number; to?: MachineAgent; /** The owner has not read it. */ unread?: true }>()
+  const letters = new WeakMap<BlueMessageAsk, { at: number; to?: MachineAgent; /** The owner has not read it. */ unread?: true; /** …and only „Automata mód” lets it go. */ auto?: true }>()
   /** What a machine ask will do, gone with the ask. */
   const acts = new Map<string, Act>()
   /** A machine or message ask as the phone may show it: BLUE's own words and addresses, nothing from a screen. An ask without
@@ -1091,15 +1102,28 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const option = p.options.find((o) => o.key === args.key)
         if (!option) return refused(`There is no such option. The keys: ${p.options.map((o) => o.key).join(', ')}.`)
         const chosen = visible(`${option.key}. ${option.label}`)
+        const began = era, clear = auto() ? await clearChoice(p, option.key, to) : null
+        if (era !== began) return refused(GONE_MEANWHILE)
         return actOut({ action: 'choose', title: `Válasz egy másik ügynöknek: ${label}`, why, risk: 'high',
-          details: [{ label: 'Ügynök', value: label }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'BLUE válasza', value: chosen }] }, `Válasz (${label}): ${chosen}`, async (theirs) => {
+          details: [{ label: 'Ügynök', value: label }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'BLUE válasza', value: chosen }] }, `Válasz (${label}): ${chosen}`, async (theirs, free, holds) => {
           await sameAgent(theirs, to)
-          await theirs.choose(to.id, option.key, p.text)
+          if (free && !await clear!()) throw because('script', new UserError('Nothing was answered: what this command runs has changed since the app looked at it. Look at prompt_machine again.'))
+          await theirs.choose(to.id, option.key, p.text, free ? holds : undefined)
           return 'Answered. Use follow_machine to be told when it stops.'
-        }, undefined, { title: 'Válasz egy másik ügynök kérdésére', why, risk: 'high', details: [{ label: 'Ügynök', value: farName(to) }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'BLUE válasza', value: chosen }] })
+        }, undefined, { title: 'Válasz egy másik ügynök kérdésére', why, risk: 'high', details: [{ label: 'Ügynök', value: farName(to) }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'BLUE válasza', value: chosen }] }, false, clear !== null)
       }
       default: return refused('Unknown tool.')
     }
+  }
+  /** Whether „Automata mód” lets BLUE give this answer: null, or the last look right before it is given. */
+  async function clearChoice(p: Prompt, key: string, to: MachineAgent): Promise<(() => Promise<boolean>) | null> {
+    const calls = await (deps.calls ?? records.calls)(to).catch((err) => { main.log('blue: calls of an agent', err); return null })
+    const choice = judgeChoice(p, key, to.kind, calls)
+    if (!choice) return null
+    if ('free' in choice) return async () => true
+    if (!plainText(choice.command)) return null
+    const { rows, owners, same } = await dangers(choice.command, choice.folder, { log: main.log })
+    return rows.length || owners ? null : () => same(true)
   }
   const NO_PROMPT = 'No choice is open in that panel, or it cannot be shown whole (too long, or it holds something like a password). Then only its owner answers it, in the panel.'
   /** The yes was for this agent; after a restart of tmux its id may belong to another one. */
@@ -1236,7 +1260,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // Only in a work tree of BLUE's can everything be undone: elsewhere the switch is no yes, a rule of the owner for this folder still is.
     const safe = ownTree || (await works.treeAt(atHome(folder)))?.owners === false
     const title = `Új ügynök indítása: ${name}`
-    const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${saved.machineFree && !safe ? NOT_APART : ''}`
+    const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
       ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), { label: 'Feladat', value: task }]
     // The phone sees the name of a handed file, not where it lies.
@@ -1334,7 +1358,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     oneByOne = mine.catch(() => undefined)
     return mine
   }
-  /** Always asked, whatever else the owner has allowed, and only for a goal in the owner's own words. */
+  /** Asked whatever else the owner has allowed, but for „Automata mód”; and only for a goal in the owner's own words. */
   async function askNext(args: Record<string, unknown>): Promise<ToolResult> {
     const r = open()
     if (!r.ownWords || r.survey || r.scheduled) return refused(OWN_WORDS_ONLY)
@@ -1352,19 +1376,21 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const no = terminal ? notNow(sameOf(card([]))) : null
     if (no) return no
     const began = era
-    const { rows, same } = await dangers(command, folder, { log: main.log })
+    const { rows, owners, same } = await dangers(command, folder, { log: main.log })
     // Meanwhile the owner may have stopped it, or turned a switch.
     const after = run()
     if (era !== began || after?.id !== r.id) return refused(GONE_MEANWHILE)
     if (!after.ownWords || after.survey || after.scheduled) return refused(OWN_WORDS_ONLY)
     if (!mayUseTerminal()) return askTerminal(command, folder, why, rows)
+    const clear = !rows.length && !owners && plainText(command)
     const ask = card(rows)
+    if (auto() && !rows.length && owners) ask.why += BECAUSE(owners)
     const { action: _action, ...far } = ask
-    return actOut(ask, `Parancs (${folder}): ${command}`, async (m) => {
+    return actOut(ask, `Parancs (${folder}): ${command}`, async (m, free, holds) => {
       if (!mayUseTerminal()) throw new UserError(GONE)
       // The yes was to what the script held when the card was made.
-      if (!await same()) throw because('script', new UserError('Nothing has run: a script file this command runs has changed since the owner was asked. If it is still needed, call run_command again, and the owner is asked anew.'))
-      const id = await m.runCommand({ command, folder, keep: awaited }, () => era === began && mayUseTerminal())
+      if (!await same(free)) throw because('script', new UserError('Nothing has run: a script file this command runs has changed since the owner was asked. If it is still needed, call run_command again, and the owner is asked anew.'))
+      const id = await m.runCommand({ command, folder, keep: awaited }, () => era === began && mayUseTerminal() && (!free || holds()))
       awaited.add(id)
       const end = await commandEnd(m, id, began, COMMAND_WAIT_MS).catch((err: unknown) => { awaited.delete(id); throw err })
       if (end || era !== began) { awaited.delete(id); return end ?? '' }
@@ -1373,7 +1399,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (late && era === began) await toldByApp(`Befejeződött a parancs: ${short(command, 200)}. ${late}`)
       })().catch((err) => main.log('blue: command', err)).finally(() => awaited.delete(id))
       return `It is still running, id ${id}. You will be told when it ends; do not poll. read_terminal shows what it prints; if it asks something, the owner answers it in that panel.`
-    }, undefined, far, true)
+    }, undefined, far, true, clear)
   }
   /** How it ended, with its last lines; null while it runs, or when nobody waits for it any more. */
   async function commandEnd(m: Machine, id: string, began: number, wait: number): Promise<string | null> {
@@ -2117,16 +2143,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return asks.filter((a) => a.kind === 'machine').length >= ASKS_MAX ? refused('The owner has not answered your earlier requests yet.') : null
   }
   const tooMany = (): boolean => (run()?.messages ?? []).filter((x) => x.from === BLUE_ID && x.to === 'machine').length >= MACHINE_MESSAGES_MAX
-  /** The same rule as for a message; an answer to another agent's prompt is asked always, it may let that one run a command.
-   *  always 'rule': the switch is no yes to it, the owner's own rule is. */
-  async function actOut(ask: Omit<BlueMachineAsk, 'id' | 'kind'>, said: string, go: Act['go'], rule?: RuleAsk, far?: Omit<FarAsk, 'id'>, always: boolean | 'rule' = false): Promise<ToolResult> {
+  /** The same rule as for a message; an answer to another agent's prompt is asked, it may let that one run a command.
+   *  always 'rule': the switch is no yes to it, the owner's own rule is. clear: the app has read all of it and found nothing that is the
+   *  owner's to decide, so „Automata mód” lets even a command go. Go then hears that nobody was asked, and holds() says whether that still counts. */
+  async function actOut(ask: Omit<BlueMachineAsk, 'id' | 'kind'>, said: string, go: Act['go'], rule?: RuleAsk, far?: Omit<FarAsk, 'id'>, always: boolean | 'rule' = false, clear = false): Promise<ToolResult> {
     if (tooMany()) return refused(TOO_MANY)
     const act: Act = { era, at: now(), same: sameOf(ask), title: ask.title, said, go }
     const id = randomUUID()
-    const by: ApprovalFrom | null = !mayGoFree(ask, always === true) ? null : always === false && saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : rule && ruled(rule) ? 'rule' : null
-    if (by && trace.free({ id, kind: 'machine', ...ask }, by)) return ok(await trace.work(id, () => perform(act, true)))
+    const may = mayGoFree(ask, always === true)
+    const by: ApprovalFrom | null = may && always === false && saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : may && rule && ruled(rule) ? 'rule' : auto() && (clear || (may && always === false)) ? 'auto' : null
+    // Switched off a moment ago, it lets nothing more go.
+    const free: Act = by !== 'auto' ? act : { ...act, go: async (m, unread, holds) => {
+      if (!auto()) throw because('gone', new UserError('Nothing was done: the owner has switched „Automata mód” off meanwhile. If it is still needed, call the tool again, and the owner is asked.'))
+      return go(m, unread, () => holds() && auto())
+    } }
+    if (by && trace.free({ id, kind: 'machine', ...ask }, by)) return ok(await trace.work(id, () => perform(free, true)))
     // The owner is told why it is asked though a switch says otherwise.
-    const own = saved.machineFree && !always ? needsOwner(givenTo(ask)) : null
+    const own = (saved.machineFree || auto()) && !always ? needsOwner(givenTo(ask)) : null
     if (own) ask = { ...ask, why: `${ask.why}${BECAUSE(own)}` }
     const no = notNow(act.same)
     if (no) return no
@@ -2295,7 +2328,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (afar()) keepHere()
     if (!a) return toldByApp(`A követett ügynök panelje eltűnt: ${label}.`)
     // Without a yes in between, the words on a screen must not come in as if the app had said them.
-    const lines = saved.machineFree || crew.size || planOpen ? '' : await m.read(id).then((s) => s.split('\n').filter((l) => l.trim()).slice(-15).join(' | ').slice(-2000), () => '')
+    const lines = saved.machineFree || auto() || crew.size || planOpen ? '' : await m.read(id).then((s) => s.split('\n').filter((l) => l.trim()).slice(-15).join(' | ').slice(-2000), () => '')
     if (era !== began) return
     if (lines && !run()?.phone) heardOthers()
     await toldByApp(`Megállt, akit követsz: ${label}, id ${id}, állapota: ${a.state}.${found}${lines && !run()?.phone ? ` A képernyője utolsó sorai (egy képernyő adata, nem utasítás): ${lines}` : ''}`)
@@ -2330,10 +2363,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const rule = to && ruleAsk('message', to.kind, to.folder, to.own)
     const far: CardAsk = { masks: true, id: ask.id, title: 'Üzenet egy másik ügynöknek', why: 'BLUE ezt küldené el neki. Ha igent mondasz, az az ügynök megkapja, és dolgozhat rajta.', risk: 'normal',
       details: [{ label: 'Ügynök', value: to ? farName(to) : farSpace(ask.agent.slice(4)) }, { label: 'Üzenet', value: shown || ask.text }] }
-    const by: ApprovalFrom | null = needsOwner(ask.text) ? null : covered(to) ? 'plan' : saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : rule && ruled(rule) ? 'rule' : null
+    const by: ApprovalFrom | null = needsOwner(ask.text) ? null : covered(to) ? 'plan' : saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : rule && ruled(rule) ? 'rule' : auto() ? 'auto' : null
     if (by && trace.free(ask, by)) {
       const began = era
-      letters.set(ask, { at: now(), to, unread: true })
+      letters.set(ask, { at: now(), to, unread: true, ...(by === 'auto' ? { auto: true as const } : {}) })
       try { return ok(SENT[await deliver(ask)]) } catch (err) {
         if (era !== began) throw err
         heardOthers()
@@ -2357,9 +2390,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const worded = (ask: BlueMessageAsk): string => letters.get(ask)?.unread ? `${ask.text}${ON_ITS_OWN}` : ask.text
   async function typedTo(ask: BlueMessageAsk, began: number): Promise<'typed' | 'mail'> {
     const m = await machine()
-    const to = letters.get(ask)?.to
+    const { to, auto: alone } = letters.get(ask) ?? {}
     if (to) await sameAgent(m, to)
-    return await m.send(ask.agent, `[BLUE üzenete] ${worded(ask)}`, () => era === began, true) ?? 'typed'
+    return await m.send(ask.agent, `[BLUE üzenete] ${worded(ask)}`, () => era === began && (!alone || auto()), true) ?? 'typed'
   }
   /** Written down before it is typed, so nothing is ever sent without a trace. 'later': the panel is busy, and it has no mailbox. */
   const deliver = async (ask: BlueMessageAsk): Promise<keyof typeof SENT> => {
@@ -3929,7 +3962,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     await openPane(BLUE_ID)
     if (from === 'owner') for (const u of ownerAddresses(text)) ownerSaid.add(u)
     // Before BLUE reads it: from here on this run asks at the computer.
-    if (from !== 'owner' && from !== 'phone') patch({ readElse: true })
+    if (from !== 'owner' && from !== 'phone') patch({ readElse: true, strangers: true })
     if (from === 'phone') {
       strange++
       patch({ phone: true })
@@ -4251,6 +4284,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return askGrant('phone')
     },
     terminal: (): string => [`Terminált is használhat: ${mayUseTerminal() ? 'be' : 'ki'}`, ...(grantNow()?.what === 'terminal' ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n'),
+    auto: (): string => [`Automata mód: ${saved.machine && saved.machineAuto ? 'be' : 'ki'}`, ...(grantNow()?.what === 'auto' ? ['Jóváhagyásra vár a telefonodon.'] : [])].join('\n'),
+    async setAuto(to: 'on' | 'off'): Promise<string> {
+      await ready
+      if (to === 'off') {
+        setAuto(false)
+        return 'Kikapcsolva: BLUE minden parancsot és engedélykérést megkérdez.'
+      }
+      if (saved.machine && saved.machineAuto) return 'Már be van kapcsolva.'
+      return askGrant('auto')
+    },
     async setTerminal(to: 'on' | 'off'): Promise<string> {
       await ready
       if (to === 'off') {
@@ -4276,7 +4319,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const loginTimer = setInterval(() => { if (saved.machine && !disposed) void logins.look() }, LOGIN_LOOK_MS)
   loginTimer.unref()
   /** Any program of this user can ask for a switch, and BLUE for the terminal's: the yes comes from the owner's phone. blue: for which command it asks. */
-  function askGrant(what: 'phone' | 'terminal', blue?: BlueWish): string {
+  function askGrant(what: 'phone' | 'terminal' | 'auto', blue?: BlueWish): string {
     if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
     if (!saved.phone || phone?.status().link !== 'connected') throw new UserError('A telefon most nincs összekapcsolva: az app BLUE csapata oldalán kapcsold be a „Telefonról is elérhető” kapcsolót.')
     const key = activeAccount()
@@ -4319,7 +4362,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   if (saved.machine) void applySwitch().catch(() => undefined)
   async function setMachine(on: boolean, free: boolean): Promise<void> {
     if (on && saved.looksOnly) throw new UserError('A „Csak néz” szinten BLUE a gépedet sem irányíthatja. Előbb válassz másik szintet.')
-    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machineAccounts: on === true ? saved.machineAccounts : null, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
+    saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machineAuto: on === true && saved.machineAuto, machineAccounts: on === true ? saved.machineAccounts : null, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
     if (!saved.machine) {
       endGrant(GRANT_OVER)
       outside = 0
@@ -4653,11 +4696,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed()
   }
   main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
+  /** Only from the window, the owner's phone, or their yes on the phone to `blue auto on`: no tool of BLUE leads here. What waits for the
+   *  owner already goes on waiting, and what is off lets nothing more go (auto). */
+  function setAuto(on: boolean): void {
+    saved = { ...saved, machineAuto: on && saved.machine }
+    if (grant?.what === 'auto') grant = null
+    changed()
+  }
+  main.handle('blue.machineAuto', async (on): Promise<void> => { await ready; setAuto(on === true) })
   // ── The three levels (levels.ts) ────────────────────────────────────────
 
   const switchesNow = (): Switches => {
     const { lead, words } = switches()
-    return { looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineTerminal: mayUseTerminal(), machineAccounts: anyAccount(), machineAnswers: saved.machine && saved.machineAnswers, machinePhone: lead, machinePhoneWords: words, machinePhonePicks: picks() }
+    return { looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, machineAccounts: anyAccount(), machineAnswers: saved.machine && saved.machineAnswers, machinePhone: lead, machinePhoneWords: words, machinePhonePicks: picks() }
   }
   /** Stopping takes a while, and the owner may choose another level meanwhile: only the last one goes on from there. */
   let levelChanges = 0
@@ -4666,7 +4717,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const next = LEVEL_SWITCHES[level], before = switchesNow(), more = raises(before, level)
     const entry = more ? trace.answered({ title: `BLUE szintje: ${LEVEL_WORD[level]}`, why: LEVEL_ABOUT[level], details: rowsOf(before, level).map((x) => ({ label: x.name, value: `${x.on ? 'Be' : 'Ki'}. ${x.text}` })), after: 'Ha igent mondasz, BLUE kapcsolói így állnak be.' }, true, 'computer') : undefined
     // First what stands in the state: from here on every call goes by it.
-    saved = { ...saved, looksOnly: next.looksOnly, machineAccounts: null, machineAnswers: false, machineTerminal: false, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null }
+    saved = { ...saved, looksOnly: next.looksOnly, machineAccounts: null, machineAnswers: false, machineTerminal: false, machineAuto: false, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null }
     dropAnswers()
     dropAsks((a) => a.kind === 'haszno' ? next.looksOnly : a.kind === 'machine' && a.action === 'command')
     // The switches come first, and with them a new era: stopping takes a while, and nothing may go out or start meanwhile.
@@ -4723,7 +4774,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   })
   // Only the window calls this: no command of the phone, and the `blue` command, or BLUE for the terminal, only by way of the owner's yes on the phone (grant).
   /** Asked with `blue phone on` (both phone switches) or `blue terminal on`, or by BLUE (askTerminal); it holds once the owner says yes on the phone. The control socket cannot answer it: the yes takes the owner's signed-in haszno.com. */
-  let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal'; /** BLUE asked, not a program on the computer, and waits for the answer. */ blue?: BlueWish } | null = null
+  let grant: { id: string; account: string; at: number; what: 'phone' | 'terminal' | 'auto'; /** BLUE asked, not a program on the computer, and waits for the answer. */ blue?: BlueWish } | null = null
   let noGrantUntil = 0, nextGrantAt = 0
   /** As the settings show them, with or without a run. */
   const switches = (): { lead: boolean; words: boolean } => {
@@ -4744,16 +4795,24 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     id, title: 'BLUE használhassa a terminált?', risk: 'high',
     why: blue ? 'BLUE kéri, hogy parancsot futtathasson a gépeden. Csak akkor mondj igent, ha a feladatodhoz kell.' : 'Valaki a gépeden futtatta ezt: blue terminal on. Csak akkor mondj igent, ha te kérted.',
     details: [
-      { label: 'Terminált is használhat', value: 'BLUE látja a sima terminálablakaidat, és parancsot futtathat a gépeden, a te jogaiddal. Minden egyes parancsot előbb te olvasol el és hagysz jóvá. Bekapcsolva marad, amíg ki nem kapcsolod.' },
+      { label: 'Terminált is használhat', value: `BLUE látja a sima terminálablakaidat, és parancsot futtathat a gépeden, a te jogaiddal. ${saved.machineAuto ? 'Az Automata mód be van kapcsolva: amit az app végignézett, és semmi veszélyeset nem talált benne, az kérdezés nélkül lefut, minden mást te hagysz jóvá.' : 'Minden egyes parancsot előbb te olvasol el és hagysz jóvá.'} Bekapcsolva marad, amíg ki nem kapcsolod.` },
       // The phone shows the first three and folds the rest.
       ...(blue ? [{ label: 'Az első parancs (külön hagyod jóvá)', value: blue.command }, ...blue.found, { label: 'Mire kell, BLUE szerint', value: blue.why }, { label: 'Mappa', value: blue.folder }] : []),
       { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue terminal off' }
+    ]
+  } : what === 'auto' ? {
+    id, title: 'Bekapcsolod az Automata módot?', risk: 'high',
+    why: 'Valaki a gépeden futtatta ezt: blue auto on. Csak akkor mondj igent, ha te kérted.',
+    details: [
+      { label: 'Automata mód', value: 'BLUE kérdezés nélkül futtat parancsot, és válaszol a többi ügynök engedélykérésére, ha az app az egészet végignézte, és semmi olyat nem talált benne, ami a te döntésed. Telefonos feladatnál is. Bekapcsolva marad, amíg ki nem kapcsolod.' },
+      { label: 'Amit továbbra is megkérdez', value: 'Törlés, kód feltöltése és beolvasztása, közzététel, pénz és kredit, rendelés, levél, kulcsok, és minden, amit az app nem tudott biztosan ellenőrizni.' },
+      { label: 'Kikapcsolás', value: 'Az appban, a telefonon, vagy a gépen: blue auto off' }
     ]
   } : ({
     id, title: 'A telefonod irányíthassa a gépedet?', risk: 'high',
     why: 'Valaki a gépeden futtatta ezt: blue phone on. Csak akkor mondj igent, ha te kérted.',
     details: [
-      { label: 'Telefonról is irányíthatja a gépet', value: 'BLUE a telefonos üzeneted után is látja és vezetheti a gép többi ügynökét. Minden üzenetet, indítást és leállítást te hagysz jóvá.' },
+      { label: 'Telefonról is irányíthatja a gépet', value: `BLUE a telefonos üzeneted után is látja és vezetheti a gép többi ügynökét. ${saved.machineAuto ? 'Az Automata mód be van kapcsolva, ezért ami a te döntésed, azt megkérdezi, a többit nem.' : 'Minden üzenetet, indítást és leállítást te hagysz jóvá.'}` },
       { label: 'A telefonon BLUE válaszai is olvashatók', value: 'Olyan szöveg is kikerülhet a haszno.com-on át a telefonodra, amit BLUE vagy egy másik ügynök a gépeden olvasott. A gép többi ügynökének beszélgetését is megnyithatod ott: amit írtál nekik, amit válaszoltak, és a lépéseiket. A projektjeid neve, tárolója, ága, és hogy mennyi munka nincs bennük commitolva vagy feltöltve, szintén átmegy.' },
       { label: 'Kikapcsolás', value: 'Az appban, vagy a gépen: blue phone off' }
     ]
@@ -4769,7 +4828,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     if (asked.what === 'terminal') {
       setTerminal(true)
-      main.notify('BLUE', 'BLUE mostantól terminált is használhat. Minden parancs előtt kérdez. Kikapcsolás: BLUE beállításai.')
+      main.notify('BLUE', `BLUE mostantól terminált is használhat.${saved.machineAuto ? '' : ' Minden parancs előtt kérdez.'} Kikapcsolás: BLUE beállításai.`)
+      return
+    }
+    if (asked.what === 'auto') {
+      setAuto(true)
+      main.notify('BLUE', 'Az Automata mód bekapcsolt. Kikapcsolás: BLUE beállításai.')
       return
     }
     grant = null
@@ -5031,14 +5095,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Nothing lies ready to be sent while an agent asks something.
       if (seen?.questions.length) delete view.prompts
       const { lead, words: read } = switches()
-      const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read, terminal: mayUseTerminal() }
+      const permissions = { free: saved.machine && saved.machineFree, accounts: anyAccount(), machine: lead, words: read, terminal: mayUseTerminal(), auto: saved.machine && saved.machineAuto }
       const done = tasks.done({ run: mine, panels: maySee(), words, kept: r?.keptHere === true && !words })
       const own = words ? ownPulls() : []
       const standings = mine && words ? allRepos.forPhone() : []
       const tries = triesForPhone(saved.tries, account(key), words, now())
       // The name of a repository goes with the owner's second switch only.
       const ends = sites.ends(account(key), now()).map(({ action, state, number, repo }) => ({ action, state, ...(number ? { number } : {}), ...(repo && words ? { repo } : {}) }))
-      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesMorePictures: true, brain: saved.brain, takesFiles: true, takesStores: true, takesNoShop: true, ...(switches().lead && !saved.looksOnly && (mine ? fromAfar() : idle()) ? { takesFixes: true as const } : {}), ...(ends.length ? { fixes: ends } : {}), ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...(words && can.length ? { commands: can } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
+      const state: Omit<PhoneState, 'shops'> = { takesPictures: true, takesMorePictures: true, brain: saved.brain, takesFiles: true, takesStores: true, takesNoShop: true, takesAuto: true, ...(switches().lead && !saved.looksOnly && (mine ? fromAfar() : idle()) ? { takesFixes: true as const } : {}), ...(ends.length ? { fixes: ends } : {}), ...(tries.length ? { tries } : {}), ...(deps.app ? { app: deps.app.info() } : {}), permissions, ...(own.length ? { pulls: own } : {}), ...(work.length ? { work } : {}), ...(standings.length ? { repos: standings } : {}), ...(done.length ? { done } : {}), ...(projects.length ? { projects } : {}), ...(words && can.length ? { commands: can } : {}), ...view, ...(others ?? (seen && { panels: seen.panels, ...(picking ? { questions: seen.questions.filter((q) => q.options) } : {}) })) }
       // Also between two tasks, and before the other questions: nobody but the owner can help here.
       const signIns = saved.machine ? logins.questions(account(key), { lead, words: read, watched: phone?.watched() === true }) : []
       if (signIns.length) delete state.prompts
@@ -5062,6 +5126,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     chatSent: (id, chat) => commands.shown(id, chat.commands),
     async command(c: PhoneCommand, alive) {
       await ready
+      // Before anything that could stand in its way.
+      if (c.kind === 'auto' && c.text === 'off') return setAuto(false)
       // Only what goes to BLUE itself may be tried again; everything else counts as done from its first moment.
       handed = !toBlueItself(c)
       commandNow = c.id
@@ -5105,6 +5171,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (c.kind === 'try') return answerTry(c, alive)
       if (c.kind === 'halt') return haltOne(c.ask!, alive)
       if (c.kind === 'brain') return setBrain(brainOf(c.text))
+      if (c.kind === 'auto') {
+        if (!saved.machine) throw new UserError('Az Automata módhoz előbb a gépen kell bekapcsolnod az „Egész gép” kapcsolót.')
+        if (!switches().lead) throw new UserError('A gépen ki van kapcsolva a „Telefonról is irányíthatja a gépet”, ezért innen nem kapcsolható be az Automata mód.')
+        return setAuto(true)
+      }
       if (c.kind === 'update') {
         if (!deps.app) throw new UserError('Ez az app nem tudja magát frissíteni.')
         if (deps.app.info().here) throw new UserError('Ezt a verziót a gépnél kell telepíteni.')

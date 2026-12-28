@@ -287,7 +287,7 @@ test('the counter goes up from the old figure and ends at the new one exactly; w
 
 const handlers = (screen: () => CodeScreen, more: Partial<ControlHandlers>): ControlHandlers => ({
   ask: async () => undefined, status: () => ({ state: 'none', shop: null, summary: null, agents: [], lastToOwner: null }), screen: async () => screen(), past: async () => [], talk: async () => null, setBrain: async () => '', stop: async () => undefined,
-  phone: () => '', setPhone: async () => '', terminal: () => '', setTerminal: async () => '', logins: () => '', login: async () => '', ...more
+  phone: () => '', setPhone: async () => '', terminal: () => '', setTerminal: async () => '', auto: () => '', setAuto: async () => '', logins: () => '', login: async () => '', ...more
 })
 async function until(done: () => boolean, what: () => string): Promise<void> {
   for (let i = 0; i < 150; i++) { if (done()) return; await new Promise((next) => setTimeout(next, 100)) }
