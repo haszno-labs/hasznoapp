@@ -12,8 +12,8 @@ export { placeOf, type PanelPlace as Place } from '../workspace/main/blue/contro
 type Agent = CodeScreen['agents'][number]
 const ask = (p: Place, args: string[]): Promise<string | null> => new Promise((done) => {
   execFile('tmux', ['-L', p.server, ...args], { timeout: 5000, maxBuffer: 1 << 20 }, (err, s, why) => {
-    // Closing the last panel takes the server with it. A timeout alone says nothing.
-    if (err && args[0] === 'list-panes' && (err.code === 'ENOENT' || NO_SERVER.test(why))) return done('')
+    // Closing the last panel takes the server with it. A timeout says nothing, nor does a tmux that was not found.
+    if (err && args[0] === 'list-panes' && NO_SERVER.test(why)) return done('')
     done(err ? null : s)
   })
 })

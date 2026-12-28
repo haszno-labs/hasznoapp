@@ -9,7 +9,7 @@ import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { agentCommand, NO_SERVER, placeOf } from './control'
-import { cleanName, cleanText, noFiles, NOT_VIEW, TMUX_SEP, tmuxFields, visible } from './logic'
+import { cleanName, cleanText, noFiles, notView, TMUX_SEP, tmuxFields, visible } from './logic'
 import { createMail, NotSure } from './mail'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { hideSecrets } from './hide'
@@ -483,7 +483,7 @@ export function createMachine(deps: MachineDeps): Machine {
     const agentOf = agentsByProcess(await run('ps', ['-A', '-o', 'pid=,ppid=,stat=,args=']))
     const lists = await Promise.all(servers().map(async (server) => {
       // A socket without a server is left behind after a restart.
-      const out = await tmux(server, ['list-panes', '-a', '-f', NOT_VIEW, '-F', PANE_FORMAT]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
+      const out = await tmux(server, ['list-panes', '-a', '-F', notView(PANE_FORMAT)]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
       return out.split('\n').flatMap((line): MachineAgent[] => {
         const [pane, pid, dead, where, short, folder, own, title = ''] = tmuxFields(line)
         const agent = /^%\d+$/.test(pane) && dead === '0' ? agentOf(Number(pid)) : null
@@ -498,7 +498,7 @@ export function createMachine(deps: MachineDeps): Machine {
     })().filter((n) => n !== deps.ownSocket)
     if (sockets.length && !deps.tmux) throw new Error('tmux is running, but it was not found.')
     return (await Promise.all(sockets.map(async (server) => {
-      const out = await tmux(server, ['list-panes', '-a', '-f', NOT_VIEW, '-F', ['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP)]).catch((err: unknown) => {
+      const out = await tmux(server, ['list-panes', '-a', '-F', notView(['#{pane_dead}', '#{pane_current_path}'].join(TMUX_SEP))]).catch((err: unknown) => {
         // A socket without a server is left behind after a restart: nobody is there.
         if (NO_SERVER.test(String(err))) return ''
         throw err
@@ -711,7 +711,7 @@ export function createMachine(deps: MachineDeps): Machine {
   }
 
   const ownPanels = async (server: string): Promise<string[]> =>
-    (await tmux(server, ['list-panes', '-a', '-f', NOT_VIEW, '-F', '#{pane_id} #{@haszno_blue}']).catch(() => '')).split('\n').flatMap((l) => /^(%\d+) 1$/.exec(l)?.[1] ?? [])
+    (await tmux(server, ['list-panes', '-a', '-F', notView('#{pane_id} #{@haszno_blue}')]).catch(() => '')).split('\n').flatMap((l) => /^(%\d+) 1$/.exec(l)?.[1] ?? [])
 
   /** The owner's format follows the mark unchanged, on this window alone. */
   async function badge(server: string, pane: string): Promise<void> {
@@ -821,7 +821,7 @@ export function createMachine(deps: MachineDeps): Machine {
         if (!/^%\d+$/.test(pane)) throw new Error('tmux did not open a new window.')
         if (!owners) await tmux(server, ['set-option', '-p', '-t', pane, '@haszno_blue', '1'])
           .catch(() => { throw new PanelLeft('The new panel could not be marked as BLUE\'s; the task was not given.', `tmux:${server}:${pane}`) })
-        await badge(server, pane)
+        if (!owners) await badge(server, pane)
         return { server, pane }
       })
       const id = `tmux:${server}:${pane}`

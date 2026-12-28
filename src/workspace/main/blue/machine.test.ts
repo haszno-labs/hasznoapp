@@ -538,6 +538,7 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
     // One the owner started: BLUE cannot close it.
     const owners = await m.open({ ...task, folder: '~/work', owners: true })
     assert.equal(owners.own, undefined)
+    assert.equal(status(owners.id.split(':')[2]!), '')
     await assert.rejects(m.close(owners.id), /did not open/)
     on('kill-pane', '-t', owners.id.split(':')[2]!)
 

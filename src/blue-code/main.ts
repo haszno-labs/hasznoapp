@@ -206,7 +206,7 @@ function draw(): void {
     const message = tell?.text ?? (sending ? 'Küldöm…' : away ? 'A Haszno app nem válaszol.' : '')
     if (message && left > 1) below.unshift(cyan(fit(oneLine(message), cols)))
     left -= below.length
-    const above = agent && screen && watched ? followRows(agent, watched.rows ?? null, cols, left, { screen, now }) : left > 0 ? [dim(fit('Keresem az ügynököt…', cols))] : []
+    const above = agent && screen && watched ? followRows(agent, watched.rows ?? null, cols, left, { screen, now }) : left > 0 ? [dim(fit(watched?.name && !away ? `${watched.name} most nem dolgozik itt: kilépett.` : 'Keresem az ügynököt…', cols))] : []
     while (above.length < left) above.push('')
     const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : agent?.state === 'waiting' ? 'A saját ablakában válaszolj.' : 'Írj az ügynöknek…', away || !agent || agent.state === 'waiting')
     return paint([], [...above, ...field.rows, ...below], { row: above.length + (framed ? 1 : 0) + box.row - from, column: field.x + box.column })
@@ -466,6 +466,8 @@ async function submit(text: string): Promise<void> {
   remember(text)
   editor.set('')
   if (!single && text.startsWith('!') && text.length > 1) return outside(text.slice(1))
+  // The program would run it as a command of the computer, without asking.
+  if (single && /^\s*!/.test(text)) { editor.set(text); hint('! kezdetű parancs itt nem megy. A saját ablakában írd be: Ctrl+O', 6000); return draw() }
   if (sending && (single || !/^\/(?!claude|plan)/.test(text))) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
   const m = single ? null : /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
   const to = watched && screen?.agents.find((a) => a.id === watched!.id)

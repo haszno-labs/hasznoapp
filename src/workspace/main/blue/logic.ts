@@ -30,8 +30,8 @@ export const cleanText = (v: unknown, max: number): string =>
 
 /** Between the fields of a tmux list. tmux 3.4 writes it as \037 where older ones send the character itself. */
 export const TMUX_SEP = '\x1f'
-/** A BLUE Code window only shows another panel, even if a shell or an agent runs under it. */
-export const NOT_VIEW = '#{!=:#{@haszno_blue_view},1}'
+/** A BLUE Code window only shows another panel, even if a shell or an agent runs under it: its row stays empty. Not with -f, which older tmux lacks. */
+export const notView = (format: string): string => `#{?#{==:#{@haszno_blue_view},1},,${format}}`
 // eslint-disable-next-line no-control-regex
 export const tmuxFields = (line: string): string[] => line.split(/\x1f|\\037/)
 
@@ -297,6 +297,12 @@ export const MACHINE_TOOLS: readonly ToolDef[] = [
   tool('pause_browser', "Take a browser space from its agent when it does harm or goes the wrong way; the page stays open. pause: false gives it back. Tell the owner why.", { id: { type: 'integer', description: 'The id from list_browser.' }, pause: { type: 'boolean' } })
 ]
 export const MACHINE_MESSAGES_MAX = 30
+/** Two agents that answer each other would never stop, so BLUE's part of it is counted from the owner's last own message, here or on the phone.
+ *  What another agent ('machine') or the app writes to BLUE begins no new count: that would be the endless talk itself. */
+export function tooManyToMachine(messages: readonly Pick<BlueMessage, 'from' | 'to'>[]): boolean {
+  const last = messages.map((m) => m.from === 'owner' && m.to === BLUE_ID).lastIndexOf(true)
+  return messages.slice(last + 1).filter((m) => m.from === BLUE_ID && m.to === 'machine').length >= MACHINE_MESSAGES_MAX
+}
 export const WORKER_TEAM_TOOLS: readonly ToolDef[] = [
   LOOK, CHECK,
   tool('report', 'Report to BLUE. Send "done" or "blocked" once, as the last thing before you end your turn.',

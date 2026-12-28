@@ -321,8 +321,12 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     await shows('b▌ Kosaras')
     type('\x1b0/stop\r')
     await shows('KAPTAM:/stop')
-    type('csak neked\r')
+    type('!touch tilos\r')
+    await shows('! kezdetű parancs itt nem megy')
+    type('\x15csak neked\r')
     await shows('KAPTAM:csak neked')
+    screen = { ...screen, agents: [] }
+    await shows('Kosaras most nem dolgozik itt')
     screen = { ...screen, agents: [{ ...all[0]!, state: 'waiting' }] }
     await shows('saját ablakában válaszolj')
     type('1\r')
@@ -331,7 +335,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     const left = new Promise((done) => pty.onExit(done))
     type('\x03\x03')
     await left
-    assert.doesNotMatch(on('capture-pane', '-p', '-t', pane), /KAPTAM:1/)
+    assert.doesNotMatch(on('capture-pane', '-p', '-t', pane), /KAPTAM:(?:1|!touch)/)
     single()
     await shows('b▌ Kosaras')
     const gone = new Promise((done) => pty.onExit(done))
