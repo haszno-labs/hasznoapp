@@ -13,6 +13,13 @@ export interface Looked {
   stops: boolean
   /** The files it takes its commands from. */
   scripts: Script[]
+  /** What in it is the owner's to decide though nothing is lost (auto-rules.ts), for „Automata mód”. */
+  owners: string | null
+  /** The files it was told from. */
+  stands: Script[]
+  /** Nothing in it is the owner's to decide, and nothing is lost by it: „Automata mód” may let it go. The rows may still warn of what a
+   *  check of the project holds. */
+  clear?: boolean
 }
 type Settings = { level: 'standard' | 'strict'; secrets: boolean; allDeletes: boolean }
 type Library = { rule(command: string, cwd: string, settings: Settings): string | null }
@@ -54,11 +61,11 @@ const kept = (command: string): string => /\bclean\b/.test(command) ? command.sp
 
 /** until: when it has to be ready; what is not looked at by then is said so. tell: hears what is known before the slower part begins, and
  *  whether something was not understood in it. losses: keys and what is sent out are not asked about. long: of a row, in characters. */
-export function look(command: string, folder: string, o: { until?: number; tell?: (now: Looked, unread: boolean) => void; losses?: boolean; long?: number } = {}): Looked {
+export function look(command: string, folder: string, o: { until?: number; tell?: (now: Looked, unread: boolean) => void; losses?: boolean; long?: number; /** The project's own checks count by their name (own-check.ts). */ checks?: boolean } = {}): Looked {
   const until = o.until ?? Infinity
-  const { found, unread: unknown, scripts, rest, parts, wrapped } = judge(command, folder, until - 400)
+  const { found, unread: unknown, scripts, rest, parts, wrapped, owners, stands, told } = judge(command, folder, until - (o.checks ? 100 : 400), o.checks)
   let unread = unknown
-  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })) })
+  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })), owners, stands: [...stands].map(([path, stamp]) => ({ path, stamp })) })
   o.tell?.(now(true), unread)
   /** null: nothing; undefined: there was no time left. */
   const ask = (text: string, more: Partial<Settings> = {}): string | null | undefined => {
@@ -73,6 +80,8 @@ export function look(command: string, folder: string, o: { until?: number; tell?
     else if (!part) unread = true
     return what ? true : null
   }
+  // Only whether it may go is wanted then, and that is known.
+  if (o.checks && (unread || found.size || owners)) return now()
   /** Keys, and what is sent out: also of a command that is judged already. */
   const first = o.losses ? null : ask(kept(command))
   if (first && /^(?:secret|network)\./.test(first)) take(first)
@@ -95,5 +104,15 @@ export function look(command: string, folder: string, o: { until?: number; tell?
     if (said === null && !parts.some(Boolean)) unread = true
     if (said === null || (said && parts.length > 1)) for (const part of parts) if (part) take(again(part, {}) ?? again(part, { allDeletes: true }), said === true)
   }
+  for (const text of told) { take(ask(kept(text))); take(ask(text, { secrets: false, allDeletes: true })) }
   return now()
+}
+/** The same for a card, and whether the command may go without one. The project's own checks are taken by their name only for that: the
+ *  card goes on warning of what they hold, and is told before the second look begins. */
+export function lookBoth(command: string, folder: string, o: { until?: number; tell?: (now: Looked) => void } = {}): Looked {
+  const card = look(command, folder, o), free = (l: Looked): boolean => !l.rows.length && l.owners === null
+  if (free(card)) return { ...card, clear: true }
+  o.tell?.(card)
+  const auto = look(command, folder, { until: o.until ?? Infinity, checks: true })
+  return free(auto) ? { ...card, clear: true, owners: null, stands: [...card.stands, ...auto.scripts, ...auto.stands] } : card
 }

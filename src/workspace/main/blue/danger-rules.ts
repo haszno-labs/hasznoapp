@@ -1,11 +1,14 @@
 // What a command would destroy, read from its parts (shell-read.ts). The everyday cases stand here, each with a sentence that is
 // certainly true of it; the rest is cc-safety-net's (danger-look.ts). What wraps a command (sudo, env, xargs, ssh, bash -c, docker exec, …) is
-// taken off once, in unwrap(). It looks at files, never writes, and never runs anything.
+// taken off once, in unwrap(). It looks at files, never writes, and starts nothing but
+// git, which only says what main holds (own-check.ts).
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { posix as path, resolve } from 'node:path'
 import { LOST } from '../../approvals'
+import { createOwners, HOLDS, type Here } from './auto-rules'
 import { SAYS, type Says } from './danger-words'
+import { asInMain, namedCheck, plainOption } from './own-check'
 import { readShell, type Command, type Word } from './shell-read'
 
 /** No script is longer that somebody would read before a yes; a longer one is not looked at, and the card says so. */
@@ -24,6 +27,12 @@ export interface Judged {
   parts: string[]
   /** Commands inside wrappers the library does not know. */
   wrapped: string[]
+  /** What in it is the owner's to decide though nothing is lost by it (auto-rules.ts); null: nothing. Only „Automata mód” asks for it. */
+  owners: string | null
+  /** The files that was read from, with how they stood: the branch, the scripts of a package.json, the project's own checks. */
+  stands: Map<string, string>
+  /** The commands its own checks are told to run. */
+  told: string[]
 }
 
 /** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. sent: maybe on the owner's own test
@@ -33,16 +42,19 @@ interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number; sen
 const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
 const FILLED = /[$`*?[\]{}]/
 
-/** until: what is not read by then is said to be unread. */
-export function judge(text: string, folder: string, until = Infinity): Judged {
-  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], wrapped: [] }
+/** until: what is not read by then is said to be unread. checks: for „Automata mód” a project's own checks count by their name, not by what
+ *  stands in them (own-check.ts). */
+export function judge(text: string, folder: string, until = Infinity, checks = false): Judged {
+  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], wrapped: [], owners: null, stands: new Map(), told: [] }
   // HOME can be set to anything; the account's own home folder counts too.
   const home = real(homedir()), homes = [...new Set([home, real(account())])]
   // Never what TMPDIR says: a project can set that for its agent, to its own folder or to the owner's.
   const temps = ['/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp'].filter((t) => !homes.includes(t))
   const folderAt = real(folder), project = projectOf(folderAt, homeOrAbove), seen = new Set<string>()
+  const owners = createOwners()
   const { commands, whole } = readShell(text)
   if (!whole) all.unread = true
+  owners.text(unfed(text, commands))
   const cuts: { from: number; to: number; as: string }[] = []
   run(commands, { cwd: folderAt, far: null, deep: 0 }, (command, known, moves, from) => {
     if (moves) return
@@ -59,6 +71,8 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
   for (const cut of cuts.sort((a, b) => a.from - b.from)) { all.rest += text.slice(at, cut.from) + cut.as; at = cut.to }
   all.rest += text.slice(at)
   if (!all.parts.some(Boolean)) all.rest = ''
+  // The places of Windows are written in too many ways to be sure of them, and BLUE does not lead that computer: there all is asked.
+  all.owners = WINDOWS ? HOLDS.unseen : owners.found()
   return all
 
   // ── One text ──────────────────────────────────────────────────────────
@@ -67,6 +81,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (at.deep >= DEEP || Date.now() > until) { if (words.trim()) all.unread = true; return }
     const read = readShell(words)
     if (!read.whole) all.unread = true
+    owners.text(unfed(words, read.commands))
     run(read.commands, { ...at, deep: at.deep + 1 })
   }
   function run(list: Command[], at: At, each?: (c: Command, known: boolean, moves: boolean, from: number) => void): void {
@@ -98,7 +113,8 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
   function one(c: Command, at: At): { known: boolean; cwd?: string | null; from?: number } {
     const say = sayer(at)
     let words = c.words
-    for (; words.length && !words[0]!.quoted && (KEYWORDS.has(words[0]!.text) || ASSIGNS.test(words[0]!.text)); words = words.slice(1));
+    owners.files(c, hereOf(at))
+    for (; words.length && !words[0]!.quoted && (KEYWORDS.has(words[0]!.text) || ASSIGNS.test(words[0]!.text)); words = words.slice(1)) if (!KEYWORDS.has(words[0]!.text)) owners.sets([words[0]!])
     const first = words[0]
     if (!at.far && first?.text !== '[[') for (const { to, adds } of c.writes) writes(c, to, adds, words, at, say)
     if (!first) return { known: false }
@@ -115,6 +131,44 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (!holds(file, to)) return
     const nothing = !c.after && !c.fed && !c.reads && (!words.length || (words.length === 1 && (words[0]!.text === ':' || words[0]!.text === 'true')))
     say(nothing ? 'empties' : 'over')
+  }
+
+  /** The same place for auto-rules.ts. */
+  function hereOf(at: At, given = false): Here {
+    const known = at.far ? null : at.cwd
+    return {
+      cwd: known, given, works: known !== null && (!within(known) || (project !== null && `${known}/`.startsWith(`${project}/`))),
+      path(w, text = w.text) {
+        const p = at.far ? null : place({ ...w, text, tilde: w.tilde && text.startsWith('~') }, at)
+        return p === null ? null : stat(p) ? real(p) : path.join(real(path.dirname(p)), base(p))
+      },
+      mine: (p) => project !== null && `${p}/`.startsWith(`${project}/`),
+      inside: (p) => within(p) || (project !== null && `${p}/`.startsWith(`${project}/`)),
+      keeps: (p) => { const end = `${p}/`.slice(-300); return (KEPT.test(p.slice(-300)) && !SAMPLE.test(p)) || /\/\.(?:ssh|aws|gnupg|kube|azure)\/$/.test(end) },
+      home: homeOrAbove,
+      branch() {
+        for (let p = known, up = ''; p !== null && p !== up; up = p, p = path.dirname(p)) {
+          const git = path.join(p, '.git'), s = stat(git)
+          if (!s) continue
+          const dir = s.isFile() ? /^gitdir: (.+?)\s*$/.exec(readText(git).text || '')?.[1] : git
+          if (!dir) return null
+          const head = path.resolve(p, inShell(dir), 'HEAD'), { text, stamp } = readText(head)
+          // Another branch by the time it runs makes it another command.
+          all.stands.set(onDisk(head), stamp)
+          return /^ref: refs\/heads\/(\S+)\s*$/.exec(text || '')?.[1] ?? null
+        }
+        return null
+      },
+      script(name) {
+        const file = known === null ? null : path.join(known, 'package.json')
+        if (!file || !stat(file)) return null
+        const { text, stamp } = readText(file)
+        all.stands.set(onDisk(file), stamp)
+        owners.stays(real(file))
+        try { const v = (JSON.parse(text || '') as { scripts?: Record<string, unknown> }).scripts?.[name]; return v === undefined ? null : String(v) } catch { return 'eval' }
+      },
+      ...(checks && !at.far && !given ? { judge: (text: string) => look(text, at), told: (words: readonly Word[]) => hears(words, at) } : {})
+    }
   }
 
   // ── Files ─────────────────────────────────────────────────────────────
@@ -188,6 +242,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     const { text, stamp } = readText(p)
     keep(p, stamp)
     if (at.sent && !(project !== null && real(p).startsWith(`${project}/`))) all.unread = true
+    owners.stays(real(p))
     // Without the name of a script it may be any program: that is no reason to warn.
     if (typeof text !== 'string') { if (must || /\.(?:ba|z)?sh$/.test(p)) all.unread = true; return }
     if (!must && !/^#!.*\b(?:ba|z|da|k)?sh\b/.test(text) && !/\.(?:ba|z)?sh$/.test(p)) return
@@ -204,12 +259,51 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     return !!s?.isFile()
   }
 
+  // ── The project's own checks ──────────────────────────────────────────
+
+  /** scripts/x.sh, bash scripts/x.sh, node scripts/x.mjs, when it is a check of the project as main has it. What it is told is looked at
+   *  like a command of its own; what else it could hear (its input) must not be there. */
+  function ownCheck(c: Command, words: Word[], at: At): boolean {
+    if (at.far || at.cwd === null || project === null || c.after || c.fed !== undefined || c.reads) return false
+    const runs = words[0]!.text, by = /^(?:ba|z|da)?sh$/.test(runs) ? /\.(?:sh|bash)$/ : /^(?:node|tsx)$/.test(runs) ? /\.(?:mjs|cjs|js|ts)$/ : null
+    let i = by ? 1 : 0
+    while (by && /^(?:-[eux]+|--no-warnings|--experimental-strip-types|--max-old-space-size=\d+)$/.test(words[i]?.text ?? '')) i++
+    const file = words[i], rest = words.slice(i + 1), p = file?.plain && !file.tilde ? place(file, at) : null
+    // Through a link it would have another name; without a / a shell looks for a program.
+    if (!p || !p.startsWith(`${project}/`) || real(p) !== p || (by ? !by.test(p) : !file!.text.includes('/')) || !stat(p)) return false
+    const name = p.slice(project.length + 1)
+    if (!namedCheck(name, rest.map((w) => w.text))) return false
+    const same = asInMain(onDisk(project), name, { merged: owners.merged(), until })
+    if (!same || !hears(rest, at)) return false
+    all.stands.set(onDisk(p), stampOf(same.stat))
+    owners.stays(p, true)
+    return true
+  }
+  /** Options that only say how, places in the project, and commands: those go through the whole look. */
+  function hears(words: readonly Word[], at: At): boolean {
+    return words.every((w) => {
+      if (!w.plain || w.tilde) return false
+      if (plainOption(w.text)) return true
+      const p = /[\s;&|<>()]/.test(w.text) ? null : place(w, at), s = p ? stat(p) : null, here = hereOf(at)
+      // One that could itself be run is a command: a check may start what it is told. A folder's bare name may be an order as well.
+      if (p && here.mine(real(p)) && !here.keeps(p) && (s ? (s.isDirectory() && (w.text.includes('/') || plainOption(`--${w.text}`))) || (s.isFile() && !(s.mode & 0o111) && /(?:\.(?:test|spec)\.\w+|\.(?:tsx?|jsx|json|css|html|md|vue|svelte))$/.test(p)) : /\/.*\.(?:test|spec)\.\w+$/.test(p))) return true
+      if (!w.text.trim()) return false
+      // It may start it here or in the project's own folder.
+      for (const cwd of new Set([at.cwd, project])) look(w.text, { ...at, cwd })
+      all.told.push(w.text)
+      return true
+    })
+  }
+
   // ── One command ───────────────────────────────────────────────────────
 
   /** true: judged here. */
   function judged(c: Command, words: Word[], at: At, say: (what: Says) => true, given = false, depth = 0): boolean {
     const first = words[0]
+    if (depth > 12) all.unread = true
     if (!first || depth > 12) return !first
+    if (checks && !given && ownCheck(c, words, at)) return true
+    owners.command(words, c, hereOf(at, given))
     const name = base(first.text).replace(/^python[\d.]+$/, 'python'), rest = words.slice(1), texts = rest.map((w) => w.text)
     const again = (left: Word[], more: Partial<At> = {}, takes = given): boolean => {
       const there = { ...at, ...more }
@@ -621,6 +715,8 @@ function parted(words: Word[], takes: readonly string[] = []): { args: Word[] } 
   }
   return { args }
 }
+/** Without the lines of its heredocs. */
+const unfed = (text: string, commands: readonly Command[]): string => commands.flatMap((c) => c.bodies).sort(([a], [b]) => b - a).reduce((t, [from, to]) => t.slice(0, from) + t.slice(to), text)
 /** It brings something from the net, to be run. */
 function fetches(command: string): boolean { return /^\s*(?:sudo\s+)?(?:curl|wget|fetch|http|https)\s/.test(command) }
 /** What a program hears on its input: a heredoc, or an echo before the |. */

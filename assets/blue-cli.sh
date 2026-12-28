@@ -18,6 +18,9 @@ blue phone off               kikapcsolja mindkettőt
 blue terminal                használhat-e BLUE terminált
 blue terminal on             bekapcsolná: a telefonodon kell jóváhagynod
 blue terminal off            kikapcsolja
+blue auto                    be van-e kapcsolva az Automata mód
+blue auto on                 bekapcsolná: a telefonodon kell jóváhagynod
+blue auto off                kikapcsolja
 blue login                   melyik böngészőfelület vár belépésre
 blue login SZÁM              ügynököknek: ez a felület a tulajdonos belépésére vár (előbb: taskSpaces.handOff)
 blue login SZÁM --kod        ugyanez, kétlépcsős kódra
@@ -122,7 +125,7 @@ case ${1:-help} in
   status) say GET /status </dev/null; exit ;;
   wait) wait_done; exit ;;
   stop) say POST /stop </dev/null; exit ;;
-  phone | terminal) case ${2:-status} in
+  phone | terminal | auto) case ${2:-status} in
     status) say GET "/$1" </dev/null; exit ;;
     on | off) say POST "/$1?to=$2" </dev/null; exit ;;
     *) usage >&2; exit 2 ;;

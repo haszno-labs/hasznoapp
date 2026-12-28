@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { open, readdir, readFile, readlink, stat, type FileHandle } from 'node:fs/promises'
 import * as path from 'node:path'
 import { cleanFirst, fitChat, ITEMS_MAX, screenChat, type Chat, type ChatItem } from './chat'
-import { createContextReader, createToolReader, type ContextUse } from './context'
+import { createContextReader, createToolReader, readCalls, type Call, type ContextUse } from './context'
 import { createPlaces } from './edited-file'
 import { isObject } from './logic'
 import type { MachineAgent } from './machine'
@@ -60,6 +60,8 @@ export interface Records {
   context(a: MachineAgent): Promise<ContextUse | undefined>
   /** The name of the tool it is in now; undefined: none, or there is no telling. */
   tool(a: MachineAgent): Promise<string | undefined>
+  /** The calls that have not come back, whole; null: there is no telling. */
+  calls(a: MachineAgent): Promise<Call[] | null>
   /** Which record is its own, and those of Codex's helpers, which its process holds open too. Empty: there is no telling. */
   files(a: MachineAgent): Promise<{ file: string; helper?: true }[]>
 }
@@ -353,6 +355,10 @@ export function createRecords(deps: RecordDeps): Records {
     async tool(a) {
       const record = await fileOf(a)
       return record && a.kind !== 'worker' ? toolOf(record.file, a.kind) : undefined
+    },
+    async calls(a) {
+      const record = await fileOf(a)
+      return record && a.kind !== 'worker' ? readCalls(record.file, a.kind) : null
     },
     async files(a) {
       const record = await fileOf(a)

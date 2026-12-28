@@ -105,6 +105,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   keptHere?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
+  /** A message that was not the owner's own has entered it, such as one of another agent: „Automata mód” lets nothing go any more. */
+  strangers?: true
   /** It began with „Javítás BLUE-val”: the goal is a to-do of Haszno's. open: the app waits for the pull request of its agent. */
   fix?: 'open' | 'over'
   /** The pull requests it worked on, the newest last; asked only while the phone may see them. */
@@ -242,8 +244,10 @@ export interface BlueState {
   machinePhonePicks: boolean
   /** BLUE answers the other agents' questions by the owner's goals; what only the owner may decide goes to them, on the phone too. */
   machineAnswers: boolean
-  /** BLUE sees the plain terminals too and may ask to run a command; the owner allows each one. */
+  /** BLUE sees the plain terminals too and may ask to run a command; the owner allows each one, but for what machineAuto lets go. */
   machineTerminal: boolean
+  /** „Automata mód”: what the app has checked whole and found nothing of the owner's in goes without a card, after a phone message too. */
+  machineAuto: boolean
   /** The owner's own words on what they are after; for those answers. */
   goals: string
   /** Goals from a settings file; used for nothing until the owner has read and accepted them. '' = none. */
@@ -476,6 +480,8 @@ export interface WorkspaceApi {
     machineAnswers(on: boolean): Promise<void>
     /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */
     machineTerminal(on: boolean): Promise<void>
+    /** „Automata mód”; only while the whole-computer switch is on. */
+    machineAuto(on: boolean): Promise<void>
     goals(text: string): Promise<void>
     /** The answer to goalsLoaded, as it was shown: yes makes it the goals, no throws it away. */
     goalsAnswer(text: string, yes: boolean): Promise<void>
