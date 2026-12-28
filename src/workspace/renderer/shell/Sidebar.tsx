@@ -1,7 +1,9 @@
 // Adapted from Orca (MIT): components/sidebar.
+// Its fills are the colour of the text thinned out: in the light theme bg-secondary is the sidebar's own colour.
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, FolderPlus, House, LockKeyhole, Plus, Search, SquareTerminal, Trash2, X } from 'lucide-react'
+import { Check, ChevronRight, FolderPlus, House, LockKeyhole, MessageCircle, Plus, Search, SquareTerminal, Trash2, X } from 'lucide-react'
 import type { Activity, Project, TerminalInfo, Worktree } from '../../types'
+import { Pill, RowSign } from '../blue/marks'
 import { KIND_LABEL, ageText, filterWorktrees, splitWorktrees } from './model'
 import { IconButton, cx } from './ui'
 
@@ -20,7 +22,7 @@ export function Sidebar(props: {
 }) {
   const [query, setQuery] = useState('')
   return <aside aria-label="Projektek" className="flex w-[264px] shrink-0 flex-col border-r border-border bg-sidebar">
-    <label className="m-2 flex h-8 items-center gap-2 rounded-md bg-accent/40 px-2.5 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
+    <label className="m-2 flex h-9 items-center gap-2 rounded-full bg-foreground/8 px-3 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
       <Search className="size-4 shrink-0" />
       <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Keresés" aria-label="Worktree keresése"
         className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
@@ -44,8 +46,8 @@ function ProjectGroup({ project, list, query, terminals, selectedId, onSelect, o
   const row = (w: Worktree) => <WorktreeRow key={w.id} worktree={w} selected={w.id === selectedId} terminals={terminals.filter((t) => t.worktreeId === w.id)} onSelect={onSelect} onRemove={onRemove} />
   return <section className="group/project mb-3">
     <header className="flex h-8 items-center gap-2 pr-1 pl-1.5">
-      <span aria-hidden className="grid size-5 place-items-center rounded bg-brand/20 text-2xs font-semibold text-brand uppercase">{project.name[0]}</span>
-      <h3 className="min-w-0 flex-1 truncate font-medium" title={project.path}>{project.name}</h3>
+      <span aria-hidden className="grid size-6 place-items-center rounded-lg bg-foreground/10 text-2xs font-semibold text-muted-foreground uppercase">{project.name[0]}</span>
+      <h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={project.path}>{project.name}</h3>
       <span className="flex opacity-0 group-focus-within/project:opacity-100 group-hover/project:opacity-100">
         <IconButton label={`${project.name} levétele a listáról`} onClick={() => onForgetProject(project)}><X /></IconButton>
         <IconButton label={`Új worktree: ${project.name}`} onClick={() => onCreate(project)}><Plus /></IconButton>
@@ -55,33 +57,36 @@ function ProjectGroup({ project, list, query, terminals, selectedId, onSelect, o
     {shown.map(row)}
     {list && query.trim() && shown.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">Nincs találat.</p>}
     {hidden.length > 0 && <>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-left text-muted-foreground hover:bg-accent/40 hover:text-foreground">
-        <ChevronRight className={cx('size-3.5 transition-transform', open && 'rotate-90')} />{open ? 'Kevesebb worktree' : `További ${hidden.length} worktree`}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 w-full items-center gap-1.5 rounded-lg px-2 text-left text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
+        <ChevronRight className={cx('size-3.5 motion-safe:transition-transform', open && 'rotate-90')} />{open ? 'Kevesebb worktree' : `További ${hidden.length} worktree`}
       </button>
       {open && hidden.map(row)}
     </>}
   </section>
 }
 
+/** Which of the row's terminals it is; the word stands beside them. */
+const DOT: Record<Activity, string> = { waiting: 'bg-identity', working: 'bg-live motion-safe:animate-pulse', done: 'bg-ok', idle: 'bg-muted-foreground' }
 const STATE: Record<Activity, string> = { working: 'dolgozik', waiting: 'rád vár', done: 'elkészült', idle: 'fut' }
 
 function WorktreeRow({ worktree: w, selected, terminals, onSelect, onRemove }: { worktree: Worktree; selected: boolean; terminals: TerminalInfo[]; onSelect: (w: Worktree) => void; onRemove: (w: Worktree) => void }) {
-  const call = (['waiting', 'done'] as const).find((a) => terminals.some((t) => t.running && t.activity === a))
-  return <div className={cx('group/row relative mb-0.5 rounded-lg', selected ? 'bg-accent' : 'hover:bg-accent/40')}>
-    <button type="button" aria-current={selected || undefined} onClick={() => onSelect(w)} title={w.path} className="block w-full rounded-lg px-2.5 py-2 text-left">
+  const call = (['waiting', 'working', 'done'] as const).find((a) => terminals.some((t) => t.running && t.activity === a))
+  return <div className={cx('group/row relative mb-0.5 rounded-xl', selected ? 'bg-foreground/10' : 'hover:bg-foreground/5')}>
+    <button type="button" aria-current={selected || undefined} onClick={() => onSelect(w)} title={w.path} className="block w-full rounded-xl px-2.5 py-2 text-left">
       <span className="flex items-center gap-1.5">
-        <span className="min-w-0 truncate" dir="auto">{w.branch}</span>
+        <span className="min-w-0 truncate text-sm" dir="auto">{w.branch}</span>
         {w.isMain && <House aria-label="Fő worktree" className="size-3.5 shrink-0 text-muted-foreground" />}
         {w.locked && <LockKeyhole aria-label="Zárolva" className="size-3.5 shrink-0 text-muted-foreground" />}
         <span className={cx('ml-auto shrink-0 pl-2 text-2xs text-muted-foreground tabular-nums', !w.isMain && 'group-focus-within/row:invisible group-hover/row:invisible')}>{ageText(w.lastCommitAt)}</span>
       </span>
-      {(terminals.length > 0 || !!w.changes) && <span className="mt-1.5 flex items-center gap-2 text-2xs text-muted-foreground">
+      {(terminals.length > 0 || !!w.changes) && <span className="mt-1.5 flex min-h-5.5 items-center gap-2 text-xs text-muted-foreground">
         {terminals.map((t) => <span key={t.id} title={`${t.title} — ${t.running ? STATE[t.activity] : 'leállt'}`} className="relative">
           {t.kind === 'shell' ? <SquareTerminal className="size-3.5" aria-label={t.title} /> : <AgentMark kind={t.kind} />}
-          {t.running && <span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', t.activity === 'waiting' ? 'bg-claude' : t.activity === 'done' ? 'bg-brand' : t.activity === 'working' ? 'animate-pulse bg-ok' : 'bg-ok')} />}
+          {t.running && <span aria-hidden className={cx('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full', DOT[t.activity])} />}
         </span>)}
-        {call && <span className={cx('font-medium', call === 'waiting' ? 'text-claude' : 'text-brand')}>{call === 'waiting' ? 'Rád vár' : 'Elkészült'}</span>}
-        {!!w.changes && <span className="ml-auto">{w.changes} módosítás</span>}
+        {call === 'waiting' ? <Pill tone="wait" icon={<MessageCircle aria-hidden />}>Rád vár</Pill> : call && <span className={call === 'working' ? 'sr-only motion-reduce:not-sr-only' : undefined}>{call === 'working' ? 'Dolgozik' : 'Elkészült'}</span>}
+        <span className="ml-auto flex min-w-0 items-center gap-2">{!!w.changes && <span className="truncate tabular-nums">{w.changes} módosítás</span>}
+          {call && <RowSign state={call === 'waiting' ? 'question' : call}><Check aria-hidden className="text-ok" /></RowSign>}</span>
       </span>}
     </button>
     {!w.isMain && <IconButton label={`${w.branch} törlése`} onClick={() => onRemove(w)}

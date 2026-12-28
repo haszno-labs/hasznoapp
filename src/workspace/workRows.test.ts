@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueWork, BlueWorkPull } from './types'
-import { arrange, branchOf, countOf, filesOf, leftOver, linesOf, nameOf, pullUrl, pullWords, quietOf, startedAt, uncommittedOf } from './renderer/blue/workRows'
+import { STATE, arrange, branchOf, checksOf, countOf, filesOf, leftOver, nameOf, pullUrl, pullWords, quietOf, startedAt, uncommittedOf } from './renderer/blue/workRows'
+import { groupOf } from './renderer/blue/fleet'
 
 const work = (id: string, state: BlueWork['state'], more: Partial<BlueWork> = {}): BlueWork =>
   ({ id, name: id, repo: 'bolt', branch: `blue/${id}`, path: `/w/${id}`, madeAt: null, state, agent: null, looked: true, added: 0, removed: 0, files: 0, uncommitted: 0, pull: null, ...more })
@@ -23,13 +24,20 @@ test('while a row is open nobody changes place, and what is new goes to the end'
   assert.equal(ids(arrange([work('y', 'closed'), work('x', 'waiting'), work('c', 'waiting'), work('a', 'closed')], held)), 'acxy')
 })
 
-test('a pull request in words', () => {
-  assert.equal(pullWords(pull({ state: 'draft', checks: 'no-checks' })), '#91 · vázlat')
-  assert.equal(pullWords(pull({ checks: 'failed' })), '#91 · nyitva · hibás ellenőrzés')
-  assert.equal(pullWords(pull({ checks: 'pending' })), '#91 · nyitva · az ellenőrzések még futnak')
+test('a pull request in words, and what its checks say', () => {
+  assert.equal(pullWords(pull({ state: 'draft' })), '#91 · Vázlat')
+  assert.equal(pullWords(pull({ state: 'merged' })), '#91 · Beolvasztva')
+  assert.deepEqual(checksOf(pull({ checks: 'failed' })), { state: 'failed', text: 'Hibás ellenőrzés' })
+  assert.deepEqual(checksOf(pull({ state: 'draft', checks: 'pending' })), { state: 'pending', text: 'Az ellenőrzések még futnak' })
+  assert.equal(checksOf(pull({ checks: 'no-checks' })), null)
   // What the checks said does not matter any more.
-  assert.equal(pullWords(pull({ state: 'merged', checks: 'failed' })), '#91 · beolvasztva')
-  assert.equal(pullWords(pull({ state: 'closed' })), '#91 · lezárva')
+  assert.equal(checksOf(pull({ state: 'merged', checks: 'failed' })), null)
+  assert.equal(checksOf(pull({ state: 'closed' })), null)
+})
+
+test('each state has its word, and the sign that the marks know', () => {
+  assert.deepEqual(Object.values(STATE).map((s) => s.word), ['Rád vár', 'Dolgozik', 'Tétlen', 'Lezárva'])
+  assert.deepEqual(Object.values(STATE).map((s) => groupOf(s.sign)), ['waiting', 'working', 'rest', 'rest'])
 })
 
 test('only a pull request on GitHub gets an address', () => {
@@ -50,10 +58,7 @@ test('what is written while a task goes out stays in the field', () => {
   assert.equal(leftOver('Folytasd, és a kosarat is', 'Folytasd'), 'Folytasd, és a kosarat is')
 })
 
-test('lines and files the Hungarian way, with a real minus sign', () => {
-  assert.equal(linesOf(work('a', 'idle')), null)
-  assert.deepEqual(linesOf(work('a', 'idle', { added: 260, removed: 67 })), { added: '+260', removed: '\u221267', spoken: '260 új sor, 67 törölt sor' })
-  assert.deepEqual(linesOf(work('a', 'idle', { added: 0, removed: 12600 })), { added: '+0', removed: '\u221212\u00a0600', spoken: '0 új sor, 12\u00a0600 törölt sor' })
+test('files the Hungarian way', () => {
   assert.equal(uncommittedOf(work('a', 'idle')), '')
   assert.equal(uncommittedOf(work('a', 'idle', { uncommitted: 3 })), '3 fájl nincs commitolva')
   assert.equal(filesOf(work('a', 'idle', { files: 12 })), '12 fájl')
