@@ -2515,12 +2515,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // ── Pictures for the owner ──────────────────────────────────────────────
 
   /** page: how wide the page was, in CSS pixels. */
-  interface Taken { jpeg: string; page: number }
+  interface TakenPicture { jpeg: string; page: number }
   /** The same of what is in the chat, for a sheet it may stand on later. Not kept over a restart. */
   const pageWidths = new Map<string, number>()
   type DraftShots = Awaited<ReturnType<NonNullable<BlueDeps['eyes']>['shoot']>>
   /** seen: the same part of a page is opened once for both sizes. */
-  async function draftPicture(args: Record<string, unknown>, size: 'phone' | 'desktop', seen = new Map<string, Promise<DraftShots>>()): Promise<Taken | ToolResult> {
+  async function draftPicture(args: Record<string, unknown>, size: 'phone' | 'desktop', seen = new Map<string, Promise<DraftShots>>()): Promise<TakenPicture | ToolResult> {
     const part = args.part === undefined ? 1 : args.part
     if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 20) return refused('part must be a whole number from 1 to 20.')
     if (!deps.eyes) return refused('Pictures are not available here.')
@@ -2532,7 +2532,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return shot?.jpeg ? { jpeg: shot.jpeg, page: size === 'phone' ? 375 : 1280 } : refused(`The page ends before this part; it has ${shot?.parts ?? 1}.`)
   }
   /** Of the agent browser. The rules are those of the other browser tools, before the picture is taken and again after it. */
-  async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop'): Promise<Taken | ToolResult> {
+  async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop'): Promise<TakenPicture | ToolResult> {
     const no = closedHere('show_picture')
     if (no) return no
     const { space, address, tab } = args
@@ -2630,7 +2630,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const shots: OnSheet[] = [], drafts = new Map<string, Promise<DraftShots>>()
     let screen = false
     for (const [i, { label, size, p }] of wanted.entries()) {
-      let taken: Taken | ToolResult
+      let taken: TakenPicture | ToolResult
       if (p.shown !== undefined) {
         const from = open().messages.find((m) => !m.video && picturesOf(m).includes(String(p.shown)))
         const file = from && pictures.read(r.id, String(p.shown))
