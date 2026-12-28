@@ -26,9 +26,9 @@ export const LOST = 'Nem vonható vissza', WATCH = 'Figyelem', UNCHECKED = 'Nem 
 
 /** The rows of a card that say whose Claude an agent works with, as the app itself writes them (main/blue/index.ts). */
 export const ACCOUNT = 'Claude-fiók', PAYS = 'Ki fizeti', BY_CREDITS = 'Haszno-kredit', BY_OWN = 'A saját Claude-előfizetésed, nem Haszno-kredit'
-/** Whose logo belongs to such a row; none to any other. */
-export const payerOf = (d: { label: string; value: string }): 'own' | 'credits' | null =>
-  d.label === ACCOUNT || (d.label === PAYS && d.value === BY_OWN) ? 'own' : d.label === PAYS && d.value === BY_CREDITS ? 'credits' : null
+/** Whose logo belongs to such a row. Only on a card about starting an agent: the labels of other cards may be BLUE's own words, and a logo would make them look like the app's. */
+export const payerOf = (ask: Pick<BlueAsk, 'kind'> & { action?: string }, d: { label: string; value: string }): 'own' | 'credits' | null =>
+  ask.kind !== 'machine' || ask.action !== 'start' ? null : d.label === ACCOUNT || (d.label === PAYS && d.value === BY_OWN) ? 'own' : d.label === PAYS && d.value === BY_CREDITS ? 'credits' : null
 
 export type Card = Pick<BlueApproval, 'title' | 'why' | 'details' | 'after'>
 

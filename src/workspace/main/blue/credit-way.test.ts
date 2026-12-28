@@ -804,9 +804,11 @@ test('with „Automata mód” a start goes on credits, a plan step with another
 })
 
 test('the logo of who pays stands in the rows the app writes about it, and in no other', () => {
-  const row = (label: string, value: string) => payerOf({ label, value })
+  const row = (label: string, value: string, ask: Parameters<typeof payerOf>[0] = { kind: 'machine', action: 'start' }) => payerOf(ask, { label, value })
   assert.equal(row(PAYS, payer('credits')), 'credits')
   assert.equal(row(PAYS, payer('other')), 'own')
   assert.equal(row('Claude-fiók', 'iroda'), 'own')
   assert.deepEqual([row('Feladat', payer('credits')), row('Név', payer('other')), row(PAYS, 'más')], [null, null, null])
+  // The labels of a change on Haszno are the names BLUE gave: never a logo there.
+  assert.deepEqual([row(PAYS, payer('credits'), { kind: 'haszno' }), row('Claude-fiók', 'iroda', { kind: 'haszno' }), row(PAYS, payer('credits'), { kind: 'machine', action: 'command' })], [null, null, null])
 })

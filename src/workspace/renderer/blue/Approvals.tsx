@@ -1,10 +1,9 @@
 // "Mire mondtál igent?": what BLUE has asked, what the owner said and what became of it. What went without a question is a quiet line.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, ChevronRight, CircleAlert, FastForward, MessageCircle, Minus, X } from 'lucide-react'
-import { ANSWER_WORD, FILTER_WORD, fits, FROM_WORD, OUTCOME_WORD, payerOf, type ApprovalFilter, type ApprovalOutcome, type BlueApproval, type BlueApprovals } from '../../approvals'
+import { ANSWER_WORD, FILTER_WORD, fits, FROM_WORD, OUTCOME_WORD, type ApprovalFilter, type ApprovalOutcome, type BlueApproval, type BlueApprovals } from '../../approvals'
 import type { BlueState } from '../../types'
 import { api } from '../api'
-import { PayerLogo } from '../shell/PayerLogos'
 import { cx } from '../shell/ui'
 import { COLUMN } from './Conversation'
 import { Pill, RowSign, Rows } from './marks'
@@ -85,7 +84,7 @@ function Entry({ a, open }: { a: BlueApproval; /** Null: that conversation is go
     </summary>
     <div className="flex flex-col gap-2 pr-4 pb-4 pl-12 text-sm text-muted-foreground select-text max-sm:pl-4">
       {a.why && <p dir="auto" className="whitespace-pre-wrap">{a.why}</p>}
-      {a.details.length > 0 && <dl className="flex flex-col gap-2">{a.details.map((d, i) => <div key={i}><dt className="text-xs">{d.label}</dt><dd dir="auto" className="m-0 max-h-72 overflow-y-auto whitespace-pre-wrap text-foreground"><PayerLogo who={payerOf(d)} className="mr-2 inline-block size-4 align-[-0.15em]" />{d.value}</dd></div>)}</dl>}
+      {a.details.length > 0 && <dl className="flex flex-col gap-2">{a.details.map((d, i) => <div key={i}><dt className="text-xs">{d.label}</dt><dd dir="auto" className="m-0 max-h-72 overflow-y-auto whitespace-pre-wrap text-foreground">{d.value}</dd></div>)}</dl>}
       {a.after && <p>{a.after}</p>}
       {open ? <Btn quiet className="-ml-3 w-fit" onClick={open}>A beszélgetés megnyitása<ArrowRight aria-hidden /></Btn> : a.run && <p className="text-xs">Ez a beszélgetés már nincs meg az appban.</p>}
     </div>
