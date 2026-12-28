@@ -679,6 +679,8 @@ const look = (r: Rig): Promise<void> => (r as unknown as { look(): Promise<void>
 test('through the app: merged at the pinned commit, in the log with its own source, and the chat does not say that it is live', { skip }, (t) => live(t, async (r, hub) => {
   await look(r)
   const logged = async (): Promise<BlueApprovals['list'][number] | undefined> => (await r.call<BlueApprovals>('blue.approvals')).list.find((x) => x.title.startsWith('Pull request'))
+  // On a slow computer a look may still be going on when the next is due, which is then left out: look again.
+  for (let i = 0; i < 3 && !(await logged()); i++) await look(r)
   // After the merge GitHub is asked once more, which a slow computer may still be at.
   await until(t, async () => !['started', undefined].includes((await logged())?.outcome ?? undefined))
   assert.equal(hub.merges().length, 1)
