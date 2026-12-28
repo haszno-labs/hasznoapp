@@ -732,3 +732,11 @@ test('with „Automata mód” a start goes on credits, a plan step with another
     assert.deepEqual(made.map((o) => [o.name, o.account ?? null, !!o.credit]).sort(), [['egy', null, true], ['ketto', 'claude4', false]])
   }, b.options())
 })
+test('without a connected account nothing starts on credits, though they stay on', async (t) => {
+  const b = bank(), sw = wayOf(t, b)
+  sw.at = null
+  for (const start of [() => sw.way.key(), () => sw.way.agent(sw.dir), () => sw.way.ready()]) await assert.rejects(start, /nincs összekötve/)
+  assert.deepEqual([b.asked, sw.way.on()], [0, true])
+  sw.at = 'fiok'
+  assert.ok(await sw.way.key())
+})

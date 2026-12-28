@@ -189,7 +189,12 @@ export function createCreditWay(deps: CreditWayDeps): CreditWay {
     if (!keys) throw new NoCreditKey(SAID.off, 'off')
     const managed = managedAddress(deps.config, deps.home, deps.managed)
     if (managed) throw new UserError(`Ennek a gépnek a közös Claude Code-beállítása (${managed.replace(deps.home, '~')}) megszabja, honnan jön a Claude, ezért BLUE itt nem dolgozhat Haszno-kredittel. Válts vissza a saját Claude-fiókodra BLUE beállításaiban.`)
-    return keys.get(fresh)
+    // The window has an account of its own: without BLUE's nobody knows whose credits it would be.
+    const connected = (): void => { if (deps.account() === null) throw new UserError('BLUE most nincs összekötve a Haszno-fiókoddal, ezért Haszno-kreditből nem indulhat el semmi. Kösd össze újra.') }
+    connected()
+    const got = await keys.get(fresh)
+    connected()
+    return got
   }
   /** What it does while credits are on. The owner may switch while Haszno is asked: what holds at the end counts. */
   async function key(fresh = false): Promise<CreditKey | null> {
