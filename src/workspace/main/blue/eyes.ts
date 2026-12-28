@@ -1,6 +1,7 @@
 // Eyes for BLUE's team: a hidden window opens the saved draft with the owner's own login, takes the pictures and closes.
 import { BrowserWindow, nativeImage } from 'electron'
 import { PART_HEIGHT, type Eyes, type Shot } from './look'
+import { SHARP_QUALITY, sharpness } from './pictures'
 
 const SIZES = [{ name: 'phone', width: 375, height: 812, mobile: true }, { name: 'desktop', width: 1280, height: 800, mobile: false }] as const
 const READY_MS = 20_000
@@ -12,7 +13,7 @@ export function createEyes(log: (message: string, err?: unknown) => void): Eyes 
     let timer: NodeJS.Timeout
     return Promise.race([p, new Promise<never>((_done, fail) => { timer = setTimeout(() => fail(new Error('The picture took too long.')), LIMIT_MS + 2000) })]).finally(() => clearTimeout(timer))
   }
-  async function take(url: string, version: number, part: number): Promise<Shot[]> {
+  async function take(url: string, version: number, part: number, sharp: boolean): Promise<Shot[]> {
     // offscreen: a window that is only hidden never gives a picture.
     const win = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
     const wc = win.webContents
@@ -27,7 +28,7 @@ export function createEyes(log: (message: string, err?: unknown) => void): Eyes 
       const cdp = (method: string, params: object = {}): Promise<Record<string, unknown>> => wc.debugger.sendCommand(method, params)
       const shots: Shot[] = []
       for (const size of SIZES) {
-        await cdp('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: 1, mobile: size.mobile })
+        await cdp('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: sharp ? sharpness(size.width, PART_HEIGHT, size.mobile) : 1, mobile: size.mobile })
         await win.loadURL(url)
         // Only the preview's own bar says that this is the draft: a login or error page must never pass for it.
         const ready = `[...document.querySelectorAll('[role=status]')].some((e) => e.textContent.includes('· v${version} ·'))`
@@ -47,7 +48,7 @@ export function createEyes(log: (message: string, err?: unknown) => void): Eyes 
         })()`))
         const parts = Math.max(1, Math.ceil(height / PART_HEIGHT))
         const y = (part - 1) * PART_HEIGHT
-        const picture = part > parts ? null : await cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y, width: size.width, height: Math.min(PART_HEIGHT, height - y), scale: 1 } })
+        const picture = part > parts ? null : await cdp('Page.captureScreenshot', { format: 'jpeg', quality: sharp ? SHARP_QUALITY : 70, captureBeyondViewport: true, clip: { x: 0, y, width: size.width, height: Math.min(PART_HEIGHT, height - y), scale: 1 } })
         shots.push({ name: size.name, jpeg: typeof picture?.data === 'string' ? picture.data : null, parts })
       }
       return shots
@@ -59,8 +60,8 @@ export function createEyes(log: (message: string, err?: unknown) => void): Eyes 
   // One window at a time: each needs a few hundred megabytes.
   let last: Promise<unknown> = Promise.resolve()
   return {
-    shoot(url, version, part) {
-      const job = last.then(() => bounded(take(url, version, part)))
+    shoot(url, version, part, sharp = false) {
+      const job = last.then(() => bounded(take(url, version, part, sharp)))
       last = job.catch((err) => log('blue: look', err))
       return job
     },

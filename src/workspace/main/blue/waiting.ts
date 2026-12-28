@@ -209,7 +209,7 @@ export function openRequest(screen: string): { text: string; cancels: boolean } 
   const asked = rows.slice(Math.max(0, top))
   const below = chosen < 0 ? '' : rows.slice(chosen).join(' ').replace(/[\s│]+/g, ' ')
   const leaves = asked.some((l) => /^\s*[│|]?\s*(?:[❯›]\s*)?(?:\d+[.)]\s+)?No, (?:exit|quit)\b/i.test(l))
-  return { text: asked.join('').replace(/[\s❯›]+/g, ''), cancels: !leaves && /\besc to cancel\b|\(esc\)/i.test(below) }
+  return { text: steady(asked.join(' ')).replace(/[\s❯›]+/g, ''), cancels: !leaves && /\besc to cancel\b|\(esc\)/i.test(below) }
 }
 
 /** Claude Code is in the middle of a turn: so it says under its input line. */

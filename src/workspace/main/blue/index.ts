@@ -12,7 +12,7 @@ import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type 
 import { LOST, REFUSE, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
-import { writeGuard } from '../guard'
+import { setGuardFree, writeGuard } from '../guard'
 import { terminalEnv } from '../terminals'
 import { createAllRepos } from './all-repos'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
@@ -62,8 +62,8 @@ import { createFiles, fetchOwnerFile, FILES_MAX, fileNote, handedNote, lostNote,
 import { triesForPhone, tryOf, verdictMessage, withTry } from './tries'
 import { isMp4, VIDEO_BYTES_MAX, VIDEOS_MAX, videoSteps, type Film } from './video'
 import { createProductPictures, imageType } from './product-picture'
-import { LABEL_MAX, sheetOf, SHOTS_MAX, SHOTS_MIN, type Shot as OnSheet } from './sheet'
-import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX, picturesOf, pictureSize } from './pictures'
+import { LABEL_MAX, LEAST, sheetOf, SHOTS_MAX, SHOTS_MIN, type Shot as OnSheet } from './sheet'
+import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX, picturesOf, pictureSize, SHARP_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
 import { putPicture } from './canvas'
@@ -416,8 +416,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const wordsOn = (): boolean => saved.machine && saved.machinePhoneWords !== null && saved.machinePhoneWords === saved.machinePhone
   let wordsWere = wordsOn()
   let fixes: Fixes | null = null
+  let guardFree: boolean | null = null
+  /** The agents' own guard follows the switch „Kérdezés nélkül irányíthat”. */
+  function keepGuard(): void {
+    const free = saved.machine && saved.machineFree
+    if (free !== guardFree) setGuardFree(main.userDataDir, guardFree = free, main.log)
+  }
+  keepGuard()
   function changed(): void {
     changes++
+    keepGuard()
     // What a switch or another account has taken away does not come back with it.
     fixes?.check()
     saving = saving.then(async () => {
@@ -2509,7 +2517,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** What the check saw, for the owner. From the app, not BLUE: it is no answer of BLUE's. A picture that fails never fails the check. */
   function showCheck(page: string, version: number, problems: number, data: string): void {
     try {
-      const jpeg = fitPicture(Buffer.from(data, 'base64'), deps.eyes?.smaller)
+      const jpeg = fitPicture(Buffer.from(data, 'base64'), deps.eyes?.smaller, SHARP_MAX)
       if (!jpeg) return
       const id = randomUUID()
       pictures.save(open().id, id, jpeg)
@@ -2554,21 +2562,25 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   // ── Pictures for the owner ──────────────────────────────────────────────
 
+  /** page: how wide the page was, in CSS pixels. */
+  interface TakenPicture { jpeg: string; page: number }
+  /** The same of what is in the chat, for a sheet it may stand on later. Not kept over a restart. */
+  const pageWidths = new Map<string, number>()
   type DraftShots = Awaited<ReturnType<NonNullable<BlueDeps['eyes']>['shoot']>>
   /** seen: the same part of a page is opened once for both sizes. */
-  async function draftPicture(args: Record<string, unknown>, size: 'phone' | 'desktop', seen = new Map<string, Promise<DraftShots>>()): Promise<string | ToolResult> {
+  async function draftPicture(args: Record<string, unknown>, size: 'phone' | 'desktop', seen = new Map<string, Promise<DraftShots>>()): Promise<TakenPicture | ToolResult> {
     const part = args.part === undefined ? 1 : args.part
     if (typeof part !== 'number' || !Number.isInteger(part) || part < 1 || part > 20) return refused('part must be a whole number from 1 to 20.')
     if (!deps.eyes) return refused('Pictures are not available here.')
     const draft = await draftOf(agentOf(BLUE_ID), args)
     if ('content' in draft) return draft
-    const key = `${part} ${draft.url}`, shots = seen.get(key) ?? deps.eyes.shoot(draft.url, draft.version, part)
+    const key = `${part} ${draft.url}`, shots = seen.get(key) ?? deps.eyes.shoot(draft.url, draft.version, part, true)
     seen.set(key, shots)
     const shot = (await shots).find((s) => s.name === size)
-    return shot?.jpeg ?? refused(`The page ends before this part; it has ${shot?.parts ?? 1}.`)
+    return shot?.jpeg ? { jpeg: shot.jpeg, page: size === 'phone' ? 375 : 1280 } : refused(`The page ends before this part; it has ${shot?.parts ?? 1}.`)
   }
   /** Of the agent browser. The rules are those of the other browser tools, before the picture is taken and again after it. */
-  async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop', at?: (url: string | undefined) => void): Promise<string | ToolResult> {
+  async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop', at?: (url: string | undefined) => void): Promise<TakenPicture | ToolResult> {
     const no = closedHere('show_picture')
     if (no) return no
     const { space, address, tab } = args
@@ -2602,7 +2614,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (shot.urls.some(signInPage)) return refused(SIGN_IN_PICTURE)
     if (era !== began) throw new UserError(GONE)
     at?.(shot.urls.at(-1))
-    return closedHere('show_picture') ?? shot.data
+    return closedHere('show_picture') ?? { jpeg: shot.data, page: shot.width ?? (size === 'phone' && space === undefined ? 375 : 1280) }
   }
   const SIGN_IN_PICTURE = 'Refused: no picture is taken of a page where one signs in.'
   const CLOSED_PICTURE = 'Refused: no picture is taken of this page. Keys, accounts, the team and billing are closed to BLUE, and so is anything that is not a web page.'
@@ -2630,7 +2642,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (size !== 'desktop' && size !== 'phone') return refused('size must be desktop or phone.')
     const screen = args.page === undefined
     const taken = await (screen ? screenPicture(args, size) : draftPicture(args, size))
-    return typeof taken === 'string' ? sendPicture(r.id, Buffer.from(taken, 'base64'), caption, screen) : taken
+    return 'jpeg' in taken ? sendPicture(r.id, Buffer.from(taken.jpeg, 'base64'), caption, screen, taken.page) : taken
   }
   async function pictureOnCanvas(args: Record<string, unknown>): Promise<ToolResult> {
     const r = open()
@@ -2647,8 +2659,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (screen && !phoneWords()) return refused('Refused: what is seen on this computer goes to haszno.com only when the owner has switched on „A telefonon BLUE válaszai is olvashatók” in BLUE\'s settings, at the computer. Tell them; show_picture puts it into the chat here meanwhile.')
     let url: string | undefined
     const taken = await (screen ? screenPicture(args, size, (at) => { url = at }) : draftPicture(args, size))
-    if (typeof taken !== 'string') return taken
-    const jpeg = fitPicture(Buffer.from(taken, 'base64'), deps.eyes?.smaller)
+    if (!('jpeg' in taken)) return taken
+    const jpeg = fitPicture(Buffer.from(taken.jpeg, 'base64'), deps.eyes?.smaller)
     if (!jpeg) return refused('The picture is not usable, or could not be made small enough.')
     // Stopped, another run, or the switch turned off while it was taken.
     if (open().id !== r.id) return refused('This run is over.')
@@ -2659,14 +2671,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return ok(`On the owner's Vászon, id ${done.id}. They see it at ${new URL('/app/vaszon', access.origin).href}.`)
   }
   /** What the app has taken goes into the chat; screen: something of this computer is on it. */
-  function sendPicture(runId: string, taken: Buffer, caption: string, screen: boolean): ToolResult {
-    const jpeg = fitPicture(taken, deps.eyes?.smaller)
+  function sendPicture(runId: string, taken: Buffer, caption: string, screen: boolean, page?: number): ToolResult {
+    const jpeg = fitPicture(taken, deps.eyes?.smaller, SHARP_MAX)
     if (!jpeg) return refused('The picture is not usable, or could not be made small enough.')
     // Stopped, or another run, while it was taken.
     const r = open()
     if (r.id !== runId) return refused('This run is over.')
     const id = randomUUID()
     pictures.save(r.id, id, jpeg)
+    if (page) pageWidths.set(id, page)
     note(BLUE_ID, 'owner', caption, 'message', { picture: id, ...(screen ? { screen: true } : {}) })
     keepNewest()
     main.notify('BLUE képet küldött', caption)
@@ -2692,30 +2705,39 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const shots: OnSheet[] = [], drafts = new Map<string, Promise<DraftShots>>()
     let screen = false
     for (const [i, { label, size, p }] of wanted.entries()) {
-      let taken: string | ToolResult
+      let taken: TakenPicture | ToolResult
       if (p.shown !== undefined) {
         const from = open().messages.find((m) => !m.video && picturesOf(m).includes(String(p.shown)))
         const file = from && pictures.read(r.id, String(p.shown))
-        taken = file ? file.toString('base64') : refused('there is no picture with the id in shown in this run any more. Take it again.')
+        const at = file && jpegSize(file)
+        taken = file ? { jpeg: file.toString('base64'), page: pageWidths.get(String(p.shown)) ?? (at && at.height > at.width ? 375 : 1280) } : refused('there is no picture with the id in shown in this run any more. Take it again.')
         screen ||= from?.screen === true
       } else {
         screen ||= p.page === undefined
         taken = await (p.page === undefined ? screenPicture(p, size) : draftPicture(p, size, drafts))
       }
-      if (typeof taken !== 'string') return refused(`Nothing was shown. Picture ${i + 1} („${label}”): ${textOf(taken)}`)
+      if (!('jpeg' in taken)) return refused(`Nothing was shown. Picture ${i + 1} („${label}”): ${textOf(taken)}`)
       if (open().id !== r.id) return refused('This run is over.')
-      const at = jpegSize(Buffer.from(taken, 'base64'))
+      const at = jpegSize(Buffer.from(taken.jpeg, 'base64'))
       if (!at) return refused(`Nothing was shown. Picture ${i + 1} („${label}”) is not usable.`)
-      shots.push({ label, data: `data:image/jpeg;base64,${taken}`, ...at })
+      shots.push({ label, data: `data:image/jpeg;base64,${taken.jpeg}`, page: taken.page, ...at })
     }
-    const made = await stage.still(sheetOf(shots), () => run()?.id === r.id)
+    const sheet = sheetOf(shots), made = await stage.still(sheet, () => run()?.id === r.id)
     // What the drawing's checks say of the letters is for BLUE's own drawings; a picture that is missing is not.
     if (made.wrong.some((w) => w.startsWith('A picture did not load'))) return refused('The pictures could not be put together. Show them one by one with show_picture.')
     // The computer may have been closed to BLUE while the others were taken.
     const no = screen && wanted.some(({ p }) => p.space !== undefined || p.address !== undefined) ? closedHere('show_pictures') : null
     // The names on it are BLUE's words: once it has seen the computer they go where a drawing of its own goes.
     const { sawMachine, keptHere } = open()
-    return no ?? sendPicture(r.id, made.jpeg, caption, screen || sawMachine || keptHere === true)
+    if (no) return no
+    const here = screen || sawMachine || keptHere === true
+    // The limit on bytes may take it smaller once more: what counts is what the owner gets.
+    const drawn = jpegSize(made.jpeg), fitted = fitPicture(made.jpeg, deps.eyes?.smaller, SHARP_MAX), at = fitted && jpegSize(fitted)
+    const least = sheet.least * (at && drawn ? at.width / drawn.width : 0)
+    if (fitted && least >= LEAST) return sendPicture(r.id, fitted, caption, here, Math.round(at!.width / least))
+    // Too small to read together: each comes by itself, in its order.
+    const sent = shots.map((s) => sendPicture(r.id, Buffer.from(s.data.slice(s.data.indexOf(',') + 1), 'base64'), `${caption.slice(0, CAPTION_MAX - LABEL_MAX - 3)} – ${s.label}`, here, s.page))
+    return { content: [{ type: 'text', text: `Together the letters would have been too small to read, so they went one by one:\n${sent.map((x, i) => `${shots[i]!.label}: ${textOf(x)}`).join('\n')}` }], ...(sent.every((x) => x.isError) ? { isError: true } : {}) }
   }
 
   // ── Finished work the owner tries on the phone (tries.ts) ───────────────
@@ -2763,8 +2785,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     let jpeg: Buffer | null = null
     if (from.length) {
       const taken = await (args.page === undefined ? screenPicture(args, size) : draftPicture(args, size))
-      if (typeof taken !== 'string') return taken
-      jpeg = fitPicture(Buffer.from(taken, 'base64'), deps.eyes?.smaller)
+      if (!('jpeg' in taken)) return taken
+      jpeg = fitPicture(Buffer.from(taken.jpeg, 'base64'), deps.eyes?.smaller, SHARP_MAX)
       if (!jpeg) return refused('The picture is not usable, or could not be made small enough.')
       if (args.page === undefined) local = true
     }

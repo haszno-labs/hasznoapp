@@ -10,7 +10,7 @@ import type { BlueMessage } from '../../types'
 import { BLUE_TEAM_TOOLS, WORKER_TEAM_TOOLS } from './logic'
 import { KEPT_HERE, PICTURE_HERE } from './phone'
 import { fetchOwnerPictures, pictureNote } from './phone-picture'
-import { BYTES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX } from './pictures'
+import { BYTES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX, SHARP_MAX, sharpness } from './pictures'
 import { closedPage, signInPage } from './reach'
 import { jpeg, rig, skip, until, type Rig } from './rig.test'
 
@@ -32,6 +32,16 @@ test('a picture within the limits stays as it is, a bigger one is made smaller, 
   assert.equal(fitPicture(jpeg(LONGEST_MAX + 1, 10)), null)
   assert.equal(fitPicture(jpeg(5000, 10), (b) => b), null)
   assert.equal(fitPicture(Buffer.from('nem kép'), () => jpeg(1, 1)), null)
+})
+
+test('a screenshot has the points of a good screen, gives up quality before size, and fits what Haszno takes', () => {
+  assert.deepEqual([sharpness(375, 812, true), sharpness(375, 1500, true), sharpness(1280, 800, false)], [3, 2, 2])
+  assert.ok(Math.ceil(BYTES_MAX / 3) * 4 <= 600_000)
+  const good = jpeg(SHARP_MAX, 1600, BYTES_MAX)
+  assert.equal(fitPicture(good, () => assert.fail('not needed'), SHARP_MAX), good)
+  const asked: number[][] = []
+  const small = fitPicture(jpeg(2560, 3000, BYTES_MAX + 1), (_b, longest, quality) => { asked.push([longest, quality]); return jpeg(100, longest, asked.length < 3 ? BYTES_MAX + 1 : 300) }, SHARP_MAX)
+  assert.deepEqual([jpegSize(small!), asked], [{ width: 100, height: 2400 }, [[3000, 70], [3000, 55], [2400, 60]]])
 })
 
 test('the oldest messages give way, and the pictures of one stay or go together', () => {

@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process'
 import { hideSecrets } from './machine'
 import { PART_HEIGHT } from './look'
-import { LONGEST_MAX } from './pictures'
+import { LONGEST_MAX, SHARP_MAX, SHARP_QUALITY, sharpness } from './pictures'
 import { closeScript, listScript, parseClosed, parseList, type Closed, type Space } from './tidy'
 import { parseVideo, videoScript, type Recording, type VideoStep } from './video'
 
@@ -64,7 +64,7 @@ try {
   let picture = null
   for (const [size, width, height, mobile] of [['phone', 375, 812, true], ['desktop', 1280, 800, false]]) {
     if (size === 'phone') await page.goto('about:blank')
-    await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? ${sharpness(375, PART_HEIGHT, true)} : 1, mobile })
     await page.goto(input.url)
     const ready = (bar) => [...document.querySelectorAll('[role=status]')].some((e) => e.textContent.includes(bar))
     let ok = false
@@ -77,7 +77,7 @@ try {
     for (const f of await page.evaluate(${inspect.toString()})) found.push({ size, ...f })
     // For the owner's eyes; the findings do not depend on it.
     if (size === 'phone') picture = await page.evaluate(() => document.documentElement.scrollHeight)
-      .then((full) => new Promise((done, no) => { const late = setTimeout(no, 10000); page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(${PART_HEIGHT}, Math.max(full, height)), scale: 1 } }).then(done, no).finally(() => clearTimeout(late)) }))
+      .then((full) => new Promise((done, no) => { const late = setTimeout(no, 10000); page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: ${SHARP_QUALITY}, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(${PART_HEIGHT}, Math.max(full, height)), scale: 1 } }).then(done, no).finally(() => clearTimeout(late)) }))
       .then((shot) => shot.data, () => null)
     if (size === 'desktop') console.log(${JSON.stringify(MARK)} + JSON.stringify({ found, picture }))
   }
@@ -100,8 +100,12 @@ export function parseCheck(stdout: string): Checkup {
 /** From whose page: a space another agent works in (the tab in front, or this one while it still shows `at`), or an address
  *  opened in a space of BLUE's own. */
 export type ShotOf = { space: number } | { space: number; tab: string; at: string } | { url: string; phone: boolean }
-/** urls: where the page stood before and after the picture. */
-export interface ScreenShot { data: string; urls: string[] }
+/** urls: where the page stood before and after the picture. width: of the page in CSS pixels. */
+export interface ScreenShot { data: string; urls: string[]; width?: number }
+/** Behind other windows, on a busy computer, the browser may need many seconds for one frame; by itself ego-browser gives up after 15. The second try asks for fewer points. */
+const SHOT_MS = [30_000, 20_000] as const
+/** How ego-browser says that a page gave no answer in time. */
+const LATE = /EGO_CDP_REQUEST_TIMEOUT|EGO_PAGE_UNRESPONSIVE|CDP request timed out/
 const SHOT = 'BLUE_SHOT '
 /** Runs in the page. Is this element there for a visitor? One that is see-through counts: digits are often typed into such a field. */
 const shown = function (this: Element): boolean {
@@ -155,7 +159,7 @@ const asksSecret = async (send, deep = 0) => {
   return false
 }
 `
-/** The visible part of `page` at most `longest` px long. Through cdp: page.screenshot() can come back blank. */
+/** The visible part of `page` as sharp as on a good screen, at most SHARP_MAX px long. The scale of the clip draws the page anew, so the letters get sharper and not only bigger. Through cdp: page.screenshot() can come back blank. */
 const CAPTURE = `${ASKS_SECRET}
 const say = (answer) => console.log(${JSON.stringify(SHOT)} + JSON.stringify(answer))
 const capture = async (page) => {
@@ -163,10 +167,17 @@ const capture = async (page) => {
   if (await secret()) return { error: 'secret' }
   const look = () => ({ url: location.href, x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 })
   const v = await page.evaluate(look)
-  const scale = Math.min(1, ${LONGEST_MAX} / Math.max(v.width, v.height)) / v.dpr
-  const shot = await page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: false, clip: { x: v.x, y: v.y, width: v.width, height: v.height, scale } })
+  const long = Math.max(v.width, v.height)
+  let shot = null
+  for (const [scale, timeout] of [[Math.min(Math.max(2, v.dpr), ${SHARP_MAX} / long) / v.dpr, ${SHOT_MS[0]}], [Math.min(1, ${LONGEST_MAX} / long) / v.dpr, ${SHOT_MS[1]}]]) {
+    try {
+      shot = await page.cdp('Page.captureScreenshot', { format: 'jpeg', quality: ${SHARP_QUALITY}, captureBeyondViewport: false, clip: { x: v.x, y: v.y, width: v.width, height: v.height, scale } }, { timeout })
+      break
+    } catch (error) { if (!${LATE}.test(error?.code + ' ' + error?.message)) throw error }
+  }
+  if (!shot) return { error: 'slow' }
   const after = await page.evaluate(look)
-  return await secret() ? { error: 'secret' } : { data: shot.data, urls: [v.url, after.url] }
+  return await secret() ? { error: 'secret' } : { data: shot.data, urls: [v.url, after.url], width: v.width }
 }
 `
 /** A tab behind the others gives a picture where it is. Read past useTaskSpace(), which counts as use of the space and starts the
@@ -183,7 +194,7 @@ const shoot = async () => {
   const { sessionId } = await cdp('Target.attachToTarget', { targetId: input.tab, flatten: true })
   try {
     const page = {
-      cdp: (method, params) => cdp(method, params, sessionId),
+      cdp: (method, params, o) => cdp(method, params, sessionId, o?.timeout),
       evaluate: async (f) => (await cdp('Runtime.evaluate', { expression: '(' + f + ')()', returnByValue: true }, sessionId)).result.value
     }
     const state = () => page.evaluate(() => ({ at: location.href, ready: document.readyState === 'complete' }))
@@ -228,7 +239,8 @@ const task = await createTaskSpace('BLUE képet készít')
 try {
   const page = task.page('p1')
   await page.goto('about:blank')
-  await page.cdp('Emulation.setDeviceMetricsOverride', input.phone ? { width: 375, height: 812, deviceScaleFactor: 1, mobile: true } : { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+  // mobile on the desktop too: without it ego-browser drops a size this wide and the page is as wide as its window, 2500 px on a big screen.
+  await page.cdp('Emulation.setDeviceMetricsOverride', input.phone ? { width: 375, height: 812, deviceScaleFactor: ${sharpness(375, 812, true)}, mobile: true } : { width: 1280, height: 800, deviceScaleFactor: ${sharpness(1280, 800, false)}, mobile: true })
   await page.goto(input.url)
   await page.evaluate(async () => {
     const wait = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -249,16 +261,17 @@ const NO_SHOT: Readonly<Record<string, string>> = {
   closed: 'This tab has been closed. Look at list_browser again.',
   changed: 'This tab shows another page now than in list_browser. Look at list_browser again.',
   loading: 'This tab is still loading. Try again in a moment.',
+  slow: 'The browser did not draw this page in time, in two tries; nothing was shown. Try once more later, not at once. If the owner waits for the picture, tell them so in their language, for example: „Most nem tudtam képet készíteni: a böngésző nem rajzolta ki időben a lapot, mert a gép túlterhelt, vagy a lap nem válaszol.”',
   secret: 'No picture is taken of a page where one signs in or types a password or a code.'
 }
 export function parseShot(stdout: string): ScreenShot {
   const line = stdout.split('\n').find((l) => l.startsWith(SHOT))
   if (!line) throw new Error('The browser gave no answer.')
-  const { error, data, urls } = JSON.parse(line.slice(SHOT.length)) as { error?: unknown; data?: unknown; urls?: unknown }
+  const { error, data, urls, width } = JSON.parse(line.slice(SHOT.length)) as { error?: unknown; data?: unknown; urls?: unknown; width?: unknown }
   if (typeof error === 'string') throw new Error(NO_SHOT[error] ?? 'The browser gave no picture.')
   // Without the address nobody can tell whether the page is a closed one.
   if (typeof data !== 'string' || !data || !Array.isArray(urls) || !urls.length || !urls.every((u) => typeof u === 'string')) throw new Error('The browser gave no picture.')
-  return { data, urls: urls as string[] }
+  return { data, urls: urls as string[], ...(typeof width === 'number' && width > 0 ? { width } : {}) }
 }
 
 const TABS = 'BLUE_TABS '
@@ -295,6 +308,9 @@ export function parseSpaces(stdout: string): BrowserSpace[] {
   })
 }
 
+/** Characters of an answer with a sharp picture of a page full of photos in it. */
+const SHOT_ROOM = 20_000_000
+
 export function createBrowser(ego: string, env: Record<string, string>, key: string | null): Browser {
   // Its own session and name: BLUE's tabs are told apart from those of the agent that started this app.
   const asBlue = { ...env, EGO_LINUX_CURSOR_NAME: 'BLUE', EGO_BROWSER_SESSION_ID: 'haszno-blue', EGO_BROWSER_CHIEF_KEY: key ?? '' }
@@ -308,8 +324,8 @@ export function createBrowser(ego: string, env: Record<string, string>, key: str
   })
   const cut = (t: string): string => { const lines = t.trim().split('\n'); return (lines.find((l) => /error/i.test(l)) ?? lines.at(-1) ?? '').trim().slice(0, 200) }
   return {
-    check: async (url, version) => parseCheck(await run(['nodejs'], 90_000, checkScript(url, version))),
-    picture: async (of) => parseShot(await run(['nodejs'], 60_000, shotScript(of))),
+    check: async (url, version) => parseCheck(await run(['nodejs'], 90_000, checkScript(url, version), asBlue, SHOT_ROOM)),
+    picture: async (of) => parseShot(await run(['nodejs'], 90_000, shotScript(of), asBlue, SHOT_ROOM).catch((err: Error) => { throw LATE.test(err.message) ? new Error(NO_SHOT.slow) : err })),
     // A frame is about 100 KB, ten a second.
     record: async (o) => parseVideo(await run(['nodejs'], 120_000, videoScript(o), asBlue, 150_000_000)),
     spaces: async () => parseSpaces(await run(['team', 'list'], 15_000)),

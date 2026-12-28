@@ -26,7 +26,8 @@ export function findDraft(shops: unknown, outline: unknown, page: string): Draft
 }
 
 export interface Eyes {
-  shoot(url: string, version: number, part: number): Promise<Shot[]>
+  /** sharp: for the owner's eyes, with the points of a real screen; Claude is given the plain size (see PART_HEIGHT). */
+  shoot(url: string, version: number, part: number, sharp?: boolean): Promise<Shot[]>
   /** The same JPEG again, with at most this longest side and this quality. */
   smaller?: Smaller
 }

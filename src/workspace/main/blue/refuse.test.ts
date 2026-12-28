@@ -68,6 +68,10 @@ const BOX = [RULE, '❯ ', RULE].join('\n')
 test('an open request is known by all of it, and only one that an Escape just refuses may get one', () => {
   for (const s of [command(), QUESTION, CODEX]) assert.equal(openRequest(s)?.cancels, true, s)
   assert.notEqual(openRequest(command())!.text, openRequest(command('print(33)'))!.text)
+  // Claude Code counts down in it: still the same request.
+  const left = (time: string): string => command().replace(/^( *Do you want to proceed\?)/m, ` Claude Code will automatically block this request in ${time}\n$1`)
+  assert.notEqual(left('0:49'), command())
+  assert.equal(openRequest(left('0:49'))!.text, openRequest(left('0:07'))!.text)
   // What stands above it and the arrow keys make no other request of it.
   assert.equal(openRequest(command())!.text, openRequest(`● Más\n${command().replace('Waiting…', 'Vár…').replace(' ❯ 1.', '   1.').replace('   3. No', ' ❯ 3. No')}`)!.text)
   // Escape would end the program, or it does not say what the key does.
