@@ -144,14 +144,14 @@ esac
       if (!alive()) throw new Error('Stopped.')
       if (knobs.refusal) throw knobs.refusal
     },
-    open: async (o, alive, asks) => {
+    open: async ({ still, ...o }, alive, asks) => {
       calls.push(['open', o])
       await knobs.hold
       if (knobs.unopened) throw knobs.unopened
       if (knobs.asking) { asks?.(); await knobs.asking }
       if (o.name === knobs.broken) throw new Error('There is no such folder.')
       if (!alive?.() && !knobs.late) { calls.push(['stopped']); throw new Error('Stopped.') }
-      o.still?.()
+      still?.()
       const made = agent(5 + knobs.agents.filter((a) => a.own).length, { kind: o.kind, title: o.name, own: true, pid: 500 + knobs.agents.length })
       knobs.agents.push(made)
       return made
