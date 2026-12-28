@@ -9,6 +9,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState, ProviderUsage } from '../../types'
 import { taskId } from './far'
+import { because } from './sent'
 import { MACHINE_MESSAGES_MAX } from './logic'
 import { agent, CHOICE, mockClock, repoIn, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
@@ -21,7 +22,7 @@ test('without "free" a start waits for the yes, runs exactly what was shown, and
   assert.equal((await r.tool('start_machine', START)).isError, undefined)
   const [ask] = await r.asks()
   assert.deepEqual([ask.kind, ask.action, ask.risk], ['machine', 'start', 'normal'])
-  assert.deepEqual(ask.details.map((d) => d.value), ['Claude Code', 'Javító', '/tmp/bolt', 'Javítsd ki a hibát'])
+  assert.deepEqual(ask.details.map((d) => d.value), ['Claude Code', 'Javító', '/tmp/bolt', 'Claude Code', 'Javítsd ki a hibát'])
   assert.equal(r.calls.length, 0)
   let answered = false
   void r.call('blue.answer', ask.id, true).then(() => { answered = true })
@@ -32,6 +33,37 @@ test('without "free" a start waits for the yes, runs exactly what was shown, and
   release()
   await until(t, () => r.told().includes('Jóváhagyva'))
   assert.ok((await r.state()).run!.messages.some((m) => m.to === 'machine' && m.text.startsWith('Új ügynök: Javító')))
+}))
+
+test('only an approved BLUE Code view follows the normal start, for either program', { skip }, (t) => rig(t, false, async (r) => {
+  for (const [i, view] of [undefined, 'claude', 'blue', 'blue', undefined].entries()) {
+    const kind = i >= 3 ? 'codex' : 'claude', start = { ...START, name: `Munka ${i}`, kind }
+    await r.tool('start_machine', { ...start, view })
+    const [ask] = await r.asks()
+    assert.equal(ask.details.find((d) => d.label === 'Megjelenés')?.value, view === 'blue' ? 'BLUE Code' : kind === 'codex' ? 'Codex' : 'Claude Code')
+    assert.equal(r.calls.length, 0)
+    await r.call('blue.answer', ask.id, true)
+    await until(t, () => r.told().includes(`Jóváhagyva, lefutott: Új ügynök indítása: ${start.name}`))
+    const id = r.knobs.agents.find((a) => a.title === start.name)!.id
+    assert.deepEqual(r.calls.splice(0), [['open', { ...start, task: 'Javítsd ki a hibát' }], ...(view === 'blue' ? [['view', id]] : [])])
+  }
+}))
+
+test('without tmux BLUE hears why the start and its view failed together', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.unopened = because('tmux', new Error('No tmux.'))
+  await r.tool('start_machine', { ...START, view: 'blue' })
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.told().includes('Without tmux neither the agent nor its BLUE Code view could start.'))
+  assert.deepEqual(r.calls.map(([what]) => what), ['open'])
+}))
+
+test('a failed BLUE Code window leaves the task with its agent and tells BLUE once', { skip }, (t) => rig(t, false, async (r) => {
+  await r.tool('start_machine', { ...START, view: 'blue' })
+  r.knobs.blind = true
+  await r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.told().includes('BLUE Code view could not open'))
+  assert.deepEqual(r.calls.map(([what]) => what), ['open', 'view'])
+  assert.equal(r.told().match(/BLUE Code view could not open/g)?.length, 1)
 }))
 
 test('no runs nothing', { skip }, (t) => rig(t, false, async (r) => {

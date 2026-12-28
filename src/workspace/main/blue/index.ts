@@ -882,7 +882,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, fcc, cue] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker'), deps.find('cue')])
     // The same one while the programs are the same: it writes into panels one after another, never two at once.
     const programs = `${tmux}\n${fcc}\n${cue}`
-    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, guard: () => writeGuard(main.userDataDir, main.log)?.settings ?? null }) }
+    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, blueDir: root, guard: () => writeGuard(main.userDataDir, main.log)?.settings ?? null }) }
     return made.machine
   }
   const keptPrograms = keepPrograms(teamEnv(process.env))
@@ -1251,6 +1251,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const warned = (result: ToolResult, warning: string): ToolResult => warning ? { ...result, content: [...result.content, { type: 'text', text: warning }] } : result
   async function startMachine(m: Machine, args: Record<string, unknown>): Promise<ToolResult> {
     const { kind } = args
+    if (args.view !== undefined && args.view !== 'claude' && args.view !== 'blue') return refused('view must be claude or blue.')
+    const blueView = args.view === 'blue'
     const folder = oneLine(visible(cleanText(args.folder, 500)))
     const name = cleanName(args.name)
     const words = visible(cleanText(args.task, 4000)), hand = handOver(args.file)
@@ -1287,7 +1289,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const title = `Új ügynök indítása: ${name}`
     const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
-      ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), { label: 'Feladat', value: task }]
+      { label: 'Megjelenés', value: blueView ? 'BLUE Code' : kind === 'claude' ? 'Claude Code' : 'Codex' }, ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), { label: 'Feladat', value: task }]
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
@@ -1318,6 +1320,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
             const gone = await works.clear(tree.path, m).catch((e: unknown) => main.log('blue: tree', e))
             if (gone && era === began) note('app', 'owner', `${gone.text} (${tree.path})`)
           }
+          if (blueView && whyOf(err) === 'tmux') throw because('tmux', new Error('Without tmux neither the agent nor its BLUE Code view could start.'))
           throw err
         })
       if (era === began) {
@@ -1328,7 +1331,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         tellAccount(name, use)
         follow(a.id, `${name} (${at})`, 2)
       }
-      return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}.${tree ? oldStartLine(tree) : ''}${inFolder ? ` ${noTree(stands)?.line ?? ''} ${DIRECT_TOLD}`.replace(/ +/g, ' ') : ''} You will be told once when it stops working; do not poll.`
+      if (blueView) codeSeen = null
+      const missed = blueView && !(holds() && await m.openView?.(a.id).catch(() => false))
+      return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}.${missed ? ' The BLUE Code view could not open, but the agent is working in its own window.' : ''}${tree ? oldStartLine(tree) : ''}${inFolder ? ` ${noTree(stands)?.line ?? ''} ${DIRECT_TOLD}`.replace(/ +/g, ' ') : ''} You will be told once when it stops working; do not poll.`
     // A rule of the owner covers a plain start only, one in the owner's own folder that BLUE wants there never, and none where git did not say how it stands.
     }), asked || direct || profile || (account && !anyAccount()) || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { masks: true, title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, profile || (account && !anyAccount()) ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
   }

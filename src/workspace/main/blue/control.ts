@@ -1,5 +1,5 @@
 // The door for the owner's other agents: the `blue` command talks to the running app through a unix socket only this user can open.
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { connect } from 'node:net'
 import * as path from 'node:path'
@@ -181,12 +181,31 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
 
 const isOurs = (file: string): boolean => { try { return readFileSync(file, 'utf8').includes('# haszno-blue:') } catch { return false } }
 
+/** What tmux says where only a socket is left, or not even that, or a server without a session. */
+export const NO_SERVER = /no server running on |error connecting to .*\((?:No such file or directory|Connection refused)\)|no current target/
+export interface PanelPlace { server: string; pane: string }
+export function placeOf(id: string | null): PanelPlace | null {
+  const m = /^tmux:([\w.-]{1,80}):(%\d{1,9})$/.exec(id ?? '')
+  return m && m[1] !== '.' && m[1] !== '..' ? { server: m[1]!, pane: m[2]! } : null
+}
+
 /** Where `blue` finds the program that shows BLUE Code, and the app itself when it does not run: a line each. */
 export interface CodeProgram { /** Runs JavaScript with ELECTRON_RUN_AS_NODE. */ exec: string; script: string; /** null: not installed, so nothing to start later. */ launcher: string | null }
 export function noteProgram(dir: string, p: CodeProgram | undefined): void {
   const rows = p && [p.exec, p.script, p.launcher ?? '']
   if (!rows || rows.some((r) => /[\r\n]/.test(r))) return rmSync(path.join(dir, 'app'), { force: true })
   writeFileSync(path.join(dir, 'app'), `${rows.join('\n')}\n`, { mode: 0o600 })
+}
+
+/** As in blue-cli.sh, including the private mount of an AppImage. Never run another program called blue on PATH. */
+export function agentCommand(dir: string, id: string): string[] {
+  const [run, js] = readFileSync(path.join(dir, 'app'), 'utf8').split('\n')
+  if (!run || !js || !path.isAbsolute(run) || !placeOf(id)) throw new Error('BLUE Code is not available.')
+  accessSync(run, constants.X_OK)
+  const env = ['/usr/bin/env', '-u', 'NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE=1', `HASZNO_BLUE_SOCKET=${path.join(dir, 'control.sock')}`, run]
+  if (!path.isAbsolute(js)) return [...env, '-e', 'process.argv.pop(); require(process.resourcesPath + "/" + process.argv[1])', '--', js, 'agent', id, '--no-sandbox']
+  accessSync(js, constants.R_OK)
+  return [...env, js, 'agent', id]
 }
 
 /** Puts the `blue` command into the user's own program folder; another program of that name stays untouched, and the answer is false. */
