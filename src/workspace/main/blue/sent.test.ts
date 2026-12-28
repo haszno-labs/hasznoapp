@@ -189,11 +189,16 @@ test('a tmux that gives no answer hides whether the agent runs; one that has end
     writeFileSync(fails, 'list-panes')
     assert.deepEqual(await whys(), ['unseen', 'unseen', 'unseen', 'unseen'])
     writeFileSync(fails, 'capture-pane')
-    await assert.rejects(m.choose(id, '1', open.text), (err: unknown) => whyOf(err) === 'unseen' && staysOpen(err))
+    for (const p of [m.choose(id, '1', open.text), m.interrupt(id)]) await assert.rejects(p, (err: unknown) => whyOf(err) === 'unseen' && staysOpen(err))
+    const missed = new Set<string>()
+    assert.deepEqual([await m.waiting(missed), [...missed]], [[], ['default']])
     writeFileSync(fails, '')
     // Nothing was pressed: the question still stands there.
     assert.equal((await m.prompt(id))!.text, open.text)
-    // Its socket stays behind without a server; then that is gone too.
+    // A server may stay without a session, or its socket without a server; then that is gone too.
+    on('set', '-g', 'exit-empty', 'off')
+    on('kill-session', '-t', 'a')
+    assert.deepEqual(await whys(), ['gone', false, 'gone', 'gone'])
     on('kill-server')
     assert.deepEqual(await whys(), ['gone', false, 'gone', 'gone'])
     rmSync(path.join(sockets, 'default'), { force: true })
@@ -205,9 +210,9 @@ test('a tmux that gives no answer hides whether the agent runs; one that has end
 })
 
 test('from the phone: while tmux gives no answer nobody is said to be gone, and a choice that did not go says why', { skip }, (t) => rig(t, false, async (r) => {
-  const said = async (kind: 'tell' | 'halt' | 'choose' | 'reply', ask: string): Promise<string | undefined> => {
+  const said = async (kind: 'tell' | 'halt' | 'choose' | 'reply' | 'slash', ask: string): Promise<string | undefined> => {
     const id = uuid(500 + commands++)
-    r.knobs.inbox.push({ id, kind, text: kind === 'halt' ? '' : '1', shop: null, ask })
+    r.knobs.inbox.push({ id, kind, text: kind === 'halt' ? '' : kind === 'slash' ? '/dep' : '1', shop: null, ask })
     await until(t, () => r.phone.acks.some((a) => a.id === id))
     return r.phone.acks.find((a) => a.id === id)!.error
   }
@@ -220,11 +225,19 @@ test('from the phone: while tmux gives no answer nobody is said to be gone, and 
   const panel = r.phone.state!.panels![0]!.id!, question = r.phone.state!.questions![0]!.id
   r.knobs.refusal = failed('unseen')
   assert.equal(await said('choose', question), reasonOf(failed('unseen'), 'act'))
+  assert.equal(await said('halt', panel), reasonOf(failed('unseen'), 'act'))
   r.knobs.refusal = undefined
+  r.knobs.unread = true
+  assert.equal(await said('choose', question), reasonOf(failed('unseen'), 'act'))
+  r.knobs.unread = false
   r.knobs.blind = true
+  assert.equal(await said('slash', panel), reasonOf(failed('unseen'), 'act'))
   assert.deepEqual([await said('tell', panel), await said('reply', question), await said('halt', panel), await said('choose', question)], (['message', 'message', 'act', 'act'] as const).map((k) => reasonOf(failed('unseen'), k)))
   r.knobs.blind = false
   r.knobs.agents = []
   assert.deepEqual([await said('tell', panel), await said('halt', panel)], ['Ez az ügynök már nincs ott.', 'Ez az ügynök már nem dolgozik.'])
+  // A worker's list says nothing about a panel; the stop may have been meant for a worker.
+  r.knobs.noWorkers = true
+  assert.deepEqual([await said('tell', panel), await said('halt', panel)], ['Ez az ügynök már nincs ott.', reasonOf(failed('unseen'), 'act')])
   await r.call('blue.phone', false)
 }))

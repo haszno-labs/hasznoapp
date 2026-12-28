@@ -35,7 +35,7 @@ import { createSwarm, membersOf, type Swarm } from './swarm'
 import { createTrace, howEnded, NOT_WRITTEN } from './trace'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
-import { as, because, ended, reasonOf, staysOpen, whyOf } from './sent'
+import { as, because, ended, orUnseen, reasonOf, staysOpen, whyOf } from './sent'
 import { createRunFolders } from './run-folders'
 import { historyForBlue, searchRuns } from './history'
 import { createClock, createRest, createStanding, farOf, memberId, nameOf, projectOf, questionId, REPLY, taskId, type Far, choiceId, showsWhole, MESSAGE, QUESTIONS_MAX, workOf, type Choice, type FarWork } from './far'
@@ -4424,8 +4424,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { agents, far: { panels } } = seenFar
     return works.list(agents, 0, phone?.watched() === true).then((list) => workOf(list, panels, seenProjects?.all ?? []), (err) => { main.log('blue: work for the phone', err); return [] })
   }
-  /** What is not on a list that could not be read whole may still be there. */
-  const orUnseen = (missed: Set<string>, words: string, kind: 'message' | 'act'): string => missed.size ? reasonOf(because('unseen', new Error()), kind)! : words
   const NOT_SURE_THERE = 'Elküldtem, de nem látom, hogy az ügynök megkapta-e. Nézd meg a gépnél, mielőtt újra küldöd.'
   const BUSY_THERE = 'Valaki épp gépel vagy görget abban az ablakban, ezért nem ment el. Küldd el később.'
   /** The owner's own words, from the phone, to the agent that asked. Into its input line only: never as the key of a prompt. */
@@ -4433,8 +4431,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const may = (): boolean => alive() && fromAfar() && phoneWords()
     if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról válaszolj az ügynököknek.')
     const m = await machine()
-    const w = (await m.waiting()).find((x) => x.kind === 'question' && questionId(x) === id)
-    const missed = new Set<string>(), agent = (await m.list(missed)).find((a) => a.id === w?.id)
+    const missed = new Set<string>(), w = (await m.waiting(missed)).find((x) => x.kind === 'question' && questionId(x) === id)
+    const agent = (await m.list(missed)).find((a) => a.id === w?.id)
     if (!w || !agent) throw new UserError(orUnseen(missed, 'Ez a kérdés már nem vár válaszra.', 'message'))
     try {
       await sameAgent(m, agent)
@@ -4454,10 +4452,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const may = (): boolean => alive() && !!key && access.get()?.token === key && (fromAfar() || idleAfar(key)) && picks()
     if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról adj engedélyt az ügynököknek.')
     const m = await machine()
-    const missed = new Set<string>(), [agents, waiting] = await Promise.all([m.list(missed), m.waiting()])
+    const missed = new Set<string>(), [agents, waiting] = await Promise.all([m.list(missed), m.waiting(missed)])
     for (const w of waiting.filter((x) => x.kind === 'permission')) {
       const agent = agents.find((a) => a.id === w.id)
-      const open = agent && await m.prompt(w.id, true).catch(() => null)
+      const open = agent && await m.prompt(w.id, true).catch((err) => { if (whyOf(err) !== 'gone') missed.add(w.id); return null })
       if (!agent || !open || !showsWhole(open) || choiceId(agent, open.text) !== id) continue
       if (!open.options.some((o) => o.key === digit)) throw new UserError('Ennél a kérdésnél nincs ilyen válasz.')
       const task = taskId(agent)
@@ -4497,8 +4495,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const may = (): boolean => alive() && !!key && access.get()?.token === key && (fromAfar() || idleAfar(key)) && saved.machinePhoneWords === saved.machinePhone
     if (!may()) throw new UserError('A gépen ki van kapcsolva, hogy telefonról írj az ügynököknek.')
     const m = await machine(), asked = parseSlash(text)
-    const to = (await m.list()).find((a) => a.kind === 'claude' && taskId(a) === id)
-    if (!to) throw new UserError('Ez az ügynök már nincs ott.')
+    const missed = new Set<string>(), to = (await m.list(missed)).find((a) => a.kind === 'claude' && taskId(a) === id)
+    if (!to) throw new UserError(orUnseen(missed, 'Ez az ügynök már nincs ott.', 'act'))
     const its = asked ? await commands.tapped(id, to, asked.name) : 'gone'
     if (!asked || its === 'gone') throw new UserError(NO_COMMAND)
     if (its === 'other') {
@@ -4559,7 +4557,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     const m = await machine()
     const missed = new Set<string>(), to = (await m.list(missed)).find((a) => taskId(a) === id)
-    if (!to || !may()) throw new UserError(to ? gone : orUnseen(missed, gone, 'act'))
+    if (!to || !may()) throw new UserError(to ? gone : orUnseen(missed, gone, 'act', true))
     // Without its process the next agent in the same panel would have the same id.
     if (to.kind !== 'worker' && to.pid === undefined) throw new UserError('Nem biztos, hogy abban a panelben még ugyanaz az ügynök fut, ezért telefonról nem állítható le. A gépnél tudod megállítani.')
     // It may wait behind a longer message: by then the switch may be off, or another agent there.
@@ -4569,7 +4567,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     fixes!.stopped(to.id)
     try { await (to.kind === 'worker' ? m.stopWorker(to.id, still) : m.interrupt(to.id, still)) } catch (err) {
       main.log('blue: phone halt', err)
-      throw new UserError('Nem sikerült leállítani: lehet, hogy már nem dolgozik, vagy valaki épp görget az ablakában.')
+      throw new UserError(reasonOf(err, 'act') ?? 'Nem sikerült leállítani: lehet, hogy már nem dolgozik, vagy valaki épp görget az ablakában.')
     }
     halted.add(to.id)
     tasks.halted(to.id)

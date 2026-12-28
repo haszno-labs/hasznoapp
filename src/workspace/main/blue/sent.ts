@@ -47,6 +47,11 @@ export const whyOf = (err: unknown): Why | null => {
   return typeof why === 'string' && (Object.hasOwn(MESSAGE, why) || Object.hasOwn(ACT, why)) ? why as Why : null
 }
 export const staysOpen = (err: unknown): boolean => { const why = whyOf(err); return why !== null && OPEN.has(why) }
+/** For what is not on a list. missed: the places that gave no answer (Machine.list); it may be there all the same.
+ *  workers: it may also be an fcc-worker, else only the panels count. */
+export const orUnseen = (missed: ReadonlySet<string>, words: string, kind: 'message' | 'act', workers = false): string =>
+  [...missed].some((place) => workers || place !== FCC) ? (kind === 'message' ? MESSAGE : ACT).unseen! : words
+export const FCC = 'fcc-worker'
 /** A title as the end of a sentence: a question keeps its own mark. */
 export const ended = (title: string): string => /[.?!…]$/.test(title) ? title : `${title}.`
 /** null: the reason is not known. */
