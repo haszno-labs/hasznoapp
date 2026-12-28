@@ -26,9 +26,9 @@ function fixture(t: TestContext) {
   const fake = () => {
     save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; *) echo "$DIRTY" ;; esac\n')
     save('.local/bin/hasznoserver', `#!/bin/sh
-if [ "$1 $2" = "status --json" ]; then echo '{}'; exit "${STATUS:-0}"; fi
+if [ "$1 $2" = "status --json" ]; then echo '{}'; exit "\${STATUS:-0}"; fi
 printf '%s\\n' "$@"
-exit "${RESULT:-0}"
+exit "\${RESULT:-0}"
 `)
   }
   const blue = (...args: string[]) => new Promise<{ code: number; out: string; err: string }>((done) => {
