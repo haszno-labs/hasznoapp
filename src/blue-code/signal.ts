@@ -12,14 +12,14 @@ export const titleOf = (s: CodeScreen | null, away: boolean): string => away || 
 
 /** Whether this look is worth a bell: something new waits for a yes, or longer work is over. Never at the first look. */
 export function createBell(): (s: CodeScreen, now: number, /** null: the terminal does not tell. */ looked: boolean | null) => boolean {
-  let before: { run: string | null; asks: number; since: number | null } | null = null, last = -Infinity
+  let before: { run: string | null; asks: readonly string[]; since: number | null } | null = null, last = -Infinity
   return (s, now, looked) => {
     const works = s.state === 'running', was = before?.run === s.run ? before : null
     // While something waits for a yes the work is not over: it goes on afterwards, from the same beginning.
-    before = { run: s.run, asks: s.asks.length, since: works || s.asks.length ? was?.since ?? now : null }
+    before = { run: s.run, asks: s.asks, since: works || s.asks.length ? was?.since ?? now : null }
     if (!was) return false
     const over = was.since !== null && before.since === null && (s.state === 'finished' || s.state === 'waiting') && now - was.since >= LONG_MS
-    if (!(s.asks.length > was.asks || over) || looked === true || now - last < APART_MS) return false
+    if (!(s.asks.length > was.asks.length || s.asks.some((a) => !was.asks.includes(a)) || over) || looked === true || now - last < APART_MS) return false
     last = now
     return true
   }

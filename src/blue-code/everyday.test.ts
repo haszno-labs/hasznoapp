@@ -29,6 +29,8 @@ test('the bell: something new waits for a yes, or longer work is over; not for w
   assert.deepEqual([play([[0, s('running')], [20, s('finished'), true]])[1], play([[0, s('running')], [20, s('finished'), false]])[1]], [false, true])
   // A yes in the middle: the work goes on from where it began, and rings once for each.
   assert.deepEqual(play([[0, s('running')], [8, s('waiting', ['a'])], [9, s('running')], [14, s('finished')]]), [false, true, false, true])
+  // One is answered and another comes between two looks.
+  assert.deepEqual(play([[0, s('waiting', ['a'])], [9, s('waiting', ['b'])]]), [false, true])
   // Stopped by the owner, and another conversation: nothing to come back for.
   assert.deepEqual([play([[0, s('running')], [20, s('none')]])[1], play([[0, s('running')], [20, s('finished', [], 'r2')]])[1]], [false, false])
   assert.deepEqual([titleOf(null, false), titleOf(s('running'), true), titleOf(s('running', ['Titkos']), false), titleOf(s('running'), false), titleOf(s('finished'), false)], ['BLUE', 'BLUE', '! BLUE rád vár', 'BLUE dolgozik', '✓ BLUE kész'])
@@ -82,13 +84,15 @@ test('what was typed is there in the next terminal, but no password, no command 
   const dir = mkdtempSync(path.join(tmpdir(), 'bt-')), file = path.join(dir, 'typed')
   try {
     const t = createTyped(file)
-    for (const x of ['egy\nkét', '!mysql -pjelszavam', 'a jelszó: titkos123456', 'x'.repeat(3000), 'három']) t.add(x)
+    for (const x of ['egy\nkét', '!mysql -pjelszavam', 'a jelszó: titkos123456', 'a jelszó hunter2', 'password is hunter2', 'x'.repeat(3000), 'három']) t.add(x)
     assert.deepEqual(createTyped(file).all(), ['egy\nkét', 'három'])
     assert.doesNotMatch(readFileSync(file, 'utf8'), /jelsz/)
     assert.equal(statSync(file).mode & 0o777, 0o600)
     appendFileSync(file, 'nem json\n{"a":1}\n' + Array.from({ length: 500 }, (_, i) => `"${i}"\n`).join(''))
     assert.deepEqual([t.all().length, t.all().at(-1), readFileSync(file, 'utf8').split('\n').length], [200, '499', 201])
     assert.deepEqual([createTyped(null).all(), createTyped(path.join(dir, 'none')).all()], [[], []])
+    writeFileSync(file, `${JSON.stringify('a\x1b]2;X\x07b')}\n"!rm x"\n`)
+    assert.deepEqual(t.all(), ['ab'])
     createTyped(path.join(dir, 'no', 'such')).add('x')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
@@ -133,7 +137,7 @@ test('what has changed: against where the branch began, with what git does not k
     assert.deepEqual([await changesIn(plainFolder), await filesIn(plainFolder)], [null, ['a.txt', 'b.txt']])
     git(plainFolder, 'init', '-q', '-b', 'main')
     assert.deepEqual((await changesIn(plainFolder))!.files.map((f) => f.file), ['a.txt', 'b.txt', 'node_modules/x.js'])
-    assert.deepEqual(bare(pullRows({ repo: 'a/b', number: 7, title: 'Kosár', state: 'draft', additions: 1, deletions: 0, files: 1 }, 60)), ['Pull request #7 (vázlat): Kosár', 'https://github.com/a/b/pull/7'])
+    assert.deepEqual(bare(pullRows({ repo: 'a/b', number: 7, title: 'Kosár', state: 'draft', additions: 1, deletions: 0, files: 1 }, 60, '~/bolt')), ['~/bolt · pull request #7 (vázlat): Kosár', 'https://github.com/a/b/pull/7'])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -164,7 +168,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
   const pane = on('list-panes', '-a', '-F', '#{pane_id}').trim(), asked: string[] = []
   let screen: CodeScreen = { ...SCREEN, state: 'finished', agents: [{ id: `tmux:default:${pane}`, name: 'Kosaras', project: null, state: 'idle' }], prompts: ['Nézd meg telefonon is', '!rm -rf .', 'Írj hozzá tesztet'], brain: { next: { model: 'opus', effort: 'medium' } } }
   const control = await openControl(box, {
-    ask: async (t) => { asked.push(t); screen = { ...screen, prompts: undefined, state: 'running' } }, screen: async () => screen, stop: async () => { asked.push('STOP') },
+    ask: async (t) => { if (t.startsWith('titok')) { await new Promise((next) => setTimeout(next, 900)); throw new Error('BLUE épp indul.') } asked.push(t); screen = { ...screen, prompts: undefined, state: 'running' } }, screen: async () => screen, stop: async () => { asked.push('STOP') },
     past: async () => [{ id: 'r0', at: '2026-12-27T12:00:00.000Z', state: 'finished', shop: null, first: 'Régi feladat', count: 2 }],
     talk: async (id) => id === 'r0' ? [{ at: '2026-12-27T12:00:00.000Z', from: 'me', text: 'Régi feladat' }, { at: '2026-12-27T12:01:00.000Z', from: 'blue', text: 'Régi **válasz**' }] : null,
     setBrain: async (t) => { asked.push(`brain ${t}`); return '' },
@@ -198,6 +202,10 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     type('hibáját\r')
     await until(() => asked.length === 1, 'the message')
     assert.equal(asked[0], 'nézd src/kosar.ts hibáját\n\n[Mappa: ~/bolt]')
+    // Tab takes the marked command.
+    type('/ag\t')
+    await shows('› /agents')
+    pty.write('\x15')
     // While BLUE works nothing is offered.
     type('/valtozasok\r')
     await shows('3 fájl, +5 −1 sor')
@@ -212,6 +220,31 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     await shows('→  Kosaras: igazítsd meg')
     await shows('KAPTAM:igazítsd meg')
     assert.equal(asked.length, 1)
+    // Its panel cannot be seen: what is written for it goes to nobody, however long that takes and however often Enter is pressed.
+    const all = screen.agents
+    screen = { ...screen, agents: [] }
+    await shows('most nem látszik a gépen')
+    type('töröld')
+    for (let i = 0; i < 5; i++) { pty.write('\r'); await new Promise((next) => setTimeout(next, 700)) }
+    await shows('ezért nem ment el')
+    assert.equal(asked.length, 1)
+    screen = { ...screen, agents: all }
+    await shows('Enter: üzenet neki: Kosaras')
+    type('\r')
+    await shows('KAPTAM:töröld')
+    assert.equal(asked.length, 1)
+    // What BLUE did not get does not wait in the box for the agent chosen meanwhile, nor the other way round.
+    type('\x1b')
+    await shows('BLUE dolgozik')
+    type('titok BLUE-nak\r')
+    await new Promise((next) => setTimeout(next, 200))
+    pty.write('/agent 1\r')
+    await shows('BLUE épp indul.')
+    await shows('Az el nem küldött üzeneted')
+    await shows('› Írj neki: Kosaras')
+    pty.write('\r')
+    await new Promise((next) => setTimeout(next, 400))
+    assert.doesNotMatch(plain(seen), /KAPTAM:titok/)
     // One Esc goes back, and is not the first of the two that stop BLUE.
     type('\x1b')
     await new Promise((next) => setTimeout(next, 400))
@@ -239,7 +272,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     await shows('BLUE Code')
     type('\x1b[A')
     await shows('› /exit')
-    for (let i = 0; i < 9 && !plain(seen).includes('› nézd @src'); i++) { type('\x1b[A'); await new Promise((next) => setTimeout(next, 250)) }
+    for (let i = 0; i < 20 && !plain(seen).includes('› nézd @src'); i++) { type('\x1b[A'); await new Promise((next) => setTimeout(next, 250)) }
     await shows('› nézd @src/kosar.ts hibáját')
   } finally { control.close(); try { pty.kill() } catch { /* it has ended */ } try { on('kill-server') } catch { /* none */ } rmSync(dir, { recursive: true, force: true }) }
 })

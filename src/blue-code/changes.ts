@@ -72,4 +72,4 @@ export function changeRows(c: Changes, columns: number, title = 'Változások'):
 }
 const STATE: Record<BluePull['state'], string> = { open: 'nyitva', draft: 'vázlat', merged: 'összevonva', closed: 'lezárva' }
 /** The address in a row of its own, so that a terminal makes a link of it. */
-export const pullRows = (p: BluePull, columns: number): string[] => [fit(`Pull request #${p.number} (${STATE[p.state]}): ${oneLine(p.title)}`, columns), cyan(`https://github.com/${p.repo}/pull/${p.number}`)]
+export const pullRows = (p: BluePull, columns: number, where: string): string[] => [fit(`${where} · pull request #${p.number} (${STATE[p.state]}): ${oneLine(p.title)}`, columns), cyan(`https://github.com/${p.repo}/pull/${p.number}`)]

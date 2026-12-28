@@ -1,5 +1,6 @@
 // Naming a file with an @: which ones there are in this folder, and which of them the typed letters mean.
 import { readdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { createSafeGit } from '../workspace/main/blue/collide'
 import { fold } from '../workspace/renderer/shell/model'
@@ -7,10 +8,10 @@ import { bold, cyan, dim, fitEnd, oneLine } from './text'
 
 const MOST = 50_000, WALK = 5000
 
-/** Those git knows or would add; outside git the first few thousand. A name that hides something, or would break a line, is left out. */
+/** Those git knows or would add; outside git the first few thousand, but not of the home folder: there a Mac asks the owner about each of its parts. A name that hides something, or would break a line, is left out. */
 export async function filesIn(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   const known = await createSafeGit({ git: 'git', env }).run(folder, ['ls-files', '--cached', '--others', '--exclude-standard', '--deduplicate', '-z'], { timeout: 5000 }).then((o) => o.split('\0'), () => null)
-  return (known ?? await walk(folder)).filter((f) => f && oneLine(f) === f && !f.includes('"')).slice(0, MOST).sort((a, b) => a.length - b.length || (a < b ? -1 : 1))
+  return (known ?? (folder === homedir() ? [] : await walk(folder))).filter((f) => f && oneLine(f) === f && !f.includes('"')).slice(0, MOST).sort((a, b) => a.length - b.length || (a < b ? -1 : 1))
 }
 async function walk(folder: string): Promise<string[]> {
   const found: string[] = [], left = ['']
