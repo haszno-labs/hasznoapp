@@ -3,7 +3,7 @@
 // taken off once, in unwrap(). It looks at files, never writes, and never runs anything.
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
-import * as path from 'node:path'
+import { posix as path, resolve } from 'node:path'
 import { LOST } from '../../approvals'
 import { SAYS, type Says } from './danger-words'
 import { readShell, type Command, type Word } from './shell-read'
@@ -122,6 +122,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (w.tilde) { if (!/^~(?:\/|$)/.test(text)) return null; text = home + text.slice(1) }
     else if (!w.plain) text = text.replace(/^\$(?:HOME\b|\{HOME\})/, home).replace(/^\$(?:TMPDIR\b|\{TMPDIR\})/, process.env.TMPDIR || '/tmp').replace(/^\$(?:PWD\b|\{PWD\})/, at.cwd ?? '$PWD')
     if (/[$`]|^[<>]\(/.test(text) && !w.plain) return null
+    text = inShell(text)
     if (!path.isAbsolute(text)) { if (at.cwd === null || !text) return null; text = path.join(at.cwd, text) }
     const full = path.resolve(text)
     return full
@@ -178,7 +179,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     }
   }
   /** The first reading counts: that is the one that is judged. */
-  function keep(p: string, stamp: string): void { if (!all.scripts.has(p)) all.scripts.set(p, stamp) }
+  function keep(p: string, stamp: string): void { const file = onDisk(p); if (!all.scripts.has(file)) all.scripts.set(file, stamp) }
   function script(p: string | null, at: At, must = true): void {
     if (at.far || p === null) { if (must) all.unread = true; return }
     const { text, stamp } = readText(p)
@@ -697,12 +698,16 @@ function far(name: string, texts: string[]): boolean {
 
 // ── Disk ──────────────────────────────────────────────────────────────────
 
-function real(p: string): string { try { return realpathSync(p) } catch { return path.resolve(p) } }
-function stat(p: string): Stats | null { try { return statSync(p) } catch { return null } }
+// Places are written as the shell writes them, on Windows as its bash does: /c/Users for C:\Users. Only what goes to the disk is turned back.
+const WINDOWS = process.platform === 'win32'
+const inShell = (p: string): string => WINDOWS ? p.replaceAll('\\', '/').replace(/^([A-Za-z]):(?=\/|$)/, (_, drive: string) => `/${drive.toLowerCase()}`) : p
+const onDisk = (p: string): string => WINDOWS ? p.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:').replace(/^[A-Za-z]:$/, '$&/') : p
+function real(p: string): string { const at = onDisk(p); try { return inShell(realpathSync(at)) } catch { return inShell(resolve(at)) } }
+function stat(p: string): Stats | null { try { return statSync(onDisk(p)) } catch { return null } }
 function account(): string { try { return userInfo().homedir } catch { return homedir() } }
 /** The nearest folder with a git of its own, else the folder itself; null where it would be the home folder or lie above it. */
 function projectOf(folder: string, homeOrAbove: (p: string) => boolean): string | null {
-  for (let p = folder; !homeOrAbove(p); p = path.dirname(p)) if (stat(path.join(p, '.git'))) return p
+  for (let p = folder, up = ''; p !== up && !homeOrAbove(p); up = p, p = path.dirname(p)) if (stat(path.join(p, '.git'))) return p
   return homeOrAbove(folder) ? null : folder
 }
 /** How a file stands, in one word: any writing to it, or another file in its place, makes this another one. */
@@ -715,7 +720,7 @@ function readText(p: string): { text: string | null | false; stamp: string } {
   if (s.size > SCRIPT_MAX) return as(false)
   let at: number | undefined
   try {
-    at = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    at = openSync(onDisk(p), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     const now = fstatSync(at)
     if (!now.isFile()) return as(null, now)
     const b = Buffer.alloc(SCRIPT_MAX + 1), n = readSync(at, b, 0, b.length, 0)

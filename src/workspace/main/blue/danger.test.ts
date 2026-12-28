@@ -259,7 +259,7 @@ test('a folder is not a temporary one because a variable says so', () => {
   try {
     for (const dir of [homedir(), path.join(homedir(), 'projekt')]) {
       process.env.TMPDIR = dir
-      assert.match(labels(`rm -rf ${homedir()}/projekt/src`), new RegExp(`^${LOST}`), dir)
+      assert.match(labels(`rm -rf "${homedir()}/projekt/src"`), new RegExp(`^${LOST}`), dir)
       assert.match(labels('rm -rf "$TMPDIR/src"'), new RegExp(`^${LOST}`), dir)
     }
     process.env.TMPDIR = '/tmp'
@@ -270,7 +270,8 @@ test('a folder is not a temporary one because a variable says so', () => {
 test('a program in another language gets no row, but the yes is for the file as it stands', async () => {
   for (const file of ['a.py', 'a.mjs', 'a.ts', 'a.rb', 'a.pl', 'a.php', 'Makefile', 'eszkoz']) writeFileSync(path.join(folder, file), '#!/usr/bin/env node\n1\n')
   for (const [command, file] of [['python3 a.py --mind', 'a.py'], ['node --import tsx a.mjs', 'a.mjs'], ['npx tsx a.ts', 'a.ts'], ['pnpm tsx a.ts', 'a.ts'], ['ruby a.rb', 'a.rb'], ['perl a.pl', 'a.pl'], ['php a.php', 'a.php'], ['make', 'Makefile'], ['make -C . clean', 'Makefile'], ['make -f a.py', 'a.py'], ['./eszkoz x', 'eszkoz'], ['sudo -u a python3 a.py', 'a.py']] as const) {
-    assert.deepEqual([look(command, folder).rows, files(command)], [[], [file]], command)
+    // On a disk of Windows or macOS „makefile” is the same file as „Makefile”.
+    assert.deepEqual([look(command, folder).rows, files(command).map((f) => f.toLowerCase())], [[], [file.toLowerCase()]], command)
   }
   for (const command of ['node -e "1"', 'python3 -m http.server', 'pnpm test', 'node --version', 'node nincs.js', 'docker exec a python3 a.py']) assert.deepEqual(files(command), [], command)
   const { rows, same } = await dangers('python3 a.py', folder, { ms: SLOW })
