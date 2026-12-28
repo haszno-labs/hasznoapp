@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { Look } from './look'
-import type { WorkspaceApi } from './types'
+import type { FrameState, WorkspaceApi } from './types'
 
 const call = (channel: string) => async (...args: unknown[]): Promise<never> => {
   // Errors cross IPC as data: Electron would prefix a rejected handler with its own English text.
@@ -51,6 +51,7 @@ const api: WorkspaceApi = {
   },
   look: { get: () => ipcRenderer.sendSync('workspace:look.get') as Look | null, set: call('look.set'), onChange: listen('look') },
   needs: call('help.needs'),
-  onPage: listen('page')
+  onPage: listen('page'),
+  frame: { get: () => ipcRenderer.sendSync('workspace:frame.get') as FrameState | null ?? { where: 'window' }, onChange: listen('frame'), detach: call('frame.detach'), attach: call('frame.attach') }
 }
 contextBridge.exposeInMainWorld('workspace', api)
