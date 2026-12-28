@@ -1107,6 +1107,28 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   await r.call('blue.phone', false)
 }))
 
+test('a switch asked for goes off the phone at once when it is over, also while nobody has its page open', { skip }, (t) => rig(t, false, async (r) => {
+  await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  await phoned(t, r)
+  const asked = (): number => r.phone.state!.asks.length
+  const soon = async (done: () => boolean): Promise<void> => { const from = Date.now(); await heard(done); assert.ok(Date.now() - from < 6000, `${Date.now() - from} ms`) }
+  assert.equal((await terminal(r, 'POST', '/terminal?to=on')).code, 200)
+  await heard(() => asked() === 1)
+  // The next answer tells the app that the page is closed: twenty seconds between two syncs.
+  r.knobs.poll = 20
+  await new Promise((next) => setTimeout(next, 4000))
+  // Decided at the computer.
+  await r.call('blue.machineTerminal', true)
+  await soon(() => asked() === 0)
+  await r.call('blue.machineTerminal', false)
+  r.knobs.skew += 2 * 60_000
+  assert.equal((await terminal(r, 'POST', '/terminal?to=on')).code, 200)
+  await soon(() => asked() === 1)
+  // Run out.
+  r.knobs.skew += 11 * 60_000
+  await soon(() => asked() === 0)
+}))
+
 test('a new key of the same account keeps the notes, the times and the run; the phone keeps its rights only from a working key', { skip }, (t) => rig(t, false, async (r) => {
   const old = createHash('sha256').update(r.knobs.token).digest('hex').slice(0, 32)
   await r.call('blue.scheduleAdd', { title: 'Reggeli kör', task: 'Nézd meg a rendeléseket', shop: 'bolt', days: [1], time: '09:00' })
