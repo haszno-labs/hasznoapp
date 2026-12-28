@@ -100,7 +100,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
       {run.workflow && <div className="mt-4"><Workflow workflow={run.workflow} /></div>}
       {run.messages.some((m) => m.picture) && <div className="mt-4 flex flex-col gap-4">{run.messages.map((m) => m.picture && (m.pictures?.length ? <Shots key={m.picture} runId={run.id} ids={[m.picture, ...m.pictures]} /> : <Shot key={m.picture} runId={run.id} id={m.picture} caption={m.from === 'owner' ? 'A képed' : m.text} video={m.video} />))}</div>}
       <div className="mt-2 -ml-3 flex flex-wrap items-center gap-1">{run.summary && <CopyAnswer text={run.summary} />}<Changes run={run} canUndo={canUndo} onError={onError} /></div>
-      <Spent spent={run.spent} />
+      <Spent spent={run.spent} credits={run.credits} />
     </div>
     <p className="border-t border-border pt-3 text-xs text-muted-foreground">Ez egy korábbi beszélgetés, csak olvasható.</p>
   </div>

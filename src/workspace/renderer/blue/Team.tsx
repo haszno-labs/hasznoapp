@@ -8,6 +8,7 @@ import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
 import { BlueMark, moodOf, type Mood } from './BlueMark'
 import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
+import { CreditTrouble } from './Credits'
 import { clock, hasChanges, outcome, turns, whoName } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, ContextLine, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
@@ -116,7 +117,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                       {answer && <CopyAnswer text={answer} />}
                       {last && finished && <ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} />}
                     </div>}
-                    {last && finished && <Spent spent={run.spent} />}
+                    {last && finished && <Spent spent={run.spent} credits={run.credits} />}
                   </article>
                 </div>
               })}
@@ -141,6 +142,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
       {!past && !state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}
       {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
+      {!past && <CreditTrouble state={state} onError={onError} />}
       {!past && <Limit text={state.limit} />}
       {!past && <ContextLine context={state.context} />}
       {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1} commands={() => api.blue.commands(null)}

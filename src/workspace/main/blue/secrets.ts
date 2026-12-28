@@ -88,7 +88,7 @@ export function hideMore(text: string): string {
     .replace(/(hooks\.slack\.com\/(?:services|workflows|triggers)\/|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/(?:file\/)?bot)[^\s"'`)]+/gi, `$1${GONE}`)
     .replace(/(<[^<>\s]{0,40}(?:password|passwd|secret|token|key|pass)(?:\s[^<>\n]{0,100})?>)[^<\n]+/gi, `$1${GONE}`)
     // Keys that say themselves what they are, also short ones.
-    .replace(/(?<![A-Za-z\d])(?:(?:sk|pk|rk)_(?:live|test)_\w+|gh[opsur]_\w{10,}|github_pat_\w+|glpat-[\w-]+|xox[a-z]-[\w-]+|xapp-[\w-]+|A[KS]IA[A-Z\d]{12,}|AIza[\w-]{20,}|npm_\w{20,}|whsec_[\w+/=]+|re_\w{16,}|SG\.[\w-]{10,}\.[\w-]+|sk-[\w-]{16,}|hf_\w{16,}|dop_v1_\w{16,}|eyJ[\w-]{8,2000}\.[\w-]+(?:\.[\w-]*)?)/g, GONE)
+    .replace(/(?<![A-Za-z\d])(?:(?:sk|pk|rk)_(?:live|test)_\w+|gh[opsur]_\w{10,}|github_pat_\w+|glpat-[\w-]+|xox[a-z]-[\w-]+|xapp-[\w-]+|A[KS]IA[A-Z\d]{12,}|AIza[\w-]{20,}|npm_\w{20,}|whsec_[\w+/=]+|re_\w{16,}|SG\.[\w-]{10,}\.[\w-]+|sk-[\w-]{16,}|hf_\w{16,}|dop_v1_\w{16,}|hbc_[\w-]{8,}|eyJ[\w-]{8,2000}\.[\w-]+(?:\.[\w-]*)?)/g, GONE)
     // Base64, also a line out of the middle of a key.
     .replace(/(?<![A-Za-z\d+/=])[A-Za-z\d+/]{40,}={0,2}/g, (w) => mixed(w) ? GONE : w)
 }

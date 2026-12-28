@@ -55,7 +55,7 @@ export async function rig(t: TestContext, free: boolean, run: (r: Rig) => Promis
 }
 
 /** state: more for the saved file the app starts with. gh: a script that stands in for GitHub's program. at: what the app's clock shows at the start. interrupts: an Escape brings an agent to rest. resume: no new run, the saved one goes on. accessFetch: the app is given no fetch of its own, only that of its access. */
-export interface Options { state?: Record<string, unknown>; at?: Date; gh?: string; interrupts?: boolean; resume?: boolean; accessFetch?: true }
+export interface Options { state?: Record<string, unknown>; at?: Date; gh?: string; interrupts?: boolean; resume?: boolean; accessFetch?: true; /** Instead of the rig's own stand-ins. */ deps?: Partial<Parameters<typeof installBlue>[1]> }
 export type Rig = Awaited<ReturnType<typeof setUp>>
 export const skip = process.platform === 'win32' ? 'no tmux on Windows' : false
 
@@ -254,6 +254,7 @@ esac
       return new Response(JSON.stringify({ commands: [...(commanded || knobs.said === false ? [] : [{ id: '00000000-0000-4000-8000-00000000000a', kind: 'say', text: 'Hogy állsz?', shop: null }]), ...knobs.inbox], pollSeconds: knobs.poll, ...(knobs.slash ? { slash: true } : {}), ...(knobs.refusedTries ? { refusedTries: knobs.refusedTries } : {}), ...(phone.wanted ? { chats: phone.wanted } : {}) }), { status: 200 })
     }) as typeof fetch
   }
+  Object.assign(deps, o.deps)
   if (o.accessFetch) { deps.access.fetch = deps.fetch; delete deps.fetch }
   let blue = installBlue(main, deps)
   const call = async <T>(c: string, ...a: unknown[]): Promise<T> => await handlers.get(c)!(...a) as T

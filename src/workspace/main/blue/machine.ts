@@ -10,6 +10,7 @@ import type { BlueWaiting } from '../../types'
 import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { createMail, NotSure } from './mail'
+import type { AgentCredit } from './credit-way'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { hideSecrets } from './hide'
 import { notedBusy } from './session'
@@ -77,7 +78,7 @@ export interface Machine extends Shells {
    *  agent, the `blue` command or a schedule. args as slashArgs() gives them. */
   slash(to: SlashTo, name: string, args: string, alive: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
   interrupt(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** Stops an fcc-worker that runs or waits for its turn; what it has done so far stays. Only the owner's own button leads here. */
@@ -731,7 +732,7 @@ export function createMachine(deps: MachineDeps): Machine {
       }, name, args, alive, (line, rows) => lastTyped.set(`${dir} ${agent.id}`, { pid: agent.pid, line: inOneLine(line), rows }))
     })),
     folder: workFolder,
-    async open({ kind, folder, name, task, from, owners, profile, account }, alive = () => true, asks) {
+    async open({ kind, folder, name, task, from, owners, profile, account, credit }, alive = () => true, asks) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
@@ -746,7 +747,8 @@ export function createMachine(deps: MachineDeps): Machine {
         const { server, session } = await ownersSession()
         if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw because('room', new Error('Less than 2 GB of memory is available on this computer; no new agent now.'))
         if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw because('many', new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`))
-        const shell = command(kind, [...words, ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
+        const paid = kind === 'claude' ? credit?.words(deps.env.SHELL || (process.platform === 'darwin' ? 'zsh' : 'bash')) : undefined
+        const shell = command(kind, [...(paid?.before ?? []), ...words, ...(paid?.after ?? []), ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
         // A tmux started from a session of another account hands that account on. BLUE was asked for the default one.
         const clean = kind === 'claude' && !account && setupOf(await inherited(server, session)).account ? ['/usr/bin/env', '-u', 'CLAUDE_CONFIG_DIR'] : []
         // tmux expands # in the folder, so it is doubled. -d: the owner's view stays where it is.

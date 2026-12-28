@@ -24,6 +24,8 @@ import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } 
 import type { Chat } from './chat'
 import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
 import { createCollide, createSafeGit, type Places } from './collide'
+import { createCreditWay, CREDITS_TOLD, payer, PAYS, servedFlags, servedModel } from './credit-way'
+import type { CreditKeyDeps } from './credit-key'
 import { installCommand, noteProgram, openControl, removeCommand, type CodePast, type CodeProgram, type CodeScreen, type ControlStatus } from './control'
 import { LOOK_IN_STUDIO, MAKE_IN_STUDIO, orderOf, priceOf, priceQuestion, STUDIO } from './made-studio'
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type MadeVideosDeps, type Shrink } from './made-video'
@@ -251,6 +253,8 @@ export interface BlueDeps {
   workflowMs?: number
   /** Instead of asking GitHub; for tests. */
   ownPulls?: (folders: readonly string[]) => Promise<OwnPull[]>
+  /** Haszno credits instead of the owner's own Claude (credit-way.ts). spent: some have just been used. */
+  credits?: CreditKeyDeps & { spent(): void }
   /** The app itself: its version, and the owner's wish from the phone for the newer one. */
   app?: { info(): PhoneApp; update(): Promise<void> }
   /** The small window: its state, and what it shows. */
@@ -354,10 +358,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const anyAccount = (): boolean => { const key = phoneKey(); return saved.machine && key !== null && saved.machineAccounts === key }
   /** The account a new Claude Code starts with: the named one, or while the owner allows it one that has room. */
   const accountFor = async (program: Program, named: string | undefined): Promise<{ account?: string; why?: string }> => {
-    if (program !== 'claude' || !anyAccount()) return { account: named }
+    if (program !== 'claude' || !anyAccount() || pays.on()) return { account: named }
     const { account: it, why } = await limits.pick(named)
     return { account: it || undefined, why }
   }
+  /** Whose Claude BLUE works with. Only the window switches it (blue.credits). */
+  const pays = createCreditWay({
+    keys: deps.credits, dir: root, home: homedir(), config: teamEnv(process.env).CLAUDE_CONFIG_DIR, brain: () => saved.brain, account: activeAccount,
+    saved: () => saved.credits, save: (credits) => { saved = { ...saved, credits }; changed() }, changed: () => show(),
+    tell: (text) => { if (run()) note('app', 'owner', text, 'message', { local: false }) }
+  })
   /** The owner reads afterwards what BLUE changed to; the words are the app's own, but the name of an account stays here like those of the panels. */
   const tellAccount = (name: string, use: { account?: string; why?: string }): void => {
     if (use.why) note('app', 'owner', `${name}: ${use.account ? `a(z) ${use.account}` : 'az alapértelmezett'} Claude-fiókkal indult, mert ${use.why}.`, 'message', { local: true })
@@ -471,7 +481,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const key = activeAccount()
     return {
       ...keeper.state(key), sites: sites.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
-      supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
+      credits: pays.view(), supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
       run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
@@ -485,6 +495,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const byPhone = (from: string): { command?: string } => from === 'phone' && commandNow ? { command: commandNow } : {}
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
     const mine = saved.run?.id, claude = await deps.find('claude'), version = claude === null ? '' : await versionOf(claude), tells = knowsFailure(version)
+    const paid = await pays.key()
     const r = saved.run
     if (r?.id !== mine) throw new UserError('Ez a feladat közben véget ért.')
     if (!claude || !panels || !gate || !r) throw new UserError('A Claude Code nem található ezen a gépen.')
@@ -508,13 +519,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
     put('system.txt', o.system)
     put('task.txt', noFiles(o.task))
-    put('start.sh', launchScript({ claude, dir, name: agent.name, flags: brainFlags(r.brain ?? saved.brain, version) }))
+    const brain = r.brain ?? saved.brain, flags = brainFlags(brain, version)
+    put('start.sh', launchScript({ claude, dir, name: agent.name, ...(paid ? { flags: servedFlags(flags, brain), before: pays.script(dir, paid) } : { flags }) }))
     saved = { ...saved, keys: { ...saved.keys, [agent.id]: key } }
     live.delete(agent.id)
     liveOf(agent.id)
     starts.delete(agent.id)
-    patch({ agents: [...r.agents, agent] })
-    if (agent.id !== BLUE_ID) tasks.start({ agent: agent.id, kind: 'webshop', name: agent.name, program: 'Claude Code', account: setupOf(teamEnv(process.env).CLAUDE_CONFIG_DIR ?? '').account ?? null, project: r.shop, own: true })
+    patch({ agents: [...r.agents, agent], ...(agent.id === BLUE_ID && (paid || r.credits) ? { credits: paid ? true as const : undefined } : {}) })
+    if (agent.id !== BLUE_ID) tasks.start({ agent: agent.id, kind: 'webshop', name: agent.name, program: 'Claude Code', account: paid ? null : setupOf(teamEnv(process.env).CLAUDE_CONFIG_DIR ?? '').account ?? null, project: r.shop, own: true })
     handed = true
     const panel = { cwd: work, script: path.join(dir, 'start.sh'), name: agent.page ? `${agent.name} (${agent.page})` : agent.name }
     try {
@@ -523,6 +535,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!now || now.state === 'stopped') { await panels?.close(pane); throw new Error('stopped while it was starting') }
       patchAgent(agent.id, { pane })
     } catch (err) {
+      pays.unused(dir)
       forgetKey(agent.id)
       patch({ agents: (run()?.agents ?? []).filter((a) => a.id !== agent.id) })
       tasks.over(agent.id, 'failed')
@@ -616,7 +629,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       at = statSync(file).mtimeMs
       if (at <= l.answeredAt) return
       const json = readFileSync(file, 'utf8')
-      error = turnError(json)
+      error = r.credits ? pays.turn(json) : turnError(json)
+      if (r.credits) deps.credits?.spent()
       text = error === null ? lastWords(json) : ''
       if (error !== null) main.log('blue: turn failed', error)
     } catch { return }
@@ -666,7 +680,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     l.silentAt = now()
     const screen = await panels.read(a.pane, 40).catch(() => null)
     if (screen === null || live.get(a.id) !== l || !mine()) return
-    const seen = retrying(screen)
+    const seen = retrying(screen, run()?.credits)
     // A lower attempt: it had an answer meanwhile, and lost the next one.
     if (!seen || (seen.attempt && l.retry && seen.attempt < l.retry.attempt)) l.retry = undefined
     if (!seen) return
@@ -1043,7 +1057,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (!folder.startsWith(realpathSync.native(atHome('~/')) + path.sep) || !statSync(folder).isDirectory()) return refused('Give a folder inside the owner\'s home.')
       }
       const [state, profiles] = await Promise.all([p.state(folder), args.profiles === true ? p.profiles() : undefined])
-      return ok({ ...state, ...await accountsLeft(state.accounts), ...(anyAccount() ? { otherAccounts: ANY_ACCOUNT.trim() } : {}), ...(profiles ? { profiles } : {}) })
+      return ok({ ...state, ...await accountsLeft(state.accounts), ...(pays.on() ? { credits: CREDITS_TOLD } : anyAccount() ? { otherAccounts: ANY_ACCOUNT.trim() } : {}), ...(profiles ? { profiles } : {}) })
     }
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
     if (name === 'read_machine') return ok(await m.read(args.id))
@@ -1227,6 +1241,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     const chosen = await accountFor(kind, named)
     const { account } = chosen
+    /** Away from the credits the owner chose, or to an account they have not opened to BLUE: only with their yes to this very start. */
+    const askAccount = !!account && (!anyAccount() || pays.on())
     const room = await roomFor(kind, 0, false, account)
     if (!room.ok) return refused(room.elsewhere ? `${room.told} ${room.elsewhere}` : room.told)
     // A work tree of its own is shared with nobody.
@@ -1238,7 +1254,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const title = `Új ügynök indítása: ${name}`
     const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${saved.machineFree && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
-      ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), { label: 'Feladat', value: task }]
+      ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), ...(kind === 'claude' && pays.on() ? [{ label: PAYS, value: payer(!!(account || profile)) }] : []), { label: 'Feladat', value: task }]
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
@@ -1281,7 +1297,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}.${inFolder ? ` ${noTree(stands)?.line ?? ''} ${DIRECT_TOLD}`.replace(/ +/g, ' ') : ''} You will be told once when it stops working; do not poll.`
     // A rule of the owner covers a plain start only, one in the owner's own folder that BLUE wants there never, and none where git did not say how it stands.
-    }), asked || direct || profile || (account && !anyAccount()) || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { masks: true, title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, profile || (account && !anyAccount()) ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
+    }), asked || direct || profile || askAccount || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { masks: true, title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, profile || askAccount ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
   }
 
   // ── Terminals ───────────────────────────────────────────────────────────
@@ -1500,7 +1516,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }).join('')
     const late = steps.some((s) => s.after) ? ' A későbbi indításokra az igened legfeljebb 12 órán át szól, és telefonos üzenet vagy bolti adat után újra megkérdezlek.' : ''
     const blind = unseen ? ' A már nyitott Claude-panelekről nem látszik, melyik Claude-fiókkal futnak.' : ''
-    const other = anyAccount() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Amelyik Claude-fiók kerete fogytán van, ahelyett a lépés egy másik, bejelentkezett fiókoddal indul: ezt a beállításokban engedted.' : ''
+    const other = pays.on() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Az új Claude-ügynökök Haszno-kreditből dolgoznak. Amelyik lépésnél másik Claude-fiók szerepel, az a saját előfizetésedből megy.' : anyAccount() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Amelyik Claude-fiók kerete fogytán van, ahelyett a lépés egy másik, bejelentkezett fiókoddal indul: ezt a beállításokban engedted.' : ''
     const heading = `Terv ${steps.length} ügynökkel: ${title}`
     const fresh = steps.length - targets.size
     const why = !targets.size ? 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
@@ -1728,6 +1744,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     for (const [i, a] of all.entries()) { const never = noTree(stands[i]); if (never) return refused(`${a.name}: ${never.line} Nobody can write there in a workflow: use start_machine without ownTree for that one.`) }
     const left = stands.some((s) => s?.dirty)
     // Only the plan counts here: the program itself waits while memory is short.
+    // These are started by a program of its own, which knows the owner's account only.
+    if (paid && pays.on()) return refused('The owner lets you work on Haszno credits, and the claude agents of a workflow would use the owner\'s own Claude plan. Leave out claude, so that they run on the free models, or use start_machine or propose_plan.')
     if (paid) { const room = await limits.mayStart('claude', 0, true); if (!room.ok) return refused(`${room.told} Leave out claude, so that they run on the free models.`) }
     if (era !== began) throw new UserError(GONE)
     const title = `${ask.phases.length > 1 ? 'Munkafolyamat' : 'Raj'} ${all.length} ügynökkel: ${ask.title}`
@@ -2045,14 +2063,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return { defaultAccount: left(main?.windows.length ? main : usage.get('default')), accounts: withUsage(known as Account[], usage).map(({ usage: u, ...a }) => ({ ...a, ...left(u) })) }
   }
   const limits = createLimits({
-    usage: () => deps.usage?.() ?? [],
+    // On credits what is left of the owner's own plan holds nothing back.
+    usage: async () => { const all = await deps.usage?.() ?? []; return pays.on() ? all.filter((u) => u.provider !== 'claude') : all },
     async accounts() {
       // They are of use to the agents of the computer only.
       const known = mayLeaveShop() ? await (await programs()).accountFacts() : []
       return known.length ? withUsage(known, await usageOf()) : []
     },
     // Who has one account only needs no question to Haszno.
-    reported: async () => mayLeaveShop() && (await programs()).accounts().length ? (await usageOf()).get('default') : undefined,
+    reported: async () => !pays.on() && mayLeaveShop() && (await programs()).accounts().length ? (await usageOf()).get('default') : undefined,
     running: atWork,
     hasWorker: async () => !!await deps.find('fcc-worker'),
     freeMemory: deps.freeMemory,
@@ -2073,7 +2092,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Agents whose start is under way: they are on no list yet. */
   const openings = new Set<Promise<MachineAgent>>()
   function openIn(...o: Parameters<typeof works.open>): Promise<MachineAgent> {
-    const job = works.open(...o)
+    const [m, what, ...rest] = o
+    const job = pays.on() ? pays.agent(what).then((credit) => credit ? works.open(m, { ...what, credit }, ...rest).finally(credit.over) : works.open(m, what, ...rest)) : works.open(...o)
     openings.add(job)
     const over = (): void => { openings.delete(job) }
     job.then(over, over)
@@ -3663,6 +3683,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       saved = { ...saved, past: [...saved.past, { ...done, ...(r.account || !saved.account ? {} : { account: saved.account }) }].slice(-20) }
     }
     saved = { ...saved, run: null, keys: {}, account: null }
+    if (r?.credits) deps.credits?.spent()
     if (r && madeDrafts(r)) void keeper.look(true).catch((err) => main.log('blue: digest', err))
     pictures.keepRuns(saved.past.map((x) => x.id))
     files.keepRuns(saved.past.map((x) => x.id))
@@ -3858,6 +3879,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     starting = true
     cancelled = false
     try {
+      await pays.ready()
       mkdirSync(work, { recursive: true, mode: 0o700 })
       // Claude Code asks for trust in the whole repository around its folder, and a home folder may be one. With a repository
       // of its own the question is about this empty folder alone.
@@ -4155,6 +4177,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** What the status line of BLUE's own Claude Code said last, or what the app has from the terminals: whichever is newer. */
   const blueUsage = async (r: BlueRun): Promise<ProviderUsage | undefined> => {
+    if (r.credits) return undefined
     const file = path.join(dirOf(r.id, BLUE_ID), 'status.json')
     return newestUsage(parseClaudeUsage(await readNote(file, 'utf8').catch(() => ''), await stat(file).then((s) => s.mtime.toISOString(), () => '')), (await deps.usage?.())?.find((u) => u.provider === 'claude'))
   }
@@ -4205,7 +4228,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const messages = r ? codeMessages(r) : []
       const prompts = r && !shut && !starting && state !== 'running' && !asks.length && !starts.size ? r.prompts ?? [] : []
       return {
-        run: r?.id ?? null, state, shop, messages, context: context && before?.id === r?.id ? context : null,
+        run: r?.id ?? null, state, shop, messages, ...((r ? r.credits : pays.on()) ? { credits: true as const } : {}), context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
         ...(prompts.length ? { prompts } : {}), brain: { ...(r?.brain ? { now: r.brain } : {}), next: saved.brain },
         steps: !r ? [] : steps.map(({ at, from, tool, state: how, input, output }) => ({ at, from: from === BLUE_ID ? 'BLUE' : nameIn(r.agents.find((a) => a.id === from)), tool, state: how, ...(input && !shut ? { input: stepWords(visible(input)).slice(0, 600) } : {}), ...(output && !shut ? { output: stepWords(visible(output)).slice(0, 1500) } : {}) })),
@@ -4612,12 +4635,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const claude = await deps.find('claude')
     if (!claude) throw new Error('no claude')
     mkdirSync(work, { recursive: true, mode: 0o700 })
-    const env = teamEnv(process.env)
+    const paid = await pays.key(), env = paid ? pays.env(teamEnv(process.env), paid) : teamEnv(process.env)
     return new Promise((resolve, reject) => {
-      const child = execFile(claude, ['-p', '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
+      const child = execFile(claude, ['-p', ...(paid ? ['--model', servedModel(saved.brain)] : []), '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
         { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => {
         const { text, use } = thoughtOf(out)
         spending.thought(whose, use)
+        if (paid) deps.credits?.spent()
+        if (paid && err) pays.thought(text)
         if (err) reject(new Error(`claude: ${err.code ?? err.signal ?? 'failed'}`)); else resolve(text)
       })
       child.stdin?.on('error', () => undefined)
@@ -4639,6 +4664,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, machineAccounts: on === true && saved.machine ? phoneKey() : null }
     changed()
   })
+  main.handle('blue.credits', async (on): Promise<void> => { await ready; await pays.set(on === true) })
   main.handle('blue.machineAnswers', async (on): Promise<void> => {
     await ready
     saved = { ...saved, machineAnswers: on === true && saved.machine }
@@ -5317,6 +5343,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dispose() {
       if (!disposed) saveNow()
       disposed = true
+      pays.dispose()
       // Saved as running: the next start tells BLUE that it was cut off.
       thinkingUp?.abort()
       flows.leave()

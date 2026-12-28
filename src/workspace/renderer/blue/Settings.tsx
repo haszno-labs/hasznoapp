@@ -13,6 +13,7 @@ import { Qr } from './Qr'
 import { followKept, toKeep } from './notes'
 import { Levels, More } from './Levels'
 import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
+import { PayerChoice } from './Credits'
 import { Btn, CopyLine, IconBtn, Switch, type OnError } from './parts'
 import { FixSites } from './FixSites'
 import { SpentSums } from './Spent'
@@ -27,6 +28,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
       <div className="min-h-0 divide-y divide-border overflow-y-auto px-5">
         {state.goalsLoaded && <LoadedGoals key={state.goalsLoaded} text={state.goalsLoaded} now={state.goals} onError={onError} />}
         {state.supported && <Levels state={state} onError={onError} />}
+        {state.supported && <PayerChoice state={state} onError={onError} />}
         {state.supported && <Thinking state={state} onError={onError} />}
         {state.supported && <MachineSwitch state={state} onError={onError} />}
         <Reconnect state={state} onError={onError} />
@@ -34,7 +36,7 @@ export function Settings({ state, shop, onClose, onError }: { state: BlueState; 
         <FixSites list={state.sites ?? []} onError={onError} />
         <label className="flex cursor-pointer items-start gap-4 py-4">
           <span className="min-w-0 flex-1"><span className="font-medium">Reggeli átnézés</span>
-            <span className="mt-1 block text-muted-foreground">BLUE minden reggel magától átnézi (holnaptól, a Claude-keretedből, ha fut az app)</span></span>
+            <span className="mt-1 block text-muted-foreground">BLUE minden reggel magától átnézi (holnaptól, a {state.credits?.on ? 'Haszno-kreditedből' : 'Claude-keretedből'}, ha fut az app)</span></span>
           <Switch checked={state.daily} disabled={!state.supported} onChange={(e) => void api.blue.daily(e.target.checked, shop).catch(onError)} />
         </label>
         <label className="flex cursor-pointer items-start gap-4 py-4">
@@ -82,10 +84,10 @@ function Thinking({ state, onError }: { state: BlueState; onError: OnError }) {
     </div>
     <Choice label="Modell" name="model" value={model} options={MODELS} words={MODEL_WORD} best={RECOMMENDED.model} onChange={(m) => set({ model: m, effort })} />
     {model === 'own'
-      ? <p className="text-muted-foreground">BLUE azzal a modellel és erősséggel indul, amelyet a Claude Code a fiókodhoz magától választ.</p>
+      ? <p className="text-muted-foreground">{state.credits?.on ? 'Haszno-kredittel ilyenkor az ajánlott modellel indul.' : 'BLUE azzal a modellel és erősséggel indul, amelyet a Claude Code a fiókodhoz magától választ.'}</p>
       : <>
         <Choice label="Mennyit gondolkodjon" name="effort" value={effort} options={EFFORTS} words={EFFORT_WORD} best={RECOMMENDED.effort} onChange={(e) => set({ model, effort: e })} />
-        <p className="text-muted-foreground">Minél magasabb, annál alaposabb, de lassabb is, és hamarabb fogy tőle a Claude-kereted.</p>
+        <p className="text-muted-foreground">Minél magasabb, annál alaposabb, de lassabb is, és hamarabb fogy tőle a {state.credits?.on ? 'kredited' : 'Claude-kereted'}.</p>
       </>}
   </section>
 }

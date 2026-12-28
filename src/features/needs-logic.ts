@@ -66,13 +66,14 @@ function tmuxRow({ blue, manager, platform }: NeedsInput): NeedRow {
 
 function claudeRows({ blue, claude }: NeedsInput): NeedRow[] {
   const row = { id: 'claude', title: 'Claude Code' }
-  if (!blue.claude) return [{ ...row, state: 'todo', command: CLAUDE_INSTALL, text: 'BLUE és a csapata a saját Claude-előfizetéseddel dolgozik. Ezzel telepítheted a terminálban:' }]
+  if (!blue.claude) return [{ ...row, state: 'todo', command: CLAUDE_INSTALL, text: `BLUE és a csapata ezzel dolgozik, ${blue.credits?.on ? 'Haszno-kreditből' : 'a saját Claude-előfizetéseddel vagy Haszno-kreditből'}. Így telepítheted a terminálban:` }]
   const { version, signedIn } = claude
   return [
     version === null ? { ...row, state: 'unsure', text: 'Megvan, de nem mondta meg a verzióját.' }
       : knowsFailure(version) ? { ...row, state: 'ok', text: `Megvan, ${version}.` }
       : { ...row, state: 'extra', command: 'claude update', text: `Megvan, de régi (${version}). Ezzel BLUE nem veszi észre, ha a Claude hibával megáll. Így frissítheted:` },
     signedIn ? { id: 'claude-login', title: 'Belépés a Claude Code-ba', state: 'ok', text: 'Be vagy lépve.' }
+      : blue.credits?.on ? { id: 'claude-login', title: 'Belépés a Claude Code-ba', state: 'ok', text: 'Nem kell hozzá: BLUE Haszno-kredittel dolgozik.' }
       : { id: 'claude-login', title: 'Belépés a Claude Code-ba', state: signedIn === null ? 'unsure' : 'todo', command: 'claude auth login',
         text: signedIn === null ? 'Nem derült ki, be vagy-e lépve. Ha BLUE nem indul el, lépj be ezzel:' : 'Nem vagy belépve. Ezzel tudsz, a böngésződben:' }
   ]

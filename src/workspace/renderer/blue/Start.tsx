@@ -6,6 +6,7 @@ import { api } from '../api'
 import { cx } from '../shell/ui'
 import { BlueMark, moodOf } from './BlueMark'
 import { COLUMN } from './Conversation'
+import { CreditTrouble } from './Credits'
 import { Digest } from './Digest'
 import { Today } from './Inbox'
 import { firstScreen } from './notes'
@@ -85,6 +86,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
           {/* The window lists all of it at once, with the commands of this computer. */}
           <Btn quiet className="mt-3" onClick={() => void api.needs().catch(onError)}>Mi hiányzik még?</Btn>
         </div>}
+        <CreditTrouble state={state} onError={onError} />
         <div>
           <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
           <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4} commands={() => api.blue.commands(null)}
