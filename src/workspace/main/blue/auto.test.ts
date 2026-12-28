@@ -45,6 +45,9 @@ symlinkSync(path.join(folder, '.env'), path.join(folder, 'adat.txt'))
 test.after(() => rmSync(box, { recursive: true, force: true }))
 const goes = (command: string, where = folder): boolean => lookBoth(command, where).clear === true
 
+/** On macOS sed -i takes the next word for the end of a name: there it is asked. */
+const macAsks = (c: string): boolean => process.platform === 'darwin' && /\bsed -i /.test(c)
+
 const FREE = [
   'git grep -n foo',
   'find src -name \'*.ts\' -print0 | xargs -0 -n 1 ls -l',
@@ -122,7 +125,7 @@ const ASKED = [
 ]
 
 test('everyday work goes: looking, testing, building, committing, and the newest main into a branch of work', () => {
-  assert.deepEqual(FREE.filter((c) => !goes(c) || !plainText(c)), CAN ? [] : FREE)
+  assert.deepEqual(FREE.filter((c) => !goes(c) || !plainText(c)), CAN ? FREE.filter(macAsks) : FREE)
 })
 test('what is the owner\'s, what hides something and what is not known is asked', () => {
   assert.deepEqual(ASKED.filter((c) => goes(c) && plainText(c)), [])

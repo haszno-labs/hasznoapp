@@ -46,8 +46,8 @@ const SOURCE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kts?|swift|dart|vue|svelt
 const TEXTS = /\/(?:locales?|i18n|translations?)\/.*\.json$/i
 /** A copy of a file is as private as the file. */
 const COPY = /(?:~|[-._ ](?:(?:backup|bak|old|orig|save|copy|sw[op])\d*|\d+))+$/i
-/** Of the computer itself: what says nothing about anybody. */
-const PUBLIC = /^\/(?:usr|opt|bin|lib|Applications)(?:\/|$)|^\/etc(?:\/(?:passwd|group|hosts|hostname|os-release|lsb-release|debian_version|issue|timezone|resolv\.conf|shells))?$|^\/$/
+/** Of the computer itself: what says nothing about anybody. On macOS /etc is a link to /private/etc. */
+const PUBLIC = /^\/(?:usr|opt|bin|lib|Applications)(?:\/|$)|^(?:\/private)?\/etc(?:\/(?:passwd|group|hosts|hostname|os-release|lsb-release|debian_version|issue|timezone|resolv\.conf|shells))?$|^\/$/
 /** In the folder for temporary files: where other programs meet. */
 const MEETS = /^\/(?:tmux|ssh|systemd|snap|com\.apple|\.)[^/]*|\.(?:lock|pid|sock|socket)$/
 /** By its name it holds tests. */

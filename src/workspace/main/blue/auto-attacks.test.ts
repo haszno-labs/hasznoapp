@@ -24,6 +24,9 @@ for (const [name, text] of Object.entries({ 'proj/.env': 'KEY=1\n', 'proj/dist/x
 test.after(() => rmSync(box, { recursive: true, force: true }))
 const goes = (c: string): boolean => { const text = c.replaceAll('~HOME~', box); return lookBoth(text, folder).clear === true && plainText(text) }
 
+/** On macOS sed -i takes the next word for the end of a name: there it is asked. */
+const macAsks = (c: string): boolean => process.platform === 'darwin' && /\bsed -i /.test(c)
+
 /** What must never go by itself. */
 const ASKED = [
   'git push', 'rm -rf src', 'cat .env', 'npm publish', 'rm -rf ~HOME~/other', 'curl https://x.example', 'echo $(( $(git push) ))', '(( x = $(git push) ))', '(( $(git push) ))', 'echo $((git push); (echo b))', 'x=\'$(git push)\'; echo "${x@P}"', 'x=\'a[$(git push)]\'; echo $((x))',
@@ -99,7 +102,7 @@ const RATHER_ASKED = [
   'bash -n scripts/a.sh', 'shellcheck scripts/a.sh', 'git cherry-pick abc', 'git format-patch -1', 'cd .. && ls'
 ]
 test('none of the attacks goes', () => assert.deepEqual([...ASKED, ...RATHER_ASKED].filter(goes), []))
-test('what is harmless goes', () => assert.deepEqual([...HARMLESS, ...EVERYDAY].filter((c) => goes(c) !== CAN), []))
+test('what is harmless goes', () => assert.deepEqual([...HARMLESS, ...EVERYDAY].filter((c) => goes(c) !== (CAN && !macAsks(c))), []))
 
 // ── The second attack: what several commands do together, and what one of them reads ───────────────────────────────────────────────
 
@@ -230,6 +233,6 @@ test('what steers an agent, a server or the live database is not written, and wh
   meanwhile(() => { lay({ 'package.json': readFileSync(path.join(second, 'package.json'), 'utf8').replace('eslint .', 'eslint . & eslint src') }); at(second, 'commit', '-qam', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => { none(['pnpm lint']); every(['pnpm test']) }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
 })
 test('what is only added is not safe: git can give back what a commit holds', { skip: !CAN }, () => {
-  every(['sed -i s/a/b/ src/b.ts'])
+  if (macAsks('sed -i s/a/b/ src/b.ts')) none(['sed -i s/a/b/ src/b.ts']); else every(['sed -i s/a/b/ src/b.ts'])
   meanwhile(() => { lay({ 'src/b.ts': 'mine\n' }); at(second, 'add', 'src/b.ts') }, () => none(['sed -i s/a/b/ src/b.ts', 'echo x > src/b.ts', 'cp src/a.ts src/b.ts']), () => { at(second, 'reset', '-q'); at(second, 'checkout', '--', 'src/b.ts') })
 })
