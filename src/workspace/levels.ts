@@ -32,6 +32,7 @@ export const STAYS = 'Nem változik: a telefonos elérés, a reggeli átnézés,
 
 /** „Automata mód” in full, the same words wherever the owner says yes to it: what goes without them, what never does, and what it cannot see. */
 export const AUTO_FREE = 'Lefuttatja azt a parancsot, amelyet az app teljesen végignézett, és nem talált benne semmit, ami a te döntésed. A többi ügynöknek az ilyen parancsra egyszeri igent ad, akkor is, ha BLUE épp nem dolgozik, felel a hétköznapi kérdésükre, és nemet is mondhat nekik. Ügynököt indít, megállít, szüneteltet és bezár, és üzen nekik.'
+export const AUTO_WHEN = 'Saját parancsot csak akkor futtat, ha a „Terminált is használhat” is be van kapcsolva. Telefonos feladatnál csak akkor nem kérdez, ha a „Telefonról is irányíthatja a gépet” is be van kapcsolva.'
 export const AUTO_ASKED = 'Törlés (a build és az ideiglenes fájlok kivételével), kód feltöltése, beolvasztás a mainbe, közzététel, pénz és kredit, rendelés, levél, kulcsok, telepítés és letöltés, módosítás a Hasznóban, és minden, amit az app nem ismer vagy nem tudott végignézni.'
 export const AUTO_LIMIT = 'Egy projekt tesztjei és buildje a projekt saját kódját futtatják, amelyet az ügynök talán épp most írt: abba az app nem lát bele.'
 
@@ -41,7 +42,7 @@ const ROWS: readonly { key: keyof Switches; name: string; on: string; off: strin
   { key: 'machine', name: 'Egész gép', on: 'Látja a géped Claude- és Codex-paneleit, üzenhet nekik, és újat indíthat.', off: 'A géped többi ügynökét nem látja, és nem éri el.' },
   { key: 'machineFree', name: 'Kérdezés nélkül irányíthat', on: 'Magától indít külön munkafában, megállít és üzen. Skillnél, telefonos üzenet, bolti adat és terv után így is kérdez. Az ügynökök is csak a legsúlyosabb parancsok előtt állnak meg.', off: 'Minden indítást, megállítást és üzenetet te hagysz jóvá.' },
   { key: 'machineTerminal', name: 'Terminált is használhat', on: 'Látja a terminálablakaidat, és parancsot kérhet. Mindegyiket te hagyod jóvá, hacsak az Automata mód át nem engedi.', off: 'A terminálablakaidat nem látja, parancsot nem kérhet.' },
-  { key: 'machineAuto', name: 'Automata mód', on: `Kérdezés nélkül, telefonos feladatnál is: ${AUTO_FREE} Mindig megkérdez: ${AUTO_ASKED} ${AUTO_LIMIT}`, off: 'Minden parancsot és engedélykérést te hagysz jóvá.' },
+  { key: 'machineAuto', name: 'Automata mód', on: `Kérdezés nélkül: ${AUTO_FREE} ${AUTO_WHEN} Mindig megkérdez: ${AUTO_ASKED} ${AUTO_LIMIT}`, off: 'Minden parancsot és engedélykérést te hagysz jóvá.' },
   { key: 'machineAccounts', name: 'Másik Claude-fiókodat is használhatja', on: 'Ha fogytán a keret, kérdezés nélkül másik fiókoddal indít.', off: 'Másik fiókodhoz a te igened kell.' },
   { key: 'machineAnswers', name: 'Válaszol az ügynökök kérdéseire', on: 'Egy perc után helyetted felel, a céljaid szerint.', off: 'Az ügynökeid kérdései rád várnak.' },
   { key: 'machinePhone', name: 'Telefonról is irányíthatja a gépet', on: 'A telefonos üzeneteid után is látja és vezeti a gépedet.', off: 'Telefonos üzenet után a gépedhez nem nyúl.' },

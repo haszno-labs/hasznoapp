@@ -225,7 +225,7 @@ test('switched off while the agent is being answered, nothing is pressed', { ski
   assert.deepEqual(r.did('choose'), [])
 }))
 
-test('switched off a moment before, nothing is typed, stopped, closed or paused', { skip }, async (t) => {
+test('switched off a moment before, nothing is typed, stopped or closed', { skip }, async (t) => {
   const acts: [string, string, (r: Rig) => Promise<{ isError?: boolean }>][] = [
     ['send', 'typing', (r) => r.tool('message_machine', { id: ONE, text: 'Nézd meg a tesztet is.' })],
     ['interrupt', 'hold', (r) => r.tool('interrupt_machine', { id: ONE })],
@@ -245,6 +245,29 @@ test('switched off a moment before, nothing is typed, stopped, closed or paused'
     go()
     assert.equal((await doing).isError === true, off)
     assert.deepEqual([(await r.asks()).length, r.did(name).length - r.did('unsent').length], [0, off ? 0 : 1])
+    await r.call('blue.phone', false)
+  }))
+})
+
+test('switched off while the agent browser is being looked at, nothing is said there and nothing is paused', { skip }, async (t) => {
+  const acts: [string, (r: Rig) => Promise<{ isError?: boolean }>][] = [
+    ['say', (r) => r.tool('message_browser', { id: 1, text: 'Nézd meg a kosarat is.' })],
+    ['pause', (r) => r.tool('pause_browser', { id: 1, pause: true })]
+  ]
+  for (const [name, act] of acts) for (const off of [false, true]) await t.test(`${name}, ${off ? 'off' : 'on'}`, (t) => rig(t, false, async (r) => {
+    const at = (name: string): string => path.join(r.box, name)
+    writeFileSync(at('spaces.json'), JSON.stringify({ spaces: [{ id: 1, name: 'bolt', ownership: 'agent' }] }))
+    r.knobs.ego = true
+    await phoned(t, r)
+    await r.call('blue.machinePhone', true)
+    await on(r, false)
+    writeFileSync(at('slow'), '')
+    const doing = act(r)
+    await until(t, () => existsSync(at('looking')))
+    if (off) await r.call('blue.machineAuto', false)
+    rmSync(at('slower'))
+    assert.equal((await doing).isError === true, off)
+    assert.deepEqual([(await r.asks()).length, existsSync(at('told-browser')) ? readFileSync(at('told-browser'), 'utf8') : ''], [0, off ? '' : `${name}\n`])
     await r.call('blue.phone', false)
   }))
 })
@@ -285,6 +308,54 @@ test('off that cannot be written holds until a restart, and nobody is told that 
   assert.equal(parseSaved(readFileSync(path.join(r.box, 'blue', 'state.json'), 'utf8')).machineAuto, false)
   await r.call('blue.phone', false)
 }))
+
+test('„Egész gép” off, or a lower level, that cannot be written is told, and written it holds after a restart', { skip }, async (t) => {
+  const offs: [string, (r: Rig) => Promise<unknown>, RegExp][] = [
+    ['machine', (r) => r.call('blue.machine', false, false), /Egész gép.*ki van kapcsolva.*nem tudta elmenteni/],
+    ['free', (r) => r.call('blue.machine', true, false), /Kérdezés nélkül irányíthat.*ki van kapcsolva.*nem tudta elmenteni/],
+    ['ask', (r) => r.call('blue.level', 'ask'), /A szint most .*nem tudta elmenteni.*a régi szint jöhet vissza/],
+    ['look', (r) => r.call('blue.level', 'look'), /A szint most .*nem tudta elmenteni.*a régi szint jöhet vissza/]
+  ]
+  for (const [name, off, told] of offs) await t.test(name, (t) => rig(t, true, async (r) => {
+    await on(r)
+    const file = path.join(r.box, 'blue', 'state.json'), block = `${file}.last`
+    const kept = () => { const s = parseSaved(readFileSync(file, 'utf8')); return [s.machine, s.machineFree, s.machineAuto] }
+    await until(t, () => kept()[2] === true)
+    // Neither way of writing works: a folder stands where each would write first.
+    mkdirSync(block)
+    mkdirSync(`${file}.tmp`)
+    await assert.rejects(off(r), told)
+    assert.deepEqual(kept(), [true, true, true])
+    const { machine, machineFree, machineAuto } = await r.state()
+    assert.deepEqual([machine, machineFree, machineAuto], [name === 'free', false, name === 'free'])
+    for (const d of [block, `${file}.tmp`]) rmSync(d, { recursive: true })
+    const again = off(r)
+    // At once: nothing that waits for the disk can have run by now.
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    assert.deepEqual(kept(), [machine, machineFree, machineAuto])
+    await again
+    await r.restart()
+    const after = await r.state()
+    assert.deepEqual([after.machine, after.machineFree, after.machineAuto], [machine, machineFree, machineAuto])
+  }))
+})
+
+test('what could not be written is written by itself once there is room', { skip }, (t) => {
+  mockClock(t)
+  return rig(t, false, async (r) => {
+    await r.call('blue.machineAuto', true)
+    const file = path.join(r.box, 'blue', 'state.json'), kept = () => parseSaved(readFileSync(file, 'utf8')).machineAuto
+    await until(t, kept)
+    const blocks = [`${file}.last`, `${file}.tmp`]
+    for (const d of blocks) mkdirSync(d)
+    await assert.rejects(r.call('blue.machineAuto', false), /nem tudta elmenteni/)
+    await tick(t, 30_000)
+    assert.equal(kept(), true)
+    for (const d of blocks) rmSync(d, { recursive: true })
+    await tick(t, 30_000)
+    assert.equal(kept(), false)
+  })
+})
 
 test('the phone switches it on when it may lead the computer, and off always', { skip }, (t) => rig(t, false, async (r) => {
   await phoned(t, r)

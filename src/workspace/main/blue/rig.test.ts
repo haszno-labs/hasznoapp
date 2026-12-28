@@ -91,14 +91,19 @@ esac
   const ego = path.join(box, 'ego')
   writeFileSync(ego, `#!/bin/sh
 case "$*" in
-  'team list') cat '${box}/spaces.json' ;;
+  'team list')
+    # With \`slow\` the second look waits until \`slower\` is taken away.
+    if [ -f '${box}/slower' ]; then : > '${box}/looking'; while [ -f '${box}/slower' ]; do sleep 0.05; done
+    elif [ -f '${box}/slow' ]; then mv '${box}/slow' '${box}/slower'; fi
+    cat '${box}/spaces.json' ;;
   nodejs)
     script=$(cat)
     case "$script" in
       *'BLUE_TABS '*) cat '${box}/tabs' ;;
       *) printf '%s\\n' "$script" >> '${box}/scripts'; cat '${box}/shot' ;;
     esac ;;
-  'team say'*) [ ! -f '${box}/deaf' ] || { echo 'error: TITOK-cim' >&2; exit 1; }; echo '{}' ;;
+  'team pause'*|'team resume'*) echo "$2" >> '${box}/told-browser'; echo '{}' ;;
+  'team say'*) echo "$2" >> '${box}/told-browser'; [ ! -f '${box}/deaf' ] || { echo 'error: TITOK-cim' >&2; exit 1; }; echo '{}' ;;
   *) echo '{}' ;;
 esac
 `)

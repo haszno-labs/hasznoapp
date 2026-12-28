@@ -8,7 +8,7 @@ import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
-import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
+import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, AUTO_WHEN, LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
 import { LOST, REFUSE, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
@@ -465,8 +465,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       renameSync(`${file}.last`, file)
       stored = changes
       return true
-    } catch (err) { main.log('blue: save', err); return false }
+    } catch (err) {
+      main.log('blue: save', err)
+      // The disk may have room again before anything else changes.
+      saveAgain ??= setInterval(() => { if (disposed || saveNow()) { clearInterval(saveAgain); saveAgain = undefined } }, 30_000).unref()
+      return false
+    }
   }
+  let saveAgain: NodeJS.Timeout | undefined
+  /** What was switched off is off, but only until the app is started again. */
+  const OFF_NOT_KEPT = (what: string, back = 'megint be lehet kapcsolva'): string => `${what}, de az app nem tudta elmenteni: ha most újraindul, ${back}. Nézd meg, van-e szabad hely a gépen. Amíg az app fut, fél percenként újra megpróbálja.`
   function patch(p: Partial<BlueRun>): void {
     if (saved.run) saved = { ...saved, run: { ...saved.run, ...p } }
     changed()
@@ -4454,6 +4462,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (saved.run?.plan) saved = { ...saved, run: { ...saved.run, plan: null } }
     }
     changed()
+    // Off is on disk at once, or whoever switched it hears that it is not; the rest is done all the same.
+    const kept = saved.machineFree || saveNow()
     // An ego-browser from before `team` knows nothing of a chief; then BLUE only lacks the browser part.
     // One after the other, each with the switch as it is by then: a late grant must not outlive "off".
     await (appointing = appointing.then(async () => {
@@ -4462,6 +4472,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       changed()
     }))
     await applySwitch()
+    if (!kept) throw new UserError(OFF_NOT_KEPT(`${saved.machine ? 'A „Kérdezés nélkül irányíthat”' : 'Az „Egész gép”'} most ki van kapcsolva`))
   }
   main.handle('blue.machine', async (on, free): Promise<void> => { await ready; await setMachine(on === true, free === true) })
 
@@ -4820,7 +4831,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     saved = { ...saved, machineAuto: on && saved.machine }
     if (grant?.what === 'auto') grant = null
     changed()
-    if (!on && !saveNow()) throw new UserError('Az Automata mód most ki van kapcsolva, de az app nem tudta elmenteni: újraindítás után megint be lehet kapcsolva. Nézd meg, van-e szabad hely a gépen, és kapcsold ki újra.')
+    if (!on && !saveNow()) throw new UserError(OFF_NOT_KEPT('Az Automata mód most ki van kapcsolva'))
   }
   main.handle('blue.machineAuto', async (on): Promise<void> => { await ready; setAuto(on === true) })
   // ── The three levels (levels.ts) ────────────────────────────────────────
@@ -4843,12 +4854,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const theirs = before.machine && !next.machine ? machine().catch((err) => { main.log('blue: level', err); return null }) : null
     const switched = setMachine(next.machine, next.machineFree)
     switched.catch(() => undefined)
+    // The switches a level takes away must not come back either.
+    const kept = saveNow()
     // Whatever is chosen meanwhile: who works or starts at this moment is stopped.
     const under = [...openings], stopped = new Set<string>()
     const team = next.looksOnly && run() ? activeWorkers(run()!).map((a) => stopWorker(a).catch((err) => main.log('blue: level', err))) : []
     const m = await theirs
     if (m) await stopOwn(m, stopped)
-    await Promise.all([...team, switched])
+    await Promise.all([...team, switched.catch((err) => { if (kept) throw err })])
     if (m) {
       // What got its message in that very moment.
       if (latest()) await stopOwn(m, stopped)
@@ -4857,6 +4870,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     trace.outcome(entry, 'done')
     if (latest() && blueRuns()) void toldByApp(next.looksOnly ? 'A tulajdonos a „Csak néz” szintre állított: mostantól csak nézhetsz, válaszolhatsz és javasolhatsz. A csapatod leállt, a függő kéréseid lekerültek.' : `A tulajdonos a(z) „${LEVEL_WORD[level]}” szintre állított.${next.machine ? '' : ' A gép többi ügynökéhez most nem férsz hozzá.'}`)
+    if (!kept) throw new UserError(OFF_NOT_KEPT(`A szint most „${LEVEL_WORD[level]}”`, 'a régi szint jöhet vissza'))
   }
   /** What BLUE has started works for nobody any more: one Esc each, their panels stay open. */
   async function stopOwn(m: Machine, stopped: Set<string>): Promise<void> {
@@ -4926,7 +4940,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     id, title: 'Bekapcsolod az Automata módot?', risk: 'high',
     why: 'Valaki a gépeden futtatta ezt: blue auto on. Csak akkor mondj igent, ha te kérted.',
     details: [
-      { label: 'Amit BLUE kérdezés nélkül megtesz', value: `${AUTO_FREE} Telefonos feladatnál is. Bekapcsolva marad, amíg ki nem kapcsolod.` },
+      { label: 'Amit BLUE kérdezés nélkül megtesz', value: AUTO_FREE },
+      { label: 'Mikor', value: `${AUTO_WHEN} Bekapcsolva marad, amíg ki nem kapcsolod.` },
       { label: 'Amit mindig megkérdez', value: AUTO_ASKED },
       { label: 'Amit nem lát', value: AUTO_LIMIT },
       { label: 'Kikapcsolás', value: 'Az appban, a telefonon, vagy a gépen: blue auto off' }

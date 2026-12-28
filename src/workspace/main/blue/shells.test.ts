@@ -68,6 +68,9 @@ test('a command runs exactly as given in a panel of BLUE\'s own, and its end is 
     assert.equal(new Set(long).size, MAX_COMMANDS)
     await assert.rejects(m.runCommand({ command: 'true', folder: '~' }), /running already/)
     assert.deepEqual((await m.shells()).filter((s) => s.own).map((s) => s.ended), long.map(() => false))
+    // Stopped while it was being looked for: it runs on.
+    await assert.rejects(m.closeShell(long[0]!, () => false), /Stopped/)
+    assert.equal((await m.shells()).find((s) => s.id === long[0])?.ended, false)
     await m.closeShell(long[0])
     await assert.rejects(m.readShell(long[0]), /no such terminal/)
     await assert.rejects(m.closeShell(mine.id), /did not open/)

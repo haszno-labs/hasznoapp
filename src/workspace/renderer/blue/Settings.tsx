@@ -5,7 +5,7 @@ import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal, cx } from '../shell/ui'
 import { EFFORT_WORD, EFFORTS, MODEL_WORD, MODELS, RECOMMENDED, type Model } from '../../brain'
-import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, rowOn, rowsOf } from '../../levels'
+import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, AUTO_WHEN, rowOn, rowsOf } from '../../levels'
 import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
 import { phoneUrl } from '../../qr'
 import { look, onLook, setLook } from './look'
@@ -187,8 +187,7 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
           'A parancs külön panelben fut, a te ablakaidba BLUE nem ír. A következő beszélgetéstől él, a kikapcsolás azonnal.']}
         on={state.machineTerminal} onChange={(on) => void api.blue.machineTerminal(on).catch(onError)} />
       <Setting icon={<Zap />} name="Automata mód" line="BLUE nem vár rád ott, ahol az app maga is végignézte a parancsot, és nem talált benne semmit, ami a te döntésed."
-        points={[`Kérdezés nélkül, telefonos feladatnál is: ${AUTO_FREE}`,
-          !state.machineTerminal && 'Saját parancsot csak akkor futtat, ha fent a „Terminált is használhat” is be van kapcsolva.',
+        points={[`Kérdezés nélkül: ${AUTO_FREE}`, AUTO_WHEN,
           { lead: 'Mindig megkérdez:', text: `${AUTO_ASKED} Időzített feladatban, bolti adatok olvasása és más ügynök üzenete után is kérdez.` },
           { warn: true, text: `Ez biztonsági háló, nem garancia. ${AUTO_LIMIT} Ami így megy, azt a „Mire mondtál igent?” oldalon látod.` }]}
         on={state.machineAuto} onChange={(on) => on ? setSureAuto(true) : auto(false)} />
