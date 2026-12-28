@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { parsePrompt } from './machine'
 import { startAsk, wants } from './waiting'
 
 const RULE = '─'.repeat(40)
@@ -27,6 +28,18 @@ test('a prompt is a permission, with the command but without the choices', () =>
   assert.equal(w?.kind, 'permission')
   assert.match(w!.text, /git worktree remove \/x/)
   assert.doesNotMatch(w!.text, /Yes|esc to|munkamappát/)
+})
+
+test('the question our own hook makes Claude Code ask is a permission, with the reason in it, and can be answered', () => {
+  // Claude Code 2.1.358, in every mode alike.
+  const asked = ` Bash command\n Proba\n${'╌'.repeat(80)}\n rm a.txt\n${'╌'.repeat(80)}\n │ Hook PreToolUse:Bash requires confirmation for this command:\n │ BLUE védőhálója. Nem vonható vissza: Fájlt töröl, a lomtárba sem kerül. [settings]\n settings.json to update hooks\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n tab to amend · esc to cancel`
+  const shown = `● Letörlöm.\n${'─'.repeat(80)}\n${asked}`
+  const w = wants(shown)
+  assert.equal(w?.kind, 'permission')
+  assert.match(w!.text, /rm a\.txt\n.*\nBLUE védőhálója\. Nem vonható vissza: Fájlt töröl/)
+  const p = parsePrompt(shown, 'claude')
+  assert.deepEqual(p?.options, [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }])
+  assert.match(p!.text, /BLUE védőhálója/)
 })
 
 test('what the panel says about tools after the answer is left out', () => {

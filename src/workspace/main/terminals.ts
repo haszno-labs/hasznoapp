@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import type { IPty } from 'node-pty'
 import type { Activity, ProviderUsage, TerminalInfo, TerminalKind, WorkspaceMainContext, WorktreeLookup } from '../types'
 import { claudeSettings, outputActivity, parseActivity, parseClaudeUsage } from './agent-hooks'
+import { guardSettings, writeGuard } from './guard'
 import { launchArgs, parseSavedTerminals, stringifySavedTerminals, type SavedTerminal } from './session-state'
 
 const MAX_TERMINALS = 24
@@ -166,7 +167,8 @@ export function installTerminals(main: WorkspaceMainContext, lookup: () => Workt
     if (kind === 'claude' && !windows) {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       settingsFile = path.join(dir, 'settings.json')
-      writeFileSync(settingsFile, claudeSettings(dir, userStatusLine()), { mode: 0o600 })
+      const guard = writeGuard(main.userDataDir, main.log)
+      writeFileSync(settingsFile, claudeSettings(dir, userStatusLine(), guard ? guardSettings(guard.script) : {}), { mode: 0o600 })
     }
     const resume = !!o.resume && (kind === 'codex' || !!o.resume.sessionId)
     const newSessionId = kind === 'claude' ? o.resume?.sessionId ?? randomUUID() : null

@@ -19,6 +19,7 @@ import { allowCheck, allowRequest } from './permissions'
 import { installPreview } from './preview'
 import { installRaces } from './races'
 import { installRepos } from './repos'
+import { leaveGuard, writeGuard } from './guard'
 import { installTerminals } from './terminals'
 import { installUsage } from './usage'
 
@@ -86,6 +87,8 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   ipcMain.on('workspace:look.get', (e) => { e.returnValue = trusted(e) ? look : null })
   main.handle('help.needs', () => help?.needs())
 
+  // Also for the agents in tmux that were started before the app was.
+  writeGuard(userDataDir, ctx.log)
   const terminals = installTerminals(main, () => repos)
   const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
@@ -182,5 +185,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose() } }
+  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
 }

@@ -1,0 +1,71 @@
+// The sentences of the warnings on a command's card, the gravest first: in this order they stand on it, and what does not fit is left
+// out from the end. `stops`: before such a command an agent, too, has to ask its owner (danger-check.ts).
+import { LOST, WATCH } from '../../approvals'
+
+export interface Sentence { label: string; value: string; stops: boolean }
+const lost = (value: string): Sentence => ({ label: LOST, value, stops: true })
+const watch = (value: string, stops = false): Sentence => ({ label: WATCH, value, stops })
+
+export const SAYS = {
+  root: lost('A saját mappádat vagy az egész gépet törli, mindennel, ami benne van.'),
+  disk: lost('Lemezt, partíciót vagy lemezképet ír felül vagy formáz: ami rajta volt, elvész.'),
+  system: lost('A rendszer egyik mappáját törli: utána a gép vagy a programjai nem biztos, hogy működnek.'),
+  rights: lost('A saját mappád, a rendszer vagy az egész gép jogosultságait írja át: utána programok vagy a belépés is elromolhat, és a korábbi jogokat semmi nem őrzi meg.'),
+  history: lost('A git saját fájljait törli vagy írja át: a projekt egész előélete elveszhet.'),
+  host: lost('Egy másik gépen töröl vagy ír felül valamit, és lehet, hogy azt ott sem lehet visszahozni.'),
+  box: lost('Egy konténerben töröl vagy ír felül valamit, és lehet, hogy azt nem lehet visszahozni.'),
+  data: lost('Adatokat töröl egy adatbázisból.'),
+  shape: lost('Átírja egy adatbázis szerkezetét, és közben adatot is törölhet belőle.'),
+  remote: lost('Távoli rendszerből töröl, nem csak a gépedről.'),
+  docker: lost('Törli a Docker tárolt adatait, például egy adatbázis tartalmát.'),
+  rewrite: lost('Átírja a projekt egész előéletét: a régi commitok elveszhetnek.'),
+  push: lost('Felülírja, ami a távoli tárolóban (például a GitHubon) van: az ottani munka elveszhet.'),
+  unpush: lost('Ágat vagy címkét töröl a távoli tárolóból (például a GitHubról).'),
+  reset: lost('Eldobja a még nem commitolt módosításokat, és korábbi állapotba teszi vissza a fájlokat.'),
+  restore: lost('Eldobja a még nem commitolt módosításokat az érintett fájlokban.'),
+  clean: lost('Törli azokat a fájlokat, amelyeket a git még nem követ.'),
+  gitRm: lost('Törli a fájlokat a mappából, a nem commitolt módosításaikkal együtt.'),
+  branch: lost('Akkor is törli az ágat, ha a rajta lévő munka még nincs beolvasztva.'),
+  moved: lost('Máshová teszi át az ágat: ami csak rajta volt meg, elveszhet.'),
+  stash: lost('Törli a félretett (stash) módosításokat.'),
+  worktree: lost('Törli a munkafát, a nem commitolt módosításokkal együtt.'),
+  reflog: lost('Törli a git naplóját, amelyből az elveszett munkát vissza lehetne hozni.'),
+  abort: lost('Félbehagyja a megkezdett egyesítést (merge, rebase vagy hasonló), és eldobja, amit közben javítottál benne.'),
+  tag: lost('Címkét töröl a gitből.'),
+  shred: lost('Úgy semmisíti meg a fájlokat, hogy semmivel nem lehet visszahozni őket.'),
+  all: lost('Mindent töröl a megadott helyen, a lomtárba sem kerül.'),
+  some: lost('Töröl, de előre nem látszik, hogy pontosan mit.'),
+  find: lost('Egyszerre több fájlt töröl, a lomtárba sem kerülnek.'),
+  sync: lost('A célmappából törli mindazt, ami a forrásban nincs meg.'),
+  farSync: lost('A másik gép célmappájából törli mindazt, ami a forrásban nincs meg.'),
+  program: lost('Egy kis program fájlokat töröl vele, a lomtárba sem kerülnek.'),
+  timers: lost('Törli az összes időzített feladatodat a gépről.'),
+  bin: lost('Kiüríti a lomtárat.'),
+  empties: lost('Kiüríti a fájlt: a mostani tartalma elvész.'),
+  cuts: lost('Levágja egy fájl tartalmát: ami kimarad belőle, elvész.'),
+  file: lost('Fájlt töröl, a lomtárba sem kerül.'),
+  purge: lost('Programot távolít el a gépről, a beállításaival együtt.'),
+  publish: lost('Kiad egy csomagot a csomagtárba: onnan később csak korlátozottan vagy egyáltalán nem vonható vissza.'),
+  user: lost('Felhasználót töröl a gépről.'),
+  killAll: lost('Minden futó programodat leállítja: ami nincs elmentve, elvész.'),
+  general: lost('Törölhet vagy felülírhat valamit, és lehet, hogy azt utólag nem lehet visszahozni.'),
+  opens: watch('Hozzáférést nyithat a gépedhez egy másik gépről.', true),
+  fetched: watch('Az internetről letöltött programot futtat, amelyet előtte senki sem nézett meg.', true),
+  secret: watch('Titkos adathoz nyúl: olyan fájlhoz vagy címhez, amelyben kulcs vagy belépési adat szokott lenni.'),
+  sends: watch('Adatot küld ki a gépedről egy külső címre.'),
+  copies: watch('Fájlt másol a gépedről egy másik gépre.'),
+  unseen: watch('Menet közben letöltött vagy összerakott parancsot futtat, ezért előre nem látszik, mit csinál.'),
+  over: watch('Felülír egy meglévő fájlt: a mostani tartalma elvész.'),
+  swaps: watch('Lecseréli az összes időzített feladatodat a gépen.'),
+  removes: watch('Programot távolít el a gépről.'),
+  service: watch('Leállít vagy kikapcsol egy szolgáltatást a gépen.'),
+  power: watch('Leállítja vagy újraindítja a gépet, és vele minden futó programot és ügynököt.')
+} satisfies Record<string, Sentence>
+export type Says = keyof typeof SAYS
+export const GRAVITY = Object.keys(SAYS) as Says[]
+
+/** Nothing was found, and not everything could be looked at. */
+export const CANNOT = 'Nem tudtam ellenőrizni, hogy töröl vagy felülír-e valamit.'
+/** Beside what was found. */
+export const NOT_ALL = 'A parancs többi részét nem tudtam teljesen ellenőrizni.'
+export const MORE = 'És még mást is.'

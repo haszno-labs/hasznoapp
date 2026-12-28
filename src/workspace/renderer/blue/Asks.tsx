@@ -68,11 +68,12 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
   const view = ask.kind === 'message' ? { title: `Üzenet küldése: ${ask.to}`, why: 'BLUE üzenne egy másik ügynöknek a gépeden.', details: [{ label: 'Üzenet', value: ask.text }], high: false, at: '' }
     : { title: ask.title, why: covers ? ask.why.replace(COVERS, '').trim() : ask.why, details: ask.details, high: ask.risk === 'high', at: ask.kind === 'haszno' ? clock(ask.at) : '' }
   // What the app itself found in a command stands out; on every other card these labels are only words.
-  const found = ask.kind === 'machine' && ask.action === 'command' ? view.details.filter((d) => d.label === LOST || d.label === WATCH) : []
-  const details = view.details.filter((d) => !found.includes(d))
+  const command = ask.kind === 'machine' && ask.action === 'command' ? view.details[0] : undefined
+  const found = command ? view.details.filter((d) => d.label === LOST || d.label === WATCH) : []
+  const details = view.details.filter((d) => d !== command && !found.includes(d))
 
   return <article aria-label="Jóváhagyásra vár" onAnimationEnd={(e) => { if (e.target === e.currentTarget) setCall(false) }}
-    className={cx('flex min-h-0 max-h-[52vh] flex-col overflow-hidden rounded-xl bg-card ring-2', call && 'motion-safe:animate-call', steps || phases ? 'max-sm:max-h-[56dvh]' : 'max-sm:max-h-[38dvh]', view.high ? 'ring-destructive' : 'ring-identity')}>
+    className={cx('flex min-h-0 max-h-[52vh] flex-col overflow-hidden rounded-xl bg-card ring-2', call && 'motion-safe:animate-call', steps || phases || command ? 'max-sm:max-h-[56dvh]' : 'max-sm:max-h-[38dvh]', view.high ? 'ring-destructive' : 'ring-identity')}>
     <header className={cx('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs', view.high ? 'bg-destructive/15' : 'bg-identity/15')}>
       {view.high ? <span className="flex items-center gap-1.5 font-semibold text-destructive"><TriangleAlert aria-hidden className="size-4" />Magas kockázat</span>
         : <span className="font-semibold text-identity-fg">Jóváhagyásra vár</span>}
@@ -81,6 +82,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     </header>
     <div ref={body} onScroll={look} tabIndex={0} role="group" aria-label="A kérés részletei" className="min-h-0 overflow-y-auto px-4 py-2 [overflow-wrap:anywhere] sm:py-3">
       <h2 dir="auto" className="text-base font-semibold">{view.title}</h2>
+      {command && <pre dir="auto" aria-label={command.label} className="mt-2 rounded-lg bg-background px-3 py-2 font-mono leading-6 whitespace-pre-wrap text-foreground select-text">{command.value}</pre>}
       {found.length > 0 && <div className="mt-2 flex items-start gap-2 rounded-lg bg-destructive/15 px-3 py-2 leading-6 select-text">
         <TriangleAlert aria-hidden className="mt-1 size-4 shrink-0 text-destructive" />
         <div>{found.map((d) => <p key={d.label}><strong className="font-semibold text-destructive">{d.label}.</strong> {d.value}</p>)}</div>
@@ -90,7 +92,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
       {details.length > 0 && <dl className="mt-3 divide-y divide-border rounded-lg bg-background px-3 select-text">
         {details.map((d, i) => <div key={i} className="flex flex-wrap gap-x-3 gap-y-0.5 py-1.5">
           <dt className="w-32 shrink-0 text-muted-foreground">{d.label}</dt>
-          <dd dir="auto" className={cx('m-0 min-w-[180px] flex-1 whitespace-pre-wrap', ask.kind === 'machine' && ask.action === 'command' && i === 0 && 'font-mono text-foreground')}>{d.value}</dd>
+          <dd dir="auto" className="m-0 min-w-[180px] flex-1 whitespace-pre-wrap">{d.value}</dd>
         </div>)}
       </dl>}
       {steps && steps.length > 0 && <div className="mt-3"><Picture steps={steps} small /></div>}

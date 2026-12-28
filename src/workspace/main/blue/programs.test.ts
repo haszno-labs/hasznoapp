@@ -20,6 +20,8 @@ test('nothing but a name gets into the command line', { skip: process.platform =
   assert.deepEqual(claudeWords({ profile: 'core' }, false, env), ['claude'])
   assert.equal(claudeWords({ profile: 'core', account: 'claude4' }, true, env).join(' '), "CLAUDE_CONFIG_DIR='/home/a/.claude-accounts/claude4' cue launch claude --cue-profile core --disable-mcp none")
   assert.match(claudeWords({ profile: 'core', off: ['context7', 'x; id'] }, true, env).join(' '), /core --disable-mcp context7$/)
+  assert.deepEqual(claudeWords({}, false, env, "/home/a/.config/H's app/s.json"), ['claude', "--settings='/home/a/.config/H'\\''s app/s.json'"])
+  assert.match(claudeWords({ profile: 'core' }, true, env, '/s.json').join(' '), /^cue launch claude --cue-profile core --disable-mcp none --settings='\/s\.json'$/)
   for (const bad of [{ profile: 'core; id' }, { profile: '--dry-run' }, { profile: '$(id)' }, { account: '../x' }, { account: "a'b" }]) assert.throws(() => claudeWords(bad, true, env), /no such/)
 })
 

@@ -190,6 +190,10 @@ test('follows an agent through its hooks, and knows when only the shell is left'
   const activity = (): unknown[] => events.filter((e) => e[0] === 'terminals.activity' && e[1] === t.id).map((e) => e[2])
   await until(() => activity().includes('done'))
   assert.deepEqual(activity(), ['working', 'done'])
+  // It asks before a command that cannot be undone, and the owner's own settings have nothing of it.
+  const given = JSON.parse(readFileSync(path.join(box, 'workspace-agents', t.id, 'settings.json'), 'utf8')) as { hooks: { PreToolUse: { hooks: { command: string }[] }[] } }
+  assert.match(given.hooks.PreToolUse[0]!.hooks[0]!.command, /agent-guard\/guard\.sh/)
+  assert.deepEqual([existsSync(path.join(box, 'agent-guard', 'guard.sh')), existsSync(path.join(box, '.claude'))], [true, false])
   // Where it stands counts too, an agent's terminal like any other; shells() leaves these out.
   assert.deepEqual([[...new Set(terminals.folders())], terminals.shells().length], [[repo], 0])
   assert.deepEqual(notes.at(-1), ['Claude Code elkészült', 'bolt'])

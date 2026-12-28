@@ -521,11 +521,18 @@ esac`)
       await withCue.close((await withCue.open({ ...task, folder: '~/work' })).id)
     }
     on('set-environment', '-g', '-u', 'CLAUDE_CONFIG_DIR')
+    // The settings with which it asks before a loss; without them (they could not be written) it starts all the same.
+    const guarded = createMachine({ ...deps, cue, guard: () => path.join(box, "a z's", 'settings.json') })
+    await guarded.close((await guarded.open({ ...task, folder: '~/work' })).id)
+    const alone = createMachine({ ...deps, cue, guard: () => null })
+    await alone.close((await alone.open({ ...task, folder: '~/work' })).id)
     assert.deepEqual(readFileSync(path.join(box, 'launched'), 'utf8').trimEnd().split('\n'), [
       ' launch claude --cue-profile core --disable-mcp none',
       `${box}/.claude-accounts/claude4 launch claude --cue-profile haszno-dev --disable-mcp none`,
       ' launch claude --cue-profile core --disable-mcp none',
-      `${box}/own launch claude --cue-profile core --disable-mcp none`
+      `${box}/own launch claude --cue-profile core --disable-mcp none`,
+      ` launch claude --cue-profile core --disable-mcp none --settings=${box}/a z's/settings.json`,
+      ' launch claude --cue-profile core --disable-mcp none'
     ])
     for (const wrong of [{ profile: 'nincs' }, { profile: 'core; id' }, { account: '../claude4' }, { account: 'claude9' }]) await assert.rejects(withCue.open({ ...task, folder: '~/work', ...wrong }), /no such/)
     await assert.rejects(m.open({ ...task, folder: '~/work', profile: 'core' }), /cue is not installed/)
