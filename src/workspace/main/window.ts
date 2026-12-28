@@ -95,7 +95,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
   const usage = installUsage(main, terminals.claudeUsage)
-  const credits = installCredits(main, { get: haszno.get, openPage: (p) => ctx.navigate(ctx.appOrigin + p), onAccountChange: ctx.onAccountChange })
+  const credits = installCredits(main, { get: haszno.get, openPage: (p) => ctx.navigate(ctx.appOrigin + p), onAccountChange: ctx.onAccountChange, onPageLoad: (listener) => {
+    const page = ctx.getWindow()?.webContents
+    page?.on('did-navigate', listener)
+    return () => void page?.removeListener('did-navigate', listener)
+  } })
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
   const extras = createExtras(main, path.join(userDataDir, 'blue'), {

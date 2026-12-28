@@ -438,8 +438,8 @@ export interface WorkspaceApi {
     get(refresh: boolean): Promise<CreditState | null>
     /** Shows the credit page in the main window. */
     open(): Promise<void>
-    /** Another account signed in: what was read is not its. */
-    onChange(listener: () => void): () => void
+    /** other: another account signed in, and what was read is not its. Otherwise it may be another shop's now: ask again. */
+    onChange(listener: (other: boolean) => void): () => void
   }
   blue: {
     state(): Promise<BlueState>

@@ -23,7 +23,7 @@ test('the words are those of the website', () => {
   assert.equal(plain(creditNumber(93_240)), '93 240')
   assert.equal(plain(creditNumber(1_500)), '1 500')
   assert.deepEqual(creditLines(c()), ['30 nap alatt 7% fogyott el, 93% megvan'])
-  assert.deepEqual(creditLines(c({ used: null })), [])
+  assert.deepEqual(creditLines(c({ used: null })), ['BLUE-ra, reelsre és az Adat-APIra'])
   const month = (renewsAt: string | null): string[] => creditLines(c({ total: 17_000, used: 88_000, monthly: { renewsAt } }))
   assert.deepEqual(month(new Date(2027, 0, 8, 12).toISOString()), ['84% elfogyott, 16% megvan', 'A havi rész jan. 8-án újul meg'])
   assert.equal(month(null)[1], 'A csomagod díja még nincs rendezve')
@@ -31,15 +31,16 @@ test('the words are those of the website', () => {
 })
 
 function rig() {
-  const handlers = new Map<string, (...args: unknown[]) => unknown>(), answers: ((r: Response) => void)[] = [], asked: string[] = [], pages: string[] = [], sent: string[] = []
-  let account = (): void => undefined, at = 0
-  const { dispose } = installCredits({ handle: (k, fn) => void handlers.set(k, fn), send: (k) => void sent.push(k) }, {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>(), answers: ((r: Response) => void)[] = [], asked: string[] = [], pages: string[] = [], sent: unknown[][] = []
+  let account = (): void => undefined, load = (): void => undefined, at = 0
+  const { dispose } = installCredits({ handle: (k, fn) => void handlers.set(k, fn), send: (...a) => void sent.push(a) }, {
     get: (path) => { asked.push(path); return new Promise((done) => answers.push(done)) },
-    openPage: (p) => void pages.push(p), onAccountChange: (l) => { account = l; return () => { account = () => undefined } }, now: () => at
+    openPage: (p) => void pages.push(p), onAccountChange: (l) => { account = l; return () => { account = () => undefined } },
+    onPageLoad: (l) => { load = l; return () => { load = () => undefined } }, now: () => at
   })
   const get = (refresh = false) => handlers.get('credits.get')!(refresh) as Promise<CreditState | null>
   const answer = (i: number, total: number, status = 200): void => answers[i]!(Response.json({ monthly: null, total }, { status }))
-  return { get, answer, asked, pages, sent, dispose, open: () => handlers.get('credits.open')!(), account: () => account(), pass: (ms: number) => { at += ms } }
+  return { get, answer, asked, pages, sent, dispose, open: () => handlers.get('credits.open')!(), account: () => account(), load: () => load(), pass: (ms: number) => { at += ms } }
 }
 
 test('one question at a time, and a fresh answer is used again', async () => {
@@ -51,7 +52,10 @@ test('one question at a time, and a fresh answer is used again', async () => {
   const again = r.get(true)
   r.answer(1, 9)
   assert.equal((await again)?.total, 9)
-  r.pass(10_000)
+  r.pass(29_999)
+  await r.get()
+  assert.equal(r.asked.length, 2)
+  r.pass(1)
   const later = r.get()
   r.answer(2, 8)
   assert.equal((await later)?.total, 8)
@@ -60,23 +64,31 @@ test('one question at a time, and a fresh answer is used again', async () => {
 test('an answer for the account that was signed in before is never shown', async () => {
   const r = rig(), before = r.get()
   r.account()
-  assert.deepEqual(r.sent, ['credits.changed'])
+  assert.deepEqual(r.sent, [['credits.changed', true]])
   r.answer(0, 10)
   await new Promise(setImmediate)
   r.answer(1, 5)
   assert.equal((await before)?.total, 5)
+  // Another shop of the same account: the page loads again.
+  r.load()
+  assert.deepEqual(r.sent[1], ['credits.changed', false])
+  const shop = r.get()
+  r.answer(2, 3)
+  assert.equal((await shop)?.total, 3)
 })
 
-test('who may not see it gets nothing; a failure is told and not kept', async () => {
+test('who may not see it gets nothing; a failure is told to everyone who waited, and asks no more by itself', async () => {
   for (const status of [401, 403, 404]) {
     const r = rig(), got = r.get()
     r.answer(0, 10, status)
     assert.equal(await got, null)
   }
-  const r = rig(), got = r.get()
+  const r = rig(), waiting = [r.get(), r.get(), r.get()]
   r.answer(0, 10, 500)
-  await assert.rejects(got, /nem olvasható/)
-  const next = r.get()
+  for (const got of waiting) await assert.rejects(got, /nem olvasható/)
+  await assert.rejects(r.get())
+  assert.equal(r.asked.length, 1)
+  const next = r.get(true)
   r.answer(1, 7)
   assert.equal((await next)?.total, 7)
   await r.open()

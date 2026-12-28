@@ -39,6 +39,7 @@ export function onDay(iso: string): string {
 /** The lines under the number, in the words of the website. */
 export function creditLines(c: CreditState): string[] {
   const pct = usedPct(c)
+  if (pct === null && !c.monthly) return ['BLUE-ra, reelsre és az Adat-APIra']
   return [
     ...(pct === null ? [] : [`${c.monthly ? `${pct}% elfogyott` : `30 nap alatt ${pct}% fogyott el`}, ${100 - pct}% megvan`]),
     ...(c.monthly ? [c.monthly.renewsAt ? `A havi rész ${onDay(c.monthly.renewsAt)} újul meg` : 'A csomagod díja még nincs rendezve'] : [])

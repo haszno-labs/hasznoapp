@@ -44,11 +44,11 @@ export function CreditStatus({ version }: { version: number }) {
   }, [])
   useEffect(() => {
     void load(false)
-    const timer = setInterval(() => void load(false), 300_000)
+    const timer = setInterval(() => { if (!document.hidden) void load(false) }, 300_000)
     return () => clearInterval(timer)
   }, [load, version])
-  // Another account: its number is not known yet, and the old one is not its.
-  useEffect(() => api.credits.onChange(() => { asked.current++; setCredits(null); setOpen(false); void load(true) }), [load])
+  // Another account: its number is not known yet, and the old one is not its. Another page of the main window: perhaps another shop.
+  useEffect(() => api.credits.onChange((other) => { if (other) { setCredits(null); setOpen(false) } void load(false) }), [load])
   useEffect(() => {
     if (!open) return
     const outside = (e: PointerEvent): void => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
@@ -63,7 +63,8 @@ export function CreditStatus({ version }: { version: number }) {
       onClick={() => { if (!open) void load(true); setOpen(!open) }} className="flex h-full items-center gap-1.5 px-2 text-foreground tabular-nums hover:bg-accent/50">
       <Coin className="size-3.5" />{total}{used !== null && <Ring used={used} plain className="size-4" />}
     </button>
-    {open && <div role="dialog" aria-label="Kredit" className="absolute bottom-full left-0 z-30 mb-2 w-[320px] rounded-xl bg-popover p-3.5 text-[13px] text-foreground shadow-floating">
+    {/* In the corner of the window: over the button it would reach under the preview, which lies above every page. */}
+    {open && <div role="dialog" aria-label="Kredit" className="fixed bottom-9 left-2 z-30 w-[320px] rounded-xl bg-popover p-3.5 text-[13px] text-foreground shadow-floating">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <p className="flex items-center justify-between gap-3">
@@ -74,7 +75,7 @@ export function CreditStatus({ version }: { version: number }) {
         </div>
         {used !== null && <Ring used={used} className="size-11" />}
       </div>
-      <Button className="mt-3 w-full" onClick={() => { setOpen(false); void api.credits.open().catch(() => undefined) }}>Kredit oldal megnyitása<ArrowUpRight aria-hidden /></Button>
+      <Button className="mt-3 w-full" onClick={() => { button.current?.focus(); setOpen(false); void api.credits.open().catch(() => undefined) }}>Kredit oldal megnyitása<ArrowUpRight aria-hidden /></Button>
     </div>}
   </div>
 }
