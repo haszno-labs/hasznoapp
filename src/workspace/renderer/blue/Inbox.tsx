@@ -43,12 +43,12 @@ export function Waiting({ list, onError }: { list: BlueWaiting[]; onError: OnErr
           <span dir="auto" className={cx('block text-read leading-5 font-medium', !opened && 'truncate')}>{w.title}</span>
           <StatePill state={w.kind} className="mt-0.5" />
         </button>
-        {!opened && <IconBtn label={`Odaugrom: ${w.title}`} title="Odaugrom: a terminálodban előtérbe hozza ezt a panelt" onClick={jump} className="z-10 mr-0.5"><SquareArrowOutUpRight /></IconBtn>}
+        {(!opened || w.choice) && <IconBtn label={`Odaugrom: ${w.title}`} title="Odaugrom: a terminálodban előtérbe hozza ezt a panelt" onClick={jump} className="z-10 mr-0.5"><SquareArrowOutUpRight /></IconBtn>}
       </div>
       {opened && <p dir="auto" className="mt-1 pr-3 text-xs text-muted-foreground">{w.where}</p>}
       {opened && w.choice ? <Permission key={w.choice.id} agent={w.id} choice={w.choice} onError={onError} className="mt-1 pr-3" />
         : <p dir="auto" className={cx('mt-0.5 pr-3 text-xs select-text', opened ? 'whitespace-pre-wrap' : 'truncate text-muted-foreground')}>{w.text}</p>}
-      {opened && <Btn title="A terminálodban előtérbe hozza ezt a panelt" onClick={jump} className="mt-2 mb-1">Odaugrom<SquareArrowOutUpRight aria-hidden /></Btn>}
+      {opened && !w.choice && <Btn title="A terminálodban előtérbe hozza ezt a panelt" onClick={jump} className="mt-2 mb-1">Odaugrom<SquareArrowOutUpRight aria-hidden /></Btn>}
     </li>
   })}</ul></Rows>
 }
