@@ -3,7 +3,8 @@
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
-import { cleanText, COMMAND_MAX, oneLine, TMUX_SEP, tmuxFields, visible } from './logic'
+import { NO_SERVER } from './control'
+import { cleanText, COMMAND_MAX, notView, oneLine, TMUX_SEP, tmuxFields, visible } from './logic'
 import { as, because } from './sent'
 
 export interface Shell {
@@ -19,8 +20,6 @@ export interface Shell {
   exit?: number | null
   ended?: boolean
 }
-/** What tmux says when nothing runs there. Any other error tells nothing about what runs. */
-export const NO_SERVER = /no server running on |error connecting to .*\((?:No such file or directory|Connection refused)\)|no current target/
 export interface Shells {
   /** missed: takes the servers that gave no answer; what runs there is not in the list. */
   shells(missed?: Set<string>): Promise<Shell[]>
@@ -87,7 +86,7 @@ export function createShells(deps: ShellDeps): Shells {
     const { tmux } = deps
     if (!tmux) return []
     return (await Promise.all(deps.servers().map(async (server) => {
-      const out = await tmux(server, ['list-panes', '-a', '-F', SHELL_FORMAT]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
+      const out = await tmux(server, ['list-panes', '-a', '-F', notView(SHELL_FORMAT)]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
       return out.split('\n').flatMap((line): Shell[] => {
         const [pane, dead, known, written, mark, where, program = '', folder = ''] = tmuxFields(line)
         if (!/^%\d+$/.test(pane)) return []

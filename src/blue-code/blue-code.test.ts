@@ -11,6 +11,7 @@ import { allOf, COUNT_MS, createCounter, follow, shownAt } from './counter'
 import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
 import { createEditor, createKeys, type Key } from './editor'
 import { markdown } from './markdown'
+import { followRows, placeOf } from './panel'
 import { closingRow, swarmRows, swarms, useRows } from './swarm'
 import { tokens as appTokens } from '../workspace/spent'
 import { digits, fit, plain, tokens, width, wrap } from './text'
@@ -143,10 +144,23 @@ test('the list of commands: what is typed narrows it, and it ends where the comm
   assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [13, ['agent', 'agents'], 'stop', [], [], []])
   assert.equal(matching('/t')[0]!.name, 'tokenek')
   assert.deepEqual([lacking('/plan ')?.name, lacking('/plan'), lacking('/stop ')], ['plan', undefined, undefined])
-  assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  egy ügynök követése, és üzenet neki'])
+  assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  Alt+1…9: követés, Alt+0: vissza BLUE-hoz'])
   // As many as there is room for, with the marked one among them.
   const few = bare(menuRows(matching('/'), 12, 60, 3))
   assert.deepEqual([few.length, few.at(-1)!.startsWith('▸ /exit')], [3, true])
+})
+
+test('Alt and a digit pick a panel, even across reads, but never inside a paste', () => {
+  const got: Key[] = [], keys = createKeys((k) => got.push(k))
+  keys.feed('\x1b')
+  keys.feed('1\x1b9\x1b0\x1b[200~\x1b2\x1b[201~\x0f')
+  assert.deepEqual(got, [{ name: 'agent', number: 1 }, { name: 'agent', number: 9 }, { name: 'agent', number: 0 }, { paste: '\x1b2' }, { name: 'window' }])
+  assert.match(bare(keyRows(80, 20)).join(' '), /Alt\+1…9.*Alt\+0/)
+})
+
+test('blue agent accepts only a server name and one pane id', () => {
+  assert.deepEqual(placeOf('tmux:one-2.x:%17'), { server: 'one-2.x', pane: '%17' })
+  for (const id of ['tmux:..:%1', 'tmux:.:%1', 'tmux:a/b:%1', 'tmux:a:%2;kill-pane', 'tmux:a:%1\n', 'tmux:a:1', 'tmux:a:%1234567890', 'fcc:a']) assert.equal(placeOf(id), null, id)
 })
 
 test('keys: sequences, a paste with line breaks, a lone Esc, and one that comes in two pieces', () => {
@@ -195,6 +209,21 @@ function team(workers: CodeWorker[], more: Partial<CodeScreen> = {}, missing = 0
 const BLUE = worker('blue', { name: 'BLUE', under: null, tool: 'mcp__blue__check_machine', context: { used: 60_000, max: 200_000 } })
 const TEAM = [BLUE, worker('Tesztek', { row: 1, project: 'munka', tool: 'Bash' }), worker('Explore', { under: 'Tesztek', state: 'done', ended: at(40) }), worker('Fordítás', { state: 'done', tools: 12, used: used(8419), ended: at(200) }), worker('Ingyenes', { state: 'waiting', used: null })]
 
+test('one panel keeps its own figures, the question and the last lines at 80 and 40 columns', () => {
+  const screen = team(TEAM), agent = { ...screen.agents[0]!, state: 'waiting' as const }
+  const panel = [...Array.from({ length: 20 }, (_, i) => String(i)), 'Engedélyezed?', '1. Igen', '2. Nem']
+  for (const cols of [80, 40]) {
+    const rows = followRows(agent, panel, cols, 10, { screen, now: NOW })
+    assert.ok(rows.every((r) => width(r) <= cols))
+    const lines = bare(rows)
+    assert.equal(lines.length, 10)
+    assert.match(lines[0]!, /b▌ Tesztek  rád vár  munka/)
+    assert.match(lines[1]!, /12 hívás · 10(?: ezer|K) token · 50 mp/)
+    assert.match(lines[2]!, /saját ablakában válaszolj/)
+    assert.deepEqual(lines.slice(-3), ['▏ Engedélyezed?', '▏ 1. Igen', '▏ 2. Nem'])
+  }
+})
+
 test('the team as a tree: what each does, its calls, tokens and time; less of it where there is less room', () => {
   const s = team(TEAM, {}, 1), show = (columns: number, most: number): string[] => bare(swarmRows(s, columns, most, NOW))
   assert.deepEqual(show(90, 20), [
@@ -204,7 +233,9 @@ test('the team as a tree: what each does, its calls, tokens and time; less of it
   // First what each does goes into its row, then the helpers become a number, then those that are over give way.
   assert.deepEqual([show(90, 7).length, show(90, 7)[1]], [6, '├─ ◐ 1. T Tesztek  munka  Bash · 12 hívás · 10 ezer token · 50 mp'])
   assert.match(show(90, 5)[1]!, /10 ezer token · 50 mp · \+1 kész segéd: 10 ezer$/)
-  assert.deepEqual([4, 3].map((n) => show(90, n).slice(1).map((r) => r.slice(0, 25).trim())), [['├─ ◐ 1. T Tesztek  munka', '├─ ✓ F Fordítás', '└─ ! I Ingyenes'], ['├─ ◐ 1. T Tesztek  munka', '└─ +2 további: /tokenek']])
+  assert.deepEqual(show(90, 4).slice(1).map((r) => r.slice(0, 25).trim()), ['├─ ◐ 1. T Tesztek  munka', '├─ ✓ F Fordítás', '└─ ! I Ingyenes'])
+  assert.match(show(90, 3)[1]!, /^├─ ! I Ingyenes +rád vár/)
+  assert.equal(show(90, 3)[2], '└─ +2 további, 1 dolgozik: /tokenek')
   assert.deepEqual(show(40, 20).slice(0, 3), ['b▌ BLUE  Ellenőrzés · 10K token', '├─ ◐ T Tesztek   10K token · 50 mp', '│  ⎿ Bash'])
   assert.deepEqual(show(24, 20).slice(0, 2), ['b▌ BLUE  10K token', '├─ ◐ Tesztek   10K token'])
   // BLUE alone is no team, nor is one that is over.
