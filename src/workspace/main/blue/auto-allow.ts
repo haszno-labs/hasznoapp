@@ -103,7 +103,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   const stands = new Map<string, string>(), home = real(homedir()), temps = [...new Set(['/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp'].flatMap((t) => [t, real(t)]))].filter((t) => t !== home)
   const root = rootOf(real(folder)), common = root && commonOf(root)
   /** What the text has done so far. */
-  let wrote = false, ran = false, merged = false, switched = false, onMain = false, moved = false, removed = false, count = 0
+  let wrote = false, ran = false, merged = false, switched = false, onMain: boolean | null = null, moved = false, removed = false, count = 0
   /** late: something else than cd and taking in the newest main stands before it. slept: it waits, and who knows what is there after that. */
   let late = false, stored = false, /** Made in the project: a folder, a file, a branch. */ made = false, brings = false, slept = false, hookDirs: string[] | null = null
   const targets = new Set<string>(), scans = new Map<string, Scan>(), scripts = new Map<string, Record<string, string> | null>()
@@ -471,7 +471,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     let i = 0
     for (; i < rest.length && rest[i]!.t.startsWith('-'); i++) if (!/^-(?:0|r|n\d+|P\d)$/.test(rest[i]!.t)) { if (/^-[nP]$/.test(rest[i]!.t) && /^\d+$/.test(rest[i + 1]?.t ?? '')) i++; else return HOLDS.unknown }
     let from = c.feeds
-    while (from && /^(?:head|tail|sort|uniq)$/.test(from.words[0]!.t) && from.words.slice(1).every((w) => /^-|^\d+$/.test(w.t))) from = from.feeds
+    // Whole lines only: a name that is cut (-c) is another name.
+    while (from && /^(?:head|tail|sort|uniq)$/.test(from.words[0]!.t) && from.words.slice(1).every((w) => /^-|^\d+$/.test(w.t) && !/^-(?:\w*c|-)/.test(w.t))) from = from.feeds
     if (!from || from.sets.length) return HOLDS.unseen
     const [head, ...left] = from.words, texts = left.map((w) => w.t)
     return feeds(rest.slice(i), () => {
@@ -591,7 +592,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (/(?:^|\/)\.{1,2}\/?$|\/$/.test(w.t)) return HOLDS.unknown
       stands.set(from, stampOf(s))
       if (s?.isDirectory() && stat(place(end, cwd)!)) return HOLDS.deletes
-      if (s?.isDirectory() ? scanSteers(from, end) : steers(end)) return HOLDS.away
+      if (s?.isDirectory() ? scanSteers(from, end) : steers(path.normalize(end))) return HOLDS.away
       if (shell(from)) return HOLDS.unseen
       const wrong = writes(end, cwd, { copies: true }) ?? (ends[1] ? writes(ends[1], cwd, { makes: true }) : null)
       if (wrong) return wrong
@@ -650,6 +651,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     if (!mine(cwd)) return HOLDS.unseen
     if (/^(?:vue-)?tsc$/.test(name)) return tsc(rest, cwd) ?? runs()
     const spec = TOOLS[name]
+    if (rest[0]?.t === 'generate') made = true
     if (!spec) return MORE.test(name) ? HOLDS.live : HOLDS.unknown
     if (spec.verb && !spec.verb.test(rest[0]?.t ?? '') && !(name === 'vitest' && rest.some((w) => w.t === '--run'))) return /deploy|push|migrate|publish/.test(rest[0]?.t ?? '') ? HOLDS.live : HOLDS.unknown
     const left = args(spec.verb && spec.verb.test(rest[0]?.t ?? '') ? rest.slice(1) : rest, spec.one, spec.two)
@@ -662,7 +664,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   function tsc(rest: Words, cwd: string): Verdict {
     if (rest.length === 1 && /^(?:-v|--version)$/.test(rest[0]!.t)) return null
     const left = args(rest, /^--(?:noEmit|skipLibCheck|noErrorTruncation|pretty)$|^--pretty=\w+$/, /^(?:-p|--project)$/)
-    if (!left) return HOLDS.unknown
+    // Of two projects TypeScript takes the last.
+    if (!left || rest.filter((w) => /^(?:-p|--project)$/.test(w.t)).length > 1) return HOLDS.unknown
     // Without this it writes, and where to stands in its settings.
     if (!rest.some((w) => w.t === '--noEmit') || !left.every((w) => /^(?:true|false)$/.test(w.t) && rest[rest.indexOf(w) - 1]?.t === '--pretty')) return HOLDS.unseen
     const at = rest.findIndex((w) => /^(?:-p|--project)$/.test(w.t)), p = inProject(at < 0 ? '.' : rest[at + 1]!.t, cwd)
@@ -843,7 +846,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       if (!only) i++
     }
     const verb = rest[i]?.t ?? '', left = rest.slice(i + 1), texts = left.map((w) => w.t)
-    if (/^(?:install|i|ci)$/.test(verb)) return texts.includes('--offline') && texts.includes('--ignore-scripts') && (verb === 'ci' || texts.includes('--frozen-lockfile')) && texts.every((t) => /^--(?:frozen-lockfile|offline|prefer-offline|ignore-scripts|no-audit|no-fund|silent)$/.test(t)) ? did() : HOLDS.net
+    if (/^(?:install|i|ci)$/.test(verb)) return texts.includes('--offline') && texts.includes('--ignore-scripts') && (verb === 'ci' || (name !== 'npm' && texts.includes('--frozen-lockfile'))) && texts.every((t) => /^--(?:frozen-lockfile|offline|prefer-offline|ignore-scripts|no-audit|no-fund|silent)$/.test(t)) ? did() : HOLDS.net
     if (/^(?:ls|list|why)$/.test(verb)) return texts.every((t) => /^(?:-r|--depth=\d+|--depth|\d+|--json|(?:@[\w.-]+\/)?[\w.-]+)$/.test(t)) ? null : HOLDS.unknown
     if (verb === 'exec' && name === 'pnpm') return left[0] && !all && (left[0].t in TOOLS || /^(?:vue-)?tsc$/.test(left[0].t)) ? tool(left[0].t, left.slice(1), dir) : HOLDS.unknown
     const run = verb === 'run', called = (run ? texts[0] : verb === 't' ? 'test' : verb) ?? '', told = run ? left.slice(1) : left, known = scriptsOf(dir)
@@ -856,6 +859,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     if (words.some((w) => text.slice(w.from, w.to).replace(/['"]/g, '') !== w.t.replace(/['"]/g, ''))) return HOLDS.unseen
     const where = all ? packagesIn(its).filter((d) => Object.hasOwn(scriptsOf(d) ?? {}, called)) : [dir]
     if (!where.length || c.before === '|') return HOLDS.unseen
+    if (/^(?:format|fmt)\b/.test(called)) made = true
     for (const d of where) { const bad = runScript(its, d, called, say, at); if (bad) return bad }
     words.forEach((w) => { w.known = true })
     return runs()
@@ -894,7 +898,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
           if (/^(?:-F|--file)$/.test(t) && left[n + 1] && !reads(texts[n + 1]!, cwd)) { n++; continue }
           return HOLDS.unknown
         }
-        return onMain ? HOLDS.code : theirs ? HOLDS.away : null
+        return theirs ? HOLDS.away : (onMain ?? !working(its)) ? HOLDS.code : null
       }
       case 'mv': {
         const [a, b] = texts, x = a ? place(a, cwd) : null
@@ -946,7 +950,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       case 'ls-remote': { const at = args(left, /^--(?:heads|tags|exit-code)$/); return at?.length && at.every((w, n) => n ? /^[\w./*-]+$/.test(w.t) : w.t === 'origin') ? null : HOLDS.net }
       case 'merge': case 'pull': {
         if (theirs) return HOLDS.away
-        if (name === 'merge' && texts.length === 1 && texts[0] === '--continue') return switched || !working(its) ? HOLDS.code : null
+        if (name === 'merge' && texts.length === 1 && texts[0] === '--continue') { made = true; return switched || !working(its) ? HOLDS.code : null }
         const at = args(left, /^(?:-q|--(?:no-edit|no-ff|ff|ff-only|no-rebase|quiet|stat|no-stat))$/, /^-m$/)?.map((w) => w.t)
         if (!at || switched || !working(its)) return HOLDS.code
         // With no words it takes in what the branch follows: its own copy on the server, or main.

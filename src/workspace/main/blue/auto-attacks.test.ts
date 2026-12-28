@@ -252,13 +252,23 @@ test('a package that lies deeper is read too before the scripts of all of them r
   }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
 })
 test('a text of the project is no log, and what changes the project is said to', { skip: !CAN }, () => {
-  const changes = (c: string): boolean => lookBoth(c, second).changes
+  const changes = (c: string): boolean => lookBoth(c, second).changes === true
   written('docs/tele.txt', 'x\n', () => {
     none(['echo x >> docs/tele.txt && pnpm test', 'echo x | tee -a docs/tele.txt && pnpm test'])
     assert.equal(changes('echo x >> docs/tele.txt'), true)
   })
   every(['pnpm test > uj.txt', `pnpm test > ${tmp}/uj.txt`])
   const said = ['git switch -c uj', 'git checkout -b uj HEAD', 'git branch uj', 'git add src', 'git commit -m x', 'git restore --staged src/a.ts', 'git reset src/a.ts', 'mkdir -p src/uj', 'touch src/uj.ts']
+  said.push('pnpm format', 'git merge --continue')
+  written('node_modules/.bin/drizzle-kit', '', () => assert.equal(changes('npx drizzle-kit generate'), true))
   assert.deepEqual(said.filter((c) => !changes(c)), [])
   assert.deepEqual(['ls', 'git status', 'git branch -v', 'git branch --list w*', `mkdir -p ${tmp}/uj`, 'git log -3'].filter(changes), [])
+})
+test('a cut file name, a second project of tsc, a commit on main and a lockfile of npm are asked', { skip: !CAN }, () => {
+  none(['find . -name .env.example | head -c 6 | xargs cat', 'find . -name .env.example | tail -c+3 | xargs cat', 'git ls-files | head -c 6 | xargs cat', 'git ls-files | uniq -c | xargs cat'])
+  every(['git ls-files | head -5 | xargs cat', 'git ls-files | sort -u | tail -n 3 | xargs cat', 'npx tsc --noEmit -p tsconfig.json', 'cp src/a.ts ./src/neu.ts'])
+  none(['npx tsc --noEmit -p tsconfig.json -p other.json', 'npm install --offline --ignore-scripts --frozen-lockfile'])
+  const was = at(second, 'symbolic-ref', 'HEAD')
+  every(['git commit -m x'])
+  meanwhile(() => at(second, 'symbolic-ref', 'HEAD', 'refs/heads/main'), () => { none(['git commit -m x', 'git add src && git commit -m x']); every(['git switch -c uj && git commit -m x']) }, () => at(second, 'symbolic-ref', 'HEAD', was))
 })
