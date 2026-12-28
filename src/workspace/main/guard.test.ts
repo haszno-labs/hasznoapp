@@ -121,7 +121,7 @@ test('nobody else reads or changes the hook, and a new start of the app writes i
   assert.deepEqual([again.script, again.settings], [first.script, settings])
   assert.match(readFileSync(again.script, 'utf8'), /\/uj\/haszno/)
   assert.doesNotMatch(readFileSync(again.script, 'utf8'), /regi/)
-  assert.deepEqual([statSync(path.dirname(first.script)).mode & 0o777, statSync(first.script).mode & 0o777, readdirSync(path.dirname(first.script)).sort()], [0o700, 0o600, ['guard.sh', 'settings-own.json', 'settings.json']])
+  assert.deepEqual([statSync(path.dirname(first.script)).mode & 0o777, statSync(first.script).mode & 0o777, readdirSync(path.dirname(first.script)).sort()], [0o700, 0o600, ['guard.sh', 'settings.json']])
   execFileSync('/bin/sh', ['-n', first.script])
   // An installed program stays where it is; that of an AppImage goes with the app.
   leaveGuard(dir, {}, '/uj/haszno')
