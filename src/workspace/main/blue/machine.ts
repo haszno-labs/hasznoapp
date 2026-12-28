@@ -100,7 +100,7 @@ export interface Machine extends Shells {
    *  the prompt was auto mode's own question; without it that one is never answered, whatever its words. */
   choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean, blocked?: boolean): Promise<void>
   /** Closes a panel BLUE itself opened; any other one is refused. */
-  close(id: string): Promise<void>
+  close(id: string, still?: () => boolean): Promise<void>
   /** The real folder when an agent may be started in it; else it throws, with the reason. */
   folder(asked: string): string
 }
@@ -929,25 +929,28 @@ export function createMachine(deps: MachineDeps): Machine {
       if (!now || steady(now.text) !== steady(text) || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
       if (!now.options.some((o) => o.key === key)) throw because('changed', new Error('There is no such option in this question.'))
       if (!still(agent)) throw because('stopped', new Error(STOPPED))
-      if (now.blocked) {
-        if (key !== RUN_ONCE) return
-        await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o']).catch(as('unsure'))
-        const there = (): Promise<Prompt | null> => promptOf(id, agent.kind, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
-        for (const until = Date.now() + ANSWER_WAIT; steady((await there())?.text ?? '') === steady(text);) {
-          if (Date.now() >= until) throw new NotTaken('The question still stands there.')
-          await new Promise((done) => setTimeout(done, 150))
-        }
-        return
-      }
+      if (now.blocked && key !== RUN_ONCE) return
       // The one digit, never Enter.
-      await tmux(server, ['send-keys', '-t', pane, '-l', key]).catch(as('unsure'))
+      await tmux(server, ['send-keys', '-t', pane, ...now.blocked ? ['C-x', 'o'] : ['-l', key]]).catch(as('unsure'))
+      // The panel is held until this question is gone: another answer to it, on its way already, would else be taken for the next one,
+      // which nobody has seen yet.
+      const there = (): Promise<Prompt | null> => promptOf(id, agent.kind, blocked).catch(async () => {
+        // With its panel the question is gone too.
+        if (await find(id).then(() => false, (err) => whyOf(err) === 'gone')) return null
+        throw because('unsure', new NotTaken('It cannot be seen any more.'))
+      })
+      for (const until = Date.now() + ANSWER_WAIT; steady((await there())?.text ?? '') === steady(text);) {
+        if (Date.now() >= until) throw because('unsure', new NotTaken('The answer was given, but the question still stands there.'))
+        await new Promise((done) => setTimeout(done, 150))
+      }
     }),
-    close: (id) => inPanel(id, async () => {
+    close: (id, still = () => true) => inPanel(id, async () => {
       // By the mark, not by the list: a panel whose program has ended is still BLUE's to close.
       const { server, pane } = split(id)
       if (!deps.tmux || !id.startsWith('tmux:') || !servers().includes(server) || !(await ownPanels(server)).includes(pane) || id !== `tmux:${server}:${pane}`) throw new Error('BLUE did not open that panel, so it does not close it.')
       const agent = (await listFor(id)).find((a) => a.id === id)
       if (agent && (await lookAt(agent)).state === 'working') throw because('works', new Error('It is still working. Stop it with interrupt_machine first.'))
+      if (!still()) throw because('stopped', new Error(STOPPED))
       await tmux(server, ['kill-pane', '-t', pane])
       // The pane options survive an app restart. Never close another pane the owner put in that window.
       const views = await tmux(server, ['list-panes', '-a', '-F', '#{pane_id} #{@haszno_blue_view} #{@haszno_blue_for}']).catch(() => '')

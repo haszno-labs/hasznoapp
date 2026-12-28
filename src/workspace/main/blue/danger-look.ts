@@ -1,6 +1,7 @@
 // The whole look at one command: first the everyday cases read here (danger-rules.ts), then cc-safety-net for what is left. It runs in a
 // small program of its own (danger-check.ts), for a file of a project may be made to keep it busy for ever.
 import { LOST, UNCHECKED, WATCH } from '../../approvals'
+import { allowed } from './auto-allow'
 import { judge } from './danger-rules'
 import { CANNOT, GRAVE, GRAVITY, MORE, NOT_ALL, SAYS, type Says } from './danger-words'
 
@@ -22,6 +23,8 @@ export interface Looked {
   /** Nothing in it is the owner's to decide, and nothing is lost by it: „Automata mód” may let it go. The rows may still warn of what a
    *  check of the project holds. */
   clear?: boolean
+  /** …and it changes files of the project, or its branch: not while another command still runs there. */
+  changes?: boolean
 }
 type Settings = { level: 'standard' | 'strict'; secrets: boolean; allDeletes: boolean }
 type Library = { rule(command: string, cwd: string, settings: Settings): string | null }
@@ -115,12 +118,16 @@ export function look(command: string, folder: string, o: { until?: number; tell?
   for (const text of told) { take(ask(kept(text))); take(ask(text, { secrets: false, allDeletes: true })) }
   return now()
 }
-/** The same for a card, and whether the command may go without one. The project's own checks are taken by their name only for that: the
- *  card goes on warning of what they hold, and is told before the second look begins. */
+/** The same for a card, and whether the command may go without one: only when both locks let it, the list of what may go (auto-allow.ts) and
+ *  this look. The project's own checks are taken by their name only for that: the card goes on warning of what they hold, and is told
+ *  before the second look begins. */
 export function lookBoth(command: string, folder: string, o: { until?: number; tell?: (now: Looked) => void } = {}): Looked {
-  const card = look(command, folder, o), free = (l: Looked): boolean => !l.rows.length && l.owners === null
-  if (free(card)) return { ...card, clear: true }
+  const card = look(command, folder, o), until = o.until ?? Infinity, free = (l: Looked): boolean => !l.rows.length && l.owners === null
   o.tell?.(card)
-  const auto = look(command, folder, { until: o.until ?? Infinity, checks: true })
-  return free(auto) ? { ...card, clear: true, owners: null, stands: [...card.stands, ...auto.scripts, ...auto.stands] } : card
+  const { why, stands, changes } = allowed(command, folder, { until })
+  if (why) return { ...card, owners: card.owners ?? why }
+  const files = [...card.stands, ...[...stands].map(([path, stamp]) => ({ path, stamp }))]
+  if (free(card)) return { ...card, clear: true, changes, stands: files }
+  const auto = look(command, folder, { until, checks: true })
+  return free(auto) ? { ...card, clear: true, changes, owners: null, stands: [...files, ...auto.scripts, ...auto.stands] } : card
 }
