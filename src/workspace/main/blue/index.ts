@@ -4914,7 +4914,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // What a conversation asks for is paid like the rest of it.
     const paid = whose === null ? await pays.key() : r!.credits ? await pays.goOn(r!.account) : null, env = paid ? pays.env(teamEnv(process.env), paid) : teamEnv(process.env)
     return new Promise((resolve, reject) => {
-      const child = execFile(claude, ['-p', ...(paid ? ['--model', servedModel(saved.brain)] : []), '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
+      const child = execFile(claude, ['-p', ...(paid ? ['--model', servedModel(saved.brain), '--settings', JSON.stringify(creditSettings(paid))] : []), '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
         { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => {
         const { text, use } = thoughtOf(out)
         spending.thought(whose, use)

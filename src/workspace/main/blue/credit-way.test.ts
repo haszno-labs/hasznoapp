@@ -812,3 +812,12 @@ test('the logo of who pays stands in the rows the app writes about it, and in no
   // The labels of a change on Haszno are the names BLUE gave: never a logo there.
   assert.deepEqual([row(PAYS, payer('credits'), { kind: 'haszno' }), row('Claude-fiók', 'iroda', { kind: 'haszno' }), row(PAYS, payer('credits'), { kind: 'machine', action: 'command' })], [null, null, null])
 })
+
+test('without a connected account nothing starts on credits, though they stay on', async (t) => {
+  const b = bank(), sw = wayOf(t, b)
+  sw.at = null
+  for (const start of [() => sw.way.key(), () => sw.way.agent(sw.dir), () => sw.way.ready()]) await assert.rejects(start, /nincs összekötve/)
+  assert.deepEqual([b.asked, sw.way.on()], [0, true])
+  sw.at = 'fiok'
+  assert.ok(await sw.way.key())
+})
