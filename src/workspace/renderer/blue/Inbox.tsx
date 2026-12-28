@@ -36,6 +36,9 @@ export function Waiting({ list, onError }: { list: BlueWaiting[]; onError: OnErr
   const shown = open !== undefined && (open === null || list.some((w) => w.id === open)) ? open : (list.find((w) => w.id === first.current && w.choice) ?? list.find((w) => w.choice))?.id
   // The one that is read stays: another that comes before it does not take its place.
   useEffect(() => { first.current = shown ?? undefined })
+  // Who was opened by hand and has gone does not come back opened.
+  const gone = !!open && !list.some((w) => w.id === open)
+  useEffect(() => { if (gone) setOpen(undefined) }, [gone])
   return <Rows><ul className="divide-y divide-border">{list.map((w) => {
     const opened = w.id === shown
     const jump = (): void => void api.blue.showWaiting(w.id).catch(onError)

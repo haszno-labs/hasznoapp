@@ -20,8 +20,8 @@ export function currentStand(run: BlueRun, mood: 'rest' | 'thinking' | 'working'
   if (mood === 'waiting') return memberStand('waiting')
   if (run.state !== 'running') return endedStand(run)
   const blue = run.agents.find((a) => a.id === 'blue')
-  // The conversation is open, but nobody is there any more.
-  if (!blue || blue.state === 'stopped') return { sign: 'question', word: STATE_LABEL.stopped, tone: 'bad' }
-  if (blue.state === 'blocked') return memberStand('blocked')
+  // The conversation is open, but nobody is there any more. While it starts there is no BLUE yet, and it thinks.
+  if (blue ? blue.state === 'stopped' : mood === 'rest') return { sign: 'question', word: STATE_LABEL.stopped, tone: 'bad' }
+  if (blue?.state === 'blocked') return memberStand('blocked')
   return memberStand(mood === 'thinking' || mood === 'working' ? 'working' : 'idle')
 }

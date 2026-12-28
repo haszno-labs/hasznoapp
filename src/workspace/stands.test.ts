@@ -30,6 +30,9 @@ test('the open one stands as BLUE does', () => {
   assert.equal(currentStand(run(), 'done').sign, 'done')
   // Its panel died; that somebody of the team still works does not hide it.
   for (const mood of ['rest', 'working'] as const) assert.deepEqual([currentStand(run({ state: 'running' }, 'stopped'), mood)].map((s) => [s.word, s.tone]), [['Leállt', 'bad']])
+  const starting = run({ state: 'running', agents: [] })
+  assert.equal(currentStand(starting, 'thinking').word, 'Dolgozik')
+  assert.equal(currentStand(starting, 'rest').word, 'Leállt')
 })
 test('everybody has clothes of their own, and keeps them when others come', () => {
   const names = ['Akció oldal', 'Főoldal', 'Bögrék oldal', 'Főoldal', 'a', 'b', 'c', 'd', 'e', 'f', 'g']

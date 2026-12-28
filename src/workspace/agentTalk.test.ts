@@ -137,4 +137,9 @@ test('pages with nothing to show are not walked again after the next look', () =
   assert.equal(joined(back, structuredClone(look), true), back)
   const more = joined(back, chat([said('a', 'owner'), said('b', 'agent'), said('c', 'agent')], { more: true, before: 'm2' }), true)
   assert.deepEqual([more.before, ids(more)], ['m1', 'a b c'])
+  const start = withEarlier(back, 'm1', chat([]))
+  assert.equal(joined(start, structuredClone(look), true), start)
+  // No way back is not kept: the next look may have found one.
+  const lost = withEarlier(look, 'm2', chat([], { more: true }))
+  assert.equal(joined(lost, structuredClone(look), true).before, 'm2')
 })

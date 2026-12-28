@@ -28,12 +28,9 @@ export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { s
   const clear = (): void => void api.blue.approvalsClear().then(load, onError).then(() => { setSure(false); heading.current?.focus() })
   const list = log?.list.filter((a) => fits(a, filter)) ?? []
   // One box for each day; the list comes newest first.
-  const days: BlueApproval[][] = []
-  for (const a of list.slice(0, shown)) {
-    const last = days[days.length - 1]
-    if (last && day(last[0]!.at) === day(a.at)) last.push(a)
-    else days.push([a])
-  }
+  // One that was asked again after midnight stands between older ones: each day has one box all the same.
+  const days = new Map<string, BlueApproval[]>()
+  for (const a of list.slice(0, shown)) days.set(day(a.at), [...days.get(day(a.at)) ?? [], a])
   const talk = (run: string | null): (() => void) | null => run === null ? null : state.run?.id === run ? onCurrent : state.past.some((r) => r.id === run) ? () => onPast(run) : null
 
   return <>
@@ -51,8 +48,8 @@ export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { s
         </fieldset>
         <p role="status" className="sr-only">{log ? `${list.length} bejegyzés` : 'Betöltés…'}</p>
         {log && !list.length && <p className="mt-6 text-muted-foreground">{log.list.length ? 'Ilyen válaszod nincs a naplóban.' : 'Még üres. Ha BLUE kérdez tőled valamit, itt marad nyoma.'}</p>}
-        {days.map((d) => <section key={day(d[0]!.at)} className="mt-6">
-          <h2 className="px-1 pb-2 text-sm font-semibold text-muted-foreground">{day(d[0]!.at)}</h2>
+        {[...days].map(([name, d]) => <section key={name} className="mt-6">
+          <h2 className="px-1 pb-2 text-sm font-semibold text-muted-foreground">{name}</h2>
           <Rows><ol className="divide-y divide-border">{d.map((a) => <li key={a.id}><Entry a={a} open={talk(a.run)} /></li>)}</ol></Rows>
         </section>)}
         {list.length > shown && <Btn quiet className="mt-2 -ml-3" onClick={() => setShown((n) => n + PAGE)}>Régebbiek ({list.length - shown})</Btn>}
