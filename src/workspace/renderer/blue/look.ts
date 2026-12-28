@@ -15,7 +15,7 @@ function apply(): void {
   root.dataset.text = size
   root.classList.toggle('dark', !light)
   // The main process hears this and paints the window's own buttons to match (window.ts).
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', light ? '#e9e9e9' : '#171717')
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', light ? '#e9e9e9' : '#1a1918')
 }
 
 export function setLook(change: Partial<Look>): Look {

@@ -125,10 +125,10 @@ const execute = promisify(execFile)
 const docker = async (signal: AbortSignal | undefined, ...args: string[]): Promise<string> =>
   (await execute('docker', args, { signal, timeout: args[0] === 'run' ? 180000 : 10000 })).stdout.trim()
 
-async function database(name: string, signal: AbortSignal): Promise<string> {
+async function database(name: string, nested: boolean, signal: AbortSignal): Promise<string> {
   const password = randomUUID(), own = 'haszno.blue-test=' + homedir()
-  // Only one test runs at a time: a database that is still there was left by a runner that was killed.
-  const left = await docker(signal, 'ps', '-aq', '--filter', 'label=' + own)
+  // Only one test runs at a time: a database that is still there was left by a runner that was killed. Within a test it is the outer one's.
+  const left = nested ? '' : await docker(signal, 'ps', '-aq', '--filter', 'label=' + own)
   if (left) await docker(signal, 'rm', '-f', ...left.split(/\s+/))
   await docker(signal, 'run', '-d', '--rm', '--name', name, '--label', own, '--tmpfs', '/var/lib/postgresql/data',
     '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD=' + password, 'postgres:16')
@@ -216,7 +216,7 @@ async function run(args: string[]): Promise<number> {
           await docker(signal, 'info')
           if (signal.aborted) return killed()
           container = 'blue-test-' + randomUUID()
-          env.DATABASE_URL = env.TEST_DATABASE_ADMIN_URL = await database(container, signal)
+          env.DATABASE_URL = env.TEST_DATABASE_ADMIN_URL = await database(container, nested, signal)
         } catch { return signal.aborted ? killed() : fail('Az ideiglenes PostgreSQL-adatbázis nem indult el, ellenőrizd a Dockert.') }
       }
       call = nested ? ['sh', '-c', command] : localCommand(command)

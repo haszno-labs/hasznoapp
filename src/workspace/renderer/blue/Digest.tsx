@@ -1,10 +1,14 @@
 // "Reggeli összefoglaló": what got done, what waits for the owner and what comes next; each line opens what it is about.
 import { useState } from 'react'
-import { ArrowRight } from 'lucide-react'
-import type { BlueDigestItem, BlueState } from '../../types'
+import { Bot, CalendarClock, Check, ChevronRight, CircleAlert, FilePen, Lightbulb, MessageCircle, Package, type LucideIcon } from 'lucide-react'
+import type { BlueDigestItem, BlueDigestKind, BlueState } from '../../types'
 import { api } from '../api'
+import { cx } from '../shell/ui'
+import { Pill } from './marks'
 import type { DigestPart } from './notes'
 import { Btn, type OnError } from './parts'
+
+const ICON: Record<BlueDigestKind, LucideIcon> = { orders: Package, run: Check, draft: FilePen, failed: CircleAlert, ask: MessageCircle, agent: Bot, schedule: CalendarClock, suggestion: Lightbulb }
 
 export interface Open { onCurrent: () => void; onPast: (id: string) => void; onAgent: (id: string) => void; onKnowledge: () => void }
 
@@ -20,22 +24,25 @@ export function Digest({ state, parts, onCurrent, onPast, onAgent, onKnowledge, 
     return null
   }
   const seen = (): void => { setSent(true); api.blue.digestSeen().catch((err: unknown) => { setSent(false); onError(err) }) }
-  const line = 'flex min-h-11 w-full items-center gap-3 px-2 py-2 text-left text-sm'
+  const line = 'flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left text-read'
+  // What needs the owner stands first.
+  const order = [...parts].sort((a, b) => Number(b.key === 'waiting') - Number(a.key === 'waiting'))
 
-  return <section aria-labelledby="digest" className="rounded-2xl bg-card p-3 ring-1 ring-border motion-safe:animate-rise [overflow-wrap:anywhere]">
-    <div className="flex flex-wrap items-center gap-x-3">
-      <h2 id="digest" className="min-w-0 flex-1 px-2 text-base font-semibold">Reggeli összefoglaló</h2>
+  return <section aria-labelledby="digest" className="overflow-hidden rounded-2xl bg-card ring-1 ring-border motion-safe:animate-rise [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center gap-x-3 py-1 pr-1.5 pl-4">
+      <h2 id="digest" className="min-w-0 flex-1 text-read font-semibold">Reggeli összefoglaló</h2>
       <Btn quiet disabled={sent} onClick={seen}>Rendben</Btn>
     </div>
-    {parts.map((part) => <div key={part.key} className="mt-2">
-      <h3 className={part.key === 'waiting' ? 'px-2 text-xs font-semibold text-claude' : 'px-2 text-xs font-medium text-muted-foreground'}>{part.title}</h3>
+    {order.map((part) => <div key={part.key}>
+      <h3 className="sr-only">{part.title}</h3>
       <ul>{part.items.map((item, i) => {
-        const open = opens(item)
-        return <li key={`${item.kind}-${item.id}-${i}`}>
-          {open ? <button type="button" onClick={open} className={`group ${line} rounded-lg hover:bg-secondary`}>
-            <span dir="auto" className="min-w-0 flex-1">{item.text}</span>
-            <ArrowRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
-          </button> : <p dir="auto" className={line}>{item.text}</p>}
+        const open = opens(item), Icon = ICON[item.kind], waits = part.key === 'waiting'
+        const row = <><Icon aria-hidden className={cx('size-4.5 shrink-0', item.kind === 'failed' ? 'text-destructive' : waits ? 'text-identity-fg' : 'text-muted-foreground')} />
+          <span dir="auto" className="min-w-0 flex-1">{item.text}</span>{waits && <Pill tone={item.kind === 'failed' ? 'bad' : 'wait'}>{part.title}</Pill>}</>
+        return <li key={`${item.kind}-${item.id}-${i}`} className="border-t border-border">
+          {open ? <button type="button" onClick={open} className={`group ${line} hover:bg-secondary`}>{row}
+            <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
+          </button> : <div className={line}>{row}</div>}
         </li>
       })}</ul>
     </div>)}

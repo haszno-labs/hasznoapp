@@ -167,6 +167,10 @@ test('a killed local command and missing Docker give no result', unix, async (t)
   assert.match(db.out, /:4567\/postgres/)
   // Those of a killed runner go before, its own afterwards.
   assert.match(readFileSync(join(home, 'cleanup'), 'utf8'), /^rm -f old1 old2\nrm -f blue-test-[\w-]+\n$/)
+  // A test within a test leaves the database of the outer one alone.
+  save('cleanup', '')
+  assert.equal((await blue('--db', 'sh "$HOME/bin/blue" test --db "exit 0"')).code, 0)
+  assert.match(readFileSync(join(home, 'cleanup'), 'utf8'), /^rm -f old1 old2\n(rm -f blue-test-[\w-]+\n){2}$/)
 })
 
 test('a stopped command cleans up after itself, and nothing of it is left', unix, async (t) => {

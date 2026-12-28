@@ -1,6 +1,6 @@
 // Texts and small rules of BLUE's page; no React here.
 import { endedAt, waitsForLook } from '../../timed-drafts'
-import type { BlueAgentState, BlueMessage, BlueRun, BlueState, BlueSuggestion, KeyTrouble, PhoneLink } from '../../types'
+import type { BlueAgentState, BlueRun, BlueState, BlueSuggestion, KeyTrouble, PhoneLink } from '../../types'
 
 export const hasChanges = (run: BlueRun): boolean => !!run.draft?.after && run.draft.after !== run.draft.before
 /** How an ended run stands. What was drafted while nobody was there waits for the owner's look; a day later that is no news any more:
@@ -13,18 +13,6 @@ export const undoWarning = ({ drafts, draft }: Pick<BlueRun, 'drafts' | 'draft'>
   draft?.mixed ? 'Amíg BLUE dolgozott, te is mentettél a vázlatba: a visszavonás azt is elvinné. Biztos?'
     : drafts ? 'Minden visszaáll a feladat indulása előttire. Biztos?' : 'Minden visszaáll a csapat indulása előttire, az is, amit közben te mentettél a vázlatba. Biztos?'
 
-/** One request and what followed it. steps: the team's own talk and saves; answers: what was said to the owner. */
-export interface Turn { ask: BlueMessage | null; steps: BlueMessage[]; answers: BlueMessage[] }
-export function turns(messages: BlueMessage[]): Turn[] {
-  const out: Turn[] = []
-  for (const m of messages) {
-    const asks = m.kind === 'message' && m.to === 'blue' && (m.from === 'owner' || m.from === 'machine')
-    if (asks || !out.length) out.push({ ask: asks ? m : null, steps: [], answers: [] })
-    if (!asks) out[out.length - 1][m.kind === 'message' && m.to === 'owner' ? 'answers' : 'steps'].push(m)
-  }
-  return out
-}
-
 /** "dec. 24." in local time. */
 export function day(iso: string): string {
   const d = new Date(iso)
@@ -32,10 +20,6 @@ export function day(iso: string): string {
 }
 
 export const STATE_LABEL: Record<BlueAgentState, string> = { working: 'Dolgozik', waiting: 'Rád vár', done: 'Kész', blocked: 'Elakadt', idle: 'Várakozik', stopped: 'Leállt' }
-export const STATE_DOT: Record<BlueAgentState, string> = {
-  working: 'bg-busy motion-safe:animate-pulse', waiting: 'bg-claude', done: 'bg-ok', blocked: 'bg-destructive', idle: 'bg-muted-foreground', stopped: 'bg-accent'
-}
-
 export const PHONE_LINK: Record<PhoneLink, string> = {
   off: 'Kikapcsolva', connecting: 'Kapcsolódás…', connected: 'Kapcsolódva', other: 'Most egy másik gép van összekötve a fiókoddal; percenként újrapróbáljuk.',
   nokey: 'Nincs módosítási jogú Haszno-kulcs.', refused: 'A Haszno elutasította a kapcsolatot.', offline: 'Nincs hálózat vagy a haszno.com nem válaszol; újrapróbáljuk.'

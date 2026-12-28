@@ -15,8 +15,8 @@ const WORD: Record<string, string> = {
 }
 export const stateWord = (state: string): string => WORD[state] ?? 'Nem látszik'
 /** The colour of the dot; the word beside it says the same. */
-export const stateDot = (state: string): string => groupOf(state) === 'waiting' ? 'bg-claude'
-  : state === 'queued' ? 'bg-identity' : groupOf(state) === 'working' ? 'bg-busy motion-safe:animate-pulse'
+export const stateDot = (state: string): string => groupOf(state) === 'waiting' ? 'bg-identity'
+  : state === 'queued' ? 'bg-muted-foreground' : groupOf(state) === 'working' ? 'bg-live motion-safe:animate-pulse'
     : state === 'done' ? 'bg-ok' : state === 'idle' || state === 'stopped' || state === 'unknown' ? 'bg-muted-foreground' : 'bg-destructive'
 
 export const PROGRAM: Record<BlueMachineRow['kind'], string> = { claude: 'Claude', codex: 'Codex', worker: 'raj' }
@@ -31,15 +31,6 @@ export const metaOf = (row: BlueMachineRow): string => [
   row.changed > 0 && `${row.changed} módosított fájl`,
   row.own && 'BLUE nyitotta'
 ].filter(Boolean).join(' · ')
-
-/** A project's sign: two letters and a hue, the same every time for the same repository name. */
-export function signOf(name: string): { letters: string; hue: number } {
-  const words = name.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  const letters = words.length > 1 ? [words[0], words[1]].map((w) => Array.from(w)[0]) : Array.from(words[0] ?? '?').slice(0, 2)
-  let hash = 2166136261
-  for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 16777619)
-  return { letters: letters.join('').toUpperCase(), hue: (hash >>> 0) % 360 }
-}
 
 /** Changes exactly when an agent changes its group or place in it, or comes or goes. */
 export const orderOf = (rows: readonly BlueMachineRow[]): string => JSON.stringify(GROUPS.map(([group]) => rows.filter((r) => groupOf(r.state) === group).map((r) => r.id)))
@@ -62,7 +53,7 @@ export function search(rows: readonly BlueMachineRow[], query: string): BlueMach
 type StepState = NonNullable<BlueRun['plan']>['steps'][number]['state']
 export const STEP: Record<StepState, { word: string; dot: string }> = {
   waiting: { word: 'vár', dot: 'bg-muted-foreground' },
-  working: { word: 'dolgozik', dot: 'bg-busy motion-safe:animate-pulse' },
+  working: { word: 'dolgozik', dot: 'bg-live motion-safe:animate-pulse' },
   done: { word: 'kész', dot: 'bg-ok' },
   failed: { word: 'nem sikerült', dot: 'bg-destructive' }
 }

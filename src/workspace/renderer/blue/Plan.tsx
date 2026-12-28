@@ -1,101 +1,46 @@
-// A plan as a small picture: columns by what waits for what, joined by lines; a list with a line on the left when it is narrow.
-import { useLayoutEffect, useRef, useState, type AnimationEvent } from 'react'
-import { Check, ChevronRight, CircleCheck, CircleHelp, CircleX } from 'lucide-react'
-import type { BlueCheck, BlueRun } from '../../types'
+// A plan under way: how far it is, and its steps under each other on a line, each with its state, its check and whom it waits for.
+import { useState, type AnimationEvent } from 'react'
+import { Check, ChevronRight, CircleAlert, CircleCheck, CircleHelp, CircleX, ListChecks } from 'lucide-react'
+import type { BlueRun } from '../../types'
 import { cx } from '../shell/ui'
 import { STEP } from './fleet'
+import { Numbered, Pill, Tile, Turning } from './marks'
 import { DrawnCheck } from './parts'
-import { layout, news, takeApproval, type News } from './planLayout'
+import { news, order, planLine, stepsWord, takeApproval, type News, type Order } from './planLayout'
 
-type State = keyof typeof STEP
-interface Node { name: string; after?: number[]; state?: State; agent?: string | null; check?: BlueCheck; program?: 'claude' | 'codex'; account?: string; ownTree?: boolean; inFolder?: boolean; panel?: string }
+type Step = NonNullable<BlueRun['plan']>['steps'][number]
+
+const BAR: Record<Step['state'], string> = { waiting: 'bg-input', working: 'bg-live motion-safe:animate-pulse', done: 'bg-ok', failed: 'bg-destructive' }
 
 export function Plan({ plan, onAgent }: { plan: NonNullable<BlueRun['plan']>; onAgent: (id: string) => void }) {
-  return <section aria-label="A terv" className="rounded-xl bg-card p-3 ring-1 ring-border [overflow-wrap:anywhere]">
-    <h2 dir="auto" className="mb-2 px-1 font-semibold">Terv: {plan.title}</h2>
-    <Picture steps={plan.steps} onAgent={onAgent} />
+  const { steps } = plan
+  const flow = order(steps)
+  const moving = useNews(steps)
+  return <section aria-label="A terv" className="rounded-2xl bg-card p-4 ring-1 ring-border [overflow-wrap:anywhere]">
+    <header className="flex items-center gap-3">
+      <Tile><ListChecks /></Tile>
+      <div className="min-w-0 flex-1">
+        <h2 dir="auto" className="text-base font-semibold">Terv: {plan.title}</h2>
+        <p className="text-sm text-muted-foreground">{planLine(steps.map((s) => s.state))}{flow.free && ' · Egyszerre futhatnak'}</p>
+      </div>
+    </header>
+    <div aria-hidden className="mt-3 flex gap-1">{steps.map((s, i) => <span key={i} className={cx('h-1 flex-1 rounded-full', BAR[s.state])} />)}</div>
+    <ol className="mt-4">{steps.map((s, i) => <Numbered key={i} n={i + 1} last={flow.free || i === steps.length - 1}>
+      <StepRow i={i} step={s} flow={flow} onAgent={onAgent} light={moving.lit.indexOf(i)} draw={moving.drawn.includes(i)} onSeen={moving.seen} />
+    </Numbered>)}</ol>
   </section>
 }
 
-/** small: the plan before it starts, on the card that asks for it. */
-export function Picture({ steps, small, onAgent }: { steps: readonly Node[]; small?: boolean; onAgent?: (id: string) => void }) {
-  const { columns, links, waits } = layout(steps)
-  const box = useRef<HTMLDivElement>(null)
-  const [wide, setWide] = useState(false)
-  const [paths, setPaths] = useState<string[]>([])
-  const shape = JSON.stringify([columns, links])
-  const min = small ? 124 : 148
-
-  // Measured only when a size changes, never on a refresh that changed nothing.
-  useLayoutEffect(() => {
-    const el = box.current
-    if (!el) return
-    const node = (key: string): HTMLElement | null => el.querySelector(`[data-node="${key}"]`)
-    const draw = (): void => {
-      if (!el.clientWidth) return
-      const fits = columns.length > 1 && el.clientWidth >= Math.max(NARROW, columns.length * (min + GAP) - GAP)
-      setWide(fits)
-      const next = !fits || !wide ? [] : links.map((chain) => {
-        const at = chain.map(node)
-        if (at.some((n) => !n)) return ''
-        const [first, ...rest] = at as HTMLElement[]
-        let x = first.offsetLeft + first.offsetWidth
-        let y = first.offsetTop + first.offsetHeight / 2
-        let d = `M${x} ${y}`
-        rest.forEach((n, i) => {
-          const to = n.offsetTop + n.offsetHeight / 2
-          const mid = (x + n.offsetLeft) / 2
-          d += `C${mid} ${y} ${mid} ${to} ${n.offsetLeft} ${to}`
-          x = n.offsetLeft
-          y = to
-          if (i < rest.length - 1) d += `H${x += n.offsetWidth}`
-        })
-        return d
-      })
-      setPaths((old) => old.join() === next.join() ? old : next)
-    }
-    draw()
-    const size = new ResizeObserver(draw)
-    size.observe(el)
-    el.querySelectorAll('[data-node]').forEach((n) => size.observe(n))
-    return () => size.disconnect()
-  }, [shape, wide, min]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const moving = useNews(steps, !small)
-  const together = columns.length === 1 && steps.length > 1
-
-  return <div ref={box} className={cx('relative flex', wide ? 'gap-7' : 'flex-col gap-3', !wide && !together && 'ml-1 border-l-2 border-input pl-3')}>
-    {wide && <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible fill-none stroke-input stroke-2">{paths.map((d, i) => <path key={i} d={d} />)}</svg>}
-    {columns.map((cells, c) => {
-      const many = cells.filter((x) => x.step !== null).length > 1
-      // The list reads by number (the picture's order only serves its lines), and a box says where "at once" ends.
-      const shown = wide ? cells : [...cells].sort((a, b) => (a.step ?? -1) - (b.step ?? -1))
-      return <div key={c} className={cx('min-w-0', wide && 'flex flex-1 basis-0 flex-col justify-center', !wide && many && !together && 'rounded-xl border border-input p-2')}>
-        {!wide && many && <p aria-hidden className="mb-1 text-xs text-muted-foreground">Egyszerre futhatnak</p>}
-        <ul aria-label={many ? 'Egyszerre futhatnak' : `${c + 1}. kör`}
-          className={together ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))] gap-2' : 'flex flex-col gap-2'}>
-          {shown.map((cell) => cell.step === null
-            ? <li key={cell.key} aria-hidden data-node={cell.key} className={wide ? 'h-2' : 'hidden'} />
-            : <li key={cell.key} data-node={cell.key} className="flex min-w-0">
-              <StepNode i={cell.step} step={steps[cell.step]} waits={waits[cell.step]} wide={wide} small={small} onAgent={onAgent}
-                light={moving.lit.indexOf(cell.step)} draw={moving.drawn.includes(cell.step)} onSeen={moving.seen} />
-            </li>)}
-        </ul>
-      </div>
-    })}
-  </div>
-}
-
-const GAP = 28
-/** Below this (a phone) it is always the list. */
-const NARROW = 440
+/** Whom a step waits for, and, until it is over, who may run beside it. When all run at once, that is said once for all of them. */
+export const flowWords = ({ waits, beside, free }: Order, i: number, state: Step['state'] = 'waiting'): string =>
+  [waits[i].length > 0 && `${state === 'waiting' ? 'Erre vár' : 'Előtte'}: ${stepsWord(waits[i])}`, !free && state !== 'done' && state !== 'failed' && beside[i].length > 0 && `Egyszerre futhat: ${stepsWord(beside[i])}`].filter(Boolean).join(' · ')
 
 /** What started or finished while this picture was looked at (or right after the yes). Each step plays each once. */
-function useNews(steps: readonly Node[], live: boolean): News & { seen: (kind: keyof News, i: number) => void } {
-  const states = steps.map((s) => s.state ?? 'waiting')
+function useNews(steps: readonly Step[]): News & { seen: (kind: keyof News, i: number) => void } {
+  const states = steps.map((s) => s.state)
   const key = states.join()
   const [at, setAt] = useState(() => {
-    const first = news(null, states, live && takeApproval())
+    const first = news(null, states, takeApproval())
     return { key, states, ever: first, playing: first }
   })
   if (at.key !== key) {
@@ -115,42 +60,35 @@ const CHECK = {
   none: { Icon: CircleHelp, word: 'Nem lehetett ellenőrizni', colour: 'text-muted-foreground' }
 }
 
-function StepNode({ i, step, waits, wide, small, onAgent, light, draw, onSeen }: {
-  i: number; step: Node; waits: number[]; wide: boolean; small?: boolean; onAgent?: (id: string) => void
+function StepRow({ i, step, flow, onAgent, light, draw, onSeen }: {
+  i: number; step: Step; flow: Order; onAgent: (id: string) => void
   /** Its place among the steps lighting up, or -1. */ light: number; draw: boolean; onSeen: (kind: keyof News, i: number) => void
 }) {
-  const state = step.state
+  const { state, agent } = step
   const check = step.check && CHECK[step.check.ok === true ? 'ok' : step.check.ok === false ? 'bad' : 'none']
-  const open = onAgent && step.agent ? step.agent : null
+  const words = flowWords(flow, i, state)
   const body = <>
-    <span className="flex w-full items-start gap-1.5">
-      <span dir="auto" className="min-w-0 flex-1 font-medium">{i + 1}. {step.name}</span>
-      {open && <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+    <span className="flex w-full items-start gap-2">
+      <span className={cx('min-w-0 flex-1 text-read leading-6 font-medium', state === 'waiting' && 'text-muted-foreground')}><span className="sr-only">{i + 1}. lépés: </span><span dir="auto">{step.name}</span></span>
+      {state === 'failed' ? <Pill tone="bad" icon={<CircleAlert aria-hidden />}>{STEP.failed.word}</Pill>
+        : <span className="flex min-h-6 shrink-0 items-center gap-2 text-sm text-muted-foreground">{STEP[state].word}
+          <span className="grid size-5 place-items-center" onAnimationEnd={() => onSeen('drawn', i)}>
+            {state === 'done' ? draw ? <DrawnCheck className="size-4.5 text-ok" /> : <Check aria-hidden className="size-4.5 text-ok" /> : state === 'working' ? <Turning /> : <span aria-hidden className="size-2 rounded-full bg-input" />}</span>
+        </span>}
+      <ChevronRight aria-hidden className={cx('mt-1 size-4 shrink-0 text-muted-foreground', !agent && 'invisible')} />
     </span>
-    {state && <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      {state === 'done'
-        ? <span className="flex text-ok [&_svg]:size-3.5" onAnimationEnd={() => onSeen('drawn', i)}>{draw ? <DrawnCheck className="size-3.5" /> : <Check aria-hidden />}</span>
-        : <span aria-hidden className={cx('size-2 shrink-0 rounded-full', STEP[state].dot)} />}
-      {STEP[state].word}
-    </span>}
-    {small && step.program && <span className="text-xs text-muted-foreground">{step.program === 'claude' ? 'Claude Code' : 'Codex'}{step.account && <> · <bdi>{step.account}</bdi></>}</span>}
-    {small && step.panel && <span className="text-xs">Már nyitott panel kapja</span>}
-    {small && step.ownTree && <span className="text-xs">Külön munkamappát kap</span>}
-    {small && step.inFolder && <span className="text-xs">Közvetlenül a mappádban dolgozik</span>}
-    {check && step.check && <span className={cx('flex items-start gap-1.5 text-xs', check.colour)}>
-      <check.Icon aria-hidden className="mt-px size-3.5 shrink-0" />
+    {check && step.check && <span className={cx('flex items-start gap-1.5 text-sm', check.colour)}>
+      <check.Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
       <span className="min-w-0"><span className="sr-only">{check.word}: </span><span dir="auto">{step.check.text || check.word}</span></span>
     </span>}
-    {/* A waiting step says for which, also where lines show it. */}
-    {waits.length > 0 && <span className={cx('text-xs text-muted-foreground', state !== 'waiting' && (wide || !!state) && 'sr-only')}>{state && state !== 'waiting' ? 'Előtte' : 'Erre vár'}: {waits.map((w) => `${w + 1}.`).join(', ')} lépés</span>}
+    {words && <span className="text-xs text-muted-foreground">{words}</span>}
   </>
   const shared = {
-    className: cx('flex min-h-11 w-full min-w-0 flex-col items-start gap-1 rounded-lg bg-background px-2.5 py-2 text-left ring-1',
-      step.check?.ok === false || state === 'failed' ? 'ring-destructive' : state === 'working' ? 'ring-identity' : 'ring-input', light >= 0 && 'motion-safe:animate-light'),
+    className: cx('-mx-2 -my-1.5 flex min-h-11 w-[calc(100%+1rem)] flex-col items-start gap-0.5 rounded-xl px-2 py-1.5 text-left', light >= 0 && 'motion-safe:animate-light'),
     style: light >= 0 ? { animationDelay: `${Math.min(light, 8) * 180}ms`, animationFillMode: 'backwards' } : undefined,
     onAnimationEnd: (e: AnimationEvent) => { if (e.target === e.currentTarget) onSeen('lit', i) }
   }
-  return open
-    ? <button type="button" title="Megnyitás a Gépem képernyőn" onClick={() => onAgent!(open)} {...shared} className={cx(shared.className, 'hover:bg-secondary')}>{body}</button>
+  return agent
+    ? <button type="button" title="Megnyitás a Gépem képernyőn" onClick={() => onAgent(agent)} {...shared} className={cx(shared.className, 'hover:bg-secondary')}>{body}</button>
     : <div {...shared}>{body}</div>
 }

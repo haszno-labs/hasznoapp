@@ -6,8 +6,8 @@ import { Terminal } from '@xterm/xterm'
 import { api } from '../api'
 
 const THEME = {
-  background: '#282c34', foreground: '#dcdfe4', cursor: '#ffffff', cursorAccent: '#282c34', selectionBackground: '#4d5566',
-  black: '#282c34', red: '#e06c75', green: '#98c379', yellow: '#e5c07b', blue: '#61afef', magenta: '#c678dd', cyan: '#56b6c2', white: '#dcdfe4',
+  background: '#1a1918', foreground: '#dcdfe4', cursor: '#ffffff', cursorAccent: '#1a1918', selectionBackground: '#4d5566',
+  black: '#1a1918', red: '#e06c75', green: '#98c379', yellow: '#e5c07b', blue: '#61afef', magenta: '#c678dd', cyan: '#56b6c2', white: '#dcdfe4',
   brightBlack: '#7f848e', brightRed: '#e06c75', brightGreen: '#98c379', brightYellow: '#e5c07b', brightBlue: '#61afef', brightMagenta: '#c678dd', brightCyan: '#56b6c2', brightWhite: '#ffffff'
 }
 
