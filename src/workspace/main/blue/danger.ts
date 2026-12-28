@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { UNCHECKED } from '../../approvals'
-import type { Looked, Row } from './danger-look'
+import type { Looked, Row, Script } from './danger-look'
+import { stampOf } from './danger-rules'
 import { CANNOT, NOT_ALL } from './danger-words'
 
 export const LOOK_MS = 1500
@@ -15,11 +16,9 @@ export const CHECKER = path.join(__dirname, 'danger-check.js')
 
 export interface Dangers { rows: Row[]; /** Whether the files it takes its commands from are still what was looked at. */ same: () => Promise<boolean> }
 
-/** Without what could make the program run something else, or as something else than Node. */
-export function checkerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { NODE_OPTIONS: _options, NODE_PATH: _path, NODE_V8_COVERAGE: _coverage, ...rest } = env
-  return { ...rest, ELECTRON_RUN_AS_NODE: '1' }
-}
+/** Only what a program needs to start and to know the home folder: nothing that makes Node or Electron run, write or read something else. */
+const NEEDS = ['HOME', 'TMPDIR', 'PATH', 'LD_LIBRARY_PATH', 'USERPROFILE', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP']
+export const checkerEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...Object.fromEntries(NEEDS.flatMap((k) => env[k] === undefined ? [] : [[k, env[k]]])), ELECTRON_RUN_AS_NODE: '1' })
 const isLooked = (v: unknown): v is Looked => typeof v === 'object' && v !== null && Array.isArray((v as Looked).rows) && Array.isArray((v as Looked).scripts)
 
 /** The warnings for the card of this command, for the app and the phone alike; none for an ordinary one. Never fails, and is ready in time. */
@@ -51,14 +50,14 @@ export async function dangers(command: string, folder: string, o: { ms?: number;
   const found = last?.rows ?? []
   const rows = done || found.some((r) => r.label === UNCHECKED) ? found : [...found, { label: UNCHECKED, value: found.length ? NOT_ALL : CANNOT }]
   const files = last?.scripts ?? []
-  const before = await seen(files)
-  return { rows, same: async () => await seen(files) === before }
+  return { rows, same: () => still(files) }
 }
 
-/** How the files stand now, in one word. A disk that does not answer counts as changed. */
-async function seen(files: readonly string[]): Promise<string> {
+/** Whether the files stand as they did when the check read them. A disk that does not answer counts as changed. */
+async function still(files: readonly Script[]): Promise<boolean> {
+  if (!files.length) return true
   let timer: NodeJS.Timeout | undefined
-  const late = new Promise<string>((done) => { timer = setTimeout(() => done(`late ${Math.random()}`), 1000) })
-  const all = Promise.all(files.map(async (f) => stat(f).then((s) => `${s.ino} ${s.size} ${s.mtimeMs}`, () => 'none')))
-  try { return files.length ? await Promise.race([all.then((x) => x.join()), late]) : '' } finally { clearTimeout(timer) }
+  const late = new Promise<boolean>((done) => { timer = setTimeout(() => done(false), 1000) })
+  const all = Promise.all(files.map((f) => stat(f.path).then((s) => stampOf(s) === f.stamp, () => f.stamp === stampOf(null))))
+  try { return await Promise.race([all.then((x) => x.every(Boolean)), late]) } finally { clearTimeout(timer) }
 }

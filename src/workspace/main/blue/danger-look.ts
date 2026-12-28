@@ -5,12 +5,14 @@ import { judge } from './danger-rules'
 import { CANNOT, GRAVITY, MORE, NOT_ALL, SAYS, type Says } from './danger-words'
 
 export type Row = { label: string; value: string }
+/** stamp: how the file stood when it was read. */
+export type Script = { path: string; stamp: string }
 export interface Looked {
   rows: Row[]
   /** An agent, too, asks its owner before it. */
   stops: boolean
   /** The files it takes its commands from. */
-  scripts: string[]
+  scripts: Script[]
 }
 type Settings = { level: 'standard' | 'strict'; secrets: boolean; allDeletes: boolean }
 type Library = { rule(command: string, cwd: string, settings: Settings): string | null }
@@ -21,7 +23,7 @@ const load = (): Library => library ??= require('./safety-net.js') as Library
 
 /** What its rules are called here; the first that fits counts. null: the rule is about something else than a loss, so nobody could check it. */
 const RULES: readonly (readonly [RegExp, Says | null])[] = [
-  [/^git\.reset/, 'reset'], [/^git\.(?:checkout|switch|restore)/, 'restore'], [/^git\.clean/, 'clean'], [/^git\.rm-/, 'gitRm'], [/^git\.push-delete/, 'unpush'], [/^git\.push/, 'push'],
+  [/^git\.reset/, 'reset'], [/^git\.(?:checkout|switch|restore)/, 'restoreAll'], [/^git\.clean/, 'clean'], [/^git\.rm-/, 'gitRmAll'], [/^git\.push-delete/, 'unpush'], [/^git\.push/, 'push'],
   [/^git\.branch/, 'branch'], [/^git\.(?:rebase|merge)-abort/, 'abort'], [/^git\.tag/, 'tag'], [/^git\.reflog/, 'reflog'], [/^git\.stash/, 'stash'], [/^git\.worktree/, 'worktree'],
   [/^(?:git\.(?:ssh-env|alias)|unshare\.)/, null], [/git-metadata/, 'history'], [/root-or-home/, 'root'],
   [/^(?:rm|powershell|cmd|xargs\.rm|parallel\.rm).*dynamic|^powershell\.nested/, 'some'], [/^(?:rm|powershell|cmd)\./, 'all'], [/^find\./, 'find'], [/^rsync\./, 'sync'],
@@ -32,7 +34,7 @@ const RULES: readonly (readonly [RegExp, Says | null])[] = [
 /** The card's row takes no more on the phone (phone.ts). */
 const LONG = 500
 function rowsOf(found: ReadonlySet<Says>, unread: boolean, long: number): Row[] {
-  const drop = new Set<Says>([...(found.has('all') ? ['file'] as const : []), ...(found.has('fetched') ? ['unseen'] as const : [])])
+  const drop = new Set<Says>([...(found.has('all') ? ['file', 'files', 'outside'] as const : []), ...(found.has('files') || found.has('outside') || found.has('kept') ? ['file'] as const : []), ...(found.has('restoreAll') ? ['restore'] as const : []), ...(found.has('gitRmAll') ? ['gitRm'] as const : []), ...(found.has('cutsKept') ? ['cuts'] as const : []), ...(found.has('fetched') ? ['unseen'] as const : [])])
   const list = GRAVITY.filter((w) => found.has(w) && !drop.has(w)).map((w) => SAYS[w])
   const said = (label: string): Row[] => {
     let value = ''
@@ -47,13 +49,16 @@ function rowsOf(found: ReadonlySet<Says>, unread: boolean, long: number): Row[] 
   return unread ? [...rows, { label: UNCHECKED, value: rows.length ? NOT_ALL : CANNOT }] : rows
 }
 
+/** Without the names `git clean` is told to leave alone: they are not touched. */
+const kept = (command: string): string => /\bclean\b/.test(command) ? command.split(/([;&|\n])/).map((s) => /^\s*git\s(?:.*\s)?clean\s/.test(s) ? s.replace(/(\s(?:-[a-z]*e|--exclude)[\s=]+)\S+/g, '$1x') : s).join('') : command
+
 /** until: when it has to be ready; what is not looked at by then is said so. tell: hears what is known before the slower part begins, and
  *  whether something was not understood in it. losses: keys and what is sent out are not asked about. long: of a row, in characters. */
 export function look(command: string, folder: string, o: { until?: number; tell?: (now: Looked, unread: boolean) => void; losses?: boolean; long?: number } = {}): Looked {
   const until = o.until ?? Infinity
   const { found, unread: unknown, scripts, rest, parts } = judge(command, folder, until - 400)
   let unread = unknown
-  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts] })
+  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })) })
   o.tell?.(now(true), unread)
   /** null: nothing; undefined: there was no time left. */
   const ask = (text: string, more: Partial<Settings> = {}): string | null | undefined => {
@@ -61,15 +66,15 @@ export function look(command: string, folder: string, o: { until?: number; tell?
     return load().rule(text, folder, { level: 'strict', secrets: true, allDeletes: false, ...more })
   }
   /** What the rule of the library means here. Only what is not known for a part of the command is not known at all. */
-  const take = (rule: string | null | undefined, part = false): boolean => {
+  const take = (rule: string | null | undefined, part = false): boolean | null => {
     if (!rule) return false
     const what = (RULES.find(([sign]) => sign.test(rule)) ?? [null, 'general' as const])[1]
     if (what) found.add(what)
     else if (!part) unread = true
-    return !!what
+    return what ? true : null
   }
   /** Keys, and what is sent out: also of a command that is judged already. */
-  const first = o.losses ? null : ask(command)
+  const first = o.losses ? null : ask(kept(command))
   if (first && /^(?:secret|network)\./.test(first)) take(first)
   // The folder itself is gone, or cannot be read.
   if (first?.startsWith('cwd.')) unread = true
@@ -79,9 +84,11 @@ export function look(command: string, folder: string, o: { until?: number; tell?
       const rule = ask(text, { secrets: false, ...more })
       return rule === 'guard.policy-config' ? ask(`bash -c '${text.replaceAll('\'', '\'\\\'\'')}'`, { secrets: false }) ?? rule : rule
     }
-    const whole = again(rest, {}) ?? again(rest, { allDeletes: true })
-    // It names one thing only: a small loss must not stand there alone when a big one comes after it.
-    if (take(whole) && parts.length > 1) for (const part of parts) if (part) take(again(part, {}) ?? again(part, { allDeletes: true }), true)
+    const whole = again(rest, {}) ?? again(rest, { allDeletes: true }), said = take(whole, true)
+    // It names one thing only: a small loss must not stand there alone when a big one comes after it. And what it cannot read as a whole
+    // (case … esac, lines with a $ in them) it often can part by part.
+    if (said === null && !parts.some(Boolean)) unread = true
+    if (said === null || (said && parts.length > 1)) for (const part of parts) if (part) take(again(part, {}) ?? again(part, { allDeletes: true }), said === true)
   }
   return now()
 }

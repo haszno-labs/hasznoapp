@@ -3,7 +3,8 @@
 import { LOST, WATCH } from '../../approvals'
 
 export interface Sentence { label: string; value: string; stops: boolean }
-/** ordinary: a loss of a few files, everyday work for an agent in its project: a warning on BLUE's card, no question of the agent. */
+/** ordinary: everyday work for an agent, a named file or two of its project that are no key and no database: a warning on BLUE's card, no
+ *  question of the agent. Whatever goes further has a sentence of its own (danger-rules.ts, plainly()). */
 const lost = (value: string, ordinary = false): Sentence => ({ label: LOST, value, stops: !ordinary })
 const watch = (value: string, stops = false): Sentence => ({ label: WATCH, value, stops })
 
@@ -23,8 +24,10 @@ export const SAYS = {
   push: lost('Felülírja, ami a távoli tárolóban (például a GitHubon) van: az ottani munka elveszhet.'),
   unpush: lost('Ágat vagy címkét töröl a távoli tárolóból (például a GitHubról).'),
   reset: lost('Eldobja a még nem commitolt módosításokat, és korábbi állapotba teszi vissza a fájlokat.'),
+  restoreAll: lost('Eldobja a még nem commitolt módosításokat, és ez egyszerre sok fájlt vagy fontos adatot is érinthet.'),
   restore: lost('Eldobja a még nem commitolt módosításokat az érintett fájlokban.', true),
   clean: lost('Törli azokat a fájlokat, amelyeket a git még nem követ.'),
+  gitRmAll: lost('Egyszerre sok fájlt vagy fontos adatot törölhet a projektből: csak az marad meg belőle, amit már commitoltál.'),
   gitRm: lost('Törli a fájlokat a mappából, a nem commitolt módosításaikkal együtt.', true),
   branch: lost('Akkor is törli az ágat, ha a rajta lévő munka még nincs beolvasztva.'),
   moved: lost('Máshová teszi át az ágat: ami csak rajta volt meg, elveszhet.'),
@@ -43,7 +46,11 @@ export const SAYS = {
   timers: lost('Törli az összes időzített feladatodat a gépről.'),
   bin: lost('Kiüríti a lomtárat.'),
   empties: lost('Kiüríti a fájlt: a mostani tartalma elvész.'),
+  cutsKept: lost('Levágja egy fájl tartalmát: ami kimarad belőle, elvész.'),
   cuts: lost('Levágja egy fájl tartalmát: ami kimarad belőle, elvész.', true),
+  kept: lost('Olyan fájlt töröl, amelyben kulcs, belépési adat vagy adatbázis szokott lenni; a lomtárba sem kerül.'),
+  files: lost('Egyszerre több fájlt is törölhet, a lomtárba sem kerülnek.'),
+  outside: lost('Fájlt töröl, de nem a mostani projektből; a lomtárba sem kerül.'),
   file: lost('Fájlt töröl, a lomtárba sem kerül.', true),
   purge: lost('Programot távolít el a gépről, a beállításaival együtt.'),
   publish: lost('Kiad egy csomagot a csomagtárba: onnan később csak korlátozottan vagy egyáltalán nem vonható vissza.'),

@@ -2,7 +2,7 @@
 // certainly true of it; the rest is cc-safety-net's (danger-look.ts). What wraps a command (sudo, env, xargs, ssh, bash -c, docker exec, …) is
 // taken off once, in unwrap(). It looks at files, never writes, and never runs anything.
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type Stats } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import * as path from 'node:path'
 import { LOST } from '../../approvals'
 import { SAYS, type Says } from './danger-words'
@@ -16,8 +16,8 @@ export interface Judged {
   found: Set<Says>
   /** Something in it could not be read or understood. */
   unread: boolean
-  /** The files it reads its commands from, for a look before they run whether they are still the same. */
-  scripts: Set<string>
+  /** The files it reads its commands from, with how they stood then, for a look before they run whether they are still the same. */
+  scripts: Map<string, string>
   /** The text for cc-safety-net: what is judged here already is taken out. Empty when nothing is left. */
   rest: string
   /** The commands left in it, one by one. */
@@ -32,15 +32,24 @@ const FILLED = /[$`*?[\]{}]/
 
 /** until: what is not read by then is said to be unread. */
 export function judge(text: string, folder: string, until = Infinity): Judged {
-  const all: Judged = { found: new Set(), unread: false, scripts: new Set(), rest: '', parts: [] }
-  const home = real(homedir()), temps = [...new Set(['/tmp', '/var/tmp', '/private/tmp', real(tmpdir()), tmpdir()])].filter((t) => t !== '/' && t !== home)
-  const folderAt = real(folder), seen = new Set<string>()
+  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [] }
+  // HOME can be set to anything; the account's own home folder counts too.
+  const home = real(homedir()), homes = [...new Set([home, real(account())])]
+  // Never what TMPDIR says: a project can set that for its agent, to its own folder or to the owner's.
+  const temps = ['/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp'].filter((t) => !homes.includes(t))
+  const folderAt = real(folder), project = projectOf(folderAt, homeOrAbove), seen = new Set<string>()
   const { commands, whole } = readShell(text)
   if (!whole) all.unread = true
   const cuts: { from: number; to: number; as: string }[] = []
   run(commands, { cwd: folderAt, far: null, deep: 0 }, (command, known, moves, from) => {
     if (moves) return
-    if (!known) { all.parts.push(text.slice(from, command.to).trim()); return }
+    if (!known) {
+      let part = text.slice(from, command.to)
+      // Lines that are only shown or written say nothing about the command, and the library cannot read them with a $ inside.
+      if (/^(?:cat|tee)$/.test(command.words[0]?.text ?? '')) for (const [at, to] of [...command.signs].reverse()) part = part.slice(0, at - from) + part.slice(to - from)
+      all.parts.push(part.trim())
+      return
+    }
     cuts.push({ from, to: command.to, as: 'true' }, ...command.bodies.map(([from, to]) => ({ from, to, as: '' })))
   })
   let at = 0
@@ -90,6 +99,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     const first = words[0]
     if (!at.far && first?.text !== '[[') for (const { to, adds } of c.writes) writes(c, to, adds, words, at, say)
     if (!first) return { known: false }
+    if (first.text === 'case' && !first.quoted) return { known: true }
     if (first.text === 'cd' || first.text === 'pushd') return { known: false, cwd: words.length < 2 ? home : words[1]!.text === '-' ? null : place(words[1]!, at) }
     if (c.writes.some((w) => w.to.text.startsWith('/dev/tcp/') || w.to.text.startsWith('/dev/udp/')) && SHELLS.has(base(first.text))) { say('opens'); return { known: true, from: first.from } }
     return { known: judged(c, words, at, say), from: first.from }
@@ -110,7 +120,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
   function place(w: Word, at: At): string | null {
     let text = w.text
     if (w.tilde) { if (!/^~(?:\/|$)/.test(text)) return null; text = home + text.slice(1) }
-    else if (!w.plain) text = text.replace(/^\$(?:HOME\b|\{HOME\})/, home).replace(/^\$(?:TMPDIR\b|\{TMPDIR\})/, '/tmp/x').replace(/^\$(?:PWD\b|\{PWD\})/, at.cwd ?? '$PWD')
+    else if (!w.plain) text = text.replace(/^\$(?:HOME\b|\{HOME\})/, home).replace(/^\$(?:TMPDIR\b|\{TMPDIR\})/, process.env.TMPDIR || '/tmp').replace(/^\$(?:PWD\b|\{PWD\})/, at.cwd ?? '$PWD')
     if (/[$`]|^[<>]\(/.test(text) && !w.plain) return null
     if (!path.isAbsolute(text)) { if (at.cwd === null || !text) return null; text = path.join(at.cwd, text) }
     const full = path.resolve(text)
@@ -118,7 +128,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
   }
   /** What lies in /tmp is nobody's only copy, unless the work itself is done there: then only what is named with its whole path. */
   function temporary(p: string, w: Word): boolean { return within(p) && (!within(folderAt) || /^[/$]/.test(w.text)) }
-  function within(p: string): boolean { return temps.some((t) => p.startsWith(`${t}/`)) }
+  function within(p: string): boolean { return temps.some((t) => p.startsWith(`${t}/`)) || MAC_TEMP.test(p) }
   /** A file with something in it that the next build does not make again. */
   function holds(file: string, w: Word): boolean {
     if (temporary(file, w) || file.startsWith('/dev/') || file.startsWith('/proc/') || /\.log$/.test(file) || remade(file, null)) return false
@@ -131,7 +141,23 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (at < 0) return false
     return cwd === null || (p.startsWith(`${cwd}/`) && at >= cwd.split('/').length)
   }
-  function homeOrAbove(p: string): boolean { return p === '/' || p === home || home.startsWith(`${p}/`) }
+  function homeOrAbove(p: string): boolean { return p === '/' || homes.some((h) => p === h || h.startsWith(`${p}/`)) }
+  /** Why this one is more than a named file of the project, or null: an agent's everyday work. */
+  function beyond(p: string, w: Word, pathspec = false): 'files' | 'kept' | 'outside' | null {
+    if ((pathspec || !w.quoted) && /[*?[{]/.test(w.text) && !stat(p)) return 'files'
+    // Through a link in the project it may lie anywhere.
+    const at = path.join(real(path.dirname(p)), base(p))
+    const end = p.slice(-300)
+    if (KEPT.test(end) && !SAMPLE.test(end)) return 'kept'
+    return project !== null && at.startsWith(`${project}/`) ? null : 'outside'
+  }
+  /** Whether git's pathspecs are nothing but named files of the project. */
+  function plainly(files: Word[], at: At): boolean {
+    return files.length > 0 && files.every((w) => {
+      const p = w.text.startsWith(':') ? null : place(w, at)
+      return p !== null && !at.far && !beyond(p, w, true) && p !== project && !stat(p)?.isDirectory()
+    })
+  }
   function removes(targets: Word[], recursive: boolean, at: At, say: (what: Says) => true): void {
     for (const w of targets) {
       const p = place(w, at)
@@ -148,19 +174,29 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
       else if (/\/\.git\/(?:[\w.-]+\/)*[\w.-]+\.lock$/.test(p)) continue
       else if (/\/\.git(?:\/|$)/.test(p)) say('history')
       else if (at.cwd !== null && remade(p, at.cwd)) continue
-      else say(recursive ? 'all' : 'file')
+      else say(recursive ? 'all' : beyond(p, w) ?? 'file')
     }
   }
+  /** The first reading counts: that is the one that is judged. */
+  function keep(p: string, stamp: string): void { if (!all.scripts.has(p)) all.scripts.set(p, stamp) }
   function script(p: string | null, at: At, must = true): void {
     if (at.far || p === null) { if (must) all.unread = true; return }
-    const text = readText(p)
+    const { text, stamp } = readText(p)
+    keep(p, stamp)
     // Without the name of a script it may be any program: that is no reason to warn.
-    if (typeof text !== 'string') { if (must || /\.(?:ba|z)?sh$/.test(p)) { all.unread = true; all.scripts.add(p) } return }
+    if (typeof text !== 'string') { if (must || /\.(?:ba|z)?sh$/.test(p)) all.unread = true; return }
     if (!must && !/^#!.*\b(?:ba|z|da|k)?sh\b/.test(text) && !/\.(?:ba|z)?sh$/.test(p)) return
-    all.scripts.add(p)
     // One that starts itself, or is started a hundred times, says the same each time.
     const key = `${at.cwd} ${p}`
     if (!seen.has(key)) { seen.add(key); look(text, at) }
+  }
+
+  /** A file with commands in a language that is not read here. It gets no row: `node scripts/build.mjs` is everyday work, and a warning
+   *  that always stands there is soon read by nobody. But the yes is for the file as it is now. */
+  function program(w: Word | undefined, at: At): boolean {
+    const p = w && !at.far ? place(w, at) : null, s = p ? stat(p) : null
+    if (p && s?.isFile()) keep(p, stampOf(s))
+    return !!s?.isFile()
   }
 
   // ── One command ───────────────────────────────────────────────────────
@@ -215,6 +251,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
       while (i < rest.length && texts[i]!.startsWith('-')) i += /^-[bcDEeFIiJLlmOopQRSWw]$/.test(texts[i]!) ? 2 : 1
       const there = texts.slice(i + 1).join(' ')
       if (there) look(there, { cwd: '/x/x', far: 'host', deep: at.deep })
+      if (c.fed && (!there || /^(?:sudo )?(?:ba|z|da|k)?sh(?: -\w+)*$/.test(there))) look(c.fed, { cwd: '/x/x', far: 'host', deep: at.deep })
       return false
     }
     if (name === 'docker' || name === 'podman' || name === 'docker-compose' || name === 'kubectl' || name === 'oc') {
@@ -226,7 +263,27 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if ((name === 'npx' || name === 'npm') && /^(?:-c|--call)$/.test(texts[0] ?? '') && texts[1]) { look(texts[1], at); return false }
     if (/^(?:bundle|poetry|uv|pipenv)$/.test(name) && /^(?:exec|run)$/.test(texts[0] ?? '')) return again(rest.slice(1))
 
+    if (name === 'su' || name === 'runuser') {
+      const i = texts.findIndex((t) => /^(?:-[a-z]*c|--command)$/.test(t)), long = texts.find((t) => t.startsWith('--command='))
+      if (long || texts[i + 1] !== undefined && i >= 0) look(long ? long.slice(10) : texts[i + 1]!, { ...at, cwd: texts.some((t) => t === '-' || t === '-l' || t === '--login') ? null : at.cwd })
+      return false
+    }
+    if (CODE[name]) program(parted(rest.slice(/^(?:run|watch)$/.test(texts[0] ?? '') ? 1 : 0), ['-r', '--require', '--import', '--loader', '--experimental-loader', '-W', '-X', '-I', '-C', '--conditions', '--tsconfig']).args[0], texts.some((t) => /^-m$/.test(t)) ? { ...at, far: 'box' } : at)
+    if (name === 'make' || name === 'gmake') {
+      const i = texts.findIndex((t) => t === '-C' || t === '--directory'), j = texts.findIndex((t) => t === '-f' || t === '--file' || t === '--makefile')
+      const there: At = i >= 0 && rest[i + 1] ? { ...at, cwd: place(rest[i + 1]!, at) } : at
+      if (j >= 0) program(rest[j + 1], there)
+      else ['GNUmakefile', 'makefile', 'Makefile'].some((text) => program(bare(text), there))
+      return false
+    }
+
     // ── Files ───────────────────────────────────────────────────────────
+    if (name === 'rimraf') {
+      const { args } = parted(rest)
+      if (!args.length) return true
+      removes(args, true, at, say)
+      return true
+    }
     if (name === 'rm' || name === 'unlink') {
       const { args } = parted(rest)
       if (rest.some((w) => !w.plain && w.text.startsWith('-'))) say('some')
@@ -236,11 +293,13 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     }
     if (name === 'find') return found(rest, at, say, again)
     if (name === 'shred') return say('shred')
-    if (name === 'truncate') return say(texts.some((t, i) => t === '-s0' || t === '--size=0' || (t === '-s' && texts[i + 1] === '0')) ? 'empties' : 'cuts')
+    if (name === 'truncate') return say(texts.some((t, i) => t === '-s0' || t === '--size=0' || (t === '-s' && texts[i + 1] === '0')) ? 'empties' : plainly(parted(rest, ['-s', '--size', '-r', '--reference']).args, at) ? 'cuts' : 'cutsKept')
     if (name === 'gio' && texts[0] === 'trash' && texts.includes('--empty')) return say('bin')
     if (name === 'mv' || name === 'cp') {
       if (has('nib', '--no-clobber', '--interactive', '--backup', '--update') || at.far) return false
-      const { args } = parted(rest), to = args[args.length - 1]
+      const t = texts.findIndex((t) => t === '-t' || t === '--target-directory'), { args } = parted(rest, ['-t', '--target-directory', '-S', '--suffix'])
+      if (t >= 0 && rest[t + 1]) args.push(rest[t + 1]!)
+      const to = args[args.length - 1]
       if (args.length < 2 || !to) return false
       const target = place(to, at)
       if (!target) return false
@@ -366,10 +425,10 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     // Only names that a build makes again.
     const names = texts.flatMap((t, i) => /^-i?name$/.test(texts[i - 1] ?? '') ? [t] : [])
     if (names.length && names.every((n) => ALWAYS_REMADE.has(n)) && !texts.includes('!') && !texts.includes('-not')) return true
-    if (starts.length && starts.every((w) => { const p = place(w, at); return !!p && !at.far && temporary(p, w) })) return true
+    if (starts.length && starts.every((w) => { const p = place(w, at); return !!p && !at.far && (temporary(p, w) || (temps.includes(p) && path.isAbsolute(w.text))) })) return true
     // Without anything that narrows it, all that lies there goes.
     const narrow = texts.some((t) => /^-(?:i?name|i?path|i?regex|i?wholename|type|size|empty|[acm](?:time|min)|newer\w*|user|group|perm|mindepth|maxdepth)$/.test(t))
-    if (!narrow && !at.far) for (const w of starts.length ? starts : [{ from: 0, text: '.', plain: true, tilde: false, quoted: false, inner: [] }]) { const p = place(w, at); if (p && homeOrAbove(p)) return say('root') }
+    if (!narrow && !at.far) for (const w of starts.length ? starts : [bare('.')]) { const p = place(w, at); if (p && homeOrAbove(p)) return say('root') }
     return say('find')
   }
 
@@ -396,15 +455,25 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
       case 'checkout':
       case 'switch': {
         if (has('BC', '--force-create')) say('moved')
-        if (has('f', '--force', '--discard-changes')) return say('restore')
+        if (has('f', '--force', '--discard-changes')) return say('restoreAll')
         if (has('BC', '--force-create')) return true
         if (verb === 'switch' || has('bdt', '--orphan', '--detach')) return false
-        const cut = texts.indexOf('--')
-        if (cut >= 0 ? cut < texts.length - 1 : args.some((t) => t === '.' || t.startsWith(':/')) || (!where.far && args.some((t, n) => n === args.length - 1 && where.cwd !== null && (/[./]/.test(t) || n > 0) && !!stat(path.resolve(where.cwd, t))))) return say('restore')
-        return false
+        const cut = texts.indexOf('--'), named = parted(left).args
+        // Without a -- the first word may be a branch or a commit; what is there as a file, and what no branch can be called, is none.
+        const files = cut >= 0 ? left.slice(cut + 1) : named.filter((w, n) => w.text === '.' || /^:|[*?[]/.test(w.text) || (!where.far && where.cwd !== null && (/[./]/.test(w.text) || n > 0) && !!stat(path.resolve(where.cwd, w.text))))
+        if (texts.some((t) => t.startsWith('--pathspec-from-file'))) return say('restoreAll')
+        return files.length ? say(plainly(files, where) ? 'restore' : 'restoreAll') : false
       }
-      case 'restore': return has('S', '--staged') && !has('W', '--worktree') ? true : say('restore')
-      case 'rm': return has('', '--cached') || has('n', '--dry-run') ? true : has('f', '--force') ? say('gitRm') : false
+      case 'restore': {
+        if (has('S', '--staged') && !has('W', '--worktree')) return true
+        return say(plainly(parted(left, ['-s', '--source', '--conflict', '--pathspec-from-file']).args, where) && !texts.some((t) => t.startsWith('--pathspec-from-file')) || has('p', '--patch') ? 'restore' : 'restoreAll')
+      }
+      case 'rm': {
+        if (has('', '--cached') || has('n', '--dry-run')) return true
+        if (has('r') || texts.some((t) => t.startsWith('--pathspec-from-file'))) return say('gitRmAll')
+        const plain = plainly(parted(left).args, where)
+        return has('f', '--force') ? say(plain ? 'gitRm' : 'gitRmAll') : /[*?[]/.test(args.join(' ')) ? say('gitRmAll') : false
+      }
       case 'branch': {
         if (has('D') || (has('d', '--delete') && has('f', '--force'))) return say('branch')
         return has('f', '--force') && !has('mM') ? say('moved') : false
@@ -451,10 +520,10 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (name === 'sqlite3' || name === 'duckdb') said.push(...parted(rest).args.slice(1).map((w) => w.text))
     const files = [...(c.reads ? [c.reads] : []), ...(name === 'psql' ? rest.filter((_, i) => /^(?:-[A-Za-z]*f|--file)$/.test(texts[i - 1] ?? '')) : [])]
     for (const f of files) {
-      const p = at.far ? null : place(f, at), text = p ? readText(p) : null
-      if (typeof text === 'string') said.push(text)
+      const p = at.far ? null : place(f, at), read = p ? readText(p) : null
+      if (typeof read?.text === 'string') said.push(read.text)
       else all.unread = true
-      if (p) all.scripts.add(p)
+      if (p && read) keep(p, read.stamp)
     }
     return said.some(losesData) ? 'data' : false
   }
@@ -494,6 +563,12 @@ const WRAPPERS: Record<string, { takes: readonly string[]; skip?: number }> = {
 /** These are said as they are also of another computer or a container. */
 const ANYWHERE = new Set<Says>(['data', 'shape', 'docker', 'remote', 'push', 'unpush', 'publish', 'fetched', 'opens', 'secret', 'sends', 'unseen'])
 const SYSTEM = new Set(['/etc', '/usr', '/usr/bin', '/usr/lib', '/usr/local', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/var', '/var/lib', '/opt', '/root', '/srv', '/dev', '/proc', '/sys', '/System', '/Library', '/Applications', '/Users', '/home'])
+/** A macOS account's own temporary folder; no other place is taken for one there. */
+const MAC_TEMP = /^(?:\/private)?\/var\/folders\/[^/]+\/[^/]+\/T\/./
+/** Files that hold a key, a login or a database, by their names. */
+const KEPT = /\/\.(?:ssh|aws|gnupg|kube|azure)\/|\/\.docker\/config\.json$|\/(?:\.env(?:\.[^/]*)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.git-credentials|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|(?:secrets?|credentials?|service[-_]?account[^/]*)(?:\.(?:json|ya?ml|toml|ini|txt|env))?|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|gpg|db|db3|sqlite3?|sqlitedb|mdb|rdb|realm|dump)(?:[-.](?:wal|shm|journal|gz|zst|xz|bz2|zip))?|[^/]*(?:dump|backup|mentes|mentés)[^/]*\.(?:sql|tar|tgz|zip)(?:\.\w+)?)$/i
+/** …and those that only show how one looks. */
+const SAMPLE = /\.env\.(?:[^/]*\.)?(?:example|sample|template|dist|defaults?)$/i
 const DISKS = /^\/dev\/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|r?disk\d|mapper\/|dm-\d|md\d|loop\d|disk\/)/
 const ALWAYS_REMADE = new Set(['node_modules', '.next', '.nuxt', '.turbo', '.vite', '.parcel-cache', '.svelte-kit', '__pycache__', '.pytest_cache'])
 /** Such a folder of a project; in the home folder itself it may be anything. */
@@ -508,6 +583,8 @@ const DELETING = /\b(?:rmtree|rmSync|rmdirSync|unlinkSync|unlink|removeSync|rimr
 
 // ── Words ─────────────────────────────────────────────────────────────────
 
+/** A word that stands for itself. */
+const bare = (text: string): Word => ({ from: 0, text, plain: true, tilde: false, quoted: false, inner: [] })
 /** One of the letters in a cluster such as -rf, or one of the long ones. Nothing after a -- is an option. */
 function hasFlag(texts: string[], letters: string, long: string[]): boolean {
   for (const t of texts) {
@@ -622,18 +699,28 @@ function far(name: string, texts: string[]): boolean {
 
 function real(p: string): string { try { return realpathSync(p) } catch { return path.resolve(p) } }
 function stat(p: string): Stats | null { try { return statSync(p) } catch { return null } }
-/** The text of a short regular file. null: there is none, or it is none; false: too long. Whatever else lies there is not opened, for it may never answer. */
-function readText(p: string): string | null | false {
-  const s = stat(p)
-  if (!s?.isFile()) return null
-  if (s.size > SCRIPT_MAX) return false
+function account(): string { try { return userInfo().homedir } catch { return homedir() } }
+/** The nearest folder with a git of its own, else the folder itself; null where it would be the home folder or lie above it. */
+function projectOf(folder: string, homeOrAbove: (p: string) => boolean): string | null {
+  for (let p = folder; !homeOrAbove(p); p = path.dirname(p)) if (stat(path.join(p, '.git'))) return p
+  return homeOrAbove(folder) ? null : folder
+}
+/** How a file stands, in one word: any writing to it, or another file in its place, makes this another one. */
+export const stampOf = (s: Stats | null): string => s ? `${s.ino} ${s.size} ${s.ctimeMs}` : 'none'
+/** The text of a short regular file. null: there is none, or it is none; false: too long. Whatever else lies there is not opened, for it may
+ *  never answer. stamp: of the very file that was read, taken before that: what is written to it later is a change. */
+function readText(p: string): { text: string | null | false; stamp: string } {
+  const s = stat(p), as = (text: string | null | false, of = s) => ({ text, stamp: stampOf(of) })
+  if (!s?.isFile()) return as(null)
+  if (s.size > SCRIPT_MAX) return as(false)
   let at: number | undefined
   try {
     at = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
-    if (!fstatSync(at).isFile()) return null
+    const now = fstatSync(at)
+    if (!now.isFile()) return as(null, now)
     const b = Buffer.alloc(SCRIPT_MAX + 1), n = readSync(at, b, 0, b.length, 0)
-    if (n > SCRIPT_MAX) return false
+    if (n > SCRIPT_MAX) return as(false, now)
     const text = b.toString('utf8', 0, n)
-    return text.includes('\0') ? null : text
-  } catch { return null } finally { if (at !== undefined) closeSync(at) }
+    return as(text.includes('\0') ? null : text, now)
+  } catch { return as(null) } finally { if (at !== undefined) closeSync(at) }
 }

@@ -30,6 +30,8 @@ export interface Command {
   from: number
   to: number
   bodies: [number, number][]
+  /** Where its <<X stand. */
+  signs: [number, number][]
   /** How many ( ) it stands in, and how many were opened before it. */
   depth: number
   opened: number
@@ -76,6 +78,8 @@ function endOf(text: string, at: number, close: string): number {
   return -1
 }
 
+/** What may stand before the first word of a command. */
+const BEFORE = /^(?:if|then|else|elif|do|while|until|time|!|\{)$/
 const SPACE = /[ \t\r]/, ENDS = /[ \t\r\n;&|()<>]/
 
 export function readShell(text: string): Read {
@@ -87,7 +91,12 @@ export function readShell(text: string): Read {
   let ended = -1
   /** So many (( are followed to their end; nobody writes more. */
   let counts = 100
-  const begin = (): Command => now ??= { words: [], writes: [], from: i, to: i, bodies: [], inner: [], depth, opened, ...(piped ? { after: piped } : {}) }
+  /** The case … esac that are open, each with the depth it stands at. pattern: what comes now is not a command but what fits, up to its ). */
+  const cases: number[] = []
+  let pattern = false
+  /** One had no ): no more are looked for, or a long text of them would take for ever. */
+  let broken = false
+  const begin = (): Command => now ??= { words: [], writes: [], from: i, to: i, bodies: [], signs: [], inner: [], depth, opened, ...(piped ? { after: piped } : {}) }
   const finish = (pipes = false): void => {
     if (now) commands.push(now)
     piped = pipes ? now ?? piped : undefined
@@ -159,6 +168,18 @@ export function readShell(text: string): Read {
     spaces()
     if (i >= text.length) break
     const c = text[i]!, next = text[i + 1]
+    if (pattern && c !== '#' && c !== '\n') {
+      pattern = false
+      const from = c === '(' ? i + 1 : i, none = broken || /^esac(?![^\s;&|)])/.test(text.slice(i, i + 5)), end = none ? -1 : endOf(text, from, ')')
+      if (end < 0 && !none) { broken = true; whole = false }
+      if (end >= 0) {
+        // What stands in a $( ) there runs too.
+        const inner = insides(text.slice(from, end))
+        if (inner.length) { begin().inner.push(...inner); finish() }
+        i = end + 1
+        continue
+      }
+    }
     if (c === '#') { while (i < text.length && text[i] !== '\n') i++; continue }
     if (c === '\n') {
       if (now) finish()
@@ -184,6 +205,7 @@ export function readShell(text: string): Read {
       of.to = i
       continue
     }
+    if (c === ';' && (next === ';' || next === '&') && cases[cases.length - 1] === depth) { finish(); i += next === ';' && text[i + 2] === '&' ? 3 : 2; pattern = true; continue }
     if (c === ';' || c === '&') { finish(); i++; continue }
     if (c === '|') { finish(next !== '|'); i += next === '|' || next === '&' ? 2 : 1; continue }
     if (c === '(') {
@@ -203,11 +225,13 @@ export function readShell(text: string): Read {
         of.fed = w.text
         of.inner.push(...w.inner)
       } else if (c === '<' && next === '<') {
+        const from = i
         i += 2
         const tabs = text[i] === '-'
         if (tabs) i++
         spaces()
         waiting.push({ of, end: word(), tabs })
+        of.signs.push([from, i])
       } else {
         if (ended === i && /^\d+$/.test(of.words[of.words.length - 1]?.text ?? '')) of.words.pop()
         i++
@@ -221,6 +245,11 @@ export function readShell(text: string): Read {
       }
     } else { of.words.push(word()); ended = i }
     of.to = i
+    const last = of.words[of.words.length - 1]
+    if (of.words.length > 20 || last?.quoted || (last?.text !== 'in' && last?.text !== 'esac')) continue
+    const begins = of.words.slice(of.words.findIndex((w) => w.quoted || !BEFORE.test(w.text)))
+    if (last.text === 'in' && begins.length === 3 && begins[0]!.text === 'case' && !begins[0]!.quoted) { finish(); cases.push(depth); pattern = true }
+    else if (last.text === 'esac' && begins.length === 1 && cases[cases.length - 1] === depth) cases.pop()
   }
   finish()
   if (waiting.length) whole = false

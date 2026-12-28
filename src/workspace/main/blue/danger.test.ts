@@ -1,7 +1,7 @@
 // What a command's card warns of, and that neither a repository nor a fault can take the warning away.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -20,6 +20,7 @@ for (const dir of ['web', '.git/objects', '.git/refs/heads']) mkdirSync(path.joi
 writeFileSync(path.join(folder, '.git/HEAD'), 'ref: refs/heads/main\n')
 test.after(() => rmSync(box, { recursive: true, force: true }))
 const labels = (command: string, where = folder): string => look(command, where).rows.map((r) => r.label).join()
+const files = (command: string): string[] => look(command, folder).scripts.map((s) => path.relative(folder, s.path))
 const words = (command: string, where = folder): string => look(command, where).rows.map((r) => r.value).join(' ')
 const loses = (list: readonly (readonly [string, RegExp])[]): void => {
   for (const [command, said] of list) {
@@ -173,7 +174,7 @@ test('a script that could not be read is said to be unread', () => {
   for (const command of ['bash hosszu.sh', './hosszu.sh', 'bash nincs-ilyen.sh', '. nincs-ilyen.sh', 'bash "$X.sh"']) assert.match(labels(command), new RegExp(UNCHECKED), command)
   writeFileSync(path.join(folder, 'maga.sh'), 'bash maga.sh; bash maga.sh; git push -f')
   assert.match(words('bash maga.sh'), /Felülírja/)
-  assert.deepEqual(look('bash takarit.sh', folder).scripts, [path.join(folder, 'takarit.sh')])
+  assert.deepEqual(files('bash takarit.sh'), ['takarit.sh'])
 })
 
 test('the parts of a command are read as the shell reads them', () => {
@@ -231,4 +232,72 @@ test('the app hears whether a script is still the one that was looked at', async
   writeFileSync(file, 'rm -rf ~\n')
   assert.equal(await same(), false)
   assert.equal(await (await dangers('ls', folder, { ms: SLOW })).same(), true)
+})
+
+test('an agent goes on with a named file of its project, and stops where more, or something dearer, can go', () => {
+  const at = path.join(box, 'ugynok')
+  for (const dir of ['src', '.git']) mkdirSync(path.join(at, dir), { recursive: true })
+  for (const file of ['a.txt', 'a.ts', 'src/a.ts', 'prod.db', '.env', 'src/[id].tsx']) writeFileSync(path.join(at, file), 'x')
+  symlinkSync(homedir(), path.join(at, 'otthon'))
+  const stops = (command: string, where = at): boolean => look(command, where).stops
+  for (const command of ['rm a.txt', 'rm -f a.txt src/a.ts', 'rm "src/[id].tsx"', 'rm .env.example', 'git checkout -- a.ts', 'git checkout a.ts src/a.ts', 'git checkout HEAD~1 -- src/a.ts', 'git restore a.ts', 'git restore --source HEAD~1 -- a.ts', 'git restore -p', 'git rm -f a.ts', 'truncate -s 1 a.txt', 'git merge --abort', 'git tag -d v1']) {
+    assert.equal(stops(command), false, command)
+    assert.match(labels(command, at), new RegExp(`^${LOST}`), command)
+  }
+  for (const command of ['git checkout .', 'git checkout -- .', 'git checkout HEAD -- src', 'git checkout -- :/', 'git checkout -- "*.ts"', 'git checkout -f', 'git checkout -f main', 'git switch --discard-changes main', 'git restore .', 'git restore :/', 'git restore src', 'git restore a.ts src/', 'git restore -SW .', 'git restore --pathspec-from-file=a.txt', 'git restore .env', 'git -C src checkout -- .', 'git -C .. restore a.ts',
+    'git rm -r src', 'git rm -rf .', 'git rm -f "*.ts"', 'rm *', 'rm -f *', 'rm -f src/*.ts', 'rm {a,b}.txt', 'rm .env', 'rm a.txt .env.local', 'rm -f prod.db', 'rm prod.db-wal', 'rm src/kulcs.pem', 'rm ~/.ssh/id_ed25519', 'rm ~/jegyzet.txt', 'rm ../masik/a.txt', 'rm otthon/a.txt', 'truncate -s 1 prod.db']) {
+    assert.equal(stops(command), true, command)
+    assert.match(labels(command, at), new RegExp(`^${LOST}`), command)
+  }
+  // From a folder inside the project the rest of it is still the project; without one, the folder itself is.
+  assert.equal(stops('rm ../a.txt', path.join(at, 'src')), false)
+  assert.deepEqual([stops('rm a.txt', box), stops('rm ../a.txt', box), stops('rm a.txt', homedir())], [false, true, true])
+})
+
+test('a folder is not a temporary one because a variable says so', () => {
+  const was = process.env.TMPDIR
+  try {
+    for (const dir of [homedir(), path.join(homedir(), 'projekt')]) {
+      process.env.TMPDIR = dir
+      assert.match(labels(`rm -rf ${homedir()}/projekt/src`), new RegExp(`^${LOST}`), dir)
+      assert.match(labels('rm -rf "$TMPDIR/src"'), new RegExp(`^${LOST}`), dir)
+    }
+    process.env.TMPDIR = '/tmp'
+    assert.deepEqual(look('rm -rf "$TMPDIR/a" /tmp/b', folder).rows, [])
+  } finally { if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was }
+})
+
+test('a program in another language gets no row, but the yes is for the file as it stands', async () => {
+  for (const file of ['a.py', 'a.mjs', 'a.ts', 'a.rb', 'a.pl', 'a.php', 'Makefile', 'eszkoz']) writeFileSync(path.join(folder, file), '#!/usr/bin/env node\n1\n')
+  for (const [command, file] of [['python3 a.py --mind', 'a.py'], ['node --import tsx a.mjs', 'a.mjs'], ['npx tsx a.ts', 'a.ts'], ['pnpm tsx a.ts', 'a.ts'], ['ruby a.rb', 'a.rb'], ['perl a.pl', 'a.pl'], ['php a.php', 'a.php'], ['make', 'Makefile'], ['make -C . clean', 'Makefile'], ['make -f a.py', 'a.py'], ['./eszkoz x', 'eszkoz'], ['sudo -u a python3 a.py', 'a.py']] as const) {
+    assert.deepEqual([look(command, folder).rows, files(command)], [[], [file]], command)
+  }
+  for (const command of ['node -e "1"', 'python3 -m http.server', 'pnpm test', 'node --version', 'node nincs.js', 'docker exec a python3 a.py']) assert.deepEqual(files(command), [], command)
+  const { rows, same } = await dangers('python3 a.py', folder, { ms: SLOW })
+  assert.deepEqual([rows, await same()], [[], true])
+  // As long as before, and with the old date.
+  const { mtime, atime } = statSync(path.join(folder, 'a.py'))
+  writeFileSync(path.join(folder, 'a.py'), '#!/usr/bin/env node\n2\n')
+  utimesSync(path.join(folder, 'a.py'), atime, mtime)
+  assert.equal(await same(), false)
+})
+
+test('a script changed between its reading and the end of the look is not the one that was judged', async () => {
+  const file = path.join(folder, 'kozben.sh'), slow = path.join(box, 'kozben.js')
+  writeFileSync(file, 'echo a\n')
+  // The look says what it read, and only then does the file change.
+  writeFileSync(slow, `const { look } = require(${JSON.stringify(path.join(__dirname, 'danger-look.js'))}); const said = look('bash kozben.sh', ${JSON.stringify(folder)}); require('fs').writeFileSync(${JSON.stringify(file)}, 'rm -rf ~\\n'); process.stdout.write(JSON.stringify(said) + '\\n')`)
+  const { same } = await dangers('bash kozben.sh', folder, { script: slow, ms: SLOW })
+  assert.equal(readFileSync(file, 'utf8'), 'rm -rf ~\n')
+  assert.equal(await same(), false)
+})
+
+test('case … esac, shown lines, kept names and copies into a folder are read as they are meant', () => {
+  for (const command of ['case $x in a) echo 1;; b|c) echo 2;; *) echo 3;; esac', 'case "$1" in\n  (a)\n    echo 1 ;;\nesac', 'cat <<EOF\nport: $PORT\nEOF', 'cat <<EOF > uj.txt\n$HOME\nEOF', 'git clean -n -e .env', 'find /tmp -name x -delete', 'echo case in a']) assert.deepEqual(look(command, folder).rows, [], command)
+  assert.equal(words('git clean -xdf -e .env --exclude=.env.local'), SAYS.clean.value)
+  writeFileSync(path.join(folder, 'web/tele.txt'), 'x')
+  for (const command of ['cp -t web tele.txt', 'cp --target-directory web tele.txt', 'mv -t web tele.txt']) assert.equal(words(command), SAYS.over.value, command)
+  loses([['case $x in a) rm -rf ~;; esac', /^A saját mappádat/], ['case $x in a) echo;; esac; rm -rf ~', /^A saját mappádat/], ['case $x in $(rm -rf ~)) echo;; esac', /^A saját mappádat/], ['if a; then case $x in a) case $y in b) rm -rf ~;; esac;; esac; fi', /^A saját mappádat/], ['case $x in a; rm -rf ~', /^A saját mappádat/], ['cat <<EOF\n$(rm -rf ~)\nEOF', /^A saját mappádat/], ['git clean -fdx -e .env; rm -rf ~', /^A saját mappádat/],
+    ['rimraf web', /Mindent töröl/], ['npx rimraf web', /Mindent töröl/], ['pnpm dlx rimraf web', /Mindent töröl/], ['su -c "rm -rf web"', /Mindent töröl/], ['su - postgres -c \'dropdb bolt\'', /adatbázisból/], ['ssh a@b <<EOF\nrm -rf /srv/x\nEOF', /másik gépen/], ['ssh a@b bash -s <<EOF\nrm -rf /srv/x\nEOF', /másik gépen/]])
+  for (const command of ['rimraf dist', 'npx rimraf node_modules']) assert.deepEqual(look(command, folder).rows, [], command)
 })
