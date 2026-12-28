@@ -18,7 +18,7 @@ const TOOLS: [string, string, RegExp][] = [
 const toolOf = (tool: string): readonly [string, string, RegExp?] => TOOLS.find(([, , r]) => r.test(tool)) ?? [oneLine(tool).replace(/^haszno_/, ''), 'Dolgozik']
 
 type Step = CodeScreen['steps'][number]
-/** rows: made when they are asked for, as most items were written long ago. gap: a blank row stands before it. */
+/** rows: made when they are asked for, as most items were written long ago. gap: a message, or nothing, came before it. */
 export interface Item { key: string; rows: () => string[]; over: boolean; said: boolean; gap: boolean; step?: Step }
 
 const RAIL = blue('│')
@@ -61,16 +61,19 @@ export function itemsOf(s: CodeScreen, columns: number, now: number, sent: Sent 
 }
 /** One row for both: a fault or a refusal always has its own. */
 const alike = (a: Item, b: Item): boolean => !!a.step && !!b.step && !b.gap && a.step.tool === b.step.tool && a.step.from === b.step.from && a.step.state === b.step.state && (a.step.state === 'done' || a.step.state === 'working')
-export function paper(items: Item[], columns: number, now: number): string[] {
+/** afterStep: right above it a step stands already. */
+export function paper(items: Item[], columns: number, now: number, afterStep = false): string[] {
   const out: string[] = []
   for (let i = 0; i < items.length;) {
     const from = i++
     while (i < items.length && alike(items[i - 1]!, items[i]!)) i++
-    if (items[from]!.gap) out.push('')
+    if (items[from]!.said || !(from ? !items[from - 1]!.said : afterStep)) out.push('')
     out.push(...(i - from > 1 ? stepRows(items.slice(from, i).map((x) => x.step!), columns, now) : items[from]!.rows()))
   }
   return out
 }
+/** So many steps wait for others of their kind; the app keeps the last 40, and what falls off that list would be written piece by piece. */
+const HELD = 20
 /** Up to the first one still at work: the steps behind it wait, so that nothing stands in the wrong order. A message does not, nor what came before it: it can be long, and is what the owner waits for.
  *  busy: more may come, and the last steps wait for others of their kind, as what is written stays as it is. */
 export function settled(items: Item[], written: ReadonlySet<string>, busy = false): { over: Item[]; open: Item[] } {
@@ -78,8 +81,9 @@ export function settled(items: Item[], written: ReadonlySet<string>, busy = fals
   let to = at < 0 ? left.length : Math.max(at, left.map((i) => i.said).lastIndexOf(true) + 1)
   const next = left[to]
   if (busy && left[to - 1]?.step?.state === 'done' && (!next || (!next.gap && next.step?.tool === left[to - 1]!.step!.tool && next.step.from === left[to - 1]!.step!.from))) {
-    to--
-    while (to > 0 && alike(left[to - 1]!, left[to]!)) to--
+    let held = to - 1
+    while (held > 0 && alike(left[held - 1]!, left[held]!)) held--
+    if (to - held < HELD) to = held
   }
   return { over: left.filter((x, i) => i < to && x.over), open: left.filter((x, i) => i >= to || !x.over) }
 }

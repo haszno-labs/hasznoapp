@@ -3,13 +3,13 @@ import { blue, bold, COLOURS, ground, ink, inverse, most, split, STILL } from '.
 
 type Rgb = readonly [number, number, number]
 const NAVY: Rgb = [36, 72, 190], DEEP: Rgb = [29, 78, 216], MIDDLE: Rgb = [47, 125, 246], BRIGHT: Rgb = [56, 214, 245]
-/** The end of the gradient for words and thin lines: the bright one cannot be read on white. */
-const CALM: Rgb = [12, 157, 191]
+/** The ends of the gradient for words and thin lines: the bright one cannot be read on white, the deep one on black. */
+const CALM: Rgb = [10, 136, 168], CLEAR: Rgb = [37, 99, 235]
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((i) => Math.round(a[i]! + (b[i]! - a[i]!) * t)) as unknown as Rgb
 /** 0: the deep end of the ribbon, 1: the bright one. */
 function shade(at: number, end: Rgb): { rgb: Rgb; near: number } {
   const t = Math.min(1, Math.max(0, at)), nears = end === BRIGHT ? [26, 27, 33, 39, 45] : [27, 33, 33, 32, 31]
-  return { rgb: t < 0.5 ? mix(DEEP, MIDDLE, t * 2) : mix(MIDDLE, end, t * 2 - 1), near: nears[Math.min(4, Math.floor(t * 5))]! }
+  return { rgb: t < 0.5 ? mix(end === BRIGHT ? DEEP : CLEAR, MIDDLE, t * 2) : mix(MIDDLE, end, t * 2 - 1), near: nears[Math.min(4, Math.floor(t * 5))]! }
 }
 /** In at most so many steps: over a slow line every colour is twenty more signs. */
 export function gradient(s: string, steps = 8): string {

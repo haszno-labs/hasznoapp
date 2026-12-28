@@ -1,7 +1,7 @@
 // An answer as rows of a terminal, none wider than the window. It is read by the same reader as in the app; the text is plain() already,
 // so what steers the terminal comes from here only.
 import { parse, textOf, tokens, withNotes, type Align, type Block, type Inline } from '../workspace/renderer/blue/markdownTree'
-import { blue, bold, cyan, dim, italic, mauve, most, split, struck, teal, under, width, wrap } from './text'
+import { blue, bold, COLOURS, cyan, dim, italic, mauve, most, split, struck, teal, under, width, wrap } from './text'
 
 const BOLD = 1, ITALIC = 2, CODE = 4, LINK = 8, FAINT = 16, STRUCK = 32, TITLE = 64
 interface Cell { g: string; s: number }
@@ -9,7 +9,8 @@ const cells = (text: string, s = 0): Cell[] => split(text).map((g) => ({ g, s })
 const styled = (nodes: Inline[], s = 0): Cell[] => nodes.flatMap((n): Cell[] => {
   switch (n.t) {
     case 'text': case 'program': return cells(n.v, s)
-    case 'code': return cells(n.v, s | CODE)
+    // Without colours only the signs around it tell what it is.
+    case 'code': return cells(COLOURS === 'none' ? `\`${n.v}\`` : n.v, s | CODE)
     case 'strong': return styled(n.c, s | BOLD)
     case 'em': return styled(n.c, s | ITALIC)
     case 'del': return styled(n.c, s | STRUCK)
@@ -64,7 +65,7 @@ function hard(line: Cell[], columns: number): Cell[][] {
   return rows
 }
 function code(text: string, tag: string, columns: number): string[] {
-  const lines = text.split('\n'), diff = /^(?:diff|patch)$/i.test(tag) || (!tag && lines.some((l) => /^@@ .+ @@/.test(l)))
+  const lines = text.split('\n'), diff = /^(?:diff|patch)(?!\S)/i.test(tag) || (!tag && lines.some((l) => /^@@ .+ @@/.test(l)))
   const paint = (l: string): ((s: string) => string) => /^(?:\+\+\+ |--- |diff |index )/.test(l) ? dim : l.startsWith('@@') ? cyan : l.startsWith('+') ? teal : l.startsWith('-') ? mauve : (s) => s
   let body: string[]
   if (diff) body = lines.flatMap((l) => hard(cells(l), columns - 2).map((r) => paint(l)(r.map((c) => c.g).join(''))))
@@ -74,8 +75,8 @@ function code(text: string, tag: string, columns: number): string[] {
     for (const c of all) if (c.g === '\n') rows.push([]); else rows.at(-1)!.push(c)
     body = rows.flatMap((r) => hard(r, columns - 2).map(drawn))
   }
-  const name = wrap(tag, columns - 3)[0]!
-  return [`${blue('╭─')}${name ? ` ${dim(name)}` : ''}`, ...body.map((r) => `${blue('│')} ${r}`), blue('╰─')]
+  const [name, ...more] = wrap(tag, columns - 3)
+  return [`${blue('╭─')}${name ? ` ${dim(name)}` : ''}`, ...more.map((r) => `${blue('├╴')} ${dim(r)}`), ...body.map((r) => `${blue('│')} ${r}`), blue('╰─')]
 }
 
 function table(align: Align[], head: Inline[][], body: Inline[][][], columns: number): string[] {
@@ -126,5 +127,8 @@ function rowsOf(b: Block, columns: number): string[] {
     })
   }
 }
-/** Under this a frame around the words would leave nothing of them. */
-export const markdown = (text: string, columns: number): string[] => columns < 16 ? wrap(text, columns) : blocks(withNotes(parse(text)), columns)
+/** Where frames in frames leave no room for the words, they stand as they were written. */
+export function markdown(text: string, columns: number): string[] {
+  const rows = columns < 16 ? null : blocks(withNotes(parse(text)), columns)
+  return !rows || rows.some((r) => width(r) > columns) ? wrap(text, columns) : rows
+}

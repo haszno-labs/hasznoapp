@@ -26,6 +26,8 @@ const SCREEN: CodeScreen = {
 
 test('words of others cannot steer the terminal, and rows are as wide as they look', () => {
   assert.equal(plain('a\x1b[31mb\x1b]0;cím\x07c\x1b]52;c;eA==\x1b\\d\re\u202ef\x9b2J\x07'), 'abcd\nef2J')
+  // Signs nobody sees: a soft hyphen, fillers, joiners of nothing.
+  assert.equal(plain('a\u00adb\u034fc\u115fd\u1160e\u180ef\u3164g\uffa0h'), 'abcdefgh')
   assert.deepEqual([width('árvíz'), width('日本'), width('👍🏽'), width('e\u0301'), width('\x1b[1mx\x1b[22m')], [5, 4, 2, 1, 1])
   assert.equal(width('⚠️'), 2)
   assert.deepEqual([fit('abcdef', 4), fit('日本語', 4), fit('abc', 3), fit('abc', 0)], ['abc…', '日…', 'abc', ''])
@@ -40,7 +42,8 @@ test('what is over is written once; a step waits for the one before it, a messag
   const items = itemsOf(SCREEN, 60, NOW), written = new Set<string>()
   const first = settled(items, written)
   assert.deepEqual(bare(paper(first.over, 60, NOW)), ['', '▌  Javítsd ki.', '', '│  ✓ Ügynök indítása  Tesztek', '│    Elindult. (+1 sor)', '│  ⊘ Parancs  rm -rf dist', '│    Nem futott le.', '', 'b▌ Kész az egyik fele.'])
-  assert.deepEqual(bare(paper(first.open, 60, NOW)), ['│  ◐ P Panni · Ellenőrzés  57 mp'])
+  // The answer was written before it, so a blank row stands between them.
+  assert.deepEqual(bare(paper(first.open, 60, NOW)), ['', '│  ◐ P Panni · Ellenőrzés  57 mp'])
   // Without a message behind it a step waits for the one before it.
   assert.deepEqual(settled(itemsOf({ ...SCREEN, messages: [] }, 60, NOW), new Set()).open.length, 2)
   for (const i of first.over) written.add(i.key)
@@ -72,6 +75,12 @@ test('steps of the same kind behind each other are one, and while BLUE works the
   // A message behind them: no more of them will come.
   const { over, open } = settled(itemsOf({ ...SCREEN, messages: [{ at: at(9), from: 'blue', text: 'Kész.' }], steps: four.slice(0, 3) }, 60, NOW), new Set(), true)
   assert.deepEqual([over.length, open.length], [4, 0])
+  // The app keeps the last 40 steps only: a long row of them does not wait until it falls off piece by piece.
+  const many = (n: number): CodeScreen['steps'] => Array.from({ length: n }, (_, i) => step(i, 'run_command', 'done', `parancs ${i}`))
+  assert.deepEqual([count(many(19), true), count(many(20), true)], [[0, 19], [20, 0]])
+  // Under a step that is written already there is no blank row, under a message there is one.
+  assert.deepEqual([paper(of(four.slice(3)), 60, NOW, true)[0] === '', paper(of(four.slice(3)), 60, NOW)[0] === ''], [false, true])
+  assert.equal(paper(itemsOf({ ...SCREEN, steps: [] }, 60, NOW), 60, NOW, true)[0], '')
 })
 
 test('Markdown on a terminal: lists, a table, code, a diff, and where a link leads', () => {
@@ -79,10 +88,13 @@ test('Markdown on a terminal: lists, a table, code, a diff, and where a link lea
   assert.deepEqual(bare(markdown('| Név | Ár |\n|:--|--:|\n| Kávé | 990 |\n| Tea | 1 290 |', 40)), ['Név  │    Ár', '─────┼──────', 'Kávé │   990', 'Tea  │ 1 290'])
   assert.deepEqual(bare(markdown('```diff\n-régi\n+új\n```\n```\n**nem**\n```', 40)), ['╭─ diff', '│ -régi', '│ +új', '╰─', '', '╭─', '│ **nem**', '╰─'])
   assert.deepEqual(bare(markdown('[bank.hu](https://rossz.example/x) és https://haszno.com.', 80)), ['bank.hu (https://rossz.example/x) és https://haszno.com.'])
+  // Nothing of what stands behind the fence is lost.
+  assert.deepEqual(bare(markdown('```ts title="egy hosszabb cím"\nx\n```', 20)), ['╭─ ts title="egy', '├╴ hosszabb cím"', '│ x', '╰─'])
   // No sequence of its own but colours: not one that makes a link of words.
   assert.doesNotMatch(markdown(plain('[a](https://a.example) \x1b]8;;https://b.example\x07b\x1b]8;;\x07'), 40).join(''), /\x1b[^[]|\x1b\[[^m]*[^\dm;]/)
-  const hard = ['*'.repeat(8000), '`'.repeat(8000), '[a]('.repeat(2000), '|'.repeat(4000) + '\n' + '|-'.repeat(2000), '> '.repeat(4000), '- '.repeat(4000), '```x\n' + '日本'.repeat(2000), '| a | b | c |\n|--|--|--|\n' + '| hosszú szöveg egy cellában | 👍👍👍 日本語 | `kód` |\n'.repeat(60)]
-  for (const text of [...hard, 'Egy **hosszú** mondat `kóddal` és [hivatkozással](https://haszno.com/egy/nagyon/hosszu/cim).\n\n- a\n  - b\n    1. c '.repeat(9)]) for (const columns of [1, 8, 17, 21, 37, 97]) {
+  const deep = (sign: string): string => Array.from({ length: 9 }, (_, i) => `${'    '.repeat(i)}${sign} szó ${i}`).join('\n')
+  const hard = [deep('100.'), deep('-'), `${'> '.repeat(6)}- - - | a | b |`, `${'> '.repeat(7)}| a | b |\n${'> '.repeat(7)}|--|--|\n${'> '.repeat(7)}| hosszabb | szöveg |`, '- - - - ```ts\n        kód\n', '*'.repeat(8000), '`'.repeat(8000), '[a]('.repeat(2000), '|'.repeat(4000) + '\n' + '|-'.repeat(2000), '> '.repeat(4000), '- '.repeat(4000), '```x\n' + '日本'.repeat(2000), '| a | b | c |\n|--|--|--|\n' + '| hosszú szöveg egy cellában | 👍👍👍 日本語 | `kód` |\n'.repeat(60)]
+  for (const text of [...hard, 'Egy **hosszú** mondat `kóddal` és [hivatkozással](https://haszno.com/egy/nagyon/hosszu/cim).\n\n- a\n  - b\n    1. c '.repeat(9)]) for (const columns of [1, 8, 16, 17, 18, 21, 24, 27, 37, 97]) {
     const from = Date.now()
     for (const row of markdown(text, columns)) assert.ok(width(row) <= columns || columns < 2, `${columns}: ${plain(row)}`)
     assert.ok(Date.now() - from < 2000, text.slice(0, 20))
@@ -111,10 +123,11 @@ test('the signs of BLUE: two columns, one for an agent, none that only a colour 
   assert.deepEqual(new Set(Array.from({ length: 24 }, (_, i) => width(ribbon(i)))), new Set([6]))
   assert.equal(new Set(SCREEN.agents.map((a) => plain(agentRows({ ...SCREEN, agents: [a] }, 60, 9)[1]!).replace(/^.*(?=\S \S+(?: \S+)?$)/, '')[0])).size, 3)
   // Without colours, or asked to stand still: no colour, and the same picture at any time.
-  const show = (env: NodeJS.ProcessEnv): string => execFileSync(process.execPath, ['-e', `const b = require('./brand'), v = require('./view'), t = require('./text'); process.stdout.write([b.ICON, ...b.mark('large'), b.badge('Panni'), t.red('x'), t.amber('y'), b.ribbon(1), b.ribbon(4)].join('\\n'))`], { cwd: __dirname, env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' })
+  const show = (env: NodeJS.ProcessEnv): string => execFileSync(process.execPath, ['-e', `const b = require('./brand'), v = require('./view'), t = require('./text'); process.stdout.write([b.ICON, ...b.mark('large'), b.badge('Panni'), t.red('x'), t.amber('y'), ...require('./markdown').markdown('a \`kód\`', 40), b.ribbon(1), b.ribbon(4)].join('\\n'))`], { cwd: __dirname, env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' })
   const none = show({ NO_COLOR: '1', COLORTERM: 'truecolor' })
   assert.doesNotMatch(none, /\x1b\[[^m]*[34]8/)
   assert.match(none, /\x1b\[7m/)
+  assert.match(none, /^a `kód`$/m)
   assert.equal(none.split('\n').at(-1), none.split('\n').at(-2))
   assert.match(show({}), /48;5;26m/)
   assert.doesNotMatch(show({}), /[34]8;2;/)
@@ -224,6 +237,27 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
     assert.equal(stops, 0)
     pty.write('\x15?')
     await shows('korábbi üzeneteid')
+    // Esc closes the keys, and the list too: neither is the first of the two that stop BLUE.
+    pty.write('\x1b')
+    await new Promise((next) => setTimeout(next, 300))
+    pty.write('/')
+    await new Promise((next) => setTimeout(next, 300))
+    for (let i = 0; i < 2; i++) { pty.write('\x1b'); await new Promise((next) => setTimeout(next, 300)) }
+    await shows('Még egy Esc')
+    await new Promise((next) => setTimeout(next, 300))
+    assert.equal(stops, 0)
+    // While that hint stands there the list is seen, and what is seen is what acts. A ? before words is a letter.
+    pty.write('/')
+    seen = ''
+    pty.write('\x1b[B')
+    await shows('▸ /plan cél')
+    pty.write('\x15')
+    await new Promise((next) => setTimeout(next, 100))
+    pty.write('?')
+    await new Promise((next) => setTimeout(next, 100))
+    pty.write('mi ez')
+    await shows('› ?mi ez')
+    pty.write('\x15')
     assert.deepEqual(asked, [])
     pty.write('rossz feladat\r')
     await shows('BLUE épp indul.')

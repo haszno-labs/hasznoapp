@@ -17,18 +17,18 @@ export const ground = (rgb: Rgb, near: number): ((s: string) => string) => COLOU
 // Of middle lightness each: nobody tells whether the window is dark or light, and they read on both.
 export const dim = ink([120, 132, 154], 244)
 export const blue = ink([47, 125, 246], 33)
-export const cyan = ink([12, 157, 191], 31)
+export const cyan = ink([10, 136, 168], 31)
 export const teal = ink([21, 154, 108], 29)
 export const mauve = ink([181, 101, 156], 133)
 /** Only for what waits for the owner. */
-export const amber = ink([201, 120, 10], 172)
+export const amber = ink([184, 106, 6], 130)
 /** Only for faults. */
 export const red = ink([229, 72, 77], 167)
 
 const SGR = /\x1b\[[\d;]*m/g
-/** What others wrote may hold escape sequences, and signs that turn the direction of the writing. */
+/** What others wrote may hold escape sequences, signs that turn the direction of the writing, and ones nobody sees. */
 export const plain = (s: string): string => s.replace(/\r\n?/g, '\n').replace(/\t/g, '  ')
-  .replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])/g, '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu, '')
+  .replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])/g, '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/gu, '')
 export const oneLine = (s: string): string => plain(s).replace(/\s+/g, ' ').trim()
 
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}|[\u{20000}-\u{3fffd}]/u

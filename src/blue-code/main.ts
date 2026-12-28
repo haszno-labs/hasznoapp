@@ -97,6 +97,8 @@ const written = new Set<string>()
 let run: string | null = null
 /** Seen, but not over yet. */
 let unfinished: Item[] = []
+/** The last thing written is a step: the next one goes right under it. */
+let afterStep = false
 let sending: string | null = null
 const sent = new Map<string, string>()
 let tell: { text: string; until: number } | null = null
@@ -107,6 +109,8 @@ let stopAt = 0, breakAt = 0
 const editor = createEditor()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
+/** What does stand there, as last drawn: what cannot be seen does not act. */
+let under: 'list' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
 const waiting: string[] = []
 const say = (...rows: string[]): void => { waiting.push(...rows) }
@@ -118,12 +122,17 @@ const tilde = (dir: string): string => oneLine(dir === homedir() ? '~' : dir.sta
 /** It may be deleted by now. */
 const folderNow = (): string => { try { return process.cwd() } catch { return homedir() } }
 
+function write(items: Item[]): string[] {
+  const rows = paper(items, columns() - 1, Date.now(), afterStep)
+  for (const i of items) written.add(i.key)
+  if (items.length) afterStep = !items.at(-1)!.said
+  return rows
+}
 /** Steps that only waited for others of their kind: what they stand on is about to go. */
 function finished(): string[] {
   const done = unfinished.filter((i) => i.over)
-  for (const i of done) written.add(i.key)
   unfinished = unfinished.filter((i) => !i.over)
-  return paper(done, columns() - 1, Date.now())
+  return write(done)
 }
 const began = Date.now()
 function draw(): void {
@@ -134,17 +143,18 @@ function draw(): void {
     over.push(...head({ version, folder: tilde(folderNow()), shop: screen?.shop ?? null }, cols, rows))
   }
   if (headed) over.push(...waiting.splice(0))
+  if (over.length) afterStep = false
   // The keyboard of a phone leaves few rows: the text box first, then what works, then the agents. With hardly any the text stands alone.
   const room = Math.max(1, rows - 1), framed = room >= 5, box = editor.rows(boxRoom(cols, framed)), typed = box.rows
   const keep = Math.min(typed.length, Math.max(1, room - 4)), from = Math.max(0, Math.min(box.row - keep + 1, typed.length - keep))
   let left = room - keep - (framed ? 2 : 0)
   if (tell && tell.until < now) tell = null
   const list = choices(), lacks = lacking(editor.text())
-  const below = left < 1 ? [] : tell ? [cyan(fit(tell.text, cols))]
-    : list.length ? menuRows(list, chosen, cols, Math.min(left, 8))
+  under = left < 1 ? 'no room' : list.length ? 'list' : keysShown ? 'keys' : ''
+  const below = under === 'no room' ? [] : under === 'list' ? menuRows(list, chosen, cols, Math.min(left, 8)) : under === 'keys' ? keyRows(cols, left)
+    : tell ? [cyan(fit(tell.text, cols))]
       : lacks ? [dim(fit(`/${lacks.name} ${lacks.hint}: ${lacks.what}`, cols))]
-        : keysShown ? keyRows(cols, left)
-          : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols)) : statusRow(screen, away, cols)]
+        : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols)) : statusRow(screen, away, cols)]
   left -= below.length
   let above: string[] = []
   const passing = sending ? ['', dim(fit(`▌  ${oneLine(sending)}`, cols))] : []
@@ -152,12 +162,12 @@ function draw(): void {
     const items = itemsOf(screen, cols, now, sent)
     // Fell off the list, or its conversation ended, before it was over: written as it was last seen.
     const here = new Set(items.map((i) => i.key)), gone = unfinished.filter((i) => !here.has(i.key))
-    for (const i of gone) written.add(i.key)
-    over.push(...paper(gone, cols, now))
+    over.push(...write(gone))
     // Between two of them there is none.
     if (screen.run && screen.run !== run) {
       if (run !== null) over.push('', dim(fit(`── új beszélgetés ${'─'.repeat(Math.max(0, cols - 18))}`, cols)))
       run = screen.run
+      afterStep = false
     }
     if (first) {
       for (const i of items.slice(0, -FIRST)) written.add(i.key)
@@ -166,11 +176,10 @@ function draw(): void {
     }
     const { over: done, open } = settled(items, written, screen.state === 'running')
     unfinished = open
-    for (const i of done) written.add(i.key)
-    over.push(...paper(done, cols, now))
+    over.push(...write(done))
     // What waits for the owner's yes goes before everything else that moves.
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(screen, cols, now) : [], rest = left - asks.length - work.length
-    above = [...(rest > 0 ? [...paper(open, cols, now), ...passing].slice(-rest) : []), ...asks, ...work]
+    above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing].slice(-rest) : []), ...asks, ...work]
     const agents = agentRows(screen, cols, Math.min(left - above.length - 2, 10))
     if (agents.length) above.push('', ...agents)
   } else if (left > 1) above = passing
@@ -239,6 +248,7 @@ async function outside(command: string): Promise<void> {
   }
   paint([...finished(), '', `${cyan(bold('!'))}  ${bold(fit(oneLine(command), columns() - 5))}`], [''], null)
   busyOutside = true
+  afterStep = false
   leave()
   const code = await new Promise<number | string>((resolve) => {
     const child = spawn(process.env.SHELL || '/bin/sh', ['-c', command], { stdio: 'inherit' })
@@ -276,7 +286,7 @@ async function submit(text: string): Promise<void> {
   switch (m[1]) {
     case 'help': say('', ...helpRows(columns() - 1)); break
     case 'exit': case 'quit': return bye()
-    case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; break
+    case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; afterStep = false; break
     case 'stop': return stop()
     case 'status': case 'agents': if (screen?.agents.length) say('', ...agentRows(screen, columns() - 1, 1000)); else tellNote('Most egy ügynök sincs nyitva.'); break
     case 'agent': if (/^\d{1,3}$/.test(rest)) await agentScreen(Number(rest)); else tellNote('Így: /agent 2'); break
@@ -297,9 +307,13 @@ function press(key: Key): void {
   const now = Date.now()
   // Only two in a row stop BLUE.
   if (!('name' in key) || key.name !== 'esc') stopAt = 0
-  const list = choices(), asked = keysShown
+  const list = under === 'list' ? choices() : [], asked = keysShown
   keysShown = false
-  if ('text' in key && key.text === '?' && !editor.text()) { keysShown = !asked; return draw() }
+  // It only closes what is open, and is not the first of the two that stop BLUE.
+  if ('name' in key && key.name === 'esc' && (list.length || asked)) { stopAt = 0; menu = false; if (list.length) editor.set(''); return draw() }
+  if ('text' in key && key.text === '?' && !editor.text() && under !== 'no room') { keysShown = !asked; return draw() }
+  // It was the first letter of a message, not a question about the keys. / and ! are what the panel itself offers.
+  if (asked && !('name' in key) && !/^[/!]/.test('text' in key ? key.text : key.paste)) editor.press({ text: '?' })
   if (list.length && 'name' in key) {
     if (key.name === 'up' || key.name === 'down') { chosen = (chosen + (key.name === 'up' ? list.length - 1 : 1)) % list.length; return draw() }
     const c = list[chosen] ?? list[0]!, half = editor.text() !== `/${c.name}`
@@ -315,7 +329,7 @@ function press(key: Key): void {
     const text = editor.text()
     // A backslash before it, and the row goes on.
     if (text.endsWith('\\')) { editor.press({ name: 'back' }); editor.press({ name: 'newline' }); return draw() }
-    if (!text.trim()) return
+    if (!text.trim()) return draw()
     void submit(text.trim())
   } else if (key.name === 'esc') {
     // What was typed is not lost: ↑ brings it back.
