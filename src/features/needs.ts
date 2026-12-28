@@ -1,5 +1,6 @@
 // „Mi hiányzik?” window (Súgó menu and BLUE's first page): reads what is on this computer and shows needs-logic.ts.
 // It looks and shows commands; it never runs an installer. The two buttons only open what the app has anyway.
+import { serverConfigured } from '../blue-code/test-run'
 import { clipboard, type BrowserWindow } from 'electron'
 import { signInUrl } from '../auth-guard-logic'
 import type { BlueState } from '../workspace/types'
@@ -34,7 +35,7 @@ export async function readNeeds(deps: Pick<NeedsDeps, 'blue' | 'isSignedIn'>): P
     }
   }
   const [haszno, adapter, ads, found] = await Promise.all([deps.isSignedIn(), detectAdapter(), detectAds(), programs()])
-  return describeNeeds({ platform: process.platform, blue, haszno, adapter, ads, ...found })
+  return describeNeeds({ platform: process.platform, blue, haszno, adapter, ads, server: process.platform !== 'win32' && serverConfigured(), ...found })
 }
 
 const BODY = `<div aria-live="polite"><h1 id="t">Megnézzük, mi van meg…</h1><p id="d" class="muted">Ez pár másodperc.</p></div>
@@ -79,6 +80,7 @@ export function installNeeds(ctx: AppContext, deps: NeedsDeps): { open(over?: Br
     said(name, value) {
       if (name === 'look') void look()
       else if (name === 'copy' && typeof value === 'string') clipboard.writeText(value.slice(0, 500))
+      else if (name === 'do' && value === 'server') ctx.openExternal('https://docs.haszno.com/hu/own-server.html')
       else if (name === 'do' && value === 'ego') ctx.openExternal(EGO_PAGE)
       else if (name === 'do' && value === 'signIn') ctx.navigate(signInUrl(ctx.appOrigin, URL.parse(ctx.appUrl)))
       else if (name === 'do' && value === 'connect') {

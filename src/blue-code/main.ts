@@ -14,20 +14,9 @@ import { createEditor, createKeys, type Key } from './editor'
 import { closingRow, swarmRows, swarms, useRows } from './swarm'
 import { bold, cyan, dim, fit, oneLine, plain, STILL, width } from './text'
 import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, paper, placeholder, settled, statusRow, withFolder, workRow, type Item } from './view'
+import { cleanEnvironment } from './test-run'
 
-// Set only to run this file; the programs started from here must not get it.
-delete process.env.ELECTRON_RUN_AS_NODE
-// An AppImage starts this through its AppRun, which puts its own mount into the paths.
-const mount = process.env.APPDIR
-if (mount && process.execPath.startsWith(`${mount}/`)) {
-  for (const name of ['PATH', 'LD_LIBRARY_PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR']) {
-    const rest = (process.env[name] ?? '').split(':').filter((d) => d && d !== mount && !d.startsWith(`${mount}/`)).join(':')
-    if (rest) process.env[name] = rest
-    else delete process.env[name]
-  }
-  for (const name of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD']) delete process.env[name]
-}
-
+cleanEnvironment()
 const socketPath = process.env.HASZNO_BLUE_SOCKET ?? ''
 const out = process.stdout, input = process.stdin
 const LOOK_MS = 700, REST_MS = 2000, SPIN_MS = 150, FRAME_MS = 50
@@ -275,8 +264,14 @@ async function stop(): Promise<void> {
   tell = null
   await look(true)
 }
+function testArgs(command: string): string[] {
+  const rest = command.slice('/teszt'.length).trim()
+  if (/^--db(?:\s|$)/.test(rest)) return ['--db', rest.slice(4).trim()].filter(Boolean)
+  return rest ? [rest] : []
+}
+
 /** The screen is given to a program of the owner's choice until it ends. */
-async function outside(command: string): Promise<void> {
+async function outside(command: string, tests = false): Promise<void> {
   const cd = /^cd(?:\s+(.+))?$/.exec(command.trim())
   if (cd) {
     const to = (cd[1] ?? '~').trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^~(?=\/|$)/, homedir())
@@ -288,7 +283,9 @@ async function outside(command: string): Promise<void> {
   afterStep = false
   leave()
   const code = await new Promise<number | string>((resolve) => {
-    const child = spawn(process.env.SHELL || '/bin/sh', ['-c', command], { stdio: 'inherit' })
+    const child = tests ? spawn(process.execPath, [path.join(__dirname, 'test-run.js'), ...testArgs(command)], {
+      stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    }) : spawn(process.env.SHELL || '/bin/sh', ['-c', command], { stdio: 'inherit' })
     child.once('error', () => resolve('nem indult el'))
     child.once('exit', (n, signal) => resolve(n ?? signal ?? 0))
   })
@@ -299,7 +296,7 @@ async function outside(command: string): Promise<void> {
   enter()
   outsideOver = Date.now()
   busyOutside = false
-  if (code !== 0) tellNote(typeof code === 'number' ? `Kilépési kód: ${code}` : code)
+  if (tests || code !== 0) tellNote(typeof code === 'number' ? `Kilépési kód: ${code}` : code)
   draw()
 }
 /** The end of what stands on the panel of an agent; tmux is asked here, with the owner's own rights. */
@@ -321,6 +318,7 @@ async function submit(text: string): Promise<void> {
   const m = /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
   if (!m) return ask(text)
   switch (m[1]) {
+    case 'teszt': return outside(text, true)
     case 'help': say('', ...helpRows(columns() - 1)); break
     case 'exit': case 'quit': return bye()
     case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; afterStep = false; break

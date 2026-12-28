@@ -207,6 +207,10 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - **Terv a nyitott paneleidnek:** BLUE egy nagyobb célt 2–6 lépésre bont, és a szabad, már nyitott Claude- és Codex-paneleknek üzenetben adja ki; új panelt csak akkor nyit, ha nincs megfelelő.
   Az egész tervet egyszer hagyod jóvá, minden feladat teljes szövegével. Ha az ügynökök megálltak, BLUE megnézi, megvan-e a cél, és ha nincs, tovább küldi őket.
   Az összefoglaló elején ott van, hogy a cél megvan-e, mi bizonyítja, és melyik lépés nem készült el vagy akadt fenn az app saját ellenőrzésén (kivéve, ha telefonos üzenet után BLUE már nem éri el a gépet). Terminálból: `blue plan "cél"`.
+- **Tesztek, típusellenőrzés és fordítás** az app megnyitása nélkül is, például `blue test "pnpm build"`. A `blue test` magában a projekt tesztjét futtatja, BLUE Code-ban ugyanez a `/teszt` vagy `/teszt pnpm build`.
+  Ha a [saját Hasznoservered](https://docs.haszno.com/hu/own-server.html) válaszol, az utolsó commitot ellenőrzi. A követett fájlok módosításait előbb commitold. A szerveren elkezdett parancsot nem ismétli meg helyben.
+  Ha nincs elérhető szerver, a gépeden fut, egyszerre egy parancs. A `blue test local off` ezt letiltja, a `blue test local on` visszakapcsolja, a `blue test local` megmutatja a beállítást.
+  A `blue test --db "npm test"` ideiglenes adatbázist is ad hozzá, helyben ehhez Docker kell. A 96-os kilépési kód azt jelenti, hogy nincs eredmény.
 - **BLUE Code:** írd be bármelyik terminálba, hogy `blue`, és ott beszélgetsz BLUE-val. A válaszai előtt egy kis kék „b” áll. Látod a lépéseit, a géped ügynökeit és azt, ami a válaszodra vár.
   Az ügynök maga a Haszno appban fut: ha a terminált bezárod, tovább dolgozik, ha pedig az app van bezárva (Linuxon és macOS-en), a `blue` ablak nélkül elindítja. Az első üzenettel BLUE megkapja a mappát is, amelyikben állsz.
   `/claude feladat` új Claude-ügynököt kér ebbe a mappába, `/plan cél` tervet, `/agent 2` megmutatja a 2. ügynök képernyőjének végét, a `!parancs` helyben futtat bármit; a többi: `/help`. Kétszer Esc: BLUE és a csapata leáll.

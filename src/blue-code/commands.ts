@@ -8,7 +8,7 @@ import { bold, cyan, dim, fit, width, wrap } from './text'
 export type Command = BlueCommand & { what: string }
 export const COMMANDS: Command[] = ([
   ['claude', 'új Claude-ügynök ebben a mappában', 'feladat'], ['plan', 'terv, szétosztva az ügynökök között', 'cél'], ['agents', 'az összes ügynök'], ['agent', 'egy ügynök képernyőjének vége', 'szám'],
-  ['tokenek', 'ki mennyi tokent használt eddig'],
+  ['teszt', 'a projekt tesztje vagy a megadott parancs'], ['tokenek', 'ki mennyi tokent használt eddig'],
   ['stop', 'BLUE és a csapata leáll'], ['clear', 'üres képernyő'], ['help', 'mit tudok itt'], ['exit', 'kilépés (BLUE tovább dolgozik)']
 ] as [string, string, string?][]).map(([name, what, hint]) => ({ name, what, ...(hint ? { hint } : {}), from: 'command' }))
 const COUNTS = `Munka közben a legutóbbi üzeneted óta elhasznált tokeneket látod, alul az egész beszélgetését, BLUE minden ügynökével együtt. Minden modellhívás után nő. ${MEANING} Az ügynökök sorában minden az egész beszélgetésre szól, a munkaidejük is; a hívás ott eszközhívás: parancs, olvasás, keresés. Ami visszafelé számol: a kontextusból és a Claude-keretedből megmaradt rész. Amit egyik program sem jegyzett fel, az „nem ismert”, nem nulla.`

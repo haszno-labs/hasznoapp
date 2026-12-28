@@ -56,7 +56,7 @@ const kept = (command: string): string => /\bclean\b/.test(command) ? command.sp
  *  whether something was not understood in it. losses: keys and what is sent out are not asked about. long: of a row, in characters. */
 export function look(command: string, folder: string, o: { until?: number; tell?: (now: Looked, unread: boolean) => void; losses?: boolean; long?: number } = {}): Looked {
   const until = o.until ?? Infinity
-  const { found, unread: unknown, scripts, rest, parts } = judge(command, folder, until - 400)
+  const { found, unread: unknown, scripts, rest, parts, wrapped } = judge(command, folder, until - 400)
   let unread = unknown
   const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })) })
   o.tell?.(now(true), unread)
@@ -78,6 +78,11 @@ export function look(command: string, folder: string, o: { until?: number; tell?
   if (first && /^(?:secret|network)\./.test(first)) take(first)
   // The folder itself is gone, or cannot be read.
   if (first?.startsWith('cwd.')) unread = true
+  for (const inner of wrapped) {
+    const rule = o.losses ? null : ask(kept(inner))
+    if (rule && /^(?:secret|network)\./.test(rule)) take(rule)
+    if (rest) take(ask(inner, { secrets: false }) ?? ask(inner, { secrets: false, allDeletes: true }), true)
+  }
   if (rest) {
     // Its own settings lie in the home folder: whoever touches that is asked about once more, as a shell of its own.
     const again = (text: string, more: Partial<Settings>): string | null | undefined => {

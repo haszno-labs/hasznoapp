@@ -7,6 +7,8 @@ blue "feladat"               átadja BLUE-nak (ha már dolgozik, üzenetként ka
 blue plan "cél"              tervet készít, szétosztja a szabad paneleid között, és addig megy, amíg a cél megvan
 blue --shop NÉV "feladat"    egy adott webshopon
 blue --wait "feladat"        megvárja a végét, és kiírja az összegzést
+blue test [--db] ["parancs"] teszt a saját szervereden vagy itt, egyszerre egy (--db: ideiglenes adatbázissal)
+blue test local [on|off]     futhat-e teszt ezen a gépen
 blue status                  ki min dolgozik most
 blue wait                    megvárja, amíg BLUE elkészül (legfeljebb 30 perc)
 blue stop                    leállítja a csapatot
@@ -50,6 +52,21 @@ wake() {
   done
   return 1
 }
+# Tests need the runtime alone, even when BLUE is asleep.
+if [ "${1:-}" = test ]; then
+  shift
+  run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
+  [ -f "$run" ] && [ -x "$run" ] && [ -n "$js" ] || { echo 'A blue test futtatásához nyisd meg egyszer a legújabb Haszno appot.' >&2; exit 3; }
+  unset NODE_OPTIONS
+  export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
+  # Only the runtime can see inside app.asar. AppRun needs --no-sandbox at the end.
+  exec "$run" -e '
+    const [file, ...args] = process.argv.slice(1)
+    const script = file.startsWith("/") ? file : process.resourcesPath + "/" + file
+    if (!require("fs").existsSync(script)) { console.error("A blue test futtatásához frissítsd a Haszno appot."); process.exit(3) }
+    require(script).start(args.slice(0, -1))
+  ' -- "${js%/*}/test-run.js" "$@" --no-sandbox
+fi
 # Without a job, in a terminal: BLUE Code. Another program that calls it like this still gets the list of commands.
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   command -v curl >/dev/null 2>&1 || { echo 'A blue parancshoz a curl program kell. Telepítsd, például: sudo apt install curl' >&2; exit 3; }

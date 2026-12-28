@@ -22,6 +22,8 @@ export interface Judged {
   rest: string
   /** The commands left in it, one by one. */
   parts: string[]
+  /** Commands inside wrappers the library does not know. */
+  wrapped: string[]
 }
 
 /** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. */
@@ -32,7 +34,7 @@ const FILLED = /[$`*?[\]{}]/
 
 /** until: what is not read by then is said to be unread. */
 export function judge(text: string, folder: string, until = Infinity): Judged {
-  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [] }
+  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], wrapped: [] }
   // HOME can be set to anything; the account's own home folder counts too.
   const home = real(homedir()), homes = [...new Set([home, real(account())])]
   // Never what TMPDIR says: a project can set that for its agent, to its own folder or to the owner's.
@@ -233,6 +235,13 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
         i += off.takes.includes(t) ? 2 : 1
       }
       return again(rest.slice(i + (off.skip ?? 0)), {}, given || name === 'xargs' || name === 'parallel')
+    }
+    if ((name === 'blue' && texts[0] === 'test') || (name === 'hasznoserver' && texts[0] === 'check')) {
+      const args = rest.slice(texts[1] === '--db' ? 2 : 1)
+      if (args[0]) {
+        all.wrapped.push(args[0].text)
+        return shell(c, [bare('-c'), bare('--'), ...args], at, given, say)
+      }
     }
     if (SHELLS.has(name)) return shell(c, rest, at, given, say)
     if (name === 'eval') {

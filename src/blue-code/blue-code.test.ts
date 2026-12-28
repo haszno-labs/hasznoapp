@@ -140,11 +140,11 @@ test('the signs of BLUE: two columns, one for an agent, none that only a colour 
 })
 
 test('the list of commands: what is typed narrows it, and it ends where the command does', () => {
-  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [9, ['agent', 'agents'], 'stop', [], [], []])
+  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [10, ['agent', 'agents'], 'stop', [], [], []])
   assert.deepEqual([lacking('/plan ')?.name, lacking('/plan'), lacking('/stop ')], ['plan', undefined, undefined])
   assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  egy ügynök képernyőjének vége'])
   // As many as there is room for, with the marked one among them.
-  const few = bare(menuRows(matching('/'), 8, 60, 3))
+  const few = bare(menuRows(matching('/'), 9, 60, 3))
   assert.deepEqual([few.length, few.at(-1)!.startsWith('▸ /exit')], [3, true])
 })
 
@@ -376,6 +376,9 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
     pty.write(`\x1b[200~${'hosszú '.repeat(700)}\x1b[201~\r`)
     await shows('Túl hosszú')
     pty.write('\x15')
+    pty.write('/teszt local\r')
+    await shows('Helyi futtatás bekapcsolva')
+    await shows('Kilépési kód: 0')
     // Ctrl+C is for the program that runs here.
     pty.write('!echo itt""vagyok; sleep 20\r')
     await shows('ittvagyok')
