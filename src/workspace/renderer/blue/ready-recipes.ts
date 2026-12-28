@@ -121,6 +121,19 @@ Ha a 3. rész most nem megy, hagyd ki, és írd le, hogy a kosarat és a pénzt�
 A válaszban lépésenként: rendben van-e, mi akasztana meg egy vásárlót, mennyire súlyos, és mit javasolsz. A végén egy mondat: eljut-e ma egy vevő a fizetésig, és ezt láttad-e, vagy csak az adatokból gondolod. Semmit ne módosíts.` }
 ]
 
+/** In the order of the list above. */
+const GROUPS: readonly (readonly [string, readonly string[]])[] = [['Rendelések és vevők', ['stuck', 'evening', 'reply']], ['Készlet, árak, forgalom', ['stock', 'price', 'drop']], ['Webshop', ['sale', 'text', 'buy']]]
+export interface RecipeGroup { title: string; rows: (BlueRecipe | ReadyRecipe)[] }
+/** The owner's own ones first. most: only so many rows altogether. */
+export function groupRecipes(own: readonly BlueRecipe[], most = Infinity): RecipeGroup[] {
+  let left = most
+  return [{ title: 'Saját receptek', rows: [...own] }, ...GROUPS.map(([title, ids]): RecipeGroup => ({ title, rows: RECIPES.filter((r) => ids.includes(r.id)) }))].flatMap((g) => {
+    const rows = g.rows.slice(0, left)
+    left -= rows.length
+    return rows.length ? [{ title: g.title, rows }] : []
+  })
+}
+
 /** The words of a new schedule. The yes to drafts is never part of it. */
 export const planOf = (r: Pick<BlueRecipe, 'title' | 'task'> & Partial<Pick<BlueRecipe, 'id' | 'loaded'>> & Partial<Pick<ReadyRecipe, 'days' | 'time'>>, shop: string | null): BlueScheduleInput =>
   ({ ...NEW_SCHEDULE, title: r.title, task: r.task, shop, ...(r.loaded && r.id ? { recipe: r.id } : {}), ...(r.days ? { days: [...r.days] } : {}), ...(r.time ? { time: r.time } : {}) })
