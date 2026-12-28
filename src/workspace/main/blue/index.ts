@@ -401,6 +401,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The second switch for the phone, with a run or without. */
   const wordsOn = (): boolean => saved.machine && saved.machinePhoneWords !== null && saved.machinePhoneWords === saved.machinePhone
   let wordsWere = wordsOn()
+  let waitedFor = ''
   let fixes: Fixes | null = null
   function changed(): void {
     changes++
@@ -416,8 +417,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       stored = upTo
     }).catch((err) => main.log('blue: save', err))
     show()
+    const waits = [...asks, ...starts.values()].map((a) => a.id).join()
     if (wordsWere && !wordsOn()) phone?.withdraw()
-    else phone?.poke()
+    else phone?.poke(waits !== waitedFor)
+    waitedFor = waits
     wordsWere = wordsOn()
   }
   function show(): void {
@@ -4293,7 +4296,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       grant = next
     // The card of `blue terminal on` says that a program asked: the owner, who gave BLUE the task, would say no to it.
     } else if (blue && !waits.blue) grant = { ...next, at: waits.at }
-    phone.poke()
+    phone.poke(true)
     return 'Nyisd meg a telefonodon a BLUE chatet, és hagyd jóvá 10 percen belül. Addig semmi nem változik.'
   }
   let switching: Promise<void> = ready

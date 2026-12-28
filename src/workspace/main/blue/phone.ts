@@ -436,8 +436,8 @@ export interface Phone {
   set(on: boolean): Promise<void>
   /** The phone may see less than before: a chat on its way stops, and the server hears of it now, however rarely it is asked. It deletes the chats then. */
   withdraw(): void
-  /** Something the phone shows may have changed. */
-  poke(): void
+  /** Something the phone shows may have changed. asks: also what waits for the owner's yes. That goes also while no phone looks, or the owner would hear of it with the next poll only. */
+  poke(asks?: boolean): void
   /** What the phone has of this panel's conversation is out of date, though it may read the same: it goes up once more. */
   resend(id: string): void
   /** A command of the phone is being carried out, or waits for its turn. */
@@ -579,8 +579,8 @@ export function createPhone(deps: PhoneDeps): Phone {
   let pollMs = POLL_MS, fails = 0, refused = false
   /** A 401 may pass (key-watch.ts looks into it), so the sync tries again, ever more rarely; anything else waits for another key or the switch. */
   let retryAt = Infinity, denied = 0
-  /** dirty: something changed during the sync. urgent: the next one must not wait at all. */
-  let inFlight = false, dirty = false, urgent = false, beganAt = -Infinity
+  /** dirty: something changed during the sync. asking: so did what waits for the owner. urgent: the next one must not wait at all. */
+  let inFlight = false, dirty = false, asking = false, urgent = false, beganAt = -Infinity
   let cancel: (() => void) | null = null, dueAt = Infinity
   /** The request the server holds until there is something to fetch. It carries no data: what comes is fetched by the sync. */
   let held: AbortController | null = null
@@ -664,18 +664,19 @@ export function createPhone(deps: PhoneDeps): Phone {
     slash = files = false
     picturesAfter = -Infinity
   }
-  function poke(): void {
-    if (!watched()) return
-    if (inFlight) { dirty = true; return }
+  function poke(asks = false): void {
+    if (!(asks ? linked() : watched())) return
+    if (inFlight) { dirty = true; asking ||= asks; return }
     const ms = soon()
     if (dueAt - deps.now() > ms) schedule(ms)
   }
-  const watched = (): boolean => on && !dead && link === 'connected' && pollMs <= ACTIVE_MS
+  const linked = (): boolean => on && !dead && link === 'connected'
+  const watched = (): boolean => linked() && pollMs <= ACTIVE_MS
   /** At once, unless the last sync began less than a second ago. */
   const soon = (): number => Math.max(0, beganAt + SOON_MS - deps.now())
   /** A sync now: the server has something, or waits for an answer. */
   function hurry(): void {
-    if (!on || dead || link !== 'connected') return
+    if (!linked()) return
     if (inFlight) urgent = true
     else schedule(0)
   }
@@ -800,8 +801,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     if (link === 'off' || link === 'nokey' || (link === 'refused' && !refused)) show('connecting')
     refused = false
     loadShops(token)
-    dirty = false
-    urgent = false
+    dirty = asking = urgent = false
     const all = await deps.view(token, slash)
     if (deps.now() >= sparedUntil) sparing = createSparing()
     const left = sparing.out(), view = forOlder(all, left)
@@ -910,7 +910,7 @@ export function createPhone(deps: PhoneDeps): Phone {
     beganAt = deps.now()
     net = net.then(sync).catch((err) => { deps.log('blue: phone', err); return POLL_MS }).then((wait) => {
       inFlight = false
-      if (on && !dead) schedule(urgent && link === 'connected' ? 0 : dirty && watched() ? Math.min(wait, soon()) : wait)
+      if (on && !dead) schedule(urgent && link === 'connected' ? 0 : dirty && (asking ? linked() : watched()) ? Math.min(wait, soon()) : wait)
     })
   }
 
