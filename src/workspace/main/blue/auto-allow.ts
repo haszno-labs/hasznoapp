@@ -141,9 +141,10 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   }
   /** It is one of these, lies in one, or holds one. */
   function hooked(p: string): boolean { return hooks().some((d) => `${p}/`.startsWith(`${d}/`) || `${d}/`.startsWith(`${p}/`)) }
-  /** The place itself, through every link on the way; null: it is written in a way that a shell and a program may take for two places. */
+  /** The place itself, through every link on the way; null: it is written in a way that a shell and a program may take for two places,
+   *  or, on macOS, as a part of a file under another name. */
   function place(t: string, cwd: string): string | null {
-    if (!/^[\w./@+,=%:~^ áéíóöőúüűÁÉÍÓÖŐÚÜŰ-]+$/.test(t) || /(?:^|\/)(?!\.\.\/)[^/]+\/(?:.*\/)?\.\.(?:\/|$)/.test(t) || (t.startsWith('~') && !t.startsWith('~/'))) return null
+    if (!/^[\w./@+,=%:~^ áéíóöőúüűÁÉÍÓÖŐÚÜŰ-]+$/.test(t) || /(?:^|\/)(?!\.\.\/)[^/]+\/(?:.*\/)?\.\.(?:\/|$)/.test(t) || (t.startsWith('~') && !t.startsWith('~/')) || /\/\.\.namedfork/i.test(t)) return null
     const p = path.resolve(t.startsWith('~/') ? home : cwd, t.startsWith('~/') ? t.slice(2) || '.' : t), at = near(p)
     return at === p ? real(p) : path.join(real(at), p.slice(at.length))
   }
@@ -169,8 +170,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     if (p === null || t.includes('^')) return HOLDS.unseen
     if (keeps(p) || keeps(t) || /\/\.git(?:\/|$)/i.test(p) || (/^\/proc\//.test(p) && !/^\/proc\/(?:cpuinfo|meminfo|loadavg|version)$/.test(p))) return HOLDS.secret
     if (/^\/(?:dev|sys)(?:\/|$)/.test(p)) return HOLDS.unseen
-    // Logins, histories and settings lie in hidden folders, on macOS in the Library.
-    return !mine(p) && !temp(p) && !temps.includes(p) && !/^\/proc\//.test(p) && (/\/\.[^/]/.test(p) || p.startsWith(`${home}/Library/`) || !(PUBLIC.test(p) || `${p}/`.startsWith(`${home}/`))) ? HOLDS.secret : null
+    // Logins, histories and settings lie in hidden folders, on macOS in the Library, which any mix of small and capital letters opens.
+    return !mine(p) && !temp(p) && !temps.includes(p) && !/^\/proc\//.test(p) && (/\/\.[^/]/.test(p) || `${p}/`.toLowerCase().startsWith(`${home}/library/`.toLowerCase()) || !(PUBLIC.test(p) || `${p}/`.startsWith(`${home}/`))) ? HOLDS.secret : null
   }
   /** What a program that takes a whole folder would come to. */
   interface Scan { kept: string[]; /** Names that another program may take for something else. */ odd: boolean; /** rg has rules of its own there. */ rules: boolean; all: boolean }

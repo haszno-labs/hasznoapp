@@ -203,6 +203,10 @@ test('a script for a shell is not touched: one that runs would go on with what w
   none(['echo x > scripts/new.sh', 'echo x > new.bash', 'echo x > new.zsh', 'touch new.sh', 'echo x > ~TMP~/new.sh', 'cp docs/x.txt ~TMP~/n.sh', 'mv tools src/tools', 'cp -r scripts src/scripts', 'rm dist/x.sh', `cat > scripts/n.sh <<'E'\ngit push\nE`])
   every(['echo x >> tools/plain', 'cp docs/x.txt src/plain', 'cat scripts/a.sh', 'rm -rf dist', 'bash scripts/a.sh', 'git add scripts tools', 'cp -r docs src/docs'])
 })
+test('what macOS keeps in the Library is asked, in small and capital letters, and a part of a file is no other file', { skip: !CAN }, () => {
+  none(['~/Library/Cookies/x.txt', '~/library/Cookies/x.txt', '~/LIBRARY/Notes/n.txt', '~/library', `${homedir()}/library/x.txt`, 'src/a.ts/..namedfork/data', 'a.txt/..NamedFork/rsrc'].flatMap((f) => [`cat ${f}`, `grep -r a ${f}`, `head -5 ${f}`]))
+  every(['cat src/a.ts', 'cat ~/librarian.txt', 'git log ..origin/main'])
+})
 test('nothing goes on in the background', { skip: !CAN }, () => {
   none(['pnpm test & pnpm lint & wait', 'pnpm test &', 'sleep 9 &', 'ls & ls', 'scripts/remote-check.sh "pnpm test &"', 'scripts/remote-check.sh "pnpm test" & scripts/remote-check.sh "pnpm lint" & wait'])
   every(['pnpm test && pnpm lint', 'pnpm test 2>&1 | tail -5'])
