@@ -1,7 +1,7 @@
 // The line one writes in: keys in, text and cursor out.
 import { plain, split, width } from './text'
 
-export type Key = { text: string } | { paste: string } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' }
+export type Key = { text: string } | { paste: string } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' | 'tab' }
 type Name = Extract<Key, { name: string }>['name']
 
 const SEQUENCES: Record<string, Name> = {
@@ -10,7 +10,7 @@ const SEQUENCES: Record<string, Name> = {
   '[1;5D': 'back word', '[1;3D': 'back word', b: 'back word', '[1;5C': 'next word', '[1;3C': 'next word', f: 'next word'
 }
 const CONTROLS: Record<string, Name> = {
-  '\r': 'enter', '\n': 'newline', '\x7f': 'back', '\b': 'back', '\x01': 'home', '\x05': 'end', '\x02': 'left', '\x06': 'right',
+  '\r': 'enter', '\n': 'newline', '\t': 'tab', '\x7f': 'back', '\b': 'back', '\x01': 'home', '\x05': 'end', '\x02': 'left', '\x06': 'right',
   '\x10': 'up', '\x0e': 'down', '\x17': 'word', '\x15': 'all', '\x0b': 'rest', '\x03': 'break', '\x04': 'eof', '\x0c': 'redraw'
 }
 const PASTE = '\x1b[200~', PASTED = '\x1b[201~'

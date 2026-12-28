@@ -1,13 +1,29 @@
 // Words on a terminal: how wide they are, how they break, and nothing in them that would steer the terminal.
 
-const COLOURS = !process.env.NO_COLOR
-const sgr = (on: string, off: string) => (s: string): string => COLOURS && s ? `\x1b[${on}m${s}\x1b[${off}m` : s
+/** What the terminal can draw. Without colours weight and inverse stay: they are not colours (no-color.org). */
+export const COLOURS: 'none' | '256' | 'true' = process.env.NO_COLOR ? 'none' : /^(?:truecolor|24bit)$/i.test(process.env.COLORTERM ?? '') ? 'true' : '256'
+/** Nothing moves by itself. */
+export const STILL = COLOURS === 'none' || process.env.HASZNO_BLUE_STILL === '1'
+const sgr = (on: string, off: string) => (s: string): string => s ? `\x1b[${on}m${s}\x1b[${off}m` : s
 export const bold = sgr('1', '22')
-export const dim = sgr('38;5;245', '39')
-export const blue = sgr('38;5;75', '39')
-export const green = sgr('38;5;114', '39')
-export const amber = sgr('38;5;215', '39')
-export const red = sgr('38;5;210', '39')
+export const italic = sgr('3', '23')
+export const under = sgr('4', '24')
+export const struck = sgr('9', '29')
+export const inverse = sgr('7', '27')
+type Rgb = readonly [number, number, number]
+const colour = (ground: 38 | 48, rgb: Rgb, near: number): string => COLOURS === 'true' ? `${ground};2;${rgb.join(';')}` : `${ground};5;${near}`
+export const ink = (rgb: Rgb, near: number): ((s: string) => string) => COLOURS === 'none' ? (s) => s : sgr(colour(38, rgb, near), '39')
+export const ground = (rgb: Rgb, near: number): ((s: string) => string) => COLOURS === 'none' ? inverse : sgr(colour(48, rgb, near), '49')
+// Of middle lightness each: nobody tells whether the window is dark or light, and they read on both.
+export const dim = ink([120, 132, 154], 244)
+export const blue = ink([47, 125, 246], 33)
+export const cyan = ink([12, 157, 191], 31)
+export const teal = ink([21, 154, 108], 29)
+export const mauve = ink([181, 101, 156], 133)
+/** Only for what waits for the owner. */
+export const amber = ink([201, 120, 10], 172)
+/** Only for faults. */
+export const red = ink([229, 72, 77], 167)
 
 const SGR = /\x1b\[[\d;]*m/g
 /** What others wrote may hold escape sequences, and signs that turn the direction of the writing. */
@@ -21,7 +37,7 @@ const letters = new Intl.Segmenter('hu', { granularity: 'grapheme' })
 export const split = (s: string): string[] => /^[\x20-\x7e]*$/.test(s) ? [...s] : [...letters.segment(s)].map((x) => x.segment)
 const letterWidth = (g: string): number => NONE.test(g) ? 0 : WIDE.test(g) || g.includes('\ufe0f') ? 2 : 1
 /** The most columns a terminal may take for it. They do not agree on the signs outside the usual alphabets, and a row must never be wider than the window. */
-const most = (g: string): number => /^[\x20-\u02ff\u0370-\u052f\u2010-\u22ff\u2500-\u25ff]\p{Mn}*$/u.test(g) ? 1 : Math.max(letterWidth(g), [...g].reduce((n, c) => n + (/[\p{Mn}\p{Me}\p{Cf}]/u.test(c) ? 0 : WIDE.test(c) || c >= '\u{2e80}' ? 2 : 1), 0))
+export const most = (g: string): number => /^[\x20-\u02ff\u0370-\u052f\u2010-\u22ff\u2500-\u25ff]\p{Mn}*$/u.test(g) ? 1 : Math.max(letterWidth(g), [...g].reduce((n, c) => n + (/[\p{Mn}\p{Me}\p{Cf}]/u.test(c) ? 0 : WIDE.test(c) || c >= '\u{2e80}' ? 2 : 1), 0))
 const mostOf = (s: string): number => split(s).reduce((n, g) => n + most(g), 0)
 export const width = (s: string): number => split(s.replace(SGR, '')).reduce((n, g) => n + letterWidth(g), 0)
 
@@ -59,23 +75,6 @@ export function wrap(text: string, max: number): string[] {
       }
     }
     return [...rows, row.trimEnd()]
-  })
-}
-/** The few signs of Markdown that BLUE uses; a bold text that goes on in the next row is closed and opened again. */
-export function pretty(rows: string[]): string[] {
-  let code = false, strong = false
-  return rows.map((row) => {
-    if (/^\s*```/.test(row)) { code = !code; return dim(row) }
-    if (code) return blue(row)
-    const head = /^#{1,4}\s+(.*)$/.exec(row)
-    if (head) return bold(head[1]!)
-    const parts = row.split('**')
-    const out = parts.map((p, i) => {
-      if (i) strong = !strong
-      const words = p.replace(/`([^`]+)`/g, (_, c: string) => blue(c))
-      return strong ? bold(words) : words
-    }).join('')
-    return out
   })
 }
 export function took(ms: number): string {

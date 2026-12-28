@@ -1,96 +1,155 @@
 // What BLUE Code writes: the finished part of the conversation once, for good, and below it what still moves.
 import type { CodeScreen } from '../workspace/main/blue/control'
-import { amber, blue, bold, dim, fit, green, oneLine, plain, pretty, red, took, tokens, width, wrap } from './text'
+import { badge, gradient, ICON, mark, ribbon } from './brand'
+import { markdown } from './markdown'
+import { amber, blue, bold, cyan, dim, fit, oneLine, plain, red, took, tokens, width, wrap } from './text'
 
 /** What was sent from here, by its words as BLUE got them, and as it was typed. Whatever else came through the socket, another program may have sent. */
 export type Sent = ReadonlyMap<string, string>
 export const withFolder = (text: string, folder: string | null): string => folder ? `${text}\n\n[Mappa: ${folder}]` : text
 
-const TOOLS: [string, RegExp][] = [
-  ['Ügynök indítása', /^start_(?:agent|machine)$/], ['Üzenet az ügynöknek', /^message_/], ['Ügynökök megnézése', /^(?:list_agents|list_machine|read_agent|read_machine|prompt_machine|follow_machine|rig_machine)$/],
-  ['Ellenőrzés', /^check_/], ['Terv', /plan$/], ['Parancs', /^run_command$/], ['Raj', /workflow$/], ['Pull request', /pull/], ['Lezárás', /^(?:stop|close|interrupt)_|^finish/]
+/** Its name in the list, and what BLUE does while it runs. */
+const TOOLS: [string, string, RegExp][] = [
+  ['Ügynök indítása', 'Ügynököt indít', /^start_(?:agent|machine)$/], ['Üzenet az ügynöknek', 'Az ügynöknek ír', /^message_/],
+  ['Ügynökök megnézése', 'Az ügynököket nézi', /^(?:list_agents|list_machine|read_agent|read_machine|prompt_machine|follow_machine|rig_machine)$/],
+  ['Ellenőrzés', 'Ellenőriz', /^check_/], ['Terv', 'Tervez', /plan$/], ['Parancs', 'Parancsot futtat', /^run_command$/], ['Raj', 'Rajt irányít', /workflow$/],
+  ['Pull request', 'A pull requesten dolgozik', /pull/], ['Lezárás', 'Lezárja, ami kész', /^(?:stop|close|interrupt)_|^finish/]
 ]
-const toolName = (tool: string): string => TOOLS.find(([, r]) => r.test(tool))?.[0] ?? tool.replace(/^haszno_/, '')
-
-/** rows: made when they are asked for, as most items were written long ago. */
-export interface Item { key: string; rows: () => string[]; over: boolean; said: boolean }
+const toolOf = (tool: string): readonly [string, string, RegExp?] => TOOLS.find(([, , r]) => r.test(tool)) ?? [oneLine(tool).replace(/^haszno_/, ''), 'Dolgozik']
 
 type Step = CodeScreen['steps'][number]
-function stepRows(s: Step, columns: number, now: number): string[] {
-  const dot = { working: dim, done: green, failed: red, refused: amber }[s.state]('●')
-  const name = (s.from === 'BLUE' ? '' : `${oneLine(s.from)} · `) + toolName(s.tool), about = oneLine(plain(s.input ?? '').trim().split('\n')[0]!.replace(/^(?:name|command|task|text|agent|title|id): /, ''))
-  const head = fit(name, columns - 2), left = columns - 4 - width(head)
+/** rows: made when they are asked for, as most items were written long ago. gap: a blank row stands before it. */
+export interface Item { key: string; rows: () => string[]; over: boolean; said: boolean; gap: boolean; step?: Step }
+
+const RAIL = blue('│')
+/** Each of its own form too, for whom the colours say nothing. */
+const MARKS: Record<Step['state'], string> = { working: blue('◐'), done: cyan('✓'), failed: red('✕'), refused: dim('⊘') }
+/** Steps of the same kind behind each other are one: what they were about in the first row, the result of the last one in the second. */
+function stepRows(all: Step[], columns: number, now: number): string[] {
+  const s = all.at(-1)!, who = s.from === 'BLUE' ? '' : oneLine(s.from), room = columns - 5
+  const name = fit(`${who ? `${who} · ` : ''}${toolOf(s.tool)[0]}`, room - (who ? 2 : 0) - (all.length > 1 ? 5 : 0)) + (all.length > 1 ? ` ×${all.length}` : '')
+  const about = [...new Set(all.map((x) => oneLine(plain(x.input ?? '').trim().split('\n')[0]!.replace(/^(?:name|command|task|text|agent|title|id): /, ''))).filter(Boolean))].join(' · ')
+  const time = s.state === 'working' ? `  ${took(now - Math.min(...all.map((x) => Date.parse(x.at) || now)))}` : '', left = room - (who ? 2 : 0) - width(name) - 2 - width(time)
   const said = plain(s.output ?? '').split('\n').filter((l) => l.trim())
-  const result = s.state === 'working' ? `fut… ${took(now - Date.parse(s.at))}` : s.state === 'refused' ? 'nem futott le' : said.length ? `${said[0]!.trim()}${said.length > 1 ? ` (+${said.length - 1} sor)` : ''}` : s.state === 'failed' ? 'nem sikerült' : 'kész'
-  return [`${dot} ${bold(head)}${about && left > 3 ? dim(`(${fit(about, left)})`) : ''}`, (s.state === 'failed' ? red : s.state === 'refused' ? amber : dim)(`  ⎿ ${fit(result, columns - 4)}`)]
+  const result = s.state === 'working' ? '' : s.state === 'refused' ? 'Nem futott le.' : said.length ? `${oneLine(said[0]!)}${said.length > 1 ? ` (+${said.length - 1} sor)` : ''}` : s.state === 'failed' ? 'Nem sikerült.' : ''
+  const row = `${RAIL}  ${MARKS[s.state]} ${who ? `${badge(who)} ` : ''}${name}${about && left > 3 ? `  ${dim(fit(about, left))}` : ''}${left >= -2 ? dim(time) : ''}`
+  return [row, ...(result ? [`${RAIL}    ${(s.state === 'failed' ? red : dim)(fit(result, room))}`] : [])]
 }
 function messageRows(m: CodeScreen['messages'][number], columns: number, sent: Sent): string[] {
-  const own = m.from === 'passed' ? sent.get(oneLine(m.text)) : undefined, rows = wrap(plain(own ?? m.text).trim(), columns - 2)
-  if (m.from === 'passed' && own === undefined) return rows.map((r, i) => dim(`${i ? ' ' : '›'} ${r}`))
-  if (m.from === 'me' || m.from === 'passed') return rows.map((r, i) => i ? `  ${bold(r)}` : `${blue('❯')} ${bold(r)}`)
-  const words = m.from === 'app' ? rows.map(dim) : pretty(rows)
-  return words.map((r, i) => i ? `  ${r}` : `${m.from === 'app' ? dim('●') : '●'} ${r}`)
+  const own = m.from === 'passed' ? sent.get(oneLine(m.text)) : undefined, text = plain(own ?? m.text).trim(), room = Math.max(1, columns - 3)
+  if (m.from === 'blue') return markdown(text, room).map((r, i) => i ? r && `   ${r}` : `${ICON} ${r}`)
+  if (m.from === 'app') return wrap(text, room).map((r, i) => `${dim(i ? ' ' : '▪')}  ${r}`)
+  // Another program's words are not the owner's: no bar of the owner's before them.
+  if (m.from === 'passed' && own === undefined) return wrap(text, room).map((r, i) => dim(`${i ? ' ' : '›'}  ${r}`))
+  return ownRows(text, columns)
 }
+export const ownRows = (text: string, columns: number): string[] => wrap(text, Math.max(1, columns - 3)).map((r) => `${cyan('▌')}  ${bold(r)}`)
+/** What BLUE Code itself has to say. */
+export const note = (text: string, columns: number): string[] => wrap(oneLine(text), Math.max(1, columns - 3)).map((r, i) => dim(`${i ? ' ' : '·'}  ${r}`))
+export const fault = (text: string, columns: number): string[] => wrap(oneLine(text), Math.max(1, columns - 3)).map((r, i) => red(`${i ? ' ' : '✕'}  ${r}`))
+
 /** Messages and steps in the order they came. Those of the same moment keep it: a message before the steps it brought. */
 export function itemsOf(s: CodeScreen, columns: number, now: number, sent: Sent = new Map()): Item[] {
   // Not by who it is from: after shop data the names are others.
   const count = new Map<string, number>()
   const key = (k: string): string => { const n = count.get(k) ?? 0; count.set(k, n + 1); return `${s.run}/${k}/${n}` }
-  return [
+  const all: (Omit<Item, 'gap'> & { at: string })[] = [
     ...s.messages.map((m) => ({ at: m.at, key: key(`m${m.at}`), said: true, over: true, rows: () => messageRows(m, columns, sent) })),
-    ...s.steps.map((x) => ({ at: x.at, key: key(`s${x.at}${x.tool}`), said: false, over: x.state !== 'working', rows: () => stepRows(x, columns, now) }))
-  ].map((x, i) => ({ ...x, i })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.i - b.i).map(({ key: k, over, said, rows }, n, all) => ({ key: k, over, said, rows: () => said || all[n - 1]?.said !== false ? ['', ...rows()] : rows() }))
+    ...s.steps.map((x) => ({ at: x.at, key: key(`s${x.at}${x.tool}`), said: false, over: x.state !== 'working', rows: () => stepRows([x], columns, now), step: x }))
+  ]
+  return all.map((x, i) => ({ ...x, i })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.i - b.i).map(({ at: _, i: _i, ...x }, n, sorted) => ({ ...x, gap: x.said || sorted[n - 1]?.said !== false }))
 }
-/** Up to the first one still at work: the steps behind it wait, so that nothing stands in the wrong order. A message does not, nor what came before it: it can be long, and is what the owner waits for. */
-export function settled(items: Item[], written: ReadonlySet<string>): { over: Item[]; open: Item[] } {
+/** One row for both: a fault or a refusal always has its own. */
+const alike = (a: Item, b: Item): boolean => !!a.step && !!b.step && !b.gap && a.step.tool === b.step.tool && a.step.from === b.step.from && a.step.state === b.step.state && (a.step.state === 'done' || a.step.state === 'working')
+export function paper(items: Item[], columns: number, now: number): string[] {
+  const out: string[] = []
+  for (let i = 0; i < items.length;) {
+    const from = i++
+    while (i < items.length && alike(items[i - 1]!, items[i]!)) i++
+    if (items[from]!.gap) out.push('')
+    out.push(...(i - from > 1 ? stepRows(items.slice(from, i).map((x) => x.step!), columns, now) : items[from]!.rows()))
+  }
+  return out
+}
+/** Up to the first one still at work: the steps behind it wait, so that nothing stands in the wrong order. A message does not, nor what came before it: it can be long, and is what the owner waits for.
+ *  busy: more may come, and the last steps wait for others of their kind, as what is written stays as it is. */
+export function settled(items: Item[], written: ReadonlySet<string>, busy = false): { over: Item[]; open: Item[] } {
   const left = items.filter((i) => !written.has(i.key)), at = left.findIndex((i) => !i.over)
-  const to = at < 0 ? left.length : Math.max(at, left.map((i) => i.said).lastIndexOf(true) + 1)
+  let to = at < 0 ? left.length : Math.max(at, left.map((i) => i.said).lastIndexOf(true) + 1)
+  const next = left[to]
+  if (busy && left[to - 1]?.step?.state === 'done' && (!next || (!next.gap && next.step?.tool === left[to - 1]!.step!.tool && next.step.from === left[to - 1]!.step!.from))) {
+    to--
+    while (to > 0 && alike(left[to - 1]!, left[to]!)) to--
+  }
   return { over: left.filter((x, i) => i < to && x.over), open: left.filter((x, i) => i >= to || !x.over) }
 }
 
-const SIGNS = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢']
-const WORDS = ['Blütyköl', 'Blombinál', 'Blortyog', 'Gondolkodik', 'Szervez', 'Utánanéz']
-const STATE: Record<CodeScreen['agents'][number]['state'], string> = { working: 'dolgozik', waiting: 'rád vár', idle: 'pihen' }
 export function workRow(s: CodeScreen, columns: number, now: number): string[] {
   if (s.state !== 'running') return []
   const since = Date.parse(s.messages.filter((m) => m.from === 'me' || m.from === 'passed').at(-1)?.at ?? '') || now
-  const more = [took(now - since), ...(s.context ? [`${tokens(s.context.used)} token`] : [])].join(' · ')
-  const word = `${WORDS[Math.floor(since / 1000) % WORDS.length]}…`
-  return ['', `${amber(`${SIGNS[Math.floor(now / 150) % SIGNS.length]} ${word}`)}${dim(fit(` (${more})`, columns - width(word) - 2))}`]
+  const open = s.steps.filter((x) => x.state === 'working'), own = open.filter((x) => x.from === 'BLUE').at(-1)
+  const band = ribbon(now / 150), word = fit(`${own ? toolOf(own.tool)[1] : open.length ? 'A csapat dolgozik' : 'Gondolkodik'}…`, columns - width(band) - 1)
+  let row = `${band} ${bold(blue(word))}`
+  for (const [i, m] of [took(now - since), ...(s.context ? [`${tokens(s.context.used)} token`] : [])].entries()) if (width(row) + width(m) + 3 <= columns) row += dim(`${i ? ' · ' : '  '}${m}`)
+  return ['', row]
 }
+
+type Agent = CodeScreen['agents'][number]
+const STATE: Record<Agent['state'], string> = { working: `${blue('◐')} dolgozik`, waiting: amber(`${bold('!')} rád vár`), idle: dim('○ pihen') }
 export function agentRows(s: CodeScreen, columns: number, most: number): string[] {
   if (!s.agents.length || most < 2) return []
   const shown = s.agents.slice(0, s.agents.length > most - 1 ? most - 2 : most - 1), rest = s.agents.length - shown.length
+  const first = String(shown.length).length + 1, names = shown.map((a) => [oneLine(a.name), a.project ? oneLine(a.project) : ''] as const)
+  const room = Math.max(1, columns - first - 15), wide = Math.min(room, Math.max(0, ...names.map(([a, b]) => width(a) + (b ? width(b) + 2 : 0))))
   const rows = shown.map((a, i) => {
-    const tree = !rest && i === shown.length - 1 ? '└─' : '├─', state = STATE[a.state]
-    const words = fit([`${i + 1}. ${oneLine(a.name)}`, a.project && oneLine(a.project)].filter(Boolean).join(' · '), columns - 8 - state.length)
-    return `${dim(tree)} ${(a.state === 'working' ? blue : a.state === 'waiting' ? amber : dim)('◆')} ${words}  ${(a.state === 'waiting' ? amber : dim)(state)}`
+    const name = fit(names[i]![0], wide), left = wide - width(name) - 2, project = names[i]![1] && left > 3 ? fit(names[i]![1], left) : ''
+    return `${dim(`${i + 1}.`.padStart(first))} ${badge(names[i]![0])} ${name}${project ? `  ${dim(project)}` : ''}${' '.repeat(Math.max(0, wide - width(name) - (project ? width(project) + 2 : 0)))}  ${STATE[a.state]}`
   })
-  return [`${blue('◆')} ${bold(`Ügynökök · ${s.agents.length}`)}`, ...rows, ...(rest ? [dim(`└─ +${rest} további: /agents`)] : [])]
+  return [bold(blue(fit(`Ügynökök · ${s.agents.length}`, columns))), ...rows, ...(rest ? [dim(fit(`${' '.repeat(first)} +${rest} további: /agents`, columns))] : [])]
 }
-export function askRows(s: CodeScreen, columns: number): string[] {
-  if (!s.asks.length) return []
-  return ['', ...s.asks.slice(0, 3).map((a) => amber(fit(`● Jóváhagyásodra vár: ${oneLine(a)}`, columns))), dim(fit('  ⎿ Válasz: a Haszno appban vagy a telefonon.', columns))]
+/** What waits for the owner's yes. most: with fewer rows than the card needs, one row says it. */
+export function askRows(s: CodeScreen, columns: number, most = 99): string[] {
+  if (!s.asks.length || most < 1) return []
+  const shown = s.asks.slice(0, 3), title = 'Jóváhagyásodra vár', where = 'Engedélyezd a Haszno appban vagy a telefonodon.'
+  if (most < shown.length + 5 || columns < 30) return [amber(fit(`! ${title}: ${oneLine(s.asks[0]!)}${s.asks.length > 1 ? ` (+${s.asks.length - 1})` : ''}`, columns))]
+  const inner = Math.min(columns, 76) - 4
+  const row = (t: string, paint: (s: string) => string): string => `${amber('┃')} ${paint(t)}${' '.repeat(Math.max(0, inner - width(t)))} ${amber('┃')}`
+  return ['', `${amber(`┏━ ${bold(title)} ${'━'.repeat(Math.max(0, inner - width(title) - 1))}┓`)}`, ...shown.map((a) => row(fit(`! ${oneLine(a)}`, inner), bold)),
+    ...(s.asks.length > 3 ? [row(`  +${s.asks.length - 3} további`, dim)] : []), ...wrap(where, inner).map((r) => row(r, dim)), amber(`┗${'━'.repeat(inner + 2)}┛`)]
 }
-export function head(folder: string, columns: number): string[] {
-  const inner = Math.min(columns, 56) - 4
-  const row = (s: string, paint: (s: string) => string): string => { const t = fit(s, inner); return `${blue('│')} ${paint(t)}${' '.repeat(Math.max(0, inner - width(t)))} ${blue('│')}` }
-  return [blue(`╭${'─'.repeat(inner + 2)}╮`), row('✻ BLUE Code', bold), row(folder, dim), row('/help: mit tudok itt', dim), blue(`╰${'─'.repeat(inner + 2)}╯`)]
-}
-const HELP = `Írd le, mit szeretnél, és Enter. BLUE a gépeden dolgozik, és ügynököket is nyit hozzá.
 
-/claude feladat   új Claude-ügynök ebben a mappában
-/plan cél         terv, szétosztva az ügynökök között
-/agents           az összes ügynök
-/agent 2          a 2. ügynök képernyőjének vége
-/stop             BLUE és a csapata leáll
-/clear            üres képernyő
-/exit             kilépés (BLUE tovább dolgozik)
-!parancs          bármilyen parancs, itt helyben
+/** rows: how high the window is. The large mark is for one that has the room. */
+export function head(about: { version: string; folder: string; shop: string | null }, columns: number, rows = 24): string[] {
+  const name = (left: number): string => { const v = about.version && left > 10 + about.version.length ? `  ${dim(about.version)}` : ''; return left < 9 ? '' : `${bold(gradient('BLUE Code'))}${v}` }
+  if (columns < 30 || rows < 12) return [`${ICON} ${name(columns - 3)}`]
+  const large = columns >= 50 && rows >= 18, picture = mark(large ? 'large' : 'small'), wide = width(picture[0]!), left = columns - wide - 3
+  const words = [name(left), dim(fit(about.folder, left)), ...(about.shop ? [dim(fit(oneLine(about.shop), left))] : [])]
+  const keys = '/ parancsok · ? billentyűk', hint = large && left > keys.length + 25 ? `Írd le, mit szeretnél.  ${keys}` : keys
+  const beside = large ? ['', ...words, ...Array<string>(4 - words.length).fill(''), dim(fit(hint, left))] : [...words, ...Array<string>(3 - words.length).fill(''), dim(fit(hint, left))]
+  return ['', ...picture.map((p, i) => beside[i] ? `${p}   ${beside[i]}` : p)]
+}
 
-Kétszer Esc: leállítás · ↑ ↓: korábbi üzeneteid · Alt+Enter vagy \\ és Enter: új sor · Ctrl+C kétszer: kilépés`
-/** On a narrow screen what a command does stands under it. */
-export const helpRows = (columns: number): string[] => HELP.split('\n').flatMap((r) => {
-  const m = columns < 64 ? /^(\S+(?: \S+)?) {2,}(.+)$/.exec(r) : null
-  return m ? [m[1]!, ...wrap(m[2]!, columns - 2).map((x) => `  ${dim(x)}`)] : wrap(r, columns)
-})
+const STANDS: Record<CodeScreen['state'], string> = { none: `${dim('○')} BLUE készen áll`, running: `${blue('◐')} BLUE dolgozik`, waiting: amber(`${bold('!')} BLUE rád vár`), finished: `${cyan('✓')} BLUE elkészült`, stopped: `${dim('■')} BLUE leállt` }
+/** Under the text box: how it stands, and as much of the rest as there is room for. */
+export function statusRow(s: CodeScreen | null, away: boolean, columns: number): string {
+  const working = s?.agents.filter((a) => a.state === 'working').length ?? 0
+  const state = away ? red('✕ nincs kapcsolat a Haszno appal') : s ? STANDS[s.state] : dim('○ kapcsolódás…')
+  const more = [...(s?.state === 'running' && !away ? ['2× Esc: leállítás'] : []), ...(working ? [`${working} ügynök dolgozik`] : []), ...(s?.shop ? [fit(oneLine(s.shop), 24)] : []), ...(s?.context ? [`${tokens(s.context.used)} token`] : [])]
+  if (width(state) > columns) return fit(plain(state), columns)
+  let row = state, n = width(state)
+  for (const m of more) if (n + 3 + width(m) <= columns) { row += dim(` · ${m}`); n += 3 + width(m) }
+  const help = '? billentyűk'
+  return n + 3 + help.length <= columns ? `${row}${' '.repeat(columns - n - help.length)}${dim(help)}` : row
+}
+export const placeholder = (s: CodeScreen | null): string => s?.state === 'running' ? 'Írhatsz közben is, BLUE megkapja…' : s?.state === 'waiting' ? 'Válaszolj BLUE-nak…' : 'Írd le, mit szeretnél…'
+
+/** rows: what is typed, cut to `boxRoom`. x: how far the first letter is from the edge. */
+export const boxRoom = (columns: number, framed: boolean): number => columns - (framed && columns >= 30 ? 6 : 2)
+export function inputBox(rows: string[], first: boolean, columns: number, framed: boolean, empty: string, off = false): { rows: string[]; x: number } {
+  const room = boxRoom(columns, framed), line = off ? dim : gradient, side = off ? dim : blue
+  const sign = (i: number): string => i || !first ? ' ' : (off ? dim : cyan)(bold('›'))
+  const words = empty ? [dim(fit(empty, room - 1))] : rows
+  if (!framed) return { rows: words.map((r, i) => `${sign(i)} ${r}`), x: 2 }
+  if (columns < 30) return { rows: [line('─'.repeat(columns)), ...words.map((r, i) => `${sign(i)} ${r}`), line('─'.repeat(columns))], x: 2 }
+  return { rows: [line(`╭${'─'.repeat(columns - 2)}╮`), ...words.map((r, i) => `${side('│')} ${sign(i)} ${r}${' '.repeat(Math.max(0, room - width(r)))} ${(off ? dim : cyan)('│')}`), line(`╰${'─'.repeat(columns - 2)}╯`)], x: 4 }
+}

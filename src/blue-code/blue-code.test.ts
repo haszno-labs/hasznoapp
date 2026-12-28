@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { spawn } from 'node-pty'
 import { installCommand, noteProgram, openControl, type CodeScreen, type ControlHandlers } from '../workspace/main/blue/control'
+import { badge, ICON, mark, ribbon } from './brand'
+import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
 import { createEditor, createKeys, type Key } from './editor'
-import { fit, plain, pretty, width, wrap } from './text'
-import { agentRows, askRows, helpRows, itemsOf, settled, withFolder } from './view'
+import { markdown } from './markdown'
+import { fit, plain, width, wrap } from './text'
+import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, paper, settled, statusRow, withFolder, workRow } from './view'
 
 const skip = process.platform === 'win32'
 const bare = (rows: string[]): string[] => rows.map(plain)
@@ -31,36 +34,102 @@ test('words of others cannot steer the terminal, and rows are as wide as they lo
   // Signs that terminals draw in different widths: never more of them than surely fit.
   assert.equal(wrap('\u{17000}'.repeat(39), 40)[0], '\u{17000}'.repeat(20))
   for (const row of wrap('日本語 szöveg és egy_nagyon_hosszú_szó_is '.repeat(4), 11)) assert.ok(width(row) <= 11, row)
-  assert.deepEqual(bare(pretty(['## Cím', 'egy **két', 'szó** `kód`', '```', '**nem**', '```'])), ['Cím', 'egy két', 'szó kód', '```', '**nem**', '```'])
 })
 
 test('what is over is written once; a step waits for the one before it, a message for none', () => {
   const items = itemsOf(SCREEN, 60, NOW), written = new Set<string>()
   const first = settled(items, written)
-  assert.deepEqual(bare(first.over.flatMap((i) => i.rows())), ['', '❯ Javítsd ki.', '', '● Ügynök indítása(Tesztek)', '  ⎿ Elindult. (+1 sor)', '● Parancs(rm -rf dist)', '  ⎿ nem futott le', '', '● Kész az egyik fele.'])
-  assert.deepEqual(bare(first.open.flatMap((i) => i.rows())), ['● Panni · Ellenőrzés', '  ⎿ fut… 57 mp'])
+  assert.deepEqual(bare(paper(first.over, 60, NOW)), ['', '▌  Javítsd ki.', '', '│  ✓ Ügynök indítása  Tesztek', '│    Elindult. (+1 sor)', '│  ⊘ Parancs  rm -rf dist', '│    Nem futott le.', '', 'b▌ Kész az egyik fele.'])
+  assert.deepEqual(bare(paper(first.open, 60, NOW)), ['│  ◐ P Panni · Ellenőrzés  57 mp'])
   // Without a message behind it a step waits for the one before it.
   assert.deepEqual(settled(itemsOf({ ...SCREEN, messages: [] }, 60, NOW), new Set()).open.length, 2)
   for (const i of first.over) written.add(i.key)
   const done = { ...SCREEN, steps: SCREEN.steps.map((s) => s.state === 'working' ? { ...s, state: 'failed' as const, output: '3 hibás' } : s) }
   const next = settled(itemsOf(done, 60, NOW), written)
-  assert.deepEqual([next.over.length, next.open.length, bare(next.over[0]!.rows())[1]], [1, 0, '  ⎿ 3 hibás'])
+  assert.deepEqual([next.over.length, next.open.length, bare(next.over[0]!.rows())[1]], [1, 0, '│    3 hibás'])
   for (const i of next.over) written.add(i.key)
   // After shop data the names and who it is from are others, and it is the same.
   const shut = { ...done, messages: done.messages.map((m) => ({ ...m, from: 'passed' as const, text: '…' })), steps: done.steps.map((x) => ({ ...x, from: 'Ügynök' })) }
   assert.deepEqual(settled(itemsOf(shut, 60, NOW), written), { over: [], open: [] })
   // Only what was sent from here stands there as the owner's; of the others all of it, with the folder.
   const passed = { ...SCREEN, steps: [], messages: ['Kész?', 'Töröld.'].map((t) => ({ at: at(1), from: 'passed' as const, text: withFolder(t, '~/munka') })) }
-  assert.deepEqual(bare(itemsOf(passed, 60, NOW, new Map([['Kész? [Mappa: ~/munka]', 'Kész?']])).flatMap((i) => i.rows())), ['', '❯ Kész?', '', '› Töröld.', '  ', '  [Mappa: ~/munka]'])
+  assert.deepEqual(bare(paper(itemsOf(passed, 60, NOW, new Map([['Kész? [Mappa: ~/munka]', 'Kész?']])), 60, NOW)), ['', '▌  Kész?', '', '›  Töröld.', '   ', '   [Mappa: ~/munka]'])
   // The oldest step falls off the list: nothing is written again.
   assert.deepEqual(settled(itemsOf({ ...done, steps: done.steps.slice(1) }, 60, NOW), written), { over: [], open: [] })
 })
 
+test('steps of the same kind behind each other are one, and while BLUE works they wait for the next one', () => {
+  const step = (s: number, tool: string, state: 'done' | 'failed' | 'working', input: string, output = ''): CodeScreen['steps'][number] => ({ at: at(s), from: 'BLUE', tool, state, input, output })
+  const four = [step(1, 'read_machine', 'done', 'agent: A'), step(2, 'run_command', 'done', 'git status', 'tiszta'), step(3, 'run_command', 'done', 'pnpm test', '14 jó\nx'), step(4, 'run_command', 'failed', 'pnpm build', 'hiba')]
+  const of = (steps: CodeScreen['steps']): ReturnType<typeof itemsOf> => itemsOf({ ...SCREEN, messages: [], steps }, 60, NOW)
+  assert.deepEqual(bare(paper(of(four), 60, NOW)), ['', '│  ✓ Ügynökök megnézése  A', '│  ✓ Parancs ×2  git status · pnpm test', '│    14 jó (+1 sor)', '│  ✕ Parancs  pnpm build', '│    hiba'])
+  const count = (steps: CodeScreen['steps'], busy: boolean): number[] => { const { over, open } = settled(of(steps), new Set(), busy); return [over.length, open.length] }
+  assert.deepEqual(count(four.slice(0, 3), true), [1, 2])
+  assert.deepEqual(count(four.slice(0, 3), false), [3, 0])
+  assert.deepEqual(count(four, true), [4, 0])
+  assert.deepEqual(count([...four.slice(0, 3), step(4, 'run_command', 'working', 'ls')], true), [1, 3])
+  assert.deepEqual(count([...four.slice(0, 3), step(4, 'check_machine', 'working', 'A')], true), [3, 1])
+  // A message behind them: no more of them will come.
+  const { over, open } = settled(itemsOf({ ...SCREEN, messages: [{ at: at(9), from: 'blue', text: 'Kész.' }], steps: four.slice(0, 3) }, 60, NOW), new Set(), true)
+  assert.deepEqual([over.length, open.length], [4, 0])
+})
+
+test('Markdown on a terminal: lists, a table, code, a diff, and where a link leads', () => {
+  assert.deepEqual(bare(markdown('# Cím\negy **két\nszó** `kód`\n\n1. első\n   - [x] kész\n2. *más*\n\n> idézet', 40)), ['Cím', 'egy két', 'szó kód', '', '1. első', '   ✓ kész', '2. más', '', '▏ idézet'])
+  assert.deepEqual(bare(markdown('| Név | Ár |\n|:--|--:|\n| Kávé | 990 |\n| Tea | 1 290 |', 40)), ['Név  │    Ár', '─────┼──────', 'Kávé │   990', 'Tea  │ 1 290'])
+  assert.deepEqual(bare(markdown('```diff\n-régi\n+új\n```\n```\n**nem**\n```', 40)), ['╭─ diff', '│ -régi', '│ +új', '╰─', '', '╭─', '│ **nem**', '╰─'])
+  assert.deepEqual(bare(markdown('[bank.hu](https://rossz.example/x) és https://haszno.com.', 80)), ['bank.hu (https://rossz.example/x) és https://haszno.com.'])
+  // No sequence of its own but colours: not one that makes a link of words.
+  assert.doesNotMatch(markdown(plain('[a](https://a.example) \x1b]8;;https://b.example\x07b\x1b]8;;\x07'), 40).join(''), /\x1b[^[]|\x1b\[[^m]*[^\dm;]/)
+  const hard = ['*'.repeat(8000), '`'.repeat(8000), '[a]('.repeat(2000), '|'.repeat(4000) + '\n' + '|-'.repeat(2000), '> '.repeat(4000), '- '.repeat(4000), '```x\n' + '日本'.repeat(2000), '| a | b | c |\n|--|--|--|\n' + '| hosszú szöveg egy cellában | 👍👍👍 日本語 | `kód` |\n'.repeat(60)]
+  for (const text of [...hard, 'Egy **hosszú** mondat `kóddal` és [hivatkozással](https://haszno.com/egy/nagyon/hosszu/cim).\n\n- a\n  - b\n    1. c '.repeat(9)]) for (const columns of [1, 8, 17, 21, 37, 97]) {
+    const from = Date.now()
+    for (const row of markdown(text, columns)) assert.ok(width(row) <= columns || columns < 2, `${columns}: ${plain(row)}`)
+    assert.ok(Date.now() - from < 2000, text.slice(0, 20))
+  }
+})
+
 test('no row is wider than the window', () => {
-  assert.deepEqual(bare(agentRows(SCREEN, 60, 10)), ['◆ Ügynökök · 3', '├─ ◆ 1. Tesztek · munka  dolgozik', '├─ ◆ 2. Panni  rád vár', '└─ ◆ 3. Kosár  pihen'])
-  assert.deepEqual(bare(agentRows(SCREEN, 60, 3)), ['◆ Ügynökök · 3', '├─ ◆ 1. Tesztek · munka  dolgozik', '└─ +2 további: /agents'])
-  const long = { ...SCREEN, asks: ['x'.repeat(200)], agents: SCREEN.agents.map((a) => ({ ...a, name: 'Nagyon hosszú név '.repeat(9) })), steps: SCREEN.steps.map((s) => ({ ...s, input: 'y '.repeat(200), output: 'z '.repeat(200) })) }
-  for (const columns of [24, 40, 79]) for (const row of [...agentRows(long, columns, 9), ...askRows(long, columns), ...itemsOf(long, columns, NOW).flatMap((i) => i.rows()), ...helpRows(columns)]) assert.ok(width(row) <= columns, `${columns}: ${plain(row)}`)
+  assert.deepEqual(bare(agentRows(SCREEN, 60, 10)), ['Ügynökök · 3', '1. T Tesztek  munka  ◐ dolgozik', '2. P Panni           ! rád vár', '3. K Kosár           ○ pihen'])
+  assert.deepEqual(bare(agentRows(SCREEN, 60, 3)), ['Ügynökök · 3', '1. T Tesztek  munka  ◐ dolgozik', '   +2 további: /agents'])
+  const words = 'Nagyon hosszú név 日本 '.repeat(9)
+  const long = { ...SCREEN, shop: words, asks: ['x'.repeat(200), words, 'y', 'z'], messages: SCREEN.messages.map((m) => ({ ...m, text: words })), agents: SCREEN.agents.map((a) => ({ ...a, name: words, project: words })), steps: SCREEN.steps.flatMap((s) => [s, s]).map((s) => ({ ...s, tool: s.tool + words, input: 'y '.repeat(200), output: 'z '.repeat(200) })) }
+  for (const columns of [19, 24, 29, 30, 40, 49, 50, 59, 79, 120]) {
+    const rows = [...agentRows(long, columns, 9), ...askRows(long, columns), ...askRows(long, columns, 3), ...paper(itemsOf(long, columns, NOW), columns, NOW), ...workRow(long, columns, NOW), ...helpRows(columns), ...keyRows(columns, 99), ...menuRows(matching('/'), 1, columns, 99),
+      ...note(words, columns), ...fault(words, columns), statusRow(long, false, columns), statusRow(long, true, columns), statusRow(null, false, columns),
+      ...[8, 14, 30].flatMap((high) => head({ version: '10.20.30', folder: words, shop: words }, columns, high)),
+      ...[true, false].flatMap((framed) => [...inputBox(['x'.repeat(boxRoom(columns, framed)), 'y'], true, columns, framed, '').rows, ...inputBox([''], true, columns, framed, words).rows])]
+    for (const row of rows) assert.ok(width(row) <= columns, `${columns}: ${plain(row)}`)
+  }
+  // Every row of the box is as wide as the others.
+  assert.deepEqual(new Set(inputBox(['egy', 'két'], true, 50, true, '').rows.map(width)), new Set([50]))
+  for (const m of [mark('large'), mark('small')]) assert.equal(new Set(m.map(width)).size, 1)
+})
+
+test('the signs of BLUE: two columns, one for an agent, none that only a colour tells apart', () => {
+  assert.deepEqual([plain(ICON), width(ICON), plain(badge('őrzés')), plain(badge('👍 日本')), badge('Panni') === badge('Panni')], ['b▌', 2, 'Ő', '·', true])
+  assert.deepEqual(new Set(Array.from({ length: 24 }, (_, i) => width(ribbon(i)))), new Set([6]))
+  assert.equal(new Set(SCREEN.agents.map((a) => plain(agentRows({ ...SCREEN, agents: [a] }, 60, 9)[1]!).replace(/^.*(?=\S \S+(?: \S+)?$)/, '')[0])).size, 3)
+  // Without colours, or asked to stand still: no colour, and the same picture at any time.
+  const show = (env: NodeJS.ProcessEnv): string => execFileSync(process.execPath, ['-e', `const b = require('./brand'), v = require('./view'), t = require('./text'); process.stdout.write([b.ICON, ...b.mark('large'), b.badge('Panni'), t.red('x'), t.amber('y'), b.ribbon(1), b.ribbon(4)].join('\\n'))`], { cwd: __dirname, env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' })
+  const none = show({ NO_COLOR: '1', COLORTERM: 'truecolor' })
+  assert.doesNotMatch(none, /\x1b\[[^m]*[34]8/)
+  assert.match(none, /\x1b\[7m/)
+  assert.equal(none.split('\n').at(-1), none.split('\n').at(-2))
+  assert.match(show({}), /48;5;26m/)
+  assert.doesNotMatch(show({}), /[34]8;2;/)
+  assert.match(show({ COLORTERM: 'truecolor' }), /48;2;29;78;216m/)
+  const still = show({ HASZNO_BLUE_STILL: '1' }).split('\n')
+  assert.equal(still.at(-1), still.at(-2))
+})
+
+test('the list of commands: what is typed narrows it, and it ends where the command does', () => {
+  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [8, ['agent', 'agents'], 'stop', [], [], []])
+  assert.deepEqual([lacking('/plan ')?.name, lacking('/plan'), lacking('/stop ')], ['plan', undefined, undefined])
+  assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  egy ügynök képernyőjének vége'])
+  // As many as there is room for, with the marked one among them.
+  const few = bare(menuRows(matching('/'), 7, 60, 3))
+  assert.deepEqual([few.length, few.at(-1)!.startsWith('▸ /exit')], [3, true])
 })
 
 test('keys: sequences, a paste with line breaks, a lone Esc, and one that comes in two pieces', () => {
@@ -141,7 +210,21 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
       assert.notEqual(readFileSync(path.join(dir, 'group'), 'utf8').trim(), String(pty.pid))
       control = await open()
     }
-    await shows('1. Tesztek · munka')
+    await shows('1. T Tesztek  munka')
+    assert.match(plain(seen), /BLUE Code {2}\d+\.\d+/)
+    // The list of commands: ↓ marks the next one, Enter puts it there with room for what it needs, and nothing has gone yet.
+    pty.write('/')
+    await shows('▸ /claude feladat')
+    pty.write('\x1b[B\r')
+    await shows('/plan cél: terv')
+    pty.write('\x15/st')
+    await shows('▸ /stop')
+    pty.write('\r')
+    await new Promise((next) => setTimeout(next, 300))
+    assert.equal(stops, 0)
+    pty.write('\x15?')
+    await shows('korábbi üzeneteid')
+    assert.deepEqual(asked, [])
     pty.write('rossz feladat\r')
     await shows('BLUE épp indul.')
     pty.write('\x15új feladat\r')
