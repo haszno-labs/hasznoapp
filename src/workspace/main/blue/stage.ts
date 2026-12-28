@@ -170,7 +170,7 @@ export function createStage(log: (message: string, err?: unknown) => void): Stag
         for (const [name, data] of Object.entries(pictures)) {
           if (data.length < BIG) continue
           await run(bring, data)
-          pictures[name] = await there(() => run(smaller, LONGEST_MAX)) ?? data
+          pictures[name] = await there(() => run(smaller, d.longest ?? LONGEST_MAX)) ?? data
         }
         await run(put, withPictures({ html: d.html, pictures }))
         const missing = await there(() => run(ready))
@@ -203,7 +203,7 @@ export function createStage(log: (message: string, err?: unknown) => void): Stag
     return job
   }
   return {
-    still: (d, may) => next(may, () => draw(d, Math.min(2, LONGEST_MAX / Math.max(d.width, d.height)), STILL_MS, async ({ run, shot, missing }) => {
+    still: (d, may) => next(may, () => draw(d, Math.min(2, (d.longest ?? LONGEST_MAX) / Math.max(d.width, d.height)), STILL_MS, async ({ run, shot, missing }) => {
       await run(moment, null)
       const seen = await run(words)
       const jpeg = Buffer.from(await shot(88), 'base64')

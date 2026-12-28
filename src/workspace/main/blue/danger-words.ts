@@ -72,6 +72,10 @@ export const SAYS = {
 export type Says = keyof typeof SAYS
 export const GRAVITY = Object.keys(SAYS) as Says[]
 
+/** Before these an agent asks even when the owner lets BLUE lead without asking („Kérdezés nélkül irányíthat”): what is lost here is the
+ *  computer, a database, another machine, the past of a project, a key, or what others see already. */
+export const GRAVE: ReadonlySet<Says> = new Set<Says>(['root', 'disk', 'system', 'rights', 'history', 'host', 'data', 'shape', 'remote', 'docker', 'rewrite', 'push', 'unpush', 'shred', 'kept', 'publish', 'user', 'opens', 'fetched'])
+
 /** Nothing was found, and not everything could be looked at. */
 export const CANNOT = 'Nem tudtam ellenőrizni, hogy töröl vagy felülír-e valamit.'
 /** Beside what was found. */

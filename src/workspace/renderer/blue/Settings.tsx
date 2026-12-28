@@ -5,7 +5,7 @@ import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal } from '../shell/ui'
 import { EFFORT_WORD, EFFORTS, MODEL_WORD, MODELS, RECOMMENDED } from '../../brain'
-import { rowsOf } from '../../levels'
+import { rowOn, rowsOf } from '../../levels'
 import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
 import { phoneUrl } from '../../qr'
 import { look, onLook, setLook } from './look'
@@ -106,6 +106,9 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
   const set = (on: boolean, free: boolean): void => void api.blue.machine(on, free).catch(onError)
   /** The one switch that makes „Önálló” of it asks twice, as the level does. */
   const [sure, setSure] = useState(false)
+  /** …and so does the one that lets commands go. */
+  const [sureAuto, setSureAuto] = useState(false)
+  const auto = (on: boolean): void => void api.blue.machineAuto(on).catch(onError)
   return <div className="py-4">
     <label className="flex cursor-pointer items-start gap-4">
       <span className="min-w-0 flex-1"><span className="font-medium">Egész gép</span>
@@ -114,7 +117,7 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
     </label>
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Kérdezés nélkül irányíthat</span>
-        <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet, indítást és megállítást te hagysz jóvá. Bekapcsolva BLUE magától indít külön munkafában, megállít és üzen. Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat, és minden szinten megkérdez, ha közzétételről, fizetésről, törlésről, rendelésről, vevőnek szánt üzenetről kód feltöltéséről vagy skill futtatásáról van szó. Az ügynökök parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
+        <span className="mt-1 block text-muted-foreground">Kikapcsolva minden üzenetet, indítást és megállítást te hagysz jóvá. Bekapcsolva BLUE magától indít külön munkafában, megállít és üzen. Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat (hacsak az Automata mód nincs bekapcsolva), és minden szinten megkérdez, ha közzétételről, fizetésről, törlésről, rendelésről, vevőnek szánt üzenetről kód feltöltéséről vagy skill futtatásáról van szó. Az ügynökök parancsokat is futtathatnak a gépeden, és törlés előtt is csak a legsúlyosabb esetekben állnak meg (adatbázis, kulcs, rendszer, másik gép, a git előélete); BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.</span></span>
       <Switch checked={state.machineFree} onChange={(e) => e.target.checked ? setSure(true) : set(true, false)} />
     </label>}
     {sure && <More title="Kérdezés nélkül irányíthat?" rows={rowsOf({ ...state, machineFree: false }, 'free').filter((r) => r.key === 'machineFree')} busy={false} onNo={() => setSure(false)} onYes={() => { setSure(false); set(true, true) }} />}
@@ -134,12 +137,19 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
     {state.machine && state.machineAnswers && <Goals saved={state.goals} onError={onError} />}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Terminált is használhat</span>
-        <span className="mt-1 block text-muted-foreground">BLUE látja a sima terminálablakaidat is, a tmuxban és ebben az appban, és parancsot futtathat a gépeden, ha a feladathoz kell. Minden parancsot előbb te olvasol el és hagysz jóvá, akkor is, ha a „Kérdezés nélkül irányíthat” be van kapcsolva. A parancs külön panelben fut, a te ablakaidba BLUE nem ír. Ha a telefonról is irányíthatja a gépet, ott is jóváhagyhatod. A következő beszélgetéstől él, a kikapcsolás azonnal.</span></span>
+        <span className="mt-1 block text-muted-foreground">BLUE látja a sima terminálablakaidat is, a tmuxban és ebben az appban, és parancsot futtathat a gépeden, ha a feladathoz kell. Minden parancsot előbb te olvasol el és hagysz jóvá, akkor is, ha a „Kérdezés nélkül irányíthat” be van kapcsolva. Ezen csak az Automata mód enged. A parancs külön panelben fut, a te ablakaidba BLUE nem ír. Ha a telefonról is irányíthatja a gépet, ott is jóváhagyhatod. A következő beszélgetéstől él, a kikapcsolás azonnal.</span></span>
       <Switch checked={state.machineTerminal} onChange={(e) => void api.blue.machineTerminal(e.target.checked).catch(onError)} />
     </label>}
     {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
+      <span className="min-w-0 flex-1"><span className="font-medium">Automata mód</span>
+        <span className="mt-1 block text-muted-foreground">BLUE nem vár rád ott, ahol az app maga is végignézte a parancsot, és nem talált benne semmit, ami a te döntésed: tesztet futtat, fájlt néz, commitol, a munkaágba behozza a main frissítéseit, és egyszeri igennel felel a többi ügynök ilyen engedélykérésére, akkor is, ha BLUE épp nem dolgozik. Magától indít, megállít és üzen is, telefonos feladatnál is.{!state.machineTerminal && ' Saját parancsot csak akkor futtat, ha fent a „Terminált is használhat” is be van kapcsolva.'}</span>
+        <span className="mt-1 block text-muted-foreground">Továbbra is megkérdez: törlés, kód feltöltése és beolvasztása, közzététel, pénz és kredit, rendelés, levél, kulcsok, módosítás a Hasznóban, és minden, amit az app nem ismer vagy nem tudott végignézni. Időzített feladatban, bolti adatok olvasása és más ügynök üzenete után is kérdez. Ez biztonsági háló, nem garancia. Ami így megy, azt a „Mire mondtál igent?” oldalon látod.</span></span>
+      <Switch checked={state.machineAuto} onChange={(e) => e.target.checked ? setSureAuto(true) : auto(false)} />
+    </label>}
+    {sureAuto && <More title="Bekapcsolod az Automata módot?" rows={rowOn('machineAuto')} busy={false} onNo={() => setSureAuto(false)} onYes={() => { setSureAuto(false); auto(true) }} />}
+    {state.machine && <label className="mt-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
       <span className="min-w-0 flex-1"><span className="font-medium">Telefonról is irányíthatja a gépet</span>
-        <span className="mt-1 block text-muted-foreground">Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét. Amit a gépen kezdtél el, annak a kéréseire is válaszolhatsz a telefonról. Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is. A telefon a kért műveletet mutatja (a BLUE által írt szöveget és mappát), és azt, hány ügynök dolgozik, pihen vagy vár rád, melyik mióta fut és milyen programmal; amelyik épp dolgozik, azt onnan egyenként le is állíthatod. A nevüket és a kérdésüket csak az alábbi kapcsolóval. Engedélykérésre csak a gépnél válaszolhatsz. Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.</span></span>
+        <span className="mt-1 block text-muted-foreground">Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét. Amit a gépen kezdtél el, annak a kéréseire is válaszolhatsz a telefonról. Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is, hacsak az Automata mód nincs bekapcsolva. A telefon a kért műveletet mutatja (a BLUE által írt szöveget és mappát), és azt, hány ügynök dolgozik, pihen vagy vár rád, melyik mióta fut és milyen programmal; amelyik épp dolgozik, azt onnan egyenként le is állíthatod. A nevüket és a kérdésüket csak az alábbi kapcsolóval. Engedélykérésre csak a gépnél válaszolhatsz. Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.</span></span>
       <Switch checked={state.machinePhone} disabled={!state.account} onChange={(e) => void api.blue.machinePhone(e.target.checked).catch(onError)} />
     </label>}
     {state.machine && <label className="mt-4 ml-4 flex cursor-pointer items-start gap-4 border-l-2 border-busy/60 pl-3">
