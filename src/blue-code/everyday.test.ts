@@ -31,6 +31,11 @@ test('the bell: something new waits for a yes, or longer work is over; not for w
   assert.deepEqual(play([[0, s('running')], [8, s('waiting', ['a'])], [9, s('running')], [14, s('finished')]]), [false, true, false, true])
   // One is answered and another comes between two looks.
   assert.deepEqual(play([[0, s('waiting', ['a'])], [9, s('waiting', ['b'])]]), [false, true])
+  // Where the terminal does not tell: a key just before it waits a little, and a key after it says that the owner has seen it.
+  const keyed = (looks: [number, CodeScreen, number][]): boolean[] => { const b = createBell(); return looks.map(([at, x, key]) => b(x, at * 1000, null, key * 1000)) }
+  assert.deepEqual(keyed([[0, s('waiting'), 0], [4, s('waiting', ['a']), 1], [5, s('waiting', ['a']), 1], [7, s('waiting', ['a']), 1], [9, s('waiting', ['a']), 1]]), [false, false, false, true, false])
+  assert.deepEqual(keyed([[0, s('waiting'), 0], [4, s('waiting', ['a']), 1], [9, s('waiting', ['a']), 5], [20, s('waiting', ['a']), 5]]), [false, false, false, false])
+  assert.deepEqual(keyed([[0, s('waiting'), 0], [4, s('waiting', ['a']), 1], [9, s('running'), 1], [20, s('running'), 1]]), [false, false, false, false])
   // Stopped by the owner, and another conversation: nothing to come back for.
   assert.deepEqual([play([[0, s('running')], [20, s('none')]])[1], play([[0, s('running')], [20, s('finished', [], 'r2')]])[1]], [false, false])
   assert.deepEqual([titleOf(null, false), titleOf(s('running'), true), titleOf(s('running', ['Titkos']), false), titleOf(s('running'), false), titleOf(s('finished'), false)], ['BLUE', 'BLUE', '! BLUE rád vár', 'BLUE dolgozik', '✓ BLUE kész'])
@@ -91,8 +96,10 @@ test('what was typed is there in the next terminal, but no password, no command 
     appendFileSync(file, 'nem json\n{"a":1}\n' + Array.from({ length: 500 }, (_, i) => `"${i}"\n`).join(''))
     assert.deepEqual([t.all().length, t.all().at(-1), readFileSync(file, 'utf8').split('\n').length], [200, '499', 201])
     assert.deepEqual([createTyped(null).all(), createTyped(path.join(dir, 'none')).all()], [[], []])
-    writeFileSync(file, `${JSON.stringify('a\x1b]2;X\x07b')}\n"!rm x"\n`)
+    writeFileSync(file, `${JSON.stringify('a\x1b]2;X\x07b')}\n"!rm x"\n" !rm x"\n${JSON.stringify('\x1b[m!rm x')}\n`)
     assert.deepEqual(t.all(), ['ab'])
+    for (let i = 0; i < 5; i++) t.add('ugyanaz')
+    assert.deepEqual(t.all(), ['ab', 'ugyanaz'])
     createTyped(path.join(dir, 'no', 'such')).add('x')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
@@ -232,6 +239,20 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     await shows('Enter: üzenet neki: Kosaras')
     type('\r')
     await shows('KAPTAM:töröld')
+    assert.equal(asked.length, 1)
+    // Another one has come into that panel meanwhile: it is named, and a key held down is no yes.
+    screen = { ...screen, agents: [] }
+    await shows('most nem látszik a gépen')
+    screen = { ...screen, agents: [{ ...all[0]!, name: 'Másik' }] }
+    type('igen')
+    await shows('Enter: üzenet neki: Másik')
+    for (let i = 0; i < 5; i++) { pty.write('\r'); await new Promise((next) => setTimeout(next, 200)) }
+    await shows('Itt most más dolgozik: Másik')
+    await new Promise((next) => setTimeout(next, 1200))
+    assert.doesNotMatch(plain(seen), /KAPTAM:igen/)
+    pty.write('\r')
+    await shows('KAPTAM:igen')
+    screen = { ...screen, agents: all }
     assert.equal(asked.length, 1)
     // What BLUE did not get does not wait in the box for the agent chosen meanwhile, nor the other way round.
     type('\x1b')

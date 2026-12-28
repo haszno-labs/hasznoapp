@@ -127,7 +127,13 @@ const typedBefore = createTyped(socketPath ? path.join(path.dirname(socketPath),
 const editor = createEditor(typedBefore.all())
 const remember = (text: string): void => { editor.remember(text); typedBefore.add(text) }
 /** The agent whose panel is shown, and to whom what is typed goes. rows: undefined until the first look. */
-let watched: { id: string; name: string; rows: string[] | null | undefined } | null = null
+let watched: {
+  id: string; name: string; rows: string[] | null | undefined; gone: boolean
+  /** Its panel was away and came back under another name: another agent may work there now. When Enter was last pressed since, 0: not yet; null: it is the same. */
+  other: number | null
+} | null = null
+/** A second Enter so soon is a key held down, not a yes. */
+const SURE_MS = 1000
 /** Whom the text in the box is for. It changes by a key of the owner's only, never by itself: else words meant for one would go to another. */
 const addressee = (): string | null => watched?.id ?? null
 /** What could not be sent goes back into the box, but only where it still is for the same one. */
@@ -139,8 +145,6 @@ function giveBack(text: string, to: string | null): void {
 let pressed = -Infinity
 /** null: the terminal does not tell whether its window has the keyboard. */
 let looked: boolean | null = null
-/** Who has pressed a key so lately is still here, also where the terminal does not tell. */
-const HERE_MS = 5000
 const rings = createBell()
 let title = ''
 /** An old console prints these instead. */
@@ -210,7 +214,7 @@ function draw(): void {
     : tell ? [cyan(fit(tell.text, cols))]
       : lacks ? [dim(fit(`/${lacks.name} ${lacks.hint}: ${lacks.what}`, cols))]
         : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols))
-          : watched ? dim(fit(agent && editor.text() ? `Enter: üzenet neki: ${watched.name}` : 'Esc: vissza BLUE-hoz · élőben látod', cols))
+          : watched ? dim(fit(!agent ? 'Esc: vissza BLUE-hoz' : editor.text() ? `Enter: üzenet neki: ${watched.name}` : 'Esc: vissza BLUE-hoz · élőben látod', cols))
             : at >= 0 && next.length > 1 && !watched ? dim(fit(`Enter: küldés · Tab: másik javaslat (${at + 1}/${next.length})`, cols)) : statusRow(shown, away, cols)]
   left -= below.length
   let above: string[] = []
@@ -295,13 +299,17 @@ function signal(s: CodeScreen | null): void {
   if (busyOutside || leaving) return
   const next = titleOf(s, away)
   if (TITLES && next !== title) out.write(`\x1b]2;${title = next}\x07`)
-  if (s && rings(s, Date.now(), looked ?? (Date.now() - pressed < HERE_MS ? true : null))) out.write('\x07')
+  if (s && rings(s, Date.now(), looked, pressed)) out.write('\x07')
 }
 /** The panel that is followed, with every look. */
 async function watch(s: CodeScreen): Promise<void> {
   const f = watched, place = f && placeOf(f.id)
   if (!f || !place) return
-  if (!s.agents.some((a) => a.id === f.id)) return
+  const a = s.agents.find((x) => x.id === f.id)
+  if (!a) { f.gone = true; return }
+  if (f.gone && oneLine(a.name) !== f.name) f.other = 0
+  f.gone = false
+  f.name = oneLine(a.name)
   const rows = await panelRows(place)
   if (watched === f) f.rows = rows
 }
@@ -377,15 +385,15 @@ function agentAt(n: number): { name: string; id: string; place: NonNullable<Retu
 async function followAgent(n: number): Promise<void> {
   const a = agentAt(n)
   if (!a) return
-  watched = { id: a.id, name: a.name, rows: undefined }
+  watched = { id: a.id, name: a.name, rows: undefined, gone: false, other: null }
   await look(true)
 }
 async function tellAgent(id: string, name: string, text: string): Promise<void> {
   sending = text
   draw()
-  const fault = await tellPanel(id, text).catch(() => 'Az üzenet nem ment el.')
+  const { fault, arrived } = await tellPanel(id, text).catch(() => ({ fault: 'Az üzenet nem ment el.', arrived: false }))
   sending = null
-  if (fault) { tellFault(`${name}: ${fault}`); giveBack(text, id) } else say('', `${cyan('→')}  ${bold(fit(`${name}: ${oneLine(text)}`, columns() - 4))}`)
+  if (fault) { tellFault(`${name}: ${fault}`); if (arrived === false) giveBack(text, id) } else say('', `${cyan('→')}  ${bold(fit(`${name}: ${oneLine(text)}`, columns() - 4))}`)
   await look(true)
 }
 async function changes(n: number | null): Promise<void> {
@@ -442,6 +450,12 @@ async function submit(text: string): Promise<void> {
   const m = /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
   const to = watched && screen?.agents.find((a) => a.id === watched!.id)
   if (!m && watched && !to) { editor.set(text); hint(`${watched.name} most nem látszik, ezért nem ment el. Esc: vissza BLUE-hoz`, 6000); return draw() }
+  if (!m && to && watched?.other != null) {
+    const now = Date.now(), before = watched.other
+    watched.other = now
+    if (!before || now - before < SURE_MS) { editor.set(text); hint(`Itt most más dolgozik: ${watched.name}. Ha neki szánod, még egy Enter.`, 6000); return draw() }
+    watched.other = null
+  }
   if (!m) return to ? tellAgent(to.id!, oneLine(to.name), text) : ask(text)
   const n = /^\d{1,3}$/.test(rest) ? Number(rest) : null
   switch (fold(m[1]!)) {

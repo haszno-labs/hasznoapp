@@ -9,19 +9,22 @@ const KEPT = 200, LONG = 2000
 /** On this computer only, and for this user alone. What speaks of a password or a key is not written down, nor is a !command, which often holds one.
  *  Other programs of this user can write there too: read back it steers no terminal and is no command. */
 export function createTyped(file: string | null): { all(): string[]; add(text: string): void } {
+  let last = ''
   return {
     all() {
       if (!file) return []
       try {
         const rows = readFileSync(file, 'utf8').split('\n').filter(Boolean)
-        const found = rows.flatMap((r) => { try { const t = JSON.parse(r) as unknown; return typeof t === 'string' && t && !t.startsWith('!') ? [plain(t)] : [] } catch { return [] } }).slice(-KEPT)
+        const found = rows.flatMap((r) => { try { const t = JSON.parse(r) as unknown, words = typeof t === 'string' ? plain(t).trim() : ''; return words && !words.startsWith('!') ? [words] : [] } catch { return [] } }).slice(-KEPT)
         // Two terminals may write at once: only cut when it has grown long, and never half.
         if (rows.length > 2 * KEPT) { writeFileSync(`${file}.new`, found.map((t) => `${JSON.stringify(t)}\n`).join(''), { mode: 0o600 }); renameSync(`${file}.new`, file) }
         return found
       } catch { return [] }
     },
     add(text) {
-      if (!file || !text || text.length > LONG || text.startsWith('!') || SECRET_WORD.test(text) || hideSecrets(text) !== text) return
+      // What could not go and is sent again stands there once.
+      if (!file || !text || text === last || text.length > LONG || text.startsWith('!') || SECRET_WORD.test(text) || hideSecrets(text) !== text) return
+      last = text
       try { appendFileSync(file, `${JSON.stringify(text)}\n`, { mode: 0o600 }) } catch { /* It is there until this terminal is closed. */ }
     }
   }

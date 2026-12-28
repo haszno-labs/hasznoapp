@@ -16,16 +16,18 @@ export const panelRows = async (p: Place): Promise<string[] | null> => { const s
 export const panelFolder = async (p: Place): Promise<string | null> => (await ask(p, ['display-message', '-p', '-t', p.pane, '#{pane_current_path}']))?.replace(/\n$/, '') || null
 
 let machine: Promise<Machine> | undefined
-/** Typed as the app types: only into an input line that is empty and seen, never over a question, and sent once. Answers with what went wrong. */
-export async function tellPanel(id: string, text: string): Promise<string | null> {
-  const [{ createMachine, notSure, PanelBusy }, { reasonOf }] = await Promise.all([import('../workspace/main/blue/machine'), import('../workspace/main/blue/sent')])
+/** Typed as the app types: only into an input line that is empty and seen, never over a question, and sent once. fault: what went wrong. arrived null: it may be there, whole or in its input line, so it is not offered to be sent again. */
+export async function tellPanel(id: string, text: string): Promise<{ fault: string | null; arrived: boolean | null }> {
+  const [{ createMachine, notSure, PanelBusy }, { reasonOf, whyOf }] = await Promise.all([import('../workspace/main/blue/machine'), import('../workspace/main/blue/sent')])
   machine ??= Promise.resolve(createMachine({ tmux: 'tmux', fcc: null, env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)), ownSocket: 'haszno-blue' }))
   try {
     await (await machine).send(id, text)
-    return null
+    return { fault: null, arrived: true }
   } catch (err) {
-    return err instanceof PanelBusy ? 'Az ablakában épp gépelnek vagy görgetnek, vagy nem látszik a beviteli sora, ezért az üzenet nem ment el.'
-      : reasonOf(err, 'message') ?? (notSure(err) ? 'Nem biztos, hogy az üzenet odaért. Nézd meg, mielőtt újra elküldöd.' : 'Az üzenet nem ment el.')
+    const unsure = notSure(err) || whyOf(err) === 'left'
+    const fault = err instanceof PanelBusy ? 'Az ablakában épp gépelnek vagy görgetnek, vagy nem látszik a beviteli sora, ezért az üzenet nem ment el.'
+      : reasonOf(err, 'message') ?? (unsure ? 'Nem biztos, hogy az üzenet odaért. Nézd meg, mielőtt újra elküldöd.' : 'Az üzenet nem ment el.')
+    return { fault, arrived: unsure ? null : false }
   }
 }
 
