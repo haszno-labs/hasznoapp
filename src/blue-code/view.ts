@@ -1,8 +1,9 @@
 // What BLUE Code writes: the finished part of the conversation once, for good, and below it what still moves.
 import type { CodeScreen } from '../workspace/main/blue/control'
 import { badge, gradient, ICON, mark, ribbon } from './brand'
+import { allOf, arrows, freeOf } from './counter'
 import { markdown } from './markdown'
-import { amber, blue, bold, cyan, dim, fit, oneLine, plain, red, took, tokens, width, wrap } from './text'
+import { amber, blue, bold, cyan, dim, fit, fitting, oneLine, plain, red, took, tokens, width, wrap } from './text'
 
 /** What was sent from here, by its words as BLUE got them, and as it was typed. Whatever else came through the socket, another program may have sent. */
 export type Sent = ReadonlyMap<string, string>
@@ -15,7 +16,7 @@ const TOOLS: [string, string, RegExp][] = [
   ['Ellenőrzés', 'Ellenőriz', /^check_/], ['Terv', 'Tervez', /plan$/], ['Parancs', 'Parancsot futtat', /^run_command$/], ['Raj', 'Rajt irányít', /workflow$/],
   ['Pull request', 'A pull requesten dolgozik', /pull/], ['Lezárás', 'Lezárja, ami kész', /^(?:stop|close|interrupt)_|^finish/]
 ]
-const toolOf = (tool: string): readonly [string, string, RegExp?] => TOOLS.find(([, , r]) => r.test(tool)) ?? [oneLine(tool).replace(/^haszno_/, ''), 'Dolgozik']
+export const toolOf = (tool: string): readonly [string, string, RegExp?] => TOOLS.find(([, , r]) => r.test(tool)) ?? [oneLine(tool).replace(/^haszno_/, ''), 'Dolgozik']
 
 type Step = CodeScreen['steps'][number]
 /** rows: made when they are asked for, as most items were written long ago. gap: a message, or nothing, came before it. */
@@ -92,11 +93,17 @@ export function workRow(s: CodeScreen, columns: number, now: number): string[] {
   if (s.state !== 'running') return []
   const since = Date.parse(s.messages.filter((m) => m.from === 'me' || m.from === 'passed').at(-1)?.at ?? '') || now
   const open = s.steps.filter((x) => x.state === 'working'), own = open.filter((x) => x.from === 'BLUE').at(-1)
-  const band = ribbon(now / 150), word = fit(`${own ? toolOf(own.tool)[1] : open.length ? 'A csapat dolgozik' : 'Gondolkodik'}…`, columns - width(band) - 1)
-  let row = `${band} ${bold(blue(word))}`
-  for (const [i, m] of [took(now - since), ...(s.context ? [`${tokens(s.context.used)} token`] : [])].entries()) if (width(row) + width(m) + 3 <= columns) row += dim(`${i ? ' · ' : '  '}${m}`)
-  return ['', row]
+  const band = ribbon(now / 150), u = s.swarm?.turn.used, all = u ? allOf(u) : 0
+  // On a narrow screen the word gives way to the number.
+  const word = fit(`${own ? toolOf(own.tool)[1] : open.length ? 'A csapat dolgozik' : 'Gondolkodik'}…`, Math.max(8, columns - width(band) - 1 - (all ? 8 : 0)))
+  const free = freeOf(contextOf(s))
+  // An app from before the figures of the swarm tells the context of BLUE alone.
+  const amount = u && all ? [...(columns >= 100 ? [arrows(u, true)] : []), arrows(u, false), `${tokens(all)} token`, tokens(all)] : !s.swarm && s.context ? [`${tokens(s.context.used)} token`] : []
+  const parts = fitting([{ forms: [took(now - since)], rank: 1 }, { forms: amount, rank: 0 }, { forms: free === null ? [] : [`kontextus: ${free}% szabad`], rank: free !== null && free <= 20 ? 0.5 : 2 }], columns - width(band) - width(word) - 3)
+  return ['', `${band} ${bold(blue(word))}${parts.length ? `  ${parts.map((p) => amount.includes(p) ? p : dim(p)).join(dim(' · '))}` : ''}`]
 }
+/** The hook that tells which record is BLUE's comes at the end of its first turn, its status line sooner. */
+const contextOf = (s: CodeScreen): { used: number; max?: number } | null => s.swarm?.workers[0]?.context ?? s.context
 
 type Agent = CodeScreen['agents'][number]
 const STATE: Record<Agent['state'], string> = { working: `${blue('◐')} dolgozik`, waiting: amber(`${bold('!')} rád vár`), idle: dim('○ pihen') }
@@ -138,10 +145,16 @@ const STANDS: Record<CodeScreen['state'], string> = { none: `${dim('○')} BLUE 
 export function statusRow(s: CodeScreen | null, away: boolean, columns: number): string {
   const working = s?.agents.filter((a) => a.state === 'working').length ?? 0
   const state = away ? red('✕ nincs kapcsolat a Haszno appal') : s ? STANDS[s.state] : dim('○ kapcsolódás…')
-  const more = [...(s?.state === 'running' && !away ? ['2× Esc: leállítás'] : []), ...(working ? [`${working} ügynök dolgozik`] : []), ...(s?.shop ? [fit(oneLine(s.shop), 24)] : []), ...(s?.context ? [`${tokens(s.context.used)} token`] : [])]
+  const all = s?.swarm?.total, free = s?.state === 'running' ? null : freeOf(s && contextOf(s)), left = s?.limits ?? [], least = [...left].sort((a, b) => a.left - b.left)[0]
+  const more = fitting([
+    { forms: s?.state === 'running' && !away ? ['2× Esc: leállítás'] : [], rank: 1 },
+    { forms: all && allOf(all) ? [`${tokens(allOf(all), true)} token`, `${tokens(allOf(all))} token`, tokens(allOf(all))] : !s?.swarm && s?.context ? [`${tokens(s.context.used)} token`] : [], rank: 0 },
+    { forms: free === null ? [] : [`kontextus: ${free}% szabad`], rank: 3 },
+    { forms: least ? [`keretből maradt: ${left.map((l) => `${oneLine(l.label)} ${l.left}%`).join(', ')}`, `${oneLine(least.label)}: ${least.left}% maradt`] : [], rank: 2 },
+    { forms: working && !s?.swarm ? [`${working} ügynök dolgozik`] : [], rank: 4 }, { forms: s?.shop ? [fit(oneLine(s.shop), 24)] : [], rank: 5 }
+  ], columns - width(state) - 3)
   if (width(state) > columns) return fit(plain(state), columns)
-  let row = state, n = width(state)
-  for (const m of more) if (n + 3 + width(m) <= columns) { row += dim(` · ${m}`); n += 3 + width(m) }
+  const row = state + more.map((m) => dim(` · ${m}`)).join(''), n = width(row)
   const help = '? billentyűk'
   return n + 3 + help.length <= columns ? `${row}${' '.repeat(columns - n - help.length)}${dim(help)}` : row
 }

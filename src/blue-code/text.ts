@@ -81,4 +81,20 @@ export function took(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
   return s < 60 ? `${s} mp` : s < 3600 ? `${Math.floor(s / 60)} p ${s % 60} mp` : `${Math.floor(s / 3600)} ó ${Math.floor(s % 3600 / 60)} p`
 }
-export const tokens = (n: number): string => n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(1).replace('.', ',')}K` : `${(n / 1e6).toFixed(1).replace('.', ',')}M`
+const point = (n: number, digits: number): string => n.toFixed(digits).replace('.', ',')
+/** 940 · 84,2K · 1,23M; long: 84,2 ezer · 1,23 millió. Two places behind the comma from a million on: else one call more would not be seen. */
+export const tokens = (n: number, long = false): string => n < 1000 ? String(Math.round(n)) : n < 999_950 ? `${point(n / 1000, 1)}${long ? ' ezer' : 'K'}` : `${point(n / 1e6, 2)}${long ? ' millió' : 'M'}`
+/** 1 234 567 */
+export const digits = (n: number): string => String(Math.round(n)).replace(/\B(?=(?:\d{3})+$)/g, ' ')
+/** As many of these, in their order, as fit behind each other. The later ones in `rank` give way first; one may have shorter forms. */
+export function fitting(parts: readonly { forms: readonly string[]; rank: number }[], room: number, between = 3): string[] {
+  const taken = new Map<number, string>()
+  let left = room + between
+  for (const i of parts.map((_, n) => n).sort((a, b) => parts[a]!.rank - parts[b]!.rank)) {
+    const form = parts[i]!.forms.find((f) => f && width(f) + between <= left)
+    if (form === undefined) continue
+    taken.set(i, form)
+    left -= width(form) + between
+  }
+  return parts.flatMap((_, i) => taken.get(i) ?? [])
+}

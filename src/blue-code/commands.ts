@@ -1,14 +1,17 @@
 // What can be typed here besides words for BLUE: the list under the text box, and /help.
 import { askedFor, commandsFor } from '../workspace/renderer/blue/slash-menu'
 import type { BlueCommand } from '../workspace/types'
+import { MEANING } from './swarm'
 import { bold, cyan, dim, fit, width, wrap } from './text'
 
 /** hint: what it needs behind it. */
 export type Command = BlueCommand & { what: string }
 export const COMMANDS: Command[] = ([
   ['claude', 'új Claude-ügynök ebben a mappában', 'feladat'], ['plan', 'terv, szétosztva az ügynökök között', 'cél'], ['agents', 'az összes ügynök'], ['agent', 'egy ügynök képernyőjének vége', 'szám'],
+  ['tokenek', 'ki mennyi tokent használt eddig'],
   ['stop', 'BLUE és a csapata leáll'], ['clear', 'üres képernyő'], ['help', 'mit tudok itt'], ['exit', 'kilépés (BLUE tovább dolgozik)']
 ] as [string, string, string?][]).map(([name, what, hint]) => ({ name, what, ...(hint ? { hint } : {}), from: 'command' }))
+const COUNTS = `Munka közben a legutóbbi üzeneted óta elhasznált tokeneket látod, alul az egész beszélgetését, BLUE minden ügynökével együtt. Minden modellhívás után nő. ${MEANING} Az ügynökök sorában a hívás eszközhívás: parancs, olvasás, keresés. Ami visszafelé számol: a kontextusból és a Claude-keretedből megmaradt rész. Amit egyik program sem jegyzett fel, az „nem ismert”, nem nulla.`
 const KEYS: [string, string][] = [
   ['Enter', 'küldés'], ['Alt+Enter', 'új sor (vagy \\ és Enter)'], ['↑ ↓', 'korábbi üzeneteid'], ['2× Esc', 'BLUE és a csapata leáll'],
   ['/', 'a BLUE Code parancsai'], ['!parancs', 'bármilyen parancs, itt helyben'], ['Ctrl+L', 'a képernyő újrarajzolása'], ['2× Ctrl+C', 'kilépés (BLUE tovább dolgozik)']
@@ -41,5 +44,5 @@ export function keyRows(columns: number, most: number): string[] {
 /** On a narrow screen what a command does stands under it. */
 export function helpRows(columns: number): string[] {
   const list = (all: [string, string][]): string[] => columns < 56 ? all.flatMap(([a, b]) => [cyan(fit(a, columns)), ...wrap(b, columns - 2).map((x) => `  ${dim(x)}`)]) : pairs(all, columns)
-  return [...wrap('Írd le, mit szeretnél, és Enter. BLUE a gépeden dolgozik, és ügynököket is nyit hozzá.', columns), '', bold('Parancsok'), ...list(COMMANDS.map((c) => [call(c), c.what])), '', bold('Billentyűk'), ...list(KEYS)]
+  return [...wrap('Írd le, mit szeretnél, és Enter. BLUE a gépeden dolgozik, és ügynököket is nyit hozzá.', columns), '', bold('Parancsok'), ...list(COMMANDS.map((c) => [call(c), c.what])), '', bold('Billentyűk'), ...list(KEYS), '', bold('Számláló'), ...wrap(COUNTS, columns).map(dim)]
 }

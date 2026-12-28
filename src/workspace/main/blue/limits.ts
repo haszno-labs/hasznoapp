@@ -61,6 +61,12 @@ export function planLeft(usage: ProviderUsage | undefined, now: Date): Left | nu
   return worst
 }
 
+/** What is left of each window, for the eye; one that has reset since it was measured is unused. */
+export const windowsLeft = (usage: ProviderUsage | undefined, now: number): { label: string; left: number; resetsAt: string | null }[] => (usage?.windows ?? []).filter((w) => Number.isFinite(w.usedPct)).map((w) => {
+  const over = w.resetsAt !== null && Date.parse(w.resetsAt) <= now
+  return { label: w.label, left: over ? 100 : Math.floor(Math.min(100, Math.max(0, 100 - w.usedPct))), resetsAt: over ? null : w.resetsAt }
+})
+
 const two = (n: number): string => String(n).padStart(2, '0')
 function resetText(iso: string | null): string {
   const d = new Date(iso ?? '')

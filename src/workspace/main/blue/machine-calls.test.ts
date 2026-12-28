@@ -4,7 +4,7 @@ import type { CodeScreen } from './control'
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueState, ProviderUsage } from '../../types'
@@ -1312,6 +1312,20 @@ test('BLUE Code sees the run and the agents, and after shop data only that there
   await r.tool('tell_owner', { text: 'Megnéztem, token=abcdefgh12345678 van benne.' })
   const before = await look()
   assert.equal(before.run, (await r.state()).run!.id)
+  // Nobody has noted what it used: that is said, and is not 0. What the app knows of a panel stays in the app.
+  assert.deepEqual([before.swarm!.workers.map((w) => [w.key, w.used]), before.swarm!.total, before.limits], [[['blue', null]], null, undefined])
+  assert.ok(before.agents.every((a) => Object.keys(a).every((k) => /^(?:id|name|project|state)$/.test(k))))
+  const dir = path.join(r.box, 'blue', 'runs', before.run!, 'blue'), log = path.join(r.box, 'blue-talk-1.jsonl')
+  const said = (id: string, n: number): string => `${JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { id, role: 'assistant', content: [{ type: 'tool_use', id: `t${id}`, name: 'mcp__blue__list_machine', input: { q: 'TITKOS' } }], usage: { input_tokens: n, output_tokens: 5, cache_read_input_tokens: 40_000 } } })}\n`
+  writeFileSync(log, said('a', 100) + said('a', 100))
+  writeFileSync(path.join(dir, 'status.json'), JSON.stringify({ session_id: 'blue-talk-1', transcript_path: log, context_window: { context_window_size: 200_000 }, rate_limits: { five_hour: { used_percentage: 37.5, resets_at: 4e9 } } }))
+  const one = await look()
+  assert.deepEqual([one.swarm!.total, one.swarm!.team, one.swarm!.workers[0]!.context, one.limits!.map((l) => [l.label, l.left])], [{ input: 100, output: 5, cacheRead: 40_000, cacheWrite: 0, calls: 1 }, one.swarm!.total, { used: 40_100, max: 200_000 }, [['5 óra', 62]]])
+  // One call more is there at the very next look.
+  appendFileSync(log, said('b', 200))
+  const two = await look()
+  assert.deepEqual([two.swarm!.total!.input, two.swarm!.total!.calls, two.swarm!.turn.used!.calls], [300, 2, 2])
+  assert.doesNotMatch(JSON.stringify(two), /TITKOS/)
   assert.ok(before.steps.some((s) => s.from === 'BLUE' && s.tool === 'list_machine' && s.state === 'done' && s.output))
   assert.ok(before.agents.length > 0 && before.agents.every((a) => a.name))
   assert.ok(before.messages.some((m) => m.from === 'blue' && /Megnéztem/.test(m.text) && !/abcdefgh12345678/.test(m.text)))
@@ -1325,5 +1339,5 @@ test('BLUE Code sees the run and the agents, and after shop data only that there
   // Under the key of another account there is nothing to see.
   r.knobs.token = `${r.knobs.token}x`
   const other = await look()
-  assert.deepEqual([other.run, other.messages, other.steps, other.agents], [null, [], [], []])
+  assert.deepEqual([other.run, other.messages, other.steps, other.agents, other.swarm, other.limits], [null, [], [], [], undefined, undefined])
 }))

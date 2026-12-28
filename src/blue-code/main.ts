@@ -9,7 +9,9 @@ import * as path from 'node:path'
 import type { CodeScreen } from '../workspace/main/blue/control'
 import { badge } from './brand'
 import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
+import { createCounter, follow, shownAt } from './counter'
 import { createEditor, createKeys, type Key } from './editor'
+import { closingRow, swarmRows, swarms, useRows } from './swarm'
 import { bold, cyan, dim, fit, oneLine, plain, STILL, width } from './text'
 import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, paper, placeholder, settled, statusRow, withFolder, workRow, type Item } from './view'
 
@@ -28,7 +30,7 @@ if (mount && process.execPath.startsWith(`${mount}/`)) {
 
 const socketPath = process.env.HASZNO_BLUE_SOCKET ?? ''
 const out = process.stdout, input = process.stdin
-const LOOK_MS = 700, REST_MS = 2000, SPIN_MS = 150
+const LOOK_MS = 700, REST_MS = 2000, SPIN_MS = 150, FRAME_MS = 50
 /** BLUE takes 4000 characters of a message, with the folder. */
 const TEXT_MAX = 3800
 /** Of the conversation as it stands at the start; the rest is in the app. */
@@ -102,6 +104,11 @@ let afterStep = false
 let sending: string | null = null
 const sent = new Map<string, string>()
 let tell: { text: string; until: number } | null = null
+const counter = createCounter()
+/** What was used before the first look does not count up. */
+let known = false
+/** closing: BLUE has answered, and the row that says what it took is still to be written. */
+let phase: 'rest' | 'works' | 'ending' = 'rest', closing = false
 let busyOutside = false, leaving = false
 /** When the last program started from here ended. */
 let outsideOver = 0
@@ -149,16 +156,17 @@ function draw(): void {
   const keep = Math.min(typed.length, Math.max(1, room - 4)), from = Math.max(0, Math.min(box.row - keep + 1, typed.length - keep))
   let left = room - keep - (framed ? 2 : 0)
   if (tell && tell.until < now) tell = null
+  const shown = screen?.swarm && screen.run ? { ...screen, swarm: shownAt(counter, screen.run, screen.swarm, now) } : screen
   const list = choices(), lacks = lacking(editor.text())
   under = left < 1 ? 'no room' : list.length ? 'list' : keysShown ? 'keys' : ''
   const below = under === 'no room' ? [] : under === 'list' ? menuRows(list, chosen, cols, Math.min(left, 8)) : under === 'keys' ? keyRows(cols, left)
     : tell ? [cyan(fit(tell.text, cols))]
       : lacks ? [dim(fit(`/${lacks.name} ${lacks.hint}: ${lacks.what}`, cols))]
-        : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols)) : statusRow(screen, away, cols)]
+        : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols)) : statusRow(shown, away, cols)]
   left -= below.length
   let above: string[] = []
   const passing = sending ? ['', dim(fit(`▌  ${oneLine(sending)}`, cols))] : []
-  if (screen) {
+  if (screen && shown) {
     const items = itemsOf(screen, cols, now, sent)
     // Fell off the list, or its conversation ended, before it was over: written as it was last seen.
     const here = new Set(items.map((i) => i.key)), gone = unfinished.filter((i) => !here.has(i.key))
@@ -177,10 +185,15 @@ function draw(): void {
     const { over: done, open } = settled(items, written, screen.state === 'running')
     unfinished = open
     over.push(...write(done))
+    if (closing && !open.length) {
+      closing = false
+      const row = closingRow(screen, cols)
+      if (row.length) { over.push('', ...row); afterStep = false }
+    }
     // What waits for the owner's yes goes before everything else that moves.
-    const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(screen, cols, now) : [], rest = left - asks.length - work.length
+    const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length
     above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing].slice(-rest) : []), ...asks, ...work]
-    const agents = agentRows(screen, cols, Math.min(left - above.length - 2, 10))
+    const agents = swarms(shown) ? swarmRows(shown, cols, Math.min(left - above.length - 2, 16), now) : agentRows(screen, cols, Math.min(left - above.length - 2, 10))
     if (agents.length) above.push('', ...agents)
   } else if (left > 1) above = passing
   if (framed && left > above.length) above.push('')
@@ -189,6 +202,26 @@ function draw(): void {
 }
 
 // ── Looking and passing on ──
+
+/** What is new in the figures of this look. */
+function heed(s: CodeScreen): void {
+  if (!s.run) known = true
+  else if (s.swarm) {
+    follow(counter, s.run, s.swarm, Date.now(), !known)
+    known = true
+    if (counter.moves(Date.now())) countUp()
+  }
+  // While something waits for a yes, its work is not over.
+  if (s.state === 'running') phase = 'works'
+  else if (phase === 'ending') { phase = 'rest'; closing = true }
+  // One look later: the last call is in the record by then.
+  else if (phase === 'works' && !s.asks.length) { phase = 'ending'; setTimeout(() => { void look(true) }, LOOK_MS) }
+}
+/** Frames of its own only while a figure goes up. */
+let counting: NodeJS.Timeout | undefined
+function countUp(): void {
+  counting ??= setInterval(() => { if (!counter.moves(Date.now())) { clearInterval(counting); counting = undefined } draw() }, FRAME_MS)
+}
 
 let looking: Promise<void> | null = null
 /** One at a time. anew: not one that began before something was sent. */
@@ -199,6 +232,7 @@ async function look(anew = false): Promise<void> {
     try {
       screen = JSON.parse(await call('GET', '/screen')) as CodeScreen
       away = false
+      heed(screen)
     } catch { away = true } finally { looking = null }
     draw()
   })())
@@ -290,6 +324,10 @@ async function submit(text: string): Promise<void> {
     case 'stop': return stop()
     case 'status': case 'agents': if (screen?.agents.length) say('', ...agentRows(screen, columns() - 1, 1000)); else tellNote('Most egy ügynök sincs nyitva.'); break
     case 'agent': if (/^\d{1,3}$/.test(rest)) await agentScreen(Number(rest)); else tellNote('Így: /agent 2'); break
+    case 'tokenek': case 'tokens': case 'usage': case 'cost':
+      if (screen?.swarm) say('', ...useRows(screen, columns() - 1))
+      else tellNote(!screen?.run ? 'Még nincs beszélgetés, így nincs mit számolni.' : 'A tokenek most nem ismertek: vagy még olvasom őket, vagy a Haszno app régebbi ennél. Próbáld újra egy perc múlva.')
+      break
     case 'plan':
       if (!rest) { tellNote('Így: /plan a cél'); break }
       return ask(`Tervezd meg ezt a célt, és oszd szét a gépen futó ügynökök között (propose_plan): először a szabad, már nyitott panelek kapjanak feladatot, új panel csak akkor nyíljon, ha nincs megfelelő. Ha megálltak, nézd meg, elérték-e a célt, és ha nem, menj tovább. A cél: ${rest}`, text)
@@ -372,14 +410,15 @@ function leave(): void {
 }
 function bye(): void {
   if (leaving) return
-  const busy = !away && screen?.state === 'running'
-  paint(finished(), ['', dim(fit(busy ? 'BLUE a háttérben tovább dolgozik. Vissza: blue' : 'Viszlát! Vissza: blue', columns() - 1))], null)
+  paint(finished(), ['', dim(fit(!away && screen?.state === 'running' ? 'BLUE a háttérben tovább dolgozik. Vissza: blue' : 'Viszlát! Vissza: blue', columns() - 1))], null)
   leaving = true
   out.write('\r\n')
   leave()
   process.exit(0)
 }
 
+/** An agent can go on after BLUE has answered. */
+const busy = (): boolean => screen?.state === 'running' || !!screen?.swarm?.workers.some((w) => w.state === 'working')
 function begin(): void {
   if (!socketPath || !input.isTTY || !out.isTTY) {
     process.stderr.write('A BLUE Code csak terminálban fut. Egysoros parancsok: blue help\n')
@@ -396,8 +435,8 @@ function begin(): void {
   out.on('resize', () => { resized = true; draw() })
   enter()
   draw()
-  const turn = (): void => { void look().finally(() => { setTimeout(turn, !away && screen?.state === 'running' ? LOOK_MS : REST_MS) }) }
+  const turn = (): void => { void look().finally(() => { setTimeout(turn, !away && busy() ? LOOK_MS : REST_MS) }) }
   turn()
-  setInterval(() => { if (screen?.state === 'running' || tell || !headed) draw() }, STILL ? 1000 : SPIN_MS)
+  setInterval(() => { if (busy() || tell || !headed) draw() }, STILL ? 1000 : SPIN_MS)
 }
 begin()

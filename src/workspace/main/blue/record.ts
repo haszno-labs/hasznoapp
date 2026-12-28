@@ -60,6 +60,8 @@ export interface Records {
   context(a: MachineAgent): Promise<ContextUse | undefined>
   /** The name of the tool it is in now; undefined: none, or there is no telling. */
   tool(a: MachineAgent): Promise<string | undefined>
+  /** Which record is its own, and those of Codex's helpers, which its process holds open too. Empty: there is no telling. */
+  files(a: MachineAgent): Promise<{ file: string; helper?: true }[]>
 }
 
 const bornBy = (pid: number): Promise<number | null> => new Promise((done) => {
@@ -351,6 +353,12 @@ export function createRecords(deps: RecordDeps): Records {
     async tool(a) {
       const record = await fileOf(a)
       return record && a.kind !== 'worker' ? toolOf(record.file, a.kind) : undefined
+    },
+    async files(a) {
+      const record = await fileOf(a)
+      if (!record) return []
+      const open = a.kind === 'codex' ? [...new Set(await rolloutsOf(a.pid!))].filter((file) => file !== record.file) : []
+      return [{ file: record.file }, ...open.map((file) => ({ file, helper: true as const }))]
     }
   }
 }

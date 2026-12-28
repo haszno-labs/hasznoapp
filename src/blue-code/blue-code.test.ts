@@ -5,12 +5,14 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { spawn } from 'node-pty'
-import { installCommand, noteProgram, openControl, type CodeScreen, type ControlHandlers } from '../workspace/main/blue/control'
+import { installCommand, noteProgram, openControl, type CodeScreen, type CodeUsed, type CodeWorker, type ControlHandlers } from '../workspace/main/blue/control'
 import { badge, ICON, mark, ribbon } from './brand'
+import { allOf, COUNT_MS, createCounter, follow, shownAt } from './counter'
 import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
 import { createEditor, createKeys, type Key } from './editor'
 import { markdown } from './markdown'
-import { fit, plain, width, wrap } from './text'
+import { closingRow, swarmRows, swarms, useRows } from './swarm'
+import { digits, fit, plain, tokens, width, wrap } from './text'
 import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, paper, settled, statusRow, withFolder, workRow } from './view'
 
 const skip = process.platform === 'win32'
@@ -137,11 +139,11 @@ test('the signs of BLUE: two columns, one for an agent, none that only a colour 
 })
 
 test('the list of commands: what is typed narrows it, and it ends where the command does', () => {
-  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [8, ['agent', 'agents'], 'stop', [], [], []])
+  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [9, ['agent', 'agents'], 'stop', [], [], []])
   assert.deepEqual([lacking('/plan ')?.name, lacking('/plan'), lacking('/stop ')], ['plan', undefined, undefined])
   assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  egy ügynök képernyőjének vége'])
   // As many as there is room for, with the marked one among them.
-  const few = bare(menuRows(matching('/'), 7, 60, 3))
+  const few = bare(menuRows(matching('/'), 8, 60, 3))
   assert.deepEqual([few.length, few.at(-1)!.startsWith('▸ /exit')], [3, true])
 })
 
@@ -180,6 +182,87 @@ test('keys: sequences, a paste with line breaks, a lone Esc, and one that comes 
   e.press({ name: 'back' })
   assert.equal(e.text(), 'egy 👍x')
   assert.deepEqual(e.rows(6), { rows: ['egy 👍', 'x'], row: 1, column: 0 })
+})
+
+const used = (n: number): CodeUsed => ({ input: n, cacheWrite: 0, cacheRead: 9 * n, output: 10, calls: 3 })
+const worker = (key: string, more: Partial<CodeWorker> = {}): CodeWorker => ({ key, name: key, project: null, under: 'blue', state: 'working', tools: 12, since: at(10), used: used(1000), ...more })
+function team(workers: CodeWorker[], more: Partial<CodeScreen> = {}, missing = 0): CodeScreen {
+  const total = workers.reduce<CodeUsed>((s, w) => w.used ? { input: s.input + w.used.input, cacheWrite: 0, cacheRead: s.cacheRead + w.used.cacheRead, output: s.output + w.used.output, calls: s.calls! + (w.used.calls ?? 0) } : s, { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, calls: 0 })
+  return { ...SCREEN, asks: [], context: { used: 60_000, max: 200_000 }, swarm: { workers, total, team: workers[0]!.used, missing, credits: 0, unsaid: 0, turn: { since: at(1), last: at(50), used: total, credits: 0, unsaid: 0 } }, limits: [{ label: '5 óra', left: 62, resetsAt: at(7200) }, { label: '7 nap', left: 41, resetsAt: null }], ...more }
+}
+const BLUE = worker('blue', { name: 'BLUE', under: null, tool: 'mcp__blue__check_machine', context: { used: 60_000, max: 200_000 } })
+const TEAM = [BLUE, worker('Tesztek', { row: 1, project: 'munka', tool: 'Bash' }), worker('Explore', { under: 'Tesztek', state: 'done', ended: at(40) }), worker('Fordítás', { state: 'done', tools: 12, used: used(8419), ended: at(200) }), worker('Ingyenes', { state: 'waiting', used: null })]
+
+test('the team as a tree: what each does, its calls, tokens and time; less of it where there is less room', () => {
+  const s = team(TEAM, {}, 1), show = (columns: number, most: number): string[] => bare(swarmRows(s, columns, most, NOW))
+  assert.deepEqual(show(90, 20), [
+    'b▌ BLUE  Ellenőrzés · 12 hívás · 10,0 ezer token · 50 mp', '├─ ◐ 1. T Tesztek  munka  12 hívás · 10,0 ezer token · 50 mp', '│  ⎿ Bash', '│  └─ ✓ Explore  kész · 12 hívás · 10,0 ezer token · 30 mp',
+    '├─ ✓ F Fordítás           kész · 12 hívás · 84,2 ezer token · 3 p 10 mp', '└─ ! I Ingyenes           12 hívás · token: nem ismert · 50 mp', '   ⎿ rád vár', '+2 másik ügynök a gépen, 1 rád vár: /agents'
+  ])
+  // First what each does goes into its row, then the helpers become a number, then those that are over give way.
+  assert.deepEqual([show(90, 7).length, show(90, 7)[1]], [6, '├─ ◐ 1. T Tesztek  munka  Bash · 12 hívás · 10,0 ezer token · 50 mp'])
+  assert.match(show(90, 5)[1]!, /10,0 ezer token · 50 mp · \+1 segéd: 10,0 ezer$/)
+  assert.deepEqual(show(90, 4).map((r) => r.slice(0, 25).trim()), ['b▌ BLUE  Ellenőrzés · 12', '├─ ◐ 1. T Tesztek  munka', '├─ ! I Ingyenes', '└─ +1 további: /tokenek'])
+  assert.deepEqual(show(40, 20).slice(0, 3), ['b▌ BLUE  12 hívás · 10,0K token · 50 mp', '├─ ◐ T Tesztek   10,0K token · 50 mp', '│  ⎿ Bash'])
+  assert.deepEqual(show(24, 20).slice(0, 2), ['b▌ BLUE  10,0K token', '├─ ◐ Tesztek   10,0K'])
+  // BLUE alone is no team, nor is one that is over.
+  const over = TEAM.map((w) => w.state === 'done' ? w : { ...w, state: 'idle' as const })
+  assert.deepEqual([swarms(s), swarms(team([BLUE])), swarms(team(over, { state: 'finished' })), swarms(team(over, { state: 'waiting' })), swarms(team(TEAM, { state: 'finished' })), swarms(SCREEN)], [true, false, false, true, true, false])
+})
+
+test('many agents: never more rows than there are, those at work first', () => {
+  const many = [BLUE, ...Array.from({ length: 40 }, (_, i) => worker(`Ügynök ${i}`, i % 4 ? { state: 'done', ended: at(20 + i) } : {}))]
+  for (const most of [1, 2, 3, 7, 12]) assert.equal(swarmRows(team(many), 80, most, NOW).length, most)
+  const rows = bare(swarmRows(team(many), 80, 12, NOW))
+  assert.equal(rows.filter((r) => r.includes('◐')).length, 10)
+  assert.equal(rows.at(-1), '└─ +30 további: /tokenek')
+  assert.match(bare(swarmRows(team(many), 80, 7, NOW)).at(-1)!, /^└─ \+35 további, 5 dolgozik/)
+})
+
+test('the figures of a run: while it goes on, after the answer, and in the table; none is wider than the window', () => {
+  const s = team(TEAM, {}, 1), of = (columns: number): string => plain(workRow(s, columns, NOW)[1]!).slice(7)
+  assert.deepEqual([of(120), of(80), of(40)], ['A csapat dolgozik…  59 mp · ↑ 114,2 ezer ↓ 40 · kontextus: 70% szabad', 'A csapat dolgozik…  59 mp · ↑ 114,2K ↓ 40 · kontextus: 70% szabad', 'A csapat dolgozik…  ↑ 114,2K ↓ 40'])
+  assert.equal(plain(statusRow(s, false, 100)).replace(/ {2,}.*/, ''), '◐ BLUE dolgozik · 2× Esc: leállítás · 114,2 ezer token · keretből maradt: 5 óra 62%, 7 nap 41%')
+  assert.match(plain(statusRow({ ...s, state: 'waiting' }, false, 120)), /^! BLUE rád vár · 114,2 ezer token · kontextus: 70% szabad · keretből maradt: 5 óra 62%, 7 nap 41%/)
+  assert.match(plain(statusRow(s, false, 80)), /114,2 ezer token · 7 nap: 41% maradt$/)
+  assert.deepEqual(bare(closingRow(s, 100)), ['Σ  legalább 114,2 ezer token · ↑ 114,2 ezer ↓ 40 · 12 modellhívás · 49 mp'])
+  assert.match(plain(closingRow({ ...s, swarm: { ...s.swarm!, turn: { ...s.swarm!.turn, credits: 1200, unsaid: 1 } } }, 120)[0]!), /legalább 1200 Haszno-kredit$/)
+  assert.deepEqual(closingRow(team([worker('blue', { used: null, under: null })]), 100), [])
+  const table = bare(useRows(s, 120))
+  assert.deepEqual(table.slice(1, 11).map((r) => r.trim().replace(/ {2,}/g, ' | ')), ['Ki | modell | új be | tárba be | tárból be | ki | összesen | kontextus', '─'.repeat(74), 'BLUE | 3 | 1 000 | 0 | 9 000 | 10 | 10 010 | 70% szabad', 'Tesztek | 3 | 1 000 | 0 | 9 000 | 10 | 10 010 | –', 'Explore | 3 | 1 000 | 0 | 9 000 | 10 | 10 010 | –', 'Fordítás | 3 | 8 419 | 0 | 75 771 | 10 | 84 200 | –', 'Ingyenes | – | – | – | – | – | nem ismert | –', '─'.repeat(74), 'Összesen | 12 | 11 419 | 0 | 102 771 | 40 | 114 230', ''])
+  assert.match(table.join('\n'), /BLUE és a webes csapata: 10,0 ezer token[^]*1 ügynök használata nem ismert[^]*\(7 nap\): 41%/)
+  // An app from before this shows what it did.
+  assert.deepEqual([useRows(SCREEN, 80), closingRow(SCREEN, 80), swarmRows(SCREEN, 80, 9, NOW)], [[], [], []])
+  assert.match(plain(statusRow(SCREEN, false, 100)), /60,4K token/)
+  const words = 'Nagyon hosszú név 日本 '.repeat(9), hard = team([...TEAM, ...TEAM.slice(1)].map((w) => ({ ...w, name: words, project: words, tool: w.tool && words, used: w.used && used(123_456_789) })), { shop: words, limits: [{ label: words, left: 1, resetsAt: null }] })
+  for (const x of [s, hard]) for (const columns of [19, 24, 29, 40, 55, 56, 60, 80, 84, 96, 120]) for (const row of [...[1, 2, 5, 9, 99].flatMap((most) => swarmRows(x, columns, most, NOW)), ...workRow(x, columns, NOW), ...closingRow(x, columns), ...useRows(x, columns), statusRow(x, false, columns), statusRow({ ...x, state: 'waiting' }, false, columns)]) assert.ok(width(row) <= columns, `${columns}: ${plain(row)}`)
+  assert.deepEqual([[940, 84_249, 999_949, 999_950, 1_234_567].map((n) => tokens(n)), tokens(84_249, true), tokens(1_234_567, true), digits(1_234_567)], [['940', '84,2K', '999,9K', '1,00M', '1,23M'], '84,2 ezer', '1,23 millió', '1 234 567'])
+})
+
+test('the counter goes up from the old figure and ends at the new one exactly; without motion it is there at once', () => {
+  const big = (n: number): CodeUsed => ({ ...used(n), output: n })
+  const c = createCounter(false), one = team(TEAM).swarm!, more = { ...one, total: big(50_123), turn: { ...one.turn, used: big(50_123) } }
+  // What was used before the first look does not count up.
+  follow(c, 'r', one, 1000, true)
+  assert.deepEqual([c.moves(1000), shownAt(c, 'r', one, 1000)], [false, one])
+  follow(c, 'r', more, 2000, false)
+  const seen = [0, 50, 150, 300, 500, COUNT_MS - 1].map((ms) => allOf(shownAt(c, 'r', more, 2000 + ms).total!))
+  assert.equal(seen[0], allOf(one.total!))
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b))
+  assert.ok(new Set(seen).size === seen.length && seen.at(-1)! <= allOf(more.total!))
+  // The next call comes in the middle of it: on from what is seen, not back.
+  follow(c, 'r', { ...more, total: big(60_000) }, 2300, false)
+  assert.ok(allOf(shownAt(c, 'r', { ...more, total: big(60_000) }, 2300).total!) >= seen[3]!)
+  const last = { ...more, total: big(60_000) }
+  assert.deepEqual([c.moves(2300 + COUNT_MS), shownAt(c, 'r', last, 2300 + COUNT_MS)], [false, last])
+  // A new question begins at 0; a smaller figure is of something else and stands there at once.
+  const next = { ...last, turn: { ...last.turn, since: at(55), used: used(700) }, total: used(10) }
+  follow(c, 'r', next, 9000, false)
+  assert.deepEqual([shownAt(c, 'r', next, 9000).turn.used!.input, shownAt(c, 'r', next, 9000).total!.input], [0, 10])
+  const still = createCounter(true)
+  follow(still, 'r', one, 1000, true)
+  follow(still, 'r', more, 2000, false)
+  assert.deepEqual([still.moves(2000), shownAt(still, 'r', more, 2000)], [false, more])
 })
 
 const handlers = (screen: () => CodeScreen, more: Partial<ControlHandlers>): ControlHandlers => ({
