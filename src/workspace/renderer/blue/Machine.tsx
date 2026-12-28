@@ -251,9 +251,9 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   const follow = useRef(true)
   const panel = row.kind !== 'worker'
   const permission = row.state === 'permission'
-  /** Nothing can be sent then: the app refuses it, for the Enter would be an answer. */
-  const question = panel && row.state === 'question'
-  const writable = !permission && !question && (panel || row.state === 'running')
+  /** It has ended with a question in its own words: that is answered with a message. A list to choose from is a 'permission', and there an Enter would be the answer. */
+  const question = row.state === 'question'
+  const writable = !permission && (panel || row.state === 'running')
   const title = titleOf(row)
   const talk = useTalk(row)
   /** What is open in the conversation; it stays while the terminal is looked at. */
@@ -282,7 +282,7 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
     setStopping(true)
     api.blue.machineInterrupt(row.id).then(() => setNote('Megállítottam.'), onError).finally(() => setStopping(false))
   }
-  const show = <Btn primary={question} onClick={() => void api.blue.machineShow(row.id).catch(onError)}><SquareTerminal aria-hidden />Megnyitás a terminálban</Btn>
+  const show = <Btn onClick={() => void api.blue.machineShow(row.id).catch(onError)}><SquareTerminal aria-hidden />Megnyitás a terminálban</Btn>
 
   const foot = <>
     {readError && <p role="alert" className="shrink-0 text-xs text-destructive">{readError}</p>}
@@ -290,11 +290,10 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
     {(panel || row.state === 'working') && <div className="flex shrink-0 flex-wrap gap-2">
       {panel && show}
       {panel && row.state === 'working' && <Btn disabled={stopping} onClick={stop}><Square aria-hidden />Megállítás</Btn>}
-      {question && <p className="flex min-h-11 min-w-0 flex-1 items-center text-muted-foreground">Itt nem tudsz válaszolni rá, csak a terminálban.</p>}
     </div>}
     {!panel && <p className="shrink-0 text-xs text-muted-foreground">Ez egy raj egyik munkása, nincs saját panelje.</p>}
     <p role="status" className={cx('shrink-0 px-1 text-xs text-muted-foreground', !note && 'sr-only')}>{note}</p>
-    {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder="Üzenj neki" commands={row.kind === 'claude' ? () => api.blue.commands(row.id) : undefined} />}
+    {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder={question ? 'Válaszolj neki' : 'Üzenj neki'} commands={row.kind === 'claude' ? () => api.blue.commands(row.id) : undefined} />}
   </>
   return <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
     <header className="flex min-h-15 shrink-0 flex-wrap items-center gap-x-3 border-b border-border py-1.5 pr-2 pl-4">

@@ -5,7 +5,7 @@ import type { BlueChat, BlueMachineRow } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { Edited, Question, Step, Steps, TodosNow, type Opened } from './AgentSteps'
-import { Bubble, COLUMN, CopyAnswer } from './Conversation'
+import { Bubble, COLUMN, Under } from './Conversation'
 import { groupOf } from './fleet'
 import { Turning } from './marks'
 import { Markdown } from './Markdown'
@@ -110,13 +110,13 @@ const Answer = memo(function Answer({ item, last, turn, opened }: AnswerProps) {
     <h3 className="sr-only">{['Az ügynök', at].filter(Boolean).join(' · ')}</h3>
     <Markdown text={item.text} answer />
     {edited}
-    {last && <div className="mt-1 -ml-3 flex items-center gap-1"><CopyAnswer text={item.text} />{at && <span className="text-xs text-muted-foreground">{at}</span>}</div>}
+    {last && <div className="mt-3"><Under text={item.text} time={at || ''} /></div>}
   </article>
 }, (a, b) => a.item === b.item && a.last === b.last && a.opened === b.opened && sameTurn(a.turn, b.turn))
 
 /** state: of the agent, as the list knows it. */
 export const AgentTalk = memo(function AgentTalk({ chat, state, earlier, load, atEnd, opened }: Omit<Talk, 'chat'> & { chat: BlueChat; state: string; opened: Opened }) {
-  const { items } = chat, live = groupOf(state) !== 'rest', works = groupOf(state) === 'working'
+  const { items } = chat, works = groupOf(state) === 'working', /** Its turn goes on; one that has ended with a question has said its last words. */ live = works || state === 'permission'
   const { rows, now } = useMemo(() => rowsOf(items, live), [items, live])
   const plan = useMemo(() => live ? planNow(items) : null, [items, live])
   const turns = useMemo(() => turnsOf(items, !live, !!chat.more), [items, live, chat.more])
