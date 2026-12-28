@@ -1,10 +1,11 @@
 // The warnings on the card of a command: what it would destroy, in plain words. They only warn: whatever is found, or not found, the
-// command still waits for the same yes. The look itself is a small program of its own (danger-check.ts) with a short time and little
+// command still waits for the same yes; only „Automata mód” lets one go in which nothing at all was found (owners). The look itself is a small program of its own (danger-check.ts) with a short time and little
 // memory: a file of a project can be made so that reading it takes for ever, and the app must not stand still for that.
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { UNCHECKED } from '../../approvals'
+import { HOLDS } from './auto-rules'
 import type { Looked, Row, Script } from './danger-look'
 import { stampOf } from './danger-rules'
 import { CANNOT, NOT_ALL } from './danger-words'
@@ -14,7 +15,7 @@ export const MEMORY_MB = 192
 const ANSWER_MAX = 256 * 1024
 export const CHECKER = path.join(__dirname, 'danger-check.js')
 
-export interface Dangers { rows: Row[]; /** Whether the files it takes its commands from are still what was looked at. */ same: () => Promise<boolean> }
+export interface Dangers { rows: Row[]; /** What is the owner's to decide though nothing is lost by it, for the card; null: the whole command was read, and it holds nothing of the kind. */ owners: string | null; /** Whether the files it takes its commands from are still what was looked at. all: also those `owners` was told from, such as the branch. */ same: (all?: boolean) => Promise<boolean> }
 
 /** Only what a program needs to start and to know the home folder: nothing that makes Node or Electron run, write or read something else. */
 const NEEDS = ['HOME', 'TMPDIR', 'PATH', 'LD_LIBRARY_PATH', 'USERPROFILE', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP']
@@ -50,7 +51,7 @@ export async function dangers(command: string, folder: string, o: { ms?: number;
   const found = last?.rows ?? []
   const rows = done || found.some((r) => r.label === UNCHECKED) ? found : [...found, { label: UNCHECKED, value: found.length ? NOT_ALL : CANNOT }]
   const files = last?.scripts ?? []
-  return { rows, same: () => still(files) }
+  return { rows, owners: rows.length ? HOLDS.unseen : last?.owners === null ? null : last?.owners || HOLDS.unseen, same: (all) => still(all ? [...files, ...Array.isArray(last?.stands) ? last.stands : []] : files) }
 }
 
 /** Whether the files stand as they did when the check read them. A disk that does not answer counts as changed. */

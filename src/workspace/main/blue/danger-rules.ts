@@ -5,6 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, stat
 import { homedir, userInfo } from 'node:os'
 import { posix as path, resolve } from 'node:path'
 import { LOST } from '../../approvals'
+import { createOwners, type Here } from './auto-rules'
 import { SAYS, type Says } from './danger-words'
 import { readShell, type Command, type Word } from './shell-read'
 
@@ -22,6 +23,10 @@ export interface Judged {
   rest: string
   /** The commands left in it, one by one. */
   parts: string[]
+  /** What in it is the owner's to decide though nothing is lost by it (auto-rules.ts); null: nothing. Only „Automata mód” asks for it. */
+  owners: string | null
+  /** The files that was read from, with how they stood: the branch, the scripts of a package.json. */
+  stands: Map<string, string>
 }
 
 /** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. */
@@ -32,14 +37,16 @@ const FILLED = /[$`*?[\]{}]/
 
 /** until: what is not read by then is said to be unread. */
 export function judge(text: string, folder: string, until = Infinity): Judged {
-  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [] }
+  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], owners: null, stands: new Map() }
   // HOME can be set to anything; the account's own home folder counts too.
   const home = real(homedir()), homes = [...new Set([home, real(account())])]
   // Never what TMPDIR says: a project can set that for its agent, to its own folder or to the owner's.
   const temps = ['/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp'].filter((t) => !homes.includes(t))
   const folderAt = real(folder), project = projectOf(folderAt, homeOrAbove), seen = new Set<string>()
+  const owners = createOwners()
   const { commands, whole } = readShell(text)
   if (!whole) all.unread = true
+  owners.text(unfed(text, commands))
   const cuts: { from: number; to: number; as: string }[] = []
   run(commands, { cwd: folderAt, far: null, deep: 0 }, (command, known, moves, from) => {
     if (moves) return
@@ -56,6 +63,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
   for (const cut of cuts.sort((a, b) => a.from - b.from)) { all.rest += text.slice(at, cut.from) + cut.as; at = cut.to }
   all.rest += text.slice(at)
   if (!all.parts.some(Boolean)) all.rest = ''
+  all.owners = owners.found()
   return all
 
   // ── One text ──────────────────────────────────────────────────────────
@@ -64,6 +72,7 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (at.deep >= DEEP || Date.now() > until) { if (words.trim()) all.unread = true; return }
     const read = readShell(words)
     if (!read.whole) all.unread = true
+    owners.text(unfed(words, read.commands))
     run(read.commands, { ...at, deep: at.deep + 1 })
   }
   function run(list: Command[], at: At, each?: (c: Command, known: boolean, moves: boolean, from: number) => void): void {
@@ -95,7 +104,8 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
   function one(c: Command, at: At): { known: boolean; cwd?: string | null; from?: number } {
     const say = sayer(at)
     let words = c.words
-    for (; words.length && !words[0]!.quoted && (KEYWORDS.has(words[0]!.text) || ASSIGNS.test(words[0]!.text)); words = words.slice(1));
+    owners.files(c, hereOf(at))
+    for (; words.length && !words[0]!.quoted && (KEYWORDS.has(words[0]!.text) || ASSIGNS.test(words[0]!.text)); words = words.slice(1)) if (!KEYWORDS.has(words[0]!.text)) owners.sets([words[0]!])
     const first = words[0]
     if (!at.far && first?.text !== '[[') for (const { to, adds } of c.writes) writes(c, to, adds, words, at, say)
     if (!first) return { known: false }
@@ -112,6 +122,42 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
     if (!holds(file, to)) return
     const nothing = !c.after && !c.fed && !c.reads && (!words.length || (words.length === 1 && (words[0]!.text === ':' || words[0]!.text === 'true')))
     say(nothing ? 'empties' : 'over')
+  }
+
+  /** The same place for auto-rules.ts. */
+  function hereOf(at: At, given = false): Here {
+    const known = at.far ? null : at.cwd
+    return {
+      cwd: known, given, works: known !== null && (!within(known) || (project !== null && `${known}/`.startsWith(`${project}/`))),
+      path(w, text = w.text) {
+        const p = at.far ? null : place({ ...w, text, tilde: w.tilde && text.startsWith('~') }, at)
+        return p === null ? null : stat(p) ? real(p) : path.join(real(path.dirname(p)), base(p))
+      },
+      mine: (p) => project !== null && `${p}/`.startsWith(`${project}/`),
+      inside: (p) => within(p) || (project !== null && `${p}/`.startsWith(`${project}/`)),
+      keeps: (p) => { const end = `${p}/`.slice(-300); return (KEPT.test(p.slice(-300)) && !SAMPLE.test(p)) || /\/\.(?:ssh|aws|gnupg|kube|azure)\/$/.test(end) },
+      home: homeOrAbove,
+      branch() {
+        for (let p = known, up = ''; p !== null && p !== up; up = p, p = path.dirname(p)) {
+          const git = path.join(p, '.git'), s = stat(git)
+          if (!s) continue
+          const dir = s.isFile() ? /^gitdir: (.+?)\s*$/.exec(readText(git).text || '')?.[1] : git
+          if (!dir) return null
+          const head = path.resolve(p, inShell(dir), 'HEAD'), { text, stamp } = readText(head)
+          // Another branch by the time it runs makes it another command.
+          all.stands.set(onDisk(head), stamp)
+          return /^ref: refs\/heads\/(\S+)\s*$/.exec(text || '')?.[1] ?? null
+        }
+        return null
+      },
+      script(name) {
+        const file = known === null ? null : path.join(known, 'package.json')
+        if (!file || !stat(file)) return null
+        const { text, stamp } = readText(file)
+        all.stands.set(onDisk(file), stamp)
+        try { const v = (JSON.parse(text || '') as { scripts?: Record<string, unknown> }).scripts?.[name]; return v === undefined ? null : String(v) } catch { return 'eval' }
+      }
+    }
   }
 
   // ── Files ─────────────────────────────────────────────────────────────
@@ -205,7 +251,9 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
   /** true: judged here. */
   function judged(c: Command, words: Word[], at: At, say: (what: Says) => true, given = false, depth = 0): boolean {
     const first = words[0]
+    if (depth > 12) all.unread = true
     if (!first || depth > 12) return !first
+    owners.command(words, c, hereOf(at, given))
     const name = base(first.text).replace(/^python[\d.]+$/, 'python'), rest = words.slice(1), texts = rest.map((w) => w.text)
     const again = (left: Word[], more: Partial<At> = {}, takes = given): boolean => {
       const there = { ...at, ...more }
@@ -606,6 +654,8 @@ function parted(words: Word[], takes: readonly string[] = []): { args: Word[] } 
   }
   return { args }
 }
+/** Without the lines of its heredocs. */
+const unfed = (text: string, commands: readonly Command[]): string => commands.flatMap((c) => c.bodies).sort(([a], [b]) => b - a).reduce((t, [from, to]) => t.slice(0, from) + t.slice(to), text)
 /** It brings something from the net, to be run. */
 function fetches(command: string): boolean { return /^\s*(?:sudo\s+)?(?:curl|wget|fetch|http|https)\s/.test(command) }
 /** What a program hears on its input: a heredoc, or an echo before the |. */

@@ -13,6 +13,10 @@ export interface Looked {
   stops: boolean
   /** The files it takes its commands from. */
   scripts: Script[]
+  /** What in it is the owner's to decide though nothing is lost (auto-rules.ts), for „Automata mód”. */
+  owners: string | null
+  /** The files it was told from. */
+  stands: Script[]
 }
 type Settings = { level: 'standard' | 'strict'; secrets: boolean; allDeletes: boolean }
 type Library = { rule(command: string, cwd: string, settings: Settings): string | null }
@@ -56,9 +60,9 @@ const kept = (command: string): string => /\bclean\b/.test(command) ? command.sp
  *  whether something was not understood in it. losses: keys and what is sent out are not asked about. long: of a row, in characters. */
 export function look(command: string, folder: string, o: { until?: number; tell?: (now: Looked, unread: boolean) => void; losses?: boolean; long?: number } = {}): Looked {
   const until = o.until ?? Infinity
-  const { found, unread: unknown, scripts, rest, parts } = judge(command, folder, until - 400)
+  const { found, unread: unknown, scripts, rest, parts, owners, stands } = judge(command, folder, until - 400)
   let unread = unknown
-  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })) })
+  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })), owners, stands: [...stands].map(([path, stamp]) => ({ path, stamp })) })
   o.tell?.(now(true), unread)
   /** null: nothing; undefined: there was no time left. */
   const ask = (text: string, more: Partial<Settings> = {}): string | null | undefined => {
