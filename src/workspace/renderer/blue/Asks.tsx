@@ -1,18 +1,25 @@
 // What waits for the owner's yes, pinned above the composer: one card at a time, so the buttons always belong to what is read.
-import { useEffect, useRef, useState } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, Bot, CirclePause, CircleStop, GitMerge, ListChecks, PanelTopClose, Reply, Send, SquareTerminal, Store, Tag, TriangleAlert, Workflow } from 'lucide-react'
 import { afterYes, LOST, WATCH } from '../../approvals'
-import type { BlueAsk } from '../../types'
+import type { BlueAsk, BlueMachineAsk, BluePlanStep } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
+import { askRows } from './askRows'
+import { Numbered, Tile } from './marks'
 import { clock } from './model'
 import { Btn, type OnError } from './parts'
-import { Picture } from './Plan'
-import { approve } from './planLayout'
+import { flowWords } from './Plan'
+import { approve, order } from './planLayout'
 import { WorkflowPlan } from './Workflow'
 
 /** The main process puts this into a plan's reason only while it is true; it is shown right above the buttons. */
 const COVERS = 'Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.'
+
+const SIGN: Record<BlueMachineAsk['action'], ReactNode> = {
+  start: <Bot />, interrupt: <CircleStop />, choose: <Reply />, plan: <ListChecks />, workflow: <Workflow />, close: <PanelTopClose />, pause: <CirclePause />, merge: <GitMerge />, command: <SquareTerminal />
+}
+const signOf = (ask: BlueAsk): ReactNode => ask.kind === 'message' ? <Send /> : ask.kind === 'machine' ? SIGN[ask.action] : /pric/.test(ask.tool) ? <Tag /> : <Store />
 
 /** Asks that have already called for attention: shown again (the card was hidden), they stay quiet. */
 const called = new Set<string>()
@@ -38,7 +45,10 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
   const [sent, setSent] = useState(false)
   // Yes only to what was on the screen to its end.
   const [read, setRead] = useState(false)
+  /** Something is under the lower edge right now. */
+  const [below, setBelow] = useState(false)
   const body = useRef<HTMLDivElement>(null)
+  const whyNot = useId()
   const [call, setCall] = useState(() => !called.has(ask.id))
   useEffect(() => { called.add(ask.id) }, [ask.id])
   useEffect(() => {
@@ -47,7 +57,15 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
   }, [])
   const look = (): void => {
     const b = body.current
-    if (b && b.clientHeight > 0 && b.scrollHeight - b.scrollTop - b.clientHeight < 8) setRead(true)
+    if (!b || b.clientHeight <= 0) return
+    const end = b.scrollHeight - b.scrollTop - b.clientHeight < 8
+    setBelow(!end)
+    if (end) setRead(true)
+  }
+  // The button is gone at the end: the keyboard goes on in what it scrolled.
+  const toEnd = (): void => {
+    body.current?.focus({ preventScroll: true })
+    body.current?.scrollTo({ top: body.current.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }
   useEffect(() => {
     if (!body.current) return
@@ -73,41 +91,69 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
   const details = view.details.filter((d) => d !== command && !found.includes(d))
 
   return <article aria-label="Jóváhagyásra vár" onAnimationEnd={(e) => { if (e.target === e.currentTarget) setCall(false) }}
-    className={cx('flex min-h-0 max-h-[52vh] flex-col overflow-hidden rounded-xl bg-card ring-2', call && 'motion-safe:animate-call', steps || phases || command ? 'max-sm:max-h-[56dvh]' : 'max-sm:max-h-[38dvh]', view.high ? 'ring-destructive' : 'ring-identity')}>
-    <header className={cx('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-xs', view.high ? 'bg-destructive/15' : 'bg-identity/15')}>
+    className={cx('flex min-h-0 flex-col overflow-hidden rounded-2xl bg-card', call && 'motion-safe:animate-call', steps || phases ? 'max-h-[80vh]' : 'max-h-[60vh]', steps || phases || command ? 'max-sm:max-h-[56dvh]' : 'max-sm:max-h-[38dvh]', view.high ? 'ring-2 ring-destructive' : 'ring-1 ring-identity')}>
+    <header className={cx('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 text-sm', view.high ? 'bg-destructive/15 py-2' : 'pt-3 pb-2')}>
       {view.high ? <span className="flex items-center gap-1.5 font-semibold text-destructive"><TriangleAlert aria-hidden className="size-4" />Magas kockázat</span>
-        : <span className="font-semibold text-identity-fg">Jóváhagyásra vár</span>}
+        : <span className="flex items-center gap-2 font-semibold text-identity-fg"><span aria-hidden className="size-2 rounded-full bg-identity" />Jóváhagyásra vár</span>}
       {view.at && <time className="text-muted-foreground max-sm:hidden">{view.at}</time>}
       {more > 0 && <span className="ml-auto text-muted-foreground">Utána még {more} kérés vár</span>}
     </header>
-    <div ref={body} onScroll={look} tabIndex={0} role="group" aria-label="A kérés részletei" className="min-h-0 overflow-y-auto px-4 py-2 [overflow-wrap:anywhere] sm:py-3">
-      <h2 dir="auto" className="text-base font-semibold">{view.title}</h2>
-      {command && <pre dir="auto" aria-label={command.label} className="mt-2 rounded-lg bg-background px-3 py-2 font-mono leading-6 whitespace-pre-wrap text-foreground select-text">{command.value}</pre>}
-      {found.length > 0 && <div className="mt-2 flex items-start gap-2 rounded-lg bg-destructive/15 px-3 py-2 leading-6 select-text">
-        <TriangleAlert aria-hidden className="mt-1 size-4 shrink-0 text-destructive" />
-        <div>{found.map((d) => <p key={d.label}><strong className="font-semibold text-destructive">{d.label}.</strong> {d.value}</p>)}</div>
-      </div>}
-      <p dir="auto" className="mt-1 text-read leading-6">{afterYes(ask)}</p>
-      <p dir="auto" className="mt-1 text-muted-foreground">{view.why}</p>
-      {details.length > 0 && <dl className="mt-3 divide-y divide-border rounded-lg bg-background px-3 select-text">
-        {details.map((d, i) => <div key={i} className="flex flex-wrap gap-x-3 gap-y-0.5 py-1.5">
-          <dt className="w-32 shrink-0 text-muted-foreground">{d.label}</dt>
-          <dd dir="auto" className="m-0 min-w-[180px] flex-1 whitespace-pre-wrap">{d.value}</dd>
-        </div>)}
-      </dl>}
-      {steps && steps.length > 0 && <div className="mt-3"><Picture steps={steps} small /></div>}
-      {steps && <ol className="mt-3 flex flex-col gap-2 select-text">{steps.map((s, i) => <li key={i} className="rounded-lg bg-background px-3 py-2">
-        <h3 dir="auto" className="font-semibold">{i + 1}. {s.name}</h3>
-        <p className="text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.account && <>fiók: <bdi>{s.account}</bdi> · </>}{s.panel ? <>már nyitott panel: <bdi>{s.panel}</bdi> · </> : 'új panel · '}{s.folder}</p>
-        <p dir="auto" className="mt-1 whitespace-pre-wrap">{s.task}</p>
-      </li>)}</ol>}
-      {phases && <WorkflowPlan phases={phases} />}
+    <div className="relative flex min-h-0 flex-col">
+      <div ref={body} onScroll={look} tabIndex={0} role="group" aria-label="A kérés részletei" className={cx('flex min-h-0 flex-col gap-3 overflow-y-auto px-4 pb-3 [overflow-wrap:anywhere] *:shrink-0', view.high ? 'pt-3' : 'pt-1')}>
+        <div className="flex items-start gap-3">
+          <Tile tone={view.high ? 'bad' : 'quiet'}>{signOf(ask)}</Tile>
+          <div className="min-w-0 flex-1">
+            <h2 dir="auto" className="pt-1 text-[calc(17px*var(--text-scale))] leading-6 font-semibold">{view.title}</h2>
+            <p dir="auto" className="mt-1 text-sm">{afterYes(ask)}</p>
+            <p dir="auto" className="mt-0.5 text-sm text-muted-foreground">{view.why}</p>
+          </div>
+        </div>
+        {command && <pre dir="auto" aria-label={command.label} className="rounded-2xl bg-secondary px-4 py-3 font-mono text-sm leading-6 whitespace-pre-wrap text-foreground select-text">{command.value}</pre>}
+        {found.length > 0 && <div className="flex items-start gap-2.5 rounded-2xl bg-destructive/15 px-4 py-3 text-sm leading-6 ring-1 ring-destructive/40 ring-inset select-text">
+          <TriangleAlert aria-hidden className="mt-0.5 size-5 shrink-0 text-destructive" />
+          <div className="min-w-0">{found.map((d) => <p key={d.label}><strong className="font-semibold text-destructive">{d.label}.</strong> {d.value}</p>)}</div>
+        </div>}
+        {details.length > 0 && <dl className="divide-y divide-border rounded-2xl bg-secondary text-sm select-text">
+          {askRows(details).map((d, i) => <div key={i} className="flex flex-wrap gap-x-3 gap-y-0.5 px-4 py-2.5">
+            <dt className="w-36 shrink-0 text-muted-foreground">{d.was && <>{d.was.label}<Arrow className="mx-1 size-3" /></>}{d.label}</dt>
+            <dd dir="auto" className="m-0 min-w-[180px] flex-1 whitespace-pre-wrap">{d.was
+              ? <span className="text-base leading-5"><span className="text-muted-foreground">{d.was.value}</span><Arrow className="mx-2 size-4" /><strong className="font-semibold">{d.value}</strong></span> : d.value}</dd>
+          </div>)}
+        </dl>}
+        {steps && steps.length > 0 && <PlanSteps steps={steps} />}
+        {phases && <WorkflowPlan phases={phases} />}
+      </div>
+      {below && <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-linear-to-t from-card to-transparent" />}
+      {below && !read && <Btn primary onClick={toEnd} className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-accent! text-sm text-foreground! shadow-md hover:bg-secondary!"><ArrowDown aria-hidden />Görgess a végéig</Btn>}
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
-      {covers && <p className="w-full text-xs">{COVERS}</p>}
-      <p className={cx('min-w-[180px] flex-1 text-xs text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps || phases ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
-      <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-24 max-sm:flex-1">Nem</Btn>
-      <Btn primary={!view.high} disabled={sent || !armed || !read} onClick={() => answer(true)} className={cx('min-w-24 max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps || phases ? 'Mehet mind' : 'Igen'}</Btn>
+      {covers && <p className="w-full text-sm">{COVERS}</p>}
+      <p id={whyNot} className={cx('min-w-[180px] flex-1 text-sm', read && 'text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps || phases ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
+      <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-28 text-sm max-sm:flex-1">Nem</Btn>
+      {/* Always primary: the box of the other kind would lie over the red. */}
+      <Btn primary disabled={sent || !armed || !read} aria-describedby={whyNot} onClick={() => answer(true)} className={cx('min-w-28 text-sm max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps || phases ? 'Mehet mind' : 'Igen'}</Btn>
     </footer>
   </article>
+}
+
+const Arrow = ({ className }: { className: string }) => <><ArrowRight aria-hidden className={cx('inline align-[-0.125em] text-muted-foreground', className)} /><span className="sr-only">, utána </span></>
+
+/** Every step with its whole task, and who waits for whom. */
+function PlanSteps({ steps }: { steps: readonly BluePlanStep[] }) {
+  const flow = order(steps)
+  return <div className="rounded-2xl bg-secondary p-4 select-text">
+    {flow.free && <p className="mb-3 text-sm text-muted-foreground">Egyszerre futhatnak</p>}
+    <ol>{steps.map((s, i) => {
+      const words = flowWords(flow, i)
+      return <Numbered key={i} n={i + 1} last={flow.free || i === steps.length - 1}>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <h3 className="min-w-0 text-read font-semibold"><span className="sr-only">{i + 1}. lépés: </span><span dir="auto">{s.name}</span></h3>
+          {words && <p className="text-xs text-muted-foreground">{words}</p>}
+        </div>
+        <p dir="auto" className="mt-0.5 text-sm whitespace-pre-wrap">{s.task}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{s.program === 'claude' ? 'Claude Code' : 'Codex'} · {s.account && <>fiók: <bdi>{s.account}</bdi> · </>}{s.panel ? <>már nyitott panel: <bdi>{s.panel}</bdi> · </> : 'új panel · '}<bdi>{s.folder}</bdi>
+          {s.ownTree && ' · Külön munkamappát kap'}{s.inFolder && <span className="text-foreground"> · Közvetlenül a mappádban dolgozik</span>}</p>
+      </Numbered>
+    })}</ol>
+  </div>
 }

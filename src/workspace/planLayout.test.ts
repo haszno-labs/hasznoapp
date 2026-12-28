@@ -1,23 +1,27 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { approve, layout, news, takeApproval } from './renderer/blue/planLayout'
+import { approve, news, order, planLine, stepsWord, takeApproval } from './renderer/blue/planLayout'
 
-const keys = (steps: { after?: number[] }[]) => layout(steps).columns.map((c) => c.map((x) => x.key))
-
-test('steps without after stand in one column, in their order', () => {
-  assert.deepEqual(keys([{}, {}, {}]), [['s0', 's1', 's2']])
-  assert.deepEqual(keys([]), [])
+test('steps without after all run at once', () => {
+  assert.deepEqual(order([{}, {}, {}]), { waits: [[], [], []], beside: [[1, 2], [0, 2], [0, 1]], free: true })
+  assert.deepEqual(order([]), { waits: [], beside: [], free: false })
+  assert.equal(order([{}]).free, false)
 })
 
-test('a step stands after the last one it waits for', () => {
-  assert.deepEqual(keys([{}, { after: [0] }, {}, { after: [1, 2] }]), [['s0', 's2'], ['s1', 'p2-3-1'], ['s3']])
-  assert.deepEqual(layout([{}, { after: [0] }, {}, { after: [1, 2] }]).links, [['s0', 's1'], ['s1', 's3'], ['s2', 'p2-3-1', 's3']])
+test('those of the same round may run beside each other', () => {
+  assert.deepEqual(order([{}, { after: [0] }, { after: [0] }, { after: [1, 2] }]), { waits: [[], [0], [0], [1, 2]], beside: [[], [2], [1], []], free: false })
+  assert.deepEqual(order([{}, { after: [0] }, {}, { after: [1, 2] }]).beside, [[2], [], [0], []])
 })
 
 test('circles and wrong indexes are left out', () => {
-  const l = layout([{ after: [1, 0] }, { after: [0, 0, 7, -1, 0.5, 1] }])
-  assert.deepEqual(l.waits, [[], [0]])
-  assert.deepEqual(l.links, [['s0', 's1']])
+  assert.deepEqual(order([{ after: [1, 0] }, { after: [0, 0, 7, -1, 0.5, 1] }]).waits, [[], [0]])
+})
+
+test('how far the plan is', () => {
+  assert.equal(planLine(['done', 'working', 'done', 'waiting']), '2/4 lépés kész · 1 dolgozik')
+  assert.equal(planLine(['done', 'failed']), '1/2 lépés kész · 1 nem sikerült')
+  assert.equal(planLine(['waiting']), '0/1 lépés kész')
+  assert.equal(stepsWord([1, 2]), '2., 3. lépés')
 })
 
 test('only a change is news, except right after the yes', () => {
