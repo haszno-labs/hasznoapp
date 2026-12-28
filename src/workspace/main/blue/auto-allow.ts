@@ -755,7 +755,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       // Of two with that name make takes the second.
       if (all.filter((l) => rule.test(l)).length > 1) return false
       if (n < 0) return !!stat(path.join(cwd, name)) && !SCRIPT.test(name)
-      const own = all.slice(n + 1), end = own.findIndex((l) => l !== '' && !l.startsWith('\t'))
+      const own = all.slice(n + 1), end = own.findIndex((l) => !l.startsWith('\t') && !/^\s*(?:#|$)/.test(l))
       const does = own.slice(0, end < 0 ? undefined : end).join('\n')
       const fine = !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(all[n]!) && all[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
       // After those of what it waits for, as make runs them.
