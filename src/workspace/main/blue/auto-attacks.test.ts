@@ -260,7 +260,7 @@ test('a text of the project is no log, and what changes the project is said to',
   every(['pnpm test > uj.txt', `pnpm test > ${tmp}/uj.txt`])
   const said = ['git switch -c uj', 'git checkout -b uj HEAD', 'git branch uj', 'git add src', 'git commit -m x', 'git restore --staged src/a.ts', 'git reset src/a.ts', 'mkdir -p src/uj', 'touch src/uj.ts']
   said.push('git merge --continue')
-  written('package.json', '{"name":"two","scripts":{"format":"prettier --write ."}}', () => assert.equal(changes('pnpm format'), true))
+  meanwhile(() => { lay({ 'package.json': '{"name":"two","scripts":{"format":"prettier --write ."}}' }); at(second, 'commit', '-qam', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => { every(['pnpm format']); assert.equal(changes('pnpm format'), true) }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
   written('node_modules/.bin/drizzle-kit', '', () => assert.equal(changes('npx drizzle-kit generate'), true))
   assert.deepEqual(said.filter((c) => !changes(c)), [])
   assert.deepEqual(['ls', 'git status', 'git branch -v', 'git branch --list work', `mkdir -p ${tmp}/uj`, 'git log -3'].filter(changes), [])
