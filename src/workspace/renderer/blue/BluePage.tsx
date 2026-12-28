@@ -125,7 +125,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
   return <section aria-label="BLUE" className="flex min-h-0 min-w-0 flex-1 bg-background">
     {state && <Side state={state} pastId={past?.id ?? null} onError={fail}
       onNew={() => state.run || state.starting || busy ? ask('new') : openStart()}
-      screen={screen} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onApprovals={() => setScreen('approvals')} waiting={waiting}
+      screen={screen} onChat={openCurrent} onMachine={() => setScreen('machine')} onWork={() => setScreen('work')} working={work.working} onTimeline={() => setScreen('timeline')} onKnowledge={() => { setPlan(null); setScreen('knowledge') }} onApprovals={() => setScreen('approvals')} waiting={waiting}
       onCurrent={openCurrent} onPast={openPast}
       onShow={(id, zoom) => { setScreen('talk'); setPastId(null); setTab('panels'); void api.blue.show(id, zoom).catch(fail) }}
       onSettings={openSettings} />}

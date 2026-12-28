@@ -1,8 +1,8 @@
-import { app as electronApp, BrowserWindow, Notification, dialog, ipcMain, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app as electronApp, BrowserWindow, WebContentsView, Notification, dialog, ipcMain, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
-import type { BlueState, HasznoAccess, WorkspaceMainContext } from '../types'
+import type { BlueState, FrameState, HasznoAccess, PreviewBounds, WorkspaceMainContext } from '../types'
 import { parseLook, type Look } from '../look'
 import { installArtifacts } from './artifacts'
 import { installBlue, type BlueDeps } from './blue'
@@ -17,6 +17,7 @@ import { installChanges } from './changes'
 import { installCredits } from './credits'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
 import { allowCheck, allowRequest } from './permissions'
+import { bluePage, frameChange, placement } from './frame'
 import { installPreview } from './preview'
 import { installRaces } from './races'
 import { installRepos } from './repos'
@@ -25,17 +26,20 @@ import { installTerminals } from './terminals'
 import { installUsage } from './usage'
 
 /**
- * The workspace: projects, worktrees, terminals, artifacts. A separate window with its own local page and preload, so the
- * haszno.com page in the main window can never reach a terminal or a file.
+ * The workspace: projects, worktrees, terminals, artifacts. A view with its own local page and preload, in the main window or in
+ * one of its own: the haszno.com page can never reach a terminal or a file, it only says where the view goes.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; moved(): void; busy(asked?: boolean): boolean; dispose(): void; look(): Look; setLook(v: Look): void; blue: { state(): Promise<BlueState>; set: ReturnType<typeof createExtras>['set']; take: ReturnType<typeof installBlue>['take'] } } {
-  let win: BrowserWindow | null = null
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'>, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; watch(w: BrowserWindow): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; moved(): void; busy(asked?: boolean): boolean; dispose(): void; look(): Look; setLook(v: Look): void; blue: { state(): Promise<BlueState>; set: ReturnType<typeof createExtras>['set']; take: ReturnType<typeof installBlue>['take'] } } {
+  let view: WebContentsView | null = null
+  let host: BrowserWindow | null = null
+  let detached: BrowserWindow | null = null
+  const current = (): BrowserWindow | null => host && !host.isDestroyed() ? host : null
   const page = path.join(__dirname, '..', 'renderer', 'index.html')
   /** Unfinished requests of the page: a repository being cloned goes on after the window is closed. */
   let calls = 0
 
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent): boolean =>
-    !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame
+    !!view && !view.webContents.isDestroyed() && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame
 
   const main: WorkspaceMainContext = {
     userDataDir,
@@ -55,9 +59,10 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       if (trusted(e)) fn(...args)
     }),
     send: (channel, ...args) => {
-      if (win && !win.isDestroyed()) win.webContents.send(`workspace:${channel}`, ...args)
+      if (view && !view.webContents.isDestroyed()) view.webContents.send(`workspace:${channel}`, ...args)
     },
     pickFolder: async () => {
+      const win = current()
       if (!win) return null
       const res = await dialog.showOpenDialog(win, { title: 'Projekt mappája', properties: ['openDirectory'] })
       return res.canceled ? null : res.filePaths[0] ?? null
@@ -68,8 +73,8 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     },
     trash: (p) => shell.trashItem(p),
     notify: (title, body, away) => {
-      const there = !!win && !win.isDestroyed()
-      if ((there ? win!.isFocused() : !away) || !Notification.isSupported()) return
+      const there = !!view
+      if ((there ? current()?.isFocused() : !away) || !Notification.isSupported()) return
       const n = new Notification({ title, body })
       n.on('click', () => there ? open() : open('blue'))
       n.show()
@@ -140,16 +145,119 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     code: () => electronApp?.isPackaged && process.env.APPIMAGE && process.env.APPDIR && process.execPath.startsWith(`${process.env.APPDIR}/`) // not inherited from another AppImage
       ? { exec: process.env.APPIMAGE, script: 'app.asar/dist/blue-code/main.js', launcher: process.env.APPIMAGE }
       : { exec: process.execPath, script: path.join(ctx.assetsDir, '..', 'dist', 'blue-code', 'main.js'), launcher: electronApp?.isPackaged ? process.execPath : null }, eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
-  const preview = installPreview(main, () => win, ctx.openExternal)
+  const preview = installPreview(main, ctx.openExternal, () => view && !view.webContents.isDestroyed() ? view.webContents.getZoomFactor() : 1)
+  const frameFile = path.join(userDataDir, 'workspace-frame.json')
+  let where: FrameState['where'] = readJson(frameFile, 1000) === 'window' ? 'window' : 'inside'
+  let rect: unknown = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let requested: 'blue' | undefined
+  let light = false
+  const state = () => ({ where, open: !!current() })
+  let last = state()
 
-  function open(at?: 'blue'): void {
-    if (win && !win.isDestroyed()) {
-      if (at) main.send('page', at)
-      if (win.isMinimized()) win.restore()
-      win.show()
-      win.focus()
-      return
+  function tellPage(): void {
+    const wc = ctx.getWindow()?.webContents
+    if (wc && !wc.isDestroyed() && URL.parse(wc.getURL())?.origin === ctx.appOrigin) wc.send('haszno:workspace-state-changed', state())
+  }
+
+  function publish(): void {
+    const next = state()
+    if (last.where === where && last.open === next.open) return
+    if (last.where !== where) main.send('frame', { where })
+    last = next
+    tellPage()
+  }
+
+  function change(action: Parameters<typeof frameChange>[0]): void {
+    const next = frameChange(action)
+    where = next.where
+    if (next.remember) {
+      try { writeJson(frameFile, where, 1000) } catch (err) { ctx.log('workspace frame', err) }
     }
+  }
+
+  function theme(): void {
+    if (process.platform !== 'darwin' && detached && !detached.isDestroyed()) {
+      detached.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#1a1918', symbolColor: light ? '#171717' : '#fafafa' })
+    }
+  }
+
+  function createView(at?: 'blue'): void {
+    const v = new WebContentsView({
+      webPreferences: {
+        contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false,
+        partition: 'workspace', preload: path.join(__dirname, '..', 'preload.js')
+      }
+    })
+    view = v
+    v.setBackgroundColor('#1f1e1d')
+    v.webContents.on('did-change-theme-color', (_e, color) => {
+      light = color?.toLowerCase() === '#e9e9e9'
+      theme()
+    })
+    const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => view === v && wc === v.webContents && isMainFrame
+    v.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
+      cb(allowRequest(permission, own(wc, details.isMainFrame), 'mediaTypes' in details ? details.mediaTypes : undefined))
+    })
+    v.webContents.session.setPermissionCheckHandler((wc, permission, _origin, details) => allowCheck(permission, own(wc, details.isMainFrame), details.mediaType))
+    v.webContents.setWindowOpenHandler(({ url }) => {
+      ctx.openExternal(url)
+      return { action: 'deny' }
+    })
+    v.webContents.on('will-navigate', (e) => e.preventDefault())
+    v.webContents.on('will-frame-navigate', (e) => {
+      if (!e.isMainFrame) e.preventDefault()
+    })
+    const lost = (): void => {
+      if (view !== v) return
+      rect = null
+      release()
+      closeHost()
+    }
+    v.webContents.once('render-process-gone', lost)
+    v.webContents.once('destroyed', lost)
+    void v.webContents.loadFile(page, at ? { hash: at } : undefined).catch((err) => ctx.log('workspace load', err))
+    extras.reopen()
+  }
+
+  function cancel(): void {
+    if (timer) clearTimeout(timer)
+    timer = null
+    requested = undefined
+  }
+
+  function move(next: BrowserWindow | null, area: PreviewBounds | null): void {
+    const focus = !!timer && !!next
+    if (next && area) {
+      if (!view) createView(timer ? requested : 'blue')
+      cancel()
+    }
+    if (view && host !== next) {
+      current()?.contentView.removeChildView(view)
+      next?.contentView.addChildView(view)
+    }
+    host = next
+    if (view && area) view.setBounds(area)
+    preview.move(next, area)
+    if (focus && next?.isFocused()) view?.webContents.focus()
+    publish()
+  }
+
+  function release(): void {
+    preview.dispose()
+    move(null, null)
+    const old = view
+    view = null
+    if (old && !old.webContents.isDestroyed()) old.webContents.close()
+  }
+
+  function closeHost(): void {
+    const w = detached
+    detached = null
+    if (w && !w.isDestroyed()) w.destroy()
+  }
+
+  function separate(): BrowserWindow {
     const w = new BrowserWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Haszno munkaterület', icon: path.join(ctx.assetsDir, 'icon.png'),
@@ -157,39 +265,124 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin'
         ? { trafficLightPosition: { x: 12, y: 12 } }
-        : { titleBarOverlay: { height: 36, color: '#1a1918', symbolColor: '#fafafa' } }),
-      webPreferences: {
-        contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false,
-        partition: 'workspace', preload: path.join(__dirname, '..', 'preload.js')
-      }
+        : { titleBarOverlay: { height: 36, color: '#1a1918', symbolColor: '#fafafa' } })
     })
-    win = w
+    detached = w
     w.setMenuBarVisibility(false)
-    // The page picks the theme (look.ts); the strip of the window buttons follows it.
-    if (process.platform !== 'darwin') w.webContents.on('did-change-theme-color', (_e, color) => {
-      const light = color?.toLowerCase() === '#e9e9e9'
-      w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#1a1918', symbolColor: light ? '#171717' : '#fafafa' })
+    // The restart check asks every WebContents about drafts, including this empty host.
+    void w.loadURL('about:blank').catch((err) => ctx.log('workspace host', err))
+    theme()
+    w.on('resize', layout)
+    w.once('closed', () => {
+      if (detached !== w) return
+      detached = null
+      if (!ctx.isQuitting()) change('close')
+      rect = null
+      release()
     })
-    const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => !w.isDestroyed() && wc === w.webContents && isMainFrame
-    w.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
-      cb(allowRequest(permission, own(wc, details.isMainFrame), 'mediaTypes' in details ? details.mediaTypes : undefined))
-    })
-    w.webContents.session.setPermissionCheckHandler((wc, permission, _origin, details) => allowCheck(permission, own(wc, details.isMainFrame), details.mediaType))
-    w.webContents.setWindowOpenHandler(({ url }) => {
-      ctx.openExternal(url)
-      return { action: 'deny' }
-    })
-    w.webContents.on('will-navigate', (e) => e.preventDefault())
-    w.webContents.on('will-frame-navigate', (e) => {
-      if (!e.isMainFrame) e.preventDefault()
-    })
-    w.once('ready-to-show', () => w.show())
-    w.on('close', preview.dispose)
-    w.on('closed', () => {
-      if (win === w) win = null
-    })
-    void w.loadFile(page, at ? { hash: at } : undefined)
-    extras.reopen()
+    return w
   }
-  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { credits.dispose(); blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
+
+  function layout(): void {
+    if (where === 'window') {
+      if (!detached || detached.isDestroyed()) return
+      const [width, height] = detached.getContentSize()
+      move(detached, { x: 0, y: 0, width, height })
+      return
+    }
+    const w = ctx.getWindow()
+    if (w && rect && !w.webContents.isCrashed() && bluePage(w.webContents.getURL(), ctx.appOrigin)) {
+      const [width, height] = w.getContentSize()
+      const area = placement(rect, w.webContents.getZoomFactor(), width, height)
+      if (area) return move(w, area)
+    }
+    move(null, null)
+  }
+
+  function watch(w: BrowserWindow): void {
+    const clear = (): void => {
+      rect = null
+      if (host === w) move(null, null)
+    }
+    w.on('resize', layout)
+    w.once('closed', clear)
+    const wc = w.webContents
+    // Not when it only starts: a download never arrives anywhere, and the page would not say its place again.
+    wc.on('did-navigate', clear)
+    wc.on('did-navigate-in-page', (_e, url, top) => {
+      if (!top) return
+      if (!bluePage(url, ctx.appOrigin)) clear()
+      // The place can come before the address does.
+      else if (where === 'inside') layout()
+    })
+    wc.on('render-process-gone', clear)
+  }
+
+  function showSeparate(): void {
+    const w = detached ?? separate()
+    layout()
+    if (w.isMinimized()) w.restore()
+    w.show()
+    w.focus()
+    view?.webContents.focus()
+  }
+
+  function open(at?: 'blue'): void {
+    if (at && view) {
+      if (view.webContents.isLoadingMainFrame()) view.webContents.once('did-finish-load', () => main.send('page', at))
+      else main.send('page', at)
+    }
+    if (where === 'window') {
+      if (!view) createView(at)
+      return showSeparate()
+    }
+    const w = ctx.getWindow()
+    if (w && !w.webContents.isCrashed() && bluePage(w.webContents.getURL(), ctx.appOrigin)) {
+      ctx.showWindow()
+      if (current() === w) {
+        view?.webContents.focus()
+        return
+      }
+    } else ctx.navigate(ctx.appOrigin + '/app/blue')
+    if (timer) clearTimeout(timer)
+    requested = at
+    timer = setTimeout(() => {
+      if (ctx.isQuitting()) return
+      change('fallback')
+      showSeparate()
+    }, 5000)
+  }
+
+  function attach(): void {
+    change('attach')
+    layout()
+    open()
+    closeHost()
+  }
+
+  function detach(): void {
+    change('detach')
+    showSeparate()
+  }
+
+  const w = ctx.getWindow()
+  if (w) watch(w)
+  const fromApp = (e: IpcMainEvent | IpcMainInvokeEvent): boolean =>
+    e.sender === ctx.getWindow()?.webContents && e.senderFrame === e.sender.mainFrame && URL.parse(e.senderFrame?.url ?? '')?.origin === ctx.appOrigin
+  ipcMain.on('haszno:open-blue', (e) => { if (fromApp(e)) open('blue') })
+  ipcMain.handle('haszno:workspace-state', (e) => fromApp(e) ? state() : null)
+  ipcMain.on('haszno:workspace-place', (e, raw: unknown) => {
+    if (!fromApp(e)) return
+    rect = raw
+    if (where === 'inside') layout()
+  })
+  ipcMain.on('haszno:workspace-attach', (e) => { if (fromApp(e)) attach() })
+  ipcMain.on('haszno:workspace-detach', (e) => { if (fromApp(e)) detach() })
+  ipcMain.on('workspace:frame.get', (e) => { e.returnValue = trusted(e) ? { where } : null })
+  main.handle('frame.attach', attach)
+  main.handle('frame.detach', detach)
+  // The page can be faster than this and have asked in vain.
+  tellPage()
+
+  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: current, watch, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { cancel(); release(); closeHost(); credits.dispose(); blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
 }

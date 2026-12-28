@@ -65,10 +65,10 @@ function rowsOf(found: ReadonlySet<Says>, unread: boolean, long: number): Row[] 
 const kept = (command: string): string => /\bclean\b/.test(command) ? command.split(/([;&|\n])/).map((s) => /^\s*git\s(?:.*\s)?clean\s/.test(s) ? s.replace(/(\s(?:-[a-z]*e|--exclude)[\s=]+)\S+/g, '$1x') : s).join('') : command
 
 /** until: when it has to be ready; what is not looked at by then is said so. tell: hears what is known before the slower part begins, and
- *  whether something was not understood in it. losses: keys and what is sent out are not asked about. long: of a row, in characters. */
+ *  whether something was not understood in it. losses: keys are not asked about. long: of a row, in characters. */
 export function look(command: string, folder: string, o: { until?: number; tell?: (now: Looked, unread: boolean) => void; losses?: boolean; long?: number; /** The project's own checks count by their name (own-check.ts). */ checks?: boolean } = {}): Looked {
   const until = o.until ?? Infinity
-  const { found, unread: unknown, scripts, rest, parts, wrapped, owners, stands, told } = judge(command, folder, until - (o.checks ? 100 : 400), o.checks)
+  const { found, unread: unknown, scripts, rest, parts, wrapped, fetchers, owners, stands, told } = judge(command, folder, until - (o.checks ? 100 : 400), o.checks)
   let unread = unknown
   const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), grave: [...found].some((w) => GRAVE.has(w)), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })), owners, stands: [...stands].map(([path, stamp]) => ({ path, stamp })) })
   o.tell?.(now(true), unread)
@@ -90,6 +90,12 @@ export function look(command: string, folder: string, o: { until?: number; tell?
   /** Keys, and what is sent out: also of a command that is judged already. */
   const first = o.losses ? null : ask(kept(command))
   if (first && /^(?:secret|network)\./.test(first)) take(first)
+  // Before an agent sends something out it asks its owner. The library names one rule for a text, so each is asked by itself.
+  if (o.losses) for (const text of new Set(fetchers)) {
+    if (found.has('sends')) break
+    const rule = ask(kept(text), { secrets: false })
+    if (rule?.startsWith('network.upload')) take(rule)
+  }
   // The folder itself is gone, or cannot be read.
   if (first?.startsWith('cwd.')) unread = true
   for (const inner of wrapped) {

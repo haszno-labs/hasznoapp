@@ -24,7 +24,7 @@ export function IconBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonE
 export function TopBar({ left, children }: { left?: ReactNode; children?: ReactNode }) {
   return <header className={cx('flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 pr-2 pl-[max(0.75rem,calc(50%-360px))]', left ? 'border-b border-border' : '')}>
     <div className="flex min-w-0 items-center">{left}</div>
-    <div className="ml-auto flex items-center justify-end gap-1">{children}</div>
+    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">{children}</div>
   </header>
 }
 

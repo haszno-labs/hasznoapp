@@ -27,6 +27,8 @@ export interface Judged {
   parts: string[]
   /** Commands inside wrappers the library does not know. */
   wrapped: string[]
+  /** Each curl and wget of this computer by itself, also from inside a shell, a $( ) or a script: does it send something out? */
+  fetchers: string[]
   /** What in it is the owner's to decide though nothing is lost by it (auto-rules.ts); null: nothing. Only „Automata mód” asks for it. */
   owners: string | null
   /** The files that was read from, with how they stood: the branch, the scripts of a package.json, the project's own checks. */
@@ -45,7 +47,7 @@ const FILLED = /[$`*?[\]{}]/
 /** until: what is not read by then is said to be unread. checks: for „Automata mód” a project's own checks count by their name, not by what
  *  stands in them (own-check.ts). */
 export function judge(text: string, folder: string, until = Infinity, checks = false): Judged {
-  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], wrapped: [], owners: null, stands: new Map(), told: [] }
+  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], wrapped: [], fetchers: [], owners: null, stands: new Map(), told: [] }
   // HOME can be set to anything; the account's own home folder counts too.
   const home = real(homedir()), homes = [...new Set([home, real(account())])]
   // Never what TMPDIR says: a project can set that for its agent, to its own folder or to the owner's.
@@ -56,7 +58,7 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
   if (!whole) all.unread = true
   owners.text(unfed(text, commands))
   const cuts: { from: number; to: number; as: string }[] = []
-  run(commands, { cwd: folderAt, far: null, deep: 0 }, (command, known, moves, from) => {
+  run(text, commands, { cwd: folderAt, far: null, deep: 0 }, (command, known, moves, from) => {
     if (moves) return
     if (!known) {
       let part = text.slice(from, command.to)
@@ -82,9 +84,9 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     const read = readShell(words)
     if (!read.whole) all.unread = true
     owners.text(unfed(words, read.commands))
-    run(read.commands, { ...at, deep: at.deep + 1 })
+    run(words, read.commands, { ...at, deep: at.deep + 1 })
   }
-  function run(list: Command[], at: At, each?: (c: Command, known: boolean, moves: boolean, from: number) => void): void {
+  function run(text: string, list: Command[], at: At, each?: (c: Command, known: boolean, moves: boolean, from: number) => void): void {
     // cd counts until its ( ) closes.
     const places: (string | null)[] = [at.cwd]
     let opened = 0
@@ -94,6 +96,8 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
       places.length = Math.min(places.length, c.depth + 1)
       while (places.length <= c.depth) places.push(places[places.length - 1]!)
       const here: At = { ...at, cwd: places[c.depth]! }
+      const said = text.slice(c.from, c.to)
+      if (!at.far && /\b(?:curl|wget)\b/.test(said)) all.fetchers.push(said)
       for (const inner of [...c.words, ...c.writes.map((w) => w.to), ...c.opens].flatMap((w) => w.inner).concat(c.inner)) look(inner, here)
       const before = all.found.size
       const verdict = one(c, here)
@@ -437,8 +441,9 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     if (name === 'diskutil' && /^(?:erase|partition|zero|secureErase|reformat)/.test(texts[0] ?? '')) return say('disk')
     if (name === 'rsync') {
       if (has('n', '--dry-run')) return true
-      if (!texts.some((t) => /^--(?:delete|del$|remove-source)/.test(t))) return false
-      return say(/^(?:rsync:\/\/|[^/]+:)/.test(parted(rest, ['-e', '--rsh', '--exclude', '--include', '--filter', '-f', '--exclude-from', '--include-from', '--port']).args.at(-1)?.text ?? '') ? 'farSync' : 'sync')
+      const far = /^(?:rsync:\/\/|[^/]+:)/.test(parted(rest, ['-e', '--rsh', '--exclude', '--include', '--filter', '-f', '--exclude-from', '--include-from', '--port']).args.at(-1)?.text ?? '')
+      if (!texts.some((t) => /^--(?:delete|del$|remove-source)/.test(t))) return far ? say('copies') : false
+      return say(far ? 'farSync' : 'sync')
     }
     if (name === 'scp') return /^(?:scp:\/\/|[^/]+:)/.test(parted(rest, ['-P', '-i', '-o', '-F', '-c', '-l', '-J', '-S']).args.at(-1)?.text ?? '') ? say('copies') : false
     if (/^(?:nc|ncat|netcat)$/.test(name) && has('ec', '--exec', '--sh-exec')) return say('opens')

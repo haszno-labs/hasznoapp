@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
+import { app, BrowserWindow, dialog, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import { hostname } from 'node:os'
 import * as path from 'node:path'
@@ -244,6 +244,7 @@ function createWindow(deepLink: string | null = null): void {
     }
   })
   win = w
+  workspace?.watch(w)
   attachTaskbarBadge(w)
   // maximize() also shows the window: one that starts in the tray gets it when it is opened.
   if (st.maximized) {
@@ -351,7 +352,13 @@ function createWindow(deepLink: string | null = null): void {
   })
   mark('loadURL start')
   if (early) void w.loadURL(early)
+  // A command or a restart can already have opened BLUE during the sign-in check.
+  let openedBlue = false
+  const destination = (url: string): void => { openedBlue = url === APP_ORIGIN + '/app/blue' }
+  navigateListeners.add(destination)
   void startUrl(deepLink, () => earlyFailed ? null : early).then((u) => {
+    navigateListeners.delete(destination)
+    if (openedBlue && u === APP_URL) u = null
     if (w.isDestroyed()) return
     first.answer(u)
     if (u) {
@@ -778,7 +785,14 @@ function installFeatures(): void {
     getWindow: () => (win && !win.isDestroyed() ? win : null),
     showWindow: focusWindow,
     navigate: (url) => {
-      if (!win || win.isDestroyed() || !isInternalUrl(url, APP_URL)) return
+      if (!isInternalUrl(url, APP_URL)) return
+      if (!win || win.isDestroyed()) {
+        if (url === APP_ORIGIN + '/app/blue' && !quitting) {
+          createWindow(url)
+          focusWindow()
+        }
+        return
+      }
       for (const l of [...navigateListeners]) l(url)
       focusWindow()
       void win.loadURL(url)
@@ -883,11 +897,6 @@ function installFeatures(): void {
       }, { needs: () => needs?.open(workspace?.window()) })
       if (takeWorkspaceRestart(app.getPath('userData'))) workspace.open()
       app.once('will-quit', () => workspace?.dispose())
-      // The menu item of haszno.com. Only the main window's own page may ask, and it only shows BLUE's page.
-      ipcMain.on('haszno:open-blue', (e) => {
-        if (e.sender !== workspaceCtx.getWindow()?.webContents || e.senderFrame !== e.sender.mainFrame || URL.parse(e.senderFrame?.url ?? '')?.origin !== workspaceCtx.appOrigin) return
-        workspace?.open('blue')
-      })
     }],
     // Read here for the same reason as the workspace, whose code they share.
     ['needs', () => {

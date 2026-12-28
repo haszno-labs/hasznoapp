@@ -29,6 +29,23 @@ contextBridge.exposeInMainWorld('hasznoDesktop', Object.freeze({
   }),
   /** BLUE's page in the workspace window. */
   openBlue: () => { ipcRenderer.send('haszno:open-blue') },
+  /**
+   * The workspace inside this window. It is a view of the app's own that lies over the page: the page only says where its
+   * place is, in CSS pixels of the viewport (null: hide it), and never sees what is in it.
+   */
+  workspace: Object.freeze({
+    place: (at: { x: number; y: number; width: number; height: number } | null): void => {
+      ipcRenderer.send('haszno:workspace-place', at && { x: Number(at.x), y: Number(at.y), width: Number(at.width), height: Number(at.height) })
+    },
+    state: (): Promise<{ where: 'inside' | 'window'; open: boolean }> => ipcRenderer.invoke('haszno:workspace-state'),
+    onState: (listener: (state: { where: 'inside' | 'window'; open: boolean }) => void): (() => void) => {
+      const fn = (_e: unknown, state: { where: 'inside' | 'window'; open: boolean }): void => listener(state)
+      ipcRenderer.on('haszno:workspace-state-changed', fn)
+      return () => { ipcRenderer.removeListener('haszno:workspace-state-changed', fn) }
+    },
+    attach: (): void => { ipcRenderer.send('haszno:workspace-attach') },
+    detach: (): void => { ipcRenderer.send('haszno:workspace-detach') }
+  }),
   signInWithBrowser: (next?: unknown) => {
     ipcRenderer.send('haszno:sign-in-with-browser', typeof next === 'string' && next.length <= 512 ? next : undefined)
   }
