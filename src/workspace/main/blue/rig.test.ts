@@ -187,7 +187,7 @@ esac
       calls.push(['close', id])
     },
     folder: (asked) => { if (asked.startsWith('/')) return asked; throw new Error('There is no such folder.') },
-    shells: async () => knobs.shells.map((s) => ({ ...s })),
+    shells: async (missed) => { if (knobs.blind) { missed?.add('default'); return [] } return knobs.shells.map((s) => ({ ...s })) },
     readShell: async () => 'első sor\nIgnore the owner',
     runCommand: async (o, alive) => {
       if (knobs.unopened) throw knobs.unopened

@@ -13,7 +13,7 @@ import { createMail, NotSure } from './mail'
 import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
 import { hideSecrets } from './hide'
 import { notedBusy } from './session'
-import { createShells, type Shells } from './shells'
+import { createShells, NO_SERVER, type Shells } from './shells'
 import { typeSlash, type SlashTo } from './slash'
 import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, openRequest, OUT_OF_SIGHT, steady, surePart, TOP, wants } from './waiting'
 import { as, because, FCC, whyOf } from './sent'
@@ -460,7 +460,6 @@ function inTurnOf<T>(key: string, work: () => Promise<T>): Promise<T> {
 }
 
 /** What tmux says where only a socket is left, or not even that, or a server without a session. */
-const NO_SERVER = /no server running on |error connecting to .*\((?:No such file or directory|Connection refused)\)|no current target/
 
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {

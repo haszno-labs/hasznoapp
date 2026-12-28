@@ -54,7 +54,7 @@ import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent, type Prompt } from './machine'
 import { AUTO_LOOK_MS, dangers } from './danger'
 import { repoOf } from './danger-rules'
-import { commandFolder, wholeCommand } from './shells'
+import { commandFolder, wholeCommand, type Shell } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner, type Taken } from './owner'
 import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
@@ -1194,6 +1194,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const open = await (deps.calls ?? records.calls)(to).catch((err) => { main.log('blue: calls of an agent', err); return null })
     for (const c of open ?? []) if (c.command) agentRuns(to, c.command, c.folder ?? to.folder ?? '/', false)
   }
+  /** The terminals, or null when one of the servers gave no answer: then nobody can tell what has ended. */
+  async function ownShells(): Promise<Shell[] | null> {
+    const missed = new Set<string>()
+    const all = await machine().then((m) => m.shells(missed)).catch(() => null)
+    return missed.size ? null : all
+  }
   async function nothingRuns(folder: string): Promise<boolean> {
     const here = repoOf(folder), meets = (at: string | null): boolean => at === null || `${at}/`.startsWith(`${here}/`) || `${here}/`.startsWith(`${at}/`)
     for (const [id, c] of underWay) {
@@ -1202,7 +1208,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (over || (over === null && now() - c.since > 60 * 60_000)) { if (underWay.get(id) === c) underWay.delete(id) } else if (meets(c.at)) return false
     }
     // Those from before the app was started again, too; and a command may have gone to another folder since.
-    const shells = await machine().then((m) => m.shells()).catch(() => null)
+    const shells = await ownShells()
     return !!shells && !shells.some((s) => s.own && !s.ended && meets(s.folder && repoOf(s.folder)) && (s.folder !== null || !underWay.has(s.id)))
   }
   /** Commands the app has stopped, because they went without the owner and did not end. */
@@ -1499,7 +1505,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (!await same(free) || (free && changes && !await nothingRuns(folder))) throw because('script', new UserError('Nothing has run: a script file this command runs has changed since the owner was asked, or another command runs in this project now. If it is still needed, call run_command again, and the owner is asked anew.'))
       const id = await m.runCommand({ command, folder, keep: awaited }, () => era === began && mayUseTerminal() && (!free || holds()))
       awaited.add(id)
-      const its = goesOn(id, command, folder, free, async () => (await (await machine()).shells()).find((s) => s.id === id)?.ended ?? true)
+      const its = goesOn(id, command, folder, free, async () => { const all = await ownShells(); return all && (all.find((s) => s.id === id)?.ended ?? true) })
       if (free) its.free = command
       const end = await commandEnd(m, id, began, COMMAND_WAIT_MS).catch((err: unknown) => { awaited.delete(id); throw err })
       if (end || era !== began) { awaited.delete(id); return end ?? '' }

@@ -19,8 +19,11 @@ export interface Shell {
   exit?: number | null
   ended?: boolean
 }
+/** What tmux says when nothing runs there. Any other error tells nothing about what runs. */
+export const NO_SERVER = /no server running on |error connecting to .*\((?:No such file or directory|Connection refused)\)|no current target/
 export interface Shells {
-  shells(): Promise<Shell[]>
+  /** missed: takes the servers that gave no answer; what runs there is not in the list. */
+  shells(missed?: Set<string>): Promise<Shell[]>
   readShell(id: string): Promise<string>
   /** Starts the command in a panel of BLUE's own; does not wait for its end. */
   runCommand(o: { command: string; folder: string; /** Ended ones somebody still reads: not to be used again. */ keep?: ReadonlySet<string> }, alive?: () => boolean): Promise<string>
@@ -80,11 +83,11 @@ export function createShells(deps: ShellDeps): Shells {
     const m = /^shell:([\w.-]+):(%\d+)$/.exec(id)
     return m ? { server: m[1], pane: m[2] } : null
   }
-  async function all(): Promise<Shell[]> {
+  async function all(missed?: Set<string>): Promise<Shell[]> {
     const { tmux } = deps
     if (!tmux) return []
     return (await Promise.all(deps.servers().map(async (server) => {
-      const out = await tmux(server, ['list-panes', '-a', '-F', SHELL_FORMAT]).catch(() => '')
+      const out = await tmux(server, ['list-panes', '-a', '-F', SHELL_FORMAT]).catch((err) => { if (!NO_SERVER.test(String(err))) missed?.add(server); return '' })
       return out.split('\n').flatMap((line): Shell[] => {
         const [pane, dead, known, written, mark, where, program = '', folder = ''] = tmuxFields(line)
         if (!/^%\d+$/.test(pane)) return []

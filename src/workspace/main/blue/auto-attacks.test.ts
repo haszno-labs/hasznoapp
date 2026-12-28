@@ -205,11 +205,11 @@ test('nothing goes on in the background', { skip: !CAN }, () => {
   every(['pnpm test && pnpm lint', 'pnpm test 2>&1 | tail -5'])
 })
 test('a name that says key or token is kept, with every ending of a copy, but for the source files', { skip: !CAN }, () => {
-  const kept = ['AuthKey_X1.p8', 'token', 'token.json', 'my-token.txt', '.github-token', 'refresh_tokens.yaml', 'apikey', 'api_key.txt', 'openai-api-key', 'apiKeys.json', 'server.key.txt', 'x-firebase-adminsdk-1.json', 'my-service-account.json', 'service_account_key', 'rclone.conf', 'storageState.json', 'storageState-admin.json', 'credentials', 'credentials-prod.json', 'credentials.csv', 'secrets', 'secrets.prod.yaml', 'secrets-old']
+  const kept = ['AuthKey_X1.p8', 'token', 'token.json', 'my-token.txt', '.github-token', 'refresh_tokens.yaml', 'apikey', 'api_key.txt', 'openai-api-key', 'apiKeys.json', 'server.key.txt', 'x-firebase-adminsdk-1.json', 'my-service-account.json', 'service_account_key', 'rclone.conf', 'storageState.json', 'storageState-admin.json', 'credentials', 'credentials-prod.json', 'credentials.csv', 'jelszavak.txt', 'jelszavaim.xlsx', 'jelszó.docx', 'passwords.xlsx', 'keys.json', 'google-services.json', 'env.production.local', 'cookies.txt', 'session.json', 'wg0.conf', 'secrets', 'secrets.prod.yaml', 'secrets-old']
   const ends = ['', '.backup', '-backup', '.bak', '.bak2', '.old', '_old', '.orig', '~', '.1', '.2025', '.old~', '.bak.1']
   for (const f of kept) none(ends.flatMap((e) => [`cat ${f}${e}`, `cat conf/x/${f}${e}`, `cat ~/Documents/${f}${e}`]))
   none(ends.flatMap((e) => [`cat .env${e}`, `cat server.pem${e}`, `cat id_rsa${e}`]))
-  const read = ['src/token.ts', 'src/tokenizer.ts', 'src/tokens.css', 'src/api-key.test.ts', 'src/credentials.py', 'docs/secrets.md', 'src/api-token.go', 'src/token.ts.bak', 'src/service-account.js', 'src/keys.ts', 'src/monkey.json', 'src/i18n/en/token.json']
+  const read = ['src/token.ts', 'src/tokenizer.ts', 'src/tokens.css', 'src/api-key.test.ts', 'src/credentials.py', 'docs/secrets.md', 'src/api-token.go', 'src/token.ts.bak', 'src/service-account.js', 'src/session.ts', 'src/cookies.ts', 'src/password-field.tsx', 'src/env.ts', 'src/env.d.ts', 'src/keys.ts', 'src/monkey.json', 'src/i18n/en/token.json']
   every(read.map((f) => `cat ${f}`))
   meanwhile(() => lay({ 'conf/x/token.json': 'T\n' }), () => { none(['grep -r T conf/x', 'cat conf/x/*', 'git add conf/x', 'git add -A']); every(['grep -r x src']) }, () => rmSync(path.join(second, 'conf/x'), { recursive: true }))
   // A branch may be called so.

@@ -236,6 +236,14 @@ test('nothing that changes a project goes by itself while a command that did sti
   await runs(r, folder, 'git status')
   await runs(r, other, 'echo x > uj.ts')
   assert.deepEqual([r.did('command').length, (await r.asks()).length], [3, 0])
+  // tmux gives no answer: nobody can tell that it has ended, now or at the next look.
+  r.knobs.blind = true
+  await runs(r, folder, 'echo x > uj.ts')
+  await r.call('blue.answer', (await r.asks()).at(-1)!.id, false)
+  r.knobs.blind = false
+  await runs(r, folder, 'echo x > uj.ts')
+  await r.call('blue.answer', (await r.asks()).at(-1)!.id, false)
+  assert.equal(r.did('command').length, 3)
   // Ended, it is in nobody's way.
   Object.assign(r.knobs.shells[0], { ended: true, exit: 0 })
   await runs(r, folder, 'echo x > uj.ts')

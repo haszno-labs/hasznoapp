@@ -40,7 +40,7 @@ const JQ_REPEATS = /\b(?:def|range|limit|repeat|until|while|recurse\w*|combinati
  *  this one list (keeps). */
 const PRIVATE = /\/(?:\.env[^/]*|[^/]*\.env(?:\.[^/]*)?|env\.(?:local|dev\w*|stag\w*|prod\w*|test)|\.dev\.vars[^/]*|\.yarnrc\.yml|settings\.local\.json|auth\.json|\.vault-token|\.my\.cnf|\.s3cfg|\.boto|kubeconfig[^/]*|[^/]*\.(?:tfvars|tfstate|nmconnection|ovpn|keytab|agekey)|[^/]*(?:passwords?|passwd|jelsz[oó]\w*|secrets?|credentials?)[^/]*\.(?:txt|json|ya?ml|toml|ini|csv|conf|cfg|properties))$|\/(?:secrets?|credentials?)\/(?!.*\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kt|swift|vue|svelte|css|md)$)[^/]|\/tmux-\d/i
 /** …and these words anywhere in a name, but for a source file: token.ts tells nobody a token. */
-const NAMED = /\/(?:rclone\.conf|[^/]*\.p8|[^/]*(?:token|api[-_]?key|adminsdk|service[-_]?account|storage[-_]?state|secret|credential)[^/]*|[^/]*\.key\.[^/]*)$/i
+const NAMED = /\/(?:rclone\.conf|google-services\.json|(?:keys|session|cookies)(?:\.(?:json|txt|ya?ml|sqlite|db))?|wg\d+\.conf|[^/]*jelsz(?:[oó]|av)[^/]*|[^/]*password[^/]*|env\.[^/]*|[^/]*\.p8|[^/]*(?:token|api[-_]?key|adminsdk|service[-_]?account|storage[-_]?state|secret|credential)[^/]*|[^/]*\.key\.[^/]*)$/i
 const SOURCE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kts?|swift|dart|vue|svelte|astro|s?css|less|sass|html?|mdx?|sql|graphql|proto|cs|[ch]|cpp|hpp|svg)$/i
 /** …but not where the texts of a page stand. */
 const TEXTS = /\/(?:locales?|i18n|translations?)\/.*\.json$/i
