@@ -462,9 +462,10 @@ test('the morning look does not begin while nobody has said who pays, and does a
     await r.call('blue.stop')
     await until(t, async () => !(await r.state()).run)
     r.knobs.token = 'masik-fiok-kulcsa'
-    await tick(t, 10 * 60_000)
-    await settle()
-    assert.equal((await r.state()).run, null)
+    const told = (): number => r.notices.filter((n) => n === 'A reggeli átnézés még nem indult el').length
+    // The owner hears of it, once.
+    for (let i = 0; i < 3; i++) { await tick(t, 10 * 60_000); await settle() }
+    assert.deepEqual([(await r.state()).run, told()], [null, 1])
     await r.call('blue.credits', false)
     await tick(t, 10 * 60_000)
     await until(t, async () => !!(await r.state()).run)
@@ -629,6 +630,34 @@ test('a folder with a cue profile is not on credits: the owner is asked, and rea
     await until(t, () => r.did('open').length === 1)
     assert.deepEqual([(opened(r) as { profile?: string }).profile, 'credit' in opened(r)], ['core', false])
   }, b.options())
+})
+
+test("an agent on the owner's own plan does not start when that is used up, though BLUE is on credits", { skip }, (t) => {
+  const b = bank()
+  return rig(t, true, async (r) => {
+    await r.call('blue.credits', true)
+    r.knobs.plans = [{ provider: 'claude', state: 'ok', plan: null, windows: [{ label: '5 óra', usedPct: 100, resetsAt: null }], measuredAt: null }]
+    const folder = repoIn(r), steps = [folder, repoIn(r, 'ketto')].map((at, i) => ({ program: 'claude', folder: at, name: `${i + 1}. lépés`, task: 'Javítsd ki a gombot' }))
+    // The folder has a cue profile.
+    for (const [tool, args] of [['start_machine', { ...START, folder }], ['propose_plan', { title: 'Terv', steps }]] as const) {
+      const no = await r.tool(tool, args)
+      assert.deepEqual([no.isError, /used up/.test(no.content[0]!.text!)], [true, true], tool)
+    }
+    // Without one the credits pay, and that plan says nothing.
+    r.knobs.cue = null
+    await r.tool('start_machine', { ...START, folder })
+    await until(t, () => r.did('open').length === 1)
+    assert.ok(opened(r).credit)
+  }, b.options())
+})
+
+test('a conversation that cannot go on from its credits says why', async (t) => {
+  const s = wayOf(t, bank())
+  assert.equal((await s.way.goOn('fiok')).token, TOKEN)
+  s.at = null
+  await assert.rejects(s.way.goOn('fiok'), /nincs összekötve a Haszno-fiókoddal/)
+  s.at = 'masik'
+  await assert.rejects(s.way.goOn('fiok'), /másik fiók vagy kulcs lett összekötve/)
 })
 
 test('the switch is looked at again after the wait for a key, and right before the start', async (t) => {

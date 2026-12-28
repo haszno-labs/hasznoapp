@@ -11,7 +11,7 @@ export const ROOM_RETRY_MS = 30_000
 type Plan = NonNullable<BlueRun['plan']>
 
 /** The step cannot start on what is there now; the owner decides. The message is for the owner. */
-export class Unsettled extends Error {}
+export class Unsettled extends Error { constructor(message: string, /** What the yes lets through: only the uncommitted changes the message names. */ readonly anyway = false) { super(message) } }
 
 export interface PlanDeps {
   plan(): Plan | null
@@ -26,7 +26,7 @@ export interface PlanDeps {
   /** plan: only the plan of its account is used up, so a step on another one may still start. */
   room(step: BluePlanStep, pending: number): Promise<{ ok: boolean; plan?: true }>
   /** Opens the step's agent, or gives the task to the free one it names, and follows it; the task must not be given once alive() is false. Returns the agent's id.
-   *  before: the steps it waited for. anyway: the owner's new yes came after it was Unsettled. */
+   *  before: the steps it waited for. anyway: the owner's new yes covers the uncommitted changes there. */
   open(step: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string>
   /** A step could not be started. */
   failed(name: string, err: unknown): Promise<void>
@@ -58,7 +58,7 @@ interface Flow {
   /** Unchecked steps the owner's new yes let through, and those the card before the owner names. */ passed: Set<number>; named: Set<number>
   asked: boolean; started: string[]; timer: NodeJS.Timeout | null
   /** The owner said no, or the card ran out: not even a step that is being opened gets its task. */ dead: boolean
-  /** Steps that were Unsettled, and those the owner's new yes lets start all the same. */ unsettled: Set<number>; anyway: Set<number>
+  /** Steps held up by uncommitted changes, and those the owner's new yes lets start all the same. */ unsettled: Set<number>; anyway: Set<number>
 }
 
 export function createPlan(deps: PlanDeps): PlanRunner {
@@ -152,7 +152,8 @@ export function createPlan(deps: PlanDeps): PlanRunner {
         // Stopped because the yes no longer holds: it waits for a new one.
         if (stale(f)) continue
         if (err instanceof Unsettled) {
-          f.unsettled.add(i)
+          // A yes about anything else says nothing of changes the owner has not read of.
+          if (err.anyway) f.unsettled.add(i)
           await hold(f, err.message)
           break
         }

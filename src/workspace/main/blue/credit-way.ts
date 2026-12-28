@@ -230,7 +230,11 @@ export function createCreditWay(deps: CreditWayDeps): CreditWay {
     async ready() { if (await key(trouble !== null)) mark(null) },
     key: () => key(),
     async goOn(account, said = '') {
-      const same = (): void => { if (!account || deps.account() !== account) throw new UserError('Ez a beszélgetés egy másik fiók Haszno-kreditjéből indult, ezért új ügynök nem indulhat benne. Állítsd le, és indíts új beszélgetést.') }
+      const same = (): void => {
+        const now = deps.account()
+        if (now === null) throw new UserError('BLUE most nincs összekötve a Haszno-fiókoddal, ezért ebben a beszélgetésben nem indulhat új ügynök. Kösd össze újra, és indíts új beszélgetést.')
+        if (now !== account) throw new UserError('Amióta ez a beszélgetés elindult, másik fiók vagy kulcs lett összekötve, ezért új ügynök nem indulhat benne. Állítsd le, és indíts új beszélgetést.')
+      }
       try {
         same()
         const got = await get()

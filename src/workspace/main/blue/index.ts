@@ -873,8 +873,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (now.length >= MAX_WORKERS) return refused(`Already ${MAX_WORKERS} workers. Stop one that has finished, or wait for a report.`)
       // One worker always fits in; more only while there is room for them.
       if (now.length) {
-        // On credits the owner's own plan says nothing.
-        const room = await roomFor(r.credits ? 'worker' : 'claude')
+        // The owner's own plan counts when this conversation is paid from it.
+        const room = await roomFor(r.credits ? 'worker' : 'claude', 0, false, undefined, !r.credits)
         if (!room.ok) return refused(room.told)
         // Stopped while that was looked up.
         if (open().id !== r.id) return refused('This run is over.')
@@ -1305,7 +1305,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const cue = profile ?? pay.cued
     /** Away from the credits the owner chose, or to an account they have not opened to BLUE: only with their yes to this very start. */
     const askAccount = pay.who === 'other' || (!!account && !anyAccount())
-    const room = await roomFor(kind, 0, false, account)
+    const room = await roomFor(kind, 0, false, account, pay.who === 'other')
     if (!room.ok) return refused(room.elsewhere ? `${room.told} ${room.elsewhere}` : room.told)
     // A work tree of its own is shared with nobody.
     const { warning, told } = ownTree ? { warning: '', told: '' } : await crowd(m, [folder])
@@ -1325,7 +1325,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // The yes may have come much later.
       if ((await payFor(kind, atHome(folder), { profile, account })).who !== pay.who) throw payerChanged()
       const use = anyAccount() ? await accountFor(kind, named) : chosen
-      const still = await roomFor(kind, 0, false, use.account)
+      const still = await roomFor(kind, 0, false, use.account, pay.who === 'other')
       if (!still.ok) throw because('room', new UserError(still.told))
       if (era !== began) throw new UserError(GONE)
       const tree = !ownTree ? null : await trees.create(atHome(folder), name, undefined, kind).catch((err: unknown) => {
@@ -1538,12 +1538,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     // Only Linux lets the app see which account an open Claude Code runs with.
     const accountsUnseen = process.platform !== 'linux' && targets.size > 0 && (await programs()).accounts().length > 0
+    for (const s of steps) if (!targets.has(s)) payOf.set(s, await payFor(s.program, atHome(s.folder), s))
     // What would start at once must have something left. A later step may find its plan renewed by then.
     for (const s of steps.filter((x) => !x.after)) {
       const to = targets.get(s)
       // Which account that panel runs with cannot be seen here, so its plan is not known either.
       if (to?.kind === 'claude' && !to.account && accountsUnseen) continue
-      const room = await limits.mayStart(s.program, 0, true, to ? s.account : (await accountFor(s.program, s.account)).account)
+      const room = await limits.mayStart(s.program, 0, true, to ? s.account : (await accountFor(s.program, s.account)).account, payOf.get(s)?.who === 'other')
       // An open panel keeps its account: another one takes a new panel.
       const elsewhere = room.elsewhere && to ? `${room.elsewhere} For that leave out agent, so that a new panel is opened.` : room.elsewhere
       if (room.plan) return refused(`${s.name}: ${room.told}${elsewhere ? ` ${elsewhere}` : ''}`)
@@ -1582,8 +1583,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }).join('')
     const late = steps.some((s) => s.after) ? ' A későbbi indításokra az igened legfeljebb 12 órán át szól, és telefonos üzenet vagy bolti adat után újra megkérdezlek.' : ''
     const blind = unseen ? ' A már nyitott Claude-panelekről nem látszik, melyik Claude-fiókkal futnak.' : ''
-    for (const s of steps) if (!targets.has(s)) payOf.set(s, await payFor(s.program, atHome(s.folder), s))
-    if (era !== began) throw new UserError(GONE)
     const other = pays.on() && steps.some((s) => payOf.get(s)?.who) ? paidBy(steps) + (steps.some((s) => s.program === 'claude' && targets.has(s)) ? ' A már nyitott panel úgy dolgozik tovább, ahogy elindult.' : '') : anyAccount() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Amelyik Claude-fiók kerete fogytán van, ahelyett a lépés egy másik, bejelentkezett fiókoddal indul: ezt a beállításokban engedted.' : ''
     const heading = `Terv ${steps.length} ügynökkel: ${title}`
     const fresh = steps.length - targets.size
@@ -1736,7 +1735,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       /** Where that one worked: its tree, or the folder itself. */
       const from = dep && (treeOf.get(dep) ?? { path: atHome(dep.folder), branch: '' })
       tree = await trees.create(atHome(s.folder), s.name, from && { ...from, anyway: on.anyway }, s.program).catch((err: unknown) => {
-        if (err instanceof DirtyTree) throw new Unsettled(`${treeOf.has(dep!) ? `A(z) ${dep!.name} nem commitolt módosításokat hagyott a munkafájában (${from!.path})` : `Nem commitolt módosítások vannak abban a mappában, ahol a(z) ${dep!.name} dolgozott (${from!.path})`}, ezért nem tudom ellenőrizni, hogy a(z) ${s.name} mire épülne. Ha most igent mondasz, ezek nélkül indul.`)
+        if (err instanceof DirtyTree) throw new Unsettled(`${treeOf.has(dep!) ? `A(z) ${dep!.name} nem commitolt módosításokat hagyott a munkafájában (${from!.path})` : `Nem commitolt módosítások vannak abban a mappában, ahol a(z) ${dep!.name} dolgozott (${from!.path})`}, ezért nem tudom ellenőrizni, hogy a(z) ${s.name} mire épülne. Ha most igent mondasz, ezek nélkül indul.`, true)
         main.log('blue: tree', err)
         throw new UserError('Its own work tree could not be made.')
       })
@@ -1777,7 +1776,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     room: async (s, pending) => {
       const to = targetOf.get(s)
       // It is open already, so only the limit of its plan counts.
-      return roomFor(s.program, pending, !!to, to ? to.account : (await accountFor(s.program, s.account)).account)
+      return roomFor(s.program, pending, !!to, to ? to.account : (await accountFor(s.program, s.account)).account, !to && payOf.get(s)?.who === 'other')
     },
     open: openStep,
     async failed(name, err) {
@@ -2079,7 +2078,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (era !== began) throw new UserError(GONE)
     const go = (m: Machine): Promise<string> => orAsks(name, async (asks) => {
       if ((await payFor('claude', site.folder, {})).who !== pay.who) throw payerChanged()
-      const room = await roomFor('claude')
+      const room = await roomFor('claude', 0, false, undefined, pay.who === 'other')
       if (!room.ok) throw new UserError(room.told)
       const one = fixes!.take()
       if (!one || era !== began) throw new UserError(GONE)
@@ -2158,7 +2157,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   const limits = createLimits({
     // On credits what is left of the owner's own plan holds nothing back.
-    usage: async () => { const all = await deps.usage?.() ?? []; return pays.on() ? all.filter((u) => u.provider !== 'claude') : all },
+    usage: async (own) => { const all = await deps.usage?.() ?? []; return pays.on() && !own ? all.filter((u) => u.provider !== 'claude') : all },
     async accounts() {
       // They are of use to the agents of the computer only.
       const known = mayLeaveShop() ? await (await programs()).accountFacts() : []
@@ -2172,8 +2171,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     now: () => new Date(now())
   })
   const limitNow = (): string | null => held && now() - held.at < LIMIT_SHOWN_MS ? held.reason : null
-  async function roomFor(program: Program, pending = 0, open = false, account?: string): Promise<MayStart> {
-    const room = await limits.mayStart(program, pending + (now() < thinkersNew ? thinkers : 0), open, account)
+  async function roomFor(program: Program, pending = 0, open = false, account?: string, own?: boolean): Promise<MayStart> {
+    const room = await limits.mayStart(program, pending + (now() < thinkersNew ? thinkers : 0), open, account, own)
     const before = limitNow()
     const plan = `${program}:${account ?? ''}`
     // Room on one plan says nothing of another one.
@@ -3180,8 +3179,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const busy = await atWork().catch(() => 0)
         let atOnce = Math.max(0, Math.min(ask.angles.length, RUNNING_MAX - busy))
         const plan = r.credits ? 'worker' : 'claude'
-        while (atOnce && !(await limits.mayStart(plan, atOnce - 1)).ok) atOnce--
-        if (!atOnce) { const room = await roomFor(plan); if (!room.ok) return refused(room.told); atOnce = 1 }
+        while (atOnce && !(await limits.mayStart(plan, atOnce - 1, false, undefined, !r.credits)).ok) atOnce--
+        if (!atOnce) { const room = await roomFor(plan, 0, false, undefined, !r.credits); if (!room.ok) return refused(room.told); atOnce = 1 }
         if (thinkingUp || run()?.id !== r.id) return refused('Ideas are being gathered already.')
         const job = thinkingUp = new AbortController()
         ideaRounds++
@@ -4260,17 +4259,25 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed()
   })
   // The daily look and the owner's times, under the same conditions: nothing at work, a key that may write, room.
+  let heldBack = false
   const daily = setInterval(() => {
     // Yesterday's team, finished or stuck in a look-around, does not hold up this morning.
     const r = saved.run
     const over = !!r && (r.state !== 'running' || r.survey) && Date.now() - Date.parse(r.createdAt) > 3 * 3_600_000
     const key = access.get()
-    // Nobody is there to say who pays: it is done once the owner has.
-    if ((r && !over) || starting || key?.scope !== 'write' || pays.way() === 'choose') return
+    const choose = pays.way() === 'choose'
+    if (!choose) heldBack = false
+    if ((r && !over) || starting || key?.scope !== 'write') return
     const day = saved.daily ? dueToday(new Date(), saved.dailyAt) : null
     const mine = account(key.token)
     const due = day ? null : keeper.schedules.due(mine, new Date(now()), false)
     if (!day && !due) return
+    // Nobody is there to say who pays: nothing begins before the owner has, and they hear of it once.
+    if (choose) {
+      if (!heldBack) main.notify(day ? 'A reggeli átnézés még nem indult el' : `Nem indult el: ${due!.schedule.title}`.slice(0, 200), 'Válaszd ki az appban, BLUE oldalán, hogy ezután kinek a Claude-jával dolgozzon.')
+      heldBack = true
+      return
+    }
     const free = freeMemory()
     if (free !== null && free < WORKER_MB) return // later today
     if (day) saved = { ...saved, dailyAt: day }

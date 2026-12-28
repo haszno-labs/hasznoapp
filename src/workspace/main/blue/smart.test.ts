@@ -480,6 +480,29 @@ test('uncommitted work of the step before is not left behind without the owner\'
   assert.equal(existsSync(path.join(second, 'uj.txt')), false)
 }))
 
+test('a yes about who pays does not let uncommitted work be left behind: that is a question of its own', { skip }, (t) => rig(t, false, async (r) => {
+  mockClock(t)
+  r.knobs.cue = null
+  const { steps, first, second } = trees(r)
+  await approve(t, r, steps)
+  await r.call('blue.credits', true)
+  writeFileSync(path.join(first, 'uj.txt'), 'kész\n')
+  allIdle(r)
+  await until(t, async () => !!await card(r), 10_000)
+  const payer = (await card(r))!
+  assert.match(payer.why, /Haszno-kreditből megy/)
+  assert.doesNotMatch(payer.why, /nem commitolt/)
+  await r.call('blue.answer', payer.id, true)
+  await until(t, async () => { const c = await card(r); return !!c && c.id !== payer.id }, 250)
+  assert.match((await card(r))!.why, /nem commitolt/)
+  assert.deepEqual([opened(r), existsSync(second)], [['Egy'], false])
+  await r.call('blue.answer', (await card(r))!.id, true)
+  await until(t, () => opened(r).length === 2, 250)
+}, { deps: { credits: {
+  origin: 'https://haszno.test', onAccountChange: () => () => undefined, onPageLoad: () => () => undefined, spent: () => undefined,
+  post: async () => Response.json({ token: `hbc_${'a'.repeat(40)}.${'0'.repeat(64)}`, baseUrl: 'https://haszno.test/api/blue/code', maxOutputTokens: 16_000, expiresAt: new Date(Date.now() + 7 * 24 * HOUR).toISOString() }, { status: 201 })
+} } }))
+
 test('a step cannot wait for two steps that have their own trees', { skip }, (t) => rig(t, false, async (r) => {
   const folder = repo(r, 'bolt')
   const own = { ownTree: true }
