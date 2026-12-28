@@ -11,7 +11,7 @@ import type { BlueApproval, BlueApprovals } from '../../approvals'
 import type { Call } from './context'
 import { parseSaved } from './logic'
 import { parsePrompt } from './machine'
-import { agent, repoIn, rig, skip, until, type Rig } from './rig.test'
+import { agent, mockClock, repoIn, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ONE = agent(1).id
@@ -171,6 +171,42 @@ test('another agent\'s command: a push, one its record does not know, and one wi
     await chooses(r)
     assert.deepEqual([(await r.asks()).length, r.did('choose').length], [1, 0])
   }))
+})
+
+test('a permission that stands there is given by the app itself, with BLUE at rest; only a harmless command, and only with the switch', { skip }, (t) => {
+  mockClock(t)
+  return rig(t, false, async (r) => {
+    const folder = repoIn(r), stands = (text: string, calls?: Call[]): void => {
+      wants(r, text, folder, calls)
+      r.knobs.waiting = [{ id: ONE, title: 'Agent 1', where: 'a:0.1', kind: 'permission', text }]
+    }
+    /** One look, with real time for the check in its own process: the mocked clock must not run while it does, or it is cut off. */
+    const looks = async (): Promise<void> => { await tick(t, 5000); for (let i = 0; i < 25; i++) await settle() }
+    stands('git status')
+    await looks()
+    assert.equal(r.did('choose').length, 0)
+    await r.call('blue.machineAuto', true)
+    await tick(t, 5000)
+    await until(t, () => r.did('choose').length > 0)
+    assert.deepEqual(r.did('choose')[0]!.slice(0, 3), ['choose', ONE, '1'])
+    const [entry] = await view(r)
+    assert.deepEqual([entry!.from, JSON.stringify(entry).includes('git status')], ['auto', true])
+    // Answered, it is gone.
+    r.knobs.waiting = []
+    await looks()
+    const before = r.did('choose').length
+    const left = async (what: string): Promise<void> => { await looks(); assert.equal(r.did('choose').length, before, what) }
+    stands('git push origin main')
+    await left('a push')
+    stands('rm -rf src')
+    await left('a deletion')
+    stands('git status', [{ command: 'git status && git push', note: 'Teszt', folder }])
+    await left('another command in the record')
+    // An agent's own question is no command, though its first choice is a yes.
+    stands('git status', [{ questions: [{ header: '', question: 'Do you want to proceed?', options: [{ label: 'Yes', description: '' }] }] }])
+    await left('its own question')
+    assert.equal((await view(r)).length, before)
+  })
 })
 
 test('switched off while the agent is being answered, nothing is pressed', { skip }, (t) => rig(t, false, async (r) => {

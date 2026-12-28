@@ -124,6 +124,8 @@ const stepInput = (args: unknown): string => isObject(args)
   ? stepWords(Object.entries(args).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n')) : ''
 /** How often BLUE looks for questions of the other agents, and how long it may think about one. */
 const ANSWERS_MS = 15_000
+/** So often „Automata mód” looks for permissions, and so many times at the same one: the owner may be quicker, and Claude Code counts down. */
+const AUTO_MS = 5000, AUTO_TRIES = 3
 const THINK_MS = 120_000
 /** Eight ideas, or the order of fifty, take longer than an answer. */
 const IDEAS_MS = 5 * 60_000
@@ -1115,11 +1117,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       default: return refused('Unknown tool.')
     }
   }
-  /** Whether „Automata mód” lets BLUE give this answer: null, or the last look right before it is given. */
-  async function clearChoice(p: Prompt, key: string, to: MachineAgent): Promise<(() => Promise<boolean>) | null> {
+  /** Whether „Automata mód” lets this answer be given: null, or the last look right before it is given. commandOnly: just the one-time
+   *  yes to a command; an agent's own question has a choice only somebody who knows the goal can make. */
+  async function clearChoice(p: Prompt, key: string, to: MachineAgent, commandOnly = false): Promise<(() => Promise<boolean>) | null> {
     const calls = await (deps.calls ?? records.calls)(to).catch((err) => { main.log('blue: calls of an agent', err); return null })
     const choice = judgeChoice(p, key, to.kind, calls)
-    if (!choice) return null
+    if (!choice || (commandOnly && 'free' in choice)) return null
     if ('free' in choice) return async () => true
     if (!plainText(choice.command)) return null
     const { clear, same } = await dangers(choice.command, choice.folder, { ms: AUTO_LOOK_MS, log: main.log })
@@ -4676,6 +4679,44 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   const answersTimer = setInterval(() => void answers.look(), ANSWERS_MS)
   answersTimer.unref()
+  /** „Automata mód” for the agents that stand before a permission while BLUE does nothing: the app itself gives the one-time yes to a
+   *  command it has read whole and found harmless. No model decides here, so no stranger's words can talk it into anything. */
+  const autoOn = (): boolean => !disposed && saved.machine && saved.machineAuto
+  /** Questions that were looked at and are the owner's: how often. A record may be written a moment after the question stands there. */
+  let autoLooked = new Map<string, number>()
+  let autoLooking = false
+  async function autoAnswers(): Promise<void> {
+    if (autoLooking || !autoOn()) return
+    autoLooking = true
+    try {
+      const m = await machine(), ids = (await m.waiting()).filter((w) => w.kind === 'permission').map((w) => w.id)
+      const agents = ids.length ? (await m.list()).filter((a) => ids.includes(a.id)) : []
+      const seen = new Map<string, number>()
+      for (const to of agents) {
+        const p = await m.prompt(to.id).catch(() => null)
+        if (!p || !allSeen(p) || !autoOn()) continue
+        const id = choiceId(to, p.text), tries = autoLooked.get(id) ?? 0
+        seen.set(id, tries)
+        if (tries >= AUTO_TRIES) continue
+        seen.set(id, tries + 1)
+        const yes = p.options[0]!, clear = await clearChoice(p, yes.key, to, true)
+        if (!clear || !autoOn()) continue
+        const label = short(to.title || to.id, 80), task = taskId(to)
+        const ask: BlueMachineAsk = { id: randomUUID(), kind: 'machine', action: 'choose', title: `Engedély egy ügynöknek: ${label}`, why: 'Az app végignézte a parancsot, és nem talált benne semmit, ami a te döntésed.', risk: 'high',
+          details: [{ label: 'Ügynök', value: label }, { label: 'Amit kérdez', value: visible(p.text) }, { label: 'A válasz', value: yes.label }] }
+        // What cannot be written down is left to the owner.
+        if (!trace.free(ask, 'auto')) continue
+        await hold(() => trace.work(ask.id, async () => {
+          if (!await clear()) throw new Error('What the command runs has changed since the app looked at it.')
+          await m.choose(to.id, yes.key, p.text, (there) => autoOn() && taskId(there) === task)
+          seenFar = null
+        })).catch((err) => main.log('blue: automatic permission', err))
+      }
+      autoLooked = seen
+    } catch (err) { main.log('blue: automatic permissions', err) } finally { autoLooking = false }
+  }
+  const autoTimer = setInterval(() => void autoAnswers(), AUTO_MS)
+  autoTimer.unref()
   // Only the window calls these two: BLUE can neither switch itself on nor write its own goals.
   // Only the window calls this: no tool of BLUE, no command of the phone and no `blue` command leads here.
   main.handle('blue.machineAccounts', async (on): Promise<void> => {
@@ -5432,6 +5473,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       phone?.dispose()
       clearInterval(daily)
       clearInterval(answersTimer)
+      clearInterval(autoTimer)
       clearInterval(pullsTimer)
       clearInterval(loginTimer)
       clearInterval(tidyTimer)
