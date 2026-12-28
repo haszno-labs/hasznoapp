@@ -245,8 +245,8 @@ export function judge(text: string, folder: string, until = Infinity): Judged {
       if (args[0]) {
         all.wrapped.push(args[0].text)
         // hasznoserver starts at the top of the project, blue test in this folder on either computer.
-        const top = name === 'hasznoserver' && !at.far && project !== null && at.cwd?.startsWith(`${project}/`)
-        return shell(c, [bare('-c'), bare('--'), ...args], { ...at, sent: true, ...(top ? { cwd: project } : {}) }, given, say)
+        const top = name === 'hasznoserver' && !at.far && at.cwd !== null ? projectOf(at.cwd, homeOrAbove) : null
+        return shell(c, [bare('-c'), bare('--'), ...args], { ...at, sent: true, cwd: top ?? at.cwd }, given, say)
       }
     }
     if (SHELLS.has(name)) return shell(c, rest, at, given, say)
