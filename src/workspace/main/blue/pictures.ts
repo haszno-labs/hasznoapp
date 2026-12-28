@@ -10,7 +10,14 @@ export const EXTRAS_MAX = 4
 /** Of these, the ones the app adds by itself after a check. */
 export const CHECK_PICTURES_MAX = 2
 export const LONGEST_MAX = 1600
-export const BYTES_MAX = 400_000
+/** Of a screenshot for the owner: a phone's screen at three points to a pixel is 2436 high. */
+export const SHARP_MAX = 3000
+/** Haszno takes 600 000 characters of base64, which is 450 000 bytes. */
+export const BYTES_MAX = 440_000
+/** How many points to a CSS pixel a screenshot for the owner gets: as many as a phone's or a good monitor's screen has, unless the picture gets too long. */
+export const sharpness = (width: number, height: number, mobile: boolean): number => Math.min(mobile ? 3 : 2, SHARP_MAX / Math.max(width, height))
+/** Of the capture itself; fitPicture takes away what is too much. */
+export const SHARP_QUALITY = 80
 export const CAPTION_MAX = 200
 
 /** Width and height from the header of a JPEG, or null when it is none. */
@@ -43,19 +50,21 @@ export function pictureSize(b: Buffer): { width: number; height: number } | null
   return size && size.width > 0 && size.height > 0 ? size : null
 }
 
-const fits = (b: Buffer): boolean => {
+const fits = (b: Buffer, most: number): boolean => {
   const size = jpegSize(b)
-  return !!size && size.width > 0 && size.height > 0 && Math.max(size.width, size.height) <= LONGEST_MAX && b.length <= BYTES_MAX
+  return !!size && size.width > 0 && size.height > 0 && Math.max(size.width, size.height) <= most && b.length <= BYTES_MAX
 }
 /** Gives the picture again with at most this longest side and this quality. */
 export type Smaller = (jpeg: Buffer, longest: number, quality: number) => Buffer | null
-/** The picture within the limits, smaller if it must be; null when it is no JPEG or stays too big. */
-export function fitPicture(jpeg: Buffer, smaller?: Smaller): Buffer | null {
+/** A sharp one gives up quality before size, but not so much that small letters get blots; then it is taken smaller. */
+const SHARP_STEPS = [[SHARP_MAX, 70], [SHARP_MAX, 55], [2400, 60], [2000, 60]] as const
+/** The picture within the limits, smaller if it must be; null when it is no JPEG or stays too big. most: SHARP_MAX for a screenshot. */
+export function fitPicture(jpeg: Buffer, smaller?: Smaller, most: typeof LONGEST_MAX | typeof SHARP_MAX = LONGEST_MAX): Buffer | null {
   if (!jpegSize(jpeg)) return null
-  if (fits(jpeg)) return jpeg
-  for (const [longest, quality] of [[LONGEST_MAX, 70], [LONGEST_MAX, 50], [1280, 50], [1024, 45], [800, 40]]) {
+  if (fits(jpeg, most)) return jpeg
+  for (const [longest, quality] of [...(most === SHARP_MAX ? SHARP_STEPS : []), [LONGEST_MAX, 70], [LONGEST_MAX, 50], [1280, 50], [1024, 45], [800, 40]]) {
     const next = smaller?.(jpeg, longest, quality)
-    if (next && fits(next)) return next
+    if (next && fits(next, most)) return next
   }
   return null
 }

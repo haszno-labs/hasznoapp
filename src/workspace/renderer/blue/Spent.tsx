@@ -1,9 +1,9 @@
 // What a run has used, in one quiet line that opens; and the last days together, in the settings. It is no bill, and says so.
 import { useEffect, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
 import { spentLine, spentRows, sumRows, type BlueSpent, type RunSpent } from '../../spent'
 import type { BlueRun, BlueSchedule } from '../../types'
 import { api } from '../api'
+import { Fold } from './marks'
 import type { OnError } from './parts'
 import { day } from './model'
 
@@ -17,15 +17,12 @@ function Rows({ rows }: { rows: { label: string; value: string }[] }) {
 
 /** Under a finished answer. A run from before the measuring says that nothing is known of it. */
 export function Spent({ spent, credits }: { spent: RunSpent | undefined; credits?: true }) {
-  return <details className="group text-xs text-muted-foreground">
-    <summary className="-mx-2 flex min-h-11 w-fit max-w-full cursor-pointer list-none items-center gap-2 rounded-md px-2 hover:text-foreground [&::-webkit-details-marker]:hidden">
-      <span className="min-w-0">{spentLine(spent)}</span><ChevronRight aria-hidden className="size-4 shrink-0 group-open:rotate-90 motion-safe:transition-transform" />
-    </summary>
-    <div className="mt-1 mb-2 flex flex-col gap-2 border-l border-input pl-4">
+  return <Fold label={<span className="min-w-0">{spentLine(spent)}</span>} className="text-xs text-muted-foreground">
+    <div className="mb-2 flex flex-col gap-3 rounded-2xl bg-card px-4 py-3 ring-1 ring-border">
       <Rows rows={spentRows(spent)} />
       <p>{spent ? `BLUE és a csapata együtt, a Claude Code saját adatai szerint. A gép többi ügynöke nincs benne. ${credits ? ON_CREDITS : NO_BILL}` : 'Ez a beszélgetés még a mérés előtt futott, vagy nem maradt róla adat.'}</p>
     </div>
-  </details>
+  </Fold>
 }
 
 /** The last run of a scheduled task: its title is all that ties the two together. */

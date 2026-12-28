@@ -15,6 +15,7 @@ import { hideSecrets } from './hide'
 import { launchScript } from './logic'
 import { mockClock, repoIn, rig, settle, skip, tick, until, type Options, type Rig } from './rig.test'
 import { hideMore } from './secrets'
+import { thoughtOf } from './spent'
 import { createMachine, MIN_FREE_MEMORY } from './machine'
 
 const ORIGIN = 'https://haszno.test', DAY = 86_400_000
@@ -122,10 +123,11 @@ test('the start script reads the key from its file, removes it, and does not sta
   assert.doesNotMatch(script, /hbc_/)
   writeFileSync(file, TOKEN, { mode: 0o600 })
   for (const f of ['system.txt', 'task.txt']) writeFileSync(path.join(dir, f), 'x')
-  const env = { PATH: process.env.PATH, ANTHROPIC_API_KEY: 'sajat', CLAUDE_CODE_USE_BEDROCK: '1' }
+  const env = { PATH: process.env.PATH, ANTHROPIC_API_KEY: 'sajat', CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-regi' }
   execFileSync('/bin/sh', ['-c', script], { env })
   const got = readFileSync(path.join(dir, 'env'), 'utf8').split('\n')
-  for (const line of [`ANTHROPIC_AUTH_TOKEN=${TOKEN}`, `ANTHROPIC_BASE_URL=${key.baseUrl}`, 'CLAUDE_CODE_MAX_OUTPUT_TOKENS=16000', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1']) assert.ok(got.includes(line), line)
+  for (const line of [`ANTHROPIC_AUTH_TOKEN=${TOKEN}`, `ANTHROPIC_BASE_URL=${key.baseUrl}`, 'CLAUDE_CODE_MAX_OUTPUT_TOKENS=16000', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-6', 'ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-6', 'ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-5-5', 'ANTHROPIC_SMALL_FAST_MODEL=claude-haiku-5-5']) assert.ok(got.includes(line), line)
   assert.ok(!got.some((l) => OWN_SETTINGS.some((k) => l.startsWith(`${k}=`))))
   assert.doesNotMatch(readFileSync(path.join(dir, 'args'), 'utf8'), /hbc_/)
   assert.equal(existsSync(file), false)
@@ -176,6 +178,16 @@ test('a turn that failed on credits is told in the words of Haszno', () => {
   assert.equal(empty?.kind, 'empty')
   assert.match(empty!.text, /^BLUE megállt\. Elfogyott a kredited\. Töltsd fel a Kredit oldalon\. Ha feltöltötted/)
   assert.equal(creditTurnError(fail(`API Error: 402 ${EMPTY}`))?.said, EMPTY)
+  // As Claude Code 2.1.358 prints them from the real gateway.
+  assert.deepEqual(creditTurnError(fail('API Error: 402 Ehhez már nincs elég kredited.')), { kind: 'empty', said: 'Ehhez már nincs elég kredited.',
+    text: 'BLUE megállt. Ehhez már nincs elég kredited. Ha feltöltötted, írj neki újra. BLUE beállításaiban a saját Claude-fiókodra is visszaválthatsz: az a következő beszélgetéstől él.' })
+  assert.deepEqual(creditTurnError(fail('Failed to authenticate. API Error: 401 A BLUE Code belépése lejárt. Nyisd meg a Haszno appot, és jelentkezz be újra.')), { kind: 'signin',
+    said: 'A BLUE Code belépése lejárt. Nyisd meg a Haszno appot, és jelentkezz be újra.', text: 'BLUE megállt. A BLUE Code belépése lejárt. Nyisd meg a Haszno appot, és jelentkezz be újra. Állítsd le, és indíts új beszélgetést.' })
+  for (const [line, kind] of [['503 BLUE Code ma elérte a boltod napi keretét. Holnap folytathatja.', 'off'], ['503 BLUE Code kredittel ma már nem tud többet dolgozni. Holnap folytathatja.', 'off'], ['503 BLUE Code kredittel most nem érhető el. Próbáld később.', 'off'],
+    ['429 BLUE Code több ügynöke dolgozik egyszerre. Várj egy kicsit.', 'busy']] as const) {
+    const end = creditTurnError(fail(`API Error: ${line}`))
+    assert.deepEqual([end?.kind, end?.said], [kind, line.slice(4)])
+  }
   assert.equal(creditTurnError(fail('', 'billing_error'))?.said, 'Elfogyott a Haszno-kredited.')
   assert.equal(creditTurnError(fail('API Error: 401 {"error":{"message":"Lejárt a kulcs."}}'))?.kind, 'signin')
   assert.equal(creditTurnError(fail('API Error: 403 Elérted a napi keretet.'))?.said, 'Elérted a napi keretet.')
@@ -360,6 +372,23 @@ test("credits that run out in the middle stop BLUE with Haszno's sentence", { sk
   }, b.options())
 })
 
+test('a one-question Claude that fails with the two lines of Claude Code 2.1.358 shows them, and a dead key is asked for anew', async (t) => {
+  const b = bank()
+  let on: string | null = 'fiok'
+  const way = createCreditWay({ keys: b.options().deps!.credits, dir: box(t), home: '/home/x', config: undefined, brain: () => ({ model: 'opus', effort: 'medium' }), account: () => 'fiok', saved: () => on, save: (a) => { on = a }, changed: () => undefined, tell: () => undefined })
+  t.after(() => way.dispose())
+  await way.key()
+  const asked = b.asked
+  way.thought(thoughtOf('API Error: 402 Ehhez már nincs elég kredited.\n').text)
+  assert.deepEqual(way.view().trouble, { text: 'Ehhez már nincs elég kredited.', empty: true })
+  await way.key()
+  assert.equal(b.asked, asked)
+  way.thought(thoughtOf(JSON.stringify({ type: 'result', is_error: true, result: 'Failed to authenticate. API Error: 401 A BLUE Code belépése lejárt. Nyisd meg a Haszno appot, és jelentkezz be újra.' })).text)
+  assert.deepEqual(way.view().trouble, { text: 'A BLUE Code belépése lejárt. Nyisd meg a Haszno appot, és jelentkezz be újra.', empty: false })
+  await way.key()
+  assert.equal(b.asked, asked + 1)
+})
+
 test('a one-question Claude gets the key in its environment, not among its words', { skip }, async (t) => {
   const dir = box(t), claude = path.join(dir, 'claude'), b = bank()
   writeFileSync(claude, `#!/bin/sh\ncase "$1" in --version) echo '2.1.200 (Claude Code)';; -p) env > '${dir}/env'; echo "$*" > '${dir}/args'; echo '{"type":"result","result":"1"}';; esac\n`)
@@ -407,4 +436,46 @@ test("in the owner's tmux the agent has the key, and no process, window name or 
     writeFileSync(path.join(dir, '.claude', 'settings.json'), '{"env":{"ANTHROPIC_BASE_URL":"https://proxy.hu"}}')
     await assert.rejects(way.agent({ kind: 'claude', folder }), /~\/\.claude\/settings\.json/)
   } finally { on('kill-server') }
+})
+
+test('a yes that comes after the switch does not use the own plan', { skip }, (t) => {
+  const b = bank()
+  return rig(t, false, async (r) => {
+    r.knobs.fcc = '/bin/true'
+    // The own plan is nearly used up, so another of the owner's accounts was chosen for this start.
+    await r.call('blue.machineAccounts', true)
+    r.knobs.accountUse = { default: 95, claude5: 10 }
+    await r.tool('start_machine', { ...START, folder: repoIn(r) })
+    const start = (await r.asks()).at(-1)!
+    assert.ok(start.details.some((d) => /claude5/.test(d.value)), JSON.stringify(start.details))
+    await r.tool('run_workflow', { title: 'Lassú oldalak', phases: [{ title: 'Keresés', agents: [{ name: 'Egy', task: 'Nézd meg', folder: '/tmp/bolt', claude: true }] }] })
+    const flow = (await r.asks()).at(-1)!
+    assert.equal(flow.action, 'workflow')
+    await r.call('blue.credits', true)
+    await r.call('blue.answer', start.id, true)
+    await until(t, () => r.did('open').length === 1)
+    assert.deepEqual([opened(r).account, !!opened(r).credit], [undefined, true])
+    await r.call('blue.answer', flow.id, true).catch(() => undefined)
+    await settle()
+    assert.equal((await r.state()).run!.workflow, undefined)
+  }, b.options())
+})
+
+test('with „Automata mód” a start goes on credits, a plan step with another account is asked', { skip }, (t) => {
+  const b = bank()
+  return rig(t, false, async (r) => {
+    await r.call('blue.credits', true)
+    await r.call('blue.machineAuto', true)
+    await r.tool('start_machine', { ...START, folder: repoIn(r) })
+    await until(t, () => r.did('open').length === 1)
+    assert.ok(opened(r).credit)
+    const step = (name: string, more: object = {}): object => ({ program: 'claude', folder: repoIn(r, name), name, task: 'Javítsd ki a gombot', ...more })
+    await r.tool('propose_plan', { title: 'Terv', steps: [step('egy'), step('ketto', { account: 'claude4' })] })
+    const plan = (await r.asks()).at(-1)!
+    assert.match(plan.why, /Haszno-kreditből dolgoznak/)
+    await r.call('blue.answer', plan.id, true)
+    await until(t, () => r.did('open').length === 3)
+    const made = r.did('open').slice(1).map((c) => c[1] as { name: string; account?: string; credit?: unknown })
+    assert.deepEqual(made.map((o) => [o.name, o.account ?? null, !!o.credit]).sort(), [['egy', null, true], ['ketto', 'claude4', false]])
+  }, b.options())
 })

@@ -154,11 +154,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     const w = new BrowserWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Haszno munkaterület', icon: path.join(ctx.assetsDir, 'icon.png'),
-      backgroundColor: '#0a0a0a', autoHideMenuBar: true, show: false,
+      backgroundColor: '#1f1e1d', autoHideMenuBar: true, show: false,
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin'
         ? { trafficLightPosition: { x: 12, y: 12 } }
-        : { titleBarOverlay: { height: 36, color: '#171717', symbolColor: '#fafafa' } }),
+        : { titleBarOverlay: { height: 36, color: '#1a1918', symbolColor: '#fafafa' } }),
       webPreferences: {
         contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false,
         partition: 'workspace', preload: path.join(__dirname, '..', 'preload.js')
@@ -169,7 +169,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     // The page picks the theme (look.ts); the strip of the window buttons follows it.
     if (process.platform !== 'darwin') w.webContents.on('did-change-theme-color', (_e, color) => {
       const light = color?.toLowerCase() === '#e9e9e9'
-      w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#171717', symbolColor: light ? '#171717' : '#fafafa' })
+      w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#1a1918', symbolColor: light ? '#171717' : '#fafafa' })
     })
     const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => !w.isDestroyed() && wc === w.webContents && isMainFrame
     w.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {

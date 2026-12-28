@@ -11,6 +11,14 @@ export interface Word {
   /** It begins with a ~ that means the home folder. */
   tilde: boolean
   quoted: boolean
+  /** It has a * ? [ or { outside its quotes. */
+  pattern?: true
+  /** …where the names of files that fit may begin with a -, so that a program takes them for options. */
+  globs?: true
+  /** The shell makes several words of it: {a,b}. {1..9} only counts. */
+  spreads?: true
+  /** A $ or ` that is only a sign here. Something later may still run what stands behind it. */
+  raw?: true
   /** What stands in its $(…), `…` and <(…). */
   inner: string[]
 }
@@ -18,8 +26,10 @@ export interface Command {
   words: Word[]
   /** > and >>; not to another output. */
   writes: { to: Word; adds: boolean }[]
-  /** < file */
+  /** < file; the last one. */
   reads?: Word
+  /** All of them, also those with a number: 3< file. */
+  opens: Word[]
   /** Lines of a heredoc or the words of a <<<. */
   fed?: string
   /** What stands in the $( ) of those lines. */
@@ -78,6 +88,9 @@ function endOf(text: string, at: number, close: string): number {
   return -1
 }
 
+/** What stands in a $( ) is a sum, $(( )): its first ( is closed by its last ). $((a); (b)) are two commands. */
+const counts = (inside: string): boolean => inside.startsWith('(') && endOf(inside, 1, ')') === inside.length - 1
+
 /** What may stand before the first word of a command. */
 const BEFORE = /^(?:if|then|else|elif|do|while|until|time|!|\{)$/
 const SPACE = /[ \t\r]/, ENDS = /[ \t\r\n;&|()<>]/
@@ -90,13 +103,13 @@ export function readShell(text: string): Read {
   /** Where the last word ended: a number right before a > is none of the words. */
   let ended = -1
   /** So many (( are followed to their end; nobody writes more. */
-  let counts = 100
+  let tries = 100
   /** The case … esac that are open, each with the depth it stands at. pattern: what comes now is not a command but what fits, up to its ). */
   const cases: number[] = []
   let pattern = false
   /** One had no ): no more are looked for, or a long text of them would take for ever. */
   let broken = false
-  const begin = (): Command => now ??= { words: [], writes: [], from: i, to: i, bodies: [], signs: [], inner: [], depth, opened, ...(piped ? { after: piped } : {}) }
+  const begin = (): Command => now ??= { words: [], writes: [], opens: [], from: i, to: i, bodies: [], signs: [], inner: [], depth, opened, ...(piped ? { after: piped } : {}) }
   const finish = (pipes = false): void => {
     if (now) commands.push(now)
     piped = pipes ? now ?? piped : undefined
@@ -119,15 +132,17 @@ export function readShell(text: string): Read {
         if (end < 0) whole = false
         const inside = text.slice(i + 2, end < 0 ? undefined : end)
         // $(( )) only counts, and what ${ } fills in may hold a command of its own.
-        if (round ? !(inside.startsWith('(') && inside.endsWith(')')) : false) w.inner.push(inside)
+        if (round && !counts(inside)) w.inner.push(inside)
         else if (/\$\(|`/.test(inside)) w.inner.push(...insides(inside))
         i = end < 0 ? text.length : end + 1
       } else i++
       w.text += text.slice(from, i)
     }
+    let brace = false
     while (i < text.length) {
       const c = text[i]!
       if (c === '\\') {
+        if (/[$`]/.test(text[i + 1] ?? '')) w.raw = true
         if (text[i + 1] !== '\n') w.text += text[i + 1] ?? ''
         if (i + 1 >= text.length) whole = false
         w.quoted = true
@@ -135,6 +150,7 @@ export function readShell(text: string): Read {
       } else if (c === '\'') {
         const end = text.indexOf('\'', i + 1)
         if (end < 0) whole = false
+        if (/[$`]/.test(text.slice(i + 1, end < 0 ? undefined : end))) w.raw = true
         w.text += text.slice(i + 1, end < 0 ? undefined : end)
         w.quoted = true
         i = end < 0 ? text.length : end + 1
@@ -145,7 +161,7 @@ export function readShell(text: string): Read {
           if (i >= text.length) { whole = false; break }
           const d = text[i]!
           if (d === '"') { i++; break }
-          if (d === '\\' && /[$`"\\\n]/.test(text[i + 1] ?? '')) { if (text[i + 1] !== '\n') w.text += text[i + 1]; i += 2 }
+          if (d === '\\' && /[$`"\\\n]/.test(text[i + 1] ?? '')) { if (/[$`]/.test(text[i + 1]!)) w.raw = true; if (text[i + 1] !== '\n') w.text += text[i + 1]; i += 2 }
           else if (d === '`' || (d === '$' && /[\w({@*#?!$-]/.test(text[i + 1] ?? ''))) filled()
           else { w.text += d; i++ }
         }
@@ -159,8 +175,16 @@ export function readShell(text: string): Read {
         w.text += text.slice(i, end < 0 ? undefined : end + 1)
         i = end < 0 ? text.length : end + 1
       } else if (ENDS.test(c)) break
-      else { w.text += c; i++ }
+      else {
+        if (/[*?[{]/.test(c)) w.pattern = true
+        if (/[*?[]/.test(c) && /^(?:-|$)/.test(w.text)) w.globs = true
+        if (c === '{') brace = true
+        else if (brace && (c === ',' || (c === '.' && text[i + 1] === '.'))) w.spreads = true
+        w.text += c
+        i++
+      }
     }
+    if (w.spreads && /^\{\d+\.\.\d+\}$/.test(text.slice(w.from, i))) delete w.spreads
     return w
   }
   const spaces = (): void => { while (i < text.length && (SPACE.test(text[i]!) || (text[i] === '\\' && text[i + 1] === '\n'))) i += text[i] === '\\' ? 2 : 1 }
@@ -210,8 +234,15 @@ export function readShell(text: string): Read {
     if (c === '|') { finish(next !== '|'); i += next === '|' || next === '&' ? 2 : 1; continue }
     if (c === '(') {
       // (( )) only counts.
-      const end = next === '(' && !now?.words.length && counts-- > 0 ? endOf(text, i + 2, ')') : -1
-      if (end > 0 && text[end + 1] === ')') { finish(); i = end + 2; continue }
+      const end = next === '(' && !now?.words.length && tries-- > 0 ? endOf(text, i + 2, ')') : -1
+      if (end > 0 && text[end + 1] === ')') {
+        finish()
+        // …but a $( ) in it runs.
+        const inner = insides(text.slice(i + 2, end))
+        if (inner.length) { begin().inner.push(...inner); finish() }
+        i = end + 2
+        continue
+      }
       finish(); i++; depth++; opened++
       continue
     }
@@ -235,13 +266,15 @@ export function readShell(text: string): Read {
       } else {
         if (ended === i && /^\d+$/.test(of.words[of.words.length - 1]?.text ?? '')) of.words.pop()
         i++
-        const adds = c === '>' && text[i] === '>'
+        // <> opens it for both.
+        const adds = c === '>' && text[i] === '>', both = c === '<' && text[i] === '>'
         const other = text[i] === '&'
         if (adds || other || text[i] === '|' || text[i] === '>') i++
         spaces()
         const to = word()
-        if (c === '<') of.reads = to
-        else if (!(other && /^(?:\d+|-)$/.test(to.text))) of.writes.push({ to, adds })
+        if (c === '<') { of.reads = to; of.opens.push(to) }
+        if (both) of.writes.push({ to, adds: false })
+        else if (c === '>' && !(other && /^(?:\d+|-)$/.test(to.text))) of.writes.push({ to, adds })
       }
     } else { of.words.push(word()); ended = i }
     of.to = i
@@ -266,7 +299,8 @@ export function insides(text: string): string[] {
     if (from < 0) continue
     const end = endOf(text, from, c === '`' ? '`' : ')')
     const inside = text.slice(from, end < 0 ? undefined : end)
-    if (!inside.startsWith('(')) list.push(inside)
+    if (counts(inside)) list.push(...insides(inside.slice(1, -1)))
+    else list.push(inside)
     if (end < 0) break
     i = end
   }

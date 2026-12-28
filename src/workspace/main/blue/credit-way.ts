@@ -18,10 +18,12 @@ export const servedFlags = (flags: readonly string[], b: Brain): string[] => fla
 
 const TOKEN = 'ANTHROPIC_AUTH_TOKEN'
 /** What the owner may have set for their own Claude. It would go before ours, or reach Haszno with each request. */
-export const OWN_SETTINGS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY',
-  'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']
-/** All but the key: these may stand on a command line. */
-const openly = (key: CreditKey): [string, string][] => [['ANTHROPIC_BASE_URL', key.baseUrl], ['CLAUDE_CODE_MAX_OUTPUT_TOKENS', String(key.maxOutputTokens)], ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1']]
+export const OWN_SETTINGS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_MODEL']
+/** All but the key: these may stand on a command line. The names of the models are for an older Claude Code, which would ask for one that
+ *  is not served. CLAUDE_CODE_SUBPROCESS_ENV_SCRUB is left out on purpose: on Linux it also gives the agent's commands a process namespace
+ *  of their own, which could break the `blue` command there. */
+const openly = (key: CreditKey): [string, string][] => [['ANTHROPIC_BASE_URL', key.baseUrl], ['CLAUDE_CODE_MAX_OUTPUT_TOKENS', String(key.maxOutputTokens)], ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', '1'],
+  ['ANTHROPIC_DEFAULT_OPUS_MODEL', SERVED.opus], ['ANTHROPIC_DEFAULT_SONNET_MODEL', SERVED.sonnet], ['ANTHROPIC_DEFAULT_HAIKU_MODEL', SERVED.haiku], ['ANTHROPIC_SMALL_FAST_MODEL', SERVED.haiku]]
 const quote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 
 /** For the start script of BLUE and its team: the key is read from a file, which is gone before Claude Code runs. Without it nothing starts: Claude Code would send the owner's own sign-in there. */
@@ -89,7 +91,8 @@ export function creditTurnError(json: string): { text: string; kind: keyof typeo
 // ── The way itself ──────────────────────────────────────────────────────────
 
 /** For BLUE, beside the accounts it could choose from. */
-export const CREDITS_TOLD = 'BLUE and the Claude agents you start run on the owner\'s Haszno credits. Leave out account and profile: with one of them that agent uses the owner\'s own Claude plan instead, and the owner is asked each time.'
+export const CREDITS_TOLD = 'BLUE and the Claude agents you start run on the owner\'s Haszno credits. Leave out account and profile: with one of them that agent uses the owner\'s own Claude plan instead, and the owner is asked each time. An agent that is open already goes on as it was started, on whichever of the two that was.'
+export const NOT_ON_CREDITS = 'The owner lets you work on Haszno credits, and the claude agents of a workflow would use the owner\'s own Claude plan. Leave out claude, so that they run on the free models, or use start_machine or propose_plan.'
 export const PAYS = 'Ki fizeti'
 export const payer = (other: boolean): string => other ? 'A saját Claude-előfizetésed, nem Haszno-kredit' : 'Haszno-kredit'
 

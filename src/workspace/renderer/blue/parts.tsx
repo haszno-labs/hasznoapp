@@ -5,18 +5,19 @@ import type { BlueCommand, BlueState } from '../../types'
 import { Button, IconButton, cx } from '../shell/ui'
 import { appendHeard, mayTakeFocus } from './notes'
 import { PHONE_LINK } from './model'
+import type { SectionId } from './settingsSections'
 import { useSlashMenu } from './SlashMenu'
 import { MicButton } from './Voice'
 
 export type OnError = (err: unknown) => void
 
-/** A Button with a full 44px target. quiet: no box until it is pointed at. */
+/** A Button with a full 44px target. primary: the one main action, in the colour of the text. quiet: no box until it is pointed at. */
 export function Btn({ className, quiet, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; danger?: boolean; quiet?: boolean }) {
-  return <Button {...rest} className={cx('min-h-11 px-4', rest.primary && 'bg-brand! text-background! hover:bg-brand/90!', quiet && 'bg-transparent! px-3! text-muted-foreground hover:bg-secondary! hover:text-foreground', className)} />
+  return <Button {...rest} className={cx('min-h-11 rounded-full! px-4', !rest.primary && !rest.danger && !quiet && 'bg-transparent! ring-1 ring-input ring-inset hover:bg-secondary!', quiet && 'bg-transparent! px-3! text-muted-foreground hover:bg-secondary! hover:text-foreground', className)} />
 }
 
 export function IconBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }) {
-  return <IconButton {...rest} className={cx('size-11!', className)} />
+  return <IconButton {...rest} className={cx('size-11! rounded-full!', className)} />
 }
 
 /** The slim line over the column: what is shown on the left, under the column's left edge when there is room. */
@@ -28,16 +29,17 @@ export function TopBar({ left, children }: { left?: ReactNode; children?: ReactN
 }
 
 /** What is switched on and reaches beyond this window; a broken phone link and unasked messages stand out. */
-export function Flags({ state, onSettings }: { state: BlueState; onSettings: () => void }) {
+export function Flags({ state, onSettings }: { state: BlueState; onSettings: (at?: SectionId) => void }) {
   const phoneDown = state.phone.on && state.phone.link !== 'connected'
+  const free = state.machineAuto ? 'Automata mód' : state.machineFree ? 'Egész gép, kérdezés nélkül' : null
   const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs hover:bg-secondary [&_svg]:size-4'
   return <>
-    {state.credits?.on && <button type="button" aria-label="Haszno-kredittel: beállítás" title="BLUE Haszno-kredittel dolgozik" onClick={onSettings} className={cx(chip, state.credits.trouble ? 'text-busy' : 'text-muted-foreground')}><Coins aria-hidden /><span className="max-sm:hidden">Haszno-kredittel</span></button>}
-    {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={onSettings} className={cx(chip, 'text-muted-foreground')}><Sunrise aria-hidden /><span className="max-[1439px]:hidden">Reggeli átnézés</span></button>}
-    {state.looksOnly && <button type="button" aria-label="Csak néz: beállítás" title="BLUE most csak néz: semmin nem változtat" onClick={onSettings} className={cx(chip, 'text-busy')}><Eye aria-hidden /><span className="max-sm:hidden">Csak néz</span></button>}
-    {state.machine && <button type="button" aria-label={state.machineFree ? 'Egész gép, kérdezés nélkül: beállítás' : 'Egész gép beállítása'} title={state.machineFree ? 'Egész gép, kérdezés nélkül irányíthat' : 'Egész gép'} onClick={onSettings}
-      className={cx(chip, state.machineFree ? 'text-busy' : 'text-muted-foreground')}><Monitor aria-hidden /><span className="max-[1439px]:hidden">{state.machineFree ? 'Egész gép, kérdezés nélkül' : 'Egész gép'}</span></button>}
-    {state.phone.on && <button type="button" aria-label={phoneDown ? 'Telefon: nincs kapcsolat, beállítás' : 'Telefonos elérés beállítása'} title={state.phone.note ?? PHONE_LINK[state.phone.link]} onClick={onSettings}
+    {state.credits?.on && <button type="button" aria-label="Haszno-kredittel: beállítás" title="BLUE Haszno-kredittel dolgozik" onClick={() => onSettings('model')} className={cx(chip, state.credits.trouble ? 'text-busy' : 'text-muted-foreground')}><Coins aria-hidden /><span className="max-sm:hidden">Haszno-kredittel</span></button>}
+    {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={() => onSettings('daily')} className={cx(chip, 'text-muted-foreground')}><Sunrise aria-hidden /><span className="max-[1439px]:hidden">Reggeli átnézés</span></button>}
+    {state.looksOnly && <button type="button" aria-label="Csak néz: beállítás" title="BLUE most csak néz: semmin nem változtat" onClick={() => onSettings('may')} className={cx(chip, 'text-busy')}><Eye aria-hidden /><span className="max-sm:hidden">Csak néz</span></button>}
+    {state.machine && <button type="button" aria-label={free ? `${free}: beállítás` : 'Egész gép beállítása'} title={state.machineAuto ? 'Automata mód: amit az app ellenőrzött, az kérdezés nélkül megy' : state.machineFree ? 'Egész gép, kérdezés nélkül irányíthat' : 'Egész gép'} onClick={() => onSettings('machine')}
+      className={cx(chip, free ? 'text-busy' : 'text-muted-foreground')}><Monitor aria-hidden /><span className="max-[1439px]:hidden">{free ?? 'Egész gép'}</span></button>}
+    {state.phone.on && <button type="button" aria-label={phoneDown ? 'Telefon: nincs kapcsolat, beállítás' : 'Telefonos elérés beállítása'} title={state.phone.note ?? PHONE_LINK[state.phone.link]} onClick={() => onSettings('phone')}
       className={cx(chip, phoneDown ? 'text-busy' : 'text-muted-foreground')}><Smartphone aria-hidden />{phoneDown ? <span className="max-sm:hidden">Telefon: nincs kapcsolat</span> : <span className="max-[1439px]:hidden">Telefon</span>}</button>}
   </>
 }
@@ -66,7 +68,7 @@ export function Composer({ label, send, value, onChange, onSend, disabled, block
   const extra = <div className={cx('flex min-w-0 items-center', line ? 'max-w-[35%] min-h-11 max-sm:hidden' : 'flex-1')}>{children}</div>
   const buttons = <>
     <div className="flex max-w-[45%] min-w-0 shrink-0 justify-end"><MicButton onText={dictated} disabled={disabled} onError={setProblem} /></div>
-    <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-background [&_svg]:size-5"><ArrowUp aria-hidden /></button>
+    <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground [&_svg]:size-5"><ArrowUp aria-hidden /></button>
   </>
   return <form onSubmit={(e) => { e.preventDefault(); setProblem(''); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2', line && problem && 'flex-wrap', slash.open && '[anchor-name:--slash]')}>
     {slash.menu}

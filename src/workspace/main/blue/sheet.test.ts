@@ -6,12 +6,12 @@ import { test } from 'node:test'
 import type { BlueMessage } from '../../types'
 import { whyNot, withPictures, type Drawing } from './drawing'
 import { BLUE_TEAM_TOOLS, WORKER_TEAM_TOOLS } from './logic'
-import { LONGEST_MAX, pictureSize } from './pictures'
+import { pictureSize, SHARP_MAX } from './pictures'
 import { jpeg, rig, skip, type Rig } from './rig.test'
-import { sheetOf, type Shot } from './sheet'
+import { LEAST, sheetOf, type Shot } from './sheet'
 
 const DATA = 'data:image/jpeg;base64,AAAA'
-const shot = (label: string, width: number, height: number): Shot => ({ label, width, height, data: DATA })
+const shot = (label: string, width: number, height: number, page = width): Shot => ({ label, width, height, page, data: DATA })
 const boxes = (d: Drawing): number[][] => [...d.html.matchAll(/width="(\d+)" height="(\d+)"/g)].map((m) => [Number(m[1]), Number(m[2])])
 const inRow = (d: Drawing): boolean => d.html.includes('flex-direction:row')
 
@@ -22,13 +22,21 @@ test('phone and desktop stand side by side, as high as each other; two wide ones
   assert.equal(phone![1], desktop![1])
   // No picture is stretched.
   for (const [[w, h], ratio] of [[phone!, 375 / 812], [desktop!, 1.6]] as const) assert.ok(Math.abs(w! / h! - ratio) < 0.02, `${w}×${h}`)
-  const wide = sheetOf([shot('Előtte', 1280, 800), shot('Utána', 1280, 800)])
+  const wide = sheetOf([shot('Előtte', 2560, 1600, 1280), shot('Utána', 2560, 1600, 1280)])
   assert.equal(inRow(wide), false)
   for (const list of [[shot('a', 375, 1500), shot('b', 1280, 1500)], [shot('a', 1600, 100), shot('b', 1600, 100)], [shot('a', 1, 5000), shot('b', 5000, 1)], Array.from({ length: 4 }, () => shot('Hosszú név, ami több sor', 375, 1500))]) {
     const d = sheetOf(list)
-    assert.ok(Math.max(d.width, d.height) <= LONGEST_MAX / 2 + 2, `${d.width}×${d.height}`)
+    assert.ok(Math.max(d.width, d.height) <= SHARP_MAX / 2 + 2, `${d.width}×${d.height}`)
     assert.ok(d.width % 2 === 0 && d.height % 2 === 0 && boxes(d).every(([w, h]) => w! >= 1 && h! >= 1))
   }
+})
+
+test('five phones and two desktops can be read on one sheet, four long desktops cannot; none is drawn bigger than it was taken', () => {
+  const phone = shot('Telefon', 1125, 2436, 375), desktop = shot('Gép', 2560, 1600, 1280)
+  assert.ok(sheetOf(Array(5).fill(phone)).least > 1.4)
+  assert.ok(sheetOf([desktop, desktop]).least > 1.1)
+  assert.ok(sheetOf(Array(5).fill(shot('Hosszú', 2560, 3000, 1280))).least < LEAST)
+  for (const [w, h] of boxes(sheetOf([shot('a', 200, 100), shot('b', 200, 100)]))) assert.deepEqual([w, h], [100, 50])
 })
 
 test('a label is only words, whatever stands in it', () => {
@@ -85,6 +93,13 @@ test('one picture of the computer makes the whole sheet one, also when it is tak
   assert.equal((await shown(r))[1]!.screen, true)
 }))
 
+test('what could not be read together comes one by one, in its order', { skip }, (t) => rig(t, false, async (r) => {
+  const result = await r.tool('show_pictures', { caption: 'A lépések', pictures: ['Egy', 'Kettő', 'Három', 'Négy', 'Öt'].map((label) => ({ label, page: 'home' })) })
+  assert.equal(result.isError, undefined)
+  assert.match(result.content[0]!.text!, /one by one:\nEgy: Shown to the owner/)
+  assert.deepEqual((await shown(r)).map((m) => m.text), ['Egy', 'Kettő', 'Három', 'Négy', 'Öt'].map((l) => `A lépések – ${l}`))
+}))
+
 test('once BLUE has seen the computer its names on a sheet of drafts stay there too', { skip }, (t) => rig(t, false, async (r) => {
   browse(r)
   await r.tool('list_browser', {})
@@ -101,7 +116,7 @@ test('when one cannot be taken nothing is shown, and BLUE hears which', { skip }
     assert.match(result.content[0]!.text!, why)
   }
   await refused({ caption: ' ' }, /caption is required/)
-  for (const pictures of [undefined, [], [PAIR[0]], Array(5).fill(PAIR[0]), [PAIR[0], 'x']]) await refused({ pictures }, /list of 2 to 4/)
+  for (const pictures of [undefined, [], [PAIR[0]], Array(6).fill(PAIR[0]), [PAIR[0], 'x']]) await refused({ pictures }, /list of 2 to 5/)
   const second = (p: object, why: RegExp): Promise<void> => refused({ pictures: [PAIR[0], p] }, why)
   await second({ page: 'home' }, /Picture 2: label is required/)
   await second({ label: 'x' }, /Picture 2: give exactly one/)

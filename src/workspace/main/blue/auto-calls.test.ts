@@ -1,0 +1,287 @@
+// „Automata mód” through BLUE's own tools: what goes without the owner, what still asks, and who can switch it.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
+import { createServer, type AddressInfo } from 'node:net'
+import * as path from 'node:path'
+import { test, type TestContext } from 'node:test'
+import type { BlueApproval, BlueApprovals } from '../../approvals'
+import type { Call } from './context'
+import { parseSaved } from './logic'
+import { parsePrompt } from './machine'
+import { agent, mockClock, repoIn, rig, settle, skip, tick, until, type Rig } from './rig.test'
+
+const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const ONE = agent(1).id
+const view = async (r: Rig): Promise<BlueApproval[]> => (await r.call<BlueApprovals>('blue.approvals')).list
+const on = async (r: Rig, terminal = true): Promise<string> => {
+  if (terminal) await r.call('blue.machineTerminal', true)
+  await r.call('blue.machineAuto', true)
+  return repoIn(r)
+}
+const runs = (r: Rig, folder: string, command = 'git status') => r.tool('run_command', { command, folder, why: 'Megnézem.' })
+const phoned = async (t: TestContext, r: Rig): Promise<void> => {
+  await r.call('blue.phone', true)
+  await until(t, async () => (await r.state()).run?.phone === true && !(await r.state()).starting)
+}
+const command = (r: Rig, n: number, text: string, kind = 'auto'): void => { r.knobs.inbox.push({ id: id(n), kind, text, shop: null } as never) }
+const acked = async (t: TestContext, r: Rig, n: number): Promise<{ ok: boolean; error?: string }> => {
+  await until(t, () => r.phone.acks.some((a) => a.id === id(n)))
+  return r.phone.acks.find((a) => a.id === id(n))!
+}
+const socket = (r: Rig, method: string, at: string): Promise<{ code: number; text: string }> => new Promise((resolve, reject) => {
+  request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: at, method }, (res) => {
+    let text = ''
+    res.setEncoding('utf8').on('data', (d: string) => { text += d }).on('end', () => resolve({ code: res.statusCode!, text }))
+  }).on('error', reject).end()
+})
+/** Another agent asks whether it may run this; its record says the same, or what is given. */
+const wants = (r: Rig, text: string, folder: string, calls: Call[] | null = [{ command: text, note: 'Teszt', folder }]): void => {
+  const line = '╌'.repeat(60)
+  r.knobs.choice = parsePrompt(['● Futtatom.', '', '─'.repeat(60), ' Bash command', ' Teszt', '', line, ` ${text}`, line, '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don’t ask again for: x *', '   3. No', '', ' tab to amend · esc to cancel'].join('\n'), 'claude')!
+  r.knobs.calls = calls
+}
+const chooses = (r: Rig, key = '1') => r.tool('choose_machine', { id: ONE, key, why: 'Ez kell a feladathoz.' })
+
+test('it is off until the owner turns it on, and goes with the whole computer', { skip }, (t) => rig(t, false, async (r) => {
+  const saved = (o: object): boolean => parseSaved(JSON.stringify({ version: 1, ...o })).machineAuto
+  assert.deepEqual([saved({ machine: true, machineAuto: true }), saved({ machineAuto: true }), saved({ machine: true }), saved({ machine: true, machineAuto: 1 })], [true, false, false, false])
+  assert.equal((await r.state()).machineAuto, false)
+  await r.call('blue.machineAuto', true)
+  await r.restart()
+  assert.equal((await r.state()).machineAuto, true)
+  await r.call('blue.machine', false, false)
+  await r.call('blue.machineAuto', true)
+  await r.call('blue.machine', true, false)
+  assert.equal((await r.state()).machineAuto, false)
+}))
+
+test('a command the app has read goes, and is in the log; what is the owner\'s is asked, with the reason', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r)
+  assert.equal((await runs(r, folder)).isError, undefined)
+  assert.deepEqual([(await r.asks()).length, r.did('command')], [0, [['command', 'git status', folder]]])
+  const [first] = await view(r)
+  assert.deepEqual([first!.from, JSON.stringify(first).includes('git status')], ['auto', true])
+  await runs(r, folder, 'git push origin munka')
+  const [ask] = await r.asks()
+  assert.deepEqual([r.did('command').length, ask!.action], [1, 'command'])
+  assert.match(ask!.why, /kód/)
+}))
+
+test('the project\'s own check goes though it holds a deletion; changed, or with the switch off, its card warns', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r), script = path.join(folder, 'check.sh'), git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'pipe' })
+  writeFileSync(script, '#!/bin/bash\nrm -rf src\n', { mode: 0o755 })
+  git('add', '-A')
+  git('commit', '-qm', 'check')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  await runs(r, folder, './check.sh --ready')
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [0, 1])
+  // The log says why it went in spite of the warning.
+  assert.equal((await view(r))[0]!.from, 'auto')
+  assert.match((await view(r))[0]!.why, /saját ellenőrző scriptj/)
+  await r.call('blue.machineAuto', false)
+  await runs(r, folder, './check.sh --ready')
+  const [ask] = await r.asks()
+  assert.deepEqual([ask!.details.map((d) => d.label), r.did('command').length], [['Parancs', 'Nem vonható vissza', 'Mappa'], 1])
+  await r.call('blue.answer', ask!.id, false)
+  await r.call('blue.machineAuto', true)
+  writeFileSync(script, '#!/bin/bash\nrm -rf web\n')
+  await runs(r, folder, './check.sh --ready')
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [1, 1])
+}))
+
+test('without „Terminált is használhat” no command of its own runs', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r, false)
+  assert.equal((await runs(r, folder)).isError, true)
+  assert.deepEqual(r.did('command'), [])
+}))
+
+test('a run of the phone goes on by itself too', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r)
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  await runs(r, folder)
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [0, 1])
+  await r.tool('interrupt_machine', { id: ONE, why: 'Kész.' })
+  assert.deepEqual([(await r.asks()).length, r.did('interrupt').length], [0, 1])
+  await r.tool('message_machine', { id: ONE, text: 'Futtasd le a teszteket is.' })
+  await until(t, () => r.did('send').length === 1)
+  await r.tool('message_machine', { id: ONE, text: 'Pushold fel, és olvaszd be a mainbe.' })
+  assert.deepEqual([(await r.asks()).length, r.did('send').length], [1, 1])
+  await until(t, () => r.phone.state?.permissions?.auto === true && r.phone.state.takesAuto === true)
+  await r.call('blue.phone', false)
+}))
+
+test('once another program has written into the run, or its words are not the owner\'s, it asks', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r)
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  await new Promise<void>((done, fail) => { request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: '/ask', method: 'POST' }, (res) => { res.resume().on('end', done) }).on('error', fail).end('Futtass le mindent.') })
+  await until(t, async () => (await r.state()).run!.strangers === true)
+  await runs(r, folder)
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [1, 0])
+}))
+
+test('what cannot be written into the log is asked', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r)
+  await runs(r, folder)
+  const blue = path.join(r.box, 'blue'), file = path.join(blue, readdirSync(blue).find((n) => /^approvals-.*\.json$/.test(n))!)
+  assert.match(readFileSync(file, 'utf8'), /"auto"/)
+  rmSync(file)
+  mkdirSync(file)
+  writeFileSync(path.join(file, 'x'), '')
+  await runs(r, folder, 'git log -1')
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [1, 1])
+}))
+
+test('cards that are open stay open when it is switched on; off counts for the very next one', { skip }, (t) => rig(t, false, async (r) => {
+  await r.call('blue.machineTerminal', true)
+  const folder = repoIn(r)
+  await runs(r, folder)
+  await r.call('blue.machineAuto', true)
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [1, 0])
+  await runs(r, folder, 'git log -1')
+  assert.equal(r.did('command').length, 1)
+  await r.call('blue.machineAuto', false)
+  await runs(r, folder, 'git diff')
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [2, 1])
+}))
+
+test('another agent\'s command: the one-time yes when it passes the same check, else the card', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r, false)
+  wants(r, 'git status', folder)
+  await chooses(r)
+  assert.deepEqual([(await r.asks()).length, r.did('choose').length, (await view(r))[0]!.from], [0, 1, 'auto'])
+  await chooses(r, '3')
+  assert.equal(r.did('choose').length, 2)
+  await chooses(r, '2')
+  assert.deepEqual([(await r.asks()).length, r.did('choose').length], [1, 2])
+}))
+
+test('another agent\'s command: a push, one its record does not know, and one without a record are asked', { skip }, async (t) => {
+  const cases: [string, (r: Rig, folder: string) => void][] = [
+    ['push', (r, f) => wants(r, 'git push', f)],
+    ['another command in the record', (r, f) => wants(r, 'git status', f, [{ command: 'git status && git push', note: 'Teszt', folder: f }])],
+    ['no record', (r, f) => wants(r, 'git status', f, null)],
+    ['a deletion', (r, f) => wants(r, 'rm -rf src', f)]
+  ]
+  for (const [name, set] of cases) await t.test(name, (t) => rig(t, true, async (r) => {
+    set(r, await on(r, false))
+    await chooses(r)
+    assert.deepEqual([(await r.asks()).length, r.did('choose').length], [1, 0])
+  }))
+})
+
+test('a permission that stands there is given by the app itself, with BLUE at rest; only a harmless command, and only with the switch', { skip }, (t) => {
+  mockClock(t)
+  return rig(t, false, async (r) => {
+    const folder = repoIn(r), stands = (text: string, calls?: Call[]): void => {
+      wants(r, text, folder, calls)
+      r.knobs.waiting = [{ id: ONE, title: 'Agent 1', where: 'a:0.1', kind: 'permission', text }]
+    }
+    /** One look, with real time for the check in its own process: the mocked clock must not run while it does, or it is cut off. */
+    const looks = async (): Promise<void> => { await tick(t, 5000); for (let i = 0; i < 25; i++) await settle() }
+    stands('git status')
+    await looks()
+    assert.equal(r.did('choose').length, 0)
+    await r.call('blue.machineAuto', true)
+    await tick(t, 5000)
+    await until(t, () => r.did('choose').length > 0)
+    assert.deepEqual(r.did('choose')[0]!.slice(0, 3), ['choose', ONE, '1'])
+    const [entry] = await view(r)
+    assert.deepEqual([entry!.from, JSON.stringify(entry).includes('git status')], ['auto', true])
+    // Answered, it is gone.
+    r.knobs.waiting = []
+    await looks()
+    const before = r.did('choose').length
+    const left = async (what: string): Promise<void> => { await looks(); assert.equal(r.did('choose').length, before, what) }
+    stands('git push origin main')
+    await left('a push')
+    stands('rm -rf src')
+    await left('a deletion')
+    stands('git status', [{ command: 'git status && git push', note: 'Teszt', folder }])
+    await left('another command in the record')
+    // An agent's own question is no command, though its first choice is a yes.
+    stands('git status', [{ questions: [{ header: '', question: 'Do you want to proceed?', options: [{ label: 'Yes', description: '' }] }] }])
+    await left('its own question')
+    assert.equal((await view(r)).length, before)
+  })
+})
+
+test('switched off while the agent is being answered, nothing is pressed', { skip }, (t) => rig(t, false, async (r) => {
+  wants(r, 'git status', await on(r, false))
+  let go!: () => void
+  r.knobs.hold = new Promise((done) => { go = done })
+  const answer = chooses(r)
+  await until(t, async () => (await view(r)).length === 1)
+  await r.call('blue.machineAuto', false)
+  go()
+  assert.equal((await answer).isError, true)
+  assert.deepEqual(r.did('choose'), [])
+}))
+
+test('the phone switches it on when it may lead the computer, and off always', { skip }, (t) => rig(t, false, async (r) => {
+  await phoned(t, r)
+  command(r, 1, 'on')
+  assert.match((await acked(t, r, 1)).error!, /Telefonról is irányíthatja/)
+  await r.call('blue.machinePhone', true)
+  command(r, 2, 'on')
+  assert.equal((await acked(t, r, 2)).ok, true)
+  assert.equal((await r.state()).machineAuto, true)
+  await until(t, () => r.phone.state?.permissions?.auto === true)
+  await r.call('blue.machinePhone', false)
+  command(r, 3, 'off')
+  assert.equal((await acked(t, r, 3)).ok, true)
+  assert.equal((await r.state()).machineAuto, false)
+  await r.call('blue.machine', false, false)
+  command(r, 4, 'on')
+  assert.match((await acked(t, r, 4)).error!, /Egész gép/)
+  command(r, 5, 'off')
+  assert.equal((await acked(t, r, 5)).ok, true)
+  assert.equal((await r.state()).machineAuto, false)
+  await r.call('blue.phone', false)
+}))
+
+test('`blue auto on` waits for the yes on the phone; off works at once; no tool of BLUE switches it', { skip }, (t) => rig(t, true, async (r) => {
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  assert.equal((await socket(r, 'POST', '/auto?to=on')).code, 400) // no phone is linked
+  await phoned(t, r)
+  assert.equal((await socket(r, 'POST', '/auto?to=on')).code, 200)
+  await until(t, () => r.phone.state!.asks.length === 1)
+  const [ask] = r.phone.state!.asks
+  assert.deepEqual([ask!.title, ask!.risk, (await r.state()).machineAuto], ['Bekapcsolod az Automata módot?', 'high', false])
+  assert.match((await socket(r, 'GET', '/auto')).text, /mód: ki\nJóváhagyásra vár/)
+  r.knobs.inbox.push({ id: id(9), kind: 'answer', text: 'yes', shop: null, ask: ask!.id })
+  await until(t, async () => (await r.state()).machineAuto)
+  assert.deepEqual([(await r.state()).machineTerminal, (await r.state()).machinePhone], [false, false])
+  assert.equal((await socket(r, 'POST', '/auto?to=off')).code, 200)
+  assert.equal((await r.state()).machineAuto, false)
+  // Off also takes a question back that still waits; one a minute.
+  r.knobs.skew += 61_000
+  await socket(r, 'POST', '/auto?to=on')
+  await until(t, () => r.phone.state!.asks.length === 1)
+  await socket(r, 'POST', '/auto?to=off')
+  await until(t, () => r.phone.state!.asks.length === 0)
+  for (const name of ['blue.machineAuto', 'machineAuto', 'auto', 'set_auto']) assert.equal((await r.tool(name, { on: true, to: 'on' })).isError, true)
+  assert.equal((await r.state()).machineAuto, false)
+  await r.call('blue.phone', false)
+}))
+
+test('a run the owner has not worded asks, whatever the switch says', { skip }, async (t) => {
+  // The key the run was started with is still the one in use.
+  const account = createHash('sha256').update('haszno_kulcs').digest('hex').slice(0, 32)
+  const saved = { id: '1', goal: 'cél', createdAt: '2026-12-25T10:00:00.000Z', state: 'running', shop: 'bolt', summary: null, messages: [], survey: false, shopOnly: false, ownWords: true, sawMachine: true, draft: null, agents: [{ id: 'blue', name: 'BLUE', page: null, state: 'working', pane: '%0' }] }
+  for (const [more, free] of [[{}, 1], [{ ownWords: false }, 0], [{ scheduled: true }, 0], [{ survey: true }, 0], [{ sawShopData: true }, 0], [{ strangers: true }, 0]] as const) {
+    const port = await new Promise<number>((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)) }) })
+    await t.test(JSON.stringify(more), (t) => rig(t, false, async (r) => {
+      const dir = path.join(r.box, 'blue', 'runs', '1', 'blue')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(path.join(dir, 'activity'), 'working')
+      writeFileSync(path.join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { blue: { url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: `Bearer ${'a'.repeat(64)}` } } } }))
+      assert.equal((await r.state()).machineAuto, true)
+      await runs(r, repoIn(r))
+      assert.equal(r.did('command').length, free)
+    }, { resume: true, state: { port, account, machineTerminal: true, machineAuto: true, run: { ...saved, ...more }, keys: { blue: 'a'.repeat(64) } } }))
+  }
+})

@@ -1,15 +1,16 @@
 // A running team: tabs over one column (the conversation, what changed, the tmux panels), the asks and the composer under it.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ExternalLink, FileText, Square } from 'lucide-react'
-import type { BlueMessage, BlueRun, BlueState } from '../../types'
+import type { BlueRun, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
-import { BlueMark, moodOf, type Mood } from './BlueMark'
-import { Answer, Bubble, COLUMN, CopyAnswer, Past, Steps } from './Conversation'
+import { BlueMark, moodOf } from './BlueMark'
+import { Answer, Bubble, COLUMN, Opened, Past, Steps, Under, type Now } from './Conversation'
 import { CreditTrouble } from './Credits'
-import { clock, hasChanges, outcome, turns, whoName } from './model'
+import { Pill } from './marks'
+import { clock, hasChanges, whoName } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, ContextLine, CopyLine, Flags, IconBtn, Limit, TopBar, type OnError } from './parts'
 import { Ideas } from './Ideas'
@@ -18,6 +19,7 @@ import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot, Shots } from './Shot'
 import { Spent } from './Spent'
 import { StartCard } from './StartCard'
+import { lastClock, standing, turns } from './talk'
 import { Tidy } from './Tidy'
 import { Workflow } from './Workflow'
 
@@ -58,8 +60,12 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
     return () => { off(); window.clearTimeout(timer) }
   }, [panels, terminalId, alive]) // eslint-disable-line react-hooks/exhaustive-deps
   const count = run.messages.length
+  const stands = standing(state, run)
   const prompts = !past && alive && !unborn && !state.asks.length ? run.prompts ?? [] : []
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id, start?.id, prompts.join('\n')])
+
+  // The card of the work comes and goes under the last words: whoever reads there keeps seeing the end, whoever reads further up is left alone.
+  useEffect(() => { const el = list.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 400) el.scrollTo({ top: el.scrollHeight }) }, [stands.busy])
 
   const send = (): void => {
     if (!text.trim() || sending || !alive || unborn) return
@@ -71,10 +77,10 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const messages = finished && run.summary ? run.messages.filter((m) => !(m.from === 'blue' && m.to === 'owner' && !m.picture && m.text === run.summary)) : run.messages
   const goalShown = messages.some((m) => m.from === 'owner' && m.text === run.goal)
   const talk = turns(messages)
-  const now = unborn ? unborn.kind === 'none' || unborn.kind === 'tools' ? 'BLUE nem indult el' : 'Még nem indult el, rád vár' : !alive ? 'BLUE leállt' : state.asks.length ? 'A válaszodra vár'
-    : finished ? run.drafts ? outcome(run) : run.survey ? 'Átnézte a webshopod' : 'Kész'
-      : run.drafts ? 'Időzített feladaton dolgozik, csak vázlatot menthet' : run.survey ? 'Átnézi a webshopod, semmin nem változtat' : blue?.state === 'working' || run.ideas?.state === 'running' || run.workflow?.state === 'running' ? 'Dolgozik…' : 'Várakozik'
   const mood = alive ? moodOf(state) : 'rest'
+  /** While somebody works; since: the request it is about. */
+  const now: Now | null = stands.busy ? { sign: <BlueMark mood={mood} className="size-6" />, since: talk.at(-1)?.ask?.at ?? run.createdAt, note: stands.word === 'Dolgozik…' ? '' : stands.word } : null
+  const shopName = useShopName(run)
   const tabs: [Tab, string][] = [['chat', 'Beszélgetés'], ...(changed ? [['changes', 'Változások'] as [Tab, string]] : []), ['panels', 'Panelek']]
 
   return <>
@@ -98,30 +104,42 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
             <span>Saját terminálban is megnyithatod:</span><div className="min-w-[200px] flex-1"><CopyLine text={state.attachCommand} /></div>
           </footer>
         </section>
-          : <div ref={list} role="log" aria-label="Üzenetek" tabIndex={0} className="min-h-24 flex-1 overflow-y-auto">
+          : <div ref={list} role="log" aria-label="Üzenetek" tabIndex={0} className="relative min-h-24 flex-1 overflow-y-auto">
+            {/* relative: words only for a screen reader stay inside what scrolls, else the whole window could. */}
             <div className={cx(COLUMN, 'flex flex-col gap-6 py-8')}>
               {!goalShown && <Bubble meta="A feladat">{run.goal}</Bubble>}
+              <Opened />
               {talk.map((turn, i) => {
-                const last = i === talk.length - 1
-                const summary = last && finished ? run.summary : null
-                const answer = summary ?? turn.answers.at(-1)?.text
-                return <div key={i} className="flex flex-col gap-4">
-                  {turn.ask && <Bubble above={turn.ask.picture && turn.ask.pictures?.length ? <Shots runId={run.id} ids={[turn.ask.picture, ...turn.ask.pictures]} className="my-1 justify-end" /> : undefined} meta={<>{whoName(run, turn.ask.from)} · <time>{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
+                const last = i === talk.length - 1, summary = last && finished ? run.summary : null
+                // The card of the work in progress stands last: after an answer it begins without steps.
+                const tail = turn.parts.at(-1)
+                const parts = last && now && !(tail && 'steps' in tail) ? [...turn.parts, { steps: [] }] : turn.parts
+                return <div key={i} className="flex flex-col gap-6">
+                  {turn.ask && <Bubble above={turn.ask.picture && turn.ask.pictures?.length ? <Shots runId={run.id} ids={[turn.ask.picture, ...turn.ask.pictures]} className="justify-end" /> : undefined}
+                    meta={<><span className={turn.ask.from === 'owner' ? 'sr-only' : undefined}>{whoName(run, turn.ask.from)} · </span><time className="tabular-nums">{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
                   {turn.ask?.picture && !turn.ask.pictures?.length && <div className="ml-auto w-full max-w-[85%] sm:max-w-xs"><Shot runId={run.id} id={turn.ask.picture} caption="A képed" /></div>}
                   {turn.ask?.file && <p className="ml-auto flex max-w-[85%] items-center gap-2 text-sm text-muted-foreground"><FileText aria-hidden className="size-4 shrink-0" /><span className="min-w-0 truncate">{turn.ask.file.name}</span></p>}
-                  <article aria-label="BLUE válasza" className="flex flex-col gap-2">
-                    <Status run={run} steps={turn.steps} label={last ? now : 'Kész'} mood={last ? mood : null} />
-                    {turn.answers.map((m, j) => <div key={`${m.at}-${j}`}>{m.from !== 'blue' && <p className="text-xs text-muted-foreground">{whoName(run, m.from)}</p>}{m.picture ? <Shot runId={run.id} id={m.picture} caption={m.text} video={m.video} /> : <Answer>{m.text}</Answer>}</div>)}
+                  <article aria-label="BLUE válasza" className="flex flex-col gap-4">
+                    {parts.map((part, j) => {
+                      if ('steps' in part) return <Steps key={j} run={run} steps={part.steps} now={last && j === parts.length - 1 ? now : null} />
+                      const m = part.answer, next = parts[j + 1]
+                      return <div key={j} className="flex flex-col gap-4">
+                        <div>{m.from !== 'blue' && <p className="mb-1 text-xs text-muted-foreground">{whoName(run, m.from)}</p>}{m.picture ? <Shot runId={run.id} id={m.picture} caption={m.text} video={m.video} /> : <Answer>{m.text}</Answer>}</div>
+                        {/* Under the last of what was said together. */}
+                        {!(next && 'answer' in next) && !(j === parts.length - 1 && summary) && <Under text={m.text} time={clock(m.at)} />}
+                      </div>
+                    })}
                     {summary && <Answer>{summary}</Answer>}
-                    {(answer || (last && finished && changed)) && <div className="-ml-3 flex flex-wrap items-center gap-1">
-                      {answer && <CopyAnswer text={answer} />}
-                      {last && finished && <ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} />}
+                    {last && finished && (summary || changed) && <div className="flex flex-col gap-1">
+                      {summary && <Under text={summary} time={lastClock(run)} />}
+                      <div className="flex flex-wrap items-center gap-2 empty:hidden"><ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} /></div>
                     </div>}
-                    {last && finished && <Spent spent={run.spent} credits={run.credits} />}
+                    {last && finished && <div className="-my-2"><Spent spent={run.spent} credits={run.credits} /></div>}
+                    {last && !now && <Stands word={stands.word} tone={stands.tone} mark={<BlueMark mood={mood} className="size-5 shrink-0" />} />}
                   </article>
                 </div>
               })}
-              {!talk.length && <Status run={run} steps={[]} label={now} mood={mood} />}
+              {!talk.length && (now ? <Steps run={run} steps={[]} now={now} /> : <Stands word={stands.word} tone={stands.tone} mark={<BlueMark mood={mood} className="size-5 shrink-0" />} />)}
               {run.ideas && <Ideas key={run.ideas.startedAt} ideas={run.ideas} use={alive && !past ? (title) => { setText((now) => `${now.trimEnd()}${now.trim() && '\n'}Ezt az ötletet valósítsd meg: ${title}`); box.current?.focus() } : undefined} />}
               {run.plan && <Plan key={[run.plan.title, ...run.plan.steps.map((s) => s.name)].join('\n')} plan={run.plan} onAgent={onAgent} />}
               {run.workflow && <Workflow key={run.workflow.id} workflow={run.workflow} onStop={past ? undefined : () => void api.blue.stopWorkflow().catch(onError)} />}
@@ -129,7 +147,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                   beside an ask, whose yes is on its card. While something is written there it is paler and cannot be clicked. */}
               {prompts.length > 0 && <div role="group" aria-label="BLUE javasolt üzenetei" aria-live="off" className="flex flex-col items-end gap-2">
                 {prompts.map((p) => <button key={p} type="button" disabled={!!text.trim()} title="Az üzenetmezőbe teszi, nem küldi el" onClick={() => { setText((now) => now.trim() ? now : p); box.current?.focus() }}
-                  className="min-h-11 max-w-[85%] rounded-3xl border border-input px-4 py-2.5 text-left text-read leading-6 whitespace-pre-wrap text-muted-foreground transition-opacity duration-200 [overflow-wrap:anywhere] enabled:hover:bg-secondary enabled:hover:text-foreground disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none">{p}</button>)}
+                  className="min-h-11 max-w-[85%] rounded-[22px] border border-input px-4 py-2.5 text-left text-read leading-6 whitespace-pre-wrap text-muted-foreground transition-opacity duration-200 [overflow-wrap:anywhere] enabled:hover:bg-secondary enabled:hover:text-foreground disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none">{p}</button>)}
               </div>}
             </div>
           </div>}
@@ -141,21 +159,31 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       {/* Never on top of an ask. */}
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
       {!past && !state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}
-      {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
+      {!alive && !unborn && <p role="alert" className="rounded-2xl bg-pill-bad px-4 py-3 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <CreditTrouble state={state} onError={onError} />}
       {!past && <Limit text={state.limit} />}
       {!past && <ContextLine context={state.context} />}
       {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1} commands={() => api.blue.commands(null)}
-        placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.store?.name ?? run.shop}</span></Composer>}
+        placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{shopName}</span></Composer>}
     </div>
   </>
 }
 
-/** Where BLUE stands now, with its mark beside it; the mark's light is the sign of live work. */
-/** An earlier turn has no mark, but is the same component: steps the owner opened stay open when a new turn arrives. */
-function Status({ run, steps, label, mood }: { run: BlueRun; steps: BlueMessage[]; label: string; mood: Mood | null }) {
-  return <div className="flex items-start gap-2">
-    {mood && <BlueMark mood={mood} className={cx('size-6 shrink-0', steps.length ? 'mt-2.5' : 'mt-1')} />}
-    <div className="min-w-0 flex-1"><Steps run={run} steps={steps} label={label} /></div>
-  </div>
+/** Where BLUE stands while it does not work: the last line of the conversation, with its mark. */
+function Stands({ word, tone, mark }: { word: string; tone: 'wait' | 'bad' | 'quiet'; mark: ReactNode }) {
+  return <div className="flex min-h-8 items-center gap-2.5 text-muted-foreground">{mark}{tone === 'quiet' ? <p>{word}</p> : <Pill tone={tone}>{word}</Pill>}</div>
+}
+
+/** The run knows only the address of its webshop; until its name is known (or when nobody tells it) the address stands there. */
+function useShopName({ shop, store }: BlueRun): string | null {
+  const [name, setName] = useState<string | null>(null)
+  const ask = store ? null : shop
+  useEffect(() => {
+    setName(null)
+    if (!ask) return
+    let mounted = true
+    api.blue.shops().then((list) => { if (mounted) setName(list.find((s) => s.slug === ask)?.name ?? null) }, () => undefined)
+    return () => { mounted = false }
+  }, [ask])
+  return store?.name ?? name ?? shop
 }

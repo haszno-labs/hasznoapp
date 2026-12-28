@@ -4,9 +4,9 @@ import type { BlueState } from './types'
 
 export const LEVELS = ['look', 'ask', 'free'] as const
 export type BlueLevel = (typeof LEVELS)[number]
-export type Switches = Pick<BlueState, 'looksOnly' | 'machine' | 'machineFree' | 'machineTerminal' | 'machineAccounts' | 'machineAnswers' | 'machinePhone' | 'machinePhoneWords' | 'machinePhonePicks'>
+export type Switches = Pick<BlueState, 'looksOnly' | 'machine' | 'machineFree' | 'machineTerminal' | 'machineAuto' | 'machineAccounts' | 'machineAnswers' | 'machinePhone' | 'machinePhoneWords' | 'machinePhonePicks'>
 
-const OFF: Switches = { looksOnly: false, machine: false, machineFree: false, machineTerminal: false, machineAccounts: false, machineAnswers: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false }
+const OFF: Switches = { looksOnly: false, machine: false, machineFree: false, machineTerminal: false, machineAuto: false, machineAccounts: false, machineAnswers: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false }
 export const LEVEL_SWITCHES: Readonly<Record<BlueLevel, Switches>> = {
   look: { ...OFF, looksOnly: true },
   // What a new user has.
@@ -34,8 +34,9 @@ export const STAYS = 'Nem változik: a telefonos elérés, a reggeli átnézés,
 const ROWS: readonly { key: keyof Switches; name: string; on: string; off: string }[] = [
   { key: 'looksOnly', name: 'Csak nézhet', on: 'Vázlatot sem ment, csapatot nem indít, és módosítást sem kér. Az időzített feladatai is csak körülnéznek.', off: 'A webshop vázlatába dolgozhat, csapatot indíthat, és módosítást kérhet tőled.' },
   { key: 'machine', name: 'Egész gép', on: 'Látja a géped Claude- és Codex-paneleit, üzenhet nekik, és újat indíthat.', off: 'A géped többi ügynökét nem látja, és nem éri el.' },
-  { key: 'machineFree', name: 'Kérdezés nélkül irányíthat', on: 'Magától indít külön munkafában, megállít és üzen. Skillnél, telefonos üzenet, bolti adat és terv után így is kérdez.', off: 'Minden indítást, megállítást és üzenetet te hagysz jóvá.' },
-  { key: 'machineTerminal', name: 'Terminált is használhat', on: 'Látja a terminálablakaidat, és parancsot kérhet. Mindegyiket te hagyod jóvá.', off: 'A terminálablakaidat nem látja, parancsot nem kérhet.' },
+  { key: 'machineFree', name: 'Kérdezés nélkül irányíthat', on: 'Magától indít külön munkafában, megállít és üzen. Skillnél, telefonos üzenet, bolti adat és terv után így is kérdez. Az ügynökök is csak a legsúlyosabb parancsok előtt állnak meg.', off: 'Minden indítást, megállítást és üzenetet te hagysz jóvá.' },
+  { key: 'machineTerminal', name: 'Terminált is használhat', on: 'Látja a terminálablakaidat, és parancsot kérhet. Mindegyiket te hagyod jóvá, hacsak az Automata mód át nem engedi.', off: 'A terminálablakaidat nem látja, parancsot nem kérhet.' },
+  { key: 'machineAuto', name: 'Automata mód', on: 'Kérdezés nélkül lefut az a parancs és engedélykérés, amiben az app semmi veszélyeset nem talált, telefonos feladatnál is. Minden más kérdez.', off: 'Minden parancsot és engedélykérést te hagysz jóvá.' },
   { key: 'machineAccounts', name: 'Másik Claude-fiókodat is használhatja', on: 'Ha fogytán a keret, kérdezés nélkül másik fiókoddal indít.', off: 'Másik fiókodhoz a te igened kell.' },
   { key: 'machineAnswers', name: 'Válaszol az ügynökök kérdéseire', on: 'Egy perc után helyetted felel, a céljaid szerint.', off: 'Az ügynökeid kérdései rád várnak.' },
   { key: 'machinePhone', name: 'Telefonról is irányíthatja a gépet', on: 'A telefonos üzeneteid után is látja és vezeti a gépedet.', off: 'Telefonos üzenet után a gépedhez nem nyúl.' },
@@ -49,6 +50,8 @@ export const rowsOf = (now: Switches, level: BlueLevel): LevelRow[] => ROWS.map(
   const next = LEVEL_SWITCHES[level][key], changes = now[key] !== next
   return { key, name, on: next, text: next ? on : off, changes, more: changes && next === (key !== 'looksOnly') }
 })
+/** One switch alone, turned on: for the second yes to it. */
+export const rowOn = (key: keyof Switches): LevelRow[] => ROWS.filter((r) => r.key === key).map(({ name, on }) => ({ key, name, on: true, text: on, changes: true, more: true }))
 /** One thing more is enough: then a second yes is asked, whatever else the level takes away. */
 export const raises = (now: Switches, level: BlueLevel): boolean => rowsOf(now, level).some((r) => r.more)
-export const switchesOf = (s: Switches): Switches => ({ looksOnly: s.looksOnly, machine: s.machine, machineFree: s.machineFree, machineTerminal: s.machineTerminal, machineAccounts: s.machineAccounts, machineAnswers: s.machineAnswers, machinePhone: s.machinePhone, machinePhoneWords: s.machinePhoneWords, machinePhonePicks: s.machinePhonePicks })
+export const switchesOf = (s: Switches): Switches => ({ looksOnly: s.looksOnly, machine: s.machine, machineFree: s.machineFree, machineTerminal: s.machineTerminal, machineAuto: s.machineAuto, machineAccounts: s.machineAccounts, machineAnswers: s.machineAnswers, machinePhone: s.machinePhone, machinePhoneWords: s.machinePhoneWords, machinePhonePicks: s.machinePhonePicks })

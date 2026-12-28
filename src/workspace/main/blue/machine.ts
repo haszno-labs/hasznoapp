@@ -2,7 +2,7 @@
 // It looks, passes messages on, opens new panels and stops them. It answers a question only with the one key it was told,
 // and closes only what BLUE itself opened. No flag here skips a permission.
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { freemem, homedir } from 'node:os'
 import * as path from 'node:path'
@@ -16,7 +16,7 @@ import { hideSecrets } from './hide'
 import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
 import { typeSlash, type SlashTo } from './slash'
-import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
+import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, openRequest, OUT_OF_SIGHT, steady, surePart, TOP, wants } from './waiting'
 import { as, because, FCC, whyOf } from './sent'
 
 export { hideSecrets }
@@ -79,14 +79,19 @@ export interface Machine extends Shells {
   slash(to: SlashTo, name: string, args: string, alive: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
   open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
-  /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then. */
-  interrupt(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
+  /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then.
+   *  At an open permission or choice it presses nothing, unless `request` is the mark of that very one: then the Escape refuses
+   *  it, and this is done only when it has left the screen and the input line is there again. */
+  interrupt(id: string, still?: (now: MachineAgent) => boolean, request?: string): Promise<void>
+  /** The open permission or choice of a panel, also one that prompt() does not show: a mark that tells it from any other, and
+   *  what prompt() says of it. Null when none stands there for certain; throws when an Escape would not just refuse it. */
+  request(id: string): Promise<{ mark: string; prompt: Prompt | null } | null>
   /** Stops an fcc-worker that runs or waits for its turn; what it has done so far stays. Only the owner's own button leads here. */
   stopWorker(id: string, still?: (now: MachineAgent) => boolean): Promise<void>
   /** The open choice of a panel that stands before a prompt: its text and options, or null. `blocked`: also what auto mode has
    *  blocked and only its owner may run (parseBlocked); never for BLUE's own tools. */
   prompt(id: string, blocked?: boolean): Promise<Prompt | null>
-  /** Presses the key of one option, only while exactly the same prompt is still on the screen. `still` as for interrupt. `blocked`:
+  /** Presses the key of one option, only while exactly the same prompt is still on the screen (its countdown aside). `still` as for interrupt. `blocked`:
    *  the prompt was auto mode's own question; without it that one is never answered, whatever its words. */
   choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean, blocked?: boolean): Promise<void>
   /** Closes a panel BLUE itself opened; any other one is refused. */
@@ -112,7 +117,7 @@ export class PanelLeft extends Error {
   constructor(message: string, readonly id: string, readonly unsure = false) { super(message) }
 }
 /** Nobody can say whether the words arrived; anything else that send() and open() throw means they did not. */
-export const notSure = (err: unknown): boolean => ['unsure', 'mailed'].includes(whyOf(err) ?? '') || err instanceof NotSure || (err instanceof PanelLeft && err.unsure)
+export const notSure = (err: unknown): boolean => ['unsure', 'mailed', 'blind'].includes(whyOf(err) ?? '') || err instanceof NotSure || (err instanceof PanelLeft && err.unsure)
 
 /** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
  *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */
@@ -553,6 +558,37 @@ export function createMachine(deps: MachineDeps): Machine {
     return parsePrompt(screen, kind) ?? (blocked ? parseBlocked(screen) : null)
   }
 
+  /** What stands open there, with its beginning above the screen too: a long command does not fit on it. */
+  async function requestOn(id: string): Promise<{ mark: string | null; cancels: boolean; screen: string }> {
+    const { server, pane } = split(id)
+    const screen = await tmux(server, ['capture-pane', '-p', '-J', '-S', '-1000', '-t', pane]), open = openRequest(screen)
+    return { mark: open && createHash('sha256').update(open.text).digest('hex'), cancels: open?.cancels === true, screen }
+  }
+  const LEAVES = 'Nobody can say that an Escape would only refuse this request: it may end the program. Only its owner answers it, in the panel.'
+  /** One Escape for the request with that mark, and never another key. */
+  async function refuse(agent: MachineAgent & { kind: 'claude' | 'codex' }, mark: string, still: (now: MachineAgent) => boolean): Promise<void> {
+    const { server, pane } = split(agent.id)
+    // The last look before the key: the same agent, and the same request.
+    const [now, open] = await Promise.all([find(agent.id), requestOn(agent.id).catch(as('unseen'))])
+    if (now.kind !== agent.kind || now.pid !== agent.pid) throw because('gone', new Error('Another agent runs in that panel now.'))
+    if (open.mark !== mark) throw because('other', new Error('That request is not on the screen any more, or it has changed. Nothing was pressed. Look at list_machine again.'))
+    if (!open.cancels) throw because('leaves', new Error(LEAVES))
+    if (!still(now)) throw because('stopped', new Error(STOPPED))
+    await tmux(server, ['send-keys', '-t', pane, 'Escape']).catch(as('blind'))
+    const until = Date.now() + ANSWER_WAIT
+    for (let gone = 0; gone < 2;) {
+      await pause(150)
+      const after = await requestOn(agent.id).catch(as('blind'))
+      // Gone, and a message can be written there again.
+      gone = after.mark === null && inputText(agent.kind, after.screen) !== null ? gone + 1 : 0
+      if (gone || Date.now() < until) continue
+      if (after.mark === mark) throw because('stands', new NotTaken('The Escape was pressed, but the request still stands there.'))
+      if (after.mark) throw because('next', new NotTaken('That request was refused, but the agent has opened another one at once. Look at list_machine again.'))
+      throw because('blind', new NotTaken('The Escape was pressed, but it cannot be seen what became of the request. Read its panel.'))
+    }
+    if ((await find(agent.id).catch(() => null))?.pid !== agent.pid) throw because('blind', new NotTaken('The Escape was pressed, but that agent does not run there any more.'))
+  }
+
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => inTurnOf('', work)
   /** `id` as the list has it, so one panel has one turn. */
   const inPanel = <T>(id: string, work: () => Promise<T>): Promise<T> => inTurnOf(`${dir} ${id}`, work)
@@ -804,16 +840,33 @@ export function createMachine(deps: MachineDeps): Machine {
       // The task is given: a look that fails now is no failed start.
       return find(id).then(withState).catch((): MachineAgent => ({ id, kind, title: cleanName(name) || kind, where: '', folder: cwd, state: 'unknown', ...(owners ? {} : { own: true as const }) }))
     },
-    interrupt: (id, still = () => true) => inPanel(id, async () => {
+    async request(id) {
+      const { kind } = await findPanel(id)
+      const before = await requestOn(id).catch(as('unseen'))
+      if (!before.mark) return null
+      if (!before.cancels) throw because('leaves', new Error(LEAVES))
+      const prompt = await promptOf(id, kind, false).catch(as('unseen'))
+      // Both are of one and the same request.
+      return (await requestOn(id).catch(as('unseen'))).mark === before.mark ? { mark: before.mark, prompt } : null
+    },
+    interrupt: (id, still = () => true, request) => inPanel(id, async () => {
       const agent = await findPanel(id)
       const { server, pane } = split(id)
       if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
-      if ((await lookAt(agent)).state !== 'working') throw because('idle', new Error('It is not working right now; there is nothing to stop.'))
+      if (request !== undefined) return refuse(agent, request, still)
+      const { state } = await lookAt(agent)
+      const asking = (): Error => because('asking', new Error('It stands at an open permission or choice now. Nothing was pressed. Look at list_machine again.'))
+      if (state === 'permission') throw asking()
+      if (state === 'question') throw because('waits', new Error('It is not working right now: it has finished and waits for the words of its owner. There is nothing to stop.'))
+      if (state !== 'working') throw because('idle', new Error('It is not working right now; there is nothing to stop.'))
       if (!still(agent)) throw new Error(STOPPED)
       const screen = (): Promise<string> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => '')
       const now = plain(await screen())
       if (agent.kind === 'claude' && !busy(now) && HELPERS.test(mainPart(now).split('\n').filter((l) => l.trim()).slice(-12).join('\n'))) throw because('idle', new Error('It has finished; only a helper of its goes on in the background, and that can be stopped at the computer alone.'))
-      const empty = agent.kind === 'claude' && inputText('claude', await screen()) === ''
+      const last = await screen()
+      // Asked for in this very moment: the yes was not for refusing that.
+      if (wants(plain(last))?.kind === 'permission') throw asking()
+      const empty = agent.kind === 'claude' && inputText('claude', last) === ''
       await tmux(server, ['send-keys', '-t', pane, 'Escape']).catch(as('unsure'))
       if (!empty) return
       // Stopped before its first word, Claude Code puts the message back into its input line. What the app itself typed there
@@ -842,14 +895,14 @@ export function createMachine(deps: MachineDeps): Machine {
       const { server, pane } = split(id)
       if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
       const now = await promptOf(id, agent.kind, blocked).catch(as('unseen'))
-      if (!now || now.text !== text || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
+      if (!now || steady(now.text) !== steady(text) || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
       if (!now.options.some((o) => o.key === key)) throw because('changed', new Error('There is no such option in this question.'))
       if (!still(agent)) throw because('stopped', new Error(STOPPED))
       if (now.blocked) {
         if (key !== RUN_ONCE) return
         await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o']).catch(as('unsure'))
         const there = (): Promise<Prompt | null> => promptOf(id, agent.kind, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
-        for (const until = Date.now() + ANSWER_WAIT; (await there())?.text === text;) {
+        for (const until = Date.now() + ANSWER_WAIT; steady((await there())?.text ?? '') === steady(text);) {
           if (Date.now() >= until) throw new NotTaken('The question still stands there.')
           await new Promise((done) => setTimeout(done, 150))
         }

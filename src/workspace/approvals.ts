@@ -5,7 +5,7 @@ import type { BlueAsk } from './types'
 /** waiting: nobody has answered yet. gone: it was taken back before an answer (the run ended, a switch went off). free: nothing was asked. */
 export type ApprovalAnswer = 'waiting' | 'yes' | 'no' | 'expired' | 'gone' | 'free'
 /** Where the answer came from; of what was not asked, what allowed it. */
-export type ApprovalFrom = 'computer' | 'phone' | 'schedule' | 'machine' | 'switch' | 'answers' | 'rule' | 'plan' | 'fix'
+export type ApprovalFrom = 'computer' | 'phone' | 'schedule' | 'machine' | 'switch' | 'answers' | 'rule' | 'plan' | 'fix' | 'auto'
 /** started: written before anything happens, so it is what a crash leaves behind; the next start turns it into unknown. */
 export type ApprovalOutcome = 'started' | 'later' | 'done' | 'failed' | 'unsure' | 'queued' | 'dry' | 'dropped' | 'undone' | 'unknown'
 export interface BlueApproval {
@@ -26,6 +26,9 @@ export const LOST = 'Nem vonható vissza', WATCH = 'Figyelem', UNCHECKED = 'Nem 
 
 export type Card = Pick<BlueApproval, 'title' | 'why' | 'details' | 'after'>
 
+/** The title of a stop at an open request begins with it: its yes refuses that request. */
+export const REFUSE = 'Nyitott kérés elutasítása'
+
 /** What happens after a yes, in one sentence. */
 export function afterYes(ask: BlueAsk): string {
   if (ask.kind === 'message') return `Ha igent mondasz, BLUE elküldi ezt az üzenetet neki: „${ask.to}”.`
@@ -36,6 +39,7 @@ export function afterYes(ask: BlueAsk): string {
     return (ask.phases?.length ?? 0) > 1 ? `Ha igent mondasz, elindul az első fázis, utána magától a többi: összesen ${n} ügynök.` : `Ha igent mondasz, mind a ${n} ügynök elindul egyszerre.`
   }
   if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
+  if (ask.action === 'interrupt' && ask.title.startsWith(`${REFUSE}: `)) return 'Ha igent mondasz, BLUE elutasítja ezt az egy nyitott kérést: amit az ügynök kért, nem történik meg, amit eddig csinált, az megmarad.'
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'
   if (ask.action === 'close' && ask.title.startsWith('Munkamenet törlése: ')) return 'Ha igent mondasz, BLUE törli ezt a munkafát a gépedről.'
   if (ask.action === 'close') return 'Ha igent mondasz, BLUE bezárja ezt a panelt.'
@@ -61,7 +65,7 @@ export const ANSWER_WORD: Record<ApprovalAnswer, string> = {
   waiting: 'Rád vár', yes: 'Igent mondtál', no: 'Nemet mondtál', expired: 'Lejárt válasz nélkül', gone: 'Válasz előtt lekerült', free: 'Kérdés nélkül ment'
 }
 export const FROM_WORD: Record<ApprovalFrom, string> = {
-  computer: 'a gépnél', phone: 'a telefonról', schedule: 'az időzített feladat engedélyével', machine: 'az „Egész gép” kapcsolóddal', switch: 'a „Kérdezés nélkül irányíthat” kapcsolóddal', answers: 'a „Válaszol az ügynökök kérdéseire” kapcsolóddal', rule: 'a „többé ne kérdezd” engedélyeddel', plan: 'a jóváhagyott terv részeként', fix: 'a „Javítás BLUE-val” koppintásoddal'
+  computer: 'a gépnél', phone: 'a telefonról', schedule: 'az időzített feladat engedélyével', machine: 'az „Egész gép” kapcsolóddal', switch: 'a „Kérdezés nélkül irányíthat” kapcsolóddal', auto: 'az Automata móddal', answers: 'a „Válaszol az ügynökök kérdéseire” kapcsolóddal', rule: 'a „többé ne kérdezd” engedélyeddel', plan: 'a jóváhagyott terv részeként', fix: 'a „Javítás BLUE-val” koppintásoddal'
 }
 export const OUTCOME_WORD: Record<ApprovalOutcome, string> = {
   started: 'Folyamatban', later: 'Sorban áll, a panel foglalt', done: 'Megtörtént', failed: 'Nem sikerült', unsure: 'Nem biztos, hogy megtörtént', queued: 'A Haszno Jóváhagyás oldalán vár rád',

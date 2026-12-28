@@ -66,7 +66,7 @@ const STRICTER: { [K in keyof Settings]?: (file: Settings[K], here: Settings[K])
 const POWERS = {
   daily: ['Reggeli átnézés', (b) => b.daily], phone: ['Telefonról is elérhető', (b) => b.phone.on], machine: ['Egész gép', (b) => b.machine],
   machineFree: ['Kérdezés nélkül irányíthat', (b) => b.machineFree], machineAccounts: ['Másik Claude-fiókodat is használhatja kérdezés nélkül', (b) => b.machineAccounts],
-  machineAnswers: ['Válaszol az ügynökök kérdéseire', (b) => b.machineAnswers], machineTerminal: ['Terminált is használhat', (b) => b.machineTerminal],
+  machineAnswers: ['Válaszol az ügynökök kérdéseire', (b) => b.machineAnswers], machineTerminal: ['Terminált is használhat', (b) => b.machineTerminal], machineAuto: ['Automata mód', (b) => b.machineAuto],
   machinePhone: ['Telefonról is irányíthatja a gépet', (b) => b.machinePhone], machinePhoneWords: ['A telefonon BLUE válaszai is olvashatók', (b) => b.machinePhoneWords],
   machinePhonePicks: ['Telefonról engedélyt is adhatok', (b) => b.machinePhonePicks]
 } satisfies Record<string, [string, (b: BlueState) => boolean]>
@@ -77,7 +77,7 @@ const LOOKS = 'looksOnly' as const
 type Power = keyof typeof POWERS | keyof typeof TOLD | typeof LOOKS
 const POWER_NAMES = Object.keys(POWERS) as (keyof typeof POWERS)[]
 const TOLD_NAMES = Object.keys(TOLD) as (keyof typeof TOLD)[]
-const NO_SWITCH: Switches = { looksOnly: false, machine: false, machineFree: false, machineTerminal: false, machineAccounts: false, machineAnswers: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false }
+const NO_SWITCH: Switches = { looksOnly: false, machine: false, machineFree: false, machineTerminal: false, machineAuto: false, machineAccounts: false, machineAnswers: false, machinePhone: false, machinePhoneWords: false, machinePhonePicks: false }
 const levelWord = (s: Switches): string => { const l = levelOf(s); return l ? LEVEL_WORD[l] : CUSTOM_WORD }
 const isTold = (p: Power): p is keyof typeof TOLD => p in TOLD
 

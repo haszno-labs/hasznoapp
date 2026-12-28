@@ -9,6 +9,8 @@ export interface Drawing {
   height: number
   /** Name → data: address. */
   pictures: Readonly<Record<string, string>>
+  /** The longest side of the finished picture; LONGEST_MAX when it says nothing. */
+  longest?: number
 }
 /** What the app saw in the finished drawing, for BLUE. wrong: such a drawing is not worth showing. */
 export interface Faults { wrong: string[]; notes: string[] }

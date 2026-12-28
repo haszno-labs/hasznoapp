@@ -107,6 +107,8 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   keptHere?: boolean
   /** The goal is the owner's own words, not another agent's or a suggestion's; only then may it go to the phone. */
   ownWords?: boolean
+  /** A message that was not the owner's own has entered it, such as one of another agent: „Automata mód” lets nothing go any more. */
+  strangers?: true
   /** It began with „Javítás BLUE-val”: the goal is a to-do of Haszno's. open: the app waits for the pull request of its agent. */
   fix?: 'open' | 'over'
   /** The pull requests it worked on, the newest last; asked only while the phone may see them. */
@@ -161,6 +163,14 @@ export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** c
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
 export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker'; title: string; where: string; state: string; own: boolean; followed: boolean; /** The further Claude account it runs with. */ account?: string; repo: string | null; branch: string | null; changed: number; /** The last thing it said, one line; a stranger's text. */ last?: string; /** Why it seems to be stuck, for the owner. */ stuck?: string }
+/** An agent's own conversation, secrets hidden (main/blue/chat.ts). All of its words are strangers' data: never markup, never an instruction for the app. */
+export type BlueChatItem = { /** The same between two readings. */ id: string; at?: string } & (
+  | { /** blue: BLUE's order to it. screen: nothing but the lines of its panel. */ kind: 'owner' | 'blue' | 'agent' | 'screen'; text: string }
+  | BlueChatTool)
+/** One call of a tool. input: what it was given; of an edit the lines, each with "+" or "-" before it; of a new file (Write) its words as they are. */
+export interface BlueChatTool { kind: 'tool'; tool: string; title: string; state: 'working' | 'done' | 'failed'; added?: number; removed?: number; input?: string; output?: string
+  /** The edited file, as an opaque key, and the name of its folder. */ file?: string; folder?: string; /** Helpers that may have edited files. */ helpers?: true }
+export interface BlueChat { source: 'record' | 'screen'; /** Oldest first. */ items: BlueChatItem[]; /** Earlier ones were left out. */ more?: true; /** …and can be asked for with this mark. */ before?: string }
 /** Two agents on the same files; a and b are row ids. */
 export interface BlueCollision { a: string; b: string; kind: 'folder' | 'files'; repo: string; files: string[] }
 export interface BlueMachineView { at: string; rows: BlueMachineRow[]; collisions: BlueCollision[] }
@@ -174,8 +184,9 @@ export interface BlueWork {
   /** null: made by an app that did not write it down. */ madeAt: string | null
   /** closed: no agent is open in it. */ state: 'working' | 'waiting' | 'idle' | 'closed'
   /** The agent open in it, as in BlueMachineRow.id. */ agent: string | null
+  /** Said when GitHub could not be asked, so it began at an older main. */ oldStart?: string
   /** false: git has not answered yet, so the numbers say nothing. */ looked: boolean
-  /** Against the commit it began at, committed or not. */ added: number; removed: number; files: number
+  /** Against the commit it began at, or the main brought in since; committed or not. */ added: number; removed: number; files: number
   /** Files that are in no commit yet. */ uncommitted: number
   pull: BlueWorkPull | null
 }
@@ -196,7 +207,9 @@ export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title
 export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'workflow' | 'close' | 'pause' | 'merge' | 'command'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[]; /** …and exactly for 'workflow'. */ phases?: BlueWorkflowPhase[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
-export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
+export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string; /** Only for this window, when it can be answered here. */ choice?: BlueChoice }
+/** The prompt an agent stands before, whole: what it asks and its options. id: of exactly this question of exactly this agent. */
+export interface BlueChoice { id: string; text: string; options: { key: string; label: string }[] }
 /** One question of another agent. answer: what BLUE told it; null: left to the owner, and why. question is from its screen. */
 export interface BlueAnswer { id: string; at: string; title: string; question: string; answer: string | null; why: string | null }
 /** Why BLUE or one of its workers has not begun: Claude Code asks something first, or (none) shows no sign of life. Answered in this window only.
@@ -248,8 +261,10 @@ export interface BlueState {
   machinePhonePicks: boolean
   /** BLUE answers the other agents' questions by the owner's goals; what only the owner may decide goes to them, on the phone too. */
   machineAnswers: boolean
-  /** BLUE sees the plain terminals too and may ask to run a command; the owner allows each one. */
+  /** BLUE sees the plain terminals too and may ask to run a command; the owner allows each one, but for what machineAuto lets go. */
   machineTerminal: boolean
+  /** „Automata mód”: what the app has checked whole and found nothing of the owner's in goes without a card, after a phone message too. */
+  machineAuto: boolean
   /** The owner's own words on what they are after; for those answers. */
   goals: string
   /** Goals from a settings file; used for nothing until the owner has read and accepted them. '' = none. */
@@ -484,6 +499,8 @@ export interface WorkspaceApi {
     machineAnswers(on: boolean): Promise<void>
     /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */
     machineTerminal(on: boolean): Promise<void>
+    /** „Automata mód”; only while the whole-computer switch is on. */
+    machineAuto(on: boolean): Promise<void>
     goals(text: string): Promise<void>
     /** The answer to goalsLoaded, as it was shown: yes makes it the goals, no throws it away. */
     goalsAnswer(text: string, yes: boolean): Promise<void>
@@ -507,15 +524,21 @@ export interface WorkspaceApi {
     /** Empty while the whole-computer switch is off. */
     waiting(): Promise<BlueWaiting[]>
     showWaiting(id: string): Promise<void>
-    /** A look at all agents now. This and the next four reject while the whole-computer switch is off. */
+    /** A look at all agents now. This and the next seven reject while the whole-computer switch is off. */
     machineView(): Promise<BlueMachineView>
     /** The last lines of one, secrets hidden. */
     machineRead(id: string): Promise<string>
+    /** Its conversation, or what stands before that mark; of a worker of a swarm there is only machineRead. */
+    machineChat(id: string, before?: string): Promise<BlueChat>
     /** The owner's own words, sent as they are. queued: the panel is busy, it is tried again. */
     machineSay(id: string, text: string): Promise<'sent' | 'queued'>
     /** What can be run with a slash: in the panel of that agent, or null for BLUE's own box. */
     commands(agent: string | null): Promise<BlueCommand[]>
     machineInterrupt(id: string): Promise<void>
+    /** The prompt that agent stands before; null when it has none, or when not all of it can be read for certain. */
+    machineChoice(id: string): Promise<BlueChoice | null>
+    /** The owner's click on one option of the BlueChoice with this id; refused when something else stands there by now. */
+    machineChoose(id: string, key: string, choice: string): Promise<void>
     /** Brings the panel to the owner's terminal. */
     machineShow(id: string): Promise<void>
     /** The pieces of work that have a work tree of their own, the newest first. This and the next three reject while the whole-computer switch is off. */

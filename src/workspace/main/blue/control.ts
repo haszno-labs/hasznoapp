@@ -86,6 +86,9 @@ export interface ControlHandlers {
   /** The same for the terminals. */
   terminal(): string
   setTerminal(to: 'on' | 'off'): Promise<string>
+  /** …and for „Automata mód”. */
+  auto(): string
+  setAuto(to: 'on' | 'off'): Promise<string>
   /** Which browser spaces wait for the owner's sign-in (login.ts), in words. */
   logins(): string
   /** An agent says that its space waits for the owner, or that it does not any more. */
@@ -158,12 +161,14 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
       }
       if (req.method === 'GET' && url.pathname === '/phone') return send(200, handlers.phone())
       if (req.method === 'GET' && url.pathname === '/terminal') return send(200, handlers.terminal())
+      if (req.method === 'GET' && url.pathname === '/auto') return send(200, handlers.auto())
       if (req.method === 'GET' && url.pathname === '/login') return send(200, handlers.logins())
       const what = url.searchParams.get('what'), space = url.searchParams.get('space') ?? '', from = url.searchParams.get('from') ?? ''
       if (req.method === 'POST' && url.pathname === '/login' && /^\d{1,9}$/.test(space) && (what === 'login' || what === 'code' || what === 'done')) return send(200, await handlers.login(Number(space), what, /^[\w.-]{1,80}:\d{1,9}$/.test(from) ? `tmux:${from.replace(':', ':%')}` : null))
       const to = url.searchParams.get('to')
       if (req.method === 'POST' && url.pathname === '/phone' && (to === 'on' || to === 'off')) return send(200, await handlers.setPhone(to))
       if (req.method === 'POST' && url.pathname === '/terminal' && (to === 'on' || to === 'off')) return send(200, await handlers.setTerminal(to))
+      if (req.method === 'POST' && url.pathname === '/auto' && (to === 'on' || to === 'off')) return send(200, await handlers.setAuto(to))
       send(404, 'Ismeretlen kérés.')
     })().catch((err: unknown) => {
       log('blue: control', err)

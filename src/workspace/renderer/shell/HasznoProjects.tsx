@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Download, Link2, LoaderCircle, Plus } from 'lucide-react'
+import { Download, Link2, Plus } from 'lucide-react'
 import type { HasznoRepos } from '../../types'
 import { api } from '../api'
+import { Btn } from '../blue/parts'
+import { Turning } from '../blue/marks'
 import { Button } from './ui'
 
 const AGAIN_MS = 60_000
@@ -50,7 +52,7 @@ export function useHasznoProjects(count: number | null, onAdded: () => Promise<v
 
 export function HasznoProjects({ found, busy, add, empty }: ReturnType<typeof useHasznoProjects> & { empty?: boolean }) {
   // Right after the last project was taken off, the old answer has nothing to show yet.
-  if (!found || (found.state === 'ok' && found.linked !== 0 && found.repos.length === 0)) return empty ? <p role="status" className="mt-4 flex w-full items-center justify-center gap-2 text-muted-foreground"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />Webshopprojektek keresése a Hasznóban…</p> : null
+  if (!found || (found.state === 'ok' && found.linked !== 0 && found.repos.length === 0)) return empty ? <p role="status" className="mt-4 flex w-full items-center justify-center gap-2 text-muted-foreground"><Turning className="size-4" />Webshopprojektek keresése a Hasznóban…</p> : null
   if (found.repos.length === 0) {
     if (!empty) return null
     const text = found.state === 'signed-out' ? 'Jelentkezz be a Haszno ablakában, és a webshopjaid projektjei itt maguktól megjelennek.'
@@ -59,21 +61,21 @@ export function HasznoProjects({ found, busy, add, empty }: ReturnType<typeof us
           : 'Még nincs GitHub-tároló kötve a webshopjaidhoz a Hasznóban.'
     return <div className="mt-4 flex w-full max-w-sm flex-col items-center gap-3 text-center text-muted-foreground">
       <p>{text}</p>
-      {found.state === 'ok' && <Button onClick={() => void api.projects.linkHaszno()}><Link2 />Összekötés a Hasznóban</Button>}
+      {found.state === 'ok' && <Btn onClick={() => void api.projects.linkHaszno()}><Link2 />Összekötés a Hasznóban</Btn>}
     </div>
   }
-  return <section aria-label="Webshopjaid a Hasznóból" className={empty ? 'mt-4 w-full max-w-sm rounded-lg border border-border p-2 text-left' : 'mt-1 border-t border-border pt-2'}>
+  return <section aria-label="Webshopjaid a Hasznóból" className={empty ? 'mt-4 w-full max-w-sm rounded-2xl bg-card p-3 text-left ring-1 ring-border' : 'mt-1 border-t border-border pt-2'}>
     <header className="flex h-8 items-center gap-2 pl-1.5">
       <h3 className="min-w-0 flex-1 truncate font-medium text-muted-foreground">Webshopjaid a Hasznóból</h3>
-      {found.repos.length > 1 && <Button disabled={busy !== null} className="h-7 px-2 disabled:opacity-60" onClick={() => void add(found.repos.map((r) => r.fullName))}>Mind</Button>}
+      {found.repos.length > 1 && <Button disabled={busy !== null} className="h-7! rounded-full! bg-foreground/10! px-3 hover:bg-foreground/15! disabled:opacity-60" onClick={() => void add(found.repos.map((r) => r.fullName))}>Mind</Button>}
     </header>
     <ul>
       {found.repos.map(({ fullName, here }) => {
         const label = `${fullName} ${here ? 'hozzáadása' : 'letöltése'}${busy === fullName ? ' folyamatban' : ''}`
         return <li key={fullName} className="flex h-9 items-center gap-2 pl-1.5">
           <span className="min-w-0 flex-1 truncate" title={fullName}>{fullName.split('/')[1]}</span>
-          <Button disabled={busy !== null} aria-label={label} title={label} className="h-7 px-2 disabled:opacity-60" onClick={() => void add([fullName])}>
-            {busy === fullName ? <><LoaderCircle className="animate-spin motion-reduce:animate-none" />{here ? 'Hozzáadás…' : 'Letöltés…'}</>
+          <Button disabled={busy !== null} aria-label={label} title={label} className="h-7! rounded-full! bg-foreground/10! px-3 hover:bg-foreground/15! disabled:opacity-60" onClick={() => void add([fullName])}>
+            {busy === fullName ? <><Turning className="size-4" />{here ? 'Hozzáadás…' : 'Letöltés…'}</>
               : here ? <><Plus />Hozzáadás</> : <><Download />Letöltés</>}
           </Button>
         </li>

@@ -30,11 +30,13 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
     setPhone: async (to: 'on' | 'off') => { asked.push([`phone ${to}`, null]); return 'Rendben.' },
     terminal: () => 'Terminált is használhat: ki',
     setTerminal: async (to: 'on' | 'off') => { asked.push([`terminal ${to}`, null]); return 'Rendben.' },
+    auto: () => 'Automata mód: ki',
+    setAuto: async (to: 'on' | 'off') => { asked.push([`auto ${to}`, null]); return 'Rendben.' },
     logins: () => 'Egyetlen felület sem vár belépésre.',
     login: async (space: number, what: string, from: string | null) => { asked.push([`login ${space} ${what}`, from]); return 'Rendben.' }
   }
   const blue = (...args: string[]): Promise<{ code: number; out: string; err: string }> => new Promise((resolve) => {
-    execFile('sh', [script, ...args], { env: { PATH: process.env.PATH, HASZNO_BLUE_SOCKET: file } }, (e, out, err) => resolve({ code: e ? Number(e.code) : 0, out, err }))
+    execFile('sh', [script, ...args], { env: { PATH: process.env.PATH, HOME: dir, HASZNO_BLUE_SOCKET: file } }, (e, out, err) => resolve({ code: e ? Number(e.code) : 0, out, err }))
   })
   try {
     assert.equal((await blue('status')).code, 3)
@@ -52,6 +54,8 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       assert.equal((await blue('plan')).code, 2)
       status = { ...status, state: 'running', steps: [{ name: 'Egy', state: 'working' }, { name: 'Kettő', state: 'waiting' }] }
       assert.match((await blue('status')).out, /- terv, Egy: dolgozik\n- terv, Kettő: sorra vár/)
+      assert.equal((await blue('test npm test')).code, 0)
+      assert.deepEqual(asked.at(-1), ['test npm test', null])
       assert.deepEqual(await blue('rossz'), { code: 1, out: '', err: 'BLUE-nak írási jogú Haszno-kulcs kell.\n' })
       assert.equal((await blue('--wiat', 'x')).code, 2)
       status = { ...status, state: 'waiting', lastToOwner: 'Melyik legyen?' }
@@ -63,12 +67,14 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       assert.equal((await blue('terminal')).out, 'Terminált is használhat: ki\n')
       assert.equal((await blue('terminal', 'on')).out, 'Rendben.\n')
       assert.deepEqual([asked.at(-1), (await blue('terminal', 'yes')).code], [['terminal on', null], 2])
+      assert.equal((await blue('auto')).out, 'Automata mód: ki\n')
+      assert.deepEqual([(await blue('auto', 'on')).out, asked.at(-1), (await blue('auto', 'off')).out, asked.at(-1), (await blue('auto', 'yes')).code], ['Rendben.\n', ['auto on', null], 'Rendben.\n', ['auto off', null], 2])
       assert.equal((await blue('login')).out, 'Egyetlen felület sem vár belépésre.\n')
       for (const [args, what] of [[['12'], 'login'], [['12', '--kod'], 'code'], [['12', '--kesz'], 'done']] as const) {
         assert.equal((await blue('login', ...args)).code, 0)
         assert.deepEqual(asked.at(-1), [`login 12 ${what}`, null])
       }
-      await new Promise<void>((done) => execFile('sh', [script, 'login', '12'], { env: { PATH: process.env.PATH, HASZNO_BLUE_SOCKET: file, TMUX: '/tmp/tmux-1000/munka,12,0', TMUX_PANE: '%7' } }, () => done()))
+      await new Promise<void>((done) => execFile('sh', [script, 'login', '12'], { env: { PATH: process.env.PATH, HOME: dir, HASZNO_BLUE_SOCKET: file, TMUX: '/tmp/tmux-1000/munka,12,0', TMUX_PANE: '%7' } }, () => done()))
       assert.deepEqual(asked.at(-1), ['login 12 login', 'tmux:munka:%7'])
       for (const args of [['x1'], ['12', '--mas'], ['12', '--kod', '--kesz'], ['']]) assert.equal((await blue('login', ...args)).code, 2)
       const fromPage = await new Promise<number | undefined>((resolve) => request({ socketPath: file, path: '/stop', method: 'POST', headers: { origin: 'https://haszno.com' } }, (r) => { r.resume(); resolve(r.statusCode) }).end())

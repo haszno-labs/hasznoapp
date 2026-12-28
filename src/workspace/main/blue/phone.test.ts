@@ -764,6 +764,58 @@ test('the first change goes at once, the ones after it together, at most one syn
   assert.deepEqual([t.sent.length, t.sent[3].body.state?.goal], [4, 'cél 19'])
 })
 
+test('what waits for the owner goes at once also while no phone looks, once each time, and nothing else does', async () => {
+  const t = rig()
+  t.respond = () => answer([], 20)
+  await t.on()
+  await t.pass(5000)
+  t.goal = 'más'
+  t.phone.poke()
+  await t.pass(0)
+  assert.equal(t.sent.length, 1)
+  t.goal = 'kérés'
+  t.phone.poke(true)
+  await t.pass(0)
+  assert.deepEqual([t.sent.length, t.sent[1].body.state?.goal], [2, 'kérés'])
+  // Many together: still one a second at most.
+  for (let i = 0; i < 9; i++) { t.phone.poke(true); await t.pass(100) }
+  assert.equal(t.sent.length, 2)
+  await t.pass(100)
+  assert.equal(t.sent.length, 3)
+  // And no more polling than before.
+  await t.pass(19_999)
+  assert.equal(t.sent.length, 3)
+  await t.pass(1)
+  assert.equal(t.sent.length, 4)
+})
+
+test('an ask that comes while a sync is on its way is not left for the next poll, and none goes once the switch is off', async () => {
+  const t = rig()
+  let end!: () => void
+  t.respond = () => answer([], 20)
+  await t.on()
+  await t.pass(5000)
+  t.respond = () => new Promise((done) => { end = () => done(answer([], 20)) })
+  t.phone.poke(true)
+  await t.pass(200)
+  t.goal = 'kérés'
+  t.phone.poke(true)
+  t.phone.poke()
+  t.respond = () => answer([], 20)
+  end()
+  await t.pass(799)
+  assert.equal(t.sent.length, 2)
+  await t.pass(1)
+  assert.deepEqual([t.sent.length, t.sent[2].body.state?.goal], [3, 'kérés'])
+  await t.pass(5000)
+  assert.equal(t.sent.length, 3)
+  await t.phone.set(false)
+  const before = t.sent.length
+  t.phone.poke(true)
+  await t.pass(60_000)
+  assert.equal(t.sent.length, before)
+})
+
 test('without a write key nothing is asked', async () => {
   const t = rig()
   t.key = null
@@ -814,6 +866,27 @@ test('while an old and a new server answer in turn, a refused list costs nothing
   const last = t.sent.filter((s) => s.body.state).at(-1)!.body.state!
   assert.deepEqual([last.commands, last.panels?.length, last.pairsAgain], [undefined, 1, true])
   assert.ok(t.sent.length < 12)
+})
+
+test('„Automata mód” goes off at once, beside whatever is being done, and an earlier „on” does not come after it', async () => {
+  const auto = (id: string, text: string) => ({ id, kind: 'auto', text, shop: null, ask: null })
+  assert.deepEqual([parseCommand(auto(A, 'on')), parseCommand(auto(A, 'off'))], [{ id: A, kind: 'auto', text: 'on', shop: null }, { id: A, kind: 'auto', text: 'off', shop: null }])
+  for (const text of ['', 'ON', 'on ', 'true', 1]) assert.equal(parseCommand(auto(A, text as string)), null)
+  const t = rig(), at = (n: number): string => `00000000-0000-4000-8000-00000000010${n}`
+  let finish!: () => void
+  t.command = (c) => c.kind === 'say' ? new Promise<void>((done) => { finish = done }) : Promise.resolve()
+  t.respond = () => answer([say(A), auto(at(1), 'on'), auto(at(2), 'off')])
+  await t.on()
+  assert.deepEqual(t.ran.map((r) => r.id).sort(), [A, at(2)])
+  assert.equal(t.disk.find((h) => h.id === at(2))!.ok, true)
+  finish()
+  await t.pass(3000)
+  assert.deepEqual(t.ran.map((r) => r.id).sort(), [A, at(2)])
+  assert.match(t.disk.find((h) => h.id === at(1))!.error!, /újra átállítottad/)
+  // Each once, also when the server says it again; one that comes later counts.
+  t.respond = () => answer([auto(at(1), 'on'), auto(at(2), 'off'), auto(at(3), 'on')])
+  await t.pass(6000)
+  assert.deepEqual(t.ran.map((r) => r.id).sort(), [A, at(2), at(3)])
 })
 
 test('a stop overtakes what BLUE was to run, not what an agent was', async () => {
@@ -1053,7 +1126,8 @@ test('several pictures and what came beside them: a server that lacks any mix of
     stores: (s) => !!s.takesStores || !!s.store,
     takesFixes: (s) => !!s.takesFixes,
     files: (s) => !!s.takesFiles,
-    terminal: (s) => s.permissions?.terminal !== undefined
+    terminal: (s) => s.permissions?.terminal !== undefined,
+    auto: (s) => !!s.takesAuto || s.permissions?.auto !== undefined
   }
   const names = Object.keys(words)
   for (let mix = 0; mix < 2 ** names.length; mix++) {
@@ -1061,7 +1135,7 @@ test('several pictures and what came beside them: a server that lacks any mix of
     const t = rig()
     t.takesMorePictures = true
     t.takesFiles = true
-    t.more = { brain: { model: 'opus', effort: 'medium' }, takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true } }
+    t.more = { brain: { model: 'opus', effort: 'medium' }, takesAuto: true, takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true, auto: true } }
     t.messages = [{ ...sentOnes(...two), id: two[0]! }]
     const refuses = (s: Sent): boolean => !!s.body.state && lacks.some((n) => words[n]!(s.body.state!))
     t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : refuses(s) ? new Response('{}', { status: 400 }) : answer()

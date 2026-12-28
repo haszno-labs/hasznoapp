@@ -6,7 +6,7 @@ import { readSaid, SAY } from './own-page-logic'
 
 const blue = (over: Partial<BlueState> = {}): BlueState => ({ supported: true, tmux: true, claude: true, access: 'write', keyTrouble: null, ...over }) as BlueState
 const input = (over: Partial<NeedsInput> = {}): NeedsInput => ({
-  platform: 'linux', manager: 'apt-get', blue: blue(), haszno: true, claude: { version: '2.1.358', signedIn: true }, gh: { found: true, signedIn: true }, ego: true,
+  platform: 'linux', manager: 'apt-get', blue: blue(), haszno: true, claude: { version: '2.1.358', signedIn: true }, gh: { found: true, signedIn: true }, ego: true, server: true,
   adapter: { found: true, version: '0.30.0', installHint: 'npm install -g x', loginHint: 'x login' }, ads: { state: 'ready', version: '0.14.0' }, ...over
 })
 const row = (i: NeedsInput, id: string) => {
@@ -61,7 +61,14 @@ test('needs: the key, and the sign-in that comes before it', () => {
 test('needs: what BLUE starts without is never called missing', () => {
   const v = describeNeeds(input({ gh: { found: false, signedIn: null }, ego: false, ads: { state: 'no-cli' }, adapter: { found: false, installHint: 'npm install -g x', loginHint: 'x login' } }))
   assert.equal(v.title, 'BLUE indulásra kész')
-  assert.deepEqual(v.extras.map((r) => [r.id, r.state]), [['adapter', 'extra'], ['gh', 'extra'], ['ego', 'extra'], ['ads', 'extra']])
+  assert.deepEqual(v.extras.map((r) => [r.id, r.state]), [['adapter', 'extra'], ['gh', 'extra'], ['ego', 'extra'], ['ads', 'extra'], ['server', 'ok']])
+})
+
+test('needs: a server is optional either way', () => {
+  const absent = row(input({ server: false }), 'server')
+  assert.deepEqual([absent.state, absent.action?.id, absent.text], ['ok', 'server', 'Nincs beállítva. Nélküle a tesztek ezen a gépen futnak, hacsak ki nem kapcsoltad.'])
+  assert.equal(row(input(), 'server').text, 'Be van állítva: a blue test ott futtat, ha elérhető.')
+  assert.ok(!describeNeeds(input({ platform: 'win32', blue: blue({ supported: false }) })).extras.some((r) => r.id === 'server'))
 })
 
 test('needs: Windows hears that the team does not run there', () => {

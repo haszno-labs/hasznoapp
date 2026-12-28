@@ -1,40 +1,23 @@
-// Where a plan's steps stand in its picture, and what of it is news; no React here.
+// Who follows whom in a plan, how far it is, and what of it is news; no React here.
 
-export interface Cell { key: string; /** null: only a line passes here, so it never runs behind a node it has nothing to do with. */ step: number | null }
-export interface Layout { columns: Cell[][]; /** Each a chain of cell keys, from the step waited for to the one that waits. */ links: string[][]; waits: number[][] }
+export interface Order { /** The steps each one waits for. */ waits: number[][]; /** Those that may run at the same time as this one. */ beside: number[][]; /** Nobody waits for anybody. */ free: boolean }
 
-/** A step's column is one after the last step it waits for. Only earlier steps count, so no wrong input can make a circle. */
-export function layout(steps: readonly { after?: readonly number[] }[]): Layout {
+/** A step's round is one after the last step it waits for. Only earlier steps count, so no wrong input can make a circle. */
+export function order(steps: readonly { after?: readonly number[] }[]): Order {
   const waits = steps.map((s, i) => [...new Set(s.after ?? [])].filter((w) => Number.isInteger(w) && w >= 0 && w < i).sort((a, b) => a - b))
-  const depth: number[] = []
-  for (const w of waits) depth.push(w.reduce((most, j) => Math.max(most, depth[j] + 1), 0))
-  const columns: Cell[][] = Array.from({ length: Math.max(0, ...depth.map((d) => d + 1)) }, () => [])
-  const links: string[][] = []
-  const from = new Map<string, string[]>()
-  waits.forEach((list, i) => {
-    columns[depth[i]].push({ key: `s${i}`, step: i })
-    for (const w of list) {
-      const chain = [`s${w}`]
-      for (let c = depth[w] + 1; c < depth[i]; c++) {
-        const key = `p${w}-${i}-${c}`
-        columns[c].push({ key, step: null })
-        chain.push(key)
-      }
-      chain.push(`s${i}`)
-      for (let n = 1; n < chain.length; n++) from.set(chain[n], [...from.get(chain[n]) ?? [], chain[n - 1]])
-      links.push(chain)
-    }
-  })
-  // Each cell goes near what it comes from, so fewer lines cross.
-  for (let c = 1; c < columns.length; c++) {
-    const row = new Map(columns[c - 1].map((cell, r) => [cell.key, r]))
-    const at = (cell: Cell): number => {
-      const rows = (from.get(cell.key) ?? []).map((k) => row.get(k) ?? 0)
-      return rows.reduce((a, b) => a + b, 0) / (rows.length || 1)
-    }
-    columns[c].sort((a, b) => at(a) - at(b))
-  }
-  return { columns, links, waits }
+  const round: number[] = []
+  for (const w of waits) round.push(w.reduce((most, j) => Math.max(most, round[j] + 1), 0))
+  const all = round.map((_, i) => i)
+  return { waits, beside: all.map((i) => all.filter((j) => j !== i && round[j] === round[i])), free: steps.length > 1 && round.every((r) => r === 0) }
+}
+
+/** 2., 3. lépés */
+export const stepsWord = (list: readonly number[]): string => `${list.map((i) => `${i + 1}.`).join(', ')} lépés`
+
+export function planLine(states: readonly string[]): string {
+  const count = (state: string): number => states.filter((s) => s === state).length
+  const working = count('working'), failed = count('failed')
+  return [`${count('done')}/${states.length} lépés kész`, working && `${working} dolgozik`, failed && `${failed} nem sikerült`].filter(Boolean).join(' · ')
 }
 
 export interface News { /** Steps that have just started. */ lit: number[]; /** Steps that have just finished. */ drawn: number[] }

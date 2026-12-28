@@ -1,6 +1,7 @@
 // Why something the owner allowed at another agent did not happen, in words that may go to the phone: no title, no path and
 // nothing from a screen. The errors themselves keep their own text, for BLUE and the log.
 export type Why = 'gone' | 'question' | 'scrolls' | 'idle' | 'changed' | 'again' | 'works' | 'unseen' | 'left' | 'unsure' | 'mailed' | 'stopped' | 'browser'
+  /* Of a stop at an open request. */ | 'asking' | 'waits' | 'other' | 'leaves' | 'stands' | 'next' | 'blind'
   /* Of a start, a command or a merge. */ | 'folder' | 'tmux' | 'program' | 'asks' | 'many' | 'room' | 'pull' | 'script'
 
 const MESSAGE: Partial<Record<Why, string>> = {
@@ -24,6 +25,13 @@ const ACT: Partial<Record<Why, string>> = {
   unsure: 'Nem biztos, hogy sikerült. Nézd meg a gépnél.',
   stopped: 'Közben leállt a munka, így nem történt semmi.',
   browser: 'Az ügynök-böngésző nem érhető el a gépen, így nem történt semmi.',
+  asking: 'Az az ügynök közben engedélyt vagy választ kér, ezért az app nem nyomott meg semmit.',
+  waits: 'Az az ügynök már befejezte, amit csinált, és a válaszodra vár, így nincs mit megállítani.',
+  other: 'Az a kérés közben eltűnt vagy megváltozott, ezért az app nem nyomott meg semmit.',
+  leaves: 'Ezt a kérést az app nem tudja biztonságosan elutasítani, ezért nem nyomott meg semmit. Válaszolj rá a gépnél.',
+  stands: 'Az elutasítás elment, de a kérés továbbra is nyitva van. Nézd meg a gépnél.',
+  next: 'A kérést az app elutasította, de az ügynök rögtön egy másikat nyitott. Nézd meg a gépnél.',
+  blind: 'Az elutasítás elment, de utána nem látszott, mi lett a kéréssel. Nézd meg a gépnél.',
   folder: 'Abban a mappában nem indulhat el: a saját könyvtáradon belüli, létező mappa kell, ami nem rejtett és nem link.',
   tmux: 'A gépen nem fut a tmux, ezért nem indult el semmi. Indítsd el a gépnél, utána próbáld újra.',
   program: 'A programja nem indult el, vagy azonnal leállt. Nézd meg a gépnél, telepítve van-e.',
