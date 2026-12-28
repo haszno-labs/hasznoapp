@@ -2,11 +2,14 @@
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { CodePast } from '../workspace/main/blue/control'
 import { hideSecrets, SECRET_WORD } from '../workspace/main/blue/hide'
+import { fold } from '../workspace/renderer/shell/model'
 import { blue, bold, cyan, dim, fit, oneLine, plain, width } from './text'
 
 const KEPT = 200, LONG = 2000
+/** !command, and /teszt with one. */
+const isCommand = (text: string): boolean => text.startsWith('!') || /^\/teszt\s/.test(fold(text))
 
-/** On this computer only, and for this user alone. What speaks of a password or a key is not written down, nor is a !command, which often holds one.
+/** On this computer only, and for this user alone. What speaks of a password or a key is not written down, nor is a command, which often holds one.
  *  Other programs of this user can write there too: read back it steers no terminal and is no command. */
 export function createTyped(file: string | null): { all(): string[]; add(text: string): void } {
   let last = ''
@@ -15,7 +18,7 @@ export function createTyped(file: string | null): { all(): string[]; add(text: s
       if (!file) return []
       try {
         const rows = readFileSync(file, 'utf8').split('\n').filter(Boolean)
-        const found = rows.flatMap((r) => { try { const t = JSON.parse(r) as unknown, words = typeof t === 'string' ? plain(t).trim() : ''; return words && !words.startsWith('!') ? [words] : [] } catch { return [] } }).slice(-KEPT)
+        const found = rows.flatMap((r) => { try { const t = JSON.parse(r) as unknown, words = typeof t === 'string' ? plain(t).trim() : ''; return words && !isCommand(words) ? [words] : [] } catch { return [] } }).slice(-KEPT)
         // Two terminals may write at once: only cut when it has grown long, and never half.
         if (rows.length > 2 * KEPT) { writeFileSync(`${file}.new`, found.map((t) => `${JSON.stringify(t)}\n`).join(''), { mode: 0o600 }); renameSync(`${file}.new`, file) }
         return found
@@ -23,7 +26,7 @@ export function createTyped(file: string | null): { all(): string[]; add(text: s
     },
     add(text) {
       // What could not go and is sent again stands there once.
-      if (!file || !text || text === last || text.length > LONG || text.startsWith('!') || SECRET_WORD.test(text) || hideSecrets(text) !== text) return
+      if (!file || !text || text === last || text.length > LONG || isCommand(text) || SECRET_WORD.test(text) || hideSecrets(text) !== text) return
       last = text
       try { appendFileSync(file, `${JSON.stringify(text)}\n`, { mode: 0o600 }) } catch { /* It is there until this terminal is closed. */ }
     }

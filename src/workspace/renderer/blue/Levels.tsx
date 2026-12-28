@@ -71,7 +71,7 @@ export function More({ title, rows, busy, onNo, onYes }: { title: string; rows: 
     <h2 className="text-base font-semibold">{title}</h2>
     <p className="mt-2 mb-3 text-muted-foreground">Ha igent mondasz, mostantól ez is megy:</p>
     <Rows rows={rows} />
-    {rows.some((r) => r.key === 'machineFree') && <p className="mt-3 text-muted-foreground">Az ügynökök a te jogaiddal futtatnak parancsokat a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról. Csak akkor engedd, ha megbízol benne.</p>}
+    {rows.some((r) => r.key === 'machineFree' || r.key === 'machineAuto') && <p className="mt-3 text-muted-foreground">Az ügynökök a te jogaiddal futtatnak parancsokat a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról. Csak akkor engedd, ha megbízol benne.</p>}
     <p className="mt-3 text-muted-foreground">{ALWAYS_ASKED}</p>
     <div className="mt-5 flex flex-wrap justify-end gap-2"><Btn autoFocus onClick={onNo}>Mégse</Btn><Btn danger disabled={busy} onClick={onYes}>Igen, engedem</Btn></div>
   </div></Modal>

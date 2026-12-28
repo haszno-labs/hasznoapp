@@ -251,6 +251,7 @@ function Details({ work: w, tasks, said, onRemove, onStarted, onClose, onError }
     ['Mappa', <span className="font-mono">{w.path}</span>],
     ['Ág', branchOf(w)],
     ['Elindítva', started],
+    ['Kiindulópont', w.oldStart],
     ['Változás', w.added || w.removed ? <span className="flex flex-wrap items-center gap-x-2">{filesOf(w)}<PlusMinus added={w.added} removed={w.removed} />{uncommittedOf(w)}</span> : quietOf(w)]
   ]
   return <div id={`work-${w.id}`} role="group" aria-label="A munkamenet részletei" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }} className="flex flex-col gap-3 px-4 pt-1 pb-4 @lg:pl-12">

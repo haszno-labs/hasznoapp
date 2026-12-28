@@ -544,7 +544,7 @@ test('the owner sees and tells the agents without BLUE asking; a busy panel is t
 
 test('with the switch off the view and the owner\'s calls are refused', { skip }, (t) => rig(t, false, async (r) => {
   await r.call('blue.machine', false, false)
-  for (const [channel, ...args] of [['blue.machineView'], ['blue.machineRead', ONE.id], ['blue.machineChat', ONE.id], ['blue.machineSay', ONE.id, 'x'], ['blue.machineInterrupt', ONE.id], ['blue.machineShow', ONE.id]] as const) {
+  for (const [channel, ...args] of [['blue.machineView'], ['blue.machineRead', ONE.id], ['blue.machineChat', ONE.id], ['blue.machineSay', ONE.id, 'x'], ['blue.machineInterrupt', ONE.id], ['blue.machineShow', ONE.id], ['blue.machineChoice', ONE.id], ['blue.machineChoose', ONE.id, '1', 'x']] as const) {
     await assert.rejects(r.call(channel, ...args), /kapcsold be/, channel)
   }
   assert.equal(r.calls.length, 0)
@@ -592,6 +592,45 @@ test('with both switches the phone sees the panels and their question, and its a
 }))
 
 const WANTS = { id: 'tmux:default:%2', title: 'Agent 2', where: 'a:0.2 titkos', kind: 'permission' as const, text: 'Do you want to run this command?' }
+
+test('the owner answers a permission prompt in the window: whole, by its options, and only while the same words stand there', { skip }, (t) => rig(t, false, async (r) => {
+  type Offered = { id: string; text: string; options: { key: string; label: string }[] }
+  const text = `${CHOICE.text}\n1. Yes\n2. No`
+  r.knobs.choice = { ...CHOICE, text }
+  r.knobs.waiting = [WANTS, { ...ASKS, id: ONE.id }]
+  const list = await r.call<{ id: string; choice?: Offered }[]>('blue.waiting')
+  const shown = await r.call<Offered>('blue.machineChoice', WANTS.id)
+  // The options are the buttons; they do not stand in the text as well. A question in words has none.
+  assert.deepEqual([shown.text, shown.options], [CHOICE.text, CHOICE.options])
+  assert.deepEqual(list.map((w) => w.choice), [shown, undefined])
+  const pick = (key: string, id = shown.id): Promise<void> => r.call('blue.machineChoose', WANTS.id, key, id)
+  await assert.rejects(pick('3'), /nincs ilyen válasz/)
+  await assert.rejects(r.call('blue.machineChoose', ONE.id, '1', shown.id), /már nem vár/)
+  r.knobs.choice = { ...CHOICE, text: text.replace('build', 'src') }
+  await assert.rejects(pick('1'), /már nem vár/)
+  // Not all of it can be read, or a sign in it cannot be seen: nothing is offered.
+  for (const no of [null, { ...CHOICE, text: 'rm -rf \u200dbuild' }]) {
+    r.knobs.choice = no
+    assert.equal(await r.call('blue.machineChoice', WANTS.id), null)
+    await assert.rejects(pick('1'), /már nem vár/)
+  }
+  assert.equal(r.did('choose').length, 0)
+  r.knobs.choice = { ...CHOICE, text }
+  await pick('1')
+  assert.deepEqual(r.did('choose'), [['choose', WANTS.id, '1', text]])
+  // Another agent in the same panel is not the one that was shown.
+  r.knobs.agents = r.knobs.agents.map((a) => ({ ...a, pid: 999 }))
+  await assert.rejects(pick('1'), /már nem vár/)
+  assert.equal(r.did('choose').length, 1)
+}))
+
+test('what auto mode has blocked has only its yes in the window', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.choice = { text: 'Run anyway? Auto mode blocked it\nbash release.sh', options: [{ key: '1', label: 'Futtatás most, csak egyszer' }, { key: '2', label: 'Ne fusson le' }], blocked: true }
+  const shown = await r.call<{ id: string; options: { key: string }[] }>('blue.machineChoice', WANTS.id)
+  assert.deepEqual(shown.options.map((o) => o.key), ['1'])
+  await r.call('blue.machineChoose', WANTS.id, '1', shown.id)
+  assert.deepEqual(r.did('choose').map((c) => c[2]), ['1'])
+}))
 
 test('a permission prompt is answered from the phone only with the third switch, whole, once, and while the same words stand there', { skip }, (t) => rig(t, false, async (r) => {
   await r.call('blue.machinePhone', true)
@@ -773,14 +812,14 @@ test('a key paired anew for the same account gets no switch of the refused one, 
   const known = r.knobs.token
   await phoned(t, r)
   await until(t, () => r.phone.state?.panels?.length === 2)
-  assert.deepEqual(r.phone.state!.permissions, { free: false, accounts: true, machine: true, words: true, terminal: false })
+  assert.deepEqual(r.phone.state!.permissions, { free: false, accounts: true, machine: true, words: true, terminal: false, auto: false })
   const stop = r.phone.state!.panels![0]!.id!
   r.knobs.token = 'haszno_uj'
   r.knobs.names = { data: 'fiok', trust: 'masodik' }
   await r.call('blue.goals', 'x')
   await until(t, () => r.phone.state !== undefined && !r.phone.state.panels)
   const { questions, projects, permissions, pulls } = r.phone.state!
-  assert.deepEqual([questions ?? [], projects, pulls, permissions], [[], undefined, undefined, { free: false, accounts: false, machine: false, words: false, terminal: false }])
+  assert.deepEqual([questions ?? [], projects, pulls, permissions], [[], undefined, undefined, { free: false, accounts: false, machine: false, words: false, terminal: false, auto: false }])
   r.knobs.inbox.push({ id: id(31), kind: 'halt', text: '', shop: null, ask: stop })
   await until(t, () => r.phone.acks.some((a) => a.id === id(31)))
   assert.deepEqual([r.phone.acks.find((a) => a.id === id(31))!.ok, r.did('interrupt').length], [false, 0])
@@ -936,11 +975,11 @@ test('only the window turns the other accounts on, for its own key, and the phon
   await until(t, () => r.phone.acks.some((a) => a.id === id(12)))
   assert.equal((await r.tool('machineAccounts', { on: true })).isError, true)
   assert.equal(await on(), false)
-  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: false, machine: false, words: false, terminal: false })
+  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: false, machine: false, words: false, terminal: false, auto: false })
   await r.call('blue.machineAccounts', true)
   await r.call('blue.machinePhone', true)
   await until(t, () => r.phone.state?.permissions?.accounts === true && r.phone.state.permissions.machine)
-  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: true, machine: true, words: false, terminal: false })
+  assert.deepEqual(r.phone.state!.permissions, { free: true, accounts: true, machine: true, words: false, terminal: false, auto: false })
   // After a message from the phone every start is asked, whatever the account.
   await r.tool('start_machine', START)
   assert.equal((await r.asks()).length, 1)

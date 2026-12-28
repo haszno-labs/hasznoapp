@@ -816,6 +816,27 @@ test('while an old and a new server answer in turn, a refused list costs nothing
   assert.ok(t.sent.length < 12)
 })
 
+test('„Automata mód” goes off at once, beside whatever is being done, and an earlier „on” does not come after it', async () => {
+  const auto = (id: string, text: string) => ({ id, kind: 'auto', text, shop: null, ask: null })
+  assert.deepEqual([parseCommand(auto(A, 'on')), parseCommand(auto(A, 'off'))], [{ id: A, kind: 'auto', text: 'on', shop: null }, { id: A, kind: 'auto', text: 'off', shop: null }])
+  for (const text of ['', 'ON', 'on ', 'true', 1]) assert.equal(parseCommand(auto(A, text as string)), null)
+  const t = rig(), at = (n: number): string => `00000000-0000-4000-8000-00000000010${n}`
+  let finish!: () => void
+  t.command = (c) => c.kind === 'say' ? new Promise<void>((done) => { finish = done }) : Promise.resolve()
+  t.respond = () => answer([say(A), auto(at(1), 'on'), auto(at(2), 'off')])
+  await t.on()
+  assert.deepEqual(t.ran.map((r) => r.id).sort(), [A, at(2)])
+  assert.equal(t.disk.find((h) => h.id === at(2))!.ok, true)
+  finish()
+  await t.pass(3000)
+  assert.deepEqual(t.ran.map((r) => r.id).sort(), [A, at(2)])
+  assert.match(t.disk.find((h) => h.id === at(1))!.error!, /újra átállítottad/)
+  // Each once, also when the server says it again; one that comes later counts.
+  t.respond = () => answer([auto(at(1), 'on'), auto(at(2), 'off'), auto(at(3), 'on')])
+  await t.pass(6000)
+  assert.deepEqual(t.ran.map((r) => r.id).sort(), [A, at(2), at(3)])
+})
+
 test('a stop overtakes what BLUE was to run, not what an agent was', async () => {
   const t = rig()
   let release!: () => void
@@ -1053,7 +1074,8 @@ test('several pictures and what came beside them: a server that lacks any mix of
     stores: (s) => !!s.takesStores || !!s.store,
     takesFixes: (s) => !!s.takesFixes,
     files: (s) => !!s.takesFiles,
-    terminal: (s) => s.permissions?.terminal !== undefined
+    terminal: (s) => s.permissions?.terminal !== undefined,
+    auto: (s) => !!s.takesAuto || s.permissions?.auto !== undefined
   }
   const names = Object.keys(words)
   for (let mix = 0; mix < 2 ** names.length; mix++) {
@@ -1061,7 +1083,7 @@ test('several pictures and what came beside them: a server that lacks any mix of
     const t = rig()
     t.takesMorePictures = true
     t.takesFiles = true
-    t.more = { brain: { model: 'opus', effort: 'medium' }, takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true } }
+    t.more = { brain: { model: 'opus', effort: 'medium' }, takesAuto: true, takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true, auto: true } }
     t.messages = [{ ...sentOnes(...two), id: two[0]! }]
     const refuses = (s: Sent): boolean => !!s.body.state && lacks.some((n) => words[n]!(s.body.state!))
     t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : refuses(s) ? new Response('{}', { status: 400 }) : answer()

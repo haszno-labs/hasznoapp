@@ -7,6 +7,8 @@ blue "feladat"               átadja BLUE-nak (ha már dolgozik, üzenetként ka
 blue plan "cél"              tervet készít, szétosztja a szabad paneleid között, és addig megy, amíg a cél megvan
 blue --shop NÉV "feladat"    egy adott webshopon
 blue --wait "feladat"        megvárja a végét, és kiírja az összegzést
+blue test [--db] ["parancs"] teszt a saját szervereden vagy itt, egyszerre egy (--db: ideiglenes adatbázissal)
+blue test local [on|off]     futhat-e teszt ezen a gépen
 blue status                  ki min dolgozik most
 blue wait                    megvárja, amíg BLUE elkészül (legfeljebb 30 perc)
 blue stop                    leállítja a csapatot
@@ -16,6 +18,9 @@ blue phone off               kikapcsolja mindkettőt
 blue terminal                használhat-e BLUE terminált
 blue terminal on             bekapcsolná: a telefonodon kell jóváhagynod
 blue terminal off            kikapcsolja
+blue auto                    be van-e kapcsolva az Automata mód
+blue auto on                 bekapcsolná: a telefonodon kell jóváhagynod
+blue auto off                kikapcsolja
 blue login                   melyik böngészőfelület vár belépésre
 blue login SZÁM              ügynököknek: ez a felület a tulajdonos belépésére vár (előbb: taskSpaces.handOff)
 blue login SZÁM --kod        ugyanez, kétlépcsős kódra
@@ -50,6 +55,26 @@ wake() {
   done
   return 1
 }
+# Electron does not start with all of them. The program puts them back for what it starts itself.
+keep_options() {
+  [ -z "${NODE_OPTIONS:-}" ] || export HASZNO_NODE_OPTIONS="$NODE_OPTIONS"
+  unset NODE_OPTIONS
+}
+# Tests need the runtime alone, even when BLUE is asleep.
+if [ "${1:-}" = test ]; then
+  shift
+  keep_options
+  run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
+  [ -f "$run" ] && [ -x "$run" ] && [ -n "$js" ] || { echo 'A blue test futtatásához nyisd meg egyszer a legújabb Haszno appot.' >&2; exit 3; }
+  export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
+  # Only the runtime can see inside app.asar. AppRun needs --no-sandbox at the end.
+  exec "$run" -e '
+    const [file, ...args] = process.argv.slice(1)
+    const script = file.startsWith("/") ? file : process.resourcesPath + "/" + file
+    if (!require("fs").existsSync(script)) { console.error("A blue test futtatásához frissítsd a Haszno appot."); process.exit(3) }
+    require(script).start(args.slice(0, -1))
+  ' -- "${js%/*}/test-run.js" "$@" --no-sandbox
+fi
 # Without a job, in a terminal: BLUE Code. Another program that calls it like this still gets the list of commands.
 if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   command -v curl >/dev/null 2>&1 || { echo 'A blue parancshoz a curl program kell. Telepítsd, például: sudo apt install curl' >&2; exit 3; }
@@ -59,7 +84,7 @@ if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   fi
   run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
   [ -n "$run" ] && [ -n "$js" ] || { echo 'A BLUE Code-hoz újabb Haszno app kell. Addig: blue help' >&2; exit 3; }
-  unset NODE_OPTIONS
+  keep_options
   export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
   # An AppImage: a mount of its own, which stays when the app closes or updates. The last word keeps AppRun from putting --no-sandbox first, which node refuses.
   case $js in
@@ -100,7 +125,7 @@ case ${1:-help} in
   status) say GET /status </dev/null; exit ;;
   wait) wait_done; exit ;;
   stop) say POST /stop </dev/null; exit ;;
-  phone | terminal) case ${2:-status} in
+  phone | terminal | auto) case ${2:-status} in
     status) say GET "/$1" </dev/null; exit ;;
     on | off) say POST "/$1?to=$2" </dev/null; exit ;;
     *) usage >&2; exit 2 ;;

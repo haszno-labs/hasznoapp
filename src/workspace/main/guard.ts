@@ -20,7 +20,7 @@ const LOOK_MS = 1500
  * And it is started only when it and its folder still belong to whom they belonged to when this was written: the folder of an AppImage that
  * was killed is gone, and in /tmp anybody can make one of that name.
  */
-export const guardScript = (exec: string, checker: string): string => `# Written by the Haszno app at each start. Asks before a command that cannot be undone; never allows anything.
+export const guardScript = (exec: string, checker: string, free = ''): string => `# Written by the Haszno app at each start. Asks before a command that cannot be undone; never allows anything.
 LC_ALL=C
 PATH=/usr/bin:/bin
 unset LD_LIBRARY_PATH LD_PRELOAD LD_AUDIT DYLD_LIBRARY_PATH DYLD_INSERT_LIBRARIES
@@ -64,7 +64,9 @@ of() {
 }
 of ${owner(path.dirname(exec))} ${quote(path.dirname(exec))} && of ${owner(exec)} ${quote(exec)} || exit 0
 ulimit -t 2 2>/dev/null
-printf '%s' "$input" | /usr/bin/env -i PATH=/usr/bin:/bin \${HOME:+"HOME=$HOME"} \${TMPDIR:+"TMPDIR=$TMPDIR"} ELECTRON_RUN_AS_NODE=1 ${quote(exec)} --max-old-space-size=${MEMORY_MB} ${quote(checker)} hook ${LOOK_MS} 2>/dev/null
+mode=
+[ -f ${quote(free)} ] && mode=free
+printf '%s' "$input" | /usr/bin/env -i PATH=/usr/bin:/bin \${HOME:+"HOME=$HOME"} \${TMPDIR:+"TMPDIR=$TMPDIR"} ELECTRON_RUN_AS_NODE=1 ${quote(exec)} --max-old-space-size=${MEMORY_MB} ${quote(checker)} hook ${LOOK_MS} $mode 2>/dev/null
 exit 0
 `
 
@@ -106,12 +108,25 @@ export function writeGuard(userDataDir: string, log: (message: string, err?: unk
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
-    for (const [file, text] of [[guard.script, guardScript(exec, checker)], [guard.settings, JSON.stringify(guardSettings(guard.script))]] as const) {
+    for (const [file, text] of [[guard.script, guardScript(exec, checker, freeFile(userDataDir))], [guard.settings, JSON.stringify(guardSettings(guard.script))]] as const) {
       writeFileSync(`${file}.tmp`, text, { mode: 0o600 })
       renameSync(`${file}.tmp`, file)
     }
     return guard
   } catch (err) { log('agent guard', err); return null }
+}
+
+const freeFile = (userDataDir: string): string => path.join(userDataDir, 'agent-guard', 'free')
+/** „Kérdezés nélkül irányíthat”: the hook then asks only before the gravest (GRAVE in danger-words.ts). A file, so that the agents that
+ *  run already hear of the switch with their next command, both ways. */
+export function setGuardFree(userDataDir: string, on: boolean, log: (message: string, err?: unknown) => void): void {
+  if (process.platform === 'win32') return
+  const file = freeFile(userDataDir)
+  try {
+    if (!on) return rmSync(file, { force: true })
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    writeFileSync(file, '', { mode: 0o600 })
+  } catch (err) { log('agent guard', err) }
 }
 
 /** The AppImage's folder is gone with the app, and its name in /tmp is anybody's: the agents that go on do so without the hook. */

@@ -15,7 +15,7 @@ import { line } from './line'
 import { cleanName, cleanText, oneLine, visible } from './logic'
 import { notSure, PanelLeft, type Machine, type MachineAgent } from './machine'
 import { namesPlace } from './outward'
-import type { createTrees, MadeTree, Removed } from './tree'
+import { mainOf, oldStart, type createTrees, type MadeTree, type Removed } from './tree'
 
 const AT_ONCE = 4
 const TIMEOUT = 5000
@@ -200,15 +200,27 @@ export function createWork(deps: WorkDeps): {
   let viewedAt = -Infinity
   const keyOf = (t: MadeTree): string => `${t.path}\n${t.branch}`
 
+  /** The newest commit of the remote's default branch that is in this one: what came from there is nobody's work here.
+   *  Along its own line only, so work that was merged into it still counts as the work it was. */
+  async function mainIn(t: MadeTree): Promise<string> {
+    const main = await mainOf(git, t.path)
+    if (!main) return ''
+    const since = (await run(t.path, ['rev-list', '--first-parent', '--parents', main.ref, '^HEAD'])).trim()
+    return since ? since.slice(since.lastIndexOf('\n') + 1).split(' ')[1] ?? '' : (await run(t.path, ['rev-parse', '--verify', '--quiet', main.ref], [1])).trim()
+  }
+
   async function look(t: MadeTree): Promise<Facts | null> {
     const [top, shared] = (await run(t.path, ['rev-parse', '--show-toplevel', '--git-common-dir'])).split('\n')
     if (await realpath(top!) !== t.path || await realpath(path.resolve(t.path, shared!)) !== t.common) return null
     const off = await git.off(t.path)
     const head = (await run(t.path, ['rev-parse', '--verify', '--quiet', 'HEAD'], [1])).trim()
     // An older app did not write down where the tree began: then it is where its branch left the repository's own.
-    const base = /^[0-9a-f]{40,64}$/.test(t.base ?? '') ? t.base!
+    const began = /^[0-9a-f]{40,64}$/.test(t.base ?? '') ? t.base!
       : (await run(t.root, ['rev-parse', '--verify', '--quiet', 'HEAD'], [1]).then((h) => run(t.path, ['merge-base', h.trim(), 'HEAD'], [1, 128])).catch(() => '')).trim() || head
-    if (!base) return null
+    if (!began) return null
+    // Once main has been brought in, only what differs from it counts. Until then an earlier step's commits are not this one's either.
+    const main = await mainIn(t).catch(() => '')
+    const base = main && (await run(t.path, ['merge-base', main, began], [1])).trim() !== main ? main : began
     const [diff, status, branch, url] = await Promise.all([
       run(t.path, [...off, 'diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', base, '--']),
       statusOf(t.path, off, 'all'),
@@ -307,6 +319,7 @@ export function createWork(deps: WorkDeps): {
       return [{ tree, agent, work: {
         id: workId(tree), name: nameOf(tree), repo: short(path.basename(tree.root), 80), branch: short(branch, 200), path: tree.path, madeAt: Number.isNaN(at) ? null : new Date(at).toISOString(),
         state: agent ? stateOf(agent) : 'closed', agent: agent?.id ?? null,
+        ...(tree.old ? { oldStart: oldStart(tree).trim() } : {}),
         looked: !!facts, added: facts?.added ?? 0, removed: facts?.removed ?? 0, files: facts?.files ?? 0, uncommitted: facts?.uncommitted ?? 0, pull
       } }]
     })

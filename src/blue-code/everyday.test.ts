@@ -93,14 +93,14 @@ test('what was typed is there in the next terminal, but no password, no command 
   const dir = mkdtempSync(path.join(tmpdir(), 'bt-')), file = path.join(dir, 'typed')
   try {
     const t = createTyped(file)
-    for (const x of ['egy\nkét', '!mysql -pjelszavam', 'a jelszó: titkos123456', 'a jelszó hunter2', 'password is hunter2', 'x'.repeat(3000), 'három']) t.add(x)
+    for (const x of ['egy\nkét', '!mysql -pjelszavam', '/teszt mysql -pjelszavam', '/T\u00e9szt\nmysql -pjelszavam', 'a jelszó: titkos123456', 'a jelszó hunter2', 'password is hunter2', 'x'.repeat(3000), 'három']) t.add(x)
     assert.deepEqual(createTyped(file).all(), ['egy\nkét', 'három'])
     assert.doesNotMatch(readFileSync(file, 'utf8'), /jelsz/)
     assert.equal(statSync(file).mode & 0o777, 0o600)
     appendFileSync(file, 'nem json\n{"a":1}\n' + Array.from({ length: 500 }, (_, i) => `"${i}"\n`).join(''))
     assert.deepEqual([t.all().length, t.all().at(-1), readFileSync(file, 'utf8').split('\n').length], [200, '499', 201])
     assert.deepEqual([createTyped(null).all(), createTyped(path.join(dir, 'none')).all()], [[], []])
-    writeFileSync(file, `${JSON.stringify('a\x1b]2;X\x07b')}\n"!rm x"\n" !rm x"\n${JSON.stringify('\x1b[m!rm x')}\n`)
+    writeFileSync(file, `${JSON.stringify('a\x1b]2;X\x07b')}\n"!rm x"\n" !rm x"\n"/teszt rm x"\n${JSON.stringify('\x1b[m!rm x')}\n`)
     assert.deepEqual(t.all(), ['ab'])
     for (let i = 0; i < 5; i++) t.add('ugyanaz')
     assert.deepEqual(t.all(), ['ab', 'ugyanaz'])
@@ -183,7 +183,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     past: async () => [{ id: 'r0', at: '2026-12-27T12:00:00.000Z', state: 'finished', shop: null, first: 'Régi feladat', count: 2 }],
     talk: async (id) => id === 'r0' ? [{ at: '2026-12-27T12:00:00.000Z', from: 'me', text: 'Régi feladat' }, { at: '2026-12-27T12:01:00.000Z', from: 'blue', text: 'Régi **válasz**' }] : null,
     setBrain: async (t) => { asked.push(`brain ${t}`); return '' },
-    status: () => ({ state: 'none', shop: null, summary: null, agents: [], lastToOwner: null }), phone: () => '', setPhone: async () => '', terminal: () => '', setTerminal: async () => '', logins: () => '', login: async () => ''
+    status: () => ({ state: 'none', shop: null, summary: null, agents: [], lastToOwner: null }), phone: () => '', setPhone: async () => '', terminal: () => '', setTerminal: async () => '', auto: () => '', setAuto: async () => '', logins: () => '', login: async () => ''
   }, () => undefined)
   let seen = ''
   const start = (): ReturnType<typeof spawn> => { const p = spawn(process.execPath, [path.join(__dirname, 'main.js')], { cwd: at, env, cols: 80, rows: 30 }); p.onData((d) => { seen += d }); return p }

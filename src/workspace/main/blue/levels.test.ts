@@ -99,8 +99,8 @@ async function level(r: Rig, to: BlueLevel): Promise<void> {
   if (ask) await r.call('blue.levelYes', ask.id)
   assert.equal(levelOf(await r.state()), to)
 }
-/** What BLUE may save without a card, on „Kérdez” and „Önálló” alike: drafts of the webshop and of the blog. */
-const DRAFTS = /^haszno_(?:webshop_|blog_save$)/
+/** What BLUE may save without a card, on „Kérdez” and „Önálló” alike: drafts of the webshop and of the blog, and what stands on the owner's Vászon. */
+const DRAFTS = /^haszno_(?:webshop_|blog_save$|canvas_(?:put|change)$)/
 
 for (const to of LEVELS) test(`„${to}”: all ${ALL_TOOLS.length} tools of Haszno: what changes, sends, deletes, publishes or costs is asked or refused`, { skip }, (t) => rig(t, false, async (r) => {
   await level(r, to)
@@ -199,7 +199,7 @@ test('the phone sees the switches it has always seen, and no word of a level', {
   await until(t, () => r.phone.state?.permissions?.free === true)
   await level(r, 'look')
   await until(t, () => r.phone.state?.permissions?.free === false)
-  assert.deepEqual([Object.keys(r.phone.state!).sort(), Object.keys(r.phone.state!.permissions!).sort()], [keys, ['accounts', 'free', 'machine', 'terminal', 'words']])
+  assert.deepEqual([Object.keys(r.phone.state!).sort(), Object.keys(r.phone.state!.permissions!).sort()], [keys, ['accounts', 'auto', 'free', 'machine', 'terminal', 'words']])
   assert.doesNotMatch(JSON.stringify([r.phone.state, r.reports]), /looksOnly|"level"/)
   await r.call('blue.phone', false)
 }))

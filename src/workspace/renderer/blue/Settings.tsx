@@ -1,11 +1,11 @@
 // Everything the owner sets once: kept out of the way, in one dialog. The sections stand at the left, the chosen one beside them.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Bot, Check, ChartNoAxesColumn, ChevronRight, Contrast, KeyRound, MessageCircle, MessageCircleQuestion, Monitor, Moon, PictureInPicture2, Play, ShieldCheck, ShieldQuestion, Smartphone, Sunrise, Terminal, Type, UserRound, Workflow, X } from 'lucide-react'
+import { Bot, Check, ChartNoAxesColumn, ChevronRight, Contrast, KeyRound, MessageCircle, MessageCircleQuestion, Monitor, Moon, PictureInPicture2, Play, ShieldCheck, ShieldQuestion, Smartphone, Sunrise, Terminal, Type, UserRound, Workflow, X, Zap } from 'lucide-react'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { Modal, cx } from '../shell/ui'
 import { EFFORT_WORD, EFFORTS, MODEL_WORD, MODELS, RECOMMENDED, type Model } from '../../brain'
-import { rowsOf } from '../../levels'
+import { rowOn, rowsOf } from '../../levels'
 import { SIZES, THEMES, type TextSize, type Theme } from '../../look'
 import { phoneUrl } from '../../qr'
 import { look, onLook, setLook } from './look'
@@ -150,6 +150,9 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
   const set = (on: boolean, free: boolean): void => void api.blue.machine(on, free).catch(onError)
   /** The one switch that makes „Önálló” of it asks twice, as the level does. */
   const [sure, setSure] = useState(false)
+  /** …and so does the one that lets commands go. */
+  const [sureAuto, setSureAuto] = useState(false)
+  const auto = (on: boolean): void => void api.blue.machineAuto(on).catch(onError)
   return <>
     <Group>
       <Setting icon={<Monitor />} name="Egész gép" line="BLUE látja a többi Claude- és Codex-paneledet meg az fcc-worker rajokat."
@@ -162,8 +165,8 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
     {state.machine && <Group title="Mit tehet a gépeden">
       <Setting icon={<Play />} name="Kérdezés nélkül irányíthat" line="Kikapcsolva minden üzenetet, indítást és megállítást te hagysz jóvá."
         points={['Bekapcsolva BLUE magától indít külön munkafában, megállít és üzen.',
-          'Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat, és minden szinten megkérdez, ha közzétételről, fizetésről, törlésről, rendelésről, vevőnek szánt üzenetről, kód feltöltéséről vagy skill futtatásáról van szó.',
-          { warn: true, text: 'Az ügynökök parancsokat is futtathatnak a gépeden, BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.' }]}
+          'Egy másik ügynök engedélykérésére így is csak a te igeneddel válaszolhat (hacsak az Automata mód nincs bekapcsolva), és minden szinten megkérdez, ha közzétételről, fizetésről, törlésről, rendelésről, vevőnek szánt üzenetről, kód feltöltéséről vagy skill futtatásáról van szó.',
+          { warn: true, text: 'Az ügynökök parancsokat is futtathatnak a gépeden, és törlés előtt is csak a legsúlyosabb esetekben állnak meg (adatbázis, kulcs, rendszer, másik gép, a git előélete); BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.' }]}
         on={state.machineFree} onChange={(on) => on ? setSure(true) : set(true, false)} />
       <Setting icon={<UserRound />} name="Másik Claude-fiókodat is használhatja kérdezés nélkül" line="Ha az alapértelmezett Claude-fiókod kerete fogytán van, BLUE az új ügynököt egy másik fiókoddal indítja, amelyikkel ezen a gépen az authmuxban már be vagy jelentkezve."
         points={['A fiók miatt nem kérdez, a beszélgetésben megírja, melyikre váltott és miért.',
@@ -179,16 +182,24 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
         {state.machineAnswers && <Goals saved={state.goals} onError={onError} />}
       </Setting>
       <Setting icon={<Terminal />} name="Terminált is használhat" line="BLUE látja a sima terminálablakaidat is, a tmuxban és ebben az appban, és parancsot futtathat a gépeden, ha a feladathoz kell."
-        points={['Minden parancsot előbb te olvasol el és hagysz jóvá, akkor is, ha a „Kérdezés nélkül irányíthat” be van kapcsolva.',
+        points={['Minden parancsot előbb te olvasol el és hagysz jóvá, akkor is, ha a „Kérdezés nélkül irányíthat” be van kapcsolva. Ezen csak az Automata mód enged.',
           'Ha a telefonról is irányíthatja a gépet, ott is jóváhagyhatod.']}
         more="A parancs külön panelben fut, a te ablakaidba BLUE nem ír. A következő beszélgetéstől él, a kikapcsolás azonnal."
         on={state.machineTerminal} onChange={(on) => void api.blue.machineTerminal(on).catch(onError)} />
+      <Setting icon={<Zap />} name="Automata mód" line="BLUE nem vár rád ott, ahol az app maga is végignézte a parancsot, és nem talált benne semmit, ami a te döntésed."
+        points={['Tesztet futtat, fájlt néz, commitol, a munkaágba behozza a main frissítéseit, és egyszeri igennel felel a többi ügynök ilyen engedélykérésére, akkor is, ha BLUE épp nem dolgozik.',
+          'Magától indít, megállít és üzen is, telefonos feladatnál is.',
+          !state.machineTerminal && 'Saját parancsot csak akkor futtat, ha fent a „Terminált is használhat” is be van kapcsolva.',
+          { lead: 'Továbbra is megkérdez:', text: 'törlés, kód feltöltése és beolvasztása, közzététel, pénz és kredit, rendelés, levél, kulcsok, módosítás a Hasznóban, és minden, amit az app nem ismer vagy nem tudott végignézni. Időzített feladatban, bolti adatok olvasása és más ügynök üzenete után is kérdez.' },
+          { warn: true, text: 'Ez biztonsági háló, nem garancia. Ami így megy, azt a „Mire mondtál igent?” oldalon látod.' }]}
+        on={state.machineAuto} onChange={(on) => on ? setSureAuto(true) : auto(false)} />
     </Group>}
     {sure && <More title="Kérdezés nélkül irányíthat?" rows={rowsOf({ ...state, machineFree: false }, 'free').filter((r) => r.key === 'machineFree')} busy={false} onNo={() => setSure(false)} onYes={() => { setSure(false); set(true, true) }} />}
+    {sureAuto && <More title="Bekapcsolod az Automata módot?" rows={rowOn('machineAuto')} busy={false} onNo={() => setSureAuto(false)} onYes={() => { setSureAuto(false); auto(true) }} />}
     {state.machine && <Group title="Ugyanez a telefonodról">
       <Setting icon={<Smartphone />} name="Telefonról is irányíthatja a gépet" line="Ha a telefonodról írsz BLUE-nak, akkor is látja és vezetheti a gép többi ügynökét."
         points={['Amit a gépen kezdtél el, annak a kéréseire is válaszolhatsz a telefonról.',
-          'Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is.',
+          'Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is, hacsak az Automata mód nincs bekapcsolva.',
           { lead: 'Mit mutat a telefon?', text: 'A kért műveletet (a BLUE által írt szöveget és mappát), és azt, hány ügynök dolgozik, pihen vagy vár rád, melyik mióta fut és milyen programmal; amelyik épp dolgozik, azt onnan egyenként le is állíthatod. A nevüket és a kérdésüket csak az alábbi kapcsolóval.' },
           'Engedélykérésre csak a gépnél válaszolhatsz.']}
         more="Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik."

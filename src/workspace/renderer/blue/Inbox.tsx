@@ -9,6 +9,7 @@ import { runTitle } from '../../timed-drafts'
 import { Rows, StatePill, Tile } from './marks'
 import { changedPages, day, hasChanges, outcome, pageName, PHONE_LINK, type TodayItem } from './model'
 import { Btn, IconBtn, type OnError } from './parts'
+import { Permission } from './Permission'
 
 /** The open questions of the owner's other agents; empty while the whole-computer switch is off. */
 export function useWaiting(on: boolean): BlueWaiting[] {
@@ -26,11 +27,14 @@ export function useWaiting(on: boolean): BlueWaiting[] {
   return list
 }
 
-/** Three lines for each until it is opened: the question then stands there whole, and can be selected. The answer is given in the agent's own window. */
+/** Three lines for each until it is opened: the question then stands there whole, and can be selected. A permission can be given right here when all of it can be read;
+ *  the first such row is open by itself. Anything else is answered in the agent's own window. */
 export function Waiting({ list, onError }: { list: BlueWaiting[]; onError: OnError }) {
-  const [open, setOpen] = useState<string | null>(null)
+  /** undefined: the owner has not opened or closed any. */
+  const [open, setOpen] = useState<string | null>()
+  const shown = open !== undefined && (open === null || list.some((w) => w.id === open)) ? open : list.find((w) => w.choice)?.id
   return <Rows><ul className="divide-y divide-border">{list.map((w) => {
-    const opened = w.id === open
+    const opened = w.id === shown
     const jump = (): void => void api.blue.showWaiting(w.id).catch(onError)
     return <li key={w.id} className={cx('relative py-1.5 pl-3 text-sm [overflow-wrap:anywhere] motion-safe:animate-rise', !opened && 'hover:bg-secondary/60')}>
       <div className="flex items-start">
@@ -42,7 +46,8 @@ export function Waiting({ list, onError }: { list: BlueWaiting[]; onError: OnErr
         {!opened && <IconBtn label={`Odaugrom: ${w.title}`} title="Odaugrom: a terminálodban előtérbe hozza ezt a panelt" onClick={jump} className="z-10 mr-0.5"><SquareArrowOutUpRight /></IconBtn>}
       </div>
       {opened && <p dir="auto" className="mt-1 pr-3 text-xs text-muted-foreground">{w.where}</p>}
-      <p dir="auto" className={cx('mt-0.5 pr-3 text-xs select-text', opened ? 'whitespace-pre-wrap' : 'truncate text-muted-foreground')}>{w.text}</p>
+      {opened && w.choice ? <Permission key={w.choice.id} agent={w.id} choice={w.choice} onError={onError} className="mt-1 pr-3" />
+        : <p dir="auto" className={cx('mt-0.5 pr-3 text-xs select-text', opened ? 'whitespace-pre-wrap' : 'truncate text-muted-foreground')}>{w.text}</p>}
       {opened && <Btn title="A terminálodban előtérbe hozza ezt a panelt" onClick={jump} className="mt-2 mb-1">Odaugrom<SquareArrowOutUpRight aria-hidden /></Btn>}
     </li>
   })}</ul></Rows>

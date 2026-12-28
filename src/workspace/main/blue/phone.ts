@@ -90,8 +90,8 @@ export interface PhoneState {
   done?: DoneTask[]
   /** Next messages BLUE offers: the phone puts one into the message box, the owner sends it. */
   prompts?: string[]
-  /** The owner's switches at the computer as they hold for this key. To be read only: no command changes them. */
-  permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean; /** BLUE may ask to run commands. */ terminal?: boolean }
+  /** The owner's switches at the computer as they hold for this key. To be read only, but for `auto` (the command of that name). */
+  permissions?: { /** BLUE works without asking. */ free: boolean; /** …also with the other Claude accounts. */ accounts: boolean; /** The phone leads the computer. */ machine: boolean; /** …and shows BLUE's words. */ words: boolean; /** BLUE may ask to run commands. */ terminal?: boolean; /** „Automata mód”: what the app has checked goes without asking. */ auto?: boolean }
   /** The owner's open pull requests on GitHub, for the list beside the chat. */
   pulls?: OwnPull[]
   /** Finished work the owner can try, newest last. */
@@ -116,6 +116,8 @@ export interface PhoneState {
   fixes?: { action: string; state: FixState; number?: number; repo?: string }[]
   /** A message may name a connected store (store.ts). */
   takesStores?: true
+  /** The phone may switch „Automata mód” on and off. */
+  takesAuto?: true
   /** …or say that it is about none of the owner's shops (NO_SHOP_PROMPT in store.ts). */
   takesNoShop?: true
   /** This app can be paired anew after its key was refused (key-watch.ts): the phone may say so. */
@@ -141,7 +143,7 @@ export type CardAsk = PhoneAsk & { masks?: true }
 /** The app on the computer. next: a newer version it knows of. here: that one can only be installed at the computer. asked: the owner wants it, and it comes once nothing works. */
 export interface PhoneApp { version: string; asked: boolean; next?: string; here?: true }
 /** update: the owner wants the newest app. answer: text is 'yes' or 'no', ask is what is answered. reply: the owner's words for the agent whose question (ask) stands. halt: the owner stops one agent (ask: its id in panels or agents). slash: the owner picked a command of the lists; text is /name or /name args, ask the agent, or null for BLUE. */
-export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** text: the model and the effort, as brainOf reads them. */ 'brain' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; /** With 'say': the connected store it is about. */ store?: BlueStore; /** With 'say' and 'fix': it is about none of the owner's shops. */ noShop?: true; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …and more: their ids, in the owner's order; null: not in their shape, or with a command that takes none. */ pictures?: string[] | null; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
+export interface PhoneCommand { id: string; kind: 'slash' | /** The owner's tap on a to-do (fix); text says what it is, and is measured data. */ 'fix' | 'say' | 'stop' | 'answer' | 'reply' | 'halt' | 'choose' | 'tell' | 'update' | /** text: the model and the effort, as brainOf reads them. */ 'brain' | /** text: 'on' or 'off'. */ 'auto' | /** The owner's word on a card (ask); text as verdictOf gives it. */ 'try'; text: string; shop: string | null; /** With 'say': the connected store it is about. */ store?: BlueStore; /** With 'say' and 'fix': it is about none of the owner's shops. */ noShop?: true; ask?: string | null; fix?: Fix; /** The owner sent a picture with it (phone-picture.ts). */ picture?: true; /** …and more: their ids, in the owner's order; null: not in their shape, or with a command that takes none. */ pictures?: string[] | null; /** …or a file (phone-file.ts); null: one this app does not take. */ file?: FileOffer | null }
 
 /** The server takes no more. */
 const CHATS_MAX = 10
@@ -358,10 +360,11 @@ function moreOf(v: Record<string, unknown>): string[] | null {
 const takesNone = (v: Record<string, unknown>): { pictures?: null } => v.picture === true || moreOf(v)?.length !== 0 ? { pictures: null } : {}
 
 export function parseCommand(v: unknown): PhoneCommand | null {
-  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update' && v.kind !== 'brain' && v.kind !== 'try' && v.kind !== 'slash' && v.kind !== 'fix')) return null
+  if (!isObject(v) || typeof v.id !== 'string' || !UUID.test(v.id) || (v.kind !== 'say' && v.kind !== 'stop' && v.kind !== 'answer' && v.kind !== 'reply' && v.kind !== 'halt' && v.kind !== 'choose' && v.kind !== 'tell' && v.kind !== 'update' && v.kind !== 'brain' && v.kind !== 'auto' && v.kind !== 'try' && v.kind !== 'slash' && v.kind !== 'fix')) return null
   if (v.kind === 'answer') return (v.text === 'yes' || v.text === 'no') && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'answer', text: v.text, shop: null, ask: v.ask } : null
   if (v.kind === 'stop' || v.kind === 'update') return { id: v.id, kind: v.kind, text: '', shop: null }
   if (v.kind === 'brain') return typeof v.text === 'string' && brainOf(v.text) ? { id: v.id, kind: 'brain', text: v.text, shop: null } : null
+  if (v.kind === 'auto') return v.text === 'on' || v.text === 'off' ? { id: v.id, kind: 'auto', text: v.text, shop: null } : null
   if (v.kind === 'halt') return typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'halt', text: '', shop: null, ask: v.ask.toLowerCase() } : null
   // ask: the open choice; text: the number of one of its options.
   if (v.kind === 'choose') return typeof v.text === 'string' && /^[1-9]$/.test(v.text) && typeof v.ask === 'string' && UUID.test(v.ask) ? { id: v.id, kind: 'choose', text: v.text, shop: null, ask: v.ask.toLowerCase() } : null
@@ -450,6 +453,7 @@ export interface Phone {
 
 /** What an older server may not know, the newest first: it refuses a state with any unknown field. */
 const OLDER: ((s: PhoneState) => PhoneState)[] = [
+  ({ takesAuto: _takesAuto, ...s }) => { if (!s.permissions) return s; const { auto: _auto, ...permissions } = s.permissions; return { ...s, permissions } },
   ({ brain: _brain, ...s }) => s,
   // It takes fewer ids too (forOlder).
   ({ takesMorePictures: _more, ...s }) => ({ ...s, messages: s.messages.map(({ pictures: _pictures, ...m }) => m) }),
@@ -480,11 +484,11 @@ const OLDER: ((s: PhoneState) => PhoneState)[] = [
   ({ chats: _chats, ...s }) => ({ ...s, ...(s.panels ? { panels: s.panels.map(({ name, state }) => ({ name, state })) } : {}) }),
   ({ panels: _panels, questions: _questions, takesPictures: _takes, steps: _steps, projects: _projects, ...s }) => s
 ]
-/** The first twenty-one came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
+/** The first twenty-two came to the server in no fixed order: a server may lack any of them and know the others. It lacks a later one
  *  only together with all before it. */
-const FREE = 21
-/** Which of them is the switch for terminals. */
-const TERMINAL = 7
+const FREE = 22
+/** Which of them are switches: that for terminals and „Automata mód”. */
+const SWITCHES: readonly number[] = [8, 0]
 const asOlder = (state: PhoneState, out: readonly number[]): PhoneState => out.reduce((s, i) => OLDER[i]!(s), state)
 /** The groups that are in this state. */
 const groupsIn = (state: PhoneState): number[] => { const json = JSON.stringify(state); return OLDER.flatMap((less, i) => JSON.stringify(less(state)) === json ? [] : [i]) }
@@ -540,8 +544,8 @@ function createSparing(): { /** What is left out of the next state. */ out(): nu
       if (search?.all) {
         const { base, end } = search, left = out.filter((i) => !base.includes(i))
         // After the end it was no group at all. A server that lacks an older one lacks all before it.
-        // The switch for terminals is a part of the permissions: it says something only once they are back.
-        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => i !== TERMINAL), ...left.filter((i) => i === TERMINAL)]
+        // These switches are a part of the permissions: they say something only once those are back.
+        doubtful = end ? left.reverse() : left.some((i) => i >= FREE) ? [] : [...left.filter((i) => !SWITCHES.includes(i)), ...SWITCHES.filter((i) => left.includes(i))]
       }
       return addOne()
     }
@@ -597,6 +601,9 @@ export function createPhone(deps: PhoneDeps): Phone {
   let running: string | null = null
   /** A stop overtakes what BLUE was asked before it and has not started. */
   let stops = 0
+  /** The same for „Automata mód”: how often it was switched. */
+  let autos = 0
+  const off = (c: PhoneCommand): boolean => c.kind === 'auto' && c.text === 'off'
   let shops: BlueShop[] = [], shopsAt = -Infinity, loadingShops = false
   /** Pictures the server has, and how often another one did not get there. */
   const uploaded = new Set<string>(), missed = new Map<string, number>()
@@ -925,8 +932,11 @@ export function createPhone(deps: PhoneDeps): Phone {
       return false
     }
     if (c.kind === 'stop') stops++
-    const mine = epoch, seen = stops
+    if (c.kind === 'auto') autos++
+    const mine = epoch, seen = c.kind === 'auto' ? autos : stops
     queued.add(c.id)
+    // Switching something off waits for nothing that is still being done.
+    if (off(c)) { void execute(c, token, mine, seen, askedAt).catch((err) => deps.log('blue: phone command', err)); return true }
     work = work.then(() => execute(c, token, mine, seen, askedAt)).catch((err) => deps.log('blue: phone command', err))
     return true
   }
@@ -936,13 +946,16 @@ export function createPhone(deps: PhoneDeps): Phone {
     // Fetched but not started when the switch or the key changed: dropped, and not remembered.
     if (!same()) return
     queued.delete(c.id)
-    const overtaken = (): boolean => c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && c.kind !== 'brain' && c.kind !== 'try' && !(c.kind === 'slash' && c.ask) && seen !== stops
+    // An „on” that waited does not come after a later „off”.
+    const overtaken = (): boolean => c.kind === 'auto' ? !off(c) && seen !== autos : c.kind !== 'stop' && c.kind !== 'reply' && c.kind !== 'halt' && c.kind !== 'choose' && c.kind !== 'tell' && c.kind !== 'update' && c.kind !== 'brain' && c.kind !== 'try' && !(c.kind === 'slash' && c.ask) && seen !== stops
     const late = (): boolean => deps.now() - askedAt > LATE_MS
     const tooLate = 'A gép közben nem volt elérhető, ezért az üzenet lejárt, és nem indult el.'
     const result: PhoneHandled = { id: c.id, ok: true }
-    running = c.id
+    const own = off(c)
+    if (!own) running = c.id
     try {
-      if (overtaken()) Object.assign(result, { ok: false, error: 'Utána leállítást kértél, ezért nem indult el.' })
+      if (own) await deps.command(c, same)
+      else if (overtaken()) Object.assign(result, { ok: false, error: c.kind === 'auto' ? 'Közben újra átállítottad, ezért ez már nem számít.' : 'Utána leállítást kértél, ezért nem indult el.' })
       else if (late()) Object.assign(result, { ok: false, error: tooLate })
       else if (c.pictures === null && (c.kind === 'slash' || c.kind === 'fix')) Object.assign(result, { ok: false, error: 'Ehhez nem küldhetsz képet, ezért nem indult el. Küldd el újra kép nélkül.' })
       else if (c.pictures === null) Object.assign(result, { ok: false, error: 'A képek hibásan érkeztek a géphez, ezért az üzenet nem ment át. Küldd el újra.' })
@@ -960,8 +973,8 @@ export function createPhone(deps: PhoneDeps): Phone {
       }
     } catch (err) {
       deps.log('blue: phone command', err)
-      Object.assign(result, { ok: false, error: late() ? tooLate : cut(deps.explain(err), 300) })
-    } finally { running = null }
+      Object.assign(result, { ok: false, error: !own && late() ? tooLate : cut(deps.explain(err), 300) })
+    } finally { if (!own) running = null }
     if (dead) return // it stays written down as begun
     deps.memory.remember(result)
     if (!same()) return

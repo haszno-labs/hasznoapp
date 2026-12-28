@@ -10,7 +10,7 @@ const ACCOUNT = 'a'.repeat(32)
 const settings = (over: Partial<Settings> = {}): Settings => ({ ...DEFAULT_SETTINGS, lastSeenVersion: '0.8.25', ...over })
 const recipe = { title: 'Heti kör', task: 'Nézd meg a kosarat.' }
 const timed = { title: 'Esti zárás', task: 'Írd össze a napot.', shop: 'bolt', days: [1, 2], time: '18:00' }
-const SWITCHES = { daily: true, machine: true, machineFree: true, machineAccounts: true, machineAnswers: true, machineTerminal: true, machinePhone: true, machinePhoneWords: true, machinePhonePicks: true }
+const SWITCHES = { daily: true, machine: true, machineFree: true, machineAccounts: true, machineAnswers: true, machineTerminal: true, machineAuto: true, machinePhone: true, machinePhoneWords: true, machinePhonePicks: true }
 const NO_SWITCHES = Object.fromEntries(Object.keys(SWITCHES).map((k) => [k, false]))
 
 /** Everything BLUE's state holds, with a mark in each thing that must never leave. */
@@ -89,8 +89,8 @@ test('settings file: no switch that gives BLUE more power can be turned on by it
   assert.deepEqual(Object.keys(plan).sort(), ['account', 'changes', 'left', 'off', 'recipes', 'schedules', 'settings'])
   assert.deepEqual([plan.settings, plan.schedules], [{}, [timed]])
   // The page says each by name.
-  assert.equal(plan.off.length, 13)
-  for (const name of ['Az időzített feladatok', 'Telefonról is elérhető', 'Egész gép', 'Terminált is használhat', 'Kérdezés nélkül irányíthat', 'Reggeli átnézés', 'Heti Google Ads', 'Címkék közvetlen']) assert.ok(plan.off.some((x) => x.startsWith(name)), name)
+  assert.equal(plan.off.length, 14)
+  for (const name of ['Az időzített feladatok', 'Telefonról is elérhető', 'Egész gép', 'Terminált is használhat', 'Automata mód', 'Kérdezés nélkül irányíthat', 'Reggeli átnézés', 'Heti Google Ads', 'Címkék közvetlen']) assert.ok(plan.off.some((x) => x.startsWith(name)), name)
   // One that is on here already is left alone and not talked about.
   assert.ok(!planTransfer(file, here({ blue: empty({ machine: true }) })).off.some((x) => x.startsWith('Egész gép')))
 })
