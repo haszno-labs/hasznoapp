@@ -14,6 +14,7 @@ import { createExtras } from './blue/extras'
 import { readJson, writeJson } from './blue/memory'
 import { createStage } from './blue/stage'
 import { installChanges } from './changes'
+import { installCredits } from './credits'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
 import { allowCheck, allowRequest } from './permissions'
 import { installPreview } from './preview'
@@ -94,6 +95,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
   const usage = installUsage(main, terminals.claudeUsage)
+  const credits = installCredits(main, { get: haszno.get, openPage: (p) => ctx.navigate(ctx.appOrigin + p), onAccountChange: ctx.onAccountChange, onPageLoad: (listener) => {
+    const page = ctx.getWindow()?.webContents
+    page?.on('did-navigate', listener)
+    return () => void page?.removeListener('did-navigate', listener)
+  } })
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
   const extras = createExtras(main, path.join(userDataDir, 'blue'), {
@@ -185,5 +191,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
+  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { credits.dispose(); blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
 }
