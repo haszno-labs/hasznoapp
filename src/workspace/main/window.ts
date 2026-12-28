@@ -100,10 +100,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
   const usage = installUsage(main, terminals.claudeUsage)
+  /** Who has to hear that the main window loaded a page anew. That window can be closed and made again, and the next shop is chosen in the new one. */
+  const pageLoads = new Set<() => void>()
   const signedIn = { onAccountChange: ctx.onAccountChange, onPageLoad: (listener: () => void) => {
-    const page = ctx.getWindow()?.webContents
-    page?.on('did-navigate', listener)
-    return () => void page?.removeListener('did-navigate', listener)
+    pageLoads.add(listener)
+    return () => void pageLoads.delete(listener)
   } }
   const credits = installCredits(main, { ...signedIn, get: haszno.get, openPage: (p) => ctx.navigate(ctx.appOrigin + p) })
   installChanges(main, repos)
@@ -309,7 +310,10 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     w.once('closed', clear)
     const wc = w.webContents
     // Not when it only starts: a download never arrives anywhere, and the page would not say its place again.
-    wc.on('did-navigate', clear)
+    wc.on('did-navigate', () => {
+      clear()
+      for (const l of [...pageLoads]) l()
+    })
     wc.on('did-navigate-in-page', (_e, url, top) => {
       if (!top) return
       if (!bluePage(url, ctx.appOrigin)) clear()
