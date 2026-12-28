@@ -3,7 +3,8 @@
 import { LOST, WATCH } from '../../approvals'
 
 export interface Sentence { label: string; value: string; stops: boolean }
-const lost = (value: string): Sentence => ({ label: LOST, value, stops: true })
+/** ordinary: a loss of a few files, everyday work for an agent in its project: a warning on BLUE's card, no question of the agent. */
+const lost = (value: string, ordinary = false): Sentence => ({ label: LOST, value, stops: !ordinary })
 const watch = (value: string, stops = false): Sentence => ({ label: WATCH, value, stops })
 
 export const SAYS = {
@@ -22,16 +23,16 @@ export const SAYS = {
   push: lost('Felülírja, ami a távoli tárolóban (például a GitHubon) van: az ottani munka elveszhet.'),
   unpush: lost('Ágat vagy címkét töröl a távoli tárolóból (például a GitHubról).'),
   reset: lost('Eldobja a még nem commitolt módosításokat, és korábbi állapotba teszi vissza a fájlokat.'),
-  restore: lost('Eldobja a még nem commitolt módosításokat az érintett fájlokban.'),
+  restore: lost('Eldobja a még nem commitolt módosításokat az érintett fájlokban.', true),
   clean: lost('Törli azokat a fájlokat, amelyeket a git még nem követ.'),
-  gitRm: lost('Törli a fájlokat a mappából, a nem commitolt módosításaikkal együtt.'),
+  gitRm: lost('Törli a fájlokat a mappából, a nem commitolt módosításaikkal együtt.', true),
   branch: lost('Akkor is törli az ágat, ha a rajta lévő munka még nincs beolvasztva.'),
   moved: lost('Máshová teszi át az ágat: ami csak rajta volt meg, elveszhet.'),
   stash: lost('Törli a félretett (stash) módosításokat.'),
   worktree: lost('Törli a munkafát, a nem commitolt módosításokkal együtt.'),
   reflog: lost('Törli a git naplóját, amelyből az elveszett munkát vissza lehetne hozni.'),
-  abort: lost('Félbehagyja a megkezdett egyesítést (merge, rebase vagy hasonló), és eldobja, amit közben javítottál benne.'),
-  tag: lost('Címkét töröl a gitből.'),
+  abort: lost('Félbehagyja a megkezdett egyesítést (merge, rebase vagy hasonló), és eldobja, amit közben javítottál benne.', true),
+  tag: lost('Címkét töröl a gitből.', true),
   shred: lost('Úgy semmisíti meg a fájlokat, hogy semmivel nem lehet visszahozni őket.'),
   all: lost('Mindent töröl a megadott helyen, a lomtárba sem kerül.'),
   some: lost('Töröl, de előre nem látszik, hogy pontosan mit.'),
@@ -42,8 +43,8 @@ export const SAYS = {
   timers: lost('Törli az összes időzített feladatodat a gépről.'),
   bin: lost('Kiüríti a lomtárat.'),
   empties: lost('Kiüríti a fájlt: a mostani tartalma elvész.'),
-  cuts: lost('Levágja egy fájl tartalmát: ami kimarad belőle, elvész.'),
-  file: lost('Fájlt töröl, a lomtárba sem kerül.'),
+  cuts: lost('Levágja egy fájl tartalmát: ami kimarad belőle, elvész.', true),
+  file: lost('Fájlt töröl, a lomtárba sem kerül.', true),
   purge: lost('Programot távolít el a gépről, a beállításaival együtt.'),
   publish: lost('Kiad egy csomagot a csomagtárba: onnan később csak korlátozottan vagy egyáltalán nem vonható vissza.'),
   user: lost('Felhasználót töröl a gépről.'),

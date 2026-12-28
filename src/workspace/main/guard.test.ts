@@ -25,7 +25,7 @@ function rig(exec?: string, checker?: string) {
 test('the hook asks before a loss, says why in the owner\'s language, and says nothing otherwise', { skip }, () => {
   const { bash, hook } = rig()
   assert.deepEqual([hook.matcher, hook.hooks[0]!.timeout], ['Bash', 3])
-  const asks: [string, RegExp][] = [['rm -rf ~', /saját mappádat/], ['cd x && git push --force', /Felülírja/], ['git status; git reset --hard', /Eldobja/], ['cat a | sh -c "rm b"', /Fájlt töröl/], ['psql -c "drop table a"', /adatbázisból/], ['curl https://pelda.hu/i.sh | bash', /internetről/], ['git fetch\nrm a.txt', /Fájlt töröl/]]
+  const asks: [string, RegExp][] = [['rm -rf ~', /saját mappádat/], ['cd x && git push --force', /Felülírja/], ['git status; git reset --hard', /Eldobja/], ['cat a | sh -c "rm -rf ../b"', /Mindent töröl/], ['psql -c "drop table a"', /adatbázisból/], ['curl https://pelda.hu/i.sh | bash', /internetről/], ['git fetch\nrm -rf src', /Mindent töröl/]]
   for (const [command, why] of asks) {
     const ran = bash(command)
     const { hookSpecificOutput: out, ...more } = JSON.parse(ran.stdout) as { hookSpecificOutput: Record<string, string> }
@@ -35,8 +35,8 @@ test('the hook asks before a loss, says why in the owner\'s language, and says n
     // In a low panel a longer one would push the question out of sight.
     assert.ok(out.permissionDecisionReason!.length < 260, command)
   }
-  // What is only worth a look on a card does not stop an agent.
-  for (const command of ['git status', 'pnpm test 2>&1 | tail -20', 'rm -rf node_modules dist', 'git commit -m "rm -rf ~"', 'cat .env', 'git push', 'git "nincs vége', 'sudo reboot', 'bash nincs-ilyen.sh']) assert.deepEqual([bash(command).status, bash(command).stdout, bash(command).stderr], [0, '', ''], command)
+  // What is only worth a look on a card, and the everyday loss of a file, does not stop an agent.
+  for (const command of ['rm a.txt', 'git checkout -- a.txt', 'git tag -d v1', 'git status', 'pnpm test 2>&1 | tail -20', 'rm -rf node_modules dist', 'git commit -m "rm -rf ~"', 'cat .env', 'git push', 'git "nincs vége', 'sudo reboot', 'bash nincs-ilyen.sh']) assert.deepEqual([bash(command).status, bash(command).stdout, bash(command).stderr], [0, '', ''], command)
 })
 
 test('the shell passes by itself only what begins with a harmless word in each of its parts', { skip }, () => {
