@@ -23,9 +23,10 @@ function hook(): void {
   const { tool_input: tool, cwd } = input()
   const command = typeof tool === 'object' && tool !== null ? (tool as Record<string, unknown>).command : undefined
   if (typeof command !== 'string' || command.length > COMMAND_MAX || typeof cwd !== 'string' || !isAbsolute(cwd)) return
+  const free = process.argv[4] === 'free'
   let said = false
-  const tell = ({ rows, stops }: Looked, unread = true): void => {
-    if (said || !stops) return
+  const tell = ({ rows, stops, grave }: Looked, unread = true): void => {
+    if (said || !(free ? grave : stops)) return
     said = true
     const reason = `BLUE védőhálója. ${rows.filter((r) => unread || r.label !== UNCHECKED).map((r) => `${r.label}: ${r.value}`).join(' ')}`
     process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason } })}\n`)

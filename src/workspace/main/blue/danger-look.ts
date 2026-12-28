@@ -2,7 +2,7 @@
 // small program of its own (danger-check.ts), for a file of a project may be made to keep it busy for ever.
 import { LOST, UNCHECKED, WATCH } from '../../approvals'
 import { judge } from './danger-rules'
-import { CANNOT, GRAVITY, MORE, NOT_ALL, SAYS, type Says } from './danger-words'
+import { CANNOT, GRAVE, GRAVITY, MORE, NOT_ALL, SAYS, type Says } from './danger-words'
 
 export type Row = { label: string; value: string }
 /** stamp: how the file stood when it was read. */
@@ -11,6 +11,8 @@ export interface Looked {
   rows: Row[]
   /** An agent, too, asks its owner before it. */
   stops: boolean
+  /** …also when the owner lets BLUE lead without asking. */
+  grave: boolean
   /** The files it takes its commands from. */
   scripts: Script[]
 }
@@ -58,7 +60,7 @@ export function look(command: string, folder: string, o: { until?: number; tell?
   const until = o.until ?? Infinity
   const { found, unread: unknown, scripts, rest, parts } = judge(command, folder, until - 400)
   let unread = unknown
-  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })) })
+  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), grave: [...found].some((w) => GRAVE.has(w)), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })) })
   o.tell?.(now(true), unread)
   /** null: nothing; undefined: there was no time left. */
   const ask = (text: string, more: Partial<Settings> = {}): string | null | undefined => {

@@ -108,7 +108,7 @@ test('every open tab of an agent is listed; those of a space its owner has are n
 
 test('a tab behind the others gives its own picture, and nothing brings it forward', async () => {
   const b = browserWith({ alone: true })
-  assert.deepEqual(parseShot(await play(shotScript(TAB), b)), { data: 'kep-a', urls: ['https://bolt.test/arak?x=1', 'https://bolt.test/arak?x=1'] })
+  assert.deepEqual(parseShot(await play(shotScript(TAB), b)), { data: 'kep-a', urls: ['https://bolt.test/arak?x=1', 'https://bolt.test/arak?x=1'], width: 1280 })
   assert.deepEqual(parseShot(await play(shotScript({ space: 3, tab: 'b', at: 'https://bolt.test/rolunk' }), b)).data, 'kep-b')
   assert.deepEqual(b.shots, ['a', 'b'])
   assert.deepEqual([...new Set(b.methods)].sort(), ['DOM.getDocument', 'Page.captureScreenshot', 'Runtime.evaluate', 'Target.attachToTarget', 'Target.detachFromTarget'])
@@ -131,6 +131,26 @@ test('no picture of a tab that has been closed, taken over, led elsewhere or not
   await refused(browserWith({}, (s) => { s.ownership = 'agentDelegatedToUser' }), /in hand/, TAB, 1)
   await refused(browserWith({}, (_s, tab) => { tab.url = 'https://bolt.test/masik' }), /shows another page/, TAB, 1)
   await refused(browserWith({}, (_s, tab) => { tab.fields = [input(2, ['type', 'password'])] }), /signs in/, TAB, 1)
+})
+
+test('a picture that does not come in time is asked for once more, with fewer points; then the owner can be told why', async () => {
+  const late = (times: number) => {
+    const b = browserWith({ alone: true }), scales: number[] = [], waits: unknown[] = []
+    const cdp = async (method: string, params: Record<string, unknown> = {}, sessionId?: string, ms?: number): Promise<unknown> => {
+      if (method !== 'Page.captureScreenshot') return b.cdp(method, params, sessionId)
+      scales.push((params.clip as { scale: number }).scale)
+      waits.push(ms)
+      if (scales.length <= times) throw new Error('CDP request timed out: Page.captureScreenshot')
+      return b.cdp(method, params, sessionId)
+    }
+    return { b: { ...b, cdp }, scales, waits }
+  }
+  const once = late(1)
+  assert.equal(parseShot(await play(shotScript(TAB), once.b)).data, 'kep-a')
+  assert.deepEqual([once.scales, once.waits], [[2, 1], [30_000, 20_000]])
+  const never = late(9), said = await play(shotScript(TAB), never.b)
+  assert.throws(() => parseShot(said), /Most nem tudtam képet készíteni/)
+  assert.equal(never.scales.length, 2)
 })
 
 test('no picture of a page with a field for a password or a code; a hidden form or an ordinary field does not count', async () => {
