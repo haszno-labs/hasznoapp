@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueChat, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
@@ -193,6 +193,8 @@ const TIDY_MS = 10 * 60_000
 /** phoneView shows so many asks. */
 const PHONE_ASKS = 5
 /** A panel id or a worker's. */
+/** A mark of record.ts. */
+const CHAT_MARK = /^[A-Za-z0-9_-]{1,64}$/
 const AGENT_ID = /^(tmux:[\w.-]+:%\d+|fcc:[\w.-]+)$/
 /** Names from the computer's screens and git: one clean, short line. */
 const short = (v: unknown, max: number): string => oneLine(visible(cleanText(v, max)))
@@ -4847,6 +4849,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await ownersMachine()
     const which = agentId(id)
     try { return visible(await m.read(which)) } catch { throw new UserError('Nem sikerült elolvasni: lehet, hogy a panel már bezárult.') }
+  })
+  main.handle('blue.machineChat', async (id, before): Promise<BlueChat> => {
+    const m = await ownersMachine()
+    const which = agentId(id)
+    if (before !== undefined && (typeof before !== 'string' || !CHAT_MARK.test(before))) throw new UserError('Nincs ilyen korábbi rész.')
+    const a = (await m.list()).find((x) => x.id === which && x.kind !== 'worker')
+    try {
+      if (!a) throw new Error('no such panel')
+      const chat = await (before === undefined ? records.chat(a) : records.older(a, before))
+      // The switch may have been turned off while it was read.
+      if (saved.machine) return chat
+    } catch (err) {
+      main.log('blue: machine chat', err)
+      throw new UserError('Nem sikerült elolvasni: lehet, hogy a panel már bezárult.')
+    }
+    throw new UserError(SWITCHED_OFF)
   })
   const NOT_SURE = 'Az üzenetet beírtam, de nem látom, hogy az ügynök megkapta-e. Nézd meg a paneljét, mielőtt újra küldöd.'
   const NOT_SENT = 'Az üzenet nem ment el: az ügynök épp kérdez valamit, vagy már nem fut. Nézd meg a paneljét.'

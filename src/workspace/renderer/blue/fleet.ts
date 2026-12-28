@@ -15,8 +15,8 @@ const WORD: Record<string, string> = {
 }
 export const stateWord = (state: string): string => WORD[state] ?? 'Nem látszik'
 /** The colour of the dot; the word beside it says the same. */
-export const stateDot = (state: string): string => groupOf(state) === 'waiting' ? 'bg-claude'
-  : state === 'queued' ? 'bg-identity' : groupOf(state) === 'working' ? 'bg-busy motion-safe:animate-pulse'
+export const stateDot = (state: string): string => groupOf(state) === 'waiting' ? 'bg-identity'
+  : state === 'queued' ? 'bg-muted-foreground' : groupOf(state) === 'working' ? 'bg-live motion-safe:animate-pulse'
     : state === 'done' ? 'bg-ok' : state === 'idle' || state === 'stopped' || state === 'unknown' ? 'bg-muted-foreground' : 'bg-destructive'
 
 export const PROGRAM: Record<BlueMachineRow['kind'], string> = { claude: 'Claude', codex: 'Codex', worker: 'raj' }
@@ -62,7 +62,7 @@ export function search(rows: readonly BlueMachineRow[], query: string): BlueMach
 type StepState = NonNullable<BlueRun['plan']>['steps'][number]['state']
 export const STEP: Record<StepState, { word: string; dot: string }> = {
   waiting: { word: 'vár', dot: 'bg-muted-foreground' },
-  working: { word: 'dolgozik', dot: 'bg-busy motion-safe:animate-pulse' },
+  working: { word: 'dolgozik', dot: 'bg-live motion-safe:animate-pulse' },
   done: { word: 'kész', dot: 'bg-ok' },
   failed: { word: 'nem sikerült', dot: 'bg-destructive' }
 }

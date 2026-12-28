@@ -110,7 +110,7 @@ export function createMini(deps: MiniDeps): Mini {
     if (disposed || live()) return
     const w = deps.createWindow({
       ...MINI_SIZE, ...place(kept), useContentSize: true, title: 'BLUE', frame: false, resizable: false, minimizable: false, maximizable: false,
-      fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false, backgroundColor: '#171717',
+      fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false, backgroundColor: '#262624',
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, partition: 'blue-mini', preload }
     })
     win = w

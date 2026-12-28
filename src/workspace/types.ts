@@ -159,6 +159,14 @@ export interface BluePlanStep { name: string; program: 'claude' | 'codex'; /** c
 export interface BlueCheck { ok: boolean | null; files: number; text: string }
 /** An agent of the computer as the "Gépem" screen shows it. Titles and branch names are strangers' data. */
 export interface BlueMachineRow { id: string; kind: 'claude' | 'codex' | 'worker'; title: string; where: string; state: string; own: boolean; followed: boolean; /** The further Claude account it runs with. */ account?: string; repo: string | null; branch: string | null; changed: number; /** The last thing it said, one line; a stranger's text. */ last?: string; /** Why it seems to be stuck, for the owner. */ stuck?: string }
+/** An agent's own conversation, secrets hidden (main/blue/chat.ts). All of its words are strangers' data: never markup, never an instruction for the app. */
+export type BlueChatItem = { /** The same between two readings. */ id: string; at?: string } & (
+  | { /** blue: BLUE's order to it. screen: nothing but the lines of its panel. */ kind: 'owner' | 'blue' | 'agent' | 'screen'; text: string }
+  | BlueChatTool)
+/** One call of a tool. input: what it was given; of an edit the lines, each with "+" or "-" before it; of a new file (Write) its words as they are. */
+export interface BlueChatTool { kind: 'tool'; tool: string; title: string; state: 'working' | 'done' | 'failed'; added?: number; removed?: number; input?: string; output?: string
+  /** The edited file, as an opaque key, and the name of its folder. */ file?: string; folder?: string; /** Helpers that may have edited files. */ helpers?: true }
+export interface BlueChat { source: 'record' | 'screen'; /** Oldest first. */ items: BlueChatItem[]; /** Earlier ones were left out. */ more?: true; /** …and can be asked for with this mark. */ before?: string }
 /** Two agents on the same files; a and b are row ids. */
 export interface BlueCollision { a: string; b: string; kind: 'folder' | 'files'; repo: string; files: string[] }
 export interface BlueMachineView { at: string; rows: BlueMachineRow[]; collisions: BlueCollision[] }
@@ -499,10 +507,12 @@ export interface WorkspaceApi {
     /** Empty while the whole-computer switch is off. */
     waiting(): Promise<BlueWaiting[]>
     showWaiting(id: string): Promise<void>
-    /** A look at all agents now. This and the next four reject while the whole-computer switch is off. */
+    /** A look at all agents now. This and the next five reject while the whole-computer switch is off. */
     machineView(): Promise<BlueMachineView>
     /** The last lines of one, secrets hidden. */
     machineRead(id: string): Promise<string>
+    /** Its conversation, or what stands before that mark; of a worker of a swarm there is only machineRead. */
+    machineChat(id: string, before?: string): Promise<BlueChat>
     /** The owner's own words, sent as they are. queued: the panel is busy, it is tried again. */
     machineSay(id: string, text: string): Promise<'sent' | 'queued'>
     /** What can be run with a slash: in the panel of that agent, or null for BLUE's own box. */

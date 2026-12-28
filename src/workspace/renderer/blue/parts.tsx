@@ -10,13 +10,13 @@ import { MicButton } from './Voice'
 
 export type OnError = (err: unknown) => void
 
-/** A Button with a full 44px target. quiet: no box until it is pointed at. */
+/** A Button with a full 44px target. primary: the one main action, in the colour of the text. quiet: no box until it is pointed at. */
 export function Btn({ className, quiet, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { primary?: boolean; danger?: boolean; quiet?: boolean }) {
-  return <Button {...rest} className={cx('min-h-11 px-4', rest.primary && 'bg-brand! text-background! hover:bg-brand/90!', quiet && 'bg-transparent! px-3! text-muted-foreground hover:bg-secondary! hover:text-foreground', className)} />
+  return <Button {...rest} className={cx('min-h-11 rounded-full! px-4', !rest.primary && !rest.danger && !quiet && 'bg-transparent! ring-1 ring-input ring-inset hover:bg-secondary!', quiet && 'bg-transparent! px-3! text-muted-foreground hover:bg-secondary! hover:text-foreground', className)} />
 }
 
 export function IconBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }) {
-  return <IconButton {...rest} className={cx('size-11!', className)} />
+  return <IconButton {...rest} className={cx('size-11! rounded-full!', className)} />
 }
 
 /** The slim line over the column: what is shown on the left, under the column's left edge when there is room. */
@@ -65,7 +65,7 @@ export function Composer({ label, send, value, onChange, onSend, disabled, block
   const extra = <div className={cx('flex min-w-0 items-center', line ? 'max-w-[35%] min-h-11 max-sm:hidden' : 'flex-1')}>{children}</div>
   const buttons = <>
     <div className="flex max-w-[45%] min-w-0 shrink-0 justify-end"><MicButton onText={dictated} disabled={disabled} onError={setProblem} /></div>
-    <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-background [&_svg]:size-5"><ArrowUp aria-hidden /></button>
+    <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground [&_svg]:size-5"><ArrowUp aria-hidden /></button>
   </>
   return <form onSubmit={(e) => { e.preventDefault(); setProblem(''); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2', line && problem && 'flex-wrap', slash.open && '[anchor-name:--slash]')}>
     {slash.menu}
