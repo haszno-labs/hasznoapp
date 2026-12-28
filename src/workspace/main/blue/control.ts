@@ -27,7 +27,36 @@ export interface CodeScreen {
   agents: { id: string | null; name: string; project: string | null; state: 'working' | 'waiting' | 'idle' }[]
   /** What waits for the owner's yes, in a line each. It cannot be given here. */
   asks: string[]
-  context: { used: number } | null
+  context: { used: number; /** Of the window; missing: nothing tells it. */ max?: number } | null
+  /** Who works in this run and what each has used. Missing: an app from before this, or it is still being read. */
+  swarm?: CodeSwarm
+  /** What is left of the Claude plan BLUE works with; missing where the app does not know it. */
+  limits?: { label: string; left: number; resetsAt: string | null }[]
+}
+/** Tokens as Claude counts them (src/workspace/spent.ts): input is what was read anew, the rest of what went in came from the cache or went into it. */
+export interface CodeUsed { input: number; output: number; cacheRead: number; cacheWrite: number; /** Calls of the model; missing: not told. */ calls?: number }
+export interface CodeWorker {
+  /** The same at every look. */ key: string
+  name: string; project: string | null
+  /** The key of the one it helps; null for BLUE. */ under: string | null
+  /** Its place in `agents`, from 1. */ row?: number
+  state: 'working' | 'waiting' | 'idle' | 'queued' | 'done' | 'stopped' | 'failed'
+  /** The name of the tool it is in now. */ tool?: string
+  /** How many times it has called one. */ tools?: number
+  since?: string; ended?: string
+  /** Of earlier work in the same run, in ms: comes to what since and ended tell. */ before?: number
+  /** Its own, without its helpers. null: nothing tells it, which is not 0. */ used: CodeUsed | null
+  context?: { used: number; max?: number }
+}
+export interface CodeSwarm {
+  /** BLUE first, and each after the one it helps. */ workers: CodeWorker[]
+  /** Of the whole run. */ total: CodeUsed | null
+  /** Of it BLUE and its own team: what the app shows as the use of the run (spent.ts). */ team: CodeUsed | null
+  /** How many of them have figures nobody knows. */ missing: number
+  /** Some of what was used before the app was started again is not known: the sums are "at least". */ part?: true
+  /** Too many for `workers`: how many were left out, and what they used. */ more?: { count: number; used: CodeUsed | null }
+  /** Since the last message to BLUE. last: when the newest of its answers was written. */ turn: { since: string; last: string | null; used: CodeUsed | null; credits: number; unsaid: number; part?: true }
+  /** Haszno credits of the run, as in RunSpent. */ credits: number; unsaid: number
 }
 export interface ControlHandlers {
   /** Starts BLUE with this goal, or passes it on when BLUE is already at work. */

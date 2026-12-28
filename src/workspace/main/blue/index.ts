@@ -2,11 +2,11 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { readFile as readNote, writeFile } from 'node:fs/promises'
+import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
-import { claudeSettings, parseActivity } from '../agent-hooks'
+import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
 import { LOST, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
@@ -31,6 +31,7 @@ import { createApprovals } from './approvals'
 import { createLevelChange } from './level-change'
 import { BECAUSE, closedToLooking, freeLook, givenTo, LOOKS_ONLY, LOOKS_ONLY_PROMPT, mayGoFree, needsOwner, NOT_APART, ON_ITS_OWN } from './needs-owner'
 import { chargedBy, createSpending, thoughtOf } from './spent'
+import { createSwarm, membersOf, type Swarm } from './swarm'
 import { createTrace, howEnded, NOT_WRITTEN } from './trace'
 import { createHaszno, ok, openGate, refused, type Gate, type Haszno, type ToolContent, type ToolResult } from './gate'
 import { createReporter } from './report'
@@ -43,7 +44,7 @@ import { createTidy, REST_MS, type Space } from './tidy'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLogins, type Logins } from './login'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
-import { createLimits, RUNNING_MAX, systemFreeMemory, type MayStart, type Program } from './limits'
+import { createLimits, newestUsage, RUNNING_MAX, systemFreeMemory, windowsLeft, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, FIX_TOOLS, fromApp, fromBlue, fromOther, fromOwner, fromRecipe, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHooks, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TOOLS_READY, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
@@ -75,7 +76,7 @@ import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cl
 import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
 import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
-import { createContextReader, createContexts, type ContextUse } from './context'
+import { createContextReader, createContexts, windowOf, type ContextUse } from './context'
 import { createRecords } from './record'
 import type { RuleAsk } from './rules'
 import { othersBetween, savesTimedDraft, teamDraftRefusal } from './drafts'
@@ -4128,18 +4129,38 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     else await start(text, shop, from, false, from === 'phone' && (loaded || keeper.loaded(activeAccount(), text)), alive, photos, sent, undefined, undefined, store, noShop)
   }
   /** The computer is looked at every few seconds only, however many terminals show it. */
-  let codeSeen: { at: number; agents: Promise<(CodeScreen['agents'][number] & { /** Its name without what it says of its work. */ kind: string })[]> } | null = null
+  let codeSeen: { at: number; agents: Promise<(CodeScreen['agents'][number] & { /** Its name without what it says of its work. */ kind: string; agent: MachineAgent })[]> } | null = null
   const codeAgents = (): NonNullable<typeof codeSeen>['agents'] => {
     if (!codeSeen || now() - codeSeen.at > FAR_MS) codeSeen = { at: now(), agents: (async () => {
       const all = await (await machine()).list()
       await projectNames()
       return all.filter((a) => (a.kind !== 'worker' || a.state === 'running') && !flows.owns(a.id)).map((a) => ({
-        id: a.id, name: hideSecrets(nameOf(a, true)), kind: nameOf(a, false), project: outwardName(projectOf(homeOf(a.folder), seenProjects?.all ?? [], homedir()) ?? '', 80) || null,
+        id: a.id, agent: a, name: hideSecrets(nameOf(a, true)), kind: nameOf(a, false), project: outwardName(projectOf(homeOf(a.folder), seenProjects?.all ?? [], homedir()) ?? '', 80) || null,
         state: a.state === 'working' || a.state === 'running' ? 'working' as const : a.state === 'question' || a.state === 'permission' ? 'waiting' as const : 'idle' as const
       }))
     })().catch((err) => { main.log('blue: agents for the terminal', err); return [] }) }
     return codeSeen.agents
   }
+  /** Of the run BLUE Code looks at: who works in it, and what is left of the plan. Numbers and names of tools; only while somebody looks. */
+  const swarm: Swarm = createSwarm({ now, size: (file, status) => windowOf(windows, file, status), log: main.log })
+  let swarmSeen: { run: string; swarm: CodeScreen['swarm']; limits: NonNullable<CodeScreen['limits']> } | null = null
+  async function lookAtSwarm(r: BlueRun, panels: Awaited<NonNullable<typeof codeSeen>['agents']>): Promise<void> {
+    const shut = shutFor(r), turn = Date.parse(r.messages.filter((m) => m.kind === 'message' && m.to === BLUE_ID && (m.from === 'owner' || m.from === 'machine')).at(-1)?.at ?? r.createdAt)
+    const members = membersOf({
+      run: r, turn, panels, team: activeWorkers(r).map((a) => a.id), dirOf: (id) => dirOf(r.id, id), files: (a) => records.files(a),
+      named: (name) => shut ? 'Ügynök' : hideSecrets(visible(cleanText(name, 80))), project: (name) => shut ? null : outwardName(name, 80)
+    })
+    const [seen, usage] = await Promise.all([swarm.look({ run: r.id, members, turn, credits: r.spent?.credits ?? 0, unsaid: r.spent?.unsaid ?? 0, since: spending.since(r.id, turn), names: !shut }), blueUsage(r).catch(() => undefined)])
+    swarmSeen = { run: r.id, swarm: seen, limits: windowsLeft(usage, now()) }
+  }
+  /** What the status line of BLUE's own Claude Code said last, or what the app has from the terminals: whichever is newer. */
+  const blueUsage = async (r: BlueRun): Promise<ProviderUsage | undefined> => {
+    const file = path.join(dirOf(r.id, BLUE_ID), 'status.json')
+    return newestUsage(parseClaudeUsage(await readNote(file, 'utf8').catch(() => ''), await stat(file).then((s) => s.mtime.toISOString(), () => '')), (await deps.usage?.())?.find((u) => u.provider === 'claude'))
+  }
+  /** As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too,
+   *  and so may a task that is not in the owner's own words (a suggestion, one for a set time). */
+  const shutFor = (r: BlueRun): boolean => r.sawShopData === true || r.survey || (r.shopOnly && r.ownWords !== true)
   const handlers = {
     async ask(text: string, shop: string | null): Promise<void> {
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
@@ -4160,12 +4181,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     async screen(): Promise<CodeScreen> {
       // First what takes time: from here on nothing waits, so all of it is of one moment.
       const before = run(), [panels, context] = await Promise.all([codeAgents(), before ? blueContext(before) : undefined])
+      if (before && (before.account ?? saved.account) === activeAccount()) await lookAtSwarm(before, panels)
       const r = run(), { state, shop } = handlers.status()
       // The run of another account is not this one's to see, as on the phone.
       if (r && (r.account ?? saved.account) !== activeAccount()) return { run: null, state: 'none', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
-      // As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too,
-      // and so may a task that is not in the owner's own words (a suggestion, one for a set time).
-      const shut = !!r && (r.sawShopData === true || r.survey || (r.shopOnly && r.ownWords !== true))
+      const shut = !!r && shutFor(r)
       const seen = (t: string, max: number): string => hideSecrets(visible(cleanText(t, max)))
       const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seen(a.name, 80)
       const messages = (r?.messages ?? []).flatMap((m): CodeScreen['messages'] => {
@@ -4177,11 +4197,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         return from ? [{ at: m.at, from, text: shut ? 'A válasz bolti adatot tartalmazhat, ezért csak a Haszno appban olvasható.' : seen(m.text, 8000) }] : []
       })
       return {
-        run: r?.id ?? null, state, shop, messages, context: context && before?.id === r?.id ? { used: context.used } : null,
+        run: r?.id ?? null, state, shop, messages, context: context && before?.id === r?.id ? context : null,
+        ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
         steps: !r ? [] : steps.map(({ at, from, tool, state: how, input, output }) => ({ at, from: from === BLUE_ID ? 'BLUE' : nameIn(r.agents.find((a) => a.id === from)), tool, state: how, ...(input && !shut ? { input: stepWords(visible(input)).slice(0, 600) } : {}), ...(output && !shut ? { output: stepWords(visible(output)).slice(0, 1500) } : {}) })),
         agents: [
           ...(r ? activeWorkers(r) : []).map((a) => ({ id: null, name: nameIn(a), project: null, state: a.state === 'working' ? 'working' as const : a.state === 'waiting' ? 'waiting' as const : 'idle' as const })),
-          ...panels.map(({ kind, ...a }) => shut ? { ...a, name: kind } : a)
+          ...panels.map(({ kind, agent: _, ...a }) => shut ? { ...a, name: kind } : a)
         ],
         asks: [...asks.map((a) => shut ? 'BLUE egyik kérése' : a.kind === 'message' ? `Üzenet neki: ${a.to}` : a.title), ...[...starts.values()].map((s) => shut ? 'Egy ügynök indulása' : `${s.name} indulása`)].map((t) => short(hideSecrets(visible(t)), 200))
       }

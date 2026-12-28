@@ -42,7 +42,7 @@ export function contextIn(lines: readonly string[], kind: 'claude' | 'codex'): C
   return undefined
 }
 /** A window smaller than what is in it is not this one's. */
-const withMax = (used: number, max: number): ContextUse => ({ used: Math.min(used, TOKENS_MAX), ...(max >= used && max <= TOKENS_MAX ? { max } : {}) })
+export const withMax = (used: number, max: number): ContextUse => ({ used: Math.min(used, TOKENS_MAX), ...(max >= used && max <= TOKENS_MAX ? { max } : {}) })
 
 async function tail(f: FileHandle, size: number, length: number): Promise<string[]> {
   const from = Math.max(0, size - length), { bytesRead, buffer } = await f.read(Buffer.alloc(size - from), 0, size - from, from)
@@ -57,6 +57,13 @@ async function sizeInStatus(file: string, session: string): Promise<number> {
     const d: unknown = JSON.parse(await readFile(file, 'utf8'))
     return isObject(d) && d.session_id === session && isObject(d.context_window) ? tokens(d.context_window.context_window_size) : 0
   } catch { return 0 }
+}
+
+/** The size of the window of the Claude Code session whose record this is; 0: nothing tells it. */
+export async function windowOf(windows: string, file: string, status?: string): Promise<number> {
+  const id = path.basename(file, '.jsonl')
+  const max = /^[\w-]{8,64}$/.test(id) ? await readFile(path.join(windows, id), 'utf8').then((t) => /^\d{1,9}\s*$/.test(t) ? Number(t) : 0, () => 0) : 0
+  return max || (status ? await sizeInStatus(status, id) : 0)
 }
 
 /**
@@ -82,9 +89,7 @@ export function createContextReader(windows: string): (file: string, kind: 'clau
       known.set(file, { size, at, use })
     }
     if (!use || kind === 'codex') return use
-    const id = path.basename(file, '.jsonl')
-    const max = /^[\w-]{8,64}$/.test(id) ? await readFile(path.join(windows, id), 'utf8').then((t) => /^\d{1,9}\s*$/.test(t) ? Number(t) : 0, () => 0) : 0
-    return withMax(use.used, max || (status ? await sizeInStatus(status, id) : 0))
+    return withMax(use.used, await windowOf(windows, file, status))
   }
 }
 
@@ -121,7 +126,7 @@ export function toolIn(lines: readonly string[], kind: 'claude' | 'codex'): stri
   return undefined
 }
 /** As the server takes it. */
-const nameOf = (v: unknown): string | undefined => typeof v === 'string' && /^[A-Za-z][\w.-]{0,119}$/.test(v) ? v : undefined
+export const nameOf = (v: unknown): string | undefined => typeof v === 'string' && /^[A-Za-z][\w.-]{0,119}$/.test(v) ? v : undefined
 
 /** The end of a record is read anew only when it has grown. */
 export function createToolReader(): (file: string, kind: 'claude' | 'codex') => Promise<string | undefined> {
