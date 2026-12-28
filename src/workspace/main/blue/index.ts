@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { readFile as readNote, writeFile } from 'node:fs/promises'
+import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
 import type { BlueAgent, BlueAsk, BlueCheck, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
@@ -43,7 +43,7 @@ import { createTidy, REST_MS, type Space } from './tidy'
 import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLogins, type Logins } from './login'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
-import { createLimits, RUNNING_MAX, systemFreeMemory, windowsLeft, type MayStart, type Program } from './limits'
+import { createLimits, newestUsage, RUNNING_MAX, systemFreeMemory, windowsLeft, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, FIX_TOOLS, fromApp, fromBlue, fromOther, fromOwner, fromRecipe, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHooks, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TOOLS_READY, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef
@@ -4119,9 +4119,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [seen, usage] = await Promise.all([swarm.look({ run: r.id, members, turn, credits: r.spent?.credits ?? 0, unsaid: r.spent?.unsaid ?? 0, since: spending.since(r.id, turn), names: !shut }), blueUsage(r).catch(() => undefined)])
     swarmSeen = { run: r.id, swarm: seen, limits: windowsLeft(usage, now()) }
   }
-  /** What the status line of BLUE's own Claude Code says is the newest; before its first answer, what the app has from the terminals. */
-  const blueUsage = async (r: BlueRun): Promise<ProviderUsage | undefined> =>
-    parseClaudeUsage(await readNote(path.join(dirOf(r.id, BLUE_ID), 'status.json'), 'utf8').catch(() => ''), new Date(now()).toISOString()) ?? (await deps.usage?.())?.find((u) => u.provider === 'claude')
+  /** What the status line of BLUE's own Claude Code said last, or what the app has from the terminals: whichever is newer. */
+  const blueUsage = async (r: BlueRun): Promise<ProviderUsage | undefined> => {
+    const file = path.join(dirOf(r.id, BLUE_ID), 'status.json')
+    return newestUsage(parseClaudeUsage(await readNote(file, 'utf8').catch(() => ''), await stat(file).then((s) => s.mtime.toISOString(), () => '')), (await deps.usage?.())?.find((u) => u.provider === 'claude'))
+  }
   /** As with status: what BLUE has read about customers and orders is not for whichever program asks. The names BLUE gives may hold it too,
    *  and so may a task that is not in the owner's own words (a suggestion, one for a set time). */
   const shutFor = (r: BlueRun): boolean => r.sawShopData === true || r.survey || (r.shopOnly && r.ownWords !== true)

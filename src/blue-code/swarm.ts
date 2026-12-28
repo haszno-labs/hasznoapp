@@ -2,7 +2,7 @@
 import type { CodeScreen, CodeSwarm, CodeUsed, CodeWorker } from '../workspace/main/blue/control'
 import { badge, ICON } from './brand'
 import { allOf, arrows, freeOf, intoOf } from './counter'
-import { amber, blue, bold, cyan, digits, dim, fit, fitting, oneLine, red, took, tokens, width, wrap } from './text'
+import { amber, blue, bold, cyan, digits, dim, fit, fitting, longIn, oneLine, red, took, tokens, width, wrap } from './text'
 import { toolOf } from './view'
 
 const UNKNOWN = 'token: nem ismert'
@@ -12,9 +12,10 @@ const WORD: Record<CodeWorker['state'], string> = { working: 'dolgozik', waiting
 /** What a server's tool is called by the server itself. */
 const toolWord = (tool: string): string => toolOf(oneLine(tool).replace(/^mcp__.*?__/, ''))[0]
 const doing = (w: CodeWorker): string => w.state !== 'working' ? WORD[w.state] : w.tool ? toolWord(w.tool) : 'gondolkodik'
+/** All its work in the run, as its tokens are; the time since the owner's last message stands beside the tokens since then. */
 function lasted(w: CodeWorker, now: number): string {
   const from = Date.parse(w.since ?? ''), to = w.ended ? Date.parse(w.ended) : over(w) ? NaN : now
-  return w.state === 'queued' || w.state === 'idle' || Number.isNaN(from) || Number.isNaN(to) ? '' : took(to - from)
+  return w.under === null || w.state === 'queued' || w.state === 'idle' || Number.isNaN(from) || Number.isNaN(to) ? '' : took(to - from + (w.before ?? 0))
 }
 /** head: what it does stands before the figures, not under them. more: what its helpers come to, in shorter and shorter words. */
 function figures(w: CodeWorker, room: number, now: number, long: boolean, head: boolean, more: readonly string[] = []): string {
@@ -30,11 +31,12 @@ const others = (s: CodeScreen, swarm: CodeSwarm): CodeScreen['agents'] => s.agen
 
 /** Whether there is a team to show: somebody beside BLUE, until the run is over and nobody is at work any more. */
 export const swarms = (s: CodeScreen): boolean => !!s.swarm && s.swarm.workers.length > 1 && (s.state === 'running' || s.state === 'waiting' || s.swarm.workers.some((w) => w.state === 'working' || w.state === 'waiting'))
-/** The team as a tree. most: how many rows there are; with fewer than it needs, first what each does goes into its own row, then the helpers become a number, then the finished ones give way. */
+/** The team as a tree. most: how many rows there are. With fewer than it needs, first the helpers that are over become a number, then what each
+ *  does goes into its own row, then those give way that are not at work: the ones that ended first before the others. */
 export function swarmRows(s: CodeScreen, columns: number, most: number, now: number): string[] {
   const swarm = s.swarm, top = swarm?.workers[0]
   if (!swarm || !top || most < 1) return []
-  const all = branches(swarm), rest = others(s, swarm), long = columns >= 60
+  const all = branches(swarm), rest = others(s, swarm), long = longIn(columns)
   const blueRow = `${ICON} ${bold('BLUE')}${width('BLUE') + 5 < columns ? `  ${figures(top, columns - 9, now, long, true)}` : ''}`
   const waits = rest.filter((a) => a.state === 'waiting').length
   const beside = !rest.length ? [] : [(waits ? amber : dim)(fit(`+${rest.length} másik ügynök a gépen${waits ? `, ${waits} rád vár` : ''}: /agents`, columns))]
@@ -48,34 +50,48 @@ export function swarmRows(s: CodeScreen, columns: number, most: number, now: num
     return `${blue(lead)}${MARK[w.state]} ${dim(number)}${sign}${over(w) ? dim(cut) : cut}${project}${said ? `${' '.repeat(Math.max(0, room - width(cut) - width(project)))}  ${said}` : ''}`
   }
   const wideOf = (list: readonly CodeWorker[], withProject: boolean): number => Math.min(Math.max(8, Math.floor(columns * 0.42)), Math.max(1, ...list.map((w) => width(oneLine(w.name)) + (withProject && w.project ? width(oneLine(w.project)) + 2 : 0))))
-  const tree = (list: readonly Branch[], detail: 2 | 1 | 0, after: boolean): string[] => {
+  const sumOf = (list: readonly CodeWorker[]): number => list.reduce((n, h) => n + (h.used ? allOf(h.used) : 0), 0)
+  /** Helpers in one number, in shorter and shorter words. */
+  const folded = (list: readonly CodeWorker[]): string[] => {
+    if (!list.length) return []
+    const words = `+${list.length} ${list.every(over) ? 'kész ' : ''}segéd`, spent = sumOf(list)
+    return [...(spent ? [`${words}: ${tokens(spent, long)}`] : []), words, `+${list.length} segéd`]
+  }
+  /** detail 2: what each does under it. shows: which helpers have a row. own: the rest of them has one too, else it stands in the row of the one they help. */
+  const tree = (list: readonly Branch[], detail: 2 | 1, shows: (h: CodeWorker) => boolean, own: boolean, after: boolean): string[] => {
     const wide = wideOf(list.map((b) => b.worker), columns >= 80)
     return list.flatMap(({ worker, helpers }, i) => {
       const end = i === list.length - 1 && !after, side = end ? '   ' : '│  ', under = detail === 2 && !over(worker) && worker.state !== 'queued'
-      const spent = helpers.reduce((n, h) => n + (h.used ? allOf(h.used) : 0), 0), folded = detail || !helpers.length ? [] : [...(spent ? [`+${helpers.length} segéd: ${tokens(spent, long)}`] : []), `+${helpers.length} segéd`]
-      const inner = wideOf(helpers, false)
-      return [row(worker, end ? '└─ ' : '├─ ', wide, !under, folded), ...(under ? [`${blue(side)}${dim('⎿')} ${worker.state === 'waiting' ? amber(fit(doing(worker), columns - 5)) : dim(fit(doing(worker), columns - 5))}`] : []),
-        ...(detail ? helpers.map((h, n) => row(h, `${side}${n === helpers.length - 1 ? '└─ ' : '├─ '}`, inner, true)) : [])]
+      const seen = helpers.filter(shows), rest = folded(helpers.filter((h) => !shows(h))), last = own && rest.length > 0, inner = wideOf(seen, false)
+      return [row(worker, end ? '└─ ' : '├─ ', wide, !under, own ? [] : rest), ...(under ? [`${blue(side)}${dim('⎿')} ${worker.state === 'waiting' ? amber(fit(doing(worker), columns - 5)) : dim(fit(doing(worker), columns - 5))}`] : []),
+        ...seen.map((h, n) => row(h, `${side}${n === seen.length - 1 && !last ? '└─ ' : '├─ '}`, inner, true)),
+        ...(last ? [`${blue(`${side}└─ `)}${dim(fit(rest.find((r) => width(r) <= columns - 6) ?? rest.at(-1)!, columns - 6))}`] : [])]
     })
   }
-  const room = most - 1 - beside.length
-  for (const detail of [2, 1, 0] as const) { const rows = tree(all, detail, false); if (rows.length <= room) return [blueRow, ...rows, ...beside] }
-  // Those at work first, then the ones that ended last.
-  const rank = (b: Branch): number => over(b.worker) ? 2 : b.worker.state === 'queued' || b.worker.state === 'idle' ? 1 : 0
-  const order = [...all].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? Date.parse(b.worker.ended ?? '') - Date.parse(a.worker.ended ?? '') || 0 : 0))
-  const keep = Math.max(0, most - 2), shown = all.filter((b) => order.slice(0, keep).includes(b)), hidden = all.filter((b) => !shown.includes(b)), busy = hidden.filter((b) => b.worker.state === 'working').length
-  const last = `└─ +${hidden.length} további${busy ? `, ${busy} dolgozik` : ''}: /tokenek`
-  return [blueRow, ...tree(shown, 0, true), ...(most > 1 ? [dim(fit(last, columns))] : [])]
+  const room = most - 1 - beside.length, works = (w: CodeWorker): boolean => !over(w)
+  for (const [detail, shows] of [[2, () => true], [2, works], [1, works]] as const) { const rows = tree(all, detail, shows, true, false); if (rows.length <= room) return [blueRow, ...rows, ...beside] }
+  // Each its row as far as they go: those at work, their helpers at work, who waits for work, then the ones that ended last.
+  const rank = (b: Branch): number => /^(?:working|waiting)$/.test(b.worker.state) || b.helpers.some(works) ? 0 : over(b.worker) ? 2 : 1
+  const order = [...all].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? Date.parse(b.worker.ended ?? '') - Date.parse(a.worker.ended ?? '') || 0 : 0)), first = order.filter((b) => rank(b) === 0)
+  const units = [...first.map((b) => b.worker), ...first.flatMap((b) => b.helpers.filter(works)), ...order.slice(first.length).map((b) => b.worker)]
+  const fill = (n: number): Set<CodeWorker> => new Set(units.slice(0, Math.max(0, n)))
+  // The row that says who is missing is needed only where somebody is.
+  const whole = fill(most - 1), kept = all.every((b) => whole.has(b.worker)) ? whole : fill(most - 2)
+  const shown = all.filter((b) => kept.has(b.worker)), hidden = all.filter((b) => !kept.has(b.worker)), busy = hidden.filter((b) => b.worker.state === 'working').length
+  const last = `└─ +${hidden.length} ${hidden.every((b) => over(b.worker)) ? 'kész' : 'további'}${busy ? `, ${busy} dolgozik` : ''}: /tokenek`
+  return [blueRow, ...tree(shown, 1, (h) => kept.has(h), false, hidden.length > 0), ...(hidden.length && most > 1 ? [dim(fit(last, columns))] : [])]
 }
 
 /** What Haszno charged, as far as it said so. */
-const credits = (c: { credits: number; unsaid: number }): string => c.credits ? `${c.unsaid ? 'legalább ' : ''}${c.credits.toLocaleString('hu-HU')} Haszno-kredit` : c.unsaid ? 'Haszno-kredit: nem ismert' : ''
-/** One row after an answer: what it took since the owner's last message. */
-export function closingRow(s: CodeScreen, columns: number): string[] {
+const credits = (c: { credits: number; unsaid: number }, write: (n: number) => string): string => c.credits ? `${c.unsaid ? 'legalább ' : ''}${c.credits < 1000 ? c.credits.toLocaleString('hu-HU', { maximumFractionDigits: 2 }) : write(c.credits)} Haszno-kredit` : c.unsaid ? 'Haszno-kredit: nem ismert' : ''
+/** One row after an answer: what it took since the owner's last message. again: there has been one for the same message, and this holds it too. */
+export function closingRow(s: CodeScreen, columns: number, again = false): string[] {
   const t = s.swarm?.turn, u = t?.used
   if (!t || !u || !allOf(u)) return []
-  const long = columns >= 60, end = Math.max(Date.parse(t.last ?? '') || 0, ...s.messages.filter((m) => m.from === 'blue').map((m) => Date.parse(m.at) || 0))
-  const parts = [`${s.swarm!.missing ? 'legalább ' : ''}${tokens(allOf(u), long)} token`, arrows(u, long), ...(u.calls ? [`${u.calls} modellhívás`] : []), ...(end ? [took(end - Date.parse(t.since))] : []), ...(credits(t) ? [credits(t)] : [])]
+  const long = longIn(columns), write = (n: number): string => tokens(n, long), end = Math.max(Date.parse(t.last ?? '') || 0, ...s.messages.filter((m) => m.from === 'blue').map((m) => Date.parse(m.at) || 0))
+  // While somebody is still at work there will be more of it.
+  const sofar = again || s.swarm!.workers.some((w) => w.under !== null && w.state === 'working')
+  const parts = [`${sofar ? 'eddig összesen ' : ''}${s.swarm!.missing || t.part ? 'legalább ' : ''}${write(allOf(u))} token`, arrows(u, long), ...(u.calls ? [`${u.calls} modellhívás`] : []), ...(end ? [took(end - Date.parse(t.since))] : []), ...(credits(t, write) ? [credits(t, write)] : [])]
   // Broken between the figures, never within one.
   const rows: string[] = []
   for (const p of parts) if (rows.length && width(rows.at(-1)!) + 3 + width(p) <= columns - 3) rows.push(`${rows.pop()} · ${p}`); else rows.push(fit(p, columns - 3))
@@ -86,24 +102,33 @@ export function closingRow(s: CodeScreen, columns: number): string[] {
 export const MEANING = 'A token egy szám: minden, ami a modellbe bement (↑, a gyorsítótárból újraolvasott is) és amit írt (↓). Az app is így számol. Minden hívás újraolvassa az addigi beszélgetést, ezért nő gyorsan: a /tokenek külön mutatja, mennyi jött a gyorsítótárból.'
 const when = (iso: string | null): string => { const d = new Date(iso ?? ''), two = (n: number): string => String(n).padStart(2, '0'); return Number.isNaN(d.getTime()) ? '' : `, megújul: ${d.getMonth() + 1}. ${d.getDate()}. ${two(d.getHours())}:${two(d.getMinutes())}` }
 const pad = (text: string, to: number): string => text + ' '.repeat(Math.max(0, to - width(text)))
-/** The table of /tokenek: one row for each, the sums under it. On a narrow screen two rows for each. */
+/** The table of /tokenek: one row for each, the sums under it; to the last token where there is room. On a narrow screen the figures stand under the name. */
 export function useRows(s: CodeScreen, columns: number): string[] {
   const swarm = s.swarm
   if (!swarm) return []
   const list = [...swarm.workers.slice(0, 1).map((w) => ({ w, deep: 0 })), ...branches(swarm).flatMap(({ worker, helpers }) => [{ w: worker, deep: 1 }, ...helpers.map((h) => ({ w: h, deep: 2 }))])]
   const free = (w: CodeWorker): string => { const f = freeOf(w.context); return f !== null ? `${f}% szabad` : '–' }
-  const wide = columns >= 84, middle = columns >= 56, n = (v: number): string => columns >= 96 ? digits(v) : tokens(v)
-  const heads = wide ? ['modell', 'új be', 'tárba be', 'tárból be', 'ki', 'összesen', 'kontextus'] : ['modell', 'be', 'tárból', 'ki', 'összesen']
-  const cells = (u: CodeUsed | null, context: string): string[] => {
-    const calls = u?.calls === undefined ? '–' : digits(u.calls)
-    if (!u) return wide ? ['–', '–', '–', '–', '–', 'nem ismert', context] : ['–', '–', '–', '–', 'nem ismert']
-    return wide ? [calls, n(u.input), n(u.cacheWrite), n(u.cacheRead), n(u.output), n(allOf(u)), context] : [calls, n(intoOf(u)), n(u.cacheRead), n(u.output), n(allOf(u))]
+  const long = longIn(columns)
+  type Row = { name: string; cells: string[] }
+  const table = (wide: boolean, n: (v: number) => string): { heads: string[]; rows: Row[]; sum: Row } => {
+    const heads = wide ? ['modell', 'új be', 'tárba be', 'tárból be', 'írt', 'összesen', 'kontextus'] : ['modell', 'be', 'tárból', 'írt', 'összesen']
+    const cells = (u: CodeUsed | null, context: string): string[] => {
+      const calls = u?.calls === undefined ? '–' : digits(u.calls)
+      if (!u) return wide ? ['–', '–', '–', '–', '–', 'nem ismert', context] : ['–', '–', '–', '–', 'nem ismert']
+      return wide ? [calls, n(u.input), n(u.cacheWrite), n(u.cacheRead), n(u.output), n(allOf(u)), context] : [calls, n(intoOf(u)), n(u.cacheRead), n(u.output), n(allOf(u))]
+    }
+    const rows = list.map(({ w, deep }) => ({ name: `${'  '.repeat(Math.max(0, deep - 1))}${oneLine(w.name)}`, cells: cells(w.used, free(w)) }))
+    if (swarm.more) rows.push({ name: `+${swarm.more.count} további`, cells: cells(swarm.more.used, '–') })
+    return { heads, rows, sum: { name: 'Összesen', cells: cells(swarm.total, '') } }
   }
-  const rows = list.map(({ w, deep }) => ({ name: `${'  '.repeat(Math.max(0, deep - 1))}${oneLine(w.name)}`, cells: cells(w.used, free(w)) }))
-  const sum = { name: 'Összesen', cells: cells(swarm.total, '') }
+  const sized = (t: ReturnType<typeof table>): number[] => t.heads.map((h, i) => Math.max(width(h), ...[...t.rows, t.sum].map((r) => width(r.cells[i]!))))
+  // Enough of each name to know it by.
+  const fits = (t: ReturnType<typeof table>): boolean => sized(t).reduce((a, b) => a + b + 2, 0) + Math.min(16, Math.max(8, ...t.rows.map((r) => width(r.name)))) <= columns
+  const wide = columns >= 84 && fits(table(true, digits)), exact = wide || (columns >= 56 && fits(table(false, digits))), middle = exact || (columns >= 56 && !long)
+  const { heads, rows, sum } = table(wide, exact ? digits : (v) => tokens(v, long))
   const out = [bold(blue(fit('Tokenek ebben a beszélgetésben', columns)))]
   if (middle) {
-    const sizes = heads.map((h, i) => Math.max(width(h), ...[...rows, sum].map((r) => width(r.cells[i]!)))), taken = sizes.reduce((a, b) => a + b + 2, 0)
+    const sizes = sized({ heads, rows, sum }), taken = sizes.reduce((a, b) => a + b + 2, 0)
     const first = Math.max(6, Math.min(columns - taken, Math.max(8, ...rows.map((r) => width(r.name))))), line = (name: string, c: readonly string[]): string => fit(`${pad(fit(name, first), first)}${c.map((x, i) => `  ${x.padStart(sizes[i]!)}`).join('')}`, columns)
     out.push(dim(line('Ki', heads)), dim('─'.repeat(Math.min(columns, first + taken))), ...rows.map((r) => line(r.name, r.cells)), dim('─'.repeat(Math.min(columns, first + taken))), bold(line(sum.name, sum.cells)))
   } else for (const r of [...rows, sum]) {
@@ -112,12 +137,13 @@ export function useRows(s: CodeScreen, columns: number): string[] {
   }
   const say = (text: string): void => { out.push(...wrap(text, columns).map(dim)) }
   out.push('')
-  if (swarm.team && swarm.total && allOf(swarm.team) !== allOf(swarm.total)) say(`Ebből BLUE és a webes csapata: ${tokens(allOf(swarm.team), true)} token, ezt mutatja az app is. A többi a gépen megnyitott ügynököké.`)
+  if (swarm.team && swarm.total && allOf(swarm.team) !== allOf(swarm.total)) say(`Ebből BLUE és a webes csapata: ${tokens(allOf(swarm.team), long)} token, ezt mutatja az app is. A többi a gépen megnyitott ügynököké.`)
   if (swarm.missing) say(`${swarm.missing} ügynök használata nem ismert, az összeg ezért legalább ennyi.`)
-  if (credits(swarm)) say(credits(swarm))
+  if (swarm.part) say('Az app újraindulása előttről nincs meg minden adat, az összeg ezért legalább ennyi.')
+  if (credits(swarm, digits)) say(credits(swarm, digits))
   const left = freeOf(swarm.workers[0]?.context ?? s.context)
   if (left !== null) say(`BLUE kontextusából szabad: ${left}%`)
   for (const l of s.limits ?? []) say(`A Claude-keretből maradt (${l.label}): ${l.left}%${when(l.resetsAt)}`)
-  say(`Modell: ahányszor a modellt hívta. Be: ami bement, ${wide ? 'külön az új, a gyorsítótárba (tár) írt és az onnan olvasott' : 'ebből „tárból”, amit a gyorsítótárból olvasott'}. Ki: amit a modell írt. Összesen: minden együtt, az app is így számol.`)
+  say(`Modell: ahányszor a modellt hívta. Be: ami bement, ${wide ? 'külön az új, a gyorsítótárba (tár) írt és az onnan olvasott' : 'ebből „tárból”, amit a gyorsítótárból olvasott'}. Írt: amit a modell írt. Összesen: minden együtt, az app is így számol.`)
   return out
 }

@@ -221,12 +221,12 @@ export interface Spending {
   /** What a Claude without a panel used; null: it did not say, or gave no answer. Without a run it answered another agent. */
   thought(run: string | null, use: ClaudeUse | null): void
   sums(account: string | null): BlueSpent
-  /** What paid() and thought() brought to that run since then, as far as this app has seen it. */
+  /** What paid() and thought() brought to that run since then, as far as this app has seen it: what came before its start and may be of it is unsaid, or makes it `part`. */
   since(run: string, at: number): Since
 }
-export interface Since { credits: number; unsaid: number; thought: ClaudeUse | null }
+export interface Since { credits: number; unsaid: number; thought: ClaudeUse | null; part?: true }
 export function createSpending(deps: { dir: string; now?: () => number; log(message: string, err: unknown): void; run(): Of | null; find(id: string): Of | null; set(id: string, spent: RunSpent): void; dirOf(run: string, agent: string): string; account(): string | null }): Spending {
-  const now = deps.now ?? Date.now
+  const now = deps.now ?? Date.now, began = now()
   const ledger = createLedger(deps)
   let meter: { run: string; read: Meter['read']; at: number } | null = null
   let looking: Promise<void> | null = null
@@ -268,6 +268,10 @@ export function createSpending(deps: { dir: string; now?: () => number; log(mess
       change(run, (s) => use ? { ...s, claude: addUse(s.claude, use), thought: addUse(s.thought, use)! } : { ...s, missing: s.missing + 1, lost: (s.lost ?? 0) + 1 })
     },
     sums: ledger.sums,
-    since: (run, at) => lately.filter((x) => x.run === run && x.at >= at).reduce<Since>((s, x) => ({ credits: s.credits + x.credits, unsaid: s.unsaid + x.unsaid, thought: addUse(s.thought, x.thought) }), { credits: 0, unsaid: 0, thought: null })
+    since(run, at) {
+      const s = lately.filter((x) => x.run === run && x.at >= at).reduce<Since>((s, x) => ({ credits: s.credits + x.credits, unsaid: s.unsaid + x.unsaid, thought: addUse(s.thought, x.thought) }), { credits: 0, unsaid: 0, thought: null })
+      const all = at < began ? deps.find(run)?.spent : undefined
+      return !all ? s : { ...s, unsaid: s.unsaid + (all.credits > s.credits || all.unsaid > s.unsaid ? 1 : 0), ...(all.thought && JSON.stringify(all.thought) !== JSON.stringify(s.thought) ? { part: true } : {}) }
+    }
   }
 }

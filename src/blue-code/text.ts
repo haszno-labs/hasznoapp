@@ -82,8 +82,10 @@ export function took(ms: number): string {
   return s < 60 ? `${s} mp` : s < 3600 ? `${Math.floor(s / 60)} p ${s % 60} mp` : `${Math.floor(s / 3600)} ó ${Math.floor(s % 3600 / 60)} p`
 }
 const point = (n: number, digits: number): string => n.toFixed(digits).replace('.', ',')
-/** 940 · 84,2K · 1,23M; long: 84,2 ezer · 1,23 millió. Two places behind the comma from a million on: else one call more would not be seen. */
-export const tokens = (n: number, long = false): string => n < 1000 ? String(Math.round(n)) : n < 999_950 ? `${point(n / 1000, 1)}${long ? ' ezer' : 'K'}` : `${point(n / 1e6, 2)}${long ? ' millió' : 'M'}`
+/** From here on „ezer” and „millió” are written out, everywhere on the screen; on a narrower one it is K and M, everywhere. */
+export const longIn = (columns: number): boolean => columns >= 60
+/** 940 · 8,4K · 84K · 1,23M; long: 84 ezer · 1,23 millió. As the app's own page rounds (src/workspace/spent.ts), but two places from a million on: else one call more would not be seen. */
+export const tokens = (n: number, long = false): string => n < 1000 ? String(Math.round(n)) : n < 999_500 ? `${n < 9950 ? point(n / 1000, 1).replace(/,0$/, '') : Math.round(n / 1000)}${long ? ' ezer' : 'K'}` : `${point(n / 1e6, 2)}${long ? ' millió' : 'M'}`
 /** 1 234 567 */
 export const digits = (n: number): string => String(Math.round(n)).replace(/\B(?=(?:\d{3})+$)/g, ' ')
 /** As many of these, in their order, as fit behind each other. The later ones in `rank` give way first; one may have shorter forms. */

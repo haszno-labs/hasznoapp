@@ -205,11 +205,11 @@ export function createRecords(deps: RecordDeps): Records {
     return /^(?:app|mcp)-server$/.test(rest.find((a, i) => !a.startsWith('-') && !TAKES.test(rest[i - 1] ?? '')) ?? '')
   }
   /** The one the process holds open itself; a panel whose conversation is in the server shows its screen. BLUE opens its own without the server. */
-  async function codexRecord(pid: number, deep = 0): Promise<string | null> {
+  async function codexRecord(pid: number, deep = 0): Promise<{ file: string; /** The process that holds it open. */ holder: number } | null> {
     if (proc && await isServer(pid)) return null
     const files = [...new Set(await rolloutsOf(pid))]
     const main = (await Promise.all(files.map(async (f) => await isHelper(f) ? [] : [f]))).flat()
-    if (files.length || !proc || deep > 2 || !await isWrapper(pid, /^(?:node|bun|(?:ba|da|z)?sh)$/, /^codex(?:\.m?js)?$/)) return main.length === 1 ? main[0]! : null
+    if (files.length || !proc || deep > 2 || !await isWrapper(pid, /^(?:node|bun|(?:ba|da|z)?sh)$/, /^codex(?:\.m?js)?$/)) return main.length === 1 ? { file: main[0]!, holder: pid } : null
     const inside = (await Promise.all((await children(pid)).slice(0, 50).map((child) => codexRecord(child, deep + 1).catch(() => null)))).filter((f) => f !== null)
     return inside.length === 1 ? inside[0]! : null
   }
@@ -332,8 +332,8 @@ export function createRecords(deps: RecordDeps): Records {
     } finally { await f.close() }
   }
 
-  async function fileOf({ pid, kind }: MachineAgent): Promise<{ file: string; since: number | null } | null> {
-    return pid === undefined || kind === 'worker' ? null : await (kind === 'codex' ? codexRecord(pid).then((file) => file ? { file, since: null } : null) : claudeRecord(pid)).catch(() => null)
+  async function fileOf({ pid, kind }: MachineAgent): Promise<{ file: string; since: number | null; holder?: number } | null> {
+    return pid === undefined || kind === 'worker' ? null : await (kind === 'codex' ? codexRecord(pid).then((r) => r && { ...r, since: null }) : claudeRecord(pid)).catch(() => null)
   }
   /** Null: there is no telling which one it is, or it cannot be read. */
   async function look(a: MachineAgent, read: (file: string, since: () => Promise<number | null>) => Promise<Chat>): Promise<Chat | null> {
@@ -357,7 +357,7 @@ export function createRecords(deps: RecordDeps): Records {
     async files(a) {
       const record = await fileOf(a)
       if (!record) return []
-      const open = a.kind === 'codex' ? [...new Set(await rolloutsOf(a.pid!))].filter((file) => file !== record.file) : []
+      const open = record.holder !== undefined ? [...new Set(await rolloutsOf(record.holder))].filter((file) => file !== record.file) : []
       return [{ file: record.file }, ...open.map((file) => ({ file, helper: true as const }))]
     }
   }

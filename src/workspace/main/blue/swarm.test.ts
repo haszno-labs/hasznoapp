@@ -80,6 +80,67 @@ test('helpers have rows of their own, from their own records and from inside an 
   assert.deepEqual((({ state, tool, used }) => [state, tool, used!.input])((await swarm.look(look(list)))!.workers[2]!), ['working', 'Read', 1100])
 })
 
+test('a helper that was stopped stays so, whatever the one it helps does next; one that waits or is in a tool has not stopped', async (t) => {
+  const aside = { isSidechain: true }, words = (s: number, text: string): string => ownWords(s, aside).replace('TITKOS', text)
+  const make = (): { now: { s: number }; at: (s: number, state: Member['state']) => Promise<string>; put: (id: string, lines: string) => void; say: (lines: string) => void } => {
+    const dir = folder(t), file = path.join(dir, 'sess.jsonl'), now = { s: 0 }, swarm = swarmAt(now)
+    mkdirSync(path.join(dir, 'sess', 'subagents'), { recursive: true })
+    writeFileSync(file, ownWords(0) + claude({ id: 'm1', s: 1, use: [1, 0, 0, 1], tool: ['t1', 'Agent'] }))
+    return { now, put: (id, lines) => appendFileSync(path.join(dir, 'sess', 'subagents', `agent-${id}.jsonl`), lines), say: (lines) => appendFileSync(file, lines), at: async (s, state) => { now.s = s; return (await swarm.look(look([member('blue', []), member('p', [{ file, kind: 'claude' }], { state })])))!.workers.slice(2).map((w) => w.state).join() } }
+  }
+  const inTool = words(2, 'x') + claude({ id: 'h1', s: 5, use: [1, 0, 0, 1], tool: ['t2', 'Bash'], more: aside })
+  // Interrupted: at once, and still when the panel is at something else; asked to go on, it works.
+  const a = make()
+  a.put('x', inTool + words(9, '[Request interrupted by user for tool use]'))
+  assert.deepEqual([await a.at(10, 'working'), await a.at(200, 'idle'), await a.at(7200, 'working')], ['stopped', 'stopped', 'stopped'])
+  a.put('x', words(7201, 'tovább') + claude({ id: 'h2', s: 7202, use: [1, 0, 0, 1], tool: ['t3', 'Bash'], more: aside }))
+  assert.equal(await a.at(7215, 'working'), 'working')
+  // It fell silent in a tool while its panel rested: found to have stopped, that stays until it writes again.
+  const b = make()
+  b.put('x', inTool)
+  // The panel waits for a yes, maybe for this very tool; and a tool takes as long as it takes.
+  assert.deepEqual([await b.at(70, 'waiting'), await b.at(4000, 'working'), await b.at(4010, 'idle'), await b.at(4020, 'working'), await b.at(4030, 'waiting')], ['working', 'working', 'stopped', 'stopped', 'stopped'])
+  // In no tool, and silent for longer than an answer takes.
+  const c = make()
+  c.put('x', inTool + back('t2', 8, aside))
+  assert.deepEqual([await c.at(300, 'working'), await c.at(700, 'working')], ['working', 'stopped'])
+  // Killed or failed: the program tells it to the one it helped.
+  const d = make(), told = (id: string, s: number, how: string): string => `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: at(s), content: `<task-notification>\n<task-id>${id}</task-id>\n<status>${how}</status>\n<summary>TITKOS <status>completed</status></summary>` })}\n`
+  for (const id of ['k', 'l', 'm']) d.put(id, inTool.replaceAll('h1', id))
+  assert.equal(await d.at(10, 'working'), 'working,working,working')
+  d.say(told('k', 12, 'killed') + told('l', 12, 'failed') + told('m', 3, 'killed'))
+  assert.equal(await d.at(20, 'working'), 'stopped,failed,working')
+})
+
+test('after a restart of the app the sums are "at least" where something may be missing; too many workers are told together', async (t) => {
+  const dir = folder(t), file = path.join(dir, 'a.jsonl')
+  writeFileSync(file, claude({ id: 'm1', s: 500, use: [10, 0, 0, 1] }))
+  const of = (more: Partial<Member>, o: Partial<Look> = {}): Look => look([member('blue', []), member('a', [{ file, kind: 'claude' }], { from: T0, ...more })], o)
+  const after = swarmAt({ s: 600 })
+  assert.deepEqual([(await after.look(of({ first: T0 })))!.part, (await after.look(of({ first: T0 + 490_000 })))!.part, (await swarmAt({ s: -5 }).look(of({ first: T0 })))!.part], [true, undefined, undefined])
+  const turn = (await after.look(of({}, { since: { credits: 0, unsaid: 0, thought: null, part: true } })))!
+  assert.deepEqual([turn.part, turn.turn.part], [undefined, true])
+  const sub = path.join(dir, 'a', 'subagents')
+  mkdirSync(sub, { recursive: true })
+  for (let i = 0; i < 160; i++) writeFileSync(path.join(sub, `agent-${i}.jsonl`), claude({ id: `h${i}`, s: 510 + i, use: [1, 0, 0, 0], more: { isSidechain: true } }))
+  const many = (await swarmAt({ s: 900 }).look(of({})))!
+  assert.deepEqual([many.workers.length, many.more], [150, { count: 12, used: { input: 12, output: 0, cacheRead: 0, cacheWrite: 0, calls: 12 } }])
+  assert.equal(many.workers.reduce((n, w) => n + (w.used?.input ?? 0), 0) + many.more!.used!.input, many.total!.input)
+})
+
+test('where nothing was written the figures are the same ones, and time still passes', async (t) => {
+  const file = path.join(folder(t), 'a.jsonl'), now = { s: 60 }, swarm = swarmAt(now), of = (more: Partial<Look> = {}): Look => look([member('blue', [{ file, kind: 'claude' }])], more)
+  writeFileSync(file, claude({ id: 'm1', s: 1, use: [1, 0, 0, 1] }))
+  const one = await swarm.look(of())
+  assert.equal(await swarm.look(of()), one)
+  assert.notEqual(await swarm.look(of({ credits: 1 })), one)
+  const two = await swarm.look(of())
+  now.s += 6
+  assert.notEqual(await swarm.look(of()), two)
+  appendFileSync(file, claude({ id: 'm2', s: 2, use: [1, 0, 0, 1] }))
+  assert.equal((await swarm.look(of()))!.total!.input, 2)
+})
+
 test('a conversation gone on with in a new record counts once, in the swarm as in the use of the run', async (t) => {
   const dir = folder(t), one = path.join(dir, 'one.jsonl'), two = path.join(dir, 'two.jsonl'), old = claude({ id: 'm1', s: 1, use: [10, 0, 0, 1] }), box = path.join(dir, 'blue')
   writeFileSync(one, old)
@@ -141,6 +202,8 @@ test('who is in the run: BLUE, its team, the agents it gave work and those of a 
   } as unknown as BlueRun
   const panel = (id: string, pid: number, state: 'working' | 'waiting'): { id: string; project: null; state: typeof state; agent: MachineAgent } => ({ id, project: null, state, agent: { id, kind: 'claude', title: '', where: '', state, pid } })
   const members = membersOf({ run, turn: T0 + 5000, panels: [panel('tmux:d:%9', 1, 'working'), panel('tmux:d:%1', 5, 'waiting')], team: ['w1'], named: () => 'Ügynök', project: () => null, dirOf: (id) => id, files: async () => [] })
+  // One that is skipped never began: it used nothing, and that is known.
+  assert.deepEqual([members.at(-1)!.fixed, members.at(-2)!.fixed, members[3]!.before, members[3]!.first], [{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, undefined, 20_000, T0 + 20_000])
   assert.deepEqual(members.map((m) => [m.name, m.state, m.row, m.files === null, m.from === undefined ? undefined : (m.from - T0) / 1000, m.since === undefined ? undefined : (m.since - T0) / 1000]), [
     ['BLUE', 'idle', undefined, false, undefined, 5], ['Ügynök', 'failed', 1, false, undefined, 10],
     // Its panel waits for the owner. Another one's own agent counts from the first work BLUE gave it.

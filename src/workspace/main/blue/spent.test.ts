@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { creditWords, parseSpent, spentLine, spentRows, sumRows, tokens, type BlueSpent, type RunSpent } from '../../spent'
+import type { BlueRun } from '../../types'
 import { ok } from './gate'
 import { rig, skip, until, type Rig } from './rig.test'
-import { chargedBy, countLine, createLedger, createMeter, thoughtOf } from './spent'
+import { chargedBy, countLine, createLedger, createMeter, createSpending, thoughtOf } from './spent'
 
 function folder(t: TestContext): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'spent-'))
@@ -82,6 +83,17 @@ test('a saved run keeps its use, a broken or older one says nothing', () => {
   assert.deepEqual(parseSpent(JSON.parse(JSON.stringify(s))), s)
   for (const v of [undefined, null, {}, { missing: -1, credits: 0, unsaid: 0 }, { missing: 0, credits: 'x', unsaid: 0 }]) assert.equal(parseSpent(v), undefined)
   assert.equal(parseSpent({ missing: 0, credits: 0, unsaid: 0, claude: { input: 1 } })!.claude, null)
+})
+
+test('since a message: only what this app has seen, and what it may not have seen is unsaid', (t) => {
+  const clock = { ms: 1000 }, run = { id: 'r', agents: [], spent: { claude: null, missing: 0, credits: 5, unsaid: 0 } } as unknown as BlueRun, thought = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, ms: null, agents: 1 }
+  const spending = createSpending({ dir: folder(t), now: () => clock.ms, log: (_, err) => { throw err as Error }, run: () => run, find: () => run, set: (_, spent) => { run.spent = spent }, dirOf: () => '', account: () => null })
+  clock.ms = 2000
+  spending.paid('r', 3)
+  // The turn began under this app; before it; and the thinkers of an earlier app.
+  assert.deepEqual([spending.since('r', 1500), spending.since('r', 500)], [{ credits: 3, unsaid: 0, thought: null }, { credits: 3, unsaid: 1, thought: null }])
+  run.spent!.thought = thought
+  assert.deepEqual([spending.since('r', 1500).part, spending.since('r', 500).part], [undefined, true])
 })
 
 test('credits count only as Haszno names them', () => {

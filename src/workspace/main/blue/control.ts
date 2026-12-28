@@ -44,6 +44,7 @@ export interface CodeWorker {
   /** The name of the tool it is in now. */ tool?: string
   /** How many times it has called one. */ tools?: number
   since?: string; ended?: string
+  /** Of earlier work in the same run, in ms: comes to what since and ended tell. */ before?: number
   /** Its own, without its helpers. null: nothing tells it, which is not 0. */ used: CodeUsed | null
   context?: { used: number; max?: number }
 }
@@ -52,7 +53,9 @@ export interface CodeSwarm {
   /** Of the whole run. */ total: CodeUsed | null
   /** Of it BLUE and its own team: what the app shows as the use of the run (spent.ts). */ team: CodeUsed | null
   /** How many of them have figures nobody knows. */ missing: number
-  /** Since the last message to BLUE. last: when the newest of its answers was written. */ turn: { since: string; last: string | null; used: CodeUsed | null; credits: number; unsaid: number }
+  /** Some of what was used before the app was started again is not known: the sums are "at least". */ part?: true
+  /** Too many for `workers`: how many were left out, and what they used. */ more?: { count: number; used: CodeUsed | null }
+  /** Since the last message to BLUE. last: when the newest of its answers was written. */ turn: { since: string; last: string | null; used: CodeUsed | null; credits: number; unsaid: number; part?: true }
   /** Haszno credits of the run, as in RunSpent. */ credits: number; unsaid: number
 }
 export interface ControlHandlers {

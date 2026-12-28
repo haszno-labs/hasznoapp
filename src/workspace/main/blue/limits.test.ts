@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ProviderUsage, UsageProvider } from '../../types'
-import { AGENT_BYTES, createLimits, parseMeminfo, parseVmStat, planLeft, RESERVE_BYTES, RUNNING_MAX, type LimitsDeps } from './limits'
+import { AGENT_BYTES, createLimits, newestUsage, parseMeminfo, parseVmStat, planLeft, RESERVE_BYTES, RUNNING_MAX, type LimitsDeps } from './limits'
 
 const NOW = new Date('2026-06-10T10:00:00Z')
 const use = (provider: UsageProvider, usedPct: number | null, resetsAt: string | null = null, state: ProviderUsage['state'] = 'ok'): ProviderUsage =>
   ({ provider, state, plan: null, measuredAt: null, windows: usedPct === null ? [] : [{ label: '5 óra', usedPct, resetsAt }] })
 const limits = (o: Partial<LimitsDeps> = {}): ReturnType<typeof createLimits> =>
   createLimits({ usage: () => [], running: () => 0, hasWorker: () => false, freeMemory: () => 64 * 1024 ** 3, now: () => NOW, ...o })
+
+test('of what BLUE\'s own Claude and the terminals say about the plan the later one holds', () => {
+  const at = (minute: number | null, usedPct: number | null = 10): ProviderUsage => ({ ...use('claude', usedPct), measuredAt: minute === null ? null : new Date(NOW.getTime() + minute * 60_000).toISOString() })
+  const [old, late, unsaid, empty] = [at(1), at(2), at(null), at(3, null)]
+  for (const [a, b, that] of [[old, late, late], [late, old, late], [old, unsaid, old], [unsaid, old, old], [old, empty, old], [empty, old, old], [null, old, old], [old, undefined, old], [null, undefined, undefined]] as const) assert.equal(newestUsage(a, b), that)
+})
 
 test('memory is read from meminfo and vm_stat', () => {
   assert.equal(parseMeminfo('MemTotal: 100 kB\nMemAvailable:    2048 kB\n'), 2048 * 1024)

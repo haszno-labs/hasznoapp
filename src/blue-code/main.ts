@@ -9,7 +9,7 @@ import * as path from 'node:path'
 import type { CodeScreen } from '../workspace/main/blue/control'
 import { badge } from './brand'
 import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
-import { createCounter, follow, shownAt } from './counter'
+import { allOf, createCounter, follow, shownAt } from './counter'
 import { createEditor, createKeys, type Key } from './editor'
 import { closingRow, swarmRows, swarms, useRows } from './swarm'
 import { bold, cyan, dim, fit, oneLine, plain, STILL, width } from './text'
@@ -109,6 +109,8 @@ const counter = createCounter()
 let known = false
 /** closing: BLUE has answered, and the row that says what it took is still to be written. */
 let phase: 'rest' | 'works' | 'ending' = 'rest', closing = false
+/** What the last of those rows was about: one more for the same question says that it holds the ones before. */
+let summed = { of: '', all: 0 }
 let busyOutside = false, leaving = false
 /** When the last program started from here ended. */
 let outsideOver = 0
@@ -187,8 +189,9 @@ function draw(): void {
     over.push(...write(done))
     if (closing && !open.length) {
       closing = false
-      const row = closingRow(screen, cols)
-      if (row.length) { over.push('', ...row); afterStep = false }
+      const of = `${screen.run}/${screen.swarm?.turn.since}`, used = screen.swarm?.turn.used, all = used ? allOf(used) : 0
+      const row = summed.of === of && summed.all === all ? [] : closingRow(screen, cols, summed.of === of)
+      if (row.length) { over.push('', ...row); afterStep = false; summed = { of, all } }
     }
     // What waits for the owner's yes goes before everything else that moves.
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length

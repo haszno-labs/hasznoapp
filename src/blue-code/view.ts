@@ -3,7 +3,7 @@ import type { CodeScreen } from '../workspace/main/blue/control'
 import { badge, gradient, ICON, mark, ribbon } from './brand'
 import { allOf, arrows, freeOf } from './counter'
 import { markdown } from './markdown'
-import { amber, blue, bold, cyan, dim, fit, fitting, oneLine, plain, red, took, tokens, width, wrap } from './text'
+import { longIn, amber, blue, bold, cyan, dim, fit, fitting, oneLine, plain, red, took, tokens, width, wrap } from './text'
 
 /** What was sent from here, by its words as BLUE got them, and as it was typed. Whatever else came through the socket, another program may have sent. */
 export type Sent = ReadonlyMap<string, string>
@@ -98,7 +98,7 @@ export function workRow(s: CodeScreen, columns: number, now: number): string[] {
   const word = fit(`${own ? toolOf(own.tool)[1] : open.length ? 'A csapat dolgozik' : 'Gondolkodik'}…`, Math.max(8, columns - width(band) - 1 - (all ? 8 : 0)))
   const free = freeOf(contextOf(s))
   // An app from before the figures of the swarm tells the context of BLUE alone.
-  const amount = u && all ? [...(columns >= 100 ? [arrows(u, true)] : []), arrows(u, false), `${tokens(all)} token`, tokens(all)] : !s.swarm && s.context ? [`${tokens(s.context.used)} token`] : []
+  const long = longIn(columns), amount = u && all ? [arrows(u, long), `${tokens(all, long)} token`, tokens(all, long)] : !s.swarm && s.context ? [`${tokens(s.context.used, long)} token`] : []
   const parts = fitting([{ forms: [took(now - since)], rank: 1 }, { forms: amount, rank: 0 }, { forms: free === null ? [] : [`kontextus: ${free}% szabad`], rank: free !== null && free <= 20 ? 0.5 : 2 }], columns - width(band) - width(word) - 3)
   return ['', `${band} ${bold(blue(word))}${parts.length ? `  ${parts.map((p) => amount.includes(p) ? p : dim(p)).join(dim(' · '))}` : ''}`]
 }
@@ -145,10 +145,10 @@ const STANDS: Record<CodeScreen['state'], string> = { none: `${dim('○')} BLUE 
 export function statusRow(s: CodeScreen | null, away: boolean, columns: number): string {
   const working = s?.agents.filter((a) => a.state === 'working').length ?? 0
   const state = away ? red('✕ nincs kapcsolat a Haszno appal') : s ? STANDS[s.state] : dim('○ kapcsolódás…')
-  const all = s?.swarm?.total, free = s?.state === 'running' ? null : freeOf(s && contextOf(s)), left = s?.limits ?? [], least = [...left].sort((a, b) => a.left - b.left)[0]
+  const long = longIn(columns), all = s?.swarm?.total, free = s?.state === 'running' ? null : freeOf(s && contextOf(s)), left = s?.limits ?? [], least = [...left].sort((a, b) => a.left - b.left)[0]
   const more = fitting([
     { forms: s?.state === 'running' && !away ? ['2× Esc: leállítás'] : [], rank: 1 },
-    { forms: all && allOf(all) ? [`${tokens(allOf(all), true)} token`, `${tokens(allOf(all))} token`, tokens(allOf(all))] : !s?.swarm && s?.context ? [`${tokens(s.context.used)} token`] : [], rank: 0 },
+    { forms: all && allOf(all) ? [`${tokens(allOf(all), long)} token`, tokens(allOf(all), long)] : !s?.swarm && s?.context ? [`${tokens(s.context.used, long)} token`] : [], rank: 0 },
     { forms: free === null ? [] : [`kontextus: ${free}% szabad`], rank: 3 },
     { forms: least ? [`keretből maradt: ${left.map((l) => `${oneLine(l.label)} ${l.left}%`).join(', ')}`, `${oneLine(least.label)}: ${least.left}% maradt`] : [], rank: 2 },
     { forms: working && !s?.swarm ? [`${working} ügynök dolgozik`] : [], rank: 4 }, { forms: s?.shop ? [fit(oneLine(s.shop), 24)] : [], rank: 5 }

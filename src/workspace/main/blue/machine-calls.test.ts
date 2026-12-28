@@ -1321,6 +1321,11 @@ test('BLUE Code sees the run and the agents, and after shop data only that there
   writeFileSync(path.join(dir, 'status.json'), JSON.stringify({ session_id: 'blue-talk-1', transcript_path: log, context_window: { context_window_size: 200_000 }, rate_limits: { five_hour: { used_percentage: 37.5, resets_at: 4e9 } } }))
   const one = await look()
   assert.deepEqual([one.swarm!.total, one.swarm!.team, one.swarm!.workers[0]!.context, one.limits!.map((l) => [l.label, l.left])], [{ input: 100, output: 5, cacheRead: 40_000, cacheWrite: 0, calls: 1 }, one.swarm!.total, { used: 40_100, max: 200_000 }, [['5 óra', 62]]])
+  // A terminal of the app's has heard of the plan later than BLUE's own status line.
+  r.knobs.plans = [{ provider: 'claude', state: 'ok', plan: null, measuredAt: new Date(Date.now() + 60_000).toISOString(), windows: [{ label: '5 óra', usedPct: 50, resetsAt: null }] }]
+  assert.deepEqual((await look()).limits!.map((l) => l.left), [50])
+  r.knobs.plans[0]!.measuredAt = '2020-01-01T00:00:00.000Z'
+  assert.deepEqual((await look()).limits!.map((l) => l.left), [62])
   // One call more is there at the very next look.
   appendFileSync(log, said('b', 200))
   const two = await look()

@@ -16,6 +16,10 @@ const WAIT_MS = 250
 const REST_MS = 10_000
 /** A helper that has written nothing for so long, while the one it helps is not at work, has been stopped. */
 const QUIET_MS = 60_000
+/** One that is not in a tool, and has written nothing for so long while the other is at work, has been stopped too: no answer takes as long. */
+const SILENT_MS = 10 * 60_000
+/** The time decides who has stopped: the figures are worked out anew this often even where nothing was written. */
+const AGAIN_MS = 5_000
 /** A new agent has no record yet. */
 const NEW_MS = 15_000
 const WORKERS_MAX = 150
@@ -37,6 +41,10 @@ class Talk {
   last = NaN
   /** It has said its last word. */
   over = false
+  /** Somebody interrupted it. */
+  cut = false
+  /** It was found to have stopped when this was the last it had written. */
+  gone = NaN
   context = 0
   max = 0
   private answer: unknown
@@ -65,6 +73,7 @@ class Talk {
     const parts = (Array.isArray(m.content) ? m.content as unknown[] : []).filter(isObject).filter((p) => p.type === 'tool_use')
     if (m.id !== this.answer) this.open = []
     this.answer = m.id
+    this.cut = false
     if (typeof m.id === 'string' && isObject(m.usage)) {
       const use = usage(m.usage), size = use.input + use.cacheRead + use.cacheWrite
       this.add(m.id, use, at)
@@ -96,11 +105,15 @@ const jsonOf = (line: string): Record<string, unknown> | null => { try { const v
 export class RecordUse {
   main = new Talk()
   readonly side = new Map<string, Talk>()
+  /** By the id of a helper: how it ended, as the program told the one it helped. */
+  readonly told = new Map<string, { state: 'done' | 'stopped' | 'failed'; at: number }>()
+  /** Lines read: with the same number nothing has changed. */
+  lines = 0
   /** Of a helper of Codex's: what it is for. */
   role: string | undefined
   private readonly file: Growing
   constructor(file: string, private readonly kind: 'claude' | 'codex', private readonly helper = false, from = 0) {
-    this.file = new Growing(file, (line) => this.line(line), () => { this.main = new Talk(); this.side.clear() }, from)
+    this.file = new Growing(file, (line) => this.line(line), () => { this.main = new Talk(); this.side.clear(); this.told.clear() }, from)
   }
   read(): Promise<boolean> { return this.file.read() }
   private talk(aside: boolean, agent: unknown): Talk {
@@ -110,7 +123,13 @@ export class RecordUse {
     if (!t) this.side.set(id, t = new Talk())
     return t
   }
+  /** The first of these words are the program's own; the result of the helper stands after them. */
+  private note(line: string): void {
+    const [, id, how] = /<task-notification>.{0,20}?<task-id>([\w-]{1,60})<\/task-id>.{0,600}?<status>([a-z]+)<\/status>/.exec(line) ?? []
+    if (id) this.told.set(id, { state: how === 'completed' ? 'done' : how === 'failed' ? 'failed' : 'stopped', at: timeOf(line) })
+  }
   private line(line: string): void {
+    this.lines++
     if (this.kind === 'codex') return this.codex(line)
     // Looked at before it is parsed: a line can hold a picture. Inside a text the quotation marks have a sign before them.
     if (line.includes('"type":"assistant"')) {
@@ -123,12 +142,15 @@ export class RecordUse {
       const t = this.talk(line.includes('"isSidechain":true'), /"agentId":"([\w-]+)"/.exec(line)?.[1]), back = [...line.matchAll(/"tool_use_id":"([\w-]+)"/g)].map((m) => m[1]!)
       t.seen(timeOf(line))
       if (back.length) return t.back(back)
+      if (/"origin":\{"kind":"task-notification"/.test(line)) this.note(line)
       if (line.includes('"isMeta":true')) return
       // Its own words, or what stopped it.
       t.open = []
       t.over = false
+      t.cut = /"(?:text|content)":"\[Request interrupted by user/.test(line)
+    } else if (line.includes('"type":"queue-operation"')) this.note(line)
     // Nobody has measured the context since.
-    } else if (line.includes('"subtype":"compact_boundary"')) this.main.context = 0
+    else if (line.includes('"subtype":"compact_boundary"')) this.main.context = 0
   }
   private codex(line: string): void {
     const t = this.main
@@ -141,7 +163,7 @@ export class RecordUse {
     if (p.type === 'token_count') { if (isObject(p.info)) t.codex(p.info, at) }
     else if (/_output$/.test(String(p.type))) t.back([String(p.call_id)])
     else if (/_call$/.test(String(p.type))) t.called(p.call_id ?? p.id, p.type === 'local_shell_call' ? 'shell' : p.name, at)
-    else { t.open = []; t.over = !/_started$/.test(String(p.type)) }
+    else { t.open = []; t.over = /_complete$/.test(String(p.type)); t.cut = /_aborted$/.test(String(p.type)) }
   }
 }
 
@@ -165,8 +187,8 @@ async function startOf(file: string, from: number): Promise<number> {
 // ── The members of a run ────────────────────────────────────────────────────
 
 export interface Source { file: string; kind: 'claude' | 'codex'; helper?: true; /** The file of its status line. */ status?: string }
-/** files: null for one whose program leaves no figures. fixed: it told its use itself, and has no record. from: what came before is not of this run. */
-export interface Member extends Pick<CodeWorker, 'key' | 'name' | 'project' | 'row' | 'state'> { since?: number; ended?: number; from?: number; team?: true; files: (() => Promise<Source[]>) | null; fixed?: Tokens }
+/** files: null for one whose program leaves no figures. fixed: it told its use itself, and has no record. from: what came before is not of this run. first: when BLUE first gave it work. */
+export interface Member extends Pick<CodeWorker, 'key' | 'name' | 'project' | 'row' | 'state' | 'before'> { since?: number; ended?: number; from?: number; first?: number; team?: true; files: (() => Promise<Source[]>) | null; fixed?: Tokens }
 
 const TEAM: Record<BlueRun['agents'][number]['state'], CodeWorker['state']> = { working: 'working', waiting: 'waiting', idle: 'idle', done: 'done', blocked: 'failed', stopped: 'stopped' }
 export interface RunNow {
@@ -183,7 +205,11 @@ export function membersOf({ run, turn, panels, team, named, project, dirOf, file
     const dir = dirOf(id), { known, now } = await sessionsIn(dir), status = path.join(dir, 'status.json')
     return [...known.filter((s) => s.log !== now?.log), ...(now ? [now] : [])].map((s) => ({ file: s.log, kind: 'claude', status }))
   }
-  const times = (its: readonly BlueTask[]): Pick<Member, 'since' | 'ended'> => { const t = its.at(-1); return !t ? {} : { since: Date.parse(t.startedAt), ...(t.endedAt ? { ended: Date.parse(t.endedAt) } : {}) } }
+  /** Its tokens are of all it did in the run, and so is its time. */
+  const times = (its: readonly BlueTask[]): Pick<Member, 'since' | 'ended' | 'before'> => {
+    const t = its.at(-1), before = its.slice(0, -1).reduce((n, x) => n + (Date.parse(x.endedAt ?? '') - Date.parse(x.startedAt) || 0), 0)
+    return !t ? {} : { since: Date.parse(t.startedAt), ...(t.endedAt ? { ended: Date.parse(t.endedAt) } : {}), ...(before > 0 ? { before } : {}) }
+  }
   const own = run.agents.map((a): Member => {
     const row = team.indexOf(a.id) + 1, blue = a.id === BLUE_ID
     return { key: a.id, name: blue ? 'BLUE' : named(a.name), project: null, team: true, state: blue && a.state === 'done' ? 'idle' : TEAM[a.state], ...(row ? { row } : {}), files: inDir(a.id), ...(blue ? { since: turn } : times(tasks.filter((t) => t.agent === a.id))) }
@@ -196,12 +222,14 @@ export function membersOf({ run, turn, panels, team, named, project, dirOf, file
     return {
       key, name: named(t.name), project: p?.project ?? project(t.project), state: !isOver(t) && p?.state === 'waiting' ? 'waiting' : t.state, ...(p ? { row: team.length + at + 1 } : {}), ...times(list),
       // The panel of an agent BLUE has opened is all of BLUE's; the owner's own had a life before.
-      from: t.own ? began : Date.parse(list[0]!.startedAt),
+      from: t.own ? began : Date.parse(list[0]!.startedAt), first: Date.parse(list[0]!.startedAt),
       files: kind === 'worker' ? null : async () => p ? (await files(p.agent)).map((f) => ({ ...f, kind })) : []
     }
   })
   const flow = (run.workflow?.phases.flatMap((p) => p.agents) ?? []).map((a, i): Member => ({
     key: `workflow/${run.workflow!.id}/${i}`, name: named(a.name), project: null, state: a.state === 'waiting' ? 'queued' : a.state === 'skipped' ? 'stopped' : a.state, files: null,
+    // It has never begun: that is known, and is nothing.
+    ...(a.state === 'skipped' && !a.startedAt ? { fixed: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } : {}),
     ...(a.startedAt ? { since: Date.parse(a.startedAt) } : {}), ...(a.endedAt ? { ended: Date.parse(a.endedAt) } : {})
   }))
   const thought = run.spent?.thought
@@ -233,7 +261,8 @@ export interface Look { run: string; members: readonly Member[]; turn: number; /
 export interface Swarm { /** What was known last where the reading takes longer. undefined: nothing yet. */ look(o: Look): Promise<CodeSwarm | undefined> }
 /** size: of the context window of the Claude Code whose record this is; 0: not known. */
 export function createSwarm(deps: { now(): number; size(file: string, status?: string): Promise<number>; log(message: string, err: unknown): void; waitMs?: number }): Swarm {
-  let of: string | null = null, last: CodeSwarm | undefined, reading: Promise<void> | null = null
+  const began = deps.now()
+  let of: string | null = null, last: CodeSwarm | undefined, made = { of: '', at: 0 }, reading: Promise<void> | null = null
   let kept = new Map<string, Kept>()
 
   async function helpersOf(k: Kept, source: Source): Promise<void> {
@@ -271,9 +300,28 @@ export function createSwarm(deps: { now(): number; size(file: string, status?: s
     await Promise.all([...k.helpers].map(([file, h]) => readHelper(k, file, h)))
   }
 
+  /** Which figures these are: the same while nobody has written anything and nothing else is asked. */
+  function stateOf(o: Look): string {
+    let lines = 0, known = 0
+    for (const k of kept.values()) for (const r of [...k.main.values(), ...k.helpers.values()]) { lines += r.use.lines; if (r.known) known++ }
+    return JSON.stringify([lines, known, [...kept.values()].map((k) => k.max), o])
+  }
+  /** Whether a helper that has not said its last word is still at it. */
+  function stateOfHelper(talk: Talk, m: Member, told: { state: 'done' | 'stopped' | 'failed'; at: number } | undefined): CodeWorker['state'] {
+    if (talk.over) return 'done'
+    // Asked to go on, it writes after that.
+    if (told && !(told.at < talk.last - 1000)) return told.state
+    if (talk.cut || talk.gone === talk.last) return 'stopped'
+    const quiet = deps.now() - talk.last
+    // Where the panel waits for a yes, it may be the helper that needs it.
+    if (m.state === 'working' || m.state === 'waiting' ? talk.open.length || !(quiet >= SILENT_MS) : quiet < QUIET_MS) return 'working'
+    talk.gone = talk.last
+    return 'stopped'
+  }
+
   function figures(o: Look): CodeSwarm {
     const now = deps.now(), counted = new Set<string>(), lately = new Set<string>(), workers: CodeWorker[] = []
-    let total: CodeUsed | null = null, team: CodeUsed | null = null, turn: CodeUsed | null = o.since.thought && { ...tokensOf(o.since.thought) }, newest = 0, missing = 0
+    let total: CodeUsed | null = null, team: CodeUsed | null = null, turn: CodeUsed | null = o.since.thought && { ...tokensOf(o.since.thought) }, newest = 0, missing = 0, part = false
     const take = (t: Talk, m: Member, from: number): CodeUsed => {
       const all = sumOf(t, m.key, from, counted), new_ = sumOf(t, m.key, Math.max(from, o.turn), lately)
       total = plus(total, all)
@@ -286,32 +334,35 @@ export function createSwarm(deps: { now(): number; size(file: string, status?: s
     for (const m of o.members) {
       const k = kept.get(m.key), records = [...k?.main.values() ?? []].filter((r) => r.known), at = records.at(-1)?.use.main, from = k?.from ?? 0
       const used = m.fixed ? tokensOf(m.fixed) : records.reduce<CodeUsed | null>((sum, r) => plus(sum, take(r.use.main, m, from)), null)
-      if (m.fixed) { total = plus(total, used); team = plus(team, used) }
+      if (m.fixed) { total = plus(total, used); if (m.team) team = plus(team, used) }
       else if (!used && m.state !== 'queued' && !(now - (m.since ?? 0) < NEW_MS)) missing++
+      // It had work before the app was started again, and its record begins later: it had another one.
+      if (m.first !== undefined && m.first < began && records.length && Math.min(...records.map((r) => r.use.main.first)) - m.first > QUIET_MS) part = true
       const tool = m.state === 'working' ? at?.open.at(-1)?.name : undefined, since = iso(m.since), ended = iso(m.ended)
       workers.push({
         key: m.key, name: m.name, project: m.project, under: m.key === BLUE_ID ? null : BLUE_ID, ...(m.row ? { row: m.row } : {}), state: m.state, ...(tool ? { tool } : {}),
-        ...(records.length ? { tools: records.reduce((n, r) => n + toolsOf(r.use.main, from), 0) } : {}), ...(since ? { since } : {}), ...(ended && !/^(?:working|waiting|queued)$/.test(m.state) ? { ended } : {}), used,
+        ...(records.length ? { tools: records.reduce((n, r) => n + toolsOf(r.use.main, from), 0) } : {}), ...(since ? { since } : {}), ...(m.before ? { before: m.before } : {}), ...(ended && !/^(?:working|waiting|queued)$/.test(m.state) ? { ended } : {}), used,
         ...(at?.context ? { context: withMax(at.context, at.max || k!.max) } : {})
       })
       const helpers = [
-        ...records.flatMap((r) => [...r.use.side].map(([id, talk]) => ({ key: `${m.key}/${id}`, name: undefined as string | undefined, talk }))),
-        ...[...k?.helpers ?? []].flatMap(([file, h]) => h.known ? [{ key: `${m.key}/${path.basename(file, '.jsonl')}`, name: h.name, talk: h.use.main }] : [])
+        ...records.flatMap((r) => [...r.use.side].map(([id, talk]) => ({ key: `${m.key}/${id}`, id, name: undefined as string | undefined, talk }))),
+        ...[...k?.helpers ?? []].flatMap(([file, h]) => h.known ? [{ key: `${m.key}/${path.basename(file, '.jsonl')}`, id: path.basename(file, '.jsonl').replace(/^agent-/, ''), name: h.name, talk: h.use.main }] : [])
       ].filter(({ talk }) => !(talk.last < from)).sort((a, b) => (a.talk.first || 0) - (b.talk.first || 0))
       const names = new Map<string, number>()
-      for (const { key, name: its, talk } of helpers) {
+      for (const { key, id, name: its, talk } of helpers) {
         const name = !o.names || !its || its === 'general-purpose' ? 'Segéd' : its, n = (names.get(name) ?? 0) + 1
         names.set(name, n)
-        const state = talk.over ? 'done' : m.state !== 'working' && !(now - talk.last < QUIET_MS) ? 'stopped' : 'working', open = state === 'working' ? talk.open.at(-1)?.name : undefined
+        const state = stateOfHelper(talk, m, records.flatMap((r) => r.use.told.get(id) ?? []).at(-1)), open = state === 'working' ? talk.open.at(-1)?.name : undefined
         const began = iso(talk.first), end = state === 'working' ? undefined : iso(talk.last)
         workers.push({ key, name: n > 1 ? `${name} ${n}` : name, project: null, under: m.key, state, ...(open ? { tool: open } : {}), tools: toolsOf(talk, from), ...(began ? { since: began } : {}), ...(end ? { ended: end } : {}), used: take(talk, m, from) })
       }
     }
-    // The oldest helpers that are over give way: their figures stay in the sums.
+    // The oldest helpers that are over give way: their figures stay in the sums, and are told together.
     const spare = workers.filter((w) => w.under !== null && w.under !== BLUE_ID && w.ended).sort((a, b) => Date.parse(a.ended!) - Date.parse(b.ended!)).slice(0, Math.max(0, workers.length - WORKERS_MAX))
+    const here = workers.filter((w) => !spare.includes(w)), out = [...spare, ...here.splice(WORKERS_MAX)]
     return {
-      workers: workers.filter((w) => !spare.includes(w)).slice(0, WORKERS_MAX), total, team, missing, credits: o.credits, unsaid: o.unsaid,
-      turn: { since: new Date(o.turn).toISOString(), last: newest ? new Date(newest).toISOString() : null, used: turn, credits: o.since.credits, unsaid: o.since.unsaid }
+      workers: here, total, team, missing, ...(part ? { part } : {}), ...(out.length ? { more: { count: out.length, used: out.reduce<CodeUsed | null>((sum, w) => plus(sum, w.used), null) } } : {}), credits: o.credits, unsaid: o.unsaid,
+      turn: { since: new Date(o.turn).toISOString(), last: newest ? new Date(newest).toISOString() : null, used: turn, credits: o.since.credits, unsaid: o.since.unsaid, ...(part || o.since.part ? { part: true } : {}) }
     }
   }
 
@@ -319,7 +370,13 @@ export function createSwarm(deps: { now(): number; size(file: string, status?: s
     async look(o) {
       if (of !== o.run) { of = o.run; kept = new Map(); last = undefined; reading = null }
       const mine = kept
-      reading ??= Promise.all(o.members.map(readMember)).then(() => { if (kept === mine) last = figures(o) }).catch((err) => deps.log('blue: swarm', err)).finally(() => { if (kept === mine) reading = null })
+      reading ??= Promise.all(o.members.map(readMember)).then(() => {
+        if (kept !== mine) return
+        const now = deps.now(), state = stateOf(o)
+        if (last && made.of === state && now - made.at < AGAIN_MS && now >= made.at) return
+        last = figures(o)
+        made = { of: state, at: now }
+      }).catch((err) => deps.log('blue: swarm', err)).finally(() => { if (kept === mine) reading = null })
       let timer: NodeJS.Timeout | undefined
       await Promise.race([reading, new Promise((done) => { timer = setTimeout(done, deps.waitMs ?? WAIT_MS) })])
       clearTimeout(timer)

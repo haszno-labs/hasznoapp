@@ -680,6 +680,8 @@ within('Codex: the record its real program holds open, not a helper\'s; two that
   b.process(1, { cmd: ['node', '/usr/lib/node_modules/.bin/codex'], children: [2] }); b.process(2, { cmd: ['/x/codex'], files: [main, helper], children: [3] }); b.process(3, { cmd: ['codex', 'exec'], files: [other] })
   b.process(8, { cmd: ['bash', '/home/x/bin/codex'], children: [9, 1] }); b.process(9, { cmd: ['sleep', '9'] })
   for (const pid of [1, 2, 8]) assert.deepEqual(await codex(pid), ['owner: fő'])
+  // Its helpers are the ones of the program that holds the record, however it was started.
+  for (const pid of [1, 2, 8]) assert.deepEqual(await b.records.files(panel(pid, { kind: 'codex' })), [{ file: main }, { file: helper, helper: true }])
   b.process(4, { cmd: ['codex'], files: [main, other] })
   // One that holds only a helper's, and one that has none yet and runs another in a shell.
   b.process(5, { cmd: ['codex'], files: [helper] })
