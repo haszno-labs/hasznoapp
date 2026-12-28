@@ -285,3 +285,22 @@ test('what a Makefile starts is read too, and nothing is taken from another prog
     every(['rm ~TMP~/f'])
   }, () => { rmSync(path.join(box, 'link')); for (const f of ['other.pid', 'other', 'f']) rmSync(path.join(tmp, f), { recursive: true }) })
 })
+test('a pattern that is a glob, an ignored folder by its name, and a switch that may have failed are asked', { skip: !CAN }, () => {
+  none(['grep -v -e conf/* src/a.ts', 'grep -e .en* src/a.ts', 'git ls-files | sort 5 | xargs cat'])
+  every(['grep -v -e x src/a.ts', 'git ls-files | head -n 5 | xargs cat'])
+  meanwhile(() => { lay({ 'dist/private/server.key': 'K\n' }) }, () => none(['rg K dist', 'rg K dist/private']), () => rmSync(path.join(second, 'dist/private'), { recursive: true }))
+  const was = at(second, 'symbolic-ref', 'HEAD')
+  meanwhile(() => at(second, 'symbolic-ref', 'HEAD', 'refs/heads/main'), () => {
+    none(['git switch -c uj; git commit -m x', 'git switch -c uj\ngit commit -m x', 'git status || git switch -c uj; git commit -m x', 'git status || git switch -c uj && git commit -m x', 'git switch -c uj && git status || git commit -m x'])
+    every(['git switch -c uj && git add src && git commit -m x'])
+  }, () => at(second, 'symbolic-ref', 'HEAD', was))
+  every(['git switch -c uj; git commit -m x'])
+  none(['git switch main && git switch -c uj; git commit -m x'])
+})
+test('a rule for several targets counts for each of them', { skip: !CAN }, () => {
+  meanwhile(() => { lay({ Makefile: 'build test:\n\tbash scripts/check.sh\nlint check:\n\techo a\nlint: build\n' }); at(second, 'add', 'Makefile'); at(second, 'commit', '-qm', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => {
+    every(['make test', 'make build', 'make check'])
+    none(['make lint'])
+    written('scripts/check.sh', 'git push\n', () => none(['make test', 'make build']))
+  }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+})

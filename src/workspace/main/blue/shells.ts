@@ -20,8 +20,6 @@ export interface Shell {
   exit?: number | null
   ended?: boolean
 }
-/** What tmux says when nothing runs there. Any other error tells nothing about what runs. */
-export const NO_SERVER = /no server running on |error connecting to .*\((?:No such file or directory|Connection refused)\)|no current target/
 export interface Shells {
   /** missed: takes the servers that gave no answer; what runs there is not in the list. */
   shells(missed?: Set<string>): Promise<Shell[]>

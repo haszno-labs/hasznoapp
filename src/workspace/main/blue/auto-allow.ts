@@ -103,7 +103,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
   const stands = new Map<string, string>(), home = real(homedir()), temps = [...new Set(['/tmp', '/var/tmp', '/private/tmp', '/private/var/tmp'].flatMap((t) => [t, real(t)]))].filter((t) => t !== home)
   const root = rootOf(real(folder)), common = root && commonOf(root)
   /** What the text has done so far. */
-  let wrote = false, ran = false, merged = false, switched = false, onMain: boolean | null = null, moved = false, removed = false, count = 0
+  let wrote = false, ran = false, merged = false, switched = false, /** null: as the project stands now. */ onMain: boolean | null = null, wasMain: boolean | null = null, moved = false, removed = false, count = 0
   /** late: something else than cd and taking in the newest main stands before it. slept: it waits, and who knows what is there after that. */
   let late = false, stored = false, /** Made in the project: a folder, a file, a branch. */ made = false, brings = false, slept = false, hookDirs: string[] | null = null
   const targets = new Set<string>(), scans = new Map<string, Scan>(), scripts = new Map<string, Record<string, string> | null>()
@@ -266,8 +266,12 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
         continue
       }
       brings = false
+      // That it left main holds only as long as every command up to here must have worked.
+      if (i && c.before !== '&&' && onMain === false) onMain = wasMain
+      const stood = onMain
       const bad = one(c, { ...at, cwd }, words)
       if (bad) return bad
+      if (onMain === false && stood !== false) { wasMain = stood; if (i && c.before !== '&&' && c.before !== ';' && c.before !== '\n') onMain = stood }
       if (!brings) late = true
       const odd = c.words.find((w) => (w.raw || w.glob || w.lines) && !w.known)
       if (odd) return HOLDS.unseen
@@ -387,7 +391,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     if (name === 'grep') {
       // Each -e is a pattern.
       const cut = new Set<Tok>()
-      for (const [i, w] of rest.entries()) if (/^-[nirEFlw]*e$/.test(w.t) && !cut.has(w)) { const v = rest[i + 1]; if (!v) return HOLDS.unknown; v.known = true; cut.add(w).add(v); given = true }
+      for (const [i, w] of rest.entries()) if (/^-[nirEFlw]*e$/.test(w.t) && !cut.has(w)) { const v = rest[i + 1]; if (!v || v.glob) return HOLDS.unknown; v.known = true; cut.add(w).add(v); given = true }
       if ([...cut].some((w) => /^-\w*r\w*e$/.test(w.t))) return HOLDS.unknown
       left = rest.filter((w) => !cut.has(w))
     }
@@ -423,7 +427,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const takes = globs.filter((g) => !g.startsWith('!')), hidden = words.some((w) => w.t === '--hidden')
     const p = place(t, cwd), its = p && rootOf(p), here = p && stat(p)?.isDirectory() && (mine(p) || temp(p)) ? scan(p) : null
     if (here?.rules) return HOLDS.unseen
-    const ignored = new Set(here?.kept.length && its && !hidden ? askGit(its, ['check-ignore', '-z', '--stdin'], o.until, { input: here.kept.join('\0') })?.split('\0') : [])
+    // What is named itself is searched, ignored or not.
+    const ignored = new Set(here?.kept.length && its && !hidden && askGit(its, ['check-ignore', '--', p!], o.until) === null ? askGit(its, ['check-ignore', '-z', '--stdin'], o.until, { input: here.kept.join('\0') })?.split('\0') : [])
     return readsAll(t, cwd, (k) => takes.length ? takes.some((g) => like(g, base(k))) : !ignored.has(k))
   }
   /** Whether a glob for names could mean this one; in doubt it does. */
@@ -472,7 +477,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     for (; i < rest.length && rest[i]!.t.startsWith('-'); i++) if (!/^-(?:0|r|n\d+|P\d)$/.test(rest[i]!.t)) { if (/^-[nP]$/.test(rest[i]!.t) && /^\d+$/.test(rest[i + 1]?.t ?? '')) i++; else return HOLDS.unknown }
     let from = c.feeds
     // Whole lines only: a name that is cut (-c) is another name.
-    while (from && /^(?:head|tail|sort|uniq)$/.test(from.words[0]!.t) && from.words.slice(1).every((w) => /^-|^\d+$/.test(w.t) && !/^-(?:\w*c|-)/.test(w.t))) from = from.feeds
+    while (from && /^(?:head|tail|sort|uniq)$/.test(from.words[0]!.t) && from.words.slice(1).every((w, n, its) => (/^-/.test(w.t) || (/^\d+$/.test(w.t) && /^-[nk]$/.test(its[n - 1]?.t ?? ''))) && !/^-(?:\w*c|-)/.test(w.t))) from = from.feeds
     if (!from || from.sets.length) return HOLDS.unseen
     const [head, ...left] = from.words, texts = left.map((w) => w.t)
     return feeds(rest.slice(i), () => {
@@ -746,14 +751,16 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const seen = new Set<string>(), looks = (name: string): boolean => {
       if (seen.has(name)) return true
       seen.add(name)
-      const rule = new RegExp(`^${name.replace(/[.+]/g, '\\$&')}\\s*:(?!=)`), n = all.findIndex((l) => rule.test(l))
+      const rule = new RegExp(`^(?:[^\\t:=#]*\\s)?${name.replace(/[.+]/g, '\\$&')}(?:\\s[^:=]*)?:(?!=)`), n = all.findIndex((l) => rule.test(l))
       // Of two with that name make takes the second.
       if (all.filter((l) => rule.test(l)).length > 1) return false
       if (n < 0) return !!stat(path.join(cwd, name)) && !SCRIPT.test(name)
       const own = all.slice(n + 1), end = own.findIndex((l) => l !== '' && !l.startsWith('\t'))
       const does = own.slice(0, end < 0 ? undefined : end).join('\n')
+      const fine = !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(all[n]!) && all[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
+      // After those of what it waits for, as make runs them.
       recipes.push(...does.replace(/\\\n\t?/g, ' ').split('\n').map((l) => l.replace(/^[\s@+-]+/, '').trim()).filter((l) => l && !l.startsWith('#')))
-      return !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(all[n]!) && all[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
+      return fine
     }
     if (!rest.every((w) => looks(w.t))) return HOLDS.unseen
     for (const line of recipes) { const bad = anew(() => read(line, { cwd, deep: at.deep + 1 })); if (bad) return bad }
