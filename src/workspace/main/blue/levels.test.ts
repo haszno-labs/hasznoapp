@@ -99,8 +99,8 @@ async function level(r: Rig, to: BlueLevel): Promise<void> {
   if (ask) await r.call('blue.levelYes', ask.id)
   assert.equal(levelOf(await r.state()), to)
 }
-/** What BLUE may save without a card, on „Kérdez” and „Önálló” alike: drafts of the webshop and of the blog. */
-const DRAFTS = /^haszno_(?:webshop_|blog_save$)/
+/** What BLUE may save without a card, on „Kérdez” and „Önálló” alike: drafts of the webshop and of the blog, and what stands on the owner's Vászon. */
+const DRAFTS = /^haszno_(?:webshop_|blog_save$|canvas_(?:put|change)$)/
 
 for (const to of LEVELS) test(`„${to}”: all ${ALL_TOOLS.length} tools of Haszno: what changes, sends, deletes, publishes or costs is asked or refused`, { skip }, (t) => rig(t, false, async (r) => {
   await level(r, to)

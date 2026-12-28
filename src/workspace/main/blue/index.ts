@@ -66,13 +66,14 @@ import { LABEL_MAX, sheetOf, SHOTS_MAX, SHOTS_MIN, type Shot as OnSheet } from '
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX, picturesOf, pictureSize } from './pictures'
 import { createPlan, Unsettled } from './plan'
 import { accountName, outwardName } from './outward'
+import { putPicture } from './canvas'
 import { knowsCalls, knowsFailure, RETRY_TOLD, retrying, turnError, versionOf } from './turn-errors'
 import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { keepPrograms, setupOf, type Account, type Programs } from './programs'
-import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
+import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isCanvas, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
 import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
 import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
@@ -2520,7 +2521,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return shot?.jpeg ?? refused(`The page ends before this part; it has ${shot?.parts ?? 1}.`)
   }
   /** Of the agent browser. The rules are those of the other browser tools, before the picture is taken and again after it. */
-  async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop'): Promise<string | ToolResult> {
+  async function screenPicture(args: Record<string, unknown>, size: 'phone' | 'desktop', at?: (url: string | undefined) => void): Promise<string | ToolResult> {
     const no = closedHere('show_picture')
     if (no) return no
     const { space, address, tab } = args
@@ -2553,6 +2554,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (shot.urls.some((u) => closedPage(u, access.origin))) return refused(CLOSED_PICTURE)
     if (shot.urls.some(signInPage)) return refused(SIGN_IN_PICTURE)
     if (era !== began) throw new UserError(GONE)
+    at?.(shot.urls.at(-1))
     return closedHere('show_picture') ?? shot.data
   }
   const SIGN_IN_PICTURE = 'Refused: no picture is taken of a page where one signs in.'
@@ -2582,6 +2584,32 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const screen = args.page === undefined
     const taken = await (screen ? screenPicture(args, size) : draftPicture(args, size))
     return typeof taken === 'string' ? sendPicture(r.id, Buffer.from(taken, 'base64'), caption, screen) : taken
+  }
+  async function pictureOnCanvas(args: Record<string, unknown>): Promise<ToolResult> {
+    const r = open()
+    const title = oneLine(visible(cleanText(args.title, 120))).trim()
+    if (!title) return refused('title is required: a short name in the owner\'s language.')
+    if ([args.page, args.space, args.address].filter((x) => x !== undefined).length !== 1) return refused('Give exactly one of page, space and address.')
+    if (args.tab !== undefined && args.space === undefined) return refused('tab goes with space: give the id of its space too.')
+    const size = args.size === undefined ? 'desktop' : args.size
+    if (size !== 'desktop' && size !== 'phone') return refused('size must be desktop or phone.')
+    const { replaces } = args
+    if (replaces !== undefined && !(Number.isInteger(replaces) && (replaces as number) > 0)) return refused('replaces must be an id from haszno_canvas_list.')
+    const screen = args.page === undefined
+    // It leaves the computer: the owner's switch for that holds here as it does for the phone.
+    if (screen && !phoneWords()) return refused('Refused: what is seen on this computer goes to haszno.com only when the owner has switched on „A telefonon BLUE válaszai is olvashatók” in BLUE\'s settings, at the computer. Tell them; show_picture puts it into the chat here meanwhile.')
+    let url: string | undefined
+    const taken = await (screen ? screenPicture(args, size, (at) => { url = at }) : draftPicture(args, size))
+    if (typeof taken !== 'string') return taken
+    const jpeg = fitPicture(Buffer.from(taken, 'base64'), deps.eyes?.smaller)
+    if (!jpeg) return refused('The picture is not usable, or could not be made small enough.')
+    // Stopped, another run, or the switch turned off while it was taken.
+    if (open().id !== r.id) return refused('This run is over.')
+    if (screen && !phoneWords()) return refused('Refused: the owner has just switched off that BLUE\'s words may leave the computer.')
+    const done = await putPicture({ fetch: deps.fetch ?? access.fetch ?? fetch, origin: access.origin, token: token(), log: main.log }, { title, jpeg, url, replaces: replaces as number | undefined })
+    if ('no' in done) return refused(done.no)
+    if (run()?.id === r.id) note('app', 'owner', `A vászonra került: ${title}`)
+    return ok(`On the owner's Vászon, id ${done.id}. They see it at ${new URL('/app/vaszon', access.origin).href}.`)
   }
   /** What the app has taken goes into the chat; screen: something of this computer is on it. */
   function sendPicture(runId: string, taken: Buffer, caption: string, screen: boolean): ToolResult {
@@ -2955,6 +2983,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       case 'show_picture': return showPicture(args)
       case 'show_pictures': return showPictures(args)
+      case 'put_picture_on_canvas': return pictureOnCanvas(args)
       case 'show_video': return showVideo(args)
       case 'show_drawing': return showDrawn(args, false)
       case 'show_animation': return showDrawn(args, true)
@@ -3348,7 +3377,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
    *  the draft, and an article is a new way for the words of the owner's other agents. */
   function carriesOut(name: string, args: Record<string, unknown>): boolean {
     const { sawMachine, sawShopData, drafts } = open()
-    return (sawMachine && isBlog(name)) || ((sawMachine || sawShopData === true || drafts === true) && outsideAddress(args, new URL(access.origin).origin, ownerSaid) !== null)
+    return (sawMachine && (isBlog(name) || (isCanvas(name) && !phoneWords()))) || ((sawMachine || sawShopData === true || drafts === true) && outsideAddress(args, new URL(access.origin).origin, ownerSaid) !== null)
   }
   /** Without a yes, but never unseen: each save is in the run's messages. In line with the other draft writes. */
   function saveDraft(runId: string, tool: ToolDef, args: Record<string, unknown>): Promise<ToolResult> {
@@ -3361,6 +3390,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const result = await trace.work(alone, () => callShop(tool.name, args))
       if (result.isError) trace.outcome(alone, 'failed')
       if (result.isError || outcomeOf(textOf(result)) !== 'ran' || run()?.id !== runId) return result
+      if (isCanvas(tool.name)) {
+        note('app', 'owner', tool.name === 'haszno_canvas_put' ? `A vászonra került: ${cleanText(args.title, 120)}` : 'Átrendezve a vásznon.')
+        return result
+      }
       noteSave(ownSaves(runId), tool.name, args, textOf(result), true)
       draftSaved(runId)
       if (isBlog(tool.name)) note('app', 'owner', `${BLOG_SAVED}${cleanText(args.title, 120) || `${cleanText(String(args.id), 20)}. cikk`}`)

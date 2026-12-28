@@ -184,6 +184,8 @@ const DRAFT_SAVES = new Set([
   'haszno_webshop_apply_theme_patch', 'haszno_webshop_add_section', 'haszno_webshop_reorder_sections',
   'haszno_webshop_duplicate_page', 'haszno_webshop_undo', 'haszno_webshop_blog_save', 'haszno_blog_save'
 ])
+/** The owner's Vászon: only the owner sees it, and what is put or moved there can be taken off again. Taking something off is asked. */
+export const isCanvas = (name: string): boolean => name === 'haszno_canvas_put' || name === 'haszno_canvas_change'
 /** A place in a list, by number or at its end. */
 const LIST_PLACE = /^(?:-|\d+)$/
 /** Single values that hold more than themselves: a shorter list, a widget of another kind (its other fields go), an address, all the CSS. */
@@ -224,6 +226,7 @@ export function noteSave(own: OwnSaves, tool: string, args: Record<string, unkno
 }
 
 export function savesDraft(tool: ToolDef, args: Record<string, unknown>, own: OwnSaves = noSaves()): boolean {
+  if (isCanvas(tool.name)) return tool.annotations?.destructiveHint === false
   // The server's word is needed here too: without it a tool counts as destructive.
   if (!DRAFT_SAVES.has(tool.name) || tool.annotations?.destructiveHint !== false) return false
   // haszno_blog_save changes a published article only with confirm; without it the server saves drafts alone.
