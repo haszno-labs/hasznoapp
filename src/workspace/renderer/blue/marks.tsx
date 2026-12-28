@@ -1,6 +1,7 @@
 // The signs of BLUE on the phone, for every screen of this window: who waits, who works, what is done, what has changed.
 import type { ReactNode } from 'react'
 import { ChevronRight, CircleAlert, MessageCircle } from 'lucide-react'
+import { creditNumber } from '../../credits'
 import { cx } from '../shell/ui'
 import { groupOf, stateWord } from './fleet'
 
@@ -37,8 +38,8 @@ export function RowSign({ state, children }: { state: string; children?: ReactNo
 export function PlusMinus({ added = 0, removed = 0, className }: { added?: number; removed?: number; className?: string }) {
   if (!added && !removed) return null
   return <span className={cx('shrink-0 font-mono text-xs tabular-nums', className)}>
-    {added > 0 && <span className="text-ok"><span className="sr-only">új sor: </span>+{added}</span>}{added > 0 && removed > 0 && ' '}
-    {removed > 0 && <span className="text-destructive"><span className="sr-only">törölt sor: </span>−{removed}</span>}</span>
+    {added > 0 && <span className="text-ok"><span className="sr-only">új sor: </span>+{creditNumber(added)}</span>}{added > 0 && removed > 0 && ' '}
+    {removed > 0 && <span className="text-destructive"><span className="sr-only">törölt sor: </span>−{creditNumber(removed)}</span>}</span>
 }
 
 /** A box of rows with hairlines between them: what belongs together stands in one box. */
