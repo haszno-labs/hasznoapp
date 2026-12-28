@@ -39,7 +39,7 @@ const FREE = [
   'find src -name \'*.ts\' | xargs grep -n foo', 'wc -l src/*.ts', 'mkdir -p src/uj && touch src/uj/a.ts', 'cp a.txt src/b.txt', 'echo szia > uj.txt', 'for f in 1 2 3; do echo $f; done', 'bash scripts/ok.sh', './scripts/ok.sh',
   'timeout 60 pnpm test 2>&1 | tail -30', 'NODE_OPTIONS=--max-old-space-size=4096 npx tsc -p .', 'curl -s http://localhost:3000/api/health', 'gh pr view 12', 'gh pr checks 12 | cat', 'gh pr list --state open',
   'git switch -c uj-ag', 'git checkout -b x origin/main', 'git stash list', 'git stash', 'ps aux | grep node', 'df -h', 'cd src && ls', 'rm -rf dist', 'pnpm install --frozen-lockfile', 'cat .env.example 2>/dev/null',
-  'test -f a.txt && echo van', 'git show HEAD:src/a.ts', 'date +%F', 'jq .scripts package.json', 'make test', 'echo "$HOME"', 'tail -n 50 /tmp/x.log', 'git branch --show-current', 'git worktree list', 'git log --merges',
+  'test -f a.txt && echo van', 'git show HEAD:src/a.ts', 'date +%F', 'jq .scripts package.json', 'make test', 'echo "$HOME"', 'for i in {1..3}; do echo $i; done', 'nice -n 5 pnpm test', 'timeout -k 5 60 npm test', 'find src -name \'*.ts\' -print0 | xargs -0 -n 1 wc -l', 'git grep -n foo', '[[ -f a.txt ]] && ls *.txt', 'cat < a.txt', 'tail -n 50 /tmp/x.log', 'git branch --show-current', 'git worktree list', 'git log --merges',
   'awk \'{print $1}\' a.txt', 'sort a.txt | uniq -c | sort -rn', 'cat <<\'EOF\' > jegyzet.md\ngit push origin main\nEOF', 'grep -n \'foo()\' src/a.ts', 'grep -n "foo()" src/a.ts', 'grep -E \'x$\' a.txt',
   'cat > src/x.ts <<\'EOF\'\nfunction a() { return 1 }\nEOF', 'git stash -u', 'git stash push -m \'x\'', 'npm test -- --run src/a.test.ts', 'ps -eo pid,etime', 'xargs grep foo < a.txt'
 ]
@@ -58,6 +58,10 @@ const ASKED = [
   'alias ls=\'git push\'; ls', 'ls() { git push; }; ls', 'function ls { git push; }; ls', 'ls $(git push)', 'ls `git push`', 'echo "$(git push)"', 'ls; git push', 'ls\ngit push', 'ls & git push', 'ls || git push',
   'true # x\ngit push', 'echo a > ../b', 'echo a > ~/.bashrc', 'echo x >> .git/hooks/pre-commit', 'echo x > .claude/settings.json', 'cp a.txt ../', 'ln -s ~/.ssh k', 'tee .git/config < a.txt', 'chmod u+s a.txt',
   'npm install lodash', 'pnpm add x', 'npx valami', 'npx github:x/tsc', 'npx tsc@evil', 'npx -p evil tsc', 'npm test --script-shell=./x', 'grep -r KEY ~', 'cd ~ && grep -r KEY .', 'find ~ -name x', 'rg --hidden KEY',
+  'find . {-delete,-print}', 'find . {"-delete",-print}', 'git diff {--output=../x,}', 'sort {-o../x,a.txt}', '{git,push}', 'find *', 'find . -d*', 'sort ""*', 'rg x *', 'cat ""./.en*',
+  'echo -delete | xargs find .', 'printf \'BEGIN{system("x")}\' | xargs -0 awk', 'echo --pre=sh | xargs rg x', 'echo x | xargs sort', 'echo git push | xargs timeout 5', 'echo push | xargs nice git', 'xargs --process-slot-var echo git push', 'xargs --replace rm ls', 'timeout -v 5 ls',
+  'git grep -lOrm foo', 'git grep -nOsh foo', 'echo x 1<> ../b', 'echo x 1<> .husky/pre-commit', 'echo x <> .husky/pre-commit', 'cat 3< .env <&3', 'cat 3< .env < a.txt', 'cat 3< $(git push) < a.txt',
+  'test -v \'a[$(git push)]\'', 'x=\'a[$(git push)]\'; [[ $x -eq 1 ]]', 'x=a\\[\\$\\(git\\ push\\)\\]; echo $((x))', 'let \'a[$(git push)]=1\'', 'export x=\'a[`git push`]\'', 'git apply x.patch', 'pnpm dlx vitest',
   'git grep -O./x foo', 'git grep --open-files=./x a', 'git fetch --upload-pack=./x origin', 'git fetch \'ext::sh -c x\' main', 'git ls-remote --upload-pa=./x origin', 'git diff --output=../x', 'git config core.pager ./x',
   'git config --get http.extraheader', 'git remote add x y', 'git tag v1', 'git branch -d x', 'git branch -m x', 'git rebase origin/main', 'git commit -m "$API_KEY"', 'git clean -n', 'git submodule update', 'pkill node',
   'kill 5', 'docker run x', 'systemctl stop x', 'tmux send-keys -t 1 x', 'psql -c \'select 1\'', 'mail x', 'xdg-open x', 'trap \'git push\' EXIT', 'exec git push', 'command git push', 'timeout 5 git push', 'env X=1 git push',

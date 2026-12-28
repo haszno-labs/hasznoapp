@@ -94,7 +94,7 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
       places.length = Math.min(places.length, c.depth + 1)
       while (places.length <= c.depth) places.push(places[places.length - 1]!)
       const here: At = { ...at, cwd: places[c.depth]! }
-      for (const inner of [...c.words, ...c.writes.map((w) => w.to), ...(c.reads ? [c.reads] : [])].flatMap((w) => w.inner).concat(c.inner)) look(inner, here)
+      for (const inner of [...c.words, ...c.writes.map((w) => w.to), ...c.opens].flatMap((w) => w.inner).concat(c.inner)) look(inner, here)
       const before = all.found.size
       const verdict = one(c, here)
       if (verdict.cwd !== undefined) places[c.depth] = verdict.cwd
