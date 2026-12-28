@@ -52,7 +52,7 @@ import {
 import { isSize, SECONDS_MAX, SECONDS_MIN, SIZES, whyNot, type Drawing, type Stage } from './drawing'
 import { draftUrl, findDraft, PART_HEIGHT, type Draft, type Eyes } from './look'
 import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, PanelLeft, type Machine, type MachineAgent, type Prompt } from './machine'
-import { dangers } from './danger'
+import { AUTO_LOOK_MS, dangers } from './danger'
 import { commandFolder, wholeCommand } from './shells'
 import { onlyOwnersWords } from './memory'
 import { createOwner, type Taken } from './owner'
@@ -1122,8 +1122,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!choice) return null
     if ('free' in choice) return async () => true
     if (!plainText(choice.command)) return null
-    const { rows, owners, same } = await dangers(choice.command, choice.folder, { log: main.log })
-    return rows.length || owners ? null : () => same(true)
+    const { clear, same } = await dangers(choice.command, choice.folder, { ms: AUTO_LOOK_MS, log: main.log })
+    return clear ? () => same(true) : null
   }
   const NO_PROMPT = 'No choice is open in that panel, or it cannot be shown whole (too long, or it holds something like a password). Then only its owner answers it, in the panel.'
   /** The yes was for this agent; after a restart of tmux its id may belong to another one. */
@@ -1376,15 +1376,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const no = terminal ? notNow(sameOf(card([]))) : null
     if (no) return no
     const began = era
-    const { rows, owners, same } = await dangers(command, folder, { log: main.log })
+    const { rows, owners, clear: checked, same } = await dangers(command, folder, { ...(auto() ? { ms: AUTO_LOOK_MS } : { card: true }), log: main.log })
     // Meanwhile the owner may have stopped it, or turned a switch.
     const after = run()
     if (era !== began || after?.id !== r.id) return refused(GONE_MEANWHILE)
     if (!after.ownWords || after.survey || after.scheduled) return refused(OWN_WORDS_ONLY)
     if (!mayUseTerminal()) return askTerminal(command, folder, why, rows)
-    const clear = !rows.length && !owners && plainText(command)
+    const clear = checked && plainText(command)
     const ask = card(rows)
     if (auto() && !rows.length && owners) ask.why += BECAUSE(owners)
+    if (auto() && clear && rows.length) ask.why += ' A figyelmeztetés a projekt saját ellenőrző scriptjéről szól, amely ugyanaz, mint a main ágon.'
     const { action: _action, ...far } = ask
     return actOut(ask, `Parancs (${folder}): ${command}`, async (m, free, holds) => {
       if (!mayUseTerminal()) throw new UserError(GONE)

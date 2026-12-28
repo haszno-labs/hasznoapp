@@ -33,6 +33,10 @@ export interface Here {
   branch(): string | null
   /** A script of the package.json there; null: there is no such script or file. */
   script(name: string): string | null
+  /** Only where a project's own checks count (own-check.ts): the text goes through the whole look like a command of its own. */
+  judge?(text: string): void
+  /** …and what such a check is told, word by word. */
+  told?(words: readonly Word[]): boolean
 }
 type Verdict = Holds | null
 
@@ -63,6 +67,11 @@ const SCRIPT = /^(?:test|tests|typecheck|type-check|types|tsc|lint|build|check|f
 const MORE = /deploy|releas|publish|upload|\bpush|\bprod|\blive\b|migrat|\bseed|\bsync|\bsend|mail|\bpay|order|merge|\bland\b|rollback|promot|delet|remov|destroy|\bdrop|\breset|\bwipe|purge|truncat|\brm\b(?! (?:-\w+ )*(?:\.\/)?(?:dist|build|out|coverage|node_modules|\.next|\.turbo|\.cache)(?:\s|$))|\b(?:gh|gx|ssh|scp|sftp|rsync|curl|wget|nc|sudo|vercel|netlify|wrangler|flyctl?|firebase|supabase|heroku|aws|gcloud|az|kubectl|helm|terraform|docker|eval)\b/i
 /** Another script it starts has to be one of these too. */
 const STARTS = /\b(?:npm|pnpm|yarn|bun)\s+(?:-\S+\s+)*(?:run(?:-script)?\s+)(?:-\S+\s+)*([^\s;&|]+)/g
+/** Tools that only look, unless one of these options tells them to write somewhere. */
+const QUIET = set('tsc vue-tsc svelte-check vitest jest mocha eslint knip')
+const PUTS = /^-(?!-frozen-lockfile$).*(?:out|write|dir|fix|file|update|save|init|\breport(?!er))|^-[ou]$/i
+/** The part of a place before its first pattern. */
+const fixed = (p: string): string => { const at = p.search(/[*?[{]/); return at < 0 ? p : p.slice(0, p.lastIndexOf('/', at)) || '/' }
 const MAINS = /^(?:main|master|trunk|develop|staging|stable|live|prod\w*|release\b.*)$/i
 /** The newest state of the project's own main branch, taken into a branch of work. */
 const FROM_MAIN = /^(?:(?:refs\/remotes\/)?origin\/)?(?:main|master)$/
@@ -82,8 +91,15 @@ const base = (t: string): string => t.slice(t.lastIndexOf('/') + 1)
 const option = (w: Word): boolean => /^-./.test(w.text)
 
 /** What one text holds, command by command. */
-export function createOwners(): { /** One text as it stands, without the lines of its heredocs. */ text(text: string): void; command(words: readonly Word[], c: Command, here: Here): void; /** What stands before a command, or alone: NAME=value. */ sets(words: readonly Word[]): void; /** > file, < file */ files(c: Command, here: Here): void; found(): Verdict } {
+export function createOwners(): { /** One text as it stands, without the lines of its heredocs. */ text(text: string): void; command(words: readonly Word[], c: Command, here: Here): void; /** What stands before a command, or alone: NAME=value. */ sets(words: readonly Word[]): void; /** > file, < file */ files(c: Command, here: Here): void; found(): Verdict
+  /** The commands of this file run: nothing in the same text may write to it. check: it is a project's own check, taken by its name. */
+  stays(file: string, check?: boolean): void; /** Main was merged into the branch in what came so far. */ merged(): boolean } {
   let what: Verdict = null
+  /** The files that have to stay as they were read, and the places the same text writes to. Which comes first does not matter: a shell
+   *  reads a script while it runs, and a loop or an & turns the order around. */
+  const stay: string[] = [], written: string[] = []
+  /** Files change of which nobody can say which ones; a link gives one of them a second name; a variable that a check may obey is set. */
+  let checks = false, swaps = false, links = false, named = false
   /** Both in one text: then the branch that is looked at now is not certainly the one that gets the merge. */
   let merges = false, moves = false
 
@@ -111,6 +127,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     const p = here.path(w, text)
     if (p === null) return HOLDS.unseen
     if (/^\/dev\/(?:null|stdout|stderr|tty)$/.test(p)) return null
+    written.push(fixed(p).toLowerCase())
     return !here.inside(p) || STEERING.test(p) ? HOLDS.away : here.keeps(p) ? HOLDS.secret : null
   }
   /** A tool's word: a path in it has to lie in the project. */
@@ -127,6 +144,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
   function assigned(text: string): Verdict {
     const m = ASSIGNS.exec(text)
     if (!m || HARMLESS.test(text)) return null
+    named = true
     return STEERS.test(m[1]!) ? HOLDS.setting : /:\/\//.test(m[2]!) ? HOLDS.net : null
   }
 
@@ -147,13 +165,16 @@ export function createOwners(): { /** One text as it stands, without the lines o
       // Some of them give a variable its value, and one of those may steer what comes after it.
       if (name === 'printf' && texts[0] === '-v') return HOLDS.setting
       if (/^(?:for|read|local|let|unset)$/.test(name) && texts.some((t) => STEERS.test(ASSIGNS.exec(t)?.[1] ?? t))) return HOLDS.setting
+      if (/^(?:for|read|local|let|unset)$/.test(name)) named = true
       return first(rest, (w) => SECRET_NAME.test(w.text) ? HOLDS.secret : null)
     }
     if (READS.has(name)) return looks(name, rest, here)
     // What is filled in by another program may be anything.
     if (here.given) return HOLDS.unseen
-    if (WRITES.has(name)) return first(rest, (w) => option(w) ? /[/~$`]/.test(w.text) ? HOLDS.unseen : null : name === 'chmod' && w === rest.find((x) => !option(x)) && /^[-+=\w,]+$/.test(w.text) ? /s/.test(w.text) ? HOLDS.setting : null : writes(w, here))
-      ?? (name === 'chmod' && texts.some((t) => /^-[a-zA-Z]*R/.test(t)) ? HOLDS.unknown : null)
+    if (name === 'ln') links = true
+    if (/^(?:cp|mv|tee)$/.test(name) && texts.some((t) => /^-\w*t.|^--.*=/.test(t))) swaps = true
+    if (/^(?:mkdir|touch|chmod)$/.test(name)) { const had = written.length, bad = puts(name, rest, texts, here); written.length = had; return bad }
+    if (WRITES.has(name)) return puts(name, rest, texts, here)
     if (/^(?:sh|bash|zsh|dash)$/.test(name)) return shell(rest, c, here)
     if (name === '.' || name === 'source') return rest.length === 1 && rest[0]!.plain && /\.(?:ba|z)?sh$/.test(texts[0]!) ? own(rest[0]!, here) : HOLDS.unseen
     if (name === 'cd' || name === 'pushd' || name === 'trap') return null
@@ -162,13 +183,22 @@ export function createOwners(): { /** One text as it stands, without the lines o
     if (name === 'git') return git(rest, here)
     if (name === 'gh') return gh(rest, here)
     if (name === 'gx') return /^(?:overlap|status)$/.test(texts[0] ?? '') ? first(rest, (w) => own(w, here)) : HOLDS.code
-    if (/^(?:npm|pnpm|yarn|bun|npx|bunx|pnpx|node|python[\d.]*|g?make)$/.test(name) || name in TOOLS) return here.works ? tool(name, words, texts, c, here) : HOLDS.unseen
+    if (/^(?:npm|pnpm|yarn|bun|npx|bunx|pnpx|node|python[\d.]*|g?make)$/.test(name) || name in TOOLS) {
+      // The project's own tests and scripts could do anything by themselves; here it counts what BLUE could tell a tool to write.
+      if (texts.some((t) => PUTS.test(t)) || !(QUIET.has(name) || /^(?:npm|pnpm|yarn|bun|npx|bunx|pnpx|node)$/.test(name))) swaps = true
+      return here.works ? tool(name, words, texts, c, here) : HOLDS.unseen
+    }
     if (name === 'curl') return curl(rest)
     if (name === 'docker') return /^(?:ps|images|version)$/.test(texts[0] ?? '') && texts.slice(1).every((t) => /^-/.test(t)) ? null : HOLDS.unknown
     if (/^(?:vercel|vc|netlify|wrangler|flyctl?|firebase|supabase|heroku|kubectl|helm|terraform|tofu|pulumi|aws|gcloud|az|twine)$/.test(name)) return HOLDS.live
     if (/^(?:wget|http|https|ssh|scp|sftp|rsync|nc|ncat|netcat|telnet|ftp|rclone|mail|mailx|sendmail|mutt|msmtp)$/.test(name)) return HOLDS.net
     if (/^(?:printenv|pass|op|gpg|security|secret-tool|bw|ssh-add|history)$/.test(name)) return HOLDS.secret
     return HOLDS.unknown
+  }
+
+  function puts(name: string, rest: readonly Word[], texts: readonly string[], here: Here): Verdict {
+    return first(rest, (w) => option(w) ? /[/~$`]/.test(w.text) ? HOLDS.unseen : null : name === 'chmod' && w === rest.find((x) => !option(x)) && /^[-+=\w,]+$/.test(w.text) ? /s/.test(w.text) ? HOLDS.setting : null : writes(w, here))
+      ?? (name === 'chmod' && texts.some((t) => /^-[a-zA-Z]*R/.test(t)) ? HOLDS.unknown : null)
   }
 
   /** What runs the project's own code: its tests, checks and builds. */
@@ -247,18 +277,25 @@ export function createOwners(): { /** One text as it stands, without the lines o
   function nodes(rest: readonly Word[], here: Here): Verdict {
     const texts = rest.map((w) => w.text)
     if (texts.length === 1 && /^(?:-v|--version)$/.test(texts[0]!)) return null
-    // The tests of the project, or only whether a file is written well. What any other program does nobody can say here.
-    if (!texts.some((t) => t === '--test' || t === '--check' || t === '-c')) return HOLDS.unseen
+    // The tests of the project, or only whether a file is written well: said before the first file, for what comes after it goes to that
+    // program. What any other program does nobody can say here.
+    const file = texts.findIndex((t) => !t.startsWith('-'))
+    if (!texts.slice(0, file < 0 ? undefined : file).some((t) => t === '--test' || t === '--check' || t === '-c')) return HOLDS.unseen
     return first(rest, (w) => option(w) && !/^(?:--test(?:-(?:reporter|concurrency|timeout|name-pattern|skip-pattern|only|force-exit)(?:=.*)?)?|--check|-c|--max-old-space-size=\d+|--experimental-strip-types|--no-warnings|--enable-source-maps)$/.test(w.text) ? HOLDS.unknown : own(w, here))
   }
 
-  function script(name: string, here: Here, near: boolean): Verdict {
+  function script(name: string, here: Here, near: boolean, args: readonly Word[]): Verdict {
+    let more = false
     if (!SCRIPT.test(name) || MORE.test(name)) return MORE.test(name) ? HOLDS.live : HOLDS.unseen
     for (const part of near ? [`pre${name}`, name, `post${name}`] : []) {
       const text = here.script(part)
-      if (text !== null && (MORE.test(text) || [...text.matchAll(STARTS)].some(([, n]) => !SCRIPT.test(n!)))) return HOLDS.unseen
+      if (text === null || !(MORE.test(text) || [...text.matchAll(STARTS)].some(([, n]) => !SCRIPT.test(n!)))) continue
+      // It may still be a check of the project: then the whole text is looked at as if it stood here.
+      if (!here.judge) return HOLDS.unseen
+      here.judge(text)
+      more = true
     }
-    return null
+    return more && !here.told?.(args) ? HOLDS.unseen : null
   }
   function packages(name: string, words: readonly Word[], c: Command, here: Here): Verdict {
     const rest = words.slice(1), runner = /x$/.test(name)
@@ -292,7 +329,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     if (!called) return runs ? null : HOLDS.unknown
     if (!runs && name !== 'npm' && called in TOOLS && !SCRIPT.test(called) && (!near || here.script(called) === null)) return program(rest.slice(i), c, here)
     if (!runs && name === 'npm' && called !== 'test') return HOLDS.unknown
-    return script(called, here, near) ?? first(args, (w) => own(w, here))
+    return script(called, here, near, args) ?? first(args, (w) => own(w, here))
   }
 
   /** Only a look at a program on this very computer. */
@@ -346,6 +383,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     if (plain) return plain
     // Git takes the beginning of a long option for the whole. These name a program, or a file it writes to.
     if (has(/^--(?:ou|op|upl|exe|ext|rec|textc|conf|te$|tem|sep)|^--\w[\w-]*=.*(?:::|\|)|::/)) return HOLDS.setting
+    if (/^(?:checkout|switch|restore|reset|stash|apply|cherry-pick|revert|mv|rm)$/.test(verb.text)) swaps = true
     switch (verb.text) {
       case 'push': case 'send-pack': case 'send-email': case 'request-pull': case 'svn': return HOLDS.code
       case 'status': case 'diff': case 'log': case 'show': case 'blame': case 'shortlog': case 'describe': case 'rev-parse': case 'rev-list': case 'merge-base': case 'ls-files': case 'ls-tree': case 'cat-file': case 'show-ref': case 'range-diff': case 'name-rev': case 'check-ignore': return null
@@ -379,9 +417,13 @@ export function createOwners(): { /** One text as it stands, without the lines o
       // $'\x2e' is another way to write a sign, and a function gives a known name another meaning.
       if (/\$'[^']*\\/.test(text) || /[^\s;&|(]\s*\(\s*\)/.test(text.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, 'x').replace(/x+/g, 'x'))) what ??= HOLDS.unseen
     },
-    command(words, c, here) { if (words.length) what ??= program(words, c, here) },
-    sets(words) { what ??= first(words, (w) => SECRET_NAME.test(w.text) ? null : assigned(w.text)) },
+    // What it leads to may have said something itself meanwhile.
+    command(words, c, here) { if (what || !words.length) return; const bad = program(words, c, here); what ??= bad },
+    stays(file, check) { stay.push(file.toLowerCase()); if (check) checks = true },
+    merged: () => merges,
+    sets(words) { if (words.some((w) => !HARMLESS.test(w.text))) named = true; what ??= first(words, (w) => SECRET_NAME.test(w.text) ? null : assigned(w.text)) },
     files(c, here) { what ??= first(c.writes.map((w) => w.to), (w) => writes(w, here)) ?? (c.reads ? reads(c.reads, here) : null) },
-    found: () => what ?? (merges && moves ? HOLDS.code : null)
+    found: () => what ?? (merges && moves ? HOLDS.code : null) ?? (checks && named ? HOLDS.setting : null)
+      ?? ((links && stay.length) || (checks && swaps) || written.some((p) => stay.some((f) => f === p || f.startsWith(p === '/' ? p : `${p}/`))) ? HOLDS.unseen : null)
   }
 }

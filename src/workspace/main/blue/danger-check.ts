@@ -1,9 +1,10 @@
 // The program that looks at one command (danger.ts starts it, and guard.ts lets Claude Code start it). It reads one JSON from its input
-// and answers on its output. It never runs the command, writes no file and starts nothing. Whoever starts it ends it when it takes too long.
+// and answers on its output. It never runs the command and writes no file. For a card it may start
+// git, which says whether a script stands as in main (own-check.ts); nothing else. Whoever starts it ends it when it takes too long.
 import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { UNCHECKED } from '../../approvals'
-import { look, type Looked } from './danger-look'
+import { look, lookBoth, type Looked } from './danger-look'
 
 /** Longer than any command somebody reads; what is longer is not looked at. */
 const INPUT_MAX = 256 * 1024
@@ -34,12 +35,12 @@ function hook(): void {
   // The everyday cases are known at once; the slower look is only for a command in which they found nothing.
   try { tell(look(command, cwd, { until, losses: true, long: REASON_MAX, tell: (now, unread) => { tell(now, unread); if (said) throw new Error('known') } })) } catch (err) { if (!said) throw err }
 }
-/** The rows of a card, first those that are known at once. */
+/** The rows of a card, first those that are known at once; last, unless only the card is wanted, whether it can go without one. */
 function card(): void {
   const { command, folder } = input()
   if (typeof command !== 'string' || typeof folder !== 'string') return
   const tell = (now: Looked): void => { process.stdout.write(`${JSON.stringify(now)}\n`) }
-  tell({ ...look(command, folder, { ...limits(), tell }) })
+  tell(process.argv[2] === 'card' ? look(command, folder, { ...limits(), tell }) : lookBoth(command, folder, { ...limits(), tell }))
 }
 const limits = (): { until: number } => ({ until: Date.now() + (Number(process.argv[3]) || 1000) })
 

@@ -1,5 +1,6 @@
 // „Automata mód” through BLUE's own tools: what goes without the owner, what still asks, and who can switch it.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
@@ -67,6 +68,28 @@ test('a command the app has read goes, and is in the log; what is the owner\'s i
   const [ask] = await r.asks()
   assert.deepEqual([r.did('command').length, ask!.action], [1, 'command'])
   assert.match(ask!.why, /kód/)
+}))
+
+test('the project\'s own check goes though it holds a deletion; changed, or with the switch off, its card warns', { skip }, (t) => rig(t, false, async (r) => {
+  const folder = await on(r), script = path.join(folder, 'check.sh'), git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: folder, stdio: 'pipe' })
+  writeFileSync(script, '#!/bin/bash\nrm -rf src\n', { mode: 0o755 })
+  git('add', '-A')
+  git('commit', '-qm', 'check')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  await runs(r, folder, './check.sh --ready')
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [0, 1])
+  // The log says why it went in spite of the warning.
+  assert.equal((await view(r))[0]!.from, 'auto')
+  assert.match((await view(r))[0]!.why, /saját ellenőrző scriptj/)
+  await r.call('blue.machineAuto', false)
+  await runs(r, folder, './check.sh --ready')
+  const [ask] = await r.asks()
+  assert.deepEqual([ask!.details.map((d) => d.label), r.did('command').length], [['Parancs', 'Nem vonható vissza', 'Mappa'], 1])
+  await r.call('blue.answer', ask!.id, false)
+  await r.call('blue.machineAuto', true)
+  writeFileSync(script, '#!/bin/bash\nrm -rf web\n')
+  await runs(r, folder, './check.sh --ready')
+  assert.deepEqual([(await r.asks()).length, r.did('command').length], [1, 1])
 }))
 
 test('without „Terminált is használhat” no command of its own runs', { skip }, (t) => rig(t, false, async (r) => {
