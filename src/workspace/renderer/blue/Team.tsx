@@ -58,7 +58,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   }, [panels, terminalId, alive]) // eslint-disable-line react-hooks/exhaustive-deps
   const count = run.messages.length
   const prompts = !past && alive && !unborn && !state.asks.length ? run.prompts ?? [] : []
-  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id, start?.id, prompts.length])
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id, start?.id, prompts.join('\n')])
 
   const send = (): void => {
     if (!text.trim() || sending || !alive || unborn) return
