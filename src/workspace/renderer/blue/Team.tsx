@@ -57,7 +57,8 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
     return () => { off(); window.clearTimeout(timer) }
   }, [panels, terminalId, alive]) // eslint-disable-line react-hooks/exhaustive-deps
   const count = run.messages.length
-  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id, start?.id])
+  const prompts = !past && alive && !unborn && !state.asks.length ? run.prompts ?? [] : []
+  useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }) }, [count, run.state, tab, past, state.asks[0]?.id, start?.id, prompts.length])
 
   const send = (): void => {
     if (!text.trim() || sending || !alive || unborn) return
@@ -123,6 +124,12 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
               {run.ideas && <Ideas key={run.ideas.startedAt} ideas={run.ideas} use={alive && !past ? (title) => { setText((now) => `${now.trimEnd()}${now.trim() && '\n'}Ezt az ötletet valósítsd meg: ${title}`); box.current?.focus() } : undefined} />}
               {run.plan && <Plan key={[run.plan.title, ...run.plan.steps.map((s) => s.name)].join('\n')} plan={run.plan} onAgent={onAgent} />}
               {run.workflow && <Workflow key={run.workflow.id} workflow={run.workflow} onStop={past ? undefined : () => void api.blue.stopWorkflow().catch(onError)} />}
+              {/* What the owner may say next, drawn as their own message that is not sent yet. It only goes into the box, and never stands
+                  beside an ask, whose yes is on its card. While something is written there it is paler and cannot be clicked. */}
+              {prompts.length > 0 && <div role="group" aria-label="BLUE javasolt üzenetei" aria-live="off" className="flex flex-col items-end gap-2">
+                {prompts.map((p) => <button key={p} type="button" disabled={!!text.trim()} title="Az üzenetmezőbe teszi, nem küldi el" onClick={() => { setText((now) => now.trim() ? now : p); box.current?.focus() }}
+                  className="min-h-11 max-w-[85%] rounded-3xl border border-input px-4 py-2.5 text-left text-read leading-6 whitespace-pre-wrap text-muted-foreground transition-opacity duration-200 [overflow-wrap:anywhere] enabled:hover:bg-secondary enabled:hover:text-foreground disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none">{p}</button>)}
+              </div>}
             </div>
           </div>}
 
@@ -136,11 +143,6 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
       {!alive && !unborn && <p role="alert" className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">BLUE leállt. Állítsd le a csapatot, és indítsd újra.</p>}
       {!past && <Limit text={state.limit} />}
       {!past && <ContextLine context={state.context} />}
-      {/* Next messages BLUE offers. They only go into the box, and never stand beside an ask, whose yes is on its card. */}
-      {!past && alive && !unborn && !state.asks.length && !!run.prompts?.length && <div role="group" aria-label="BLUE javasolt üzenetei" className="flex flex-wrap gap-2">
-        {run.prompts.map((p) => <Btn key={p} quiet title="Az üzenetmezőbe teszi, nem küldi el" className="h-auto! py-2 text-left whitespace-normal ring-1 ring-input [overflow-wrap:anywhere]"
-          onClick={() => { setText((t) => t.trim() ? `${t.trimEnd()}\n${p}` : p); box.current?.focus() }}>{p}</Btn>)}
-      </div>}
       {!past && <Composer inputRef={box} label="Üzenet BLUE-nak" send="Küldés" value={text} onChange={setText} onSend={send} disabled={!alive || !!unborn} blocked={sending || !alive || !!unborn || !text.trim()} rows={1} commands={() => api.blue.commands(null)}
         placeholder={unborn ? 'BLUE még nem indult el.' : alive ? 'Írj BLUE-nak' : 'BLUE leállt.'}><span className="min-w-0 truncate px-2 text-xs text-muted-foreground">{run.store?.name ?? run.shop}</span></Composer>}
     </div>
