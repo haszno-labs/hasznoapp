@@ -68,7 +68,7 @@ function shortOnes(t: string, hide: Hide, keep: (run: string, before: string, af
   for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, (all: string, before: string) => ELSEWHERE.test(all.slice(before.length)) ? all : before + hide(all.slice(before.length)))
   out = out.replace(/(:\/\/)([^\s/@]+)@/g, (_all, before: string, user: string) => `${before}${hide(user)}@`)
   // The key of the credits BLUE works on (credit-key.ts).
-  out = out.replace(/(?<![A-Za-z\d])hbc_[\w-]{8,}/g, hide)
+  out = out.replace(/(?<![A-Za-z\d])hbc_[\w-]{8,}(?:\.[\da-f]{4,})?/g, hide)
   // The commit a merge is tied to is no key, and the owner has to see which one it is.
   return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all: string, flag: string | undefined, run: string, at: number, text: string) =>
     !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) || keep(run, text.slice(Math.max(0, at - 200), at), text.slice(at + all.length, at + all.length + 80)) ? all : `${flag ?? ''}${hide(run)}`)

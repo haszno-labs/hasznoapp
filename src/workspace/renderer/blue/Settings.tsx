@@ -174,7 +174,8 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
           state.machineFree
             ? 'A „Kérdezés nélkül irányíthat” is be van kapcsolva, így az ügynök indítását sem kell jóváhagynod. Tervnél, más cue-profilnál, telefonos üzenet és bolti adat után továbbra is kérdez.'
             : 'Az ügynök indítását így is te hagyod jóvá. Ha azt sem szeretnéd, kapcsold be fent a „Kérdezés nélkül irányíthat” kapcsolót is.',
-          'Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik.']}
+          'Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik.',
+          ...(state.credits?.on ? ['Most nincs hatása, mert BLUE Haszno-kredittel dolgozik.'] : [])]}
         on={state.machineAccounts} disabled={!state.account} onChange={(on) => void api.blue.machineAccounts(on).catch(onError)} />
       <Setting icon={<MessageCircleQuestion />} name="Válaszol az ügynökök kérdéseire" line="Ha egy ügynököd kérdez, és egy percig nem felelsz neki, BLUE válaszol helyetted a céljaid szerint."
         points={['Ami a te döntésed (pénz, kulcs, fiók, törlés, éles kiadás, ügyfélnek küldött üzenet, engedélykérés), vagy amiben nem biztos, arra nem felel: arról értesítést kapsz itt, és ha a telefonos elérés be van kapcsolva, a telefonodon is.',

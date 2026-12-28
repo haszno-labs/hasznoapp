@@ -11,7 +11,7 @@ import { command } from '../terminals'
 import { cleanName, cleanText, noFiles, TMUX_SEP, tmuxFields, visible } from './logic'
 import { createMail, NotSure } from './mail'
 import type { AgentCredit } from './credit-way'
-import { claudeWords, createPrograms, setupOf, setupOfProcess, type Setup } from './programs'
+import { claudeWords, createPrograms, setupOf, setupOfProcess, type Launch, type Setup } from './programs'
 import { hideSecrets } from './hide'
 import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
@@ -78,7 +78,7 @@ export interface Machine extends Shells {
    *  agent, the `blue` command or a schedule. args as slashArgs() gives them. */
   slash(to: SlashTo, name: string, args: string, alive: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit; /** Right before the panel opens: throws when it may not any more. */ still?: () => void } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then.
    *  At an open permission or choice it presses nothing, unless `request` is the mark of that very one: then the Escape refuses
    *  it, and this is done only when it has left the screen and the input line is there again. */
@@ -463,6 +463,12 @@ function inTurnOf<T>(key: string, work: () => Promise<T>): Promise<T> {
 /** What tmux says where only a socket is left, or not even that, or a server without a session. */
 const NO_SERVER = /no server running on |error connecting to .*\((?:No such file or directory|Connection refused)\)|no current target/
 
+/** A cue profile brings settings of its own, which may name another Claude: the credits do not go there. */
+function paidFor(launch: Launch, credit: AgentCredit | undefined): Launch {
+  if (credit && (launch.profile || launch.account)) throw because('payer', new Error('Nothing was started: the folder has a cue profile now, and with one an agent cannot work on Haszno credits. Call the tool again, and the owner is asked.'))
+  return launch
+}
+
 export function createMachine(deps: MachineDeps): Machine {
   const run = (file: string, args: string[], input?: string): Promise<string> => new Promise((resolve, reject) => {
     const child = execFile(file, args, { env: deps.env, timeout: 8000, maxBuffer: 4_000_000, windowsHide: true }, (err, out) => err ? reject(err) : resolve(out))
@@ -768,14 +774,15 @@ export function createMachine(deps: MachineDeps): Machine {
       }, name, args, alive, (line, rows) => lastTyped.set(`${dir} ${agent.id}`, { pid: agent.pid, line: inOneLine(line), rows }))
     })),
     folder: workFolder,
-    async open({ kind, folder, name, task, from, owners, profile, account, credit }, alive = () => true, asks) {
+    async open({ kind, folder, name, task, from, owners, profile, account, credit, still }, alive = () => true, asks) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
       if (kind !== 'claude' && (profile || account)) throw new Error('A profile or an account can be chosen for claude only.')
       if (profile || account) await programs.validate({ profile, account })
+      const guard = kind === 'claude' ? deps.guard?.() ?? null : null
       const words = kind === 'claude'
-        ? claudeWords(await programs.launchOf(from ? realpathSync(from.startsWith('~/') ? path.join(deps.env.HOME || homedir(), from.slice(2)) : from) : cwd, { profile, account }), !!deps.cue, deps.env, deps.guard?.() ?? null)
+        ? claudeWords(paidFor(await programs.launchOf(from ? realpathSync(from.startsWith('~/') ? path.join(deps.env.HOME || homedir(), from.slice(2)) : from) : cwd, { profile, account }), credit), !!deps.cue, deps.env, credit ? null : guard)
         : codexWords(deps.env.SHELL || (process.platform === 'darwin' ? 'zsh' : 'bash'))
       // In one turn, so two openings cannot both slip under the limits. The waiting below holds nobody up.
       const { server, pane } = await inTurn(async () => {
@@ -783,10 +790,12 @@ export function createMachine(deps: MachineDeps): Machine {
         const { server, session } = await ownersSession()
         if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw because('room', new Error('Less than 2 GB of memory is available on this computer; no new agent now.'))
         if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw because('many', new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`))
-        const paid = kind === 'claude' ? credit?.words(deps.env.SHELL || (process.platform === 'darwin' ? 'zsh' : 'bash')) : undefined
-        const shell = command(kind, [...(paid?.before ?? []), ...words, ...(paid?.after ?? []), ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
         // A tmux started from a session of another account hands that account on. BLUE was asked for the default one.
         const clean = kind === 'claude' && !account && setupOf(await inherited(server, session)).account ? ['/usr/bin/env', '-u', 'CLAUDE_CONFIG_DIR'] : []
+        still?.()
+        // Claude Code takes one file of settings, so the guard goes into that of the credits.
+        const paid = kind === 'claude' ? credit?.words(deps.env.SHELL || (process.platform === 'darwin' ? 'zsh' : 'bash'), guard) : undefined
+        const shell = command(kind, [...(paid?.before ?? []), ...words, ...(paid?.after ?? []), ';', `printf '\\n${ENDED}\\n'`], deps.env, process.platform)
         // tmux expands # in the folder, so it is doubled. -d: the owner's view stays where it is.
         const out = await tmux(server, ['new-window', '-d', '-a', '-t', `${session}:`, '-P', '-F', '#{pane_id}', '-n', cleanName(name) || kind, '-c', cwd.replaceAll('#', '##'), ...clean, shell.file, ...shell.args])
         const pane = out.trim()

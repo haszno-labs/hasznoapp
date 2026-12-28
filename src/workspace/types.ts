@@ -225,7 +225,7 @@ export interface BlueTidy { items: BlueTidyItem[]; unknown: { name: string; page
 /** other: another computer of the account holds the link. nokey: no key with write access. refused: Haszno said no. */
 export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' | 'refused' | 'offline'
 /** BLUE on Haszno credits instead of the owner's own Claude. trouble: why it cannot go on now, in Haszno's words; empty: the credits ran out. */
-export interface BlueCredits { on: boolean; trouble: { text: string; empty: boolean } | null }
+export interface BlueCredits { on: boolean; /** They were switched on for another account than the one connected now: nothing starts until the owner says anew. */ choose?: true; trouble: { text: string; empty: boolean } | null }
 export interface BlueState {
   /** false on Windows: there is no tmux. */
   supported: boolean

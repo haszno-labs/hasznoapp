@@ -24,7 +24,7 @@ import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } 
 import type { Chat } from './chat'
 import { blueBrief, compactHooks, contextIn, FULL_PCT, summaryWords, workerBrief, writeBrief } from './compact'
 import { createCollide, createSafeGit, type Places } from './collide'
-import { createCreditWay, CREDITS_TOLD, NOT_ON_CREDITS, payer, PAYS, servedFlags, servedModel } from './credit-way'
+import { CHOOSE, createCreditWay, creditSettings, CREDITS_TOLD, NOT_ON_CREDITS, payer, payerChanged, PAYS, servedFlags, servedModel, type Payer } from './credit-way'
 import type { CreditKeyDeps } from './credit-key'
 import { installCommand, noteProgram, openControl, removeCommand, type CodePast, type CodeProgram, type CodeScreen, type ControlStatus } from './control'
 import { LOOK_IN_STUDIO, MAKE_IN_STUDIO, orderOf, priceOf, priceQuestion, STUDIO } from './made-studio'
@@ -524,7 +524,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   const byPhone = (from: string): { command?: string } => from === 'phone' && commandNow ? { command: commandNow } : {}
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
     const mine = saved.run?.id, claude = await deps.find('claude'), version = claude === null ? '' : await versionOf(claude), tells = knowsFailure(version)
-    const paid = await pays.key()
+    // BLUE begins on what the switch says; its workers go on with what the conversation began on.
+    const paid = agent.id === BLUE_ID ? await pays.key() : saved.run?.credits ? await pays.goOn(saved.run.account, 'Az ügynök nem indult el.') : null
     const r = saved.run
     if (r?.id !== mine) throw new UserError('Ez a feladat közben véget ért.')
     if (!claude || !panels || !gate || !r) throw new UserError('A Claude Code nem található ezen a gépen.')
@@ -545,7 +546,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (tells) settings.hooks.StopFailure = settings.hooks.Stop
     Object.assign(settings.hooks, compactHooks(dir))
     put('compact.txt', summaryWords(agent.id === BLUE_ID))
-    put('settings.json', JSON.stringify({ ...settings, permissions: { deny: ['Read(//**)'] } }))
+    put('settings.json', JSON.stringify({ ...settings, ...(paid ? creditSettings(paid) : {}), permissions: { deny: ['Read(//**)'] } }))
     put('system.txt', o.system)
     put('task.txt', noFiles(o.task))
     const brain = r.brain ?? saved.brain, flags = brainFlags(brain, version)
@@ -872,7 +873,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (now.length >= MAX_WORKERS) return refused(`Already ${MAX_WORKERS} workers. Stop one that has finished, or wait for a report.`)
       // One worker always fits in; more only while there is room for them.
       if (now.length) {
-        const room = await roomFor('claude')
+        // On credits the owner's own plan says nothing.
+        const room = await roomFor(r.credits ? 'worker' : 'claude')
         if (!room.ok) return refused(room.told)
         // Stopped while that was looked up.
         if (open().id !== r.id) return refused('This run is over.')
@@ -1262,6 +1264,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       warning: there.length ? `Warning: a working agent is already in that work tree: ${there.map((a) => `${short(a.title, 60)} (id ${a.id})`).join(', ')}. Tell the owner and propose who goes on.` : ''
     }
   }
+  /** Whose plan a new agent uses; without who it is Codex. A cue profile brings settings of its own, which only cue knows before it starts:
+   *  on credits such an agent runs on the owner's plan, and only with their yes. cued: the profile of the folder itself. */
+  async function payFor(kind: string, folder: string, { profile, account }: { profile?: string; account?: string }): Promise<{ who?: Payer; cued?: string }> {
+    if (kind !== 'claude') return {}
+    if (pays.way() === 'choose') throw new UserError(CHOOSE)
+    if (!pays.on()) return { who: 'own' }
+    if (profile || account) return { who: 'other' }
+    const cued = await (await programs()).profileOf(folder)
+    return cued ? { who: 'other', cued } : { who: 'credits' }
+  }
   const warned = (result: ToolResult, warning: string): ToolResult => warning ? { ...result, content: [...result.content, { type: 'text', text: warning }] } : result
   async function startMachine(m: Machine, args: Record<string, unknown>): Promise<ToolResult> {
     const { kind } = args
@@ -1289,9 +1301,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       try { await (await programs()).validate({ profile, account: named }) } catch (err) { return refused(err instanceof Error ? err.message : 'There is no such profile or account.') }
     }
     const chosen = await accountFor(kind, named)
-    const { account } = chosen
+    const { account } = chosen, pay = await payFor(kind, atHome(folder), { profile, account })
+    const cue = profile ?? pay.cued
     /** Away from the credits the owner chose, or to an account they have not opened to BLUE: only with their yes to this very start. */
-    const askAccount = !!account && (!anyAccount() || pays.on())
+    const askAccount = pay.who === 'other' || (!!account && !anyAccount())
     const room = await roomFor(kind, 0, false, account)
     if (!room.ok) return refused(room.elsewhere ? `${room.told} ${room.elsewhere}` : room.told)
     // A work tree of its own is shared with nobody.
@@ -1303,14 +1316,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const title = `Új ügynök indítása: ${name}`
     const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
-      ...(profile ? [{ label: 'Cue-profil', value: profile }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), ...(kind === 'claude' && pays.on() ? [{ label: PAYS, value: payer(!!(account || profile)) }] : []), { label: 'Feladat', value: task }]
+      ...(cue ? [{ label: 'Cue-profil', value: cue }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), ...(pay.who && pay.who !== 'own' ? [{ label: PAYS, value: payer(pay.who) }] : []), { label: 'Feladat', value: task }]
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
     `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : inFolder && !direct ? ['közvetlenül a mappában'] : []), ...special].join(', ')}): ${task}`, (m, unread, holds) => orAsks(name, async (asks) => {
       // The yes may have come much later.
-      const use = anyAccount() || pays.on() ? await accountFor(kind, named) : chosen
+      if ((await payFor(kind, atHome(folder), { profile, account })).who !== pay.who) throw payerChanged()
+      const use = anyAccount() ? await accountFor(kind, named) : chosen
       const still = await roomFor(kind, 0, false, use.account)
       if (!still.ok) throw because('room', new UserError(still.told))
       if (era !== began) throw new UserError(GONE)
@@ -1326,7 +1340,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (tree) await works.clear(tree.path, m).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(profile ? { profile } : {}), ...(use.account ? { account: use.account } : {}) }, holds, asks)
+      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(cue ? { profile: cue } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, holds, asks)
         .catch(async (err: unknown) => {
           // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
           if (tree && err instanceof PanelLeft) agentTrees.set(err.id, tree.path)
@@ -1568,7 +1582,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }).join('')
     const late = steps.some((s) => s.after) ? ' A későbbi indításokra az igened legfeljebb 12 órán át szól, és telefonos üzenet vagy bolti adat után újra megkérdezlek.' : ''
     const blind = unseen ? ' A már nyitott Claude-panelekről nem látszik, melyik Claude-fiókkal futnak.' : ''
-    const other = pays.on() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Az új Claude-ügynökök Haszno-kreditből dolgoznak. Amelyik lépésnél másik Claude-fiók szerepel, az a saját előfizetésedből megy.' + (steps.some((s) => s.program === 'claude' && targets.has(s)) ? ' A már nyitott panel úgy dolgozik tovább, ahogy elindult.' : '') : anyAccount() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Amelyik Claude-fiók kerete fogytán van, ahelyett a lépés egy másik, bejelentkezett fiókoddal indul: ezt a beállításokban engedted.' : ''
+    for (const s of steps) if (!targets.has(s)) payOf.set(s, await payFor(s.program, atHome(s.folder), s))
+    if (era !== began) throw new UserError(GONE)
+    const other = pays.on() && steps.some((s) => payOf.get(s)?.who) ? paidBy(steps) + (steps.some((s) => s.program === 'claude' && targets.has(s)) ? ' A már nyitott panel úgy dolgozik tovább, ahogy elindult.' : '') : anyAccount() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Amelyik Claude-fiók kerete fogytán van, ahelyett a lépés egy másik, bejelentkezett fiókoddal indul: ezt a beállításokban engedted.' : ''
     const heading = `Terv ${steps.length} ügynökkel: ${title}`
     const fresh = steps.length - targets.size
     const why = !targets.size ? 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
@@ -1579,7 +1595,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const direct = steps.filter((s) => s.inFolder).map((s) => s.name)
         return runPlan(title, steps).then((said) => said && direct.length ? `${said} ${direct.join(', ')}: ${DIRECT_TOLD}` : said)
       }, undefined,
-      { masks: true, title: heading, why: `${why}${left ? LEFT : ''}${blind}${late}${covers}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }, pays.on() && steps.some((s) => s.account && !targets.has(s))), warning), left ? LEFT_TOLD : '')
+      { masks: true, title: heading, why: `${why}${left ? LEFT : ''}${blind}${late}${covers}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }, steps.some((s) => payOf.get(s)?.who === 'other')), warning), left ? LEFT_TOLD : '')
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
     const plan = run()?.plan
@@ -1603,6 +1619,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     crew.clear()
     planOpen = true
     urged = false
+    planSteps = steps
     patch({ plan: { title, steps: steps.map((s) => ({ name: s.name, agent: null, state: 'waiting' as const, ...(s.after ? { after: s.after } : {}) })) } })
     let started: string[] = []
     try { await startSteps(async () => { started = await planned.start(title, steps) }) } finally { if (era === began) await closePlan() }
@@ -1655,6 +1672,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const { text } = await works.clear(dir, m)
     if (era === began) note('app', 'owner', `${text} (${dir})`)
   }
+  /** Who pays for a step that opens a panel, as the card before the owner says. */
+  const payOf = new WeakMap<BluePlanStep, { who?: Payer; cued?: string }>()
+  /** The steps by their numbers: a card on the phone has no names. */
+  function paidBy(steps: BluePlanStep[]): string {
+    const of = (who: Payer): string => steps.flatMap((s, i) => payOf.get(s)?.who === who ? [`${i + 1}.`] : []).join(', ')
+    const other = of('other'), credits = of('credits')
+    return `${credits ? ` Haszno-kreditből megy: ${credits} lépés.` : ''}${other ? ` A saját Claude-előfizetésedből megy, mert másik fiókkal vagy cue-profillal indul: ${other} lépés.` : ''}`
+  }
   /** The very agent the owner's yes was for. */
   const targetOf = new WeakMap<BluePlanStep, MachineAgent>()
   /** Codex says nothing of its state in its title: send() looks at its input line. */
@@ -1684,11 +1709,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     follow(to.id, `${s.name} (${s.folder})`, 2)
     return to.id
   }
+  /** The steps of the plan, for the card of those that are left. */
+  let planSteps: BluePlanStep[] = []
+  /** Who pays has changed since the yes: the owner sees the rest again, with who pays now. */
+  async function asksWhoPays(): Promise<Unsettled> {
+    const left = planSteps.filter((_s, i) => run()?.plan?.steps[i]?.state === 'waiting')
+    if (pays.way() === 'choose') return new Unsettled(CHOOSE)
+    for (const s of left) if (!targetOf.has(s)) payOf.set(s, await payFor(s.program, atHome(s.folder), s))
+    return new Unsettled(`Közben megváltozott, kinek a Claude-jával dolgozik BLUE.${pays.on() ? paidBy(left) : ' Az új Claude-ügynökök a saját Claude-előfizetésedből mennek.'}`)
+  }
   async function openStep(s: BluePlanStep, alive: () => boolean, on: { before: BluePlanStep[]; anyway: boolean }): Promise<string> {
     const began = era
     const m = await machine()
     const target = targetOf.get(s)
     if (target) return handStep(m, s, target, alive)
+    const pay = payOf.get(s) ?? {}
+    if (s.program === 'claude' && pays.way() === 'choose') throw new Unsettled(CHOOSE)
+    if ((await payFor(s.program, atHome(s.folder), s)).who !== pay.who) throw await asksWhoPays()
     // Removed since the first try: it gets a new one.
     if (treeOf.has(s) && !existsSync(treeOf.get(s)!.path)) treeOf.delete(s)
     let tree = treeOf.get(s)
@@ -1718,7 +1755,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       throw new UserError(GONE)
     }
     const use = await accountFor(s.program, s.account)
-    const a = await openIn(m, { kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(use.account ? { account: use.account } : {}) }, alive)
+    const a = await openIn(m, { kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(pay.cued ? { profile: pay.cued } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive)
+      .catch(async (err: unknown) => { throw whyOf(err) === 'payer' ? await asksWhoPays() : err })
     if (era !== began) return a.id
     if (tree) agentTrees.set(a.id, tree.path)
     crew.set(a.id, a)
@@ -1796,7 +1834,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     for (const [i, a] of all.entries()) { const never = noTree(stands[i]); if (never) return refused(`${a.name}: ${never.line} Nobody can write there in a workflow: use start_machine without ownTree for that one.`) }
     const left = stands.some((s) => s?.dirty)
     // These are started by a program of its own, which knows the owner's account only.
-    if (paid && pays.on()) return refused(NOT_ON_CREDITS)
+    if (paid && pays.way() !== 'own') return refused(pays.on() ? NOT_ON_CREDITS : CHOOSE)
     // Only the plan counts here: the program itself waits while memory is short.
     if (paid) { const room = await limits.mayStart('claude', 0, true); if (!room.ok) return refused(`${room.told} Leave out claude, so that they run on the free models.`) }
     if (era !== began) throw new UserError(GONE)
@@ -1811,7 +1849,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (flowRuns()) throw new UserError('A workflow is running already.')
       if (era !== began || run()?.state !== 'running') throw new UserError(GONE)
       // The yes may have come much later.
-      if (paid && pays.on()) throw new UserError(NOT_ON_CREDITS)
+      if (paid && pays.way() !== 'own') throw because('payer', new UserError(pays.on() ? NOT_ON_CREDITS : CHOOSE))
       for (const a of all) if (!a.on && theirs.folder(a.folder) !== a.folder) throw new UserError(`The folder of ${a.name} is another one now.`)
       await flows.start(ask, (w) => {
         const agents = w.phases.flatMap((p) => p.agents), done = agents.filter((a) => a.state === 'done').length
@@ -2037,8 +2075,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     const site = to, stands = await works.stand(site.folder)
     if (!stands?.apart) return refused(`No work tree of its own can be made of that project. ${noTree(stands)?.line ?? ''} Tell the owner what is to be repaired.`)
-    const began = era, name = `Javítás: ${domain}`.slice(0, 60)
+    const began = era, name = `Javítás: ${domain}`.slice(0, 60), pay = await payFor('claude', site.folder, {})
+    if (era !== began) throw new UserError(GONE)
     const go = (m: Machine): Promise<string> => orAsks(name, async (asks) => {
+      if ((await payFor('claude', site.folder, {})).who !== pay.who) throw payerChanged()
       const room = await roomFor('claude')
       if (!room.ok) throw new UserError(room.told)
       const one = fixes!.take()
@@ -2050,7 +2090,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         if (tree.old && era === began) note('app', 'owner', `${name}:${oldStart(tree)}`)
         const at = placeIn(tree), mark = await (await checker()).mark(at)
         if (!one.holds() || !tree.base) throw new UserError(GONE)
-        const a = await openIn(m, { kind: 'claude', folder: at, name, task: `${task}${fixRules(tree.branch, main)}`, from: site.folder }, () => era === began && one.holds(), asks)
+        const a = await openIn(m, { kind: 'claude', folder: at, name, task: `${task}${fixRules(tree.branch, main)}`, from: site.folder, ...(pay.cued ? { profile: pay.cued } : {}), who: pay.who }, () => era === began && one.holds(), asks)
         left = true
         fixer = a
         agentTrees.set(a.id, tree.path)
@@ -2071,9 +2111,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const own = needsOwner(extra)
     const title = known ? `Javítás indítása: ${domain}` : `Ebből a projektből készül: ${domain}?`
     const why = known ? `BLUE egy ügynököt indítana a weboldal projektjében.${own ? BECAUSE(own) : ''}` : 'Még nem mondtad meg, melyik projektből készül ez a weboldal. Ha igent mondasz, megjegyzem, és elindul benne a javítás. A Beállításokban visszavonhatod.'
-    const details = [{ label: 'Weboldal', value: domain }, { label: 'Projekt', value: site.name }, { label: 'Tároló', value: site.repo }, { label: 'Mappa', value: `${site.folder} (saját munkafát kap)` }, { label: 'Feladat', value: task }]
+    const details = [{ label: 'Weboldal', value: domain }, { label: 'Projekt', value: site.name }, { label: 'Tároló', value: site.repo }, { label: 'Mappa', value: `${site.folder} (saját munkafát kap)` }, ...(pay.cued ? [{ label: 'Cue-profil', value: pay.cued }] : []), ...(pay.who && pay.who !== 'own' ? [{ label: PAYS, value: payer(pay.who) }] : []), { label: 'Feladat', value: task }]
     const ask = { action: 'start' as const, title, why, risk: 'normal' as const, details }, said = `${name} (${site.folder}): ${task}`
-    if (known && !own && !fixes!.carded()) {
+    if (known && !own && !fixes!.carded() && pay.who !== 'other') {
       const id = randomUUID()
       if (trace.free({ id, kind: 'machine', ...ask, why: 'A „Javítás BLUE-val” koppintásod engedte.' }, 'fix')) return ok(await trace.work(id, () => perform({ era, at: now(), same: '', title, said, go })))
     }
@@ -2145,9 +2185,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   /** Agents whose start is under way: they are on no list yet. */
   const openings = new Set<Promise<MachineAgent>>()
-  function openIn(...o: Parameters<typeof works.open>): Promise<MachineAgent> {
-    const [m, what, ...rest] = o
-    const job = pays.on() ? pays.agent(what).then((credit) => credit ? works.open(m, { ...what, credit }, ...rest).finally(credit.over) : works.open(m, what, ...rest)) : works.open(...o)
+  /** who: who pays, as the owner was told or as it stood when it was let go. It starts that way or not at all. */
+  function openIn(m: Machine, { who, ...what }: Parameters<Machine['open']>[0] & { who?: Payer }, alive?: () => boolean, asks?: () => void): Promise<MachineAgent> {
+    const still = (): void => { if (who && (who === 'own' ? 'own' : 'credits') !== pays.way()) throw payerChanged() }
+    const job = (async () => {
+      still()
+      if (who !== 'credits') return works.open(m, { ...what, ...(who ? { still } : {}) }, alive, asks)
+      const credit = await pays.agent(atHome(what.folder))
+      try { return await works.open(m, { ...what, credit, still }, alive, asks) } finally { credit.over() }
+    })()
     openings.add(job)
     const over = (): void => { openings.delete(job) }
     job.then(over, over)
@@ -3133,8 +3179,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         // As many at once as the computer and the plan have room for; the others wait for their turn.
         const busy = await atWork().catch(() => 0)
         let atOnce = Math.max(0, Math.min(ask.angles.length, RUNNING_MAX - busy))
-        while (atOnce && !(await limits.mayStart('claude', atOnce - 1)).ok) atOnce--
-        if (!atOnce) { const room = await roomFor('claude'); if (!room.ok) return refused(room.told); atOnce = 1 }
+        const plan = r.credits ? 'worker' : 'claude'
+        while (atOnce && !(await limits.mayStart(plan, atOnce - 1)).ok) atOnce--
+        if (!atOnce) { const room = await roomFor(plan); if (!room.ok) return refused(room.told); atOnce = 1 }
         if (thinkingUp || run()?.id !== r.id) return refused('Ideas are being gathered already.')
         const job = thinkingUp = new AbortController()
         ideaRounds++
@@ -4218,7 +4265,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const r = saved.run
     const over = !!r && (r.state !== 'running' || r.survey) && Date.now() - Date.parse(r.createdAt) > 3 * 3_600_000
     const key = access.get()
-    if ((r && !over) || starting || key?.scope !== 'write') return
+    // Nobody is there to say who pays: it is done once the owner has.
+    if ((r && !over) || starting || key?.scope !== 'write' || pays.way() === 'choose') return
     const day = saved.daily ? dueToday(new Date(), saved.dailyAt) : null
     const mine = account(key.token)
     const due = day ? null : keeper.schedules.due(mine, new Date(now()), false)
@@ -4755,7 +4803,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const claude = await deps.find('claude')
     if (!claude) throw new Error('no claude')
     mkdirSync(work, { recursive: true, mode: 0o700 })
-    const paid = await pays.key(), env = paid ? pays.env(teamEnv(process.env), paid) : teamEnv(process.env)
+    const r = run()
+    if (whose !== null && r?.id !== whose) throw new Error('that conversation is over')
+    // What a conversation asks for is paid like the rest of it.
+    const paid = whose === null ? await pays.key() : r!.credits ? await pays.goOn(r!.account) : null, env = paid ? pays.env(teamEnv(process.env), paid) : teamEnv(process.env)
     return new Promise((resolve, reject) => {
       const child = execFile(claude, ['-p', ...(paid ? ['--model', servedModel(saved.brain)] : []), '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
         { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => {
