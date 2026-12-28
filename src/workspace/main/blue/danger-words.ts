@@ -60,8 +60,8 @@ export const SAYS = {
   opens: watch('Hozzáférést nyithat a gépedhez egy másik gépről.', true),
   fetched: watch('Az internetről letöltött programot futtat, amelyet előtte senki sem nézett meg.', true),
   secret: watch('Titkos adathoz nyúl: olyan fájlhoz vagy címhez, amelyben kulcs vagy belépési adat szokott lenni.'),
-  sends: watch('Adatot küld ki a gépedről egy külső címre.'),
-  copies: watch('Fájlt másol a gépedről egy másik gépre.'),
+  sends: watch('Adatot küld ki a gépedről egy külső címre.', true),
+  copies: watch('Fájlt másol a gépedről egy másik gépre.', true),
   unseen: watch('Menet közben letöltött vagy összerakott parancsot futtat, ezért előre nem látszik, mit csinál.'),
   over: watch('Felülír egy meglévő fájlt: a mostani tartalma elvész.'),
   swaps: watch('Lecseréli az összes időzített feladatodat a gépen.'),
@@ -73,8 +73,8 @@ export type Says = keyof typeof SAYS
 export const GRAVITY = Object.keys(SAYS) as Says[]
 
 /** Before these an agent asks even when the owner lets BLUE lead without asking („Kérdezés nélkül irányíthat”): what is lost here is the
- *  computer, a database, another machine, the past of a project, a key, or what others see already. */
-export const GRAVE: ReadonlySet<Says> = new Set<Says>(['root', 'disk', 'system', 'rights', 'history', 'host', 'data', 'shape', 'remote', 'docker', 'rewrite', 'push', 'unpush', 'shred', 'kept', 'publish', 'user', 'opens', 'fetched'])
+ *  computer, a database, another machine, the past of a project, a key, or what others see already; and whatever leaves the computer (owner, 2026-12-28). */
+export const GRAVE: ReadonlySet<Says> = new Set<Says>(['root', 'disk', 'system', 'rights', 'history', 'host', 'data', 'shape', 'remote', 'docker', 'rewrite', 'push', 'unpush', 'shred', 'kept', 'publish', 'user', 'opens', 'fetched', 'sends', 'copies', 'farSync'])
 
 /** Nothing was found, and not everything could be looked at. */
 export const CANNOT = 'Nem tudtam ellenőrizni, hogy töröl vagy felülír-e valamit.'

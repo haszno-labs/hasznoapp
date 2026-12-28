@@ -130,6 +130,7 @@ esac
     read: async () => knobs.screen,
     waiting: async (missed) => knobs.blind ? (missed?.add('default'), []) : knobs.waiting.map((w) => ({ ...w })),
     show: async () => undefined,
+    openView: async (id) => { calls.push(['view', id]); return !knobs.blind },
     same: async (to) => knobs.agents.some((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid),
     send: async (id, text, _alive, mail) => {
       calls.push(['send', id, text])

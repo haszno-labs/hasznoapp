@@ -63,7 +63,7 @@ const Item = ({ icon: Icon, tone, sign, children }: { icon: LucideIcon; tone?: '
   <li className="flex gap-3 px-4 py-3 motion-safe:animate-rise"><Tile tone={tone} className={sign}><Icon /></Tile>
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 text-sm [overflow-wrap:anywhere]">{children}</div></li>
 
-const Text = ({ children }: { children: ReactNode }): ReactNode => <div className="min-w-[200px] flex-1">{children}</div>
+const Text = ({ children }: { children: ReactNode }): ReactNode => <div className="min-w-[min(200px,100%)] flex-1">{children}</div>
 /** The first line of a row, the size of the phone's. */
 const HEAD = 'text-read leading-5.5 font-medium'
 

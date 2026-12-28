@@ -1,6 +1,6 @@
 // Adapted from Orca (MIT): components/{activity-bar,tab-bar,status-bar} and the workspace layout.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, Layers, MonitorSmartphone, PanelLeft, Plus, Rows2, Search, SquareTerminal, Trophy, X } from 'lucide-react'
+import { Columns2, FileDiff, FileText, Files, FolderPlus, GitBranch, GitCompare, GripHorizontal, Layers, MonitorSmartphone, PanelLeft, PictureInPicture2, Plus, Rows2, Search, SquareArrowDownLeft, SquareTerminal, Trophy, X } from 'lucide-react'
 import type { Project, Race, TerminalInfo, TerminalKind, Worktree } from '../../types'
 import { api } from '../api'
 import { ArtifactsPage } from '../artifacts/ArtifactsPage'
@@ -16,6 +16,7 @@ import { TerminalView } from '../terminal/TerminalView'
 import { CreditStatus } from '../usage/CreditStatus'
 import { UsageStatus } from '../usage/UsageStatus'
 import { FilePanel, FileView } from './FilePanel'
+import { useFrame } from './useFrame'
 import { HasznoProjects, useHasznoProjects } from './HasznoProjects'
 import { Palette } from './Palette'
 import { AgentMark, Sidebar } from './Sidebar'
@@ -26,6 +27,8 @@ const KINDS: TerminalKind[] = ['claude', 'codex', 'shell']
 type Dialog = { type: 'create'; project: Project; name: string } | { type: 'remove'; worktree: Worktree; changes: number | null }
   | { type: 'race'; project: Project } | { type: 'confirm'; title: string; text: string; label: string; run: () => Promise<void> } | null
 type Panel = 'files' | 'changes' | 'preview'
+const OUT = 'Megnyitás külön ablakban'
+const IN = 'Vissza a Haszno ablakába'
 
 export function Shell() {
   const [projects, setProjects] = useState<Project[] | null>(null)
@@ -48,6 +51,8 @@ export function Shell() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const focused = useRef<string | null>(null)
+  const frame = useFrame((err) => setError(errorText(err)))
+  const inside = frame.where === 'inside'
 
   const all = useMemo(() => Object.values(worktrees).flat(), [worktrees])
   const worktree = all.find((w) => w.id === selectedId) ?? null
@@ -304,11 +309,19 @@ export function Shell() {
 
   return <div className="flex h-full flex-col">
     <header className="shrink-0 border-b border-border bg-card">
-      <div className="flex items-center justify-between gap-2 px-2 [-webkit-app-region:drag]"
+      {/* Inside the main window there is no title bar: the strip is what the workspace is pulled out by. A drag region there would move the main window. */}
+      <div {...(inside ? frame.handle : {})} title={inside ? 'Húzd ki a Haszno ablakából, és külön ablakban nyílik' : undefined}
+        className={cx('flex items-center gap-2 px-2', inside ? 'h-8 cursor-grab touch-none active:cursor-grabbing pointer-coarse:h-11' : '[-webkit-app-region:drag]')}
         // The window's own area can lag behind the page or be of another width; wider than the page it would make all of it scroll sideways.
-        style={{ marginLeft: 'env(titlebar-area-x, 78px)', width: 'env(titlebar-area-width, calc(100% - 78px))', maxWidth: 'calc(100% - env(titlebar-area-x, 78px))', height: 'env(titlebar-area-height, 36px)' }}>
-        <span className="truncate text-xs font-medium text-muted-foreground">Haszno munkaterület</span>
-        <IconButton label="Jobb oldali fájlpanel (Ctrl+L)" className="[-webkit-app-region:no-drag] disabled:opacity-40"
+        style={inside ? undefined : { marginLeft: 'env(titlebar-area-x, 78px)', width: 'env(titlebar-area-width, calc(100% - 78px))', maxWidth: 'calc(100% - env(titlebar-area-x, 78px))', height: 'env(titlebar-area-height, 36px)' }}>
+        {inside && <GripHorizontal aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">Haszno munkaterület</span>
+        <button type="button" onClick={inside ? frame.detach : frame.attach} aria-label={inside ? OUT : IN} title={inside ? OUT : IN}
+          className="flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground [-webkit-app-region:no-drag] hover:bg-accent/60 hover:text-foreground pointer-coarse:h-11 pointer-coarse:min-w-11">
+          {inside ? <PictureInPicture2 aria-hidden className="size-4" /> : <SquareArrowDownLeft aria-hidden className="size-4" />}
+          <span className="max-sm:hidden">{inside ? OUT : IN}</span>
+        </button>
+        <IconButton label="Jobb oldali fájlpanel (Ctrl+L)" className="[-webkit-app-region:no-drag] disabled:opacity-40 pointer-coarse:size-11"
           disabled={!worktree} aria-pressed={page === 'work' && right === 'files'} aria-keyshortcuts="Control+L Meta+L"
           aria-controls={page === 'work' && right === 'files' && worktree ? 'workspace-file-panel' : undefined}
           active={page === 'work' && right === 'files'} onClick={toggleFiles}>
@@ -320,17 +333,18 @@ export function Shell() {
         </IconButton>
       </div>
     </header>
+    <p role="status" className={frame.out ? 'pointer-events-none fixed top-12 left-1/2 z-50 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-2xl bg-popover px-4 py-3 text-sm font-medium shadow-floating motion-safe:animate-rise' : 'sr-only'}>{frame.out && 'Engedd el, és külön ablakban nyílik'}</p>
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
-        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8! rounded-xl!"><BlueMark className="text-identity-fg" /></IconButton>
-        <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8! rounded-xl!"><Layers /></IconButton>
-        <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8! rounded-xl!"><Files /></IconButton>
-        <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8! rounded-xl!"><Trophy /></IconButton>
-        <IconButton label="Ugrás (Ctrl+K)" onClick={() => setPalette(true)} className="size-8! rounded-xl!"><Search /></IconButton>
-        <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-8! rounded-xl!"><PanelLeft /></IconButton>
+        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8! rounded-xl! pointer-coarse:size-11!"><BlueMark className="text-identity-fg" /></IconButton>
+        <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8! rounded-xl! pointer-coarse:size-11!"><Layers /></IconButton>
+        <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8! rounded-xl! pointer-coarse:size-11!"><Files /></IconButton>
+        <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8! rounded-xl! pointer-coarse:size-11!"><Trophy /></IconButton>
+        <IconButton label="Ugrás (Ctrl+K)" onClick={() => setPalette(true)} className="size-8! rounded-xl! pointer-coarse:size-11!"><Search /></IconButton>
+        <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-8! rounded-xl! pointer-coarse:size-11!"><PanelLeft /></IconButton>
       </nav>
-      {/* A small window has no room for the list next to the preview. */}
-      {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
+      {/* A small window has no room for the list next to the preview, and a very small one none beside any right panel. */}
+      {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden', right && page === 'work' && !!worktree && 'max-[800px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
         onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove}>
         {!!projects?.length && <HasznoProjects {...haszno} />}</Sidebar></div>}
       {page === 'blue' && <BluePage onShown={blueShown} />}
