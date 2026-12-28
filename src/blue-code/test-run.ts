@@ -66,7 +66,7 @@ const killed = (): number => fail('A parancs megszakadt, nincs eredmény.')
 function atWork(pid: number): boolean {
   try { process.kill(pid, 0) } catch { return false }
   const ps = spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
-  return typeof ps.stdout !== 'string' || ps.stdout.includes('test-run')
+  return typeof ps.stdout !== 'string' || ps.stdout.includes('test-run.js')
 }
 
 // Publish a nonempty directory in one step. A late waiter can only remove the dead owner's file.
