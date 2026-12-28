@@ -764,6 +764,58 @@ test('the first change goes at once, the ones after it together, at most one syn
   assert.deepEqual([t.sent.length, t.sent[3].body.state?.goal], [4, 'cél 19'])
 })
 
+test('what waits for the owner goes at once also while no phone looks, once each time, and nothing else does', async () => {
+  const t = rig()
+  t.respond = () => answer([], 20)
+  await t.on()
+  await t.pass(5000)
+  t.goal = 'más'
+  t.phone.poke()
+  await t.pass(0)
+  assert.equal(t.sent.length, 1)
+  t.goal = 'kérés'
+  t.phone.poke(true)
+  await t.pass(0)
+  assert.deepEqual([t.sent.length, t.sent[1].body.state?.goal], [2, 'kérés'])
+  // Many together: still one a second at most.
+  for (let i = 0; i < 9; i++) { t.phone.poke(true); await t.pass(100) }
+  assert.equal(t.sent.length, 2)
+  await t.pass(100)
+  assert.equal(t.sent.length, 3)
+  // And no more polling than before.
+  await t.pass(19_999)
+  assert.equal(t.sent.length, 3)
+  await t.pass(1)
+  assert.equal(t.sent.length, 4)
+})
+
+test('an ask that comes while a sync is on its way is not left for the next poll, and none goes once the switch is off', async () => {
+  const t = rig()
+  let end!: () => void
+  t.respond = () => answer([], 20)
+  await t.on()
+  await t.pass(5000)
+  t.respond = () => new Promise((done) => { end = () => done(answer([], 20)) })
+  t.phone.poke(true)
+  await t.pass(200)
+  t.goal = 'kérés'
+  t.phone.poke(true)
+  t.phone.poke()
+  t.respond = () => answer([], 20)
+  end()
+  await t.pass(799)
+  assert.equal(t.sent.length, 2)
+  await t.pass(1)
+  assert.deepEqual([t.sent.length, t.sent[2].body.state?.goal], [3, 'kérés'])
+  await t.pass(5000)
+  assert.equal(t.sent.length, 3)
+  await t.phone.set(false)
+  const before = t.sent.length
+  t.phone.poke(true)
+  await t.pass(60_000)
+  assert.equal(t.sent.length, before)
+})
+
 test('without a write key nothing is asked', async () => {
   const t = rig()
   t.key = null
