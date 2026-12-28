@@ -46,7 +46,7 @@ export function Work({ state, work, onBack, onSettings, onError }: { state: Blue
     <TopBar left={<div className="flex items-center gap-2"><Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn><h1 className="text-sm font-medium">Munkamenetek</h1></div>}>
       <Flags state={state} onSettings={onSettings} />
     </TopBar>
-    {state.machine ? <Sessions work={work} onError={onError} />
+    {state.machine ? <Sessions credits={state.credits?.on === true} work={work} onError={onError} />
       : <div className={cx(COLUMN, 'py-8')}>
         <p className="text-muted-foreground">Itt több feladatot is elindíthatsz egymás mellett, mindegyiket a saját munkafájában, ha a beállításokban bekapcsolod az „Egész gép” elérést.</p>
         <Btn primary className="mt-3" onClick={onSettings}>Beállítások megnyitása</Btn>
@@ -54,7 +54,7 @@ export function Work({ state, work, onBack, onSettings, onError }: { state: Blue
   </>
 }
 
-function Sessions({ work, onError }: { work: Works; onError: OnError }) {
+function Sessions({ credits, work, onError }: { credits: boolean; work: Works; onError: OnError }) {
   const { view, error, again } = work
   const [open, setOpen] = useState<string | null>(null)
   const [asking, setAsking] = useState<BlueWork | null>(null)
@@ -92,7 +92,7 @@ function Sessions({ work, onError }: { work: Works; onError: OnError }) {
     <p role="status" className="sr-only">{waiting ? `${waiting} munkamenet vár rád.` : ''}</p>
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       <div className={cx(COLUMN, '@container pt-5 pb-10')}>
-        <New view={view} draft={work.draft} onStarted={() => { setOpen(null); setSaid(null); void again() }} onError={onError} />
+        <New credits={credits} view={view} draft={work.draft} onStarted={() => { setOpen(null); setSaid(null); void again() }} onError={onError} />
         <h2 ref={heading} tabIndex={-1} className={view && !works.length ? 'sr-only' : 'mt-7 text-xs font-medium text-muted-foreground outline-none!'}>{works.length ? `${works.length} munkamenet` : 'Munkamenetek'}</h2>
         <p role="status" className={said && !said.id ? 'mt-2 [overflow-wrap:anywhere]' : 'sr-only'}>{said && !said.id ? said.text : ''}</p>
         {!view ? error ? <p role="alert" className="mt-3 rounded-2xl bg-pill-bad px-4 py-3 text-destructive [overflow-wrap:anywhere]">{error}</p> : <>
@@ -103,7 +103,7 @@ function Sessions({ work, onError }: { work: Works; onError: OnError }) {
             : <div ref={list} onFocus={(e) => { focused.current = e.target.closest<HTMLElement>('[data-flip]')?.dataset.flip ?? null }} onBlur={() => { focused.current = null }}>
               {/* While a row is open the scroll position holds on to it; otherwise a row that moves must not take it along. */}
               <Flip order={JSON.stringify(order.current)}><Rows className="mt-2"><ul className={cx('divide-y divide-border', !open && '[overflow-anchor:none]')}>{works.map((w) => <Row key={w.id} work={w} open={w.id === open} onToggle={() => toggle(w.id)}>
-                <Details work={w} tasks={work.tasks} said={said?.id === w.id ? said.text : ''} onRemove={() => { setSaid(null); setAsking(w) }}
+                <Details credits={credits} work={w} tasks={work.tasks} said={said?.id === w.id ? said.text : ''} onRemove={() => { setSaid(null); setAsking(w) }}
                   onStarted={() => { setSaid({ id: w.id, text: 'Elindult, mindjárt dolgozik.' }); void again() }} onClose={() => { focusRow(w.id); toggle(w.id) }} onError={onError} />
               </Row>)}</ul></Rows></Flip>
             </div>}
@@ -149,8 +149,11 @@ function Removing({ work, onClose, onDone }: { work: BlueWork; onClose: () => vo
   </div></Modal>
 }
 
+/** What the owner starts here is theirs: the credits are for what BLUE starts. */
+const OWN_CLAUDE = 'Ez a saját Claude-fiókoddal indul, nem Haszno-kreditből.'
+
 /** A new one: where, who, and what. */
-function New({ view, draft, onStarted, onError }: { view: BlueWorkView | null; draft: Works['draft']; onStarted: () => void; onError: OnError }) {
+function New({ credits, view, draft, onStarted, onError }: { credits: boolean; view: BlueWorkView | null; draft: Works['draft']; onStarted: () => void; onError: OnError }) {
   const [form, setForm] = useState(() => draft.current)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
@@ -189,7 +192,7 @@ function New({ view, draft, onStarted, onError }: { view: BlueWorkView | null; d
           <option value="claude" className="bg-popover">Claude</option><option value="codex" className="bg-popover">Codex</option></select>
       </div>
     </Composer>
-    <p role="status" className="mt-2 px-3 text-xs text-muted-foreground">{busy ? 'Készül a munkafa, ez eltarthat pár másodpercig…' : done ? 'Elindult, mindjárt ott lesz a listában.' : 'Saját munkafát kap a projekt utolsó commitjából, így nem zavarja sem a többit, sem a te mappádat.'}</p>
+    <p role="status" className="mt-2 px-3 text-xs text-muted-foreground">{busy ? 'Készül a munkafa, ez eltarthat pár másodpercig…' : done ? 'Elindult, mindjárt ott lesz a listában.' : 'Saját munkafát kap a projekt utolsó commitjából, így nem zavarja sem a többit, sem a te mappádat.'}{credits && !busy && !done && form.kind === 'claude' && ` ${OWN_CLAUDE}`}</p>
   </section>
 }
 
@@ -232,7 +235,7 @@ function Row({ work: w, open, onToggle, children }: { work: BlueWork; open: bool
   </li>
 }
 
-function Details({ work: w, tasks, said, onRemove, onStarted, onClose, onError }: { work: BlueWork; tasks: Works['tasks']; said: string; onRemove: () => void; onStarted: () => void; onClose: () => void; onError: OnError }) {
+function Details({ credits, work: w, tasks, said, onRemove, onStarted, onClose, onError }: { credits: boolean; work: BlueWork; tasks: Works['tasks']; said: string; onRemove: () => void; onStarted: () => void; onClose: () => void; onError: OnError }) {
   const [text, setTextState] = useState(() => tasks.current[w.id] ?? '')
   const [busy, setBusy] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -264,7 +267,7 @@ function Details({ work: w, tasks, said, onRemove, onStarted, onClose, onError }
     </div>}
     <p role="status" className={said ? 'text-xs [overflow-wrap:anywhere]' : 'sr-only'}>{said}</p>
     {(closed || text) && <div>
-      <p className="mb-2 text-xs text-muted-foreground">{closed ? 'Folytatás ugyanebben a munkafában' : 'Már dolgozik benne egy ügynök, neki a terminálban írhatsz.'}</p>
+      <p className="mb-2 text-xs text-muted-foreground">{closed ? `Folytatás ugyanebben a munkafában${credits ? '. Ha Claude dolgozik benne, a saját Claude-fiókoddal indul, nem Haszno-kreditből.' : ''}` : 'Már dolgozik benne egy ügynök, neki a terminálban írhatsz.'}</p>
       <Composer inputRef={box} label="Mit csináljon tovább?" send="Folytatás" value={text} onChange={setText} onSend={go} disabled={false} blocked={!closed || busy || !text.trim()} rows={1} placeholder="Mi jöjjön?" />
     </div>}
   </div>

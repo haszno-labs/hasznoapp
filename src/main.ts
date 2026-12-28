@@ -881,6 +881,11 @@ function installFeatures(): void {
       }, {
         home: app.getPath('home'),
         get: (path) => session.defaultSession.fetch(workspaceCtx.appOrigin + path, { headers: { accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(20_000) }),
+        post: (path) => session.defaultSession.fetch(workspaceCtx.appOrigin + path, {
+          method: 'POST', credentials: 'include', redirect: 'error', body: '{}', signal: AbortSignal.timeout(20_000),
+          // Same-origin marker for haszno.com's CSRF check on cookie-authenticated writes.
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: workspaceCtx.appOrigin }
+        }),
         openLinking: () => workspaceCtx.navigate(new URL('/app/kod-repok', workspaceCtx.appOrigin).href)
       }, {
         info: () => {

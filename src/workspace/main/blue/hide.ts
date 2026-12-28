@@ -67,6 +67,8 @@ function shortOnes(t: string, hide: Hide, keep: (run: string, before: string, af
   let out = t
   for (const r of [...SECRETS, ...COMMANDS]) out = out.replace(r, (all: string, before: string) => ELSEWHERE.test(all.slice(before.length)) ? all : before + hide(all.slice(before.length)))
   out = out.replace(/(:\/\/)([^\s/@]+)@/g, (_all, before: string, user: string) => `${before}${hide(user)}@`)
+  // The key of the credits BLUE works on (credit-key.ts).
+  out = out.replace(/(?<![A-Za-z\d])hbc_[\w-]{8,}(?:\.[\da-f]{4,})?/g, hide)
   // The commit a merge is tied to is no key, and the owner has to see which one it is.
   return out.replace(/(--match-head-commit(?:=|\s+))?(\w[\w-]{30,}\w)/g, (all: string, flag: string | undefined, run: string, at: number, text: string) =>
     !(/\d/.test(run) && /[A-Za-z]/.test(run)) || (flag && /^[0-9a-f]{40}$/.test(run)) || keep(run, text.slice(Math.max(0, at - 200), at), text.slice(at + all.length, at + all.length + 80)) ? all : `${flag ?? ''}${hide(run)}`)
@@ -89,7 +91,7 @@ const SIGN_IN = /(?<!\p{L})(?:login|bel[ée]p[éeőo])\p{L}*/iu
 /** "kód" is mostly the source: a secret only right beside the run, as in "a wifi kódja x", "kód: x" and "x a kódja". */
 const CODE_BEFORE = /(?<!forrás)kód\p{L}{0,6}[ \t]{0,3}[:=]?[ \t]{0,3}[`'"(]?$/iu, CODE_BEHIND = /^[`'")]?[ \t]{0,3}[-–(,:]?[ \t]{0,3}(?:(?:ez )?az? )?(?:\p{L}{1,12}[ -])?kód(?:ja|om|od|unk|)(?!\p{L})/iu
 const IN_PATH = /[\w.-]\/[\w.-]+\/$/, BRANCH_BEFORE = /(?<!\p{L})(?:branch|ág)\p{L}{0,4}[ \t]{0,3}:?[ \t]{0,3}[`'"(]?$/iu, BRANCH_BEHIND = /^[`'")]?[ \t]{0,3}(?:branch|ág)(?:a|at|on|ban|ból|ról|ra|ba|en|)(?!\p{L})/iu
-const KEY_PREFIX = /(?:^|[-_])(?:sk[-_]|[pr]k_|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|xapp-|npm_|whsec_|re_|hf_|dop_v1_)|^(?:A[KS]IA|AIza|eyJ)/i
+const KEY_PREFIX = /(?:^|[-_])(?:sk[-_]|[pr]k_|gh[opsur]_|github_pat_|glpat-|xox[a-z]-|xapp-|npm_|whsec_|re_|hf_|dop_v1_|hbc_)|^(?:A[KS]IA|AIza|eyJ)/i
 /** A header of a request, or a value given to a name. */
 const GIVEN = /(?:\bcurl\b|(?:^|\s)(?:-H|--header)\b|(?<![\w-])(?:x-[\w-]+|authorization|cookie)["']?\s*:)[^\n]*$|[\w\])]["']?\s?=\s?(?:["'`][^"'`\n]*|\S*)$/i
 function knownName(run: string, before: string, after: string): boolean {

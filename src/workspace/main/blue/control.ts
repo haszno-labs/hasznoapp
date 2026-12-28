@@ -37,6 +37,8 @@ export interface CodeScreen {
   prompts?: string[]
   /** What BLUE thinks with. now: in the run there is; missing where nobody wrote it down. next: what the next one is started with. */
   brain?: { now?: Brain; next: Brain }
+  /** It works on Haszno credits, not with the owner's own Claude. */
+  credits?: true
 }
 /** A conversation that is over. first: its first message, as `messages` has it. */
 export interface CodePast { id: string; at: string; state: 'finished' | 'stopped'; shop: string | null; first: string; count: number }

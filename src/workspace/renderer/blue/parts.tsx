@@ -2,6 +2,7 @@
 import { useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { ArrowUp, Check, Copy, Eye, Hourglass, Monitor, Smartphone, Sunrise } from 'lucide-react'
 import type { BlueCommand, BlueState } from '../../types'
+import { Coin } from '../shell/PayerLogos'
 import { Button, IconButton, cx } from '../shell/ui'
 import { appendHeard, mayTakeFocus } from './notes'
 import { PHONE_LINK } from './model'
@@ -34,6 +35,7 @@ export function Flags({ state, onSettings }: { state: BlueState; onSettings: (at
   const free = state.machineAuto ? 'Automata mód' : state.machineFree ? 'Egész gép, kérdezés nélkül' : null
   const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs hover:bg-secondary [&_svg]:size-4'
   return <>
+    {state.credits?.on && <button type="button" aria-label={state.credits.trouble ? 'Haszno-kredittel: gond van, beállítás' : 'Haszno-kredittel: beállítás'} title={state.credits.trouble?.text ?? 'BLUE Haszno-kredittel dolgozik'} onClick={() => onSettings('model')} className={cx(chip, state.credits.trouble ? 'text-busy' : 'text-muted-foreground')}><span className="relative grid place-items-center"><Coin />{state.credits.trouble && <span aria-hidden className="absolute -top-1 -right-1 size-2 rounded-full bg-busy ring-2 ring-background" />}</span><span className="max-sm:hidden">Haszno-kredittel</span></button>}
     {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={() => onSettings('daily')} className={cx(chip, 'text-muted-foreground')}><Sunrise aria-hidden /><span className="max-[1439px]:hidden">Reggeli átnézés</span></button>}
     {state.looksOnly && <button type="button" aria-label="Csak néz: beállítás" title="BLUE most csak néz: semmin nem változtat" onClick={() => onSettings('may')} className={cx(chip, 'text-busy')}><Eye aria-hidden /><span className="max-sm:hidden">Csak néz</span></button>}
     {state.machine && <button type="button" aria-label={free ? `${free}: beállítás` : 'Egész gép beállítása'} title={state.machineAuto ? 'Automata mód: amit az app ellenőrzött, az kérdezés nélkül megy' : state.machineFree ? 'Egész gép, kérdezés nélkül irányíthat' : 'Egész gép'} onClick={() => onSettings('machine')}

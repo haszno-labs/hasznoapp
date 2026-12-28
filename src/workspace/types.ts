@@ -89,6 +89,8 @@ export interface BlueTry { id: string; account: string; at: string; to: string; 
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** What it was begun with; its whole team keeps to it. Missing: a run of an older app. */
   brain?: Brain
+  /** BLUE was started on Haszno credits, not with the owner's own Claude. */
+  credits?: true
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
@@ -222,6 +224,8 @@ export interface BlueTidyItem { id: string; name: string; page: string; title: s
 export interface BlueTidy { items: BlueTidyItem[]; unknown: { name: string; page: string; why: string }[]; result: { closed: string[]; kept: { name: string; why: string }[] } | null }
 /** other: another computer of the account holds the link. nokey: no key with write access. refused: Haszno said no. */
 export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' | 'refused' | 'offline'
+/** BLUE on Haszno credits instead of the owner's own Claude. trouble: why it cannot go on now, in Haszno's words; empty: the credits ran out. */
+export interface BlueCredits { on: boolean; /** They were switched on for another account than the one connected now: nothing starts until the owner says anew. */ choose?: true; trouble: { text: string; empty: boolean } | null }
 export interface BlueState {
   /** false on Windows: there is no tmux. */
   supported: boolean
@@ -232,6 +236,8 @@ export interface BlueState {
   keyTrouble?: KeyTrouble | null
   /** After connecting again BLUE's notes, times and runs are not found: nobody knows whose the old key was. */
   keyForgets?: boolean
+  /** Missing: an older app. */
+  credits?: BlueCredits
   /** Which key is active, as a hash: another one means other webshops. Null without a key. */
   account: string | null
   starting: boolean
@@ -490,6 +496,8 @@ export interface WorkspaceApi {
     spent(): Promise<BlueSpent>
     /** „Másik Claude-fiókodat is használhatja kérdezés nélkül”: for the active key, only while the whole-computer switch is on, and only from this window. */
     machineAccounts(on: boolean): Promise<void>
+    /** Haszno credits (true) or the owner's own Claude. Only from this window; rejects with Haszno's sentence when there is no key. */
+    credits(on: boolean): Promise<void>
     /** „Válaszol az ügynökök kérdéseire”; only while the whole-computer switch is on. */
     machineAnswers(on: boolean): Promise<void>
     /** „Terminált is használhat”; only while the whole-computer switch is on, and only from this window. */

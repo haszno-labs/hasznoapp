@@ -18,7 +18,7 @@ export interface CreditsDeps {
 }
 
 /** null: nobody is signed in, or this member may not see the shop's credits. A failure rejects, and the screen keeps its last number. */
-export function installCredits(main: Pick<WorkspaceMainContext, 'handle' | 'send'>, deps: CreditsDeps): { dispose(): void } {
+export function installCredits(main: Pick<WorkspaceMainContext, 'handle' | 'send'>, deps: CreditsDeps): { /** Some have just been spent. */ refresh(): void; dispose(): void } {
   const now = deps.now ?? Date.now
   let cache: { at: number; credits: Promise<CreditState | null> } | null = null
   /** Goes up when what is asked for may be another shop's. */
@@ -45,5 +45,5 @@ export function installCredits(main: Pick<WorkspaceMainContext, 'handle' | 'send
   main.handle('credits.open', () => deps.openPage(CREDIT_PAGE))
   const drop = (other: boolean) => (): void => { owner++; cache = null; main.send('credits.changed', other) }
   const off = [deps.onAccountChange(drop(true)), deps.onPageLoad(drop(false))]
-  return { dispose: () => { for (const f of off) f() } }
+  return { refresh: drop(false), dispose: () => { for (const f of off) f() } }
 }

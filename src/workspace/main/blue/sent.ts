@@ -2,7 +2,7 @@
 // nothing from a screen. The errors themselves keep their own text, for BLUE and the log.
 export type Why = 'gone' | 'question' | 'scrolls' | 'idle' | 'changed' | 'again' | 'works' | 'unseen' | 'left' | 'unsure' | 'mailed' | 'stopped' | 'browser'
   /* Of a stop at an open request. */ | 'asking' | 'waits' | 'other' | 'leaves' | 'stands' | 'next' | 'blind'
-  /* Of a start, a command or a merge. */ | 'folder' | 'tmux' | 'program' | 'asks' | 'many' | 'room' | 'pull' | 'script'
+  /* Of a start, a command or a merge. */ | 'folder' | 'tmux' | 'program' | 'asks' | 'many' | 'room' | 'pull' | 'script' | 'payer'
 
 const MESSAGE: Partial<Record<Why, string>> = {
   gone: 'Az az ügynök már nem fut, így az üzenet nem ment el.',
@@ -39,7 +39,8 @@ const ACT: Partial<Record<Why, string>> = {
   many: 'Már túl sok fut egyszerre abból, amit BLUE indított, ezért nem indult el. Előbb zárj be egyet.',
   room: 'Most nem indulhat új ügynök: kevés a szabad memória, vagy elfogyott az előfizetés kerete.',
   pull: 'A pull request közben megváltozott, vagy most nem olvasztható be, ezért nem történt semmi.',
-  script: 'A parancs egy fájlból futna, és az megváltozott, mióta a kérést láttad, ezért nem futott le. Ha még kell, BLUE újra megkérdez.'
+  script: 'A parancs egy fájlból futna, és az megváltozott, mióta a kérést láttad, ezért nem futott le. Ha még kell, BLUE újra megkérdez.',
+  payer: 'Közben átállítottad, kinek a Claude-jával dolgozzon BLUE, ezért nem indult el semmi. Ha még kell, BLUE újra megkérdez.'
 }
 /** Certain that nothing was typed or pressed, and it may work soon: the ask stays open, so that it can be allowed again. */
 const OPEN: ReadonlySet<Why> = new Set<Why>(['question', 'scrolls', 'unseen'])

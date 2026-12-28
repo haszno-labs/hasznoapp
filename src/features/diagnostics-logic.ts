@@ -30,6 +30,7 @@ export function redact(text: string): string {
     .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]')
     .replace(/\b(token|access_token|refresh_token|api[_-]?key|secret|password|passwd|session|sid)(["']?\s*[:=]\s*["']?)[^\s"'&,;]+/gi, '$1$2[REDACTED]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, '[REDACTED]')
+    .replace(/\bhbc_[\w-]{8,}(?:\.[\da-f]{4,})?/g, '[REDACTED]')
     .replace(/\b[A-Fa-f0-9]{40,}\b/g, '[REDACTED]')
     .replace(/(https?:\/\/[^\s"'<>]+?)\?[^\s"'<>]*/g, '$1?[…]')
 }

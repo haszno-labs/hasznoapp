@@ -83,7 +83,7 @@ const gb = (bytes: number): string => (bytes / 1024 ** 3).toFixed(1)
 
 export interface LimitsDeps {
   /** The same list the screen gets from 'usage.get'. */
-  usage(): ProviderUsage[] | Promise<ProviderUsage[]>
+  usage(/** For an agent that uses the owner's own plan, whatever BLUE works with. */ own?: boolean): ProviderUsage[] | Promise<ProviderUsage[]>
   /** What Haszno knows of the default Claude account. It goes by the name "default" on every computer of the owner, so it may be
    *  about another login: good for a proposal, never for a no. */
   reported?(): Promise<ProviderUsage | undefined>
@@ -99,7 +99,7 @@ export interface LimitsDeps {
 }
 export interface Limits {
   /** pending: agents already allowed that may not have taken their memory yet (the earlier steps of a plan). */
-  mayStart(program: Program, pending?: number, /** It is open already: only the limit of its plan counts. */ open?: boolean, /** claude only: whose plan it uses; without it the default account's. */ account?: string): Promise<MayStart>
+  mayStart(program: Program, pending?: number, /** It is open already: only the limit of its plan counts. */ open?: boolean, /** claude only: whose plan it uses; without it the default account's. */ account?: string, /** The owner's own plan counts, also while BLUE works on credits. */ own?: boolean): Promise<MayStart>
   advice(kind: TaskKind): Promise<Advice>
   /** The Claude account a new agent should start with, '' for the default one; only for an owner who lets BLUE use them all. account: the one that was named.
    *  why: for the owner, when it is another one than that. The answer may be used up too, when none is better: mayStart() says so. */
@@ -136,7 +136,7 @@ export function createLimits(deps: LimitsDeps): Limits {
     return { account: best.name, why: `${of(account)} ${state}, ${of(best.name)} keretéből pedig ${Math.floor(best.left.pct)}% van meg` }
   }
 
-  async function mayStart(program: Program, pending = 0, open = false, account = ''): Promise<MayStart> {
+  async function mayStart(program: Program, pending = 0, open = false, account = '', own = false): Promise<MayStart> {
     const no = (reason: string, told: string): MayStart => ({ ok: false, reason, told })
     const running = await figure(deps.running)
     // Not plus pending: an opened agent is in the figure already.
@@ -149,7 +149,7 @@ export function createLimits(deps: LimitsDeps): Limits {
       return no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`)
     }
     if (program !== 'worker') {
-      const usage = account ? (await figure(async () => deps.accounts?.()))?.find((a) => a.name === account)?.usage : (await figure(deps.usage))?.find((u) => u.provider === program)
+      const usage = account ? (await figure(async () => deps.accounts?.()))?.find((a) => a.name === account)?.usage : (await figure(() => deps.usage(own)))?.find((u) => u.provider === program)
       const left = planLeft(usage, now())
       if (left && left.pct < MIN_LEFT_PCT) {
         const other = program === 'claude' ? await roomiest(account) : null
