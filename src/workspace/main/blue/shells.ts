@@ -3,6 +3,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
+import { NO_SERVER } from './control'
 import { cleanText, COMMAND_MAX, notView, oneLine, TMUX_SEP, tmuxFields, visible } from './logic'
 import { as, because } from './sent'
 
