@@ -53,7 +53,7 @@ const WRAP_OPTIONS: Readonly<Record<string, RegExp>> = Object.assign(Object.crea
   stdbuf: /^-[ioe](?:L|\d+)?$/, caffeinate: /^-[dimsu]+$/, xargs: /^-(?:[0rt]+|[nPL]\d*|I.*|d.*|a)$/
 })
 /** What an unseen word cannot make write a file, run a program or show what stands in a file: that may be a key. */
-const GIVEN = set('echo basename dirname ls wc stat du realpath readlink md5sum sha1sum sha256sum sha512sum shasum cksum')
+const GIVEN = set('echo basename dirname ls stat realpath readlink')
 /** A file whose name begins with a - would be an option of these, and they have dangerous ones. */
 const OBEYS = set('find rg ag sort uniq tree file sed awk gawk git')
 /** They print what they are given, count, wait, or say something of the shell itself. */
