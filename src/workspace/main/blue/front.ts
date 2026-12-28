@@ -1,0 +1,26 @@
+// Brings the window of the owner's own terminal to the front. tmux can only change what a terminal shows: its window
+// would stay where it is, behind the Haszno app.
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import * as path from 'node:path'
+
+/** What to run for it, best first, from the environment the terminal gave to the program in it. */
+export function frontCommands(env: Record<string, string | undefined>): { file: string; args: string[] }[] {
+  const { WINDOWID: win, DISPLAY: display, KITTY_LISTEN_ON: kitty, KITTY_WINDOW_ID: pane, KITTY_INSTALLATION_DIR: home } = env
+  return [
+    ...display && /^[1-9]\d*$/.test(win ?? '') ? [{ file: 'xdotool', args: ['windowactivate', win!] }] : [],
+    ...kitty?.startsWith('unix:') && /^\d+$/.test(pane ?? '')
+      ? [...home && path.isAbsolute(home) ? [path.join(home, '../../bin/kitten')] : [], 'kitten'].map((file) => ({ file, args: ['@', '--to', kitty, 'focus-window', '--match', `id:${pane}`] })) : []
+  ]
+}
+
+/** pid: the tmux client in that terminal. False: nothing could do it (another system, a terminal without a way to ask). */
+export async function bringToFront(pid: number, env: Record<string, string>): Promise<boolean> {
+  if (process.platform !== 'linux') return false
+  const its = Object.fromEntries((await readFile(`/proc/${pid}/environ`, 'utf8').catch(() => '')).split('\0').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
+  const on = { ...env, ...Object.fromEntries(['DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY'].flatMap((k) => its[k] ? [[k, its[k]]] : [])) }
+  for (const { file, args } of frontCommands(its)) {
+    if (await new Promise<boolean>((done) => { execFile(file, args, { env: on, timeout: 2000 }, (err) => done(!err)) })) return true
+  }
+  return false
+}
