@@ -54,20 +54,20 @@ export function useSlashMenu({ value, load, onPick }: { value: string; load?: ()
     box: load ? { onFocus: () => setHere(true), onBlur: () => setHere(false), ...(open ? { role: 'combobox', 'aria-expanded': true, 'aria-autocomplete': 'list', 'aria-haspopup': 'listbox', 'aria-controls': id, 'aria-activedescendant': shown ? `${id}-${index}` : undefined } as const : {}) } : {},
     menu: load && <>
       <p role="status" className="sr-only">{open ? items.length ? `${items.length} parancs` : 'Nincs ilyen parancs.' : ''}</p>
-      {open && <div ref={list} popover="manual" className="my-2 max-h-[min(22rem,calc(100%-1rem))] w-full overflow-y-auto overscroll-contain rounded-2xl border-0 bg-popover p-1.5 text-foreground shadow-floating [inset:auto] [position-anchor:--slash] [position-area:top_center] [position-try:most-height_flip-block] motion-safe:animate-rise">
+      {open && <div ref={list} popover="manual" className="my-2 max-h-[min(24rem,calc(100%-1rem))] w-full overflow-y-auto overscroll-contain rounded-3xl border-0 bg-popover p-2 text-foreground shadow-floating [inset:auto] [position-anchor:--slash] [position-area:top_center] [position-try:most-height_flip-block] motion-safe:animate-rise">
         <div id={id} role="listbox" aria-label="Parancsok">
           {items.map((c, i) => <div key={c.name} id={`${id}-${i}`} role="option" aria-selected={i === index} title={c.what}
             // The box keeps the focus.
             onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (i !== index) setAt({ asked: asked!, name: c.name }) }} onClick={() => pick(c)}
-            className={cx('flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 py-1.5', i === index && 'bg-accent')}>
-            <span className="min-w-0 flex-1">
-              <span className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 truncate font-medium">/{c.name}</span>{c.hint && <span className="max-w-[60%] min-w-0 shrink-0 truncate text-xs text-muted-foreground">{c.hint}</span>}</span>
-              {c.what && <span dir="auto" className="block truncate text-xs text-muted-foreground">{c.what}</span>}
+            className={cx('flex min-h-11 cursor-pointer flex-col justify-center rounded-xl px-3 py-2', i === index && 'bg-secondary')}>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="min-w-0 truncate font-mono text-read">/{c.name}</span>{c.hint && <span className="max-w-[60%] min-w-0 shrink-0 truncate text-xs text-muted-foreground">{c.hint}</span>}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{FROM[c.from]}</span>
             </span>
-            <span className="shrink-0 text-2xs text-muted-foreground">{FROM[c.from]}</span>
+            {c.what && <span dir="auto" className="block truncate text-sm text-muted-foreground">{c.what}</span>}
           </div>)}
         </div>
-        {!items.length && <p className="px-3 py-2.5 text-muted-foreground">Nincs ilyen parancs a listán.</p>}
+        {!items.length && <p className="px-3 py-2.5 text-sm text-muted-foreground">Nincs ilyen parancs a listán.</p>}
       </div>}
     </>
   }

@@ -42,13 +42,13 @@ export function FilePanel({ worktree, openRel, onOpen }: { worktree: Worktree; o
   }
   const line = (key: string, depth: number, selected: boolean, ignored: boolean, onClick: () => void, children: React.ReactNode, expanded?: boolean) =>
     <button key={key} type="button" title={key} aria-expanded={expanded} aria-current={selected || undefined} onClick={onClick} style={{ paddingLeft: 8 + depth * 14 }}
-      className={cx('flex h-[26px] w-full items-center gap-1.5 rounded-md pr-2 text-left hover:bg-accent/50 [&_svg]:size-4 [&_svg]:shrink-0', selected && 'bg-accent', ignored && 'text-muted-foreground/70 italic')}>{children}</button>
+      className={cx('flex h-7 w-full items-center gap-1.5 rounded-lg pr-2 text-left hover:bg-secondary [&_svg]:size-4 [&_svg]:shrink-0', selected && 'bg-accent', ignored && 'text-muted-foreground/70 italic')}>{children}</button>
   const tree = (rel: string, depth: number): React.ReactNode => (Object.hasOwn(dirs, rel) ? dirs[rel] : undefined)?.map((e) => {
     const isOpen = open.has(e.rel)
     const Icon = e.dir ? (isOpen ? FolderOpen : Folder) : icon(e.name)
     return <div key={e.rel}>
       {line(e.rel, depth, e.rel === openRel, e.ignored, () => e.dir ? toggle(e.rel) : onOpen(e.rel), <>
-        {e.dir ? <ChevronRight className={cx('!size-3.5 text-muted-foreground transition-transform', isOpen && 'rotate-90')} /> : <span className="w-3.5 shrink-0" />}
+        {e.dir ? <ChevronRight className={cx('!size-3.5 text-muted-foreground motion-safe:transition-transform', isOpen && 'rotate-90')} /> : <span className="w-3.5 shrink-0" />}
         <Icon className="text-muted-foreground" /><span className="truncate">{e.name}</span></>, e.dir ? isOpen : undefined)}
       {e.dir && isOpen && tree(e.rel, depth + 1)}
     </div>
@@ -56,7 +56,7 @@ export function FilePanel({ worktree, openRel, onOpen }: { worktree: Worktree; o
   const searchLabel = mode === 'names' ? 'Fájl keresése' : 'Szöveg keresése a fájlokban'
   return <aside id="workspace-file-panel" aria-label="Fájlok" className="flex w-[264px] shrink-0 flex-col border-l border-border bg-card">
     <header className="flex h-10 items-center border-b border-border pr-2 pl-3.5">
-      <h2 className="min-w-0 flex-1 truncate font-medium" title={worktree.branch}>Fájlok</h2>
+      <h2 className="min-w-0 flex-1 truncate text-sm font-medium" title={worktree.branch}>Fájlok</h2>
       <IconButton label="Fájlok frissítése" onClick={() => {
         for (const rel of ['', ...open]) void load(rel)
         if (query.trim()) { setResults(null); refresh((n) => n + 1) }
@@ -66,7 +66,7 @@ export function FilePanel({ worktree, openRel, onOpen }: { worktree: Worktree; o
       <Segmented label="Keresés módja" value={mode} options={ [['names', 'Név'], ['contents', 'Tartalom']] }
         onChange={(next) => { if (next !== mode) { setResults(null); setMode(next) } }} />
     </div>
-    <label className="m-2 flex h-8 shrink-0 items-center gap-2 rounded-md bg-accent/30 px-2.5 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
+    <label className="m-2 flex h-9 shrink-0 items-center gap-2 rounded-full bg-secondary px-3 text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
       <ListFilter className="size-4 shrink-0" />
       <input value={query} maxLength={256} onChange={(e) => { setResults(null); setQuery(e.target.value) }} placeholder={searchLabel} aria-label={searchLabel} className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
     </label>
@@ -80,7 +80,7 @@ export function FilePanel({ worktree, openRel, onOpen }: { worktree: Worktree; o
         const name = rel.slice(rel.lastIndexOf('/') + 1)
         const Icon = icon(name)
         if (typeof match !== 'string') return <button key={`${rel}:${match.line}`} type="button" onClick={() => onOpen(rel, match.line)}
-          title={`${rel}:${match.line}`} className="block w-full rounded-md px-2 py-1 text-left hover:bg-accent/50">
+          title={`${rel}:${match.line}`} className="block w-full rounded-lg px-2 py-1 text-left hover:bg-secondary">
           <span className="block truncate font-medium">{rel}:{match.line}</span>
           <span className="block truncate font-mono text-2xs text-muted-foreground">{match.preview}</span>
         </button>

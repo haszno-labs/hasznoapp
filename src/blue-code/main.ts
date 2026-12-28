@@ -20,22 +20,11 @@ import { brainFrom, brainRows } from './model'
 import { followRows, panelFolder, panelRows, placeOf, tellPanel } from './panel'
 import { createTyped, pastRows, when } from './past'
 import { createBell, titleOf } from './signal'
+import { cleanEnvironment } from './test-run'
 import { bold, cyan, dim, fit, oneLine, STILL, width } from './text'
 import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, offered, offers, paper, placeholder, settled, statusRow, withFolder, workRow, type Item } from './view'
 
-// Set only to run this file; the programs started from here must not get it.
-delete process.env.ELECTRON_RUN_AS_NODE
-// An AppImage starts this through its AppRun, which puts its own mount into the paths.
-const mount = process.env.APPDIR
-if (mount && process.execPath.startsWith(`${mount}/`)) {
-  for (const name of ['PATH', 'LD_LIBRARY_PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR']) {
-    const rest = (process.env[name] ?? '').split(':').filter((d) => d && d !== mount && !d.startsWith(`${mount}/`)).join(':')
-    if (rest) process.env[name] = rest
-    else delete process.env[name]
-  }
-  for (const name of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD']) delete process.env[name]
-}
-
+cleanEnvironment()
 const socketPath = process.env.HASZNO_BLUE_SOCKET ?? ''
 const out = process.stdout, input = process.stdin
 const LOOK_MS = 700, REST_MS = 2000, SPIN_MS = 150, FRAME_MS = 50
@@ -348,8 +337,15 @@ async function stop(): Promise<void> {
   tell = null
   await look(true)
 }
+/** What stands behind /teszt, as the words of `blue test`: a command stays one word, with its own quotes. */
+function testArgs(command: string): string[] {
+  const rest = command.slice('/teszt'.length).trim()
+  if (/^--db(?:\s|$)/.test(rest)) return ['--db', rest.slice(4).trim()].filter(Boolean)
+  return /^local(?:\s+(?:on|off))?$/.test(rest) ? rest.split(/\s+/) : rest ? [rest] : []
+}
+
 /** The screen is given to a program of the owner's choice until it ends. */
-async function outside(command: string): Promise<void> {
+async function outside(command: string, tests = false): Promise<void> {
   const cd = /^cd(?:\s+(.+))?$/.exec(command.trim())
   if (cd) {
     const to = (cd[1] ?? '~').trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^~(?=\/|$)/, homedir())
@@ -361,7 +357,9 @@ async function outside(command: string): Promise<void> {
   afterStep = false
   leave()
   const code = await new Promise<number | string>((resolve) => {
-    const child = spawn(process.env.SHELL || '/bin/sh', ['-c', command], { stdio: 'inherit' })
+    const child = tests ? spawn(process.execPath, [path.join(__dirname, 'test-run.js'), ...testArgs(command)], {
+      stdio: 'inherit', env: { ...process.env, NODE_OPTIONS: undefined, HASZNO_NODE_OPTIONS: process.env.NODE_OPTIONS, ELECTRON_RUN_AS_NODE: '1' }
+    }) : spawn(process.env.SHELL || '/bin/sh', ['-c', command], { stdio: 'inherit' })
     child.once('error', () => resolve('nem indult el'))
     child.once('exit', (n, signal) => resolve(n ?? signal ?? 0))
   })
@@ -372,7 +370,7 @@ async function outside(command: string): Promise<void> {
   enter()
   outsideOver = Date.now()
   busyOutside = false
-  if (code !== 0) tellNote(typeof code === 'number' ? `Kilépési kód: ${code}` : code)
+  if (tests || code !== 0) tellNote(typeof code === 'number' ? `Kilépési kód: ${code}` : code)
   draw()
 }
 /** The agent of that number, with its panel. Says why when there is none. */
@@ -459,6 +457,7 @@ async function submit(text: string): Promise<void> {
   if (!m) return to ? tellAgent(to.id!, oneLine(to.name), text) : ask(text)
   const n = /^\d{1,3}$/.test(rest) ? Number(rest) : null
   switch (fold(m[1]!)) {
+    case 'teszt': return outside(text, true)
     case 'help': say('', ...helpRows(columns() - 1)); break
     case 'exit': case 'quit': return bye()
     case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; afterStep = false; break
@@ -517,8 +516,8 @@ function press(key: Key): void {
   if (list.length && 'name' in key) {
     if (key.name === 'up' || key.name === 'down') { chosen = (chosen + (key.name === 'up' ? list.length - 1 : 1)) % list.length; return draw() }
     const c = list[chosen] ?? list[0]!, half = editor.text() !== `/${c.name}`
-    // Enter on a half word runs what is marked, but for the two that end something: those take a second Enter.
-    if (key.name === 'tab' || (key.name === 'enter' && (c.hint || (half && /^(?:stop|exit)$/.test(c.name))))) { editor.set(`/${c.name}${c.hint ? ' ' : ''}`); chosen = 0; return draw() }
+    // Enter on a half word runs what is marked, but for the two that end something and the one that starts a program of the project: those take a second Enter.
+    if (key.name === 'tab' || (key.name === 'enter' && (c.hint || (half && /^(?:stop|exit|teszt)$/.test(c.name))))) { editor.set(`/${c.name}${c.hint ? ' ' : ''}`); chosen = 0; return draw() }
     if (key.name === 'enter') { menu = false; void submit(`/${c.name}`); return }
   }
   // Not for a text that ↑ brought back: there the arrows go on in what was sent before.

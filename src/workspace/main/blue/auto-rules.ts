@@ -45,8 +45,19 @@ type Verdict = Holds | null
 // ── Lists ─────────────────────────────────────────────────────────────────
 
 const set = (words: string): ReadonlySet<string> => new Set(words.split(' '))
+/** The options of these whose value is the next word, as danger-rules.ts passes over them. */
+const TAKES: Readonly<Record<string, readonly string[]>> = Object.assign(Object.create(null) as Record<string, readonly string[]>, { nice: ['-n'], ionice: ['-c', '-n'], timeout: ['-s', '-k'], gtimeout: ['-s', '-k'], stdbuf: ['-i', '-o', '-e'], xargs: ['-n', '-P', '-I', '-L', '-d', '-a'] })
 /** They only wrap another command, which comes by itself. */
 const WRAPS = set('command builtin time nohup setsid nice ionice timeout gtimeout stdbuf caffeinate noglob chronic unbuffer env xargs')
+/** …and the options of these that are known, with nothing or their value behind them. By any other one the program could not be told from it. */
+const WRAP_OPTIONS: Readonly<Record<string, RegExp>> = Object.assign(Object.create(null) as Record<string, RegExp>, {
+  command: /^-[vVp]$/, time: /^-p$/, nice: /^-(?:n-?\d*|\d+)$/, ionice: /^-[cn]\d?$/, timeout: /^(?:-[ks]\w*|--(?:signal|kill-after)=\w+|--foreground|--preserve-status)$/, gtimeout: /^-[ks]\w*$/,
+  stdbuf: /^-[ioe](?:L|\d+)?$/, caffeinate: /^-[dimsu]+$/, xargs: /^-(?:[0rt]+|[nPL]\d*|I.*|d.*|a)$/
+})
+/** What an unseen word cannot make write a file, run a program or show what stands in a file: that may be a key. */
+const GIVEN = set('echo basename dirname ls stat realpath readlink')
+/** A file whose name begins with a - would be an option of these, and they have dangerous ones. */
+const OBEYS = set('find rg ag sort uniq tree file sed awk gawk git')
 /** They print what they are given, count, wait, or say something of the shell itself. */
 const PRINTS = set('echo printf true false : test [ [[ expr seq date basename dirname pwd sleep wait exit return break continue shift read local let unset for whoami id uname uptime hostname free df nproc which type whereis popd')
 /** They read files and print. */
@@ -125,7 +136,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     if (SECRET_NAME.test(w.text)) return HOLDS.secret
     if ((!w.plain || w.tilde) && !loose && here.path(w) === null) return HOLDS.unseen
     // A pattern may mean a hidden file, or one with a telling name.
-    if (!w.quoted && /[*?[{]/.test(w.text) && (/(?:^|[/{,])\.(?![./])/.test(w.text) || /env|secret|key|pem|cred|ssh|token|pass/i.test(w.text))) return HOLDS.secret
+    if (w.pattern && (/(?:^|[/{,])\.(?![./])/.test(w.text) || /env|secret|key|pem|cred|ssh|token|pass/i.test(w.text))) return HOLDS.secret
     for (const t of parts(w.text)) { const p = here.path(w, t), bad = p && readable(p, here); if (bad) return bad }
     return null
   }
@@ -147,10 +158,12 @@ export function createOwners(): { /** One text as it stands, without the lines o
 
   // ── Programs ────────────────────────────────────────────────────────────
 
-  function assigned(text: string): Verdict {
+  function assigned({ text, raw }: Word): Verdict {
     const m = ASSIGNS.exec(text)
     if (!m || HARMLESS.test(text)) return null
     named = true
+    // [[ x -eq 1 ]] and $(( x )) run a $( ) that stands in the variable.
+    if (raw) return HOLDS.unseen
     return STEERS.test(m[1]!) ? HOLDS.setting : /:\/\//.test(m[2]!) ? HOLDS.net : null
   }
 
@@ -166,8 +179,14 @@ export function createOwners(): { /** One text as it stands, without the lines o
       if (!/^\/(?:usr\/(?:local\/)?)?bin\/[^/]+$/.test(name) && !/^(?:\.\/)?node_modules\/\.bin\/[^/]+$/.test(name)) return HOLDS.unknown
       name = base(name)
     }
+    if (words.some((w) => w.spreads) || (OBEYS.has(name) && rest.some((w) => w.globs))) return HOLDS.unseen
+    // What is filled in by another program may be anything.
+    if (here.given && !GIVEN.has(name)) return HOLDS.unseen
     if (WRAPS.has(name)) return wraps(name, rest, here)
     if (PRINTS.has(name)) {
+      // The place in a list is counted out, and a $( ) in it runs: test -v 'a[$(x)]'.
+      if (!/^(?:echo|printf)$/.test(name) && rest.some((w) => w.raw)) return HOLDS.unseen
+      if (/^(?:test|\[\[?)$/.test(name) && texts.includes('-v')) return HOLDS.unseen
       // Some of them give a variable its value, and one of those may steer what comes after it.
       if (name === 'printf' && texts[0] === '-v') return HOLDS.setting
       if (/^(?:for|read|local|let|unset)$/.test(name) && texts.some((t) => STEERS.test(ASSIGNS.exec(t)?.[1] ?? t))) return HOLDS.setting
@@ -175,17 +194,16 @@ export function createOwners(): { /** One text as it stands, without the lines o
       return first(rest, (w) => SECRET_NAME.test(w.text) ? HOLDS.secret : null)
     }
     if (READS.has(name)) return looks(name, rest, here)
-    // What is filled in by another program may be anything.
-    if (here.given) return HOLDS.unseen
     if (name === 'ln') links = true
     if (/^(?:cp|mv|tee)$/.test(name) && texts.some((t) => /^-\w*t.|^--.*=/.test(t))) swaps = true
     if (/^(?:mkdir|touch|chmod)$/.test(name)) { const had = written.length, bad = puts(name, rest, texts, here); written.length = had; return bad }
     if (WRITES.has(name)) return puts(name, rest, texts, here)
     if (/^(?:sh|bash|zsh|dash)$/.test(name)) return shell(rest, c, here)
-    if (name === '.' || name === 'source') return rest.length === 1 && rest[0]!.plain && /\.(?:ba|z)?sh$/.test(texts[0]!) ? own(rest[0]!, here) : HOLDS.unseen
+    // What stands in that file is not looked at (danger-rules.ts).
+    if (name === '.' || name === 'source') return HOLDS.unseen
     if (name === 'cd' || name === 'pushd' || name === 'trap') return null
     if (name === 'set') return texts.length && texts.every((t) => /^[-+][a-zA-Z]+$|^pipefail$/.test(t)) ? null : HOLDS.unknown
-    if (name === 'export' || name === 'declare' || name === 'readonly' || name === 'typeset') return !rest.length || texts.some((t) => t.startsWith('-') || SECRET_NAME.test(t)) ? HOLDS.secret : first(rest, (w) => assigned(w.text))
+    if (name === 'export' || name === 'declare' || name === 'readonly' || name === 'typeset') return !rest.length || texts.some((t) => t.startsWith('-') || SECRET_NAME.test(t)) ? HOLDS.secret : first(rest, assigned)
     if (name === 'git') return git(rest, here)
     if (name === 'gh') return gh(rest, here)
     if (name === 'gx') return /^(?:overlap|status)$/.test(texts[0] ?? '') ? first(rest, (w) => own(w, here)) : HOLDS.code
@@ -219,7 +237,11 @@ export function createOwners(): { /** One text as it stands, without the lines o
   }
 
   function wraps(name: string, rest: readonly Word[], here: Here): Verdict {
-    if (name === 'time') return option(rest[0] ?? { text: '' } as Word) && rest[0]!.text !== '-p' ? HOLDS.unknown : null
+    if (name !== 'env') for (let i = 0; i < rest.length && option(rest[i]!) && rest[i]!.text !== '--'; i++) {
+      const t = rest[i]!.text
+      if (!rest[i]!.plain || !WRAP_OPTIONS[name]?.test(t)) return HOLDS.unknown
+      if (TAKES[name]?.includes(t)) i++
+    }
     if (name === 'xargs') return first(rest, (w) => reads(w, here))
     if (name !== 'env') return null
     let i = 0
@@ -228,7 +250,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
       if (t === '-i') continue
       if (/^-/.test(t)) return HOLDS.unknown
       if (!ASSIGNS.test(t)) return null
-      const bad = SECRET_NAME.test(t) ? HOLDS.secret : assigned(t)
+      const bad = SECRET_NAME.test(t) ? HOLDS.secret : assigned(rest[i]!)
       if (bad) return bad
     }
     // Alone it prints all of them.
@@ -245,7 +267,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     switch (name) {
       case 'find': return has(/^-(?:fprint\w*|fls|ok|okdir)$/) || texts.filter((t) => /^-exec(?:dir)?$/.test(t)).length > 1 ? HOLDS.unknown : has(/^-delete$/) ? HOLDS.deletes : null
       case 'rg': return has(/^--(?:pre|hostname-bin)/) ? HOLDS.unknown : has(/^--no-ignore|^-\w*[u.]/) ? HOLDS.secret : null
-      case 'ag': return has(/^--(?:pager|hidden|unrestricted)|^-\w*u/) ? HOLDS.unknown : null
+      case 'ag': return has(/^--(?:p|hid|unr)|^-\w*u/) ? HOLDS.unknown : null
       case 'sort': return rest.every((w) => !option(w) || /^-(?:[bdfghiMnRrVcCmsuz]+|k[\d.,bdfghinrMRV]*|t.?)$|^--(?:reverse|unique|numeric-sort|version-sort|human-numeric-sort)$/.test(w.text)) ? null : HOLDS.unknown
       // The second name is where it writes to.
       case 'uniq': return rest.filter((w) => !option(w)).length > 1 ? HOLDS.unknown : null
@@ -255,7 +277,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
       case 'ss': return has(/^-\w*[KDF]|^--/) ? HOLDS.unknown : null
       case 'tar': return /^-?t[vzjJ]*f$/.test(texts[0] ?? '') && texts.length === 2 && !texts[1]!.includes(':') ? null : HOLDS.unknown
       case 'unzip': return texts[0] === '-l' && texts.length === 2 ? null : HOLDS.unknown
-      case 'file': return has(/^-\w*C|^--compile/) ? HOLDS.unknown : null
+      case 'file': return has(/^-\w*C|^--c/) ? HOLDS.unknown : null
       case 'jq': return has(/\benv\b|\$ENV/) ? HOLDS.secret : null
       // Without a sign before it an e shows what stands in the environment of every program.
       case 'ps': return texts.some((t, i) => /^-\w*E/.test(t) || (/^[^-]*e/.test(t) && !/^-\w*[oCup]$/.test(texts[i - 1] ?? ''))) ? HOLDS.secret : null
@@ -271,7 +293,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     if (options.some((t) => !/^-(?:[nEr]+|[nEr]*i|e|[nEr]+e)$/.test(t))) return HOLDS.unknown
     const scripts = options.some((t) => /e$/.test(t)) ? rest.filter((_, i) => /^-\w*e$/.test(rest[i - 1]?.text ?? '')) : args.slice(0, 1)
     if (!scripts.length || !scripts.every((w) => w.plain && (SED_STEP.test(w.text.trim()) || w.text.split(';').every((s) => SED_STEP.test(s.trim()))))) return HOLDS.unknown
-    return edits ? here.given ? HOLDS.unseen : first(args.filter((w) => !scripts.includes(w)), (w) => writes(w, here)) : null
+    return edits ? first(args.filter((w) => !scripts.includes(w)), (w) => writes(w, here)) : null
   }
 
   function shell(rest: readonly Word[], c: Command, here: Here): Verdict {
@@ -327,7 +349,8 @@ export function createOwners(): { /** One text as it stands, without the lines o
     // The program itself comes by itself.
     if (runner) return null
     const verb = rest[i]!.text, left = rest.slice(i + 1), texts = left.map((w) => w.text)
-    if (/^(?:exec|dlx|x)$/.test(verb)) { i++; return skip() ?? (i < rest.length ? null : HOLDS.unknown) }
+    if (verb === 'dlx') return HOLDS.net
+    if (/^(?:exec|x)$/.test(verb)) { i++; return skip() ?? (i < rest.length ? null : HOLDS.unknown) }
     if (/^(?:publish|unpublish|deprecate|dist-tag|version|login|logout|token|owner|access)$/.test(verb)) return HOLDS.live
     if (/^(?:install|i|ci)$/.test(verb)) return texts.every((t) => /^--(?:frozen-lockfile|offline|prefer-offline|ignore-scripts|no-audit|no-fund|silent)$/.test(t)) ? null : HOLDS.net
     if (/^(?:ls|list|why|outdated)$/.test(verb)) return first(left, (w) => own(w, here))
@@ -397,7 +420,7 @@ export function createOwners(): { /** One text as it stands, without the lines o
     switch (verb.text) {
       case 'push': case 'send-pack': case 'send-email': case 'request-pull': case 'svn': return HOLDS.code
       case 'status': case 'diff': case 'log': case 'show': case 'blame': case 'shortlog': case 'describe': case 'rev-parse': case 'rev-list': case 'merge-base': case 'ls-files': case 'ls-tree': case 'cat-file': case 'show-ref': case 'range-diff': case 'name-rev': case 'check-ignore': return null
-      case 'grep': return has(/^-O/) ? HOLDS.setting : null
+      case 'grep': return has(/^-\w*O/) ? HOLDS.setting : null
       // A patch may write anywhere in the project, its settings included.
       case 'apply': case 'am': return verb.text === 'apply' && texts.some((t) => /^--(?:check|stat)$/.test(t)) && texts.every((t) => /^--(?:check|stat|numstat|summary)$|^[^-]/.test(t)) ? null : HOLDS.unseen
       case 'add': case 'commit': case 'mv': case 'cherry-pick': case 'revert': return has(/^--uns/) ? HOLDS.away : null
@@ -438,8 +461,8 @@ export function createOwners(): { /** One text as it stands, without the lines o
     command(words, c, here) { if (what || !words.length) return; const bad = program(words, c, here); what ??= bad },
     stays(file, check) { stay.push(file.toLowerCase()); if (check) checks = true },
     merged: () => merges,
-    sets(words) { if (words.some((w) => !HARMLESS.test(w.text))) named = true; what ??= first(words, (w) => SECRET_NAME.test(w.text) ? null : assigned(w.text)) },
-    files(c, here) { what ??= first(c.writes.map((w) => w.to), (w) => writes(w, here)) ?? (c.reads ? reads(c.reads, here) : null) },
+    sets(words) { if (words.some((w) => !HARMLESS.test(w.text))) named = true; what ??= first(words, (w) => SECRET_NAME.test(w.text) ? null : assigned(w)) },
+    files(c, here) { what ??= first(c.writes.map((w) => w.to), (w) => writes(w, here)) ?? first(c.opens, (w) => reads(w, here)) },
     found: () => what ?? (merges && moves ? HOLDS.code : null) ?? (checks && named ? HOLDS.setting : null)
       ?? ((links && stay.length) || (checks && swaps) || written.some((p) => stay.some((f) => f === p || f.startsWith(p === '/' ? p : `${p}/`))) ? HOLDS.unseen : null)
   }

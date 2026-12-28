@@ -84,12 +84,13 @@ const EVERYDAY = [
   'find . -name "*.ts" -not -path "./node_modules/*"', 'find . -name "*.env*"', 'find . -type f | wc -l', 'ls -la', 'cat package.json | jq .scripts', 'head -c 100 x', 'xxd x', 'less x', 'which node', 'command -v node', 'node --version', 'python3 --version', 'docker logs x', 'docker compose ps',
   'ps aux | grep node', 'ps -ef', 'lsof -i :3000', 'ss -ltnp', 'df -h', 'du -sh .', 'date +%s', 'hostname', 'uname -a', 'id', 'test -f x && echo y', '[ -f x ] && echo y', 'CI=1 pnpm test', 'CI=true pnpm test', 'FORCE_COLOR=0 pnpm test', 'TZ=UTC pnpm test', 'pnpm test -- src/a.test.ts',
   'pnpm vitest run src/a.test.ts', 'pnpm why react', 'npm ls', 'pnpm build', 'tar tf x.tar', 'unzip -l x.zip', 'diff a b', 'sort x | uniq -c | sort -rn | head', 'sort -rn -k2 x', 'curl -s localhost:3000/health | jq .', 'gh pr list', 'gh pr view 1 --json title,body', 'gh pr checks 1',
-  'gh run view 1 --log', 'gh api repos/a/b/pulls/1/comments', 'gh pr diff 1', 'gh auth status', 'true', 'git ls-files | xargs wc -l', 'git ls-files | xargs grep foo', 'find . -name "*.ts" -exec grep -l foo {} +', 'tee /tmp/x', 'sleep 5 && ls', 'stat x', 'tree -L 2', 'ruff check .', 'bash scripts/a.sh',
+  'gh run view 1 --log', 'gh api repos/a/b/pulls/1/comments', 'gh pr diff 1', 'gh auth status', 'true', 'tee /tmp/x', 'sleep 5 && ls', 'stat x', 'tree -L 2', 'ruff check .', 'bash scripts/a.sh',
   'echo "it\'s done (ok)"', 'git commit -m "fix: (a) b"', 'git commit -F /tmp/msg', 'git add src && git commit -m "feat: x"', 'git commit -m "$(cat <<\'EOF\'\nfix: a\n\nb\nEOF\n)"', 'git tag', 'git show v1:package.json', 'git stash push -m "x"', 'git clean -n', 'cd src && ls', 'ls 2>/dev/null',
   'ls &>/dev/null', 'echo \'a\' >> notes.md', 'touch src/n.ts', 'mkdir -p src/x', 'cp src/b.ts src/c.ts', 'mv src/b.ts src/c.ts'
 ]
 /** …and what is asked though it would do no harm: it is not worth a rule, or nobody can say. */
 const RATHER_ASKED = [
+  'git ls-files | xargs wc -l', 'git ls-files | xargs grep foo', 'find . -name "*.ts" -exec grep -l foo {} +',
   'node -e "console.log(1)"', 'node -p "1+1"', 'node scripts/build.mjs', 'python3 script.py', 'git rebase origin/main', 'git fetch origin main:main', 'git branch -d old', 'git worktree add ../wt -b x', 'git worktree remove ../wt', 'git diff --output-indicator-new=x', 'git config --list',
   'git merge-tree main work', 'awk "{print \\$1}" src/a.ts', 'awk \'$3 > 5\' x', 'awk \'a||b\' x', 'rg --hidden foo', 'grep -n "a\\|b" src/a.ts', 'ls -la ~/.config', 'cat ~/.bashrc', 'jq ".env" x.json', 'man ls', 'gcc --version', 'docker inspect x', 'kill %1', 'pkill vite', 'netstat -an',
   'for f in src/*.ts; do wc -l $f; done', 'for f in src/*.ts; do wc -l "$f"; done', 'while read l; do echo $l; done < x', 'x=1; echo $x', 'x=$(git rev-parse HEAD); echo $x', 'NAME="x y"; echo $NAME', 'FOO="1" pnpm test', 'npx tsc --noEmit', 'npx tsc --noEmit -p tsconfig.json', 'pnpm typecheck',

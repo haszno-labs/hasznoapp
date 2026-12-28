@@ -20,24 +20,25 @@ export function arrange(works: readonly BlueWork[], held: readonly string[] | nu
 export const nameOf = (w: BlueWork): string => w.name.trim() || 'Névtelen munkamenet'
 export const branchOf = (w: BlueWork): string => [w.repo, w.branch].filter(Boolean).join(' · ')
 
-const PULL: Record<BlueWorkPull['state'], string> = { open: 'nyitva', draft: 'vázlat', merged: 'beolvasztva', closed: 'lezárva' }
-const CHECKS: Record<BlueWorkPull['checks'], string> = { passed: 'az ellenőrzések zöldek', failed: 'hibás ellenőrzés', pending: 'az ellenőrzések még futnak', 'no-checks': '' }
+const PULL: Record<BlueWorkPull['state'], string> = { open: 'Nyitva', draft: 'Vázlat', merged: 'Beolvasztva', closed: 'Lezárva' }
+const CHECKS: Record<BlueWorkPull['checks'], string> = { passed: 'Az ellenőrzések zöldek', failed: 'Hibás ellenőrzés', pending: 'Az ellenőrzések még futnak', 'no-checks': '' }
 
-/** "#91 · vázlat · hibás ellenőrzés"; of a pull request that is over, the checks say nothing any more. */
-export const pullWords = (p: BlueWorkPull): string =>
-  [`#${p.number}`, PULL[p.state], (p.state === 'open' || p.state === 'draft') && CHECKS[p.checks]].filter(Boolean).join(' · ')
+/** "#91 · Vázlat"; the colour of its icon says the same. */
+export const pullWords = (p: BlueWorkPull): string => `#${p.number} · ${PULL[p.state]}`
+/** What the checks say, in words; null when there are none, or the pull request is over and they say nothing any more. */
+export const checksOf = (p: BlueWorkPull): { state: 'passed' | 'failed' | 'pending'; text: string } | null =>
+  p.checks === 'no-checks' || (p.state !== 'open' && p.state !== 'draft') ? null : { state: p.checks, text: CHECKS[p.checks] }
+
+/** How it stands, in the words of the row and as the signs (marks.tsx) know it. */
+export const STATE: Record<BlueWork['state'], { word: string; sign: string }> = {
+  waiting: { word: 'Rád vár', sign: 'question' }, working: { word: 'Dolgozik', sign: 'working' }, idle: { word: 'Tétlen', sign: 'idle' }, closed: { word: 'Lezárva', sign: 'stopped' }
+}
 
 /** The address is put together here, so nothing but a pull request on GitHub can be opened. null: not such a name or number. */
 export const pullUrl = (p: BlueWorkPull): string | null =>
   /^[A-Za-z0-9][\w-]*\/(?!\.+$)[\w.-]+$/.test(p.repo) && Number.isSafeInteger(p.number) && p.number > 0 ? `https://github.com/${p.repo}/pull/${p.number}` : null
 
 const count = (n: number): string => n.toLocaleString('hu-HU')
-/** The added and the removed lines as shown and as read out; null when there are none. */
-export function linesOf(w: BlueWork): { added: string; removed: string; spoken: string } | null {
-  if (!w.added && !w.removed) return null
-  // U+2212: the minus sign, as wide as the plus.
-  return { added: `+${count(w.added)}`, removed: `−${count(w.removed)}`, spoken: `${count(w.added)} új sor, ${count(w.removed)} törölt sor` }
-}
 export const uncommittedOf = (w: BlueWork): string => w.uncommitted > 0 ? `${count(w.uncommitted)} fájl nincs commitolva` : ''
 /** Where there are no lines to show; "none yet" only when git has said so. */
 export const quietOf = (w: BlueWork): string => uncommittedOf(w) || (w.looked ? 'még nincs' : 'még nem látszik')

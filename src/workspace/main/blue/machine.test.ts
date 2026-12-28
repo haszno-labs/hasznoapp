@@ -585,7 +585,7 @@ esac`)
     assert.equal(of(working.id)?.own, undefined)
     assert.equal(of(opened.id)?.own, true)
 
-    await assert.rejects(m.interrupt(asking.id), /not working/)
+    await assert.rejects(m.interrupt(asking.id), (err) => whyOf(err) === 'asking')
     await assert.rejects(m.interrupt('fcc:w-1'), /fcc-worker/)
     await assert.rejects(m.stopWorker(working.id), /not an fcc-worker/)
     await assert.rejects(m.interrupt(working.id, () => false), /[Ss]topped/)

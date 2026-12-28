@@ -25,6 +25,8 @@ export interface Judged {
   rest: string
   /** The commands left in it, one by one. */
   parts: string[]
+  /** Commands inside wrappers the library does not know. */
+  wrapped: string[]
   /** What in it is the owner's to decide though nothing is lost by it (auto-rules.ts); null: nothing. Only „Automata mód” asks for it. */
   owners: string | null
   /** The files that was read from, with how they stood: the branch, the scripts of a package.json, the project's own checks. */
@@ -33,8 +35,9 @@ export interface Judged {
   told: string[]
 }
 
-/** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. */
-interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number }
+/** Where a command runs. far: on another computer, or in a container, whose files cannot be looked at. sent: maybe on the owner's own test
+ *  server. That has the last commit of the project, and nothing goes there while the project differs from it; but no other file from here. */
+interface At { cwd: string | null; far: null | 'host' | 'box'; deep: number; sent?: boolean }
 
 const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
 const FILLED = /[$`*?[\]{}]/
@@ -42,7 +45,7 @@ const FILLED = /[$`*?[\]{}]/
 /** until: what is not read by then is said to be unread. checks: for „Automata mód” a project's own checks count by their name, not by what
  *  stands in them (own-check.ts). */
 export function judge(text: string, folder: string, until = Infinity, checks = false): Judged {
-  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], owners: null, stands: new Map(), told: [] }
+  const all: Judged = { found: new Set(), unread: false, scripts: new Map(), rest: '', parts: [], wrapped: [], owners: null, stands: new Map(), told: [] }
   // HOME can be set to anything; the account's own home folder counts too.
   const home = real(homedir()), homes = [...new Set([home, real(account())])]
   // Never what TMPDIR says: a project can set that for its agent, to its own folder or to the owner's.
@@ -91,7 +94,7 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
       places.length = Math.min(places.length, c.depth + 1)
       while (places.length <= c.depth) places.push(places[places.length - 1]!)
       const here: At = { ...at, cwd: places[c.depth]! }
-      for (const inner of [...c.words, ...c.writes.map((w) => w.to), ...(c.reads ? [c.reads] : [])].flatMap((w) => w.inner).concat(c.inner)) look(inner, here)
+      for (const inner of [...c.words, ...c.writes.map((w) => w.to), ...c.opens].flatMap((w) => w.inner).concat(c.inner)) look(inner, here)
       const before = all.found.size
       const verdict = one(c, here)
       if (verdict.cwd !== undefined) places[c.depth] = verdict.cwd
@@ -238,12 +241,13 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
     if (at.far || p === null) { if (must) all.unread = true; return }
     const { text, stamp } = readText(p)
     keep(p, stamp)
+    if (at.sent && !(project !== null && real(p).startsWith(`${project}/`))) all.unread = true
     owners.stays(real(p))
     // Without the name of a script it may be any program: that is no reason to warn.
     if (typeof text !== 'string') { if (must || /\.(?:ba|z)?sh$/.test(p)) all.unread = true; return }
     if (!must && !/^#!.*\b(?:ba|z|da|k)?sh\b/.test(text) && !/\.(?:ba|z)?sh$/.test(p)) return
     // One that starts itself, or is started a hundred times, says the same each time.
-    const key = `${at.cwd} ${p}`
+    const key = `${at.cwd} ${!!at.sent} ${p}`
     if (!seen.has(key)) { seen.add(key); look(text, at) }
   }
 
@@ -327,6 +331,17 @@ export function judge(text: string, folder: string, until = Infinity, checks = f
         i += off.takes.includes(t) ? 2 : 1
       }
       return again(rest.slice(i + (off.skip ?? 0)), {}, given || name === 'xargs' || name === 'parallel')
+    }
+    if ((name === 'blue' && texts[0] === 'test') || (name === 'hasznoserver' && texts[0] === 'check')) {
+      let at0 = 1
+      while (texts[at0]?.startsWith('--')) at0++
+      const args = rest.slice(at0)
+      if (args[0]) {
+        all.wrapped.push(args[0].text)
+        // hasznoserver starts at the top of the project, blue test in this folder on either computer.
+        const top = name === 'hasznoserver' && !at.far && at.cwd !== null ? projectOf(at.cwd, homeOrAbove) : null
+        return shell(c, [bare('-c'), bare('--'), ...args], { ...at, sent: true, cwd: top ?? at.cwd }, given, say)
+      }
     }
     if (SHELLS.has(name)) return shell(c, rest, at, given, say)
     if (name === 'eval') {

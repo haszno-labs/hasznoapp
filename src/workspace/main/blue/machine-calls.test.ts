@@ -544,10 +544,21 @@ test('the owner sees and tells the agents without BLUE asking; a busy panel is t
 
 test('with the switch off the view and the owner\'s calls are refused', { skip }, (t) => rig(t, false, async (r) => {
   await r.call('blue.machine', false, false)
-  for (const [channel, ...args] of [['blue.machineView'], ['blue.machineRead', ONE.id], ['blue.machineSay', ONE.id, 'x'], ['blue.machineInterrupt', ONE.id], ['blue.machineShow', ONE.id]] as const) {
+  for (const [channel, ...args] of [['blue.machineView'], ['blue.machineRead', ONE.id], ['blue.machineChat', ONE.id], ['blue.machineSay', ONE.id, 'x'], ['blue.machineInterrupt', ONE.id], ['blue.machineShow', ONE.id], ['blue.machineChoice', ONE.id], ['blue.machineChoose', ONE.id, '1', 'x']] as const) {
     await assert.rejects(r.call(channel, ...args), /kapcsold be/, channel)
   }
   assert.equal(r.calls.length, 0)
+}))
+
+test('the owner reads the conversation of a panel in this window, without the phone', { skip }, (t) => rig(t, false, async (r) => {
+  const session = 'aaaaaaaa-1111-4222-8333-444444444444', put = (file: string, text: string): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text) }
+  put(path.join(r.box, '.claude/sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: session, startedAt: Date.now() }))
+  put(path.join(r.box, '.claude/projects/-tmp-bolt', `${session}.jsonl`), `${JSON.stringify({ type: 'user', uuid: 'u-1', message: { role: 'user', content: 'Kész?' } })}\n`)
+  r.knobs.agents = [agent(1, { pid: process.pid }), agent(2)]
+  assert.deepEqual(await r.call('blue.machineChat', ONE.id), { source: 'record', items: [{ id: 'u-1', kind: 'owner', text: 'Kész?' }] })
+  assert.equal((await r.call<{ source: string }>('blue.machineChat', 'tmux:default:%2')).source, 'screen')
+  await assert.rejects(r.call('blue.machineChat', ONE.id, '../x'), /korábbi/)
+  await assert.rejects(r.call('blue.machineChat', 'tmux:default:%9'), /bezárult/)
 }))
 
 const ASKS = { id: 'tmux:default:%2', title: 'Agent 2', where: 'a:0.2 titkos', kind: 'question' as const, text: 'Kék legyen?' }
@@ -581,6 +592,45 @@ test('with both switches the phone sees the panels and their question, and its a
 }))
 
 const WANTS = { id: 'tmux:default:%2', title: 'Agent 2', where: 'a:0.2 titkos', kind: 'permission' as const, text: 'Do you want to run this command?' }
+
+test('the owner answers a permission prompt in the window: whole, by its options, and only while the same words stand there', { skip }, (t) => rig(t, false, async (r) => {
+  type Offered = { id: string; text: string; options: { key: string; label: string }[] }
+  const text = `${CHOICE.text}\n1. Yes\n2. No`
+  r.knobs.choice = { ...CHOICE, text }
+  r.knobs.waiting = [WANTS, { ...ASKS, id: ONE.id }]
+  const list = await r.call<{ id: string; choice?: Offered }[]>('blue.waiting')
+  const shown = await r.call<Offered>('blue.machineChoice', WANTS.id)
+  // The options are the buttons; they do not stand in the text as well. A question in words has none.
+  assert.deepEqual([shown.text, shown.options], [CHOICE.text, CHOICE.options])
+  assert.deepEqual(list.map((w) => w.choice), [shown, undefined])
+  const pick = (key: string, id = shown.id): Promise<void> => r.call('blue.machineChoose', WANTS.id, key, id)
+  await assert.rejects(pick('3'), /nincs ilyen válasz/)
+  await assert.rejects(r.call('blue.machineChoose', ONE.id, '1', shown.id), /már nem vár/)
+  r.knobs.choice = { ...CHOICE, text: text.replace('build', 'src') }
+  await assert.rejects(pick('1'), /már nem vár/)
+  // Not all of it can be read, or a sign in it cannot be seen: nothing is offered.
+  for (const no of [null, { ...CHOICE, text: 'rm -rf \u200dbuild' }]) {
+    r.knobs.choice = no
+    assert.equal(await r.call('blue.machineChoice', WANTS.id), null)
+    await assert.rejects(pick('1'), /már nem vár/)
+  }
+  assert.equal(r.did('choose').length, 0)
+  r.knobs.choice = { ...CHOICE, text }
+  await pick('1')
+  assert.deepEqual(r.did('choose'), [['choose', WANTS.id, '1', text]])
+  // Another agent in the same panel is not the one that was shown.
+  r.knobs.agents = r.knobs.agents.map((a) => ({ ...a, pid: 999 }))
+  await assert.rejects(pick('1'), /már nem vár/)
+  assert.equal(r.did('choose').length, 1)
+}))
+
+test('what auto mode has blocked has only its yes in the window', { skip }, (t) => rig(t, false, async (r) => {
+  r.knobs.choice = { text: 'Run anyway? Auto mode blocked it\nbash release.sh', options: [{ key: '1', label: 'Futtatás most, csak egyszer' }, { key: '2', label: 'Ne fusson le' }], blocked: true }
+  const shown = await r.call<{ id: string; options: { key: string }[] }>('blue.machineChoice', WANTS.id)
+  assert.deepEqual(shown.options.map((o) => o.key), ['1'])
+  await r.call('blue.machineChoose', WANTS.id, '1', shown.id)
+  assert.deepEqual(r.did('choose').map((c) => c[2]), ['1'])
+}))
 
 test('a permission prompt is answered from the phone only with the third switch, whole, once, and while the same words stand there', { skip }, (t) => rig(t, false, async (r) => {
   await r.call('blue.machinePhone', true)
@@ -1105,6 +1155,28 @@ test('`blue phone on` switches nothing on until the owner says yes on the phone;
   assert.equal((await terminal(r, 'POST', '/phone?to=off')).code, 200)
   assert.deepEqual(await on(), [false, false])
   await r.call('blue.phone', false)
+}))
+
+test('a switch asked for goes off the phone at once when it is over, also while nobody has its page open', { skip }, (t) => rig(t, false, async (r) => {
+  await heard(() => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  await phoned(t, r)
+  const asked = (): number => r.phone.state!.asks.length
+  const soon = async (done: () => boolean): Promise<void> => { const from = Date.now(); await heard(done); assert.ok(Date.now() - from < 6000, `${Date.now() - from} ms`) }
+  assert.equal((await terminal(r, 'POST', '/terminal?to=on')).code, 200)
+  await heard(() => asked() === 1)
+  // The next answer tells the app that the page is closed: twenty seconds between two syncs.
+  r.knobs.poll = 20
+  await new Promise((next) => setTimeout(next, 4000))
+  // Decided at the computer.
+  await r.call('blue.machineTerminal', true)
+  await soon(() => asked() === 0)
+  await r.call('blue.machineTerminal', false)
+  r.knobs.skew += 2 * 60_000
+  assert.equal((await terminal(r, 'POST', '/terminal?to=on')).code, 200)
+  await soon(() => asked() === 1)
+  // Run out.
+  r.knobs.skew += 11 * 60_000
+  await soon(() => asked() === 0)
 }))
 
 test('a new key of the same account keeps the notes, the times and the run; the phone keeps its rights only from a working key', { skip }, (t) => rig(t, false, async (r) => {

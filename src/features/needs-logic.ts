@@ -20,8 +20,8 @@ export function installCommand(manager: Manager | null, program: 'tmux' | 'gh'):
 export const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash'
 export const EGO_PAGE = 'https://github.com/opencue/agenticbrowser'
 
-/** signIn: the sign-in page of haszno.com; connect: the key of this computer; ego: the page of ego-browser. */
-export type NeedAction = 'signIn' | 'connect' | 'ego'
+/** signIn: the sign-in page of haszno.com; connect: the key of this computer; ego: the page of ego-browser; server: the guide of the Hasznoserver. */
+export type NeedAction = 'signIn' | 'connect' | 'ego' | 'server'
 export interface NeedRow {
   id: string
   title: string
@@ -41,6 +41,8 @@ export interface NeedsInput {
   haszno: boolean | null
   claude: { version: string | null; signedIn: boolean | null }
   gh: { found: boolean; signedIn: boolean | null }
+  /** An own Hasznoserver is set up. */
+  server: boolean
   ego: boolean
   adapter: { found: boolean; version?: string; installHint: string; loginHint: string }
   ads: AdsInfo
@@ -114,7 +116,9 @@ function extraRows(i: NeedsInput): NeedRow[] {
       : { ...gh, state: i.gh.signedIn === null ? 'unsure' : 'extra', command: 'gh auth login', text: i.gh.signedIn === null ? 'Megvan, de nem derült ki, be vagy-e lépve. Belépni ezzel tudsz:' : 'Megvan, de nem vagy belépve. Ezzel tudsz:' },
     i.ego ? { id: 'ego', title: 'Ügynökböngésző (ego-browser)', state: 'ok', text: 'Megvan.' }
       : { id: 'ego', title: 'Ügynökböngésző (ego-browser)', state: 'extra', text: 'Ebben nyitnak meg az ügynökök weboldalakat. A telepítés lépései az oldalán vannak.', action: { id: 'ego', label: 'Telepítési útmutató' } },
-    adsRow(i)
+    adsRow(i),
+    i.server ? { id: 'server', title: 'Hasznoserver', state: 'ok', text: 'Be van állítva: a blue test ott futtat, ha elérhető.' }
+      : { id: 'server', title: 'Hasznoserver', state: 'ok', text: 'Nincs beállítva. Nélküle a tesztek ezen a gépen futnak, hacsak ki nem kapcsoltad.', action: { id: 'server', label: 'Saját szerver beállítása' } }
   ]
 }
 

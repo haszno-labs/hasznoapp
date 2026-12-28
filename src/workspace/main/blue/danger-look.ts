@@ -3,7 +3,7 @@
 import { LOST, UNCHECKED, WATCH } from '../../approvals'
 import { allowed } from './auto-allow'
 import { judge } from './danger-rules'
-import { CANNOT, GRAVITY, MORE, NOT_ALL, SAYS, type Says } from './danger-words'
+import { CANNOT, GRAVE, GRAVITY, MORE, NOT_ALL, SAYS, type Says } from './danger-words'
 
 export type Row = { label: string; value: string }
 /** stamp: how the file stood when it was read. */
@@ -12,6 +12,8 @@ export interface Looked {
   rows: Row[]
   /** An agent, too, asks its owner before it. */
   stops: boolean
+  /** …also when the owner lets BLUE lead without asking. */
+  grave: boolean
   /** The files it takes its commands from. */
   scripts: Script[]
   /** What in it is the owner's to decide though nothing is lost (auto-rules.ts), for „Automata mód”. */
@@ -64,9 +66,9 @@ const kept = (command: string): string => /\bclean\b/.test(command) ? command.sp
  *  whether something was not understood in it. losses: keys and what is sent out are not asked about. long: of a row, in characters. */
 export function look(command: string, folder: string, o: { until?: number; tell?: (now: Looked, unread: boolean) => void; losses?: boolean; long?: number; /** The project's own checks count by their name (own-check.ts). */ checks?: boolean } = {}): Looked {
   const until = o.until ?? Infinity
-  const { found, unread: unknown, scripts, rest, parts, owners, stands, told } = judge(command, folder, until - (o.checks ? 100 : 400), o.checks)
+  const { found, unread: unknown, scripts, rest, parts, wrapped, owners, stands, told } = judge(command, folder, until - (o.checks ? 100 : 400), o.checks)
   let unread = unknown
-  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })), owners, stands: [...stands].map(([path, stamp]) => ({ path, stamp })) })
+  const now = (more = false): Looked => ({ rows: rowsOf(found, unread || more, o.long ?? LONG), stops: [...found].some((w) => SAYS[w].stops), grave: [...found].some((w) => GRAVE.has(w)), scripts: [...scripts].map(([path, stamp]) => ({ path, stamp })), owners, stands: [...stands].map(([path, stamp]) => ({ path, stamp })) })
   o.tell?.(now(true), unread)
   /** null: nothing; undefined: there was no time left. */
   const ask = (text: string, more: Partial<Settings> = {}): string | null | undefined => {
@@ -88,6 +90,11 @@ export function look(command: string, folder: string, o: { until?: number; tell?
   if (first && /^(?:secret|network)\./.test(first)) take(first)
   // The folder itself is gone, or cannot be read.
   if (first?.startsWith('cwd.')) unread = true
+  for (const inner of wrapped) {
+    const rule = o.losses ? null : ask(kept(inner))
+    if (rule && /^(?:secret|network)\./.test(rule)) take(rule)
+    if (rest) take(ask(inner, { secrets: false }) ?? ask(inner, { secrets: false, allDeletes: true }), true)
+  }
   if (rest) {
     // Its own settings lie in the home folder: whoever touches that is asked about once more, as a shell of its own.
     const again = (text: string, more: Partial<Settings>): string | null | undefined => {

@@ -14,6 +14,7 @@ import { createExtras } from './blue/extras'
 import { readJson, writeJson } from './blue/memory'
 import { createStage } from './blue/stage'
 import { installChanges } from './changes'
+import { installCredits } from './credits'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
 import { allowCheck, allowRequest } from './permissions'
 import { installPreview } from './preview'
@@ -94,6 +95,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
   const usage = installUsage(main, terminals.claudeUsage)
+  const credits = installCredits(main, { get: haszno.get, openPage: (p) => ctx.navigate(ctx.appOrigin + p), onAccountChange: ctx.onAccountChange, onPageLoad: (listener) => {
+    const page = ctx.getWindow()?.webContents
+    page?.on('did-navigate', listener)
+    return () => void page?.removeListener('did-navigate', listener)
+  } })
   installChanges(main, repos)
   installRaces(main, repos, terminals.start)
   const extras = createExtras(main, path.join(userDataDir, 'blue'), {
@@ -147,11 +153,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     const w = new BrowserWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Haszno munkaterület', icon: path.join(ctx.assetsDir, 'icon.png'),
-      backgroundColor: '#0a0a0a', autoHideMenuBar: true, show: false,
+      backgroundColor: '#1f1e1d', autoHideMenuBar: true, show: false,
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin'
         ? { trafficLightPosition: { x: 12, y: 12 } }
-        : { titleBarOverlay: { height: 36, color: '#171717', symbolColor: '#fafafa' } }),
+        : { titleBarOverlay: { height: 36, color: '#1a1918', symbolColor: '#fafafa' } }),
       webPreferences: {
         contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false,
         partition: 'workspace', preload: path.join(__dirname, '..', 'preload.js')
@@ -162,7 +168,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     // The page picks the theme (look.ts); the strip of the window buttons follows it.
     if (process.platform !== 'darwin') w.webContents.on('did-change-theme-color', (_e, color) => {
       const light = color?.toLowerCase() === '#e9e9e9'
-      w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#171717', symbolColor: light ? '#171717' : '#fafafa' })
+      w.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#1a1918', symbolColor: light ? '#171717' : '#fafafa' })
     })
     const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => !w.isDestroyed() && wc === w.webContents && isMainFrame
     w.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
@@ -185,5 +191,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     void w.loadFile(page, at ? { hash: at } : undefined)
     extras.reopen()
   }
-  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
+  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: () => win && !win.isDestroyed() ? win : null, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { credits.dispose(); blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
 }

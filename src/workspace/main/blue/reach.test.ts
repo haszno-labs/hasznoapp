@@ -107,6 +107,14 @@ test('a change through the generic call is high risk and shown whole, method and
   assert.equal(isApiChange('haszno_api_call', {}), true)
 })
 
+test('putting and moving things on the Vászon runs without a yes, taking off does not', () => {
+  for (const name of ['haszno_canvas_put', 'haszno_canvas_change']) {
+    assert.equal(savesDraft(draft(name), { kind: 'note', text: 'Terv' }), true, name)
+    assert.equal(savesDraft(tool(name), {}), false, name)
+  }
+  assert.equal(savesDraft(draft('haszno_canvas_remove'), { id: 1 }), false)
+})
+
 test('only the listed draft saves run without a yes', () => {
   for (const name of ['haszno_webshop_apply_theme_patch', 'haszno_webshop_add_section', 'haszno_webshop_reorder_sections', 'haszno_webshop_duplicate_page', 'haszno_webshop_undo', 'haszno_webshop_blog_save', 'haszno_blog_save']) {
     assert.equal(savesDraft(draft(name), { baseVersion: 7 }, mine), true, name)

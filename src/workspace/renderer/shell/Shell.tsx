@@ -6,19 +6,21 @@ import { api } from '../api'
 import { ArtifactsPage } from '../artifacts/ArtifactsPage'
 import { BlueMark } from '../blue/BlueMark'
 import { BluePage } from '../blue/BluePage'
+import { Btn } from '../blue/parts'
 import { Changes, DiffPane } from '../changes/Changes'
 import { Preview } from '../preview/Preview'
 import { RaceDialog } from '../race/RaceDialog'
 import { Races } from '../race/Races'
 import { TerminalSplit } from '../terminal/TerminalSplit'
 import { TerminalView } from '../terminal/TerminalView'
+import { CreditStatus } from '../usage/CreditStatus'
 import { UsageStatus } from '../usage/UsageStatus'
 import { FilePanel, FileView } from './FilePanel'
 import { HasznoProjects, useHasznoProjects } from './HasznoProjects'
 import { Palette } from './Palette'
 import { AgentMark, Sidebar } from './Sidebar'
 import { KIND_LABEL, emptyTabs, tabReducer, type PaletteItem, type Tab } from './model'
-import { Button, IconButton, Modal, cx, errorText } from './ui'
+import { IconButton, Modal, cx, errorText } from './ui'
 
 const KINDS: TerminalKind[] = ['claude', 'codex', 'shell']
 type Dialog = { type: 'create'; project: Project; name: string } | { type: 'remove'; worktree: Worktree; changes: number | null }
@@ -320,12 +322,12 @@ export function Shell() {
     </header>
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
-        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8"><BlueMark className="text-identity-fg" /></IconButton>
-        <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8"><Layers /></IconButton>
-        <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8"><Files /></IconButton>
-        <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8"><Trophy /></IconButton>
-        <IconButton label="Ugrás (Ctrl+K)" onClick={() => setPalette(true)} className="size-8"><Search /></IconButton>
-        <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-8"><PanelLeft /></IconButton>
+        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8! rounded-xl!"><BlueMark className="text-identity-fg" /></IconButton>
+        <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8! rounded-xl!"><Layers /></IconButton>
+        <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8! rounded-xl!"><Files /></IconButton>
+        <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8! rounded-xl!"><Trophy /></IconButton>
+        <IconButton label="Ugrás (Ctrl+K)" onClick={() => setPalette(true)} className="size-8! rounded-xl!"><Search /></IconButton>
+        <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-8! rounded-xl!"><PanelLeft /></IconButton>
       </nav>
       {/* A small window has no room for the list next to the preview. */}
       {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
@@ -339,7 +341,7 @@ export function Shell() {
         onRemoveLosers={(race) => void askRemoveLosers(race)} onForget={(race) => void updateRaces(race.projectId, () => api.races.forget(race.id))} />}
       <main className={cx('flex min-w-0 flex-1 flex-col bg-background', page !== 'work' && 'hidden')}>
         {projects?.length === 0 ? <Empty title="Adj hozzá egy projektet" text="Válassz egy mappát, amelyben git van. Minden feladat külön worktree-ben, vagyis külön munkapéldányban futhat, így az ügynökök nem zavarják egymást.">
-          <Button primary onClick={() => void addProject()}><FolderPlus />Projekt hozzáadása</Button>
+          <Btn primary onClick={() => void addProject()}><FolderPlus />Projekt hozzáadása</Btn>
           <HasznoProjects {...haszno} empty /></Empty>
           : worktree && <>
             <div className="flex h-10 shrink-0 items-stretch border-b border-border bg-card">
@@ -360,7 +362,7 @@ export function Shell() {
             </div>
             {showFile && file && (file.diff ? <DiffPane worktreeId={worktree.id} rel={file.rel} version={version} /> : <FileView worktreeId={worktree.id} rel={file.rel} line={file.line} />)}
             {here.length === 0 && !file && <Empty title={worktree.branch} text="Indíts itt egy ügynököt vagy egy sima terminált.">
-              {KINDS.map((k) => <Button key={k} primary={k === 'claude'} onClick={() => void openTerminal(k)}>{k === 'shell' ? <SquareTerminal /> : null}{KIND_LABEL[k]}</Button>)}</Empty>}
+              {KINDS.map((k) => <Btn key={k} primary={k === 'claude'} onClick={() => void openTerminal(k)}>{k === 'shell' ? <SquareTerminal /> : null}{KIND_LABEL[k]}</Btn>)}</Empty>}
           </>}
         {/* Every open terminal stays mounted, so switching back is instant and full-screen programs keep their picture. */}
         <div className={cx('relative min-h-0 flex-1 bg-terminal', (showFile || !activeTab) && 'hidden')}>
@@ -382,33 +384,35 @@ export function Shell() {
       {right === 'preview' && page === 'work' && worktree && <Preview key={worktree.id} terminals={terminals.filter((t) => t.worktreeId === worktree.id)} url={previews[worktree.id] ?? null} hidden={modal} agent={!!agent}
         onUrl={(url) => setPreviews({ ...previews, [worktree.id]: url })} onSend={tellAgent} onClose={() => setRight(null)} onError={fail} />}
     </div>
-    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-border px-2 text-xs text-muted-foreground">
+    {/* With little room the number of changes goes first and the branch is cut: the usage, the credits and the terminals stay whole. */}
+    <footer className="flex h-7 shrink-0 items-center gap-1.5 border-t border-border px-2 text-xs text-muted-foreground">
       <UsageStatus version={version} />
-      <span className="ml-auto flex items-center gap-1.5 truncate">{worktree && <><GitBranch className="size-3.5 shrink-0" /><span className="max-w-72 truncate">{worktree.branch}</span>{!!worktree.changes && <span>· {worktree.changes} módosítás</span>}</>}</span>
-      <span className="flex shrink-0 items-center gap-1.5 pr-1" title="Futó terminálok"><SquareTerminal className="size-3.5" />{terminals.filter((t) => t.running).length} fut</span>
+      <CreditStatus version={version} />
+      <span className="ml-auto flex min-w-0 items-center gap-1.5 pl-3">{worktree && <><GitBranch aria-hidden className="size-3.5 shrink-0" /><span className="max-w-72 min-w-0 truncate" title={worktree.branch}>{worktree.branch}</span>{!!worktree.changes && <span className="shrink-0 max-[1000px]:hidden">· {worktree.changes} módosítás</span>}</>}</span>
+      <span className="flex shrink-0 items-center gap-1.5 pr-1 pl-2 tabular-nums" title="Futó terminálok"><SquareTerminal aria-hidden className="size-3.5" />{terminals.filter((t) => t.running).length} fut</span>
     </footer>
-    {error && <div role="alert" className="fixed bottom-11 left-14 z-40 flex max-w-md items-start gap-3 rounded-lg bg-popover p-3.5 shadow-floating">
+    {error && <div role="alert" className="fixed bottom-11 left-14 z-40 flex max-w-md items-start gap-3 rounded-2xl bg-popover p-4 shadow-floating motion-safe:animate-rise">
       <span className="flex-1 select-text">{error}</span><button type="button" aria-label="Üzenet bezárása" onClick={() => setError('')}><X className="size-4 text-muted-foreground" /></button></div>}
     {palette && <Palette projects={projects ?? []} worktrees={all} actions={actions} currentProject={project} busy={running} onRun={run} onClose={() => setPalette(false)} />}
-    {dialog?.type === 'create' && <Modal label="Új worktree" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(440px,92vw)]">
+    {dialog?.type === 'create' && <Modal label="Új worktree" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(440px,92vw)] rounded-2xl!">
       <form className="p-5" onSubmit={(e) => { e.preventDefault(); if (dialog.name.trim() && !busy) void create(dialog.project, dialog.name) }}>
         <h2 className="text-base font-semibold">Új worktree · {dialog.project.name}</h2>
         <p className="mt-1 mb-4 text-muted-foreground">Új ág az alapágból, külön mappában.</p>
-        <input autoFocus value={dialog.name} onChange={(e) => setDialog({ ...dialog, name: e.target.value })} placeholder="például: uj-fooldal" aria-label="Az ág neve" className="h-9 w-full rounded-md bg-background px-3 ring-1 ring-input outline-none focus:ring-ring" />
-        <div className="mt-5 flex justify-end gap-2"><Button disabled={busy} onClick={() => setDialog(null)}>Mégse</Button><Button type="submit" primary disabled={busy || !dialog.name.trim()}>{busy ? 'Létrehozás…' : 'Létrehozás'}</Button></div>
+        <input autoFocus value={dialog.name} onChange={(e) => setDialog({ ...dialog, name: e.target.value })} placeholder="például: uj-fooldal" aria-label="Az ág neve" className="h-11 w-full rounded-xl bg-background px-3.5 text-sm ring-1 ring-input outline-none focus:ring-2 focus:ring-identity" />
+        <div className="mt-5 flex justify-end gap-2"><Btn disabled={busy} onClick={() => setDialog(null)}>Mégse</Btn><Btn type="submit" primary disabled={busy || !dialog.name.trim()}>{busy ? 'Létrehozás…' : 'Létrehozás'}</Btn></div>
       </form></Modal>}
-    {dialog?.type === 'remove' && <Modal label="Worktree törlése" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)]">
+    {dialog?.type === 'remove' && <Modal label="Worktree törlése" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)] rounded-2xl!">
       <div className="p-5">
         <h2 className="text-base font-semibold break-words">Törlöd ezt: {dialog.worktree.branch}?</h2>
         <p className="mt-2 text-muted-foreground">A mappája törlődik a gépről, az ág és a commitok megmaradnak.</p>
-        {!!dialog.changes && <p role="alert" className="mt-3 rounded-md bg-destructive/15 p-3 text-destructive">{dialog.changes} nem commitolt módosítás van benne. Ezek végleg elvesznek.</p>}
-        <div className="mt-5 flex justify-end gap-2"><Button autoFocus disabled={busy} onClick={() => setDialog(null)}>Mégse</Button>
-          <Button danger disabled={busy || dialog.changes === null} onClick={() => void remove(dialog.worktree, !!dialog.changes)}>{dialog.changes === null ? 'Ellenőrzés…' : busy ? 'Törlés…' : dialog.changes ? 'Törlés a módosításokkal' : 'Törlés'}</Button></div>
+        {!!dialog.changes && <p role="alert" className="mt-3 rounded-xl bg-pill-bad p-3 text-destructive">{dialog.changes} nem commitolt módosítás van benne. Ezek végleg elvesznek.</p>}
+        <div className="mt-5 flex justify-end gap-2"><Btn autoFocus disabled={busy} onClick={() => setDialog(null)}>Mégse</Btn>
+          <Btn danger disabled={busy || dialog.changes === null} onClick={() => void remove(dialog.worktree, !!dialog.changes)}>{dialog.changes === null ? 'Ellenőrzés…' : busy ? 'Törlés…' : dialog.changes ? 'Törlés a módosításokkal' : 'Törlés'}</Btn></div>
       </div></Modal>}
     {dialog?.type === 'race' && <RaceDialog projectName={dialog.project.name} busy={busy} onStart={(goal, kinds) => void startRace(dialog.project, goal, kinds)} onClose={() => { if (!busy) setDialog(null) }} />}
-    {dialog?.type === 'confirm' && <Modal label={dialog.title} onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)]">
+    {dialog?.type === 'confirm' && <Modal label={dialog.title} onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)] rounded-2xl!">
       <div className="p-5"><h2 className="text-base font-semibold">{dialog.title}</h2><p className="mt-2 text-muted-foreground [overflow-wrap:anywhere]">{dialog.text}</p>
-        <div className="mt-5 flex justify-end gap-2"><Button autoFocus disabled={busy} onClick={() => setDialog(null)}>Mégse</Button><Button danger disabled={busy} onClick={() => void confirm(dialog.run)}>{dialog.label}</Button></div></div></Modal>}
+        <div className="mt-5 flex justify-end gap-2"><Btn autoFocus disabled={busy} onClick={() => setDialog(null)}>Mégse</Btn><Btn danger disabled={busy} onClick={() => void confirm(dialog.run)}>{dialog.label}</Btn></div></div></Modal>}
   </div>
 }
 
