@@ -1,14 +1,17 @@
 // "Idővonal": the days backwards, on each what happened in which conversation and who did it.
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, ListChecks, MessageSquare, Save, Search, type LucideIcon } from 'lucide-react'
+import { ChevronRight, ListChecks, MessageSquare, Save, Search, type LucideIcon } from 'lucide-react'
 import { runTitle } from '../../timed-drafts'
 import type { BlueHistoryHit, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
+import { StandPill, StandSign } from './Agents'
 import { COLUMN } from './Conversation'
+import { Rows } from './marks'
 import { otherHits } from './notes'
 import { clock, day, outcome } from './model'
 import { Btn, Flags, TopBar } from './parts'
+import { currentStand, endedStand } from './stands'
 import { timeline, type Happening, type Talk } from './timelineDays'
 
 const ICON: Record<Happening['kind'], LucideIcon> = { save: Save, message: MessageSquare, step: ListChecks }
@@ -36,12 +39,12 @@ export function Timeline({ state, query, setQuery, onCurrent, onPast, onSettings
           </label>
           <p role="status" className={found ? 'sr-only' : 'mt-4 text-muted-foreground [overflow-wrap:anywhere]'}>{!query.trim() ? '' : found ? `${found} találat` : `Nincs találat erre: ${query.trim()}`}</p>
           {days.map((d) => <section key={d.key} aria-labelledby={`day-${d.key}`} className="mt-6">
-            <h2 id={`day-${d.key}`} className="sticky top-0 z-10 bg-background py-2 text-sm font-semibold first-letter:uppercase">{d.label}</h2>
-            <ul className="ml-1.5 border-l border-input">{d.talks.map((t) => <TalkItem key={t.run.id} talk={t} searching={!!query.trim()} onOpen={() => t.current ? onCurrent() : onPast(t.run.id)} />)}</ul>
+            <h2 id={`day-${d.key}`} className="sticky top-0 z-10 bg-background px-1 py-2 text-sm font-semibold text-muted-foreground first-letter:uppercase">{d.label}</h2>
+            <Rows><ul className="divide-y divide-border">{d.talks.map((t) => <TalkItem key={t.run.id} talk={t} searching={!!query.trim()} onOpen={() => t.current ? onCurrent() : onPast(t.run.id)} />)}</ul></Rows>
           </section>)}
           {more.length > 0 && <section aria-labelledby="history-hits" className="mt-6">
-            <h2 id="history-hits" className="py-2 text-sm font-semibold">Korábbi beszélgetések</h2>
-            <ul className="divide-y divide-border">{more.map((h) => <HistoryHit key={h.id} hit={h} onOpen={opens(h.id)} />)}</ul>
+            <h2 id="history-hits" className="px-1 py-2 text-sm font-semibold text-muted-foreground">Korábbi beszélgetések</h2>
+            <Rows><ul className="divide-y divide-border">{more.map((h) => <HistoryHit key={h.id} hit={h} onOpen={opens(h.id)} />)}</ul></Rows>
           </section>}
           <p className="mt-8 text-xs text-muted-foreground">A mostani és a legutóbbi 20 beszélgetés látszik; a keresés a régebbiekben is néz.</p>
         </>}
@@ -63,14 +66,17 @@ function useHistory(query: string): BlueHistoryHit[] {
   return words && got.words === words ? got.hits : []
 }
 
+/** The first line of a row, the whole of which opens the conversation. */
+const HEAD = 'flex min-h-13 w-full items-center gap-3 px-4 py-2.5 text-left'
+
 function HistoryHit({ hit, onOpen }: { hit: BlueHistoryHit; onOpen: (() => void) | null }) {
-  const head = <span className="min-w-0 flex-1"><span dir="auto" className="line-clamp-2 text-[15px] leading-6 font-medium">{hit.goal}</span>
-    <span className="block text-xs text-muted-foreground">{day(hit.at)}</span></span>
-  return <li className="py-2 [overflow-wrap:anywhere]">
-    {onOpen ? <button type="button" onClick={onOpen} className="group -mx-2 flex min-h-11 w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-1 text-left hover:bg-secondary">
-      {head}<ArrowRight aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" /><span className="sr-only">Beszélgetés megnyitása</span>
-    </button> : <div className="flex min-h-11 items-start py-1">{head}</div>}
-    {hit.extracts.map((text, i) => <p key={i} dir="auto" className="mt-1 line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground select-text">{text}</p>)}
+  const head = <><span dir="auto" className="line-clamp-2 min-w-0 flex-1 text-read leading-5.5 font-medium">{hit.goal}</span>
+    <time dateTime={hit.at} className="shrink-0 text-xs text-muted-foreground tabular-nums">{day(hit.at)}</time></>
+  return <li className="[overflow-wrap:anywhere]">
+    {onOpen ? <button type="button" onClick={onOpen} className={cx(HEAD, 'hover:bg-secondary/60')}>
+      {head}<ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" /><span className="sr-only">Beszélgetés megnyitása</span>
+    </button> : <div className={HEAD}>{head}</div>}
+    {hit.extracts.length > 0 && <div className="flex flex-col gap-1 px-4 pb-3">{hit.extracts.map((text, i) => <p key={i} dir="auto" className="line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground select-text">{text}</p>)}</div>}
   </li>
 }
 
@@ -80,26 +86,30 @@ function TalkItem({ talk, searching, onOpen }: { talk: Talk; searching: boolean;
   // While searching every hit is shown.
   const hidden = all || searching ? 0 : Math.max(0, events.length - SHOWN)
   const running = talk.current && run.state === 'running'
-  return <li className="relative pb-5 pl-5 motion-safe:animate-rise">
-    <span aria-hidden className={cx('absolute top-[18px] -left-[4.5px] size-2 rounded-full', running ? 'bg-identity motion-safe:animate-pulse' : run.state === 'finished' ? 'bg-ok' : 'bg-muted-foreground')} />
-    <button type="button" onClick={onOpen} className="group -mx-2 flex min-h-11 w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-2 text-left hover:bg-secondary">
+  const stand = running ? currentStand(run, 'working') : endedStand(run)
+  const summary = talk.last && run.summary
+  return <li className="motion-safe:animate-rise">
+    <button type="button" onClick={onOpen} className={cx(HEAD, 'hover:bg-secondary/60')}>
       <span className="min-w-0 flex-1">
-        <span dir="auto" className="line-clamp-2 text-read leading-6 font-medium [overflow-wrap:anywhere]">{runTitle(run)}</span>
-        <span className="block text-xs text-muted-foreground">{clock(talk.at)} · {running ? 'Most dolgozik' : outcome(run)}</span>
+        <span dir="auto" className="line-clamp-2 text-read leading-5.5 font-medium [overflow-wrap:anywhere]">{runTitle(run)}</span>
+        {stand.tone ? <StandPill stand={stand} className="mt-0.5" /> : <span aria-hidden className="block text-xs text-muted-foreground">{running ? 'Most dolgozik' : outcome(run)}</span>}
       </span>
-      <ArrowRight aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" /><span className="sr-only">Beszélgetés megnyitása</span>
+      <time dateTime={talk.at} className="shrink-0 text-xs text-muted-foreground tabular-nums">{clock(talk.at)}</time>
+      <StandSign stand={stand} /><span className="sr-only">Beszélgetés megnyitása</span>
     </button>
-    {talk.last && run.summary && <p dir="auto" className="mt-1 line-clamp-3 text-sm whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{run.summary}</p>}
-    {hidden > 0 && <Btn quiet onClick={() => setAll(true)} className="-ml-3 text-xs">Még {hidden} korábbi esemény</Btn>}
-    {events.length > 0 && <ol className="mt-2 flex flex-col gap-2 text-xs">{events.slice(hidden).map((e) => {
-      const Icon = ICON[e.kind]
-      return <li key={e.key} className="flex gap-2.5">
-        <Icon aria-hidden className={cx('mt-0.5 size-3.5 shrink-0', e.kind === 'save' ? 'text-brand' : 'text-muted-foreground')} />
-        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          <p className="flex gap-3"><span dir="auto" className="min-w-0 flex-1 truncate font-medium">{e.who}</span>{e.kind !== 'step' && <time dateTime={e.at} className="shrink-0 text-muted-foreground">{clock(e.at)}</time>}</p>
-          <p dir="auto" className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-muted-foreground select-text">{e.text}</p>
-        </div>
-      </li>
-    })}</ol>}
+    {(summary || events.length > 0) && <div className="flex flex-col gap-2 px-4 pb-4">
+      {summary && <p dir="auto" className="line-clamp-3 text-sm whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{summary}</p>}
+      {hidden > 0 && <Btn quiet onClick={() => setAll(true)} className="-ml-3 w-fit text-xs">Még {hidden} korábbi esemény</Btn>}
+      {events.length > 0 && <ol className="flex flex-col gap-2.5 text-xs">{events.slice(hidden).map((e) => {
+        const Icon = ICON[e.kind]
+        return <li key={e.key} className="flex gap-2.5">
+          <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <p className="flex gap-3"><span dir="auto" className="min-w-0 flex-1 truncate font-medium">{e.who}</span>{e.kind !== 'step' && <time dateTime={e.at} className="shrink-0 text-muted-foreground tabular-nums">{clock(e.at)}</time>}</p>
+            <p dir="auto" className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-muted-foreground select-text">{e.text}</p>
+          </div>
+        </li>
+      })}</ol>}
+    </div>}
   </li>
 }
