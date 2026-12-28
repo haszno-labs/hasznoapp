@@ -35,6 +35,7 @@ function Account({ u, mode, open, now, onToggle }: { u: ProviderUsage; mode: Mod
     <AgentMark kind={u.provider} large />
     <span className="min-w-0 truncate text-sm font-medium">{NAME[u.provider]}{u.plan && <span className="font-normal text-muted-foreground"> · {capital(u.plan)}</span>}</span>
     <span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground tabular-nums">
+      {open && state !== 'ok' && u.measuredAt && <span className="text-xs">Mérve: {whenText(u.measuredAt, now)}</span>}
       {state === 'limited' ? <Pill tone="bad" icon={<TriangleAlert aria-hidden />}>{STATE_TEXT.limited}</Pill> : state !== 'ok' ? <span className="text-xs">{STATE_TEXT[state]}</span>
         : open ? u.measuredAt && <span className="text-xs">Mérve: {whenText(u.measuredAt, now)}</span> : w && shownText(w, mode)}
       {onToggle && <ChevronRight aria-hidden className={cx('size-4 motion-safe:transition-transform', open && 'rotate-90')} />}

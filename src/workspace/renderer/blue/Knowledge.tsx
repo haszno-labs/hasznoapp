@@ -84,7 +84,7 @@ function Rules({ list, onError }: { list: BlueRule[]; onError: OnError }) {
           {r.action === 'message' && <p className="mt-1 text-busy">{MESSAGE_FREE}</p>}
           <p className="mt-0.5 text-muted-foreground">Eddig {r.used} alkalommal használta · lejár: {day(r.until)}</p>
         </div>
-        <div className={ROW_TOOLS}><IconBtn label={`Törlés: ${ruleText(r)}, ${r.folder}`} onClick={() => void api.blue.ruleRemove(r.id).then(() => heading.current?.focus(), onError)}><Trash2 /></IconBtn></div>
+        <div className="flex shrink-0 items-center"><IconBtn label={`Törlés: ${ruleText(r)}, ${r.folder}`} onClick={() => void api.blue.ruleRemove(r.id).then(() => heading.current?.focus(), onError)}><Trash2 /></IconBtn></div>
       </li>
     })}</ul></Rows>
       : <p className="mt-3 text-muted-foreground">Nincs ilyen: BLUE mindenre rákérdez, amire kell.</p>}

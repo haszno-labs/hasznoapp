@@ -11,6 +11,7 @@ import { Rows } from './marks'
 import { otherHits } from './notes'
 import { clock, day, outcome } from './model'
 import { Btn, Flags, TopBar } from './parts'
+import { moodOf, type Mood } from './BlueMark'
 import { currentStand, endedStand } from './stands'
 import { timeline, type Happening, type Talk } from './timelineDays'
 
@@ -40,7 +41,7 @@ export function Timeline({ state, query, setQuery, onCurrent, onPast, onSettings
           <p role="status" className={found ? 'sr-only' : 'mt-4 text-muted-foreground [overflow-wrap:anywhere]'}>{!query.trim() ? '' : found ? `${found} találat` : `Nincs találat erre: ${query.trim()}`}</p>
           {days.map((d) => <section key={d.key} aria-labelledby={`day-${d.key}`} className="mt-6">
             <h2 id={`day-${d.key}`} className="sticky top-0 z-10 bg-background px-1 py-2 text-sm font-semibold text-muted-foreground first-letter:uppercase">{d.label}</h2>
-            <Rows><ul className="divide-y divide-border">{d.talks.map((t) => <TalkItem key={t.run.id} talk={t} searching={!!query.trim()} onOpen={() => t.current ? onCurrent() : onPast(t.run.id)} />)}</ul></Rows>
+            <Rows><ul className="divide-y divide-border">{d.talks.map((t) => <TalkItem key={t.run.id} talk={t} mood={moodOf(state)} searching={!!query.trim()} onOpen={() => t.current ? onCurrent() : onPast(t.run.id)} />)}</ul></Rows>
           </section>)}
           {more.length > 0 && <section aria-labelledby="history-hits" className="mt-6">
             <h2 id="history-hits" className="px-1 py-2 text-sm font-semibold text-muted-foreground">Korábbi beszélgetések</h2>
@@ -80,19 +81,19 @@ function HistoryHit({ hit, onOpen }: { hit: BlueHistoryHit; onOpen: (() => void)
   </li>
 }
 
-function TalkItem({ talk, searching, onOpen }: { talk: Talk; searching: boolean; onOpen: () => void }) {
+function TalkItem({ talk, mood, searching, onOpen }: { talk: Talk; mood: Mood; searching: boolean; onOpen: () => void }) {
   const [all, setAll] = useState(false)
   const { run, events } = talk
   // While searching every hit is shown.
   const hidden = all || searching ? 0 : Math.max(0, events.length - SHOWN)
   const running = talk.current && run.state === 'running'
-  const stand = running ? currentStand(run, 'working') : endedStand(run)
+  const stand = running ? currentStand(run, mood) : endedStand(run)
   const summary = talk.last && run.summary
   return <li className="motion-safe:animate-rise">
     <button type="button" onClick={onOpen} className={cx(HEAD, 'hover:bg-secondary/60')}>
       <span className="min-w-0 flex-1">
         <span dir="auto" className="line-clamp-2 text-read leading-5.5 font-medium [overflow-wrap:anywhere]">{runTitle(run)}</span>
-        {stand.tone ? <StandPill stand={stand} className="mt-0.5" /> : <span aria-hidden className="block text-xs text-muted-foreground">{running ? 'Most dolgozik' : outcome(run)}</span>}
+        {stand.tone ? <StandPill stand={stand} className="mt-0.5" /> : <span aria-hidden className="block text-xs text-muted-foreground">{running ? stand.sign === 'working' ? 'Most dolgozik' : stand.word : outcome(run)}</span>}
       </span>
       <time dateTime={talk.at} className="shrink-0 text-xs text-muted-foreground tabular-nums">{clock(talk.at)}</time>
       <StandSign stand={stand} /><span className="sr-only">Beszélgetés megnyitása</span>

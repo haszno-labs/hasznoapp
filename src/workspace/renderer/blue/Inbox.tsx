@@ -1,5 +1,5 @@
 // What waits for the owner outside the current conversation: other agents' questions, and "Ma" on the first screen.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, History, Lightbulb, MessageCircleQuestion, Smartphone, SquareArrowOutUpRight, X, type LucideIcon } from 'lucide-react'
 import { spentLine } from '../../spent'
 import type { BlueState, BlueSuggestion, BlueWaiting } from '../../types'
@@ -32,7 +32,10 @@ export function useWaiting(on: boolean): BlueWaiting[] {
 export function Waiting({ list, onError }: { list: BlueWaiting[]; onError: OnError }) {
   /** undefined: the owner has not opened or closed any. */
   const [open, setOpen] = useState<string | null>()
-  const shown = open !== undefined && (open === null || list.some((w) => w.id === open)) ? open : list.find((w) => w.choice)?.id
+  const first = useRef<string>(undefined)
+  const shown = open !== undefined && (open === null || list.some((w) => w.id === open)) ? open : (list.find((w) => w.id === first.current && w.choice) ?? list.find((w) => w.choice))?.id
+  // The one that is read stays: another that comes before it does not take its place.
+  useEffect(() => { first.current = shown ?? undefined })
   return <Rows><ul className="divide-y divide-border">{list.map((w) => {
     const opened = w.id === shown
     const jump = (): void => void api.blue.showWaiting(w.id).catch(onError)

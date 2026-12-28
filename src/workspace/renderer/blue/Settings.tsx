@@ -172,8 +172,8 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
         points={['A fiók miatt nem kérdez, a beszélgetésben megírja, melyikre váltott és miért.',
           state.machineFree
             ? 'A „Kérdezés nélkül irányíthat” is be van kapcsolva, így az ügynök indítását sem kell jóváhagynod. Tervnél, más cue-profilnál, telefonos üzenet és bolti adat után továbbra is kérdez.'
-            : 'Az ügynök indítását így is te hagyod jóvá. Ha azt sem szeretnéd, kapcsold be fent a „Kérdezés nélkül irányíthat” kapcsolót is.']}
-        more="Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik."
+            : 'Az ügynök indítását így is te hagyod jóvá. Ha azt sem szeretnéd, kapcsold be fent a „Kérdezés nélkül irányíthat” kapcsolót is.',
+          'Belépni, fiókot hozzáadni, törölni vagy az alapértelmezettet átállítani nem tud. A mostani Haszno-kulcshoz tartozik.']}
         on={state.machineAccounts} disabled={!state.account} onChange={(on) => void api.blue.machineAccounts(on).catch(onError)} />
       <Setting icon={<MessageCircleQuestion />} name="Válaszol az ügynökök kérdéseire" line="Ha egy ügynököd kérdez, és egy percig nem felelsz neki, BLUE válaszol helyetted a céljaid szerint."
         points={['Ami a te döntésed (pénz, kulcs, fiók, törlés, éles kiadás, ügyfélnek küldött üzenet, engedélykérés), vagy amiben nem biztos, arra nem felel: arról értesítést kapsz itt, és ha a telefonos elérés be van kapcsolva, a telefonodon is.',
@@ -183,8 +183,8 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
       </Setting>
       <Setting icon={<Terminal />} name="Terminált is használhat" line="BLUE látja a sima terminálablakaidat is, a tmuxban és ebben az appban, és parancsot futtathat a gépeden, ha a feladathoz kell."
         points={['Minden parancsot előbb te olvasol el és hagysz jóvá, akkor is, ha a „Kérdezés nélkül irányíthat” be van kapcsolva. Ezen csak az Automata mód enged.',
-          'Ha a telefonról is irányíthatja a gépet, ott is jóváhagyhatod.']}
-        more="A parancs külön panelben fut, a te ablakaidba BLUE nem ír. A következő beszélgetéstől él, a kikapcsolás azonnal."
+          'Ha a telefonról is irányíthatja a gépet, ott is jóváhagyhatod.',
+          'A parancs külön panelben fut, a te ablakaidba BLUE nem ír. A következő beszélgetéstől él, a kikapcsolás azonnal.']}
         on={state.machineTerminal} onChange={(on) => void api.blue.machineTerminal(on).catch(onError)} />
       <Setting icon={<Zap />} name="Automata mód" line="BLUE nem vár rád ott, ahol az app maga is végignézte a parancsot, és nem talált benne semmit, ami a te döntésed."
         points={['Tesztet futtat, fájlt néz, commitol, a munkaágba behozza a main frissítéseit, és egyszeri igennel felel a többi ügynök ilyen engedélykérésére, akkor is, ha BLUE épp nem dolgozik.',
@@ -201,8 +201,8 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
         points={['Amit a gépen kezdtél el, annak a kéréseire is válaszolhatsz a telefonról.',
           'Minden üzenetet, indítást, megállítást és bezárást te hagysz jóvá, a telefonon is, hacsak az Automata mód nincs bekapcsolva.',
           { lead: 'Mit mutat a telefon?', text: 'A kért műveletet (a BLUE által írt szöveget és mappát), és azt, hány ügynök dolgozik, pihen vagy vár rád, melyik mióta fut és milyen programmal; amelyik épp dolgozik, azt onnan egyenként le is állíthatod. A nevüket és a kérdésüket csak az alábbi kapcsolóval.' },
-          'Engedélykérésre csak a gépnél válaszolhatsz.']}
-        more="Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik."
+          'Engedélykérésre csak a gépnél válaszolhatsz.',
+          'Miután BLUE ilyen futásban a gépen dolgozott, a válaszait csak a gépnél olvashatod, hacsak alább nem engeded. A mostani Haszno-kulcshoz tartozik.']}
         on={state.machinePhone} disabled={!state.account} onChange={(on) => void api.blue.machinePhone(on).catch(onError)} />
       <Setting icon={<MessageCircle />} name="A telefonon BLUE válaszai is olvashatók" line="Csak az előző kapcsolóval együtt működik. Bekapcsolva a telefonon is látod, min dolgozott BLUE a gépen."
         points={[{ lead: 'Mit látsz a telefonon?', text: 'BLUE üzeneteit, összefoglalóját és az ügynökei nevét, miután a gépen dolgozott, és a böngészőről küldött képeit is, továbbá a gép többi ügynökének nevét, projektjét, a képernyőjük utolsó sorát (min dolgoznak) és a kérdéseiket, amelyekre onnan válaszolni is tudsz, és közvetlenül is írhatsz nekik. A legutóbbi lépéseknél azt is, mi ment be és mi jött ki, rövidítve.' },

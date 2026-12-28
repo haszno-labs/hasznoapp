@@ -94,7 +94,7 @@ function Full({ state, pastId, onNew, screen, onMachine, onWork, working, onTime
   return <>
     <header className="flex shrink-0 flex-wrap items-center gap-x-2.5 py-1 pr-2 pl-5">
       <BlueMark className="size-6 shrink-0" />
-      <span className="min-w-0 flex-1 text-lg leading-11 font-semibold tracking-tight">BLUE</span>
+      <span className="flex-1 text-lg leading-11 font-semibold tracking-tight">BLUE</span>
       {/* In the drawer it goes under the name, beside the button that closes there is no room. */}
       <Btn onClick={onNew} className={cx('text-sm', close ? 'order-last mb-1 -ml-3 w-full' : 'px-3!')}><Plus aria-hidden />Új beszélgetés</Btn>
       {close}

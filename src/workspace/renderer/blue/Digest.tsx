@@ -38,7 +38,7 @@ export function Digest({ state, parts, onCurrent, onPast, onAgent, onKnowledge, 
       <ul>{part.items.map((item, i) => {
         const open = opens(item), Icon = ICON[item.kind], waits = part.key === 'waiting'
         const row = <><Icon aria-hidden className={cx('size-4.5 shrink-0', item.kind === 'failed' ? 'text-destructive' : waits ? 'text-identity-fg' : 'text-muted-foreground')} />
-          <span dir="auto" className="min-w-0 flex-1">{item.text}</span>{waits && <Pill tone="wait">{part.title}</Pill>}</>
+          <span dir="auto" className="min-w-0 flex-1">{item.text}</span>{waits && <Pill tone={item.kind === 'failed' ? 'bad' : 'wait'}>{part.title}</Pill>}</>
         return <li key={`${item.kind}-${item.id}-${i}`} className="border-t border-border">
           {open ? <button type="button" onClick={open} className={`group ${line} hover:bg-secondary`}>{row}
             <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />

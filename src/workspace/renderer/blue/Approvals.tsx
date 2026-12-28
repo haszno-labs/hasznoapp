@@ -51,7 +51,7 @@ export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { s
         </fieldset>
         <p role="status" className="sr-only">{log ? `${list.length} bejegyzés` : 'Betöltés…'}</p>
         {log && !list.length && <p className="mt-6 text-muted-foreground">{log.list.length ? 'Ilyen válaszod nincs a naplóban.' : 'Még üres. Ha BLUE kérdez tőled valamit, itt marad nyoma.'}</p>}
-        {days.map((d) => <section key={d[0]!.id} className="mt-6">
+        {days.map((d) => <section key={day(d[0]!.at)} className="mt-6">
           <h2 className="px-1 pb-2 text-sm font-semibold text-muted-foreground">{day(d[0]!.at)}</h2>
           <Rows><ol className="divide-y divide-border">{d.map((a) => <li key={a.id}><Entry a={a} open={talk(a.run)} /></li>)}</ol></Rows>
         </section>)}

@@ -112,13 +112,15 @@ function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'st
     if (shown) for (const r of of) items.push(<Row key={r.id} row={r} current={r.id === selected} calling={calling.includes(r.id)} onOpen={(from) => openCard(r.id, from)} />)
   }
 
+  const trouble = error && <p role="alert" className={cx('rounded-lg bg-destructive/15 px-3 py-2 text-destructive [overflow-wrap:anywhere]', selected && view ? 'm-2 shrink-0' : 'mb-3')}>{error}{view && ` A lista ekkori: ${clock(view.at)}.`}</p>
   return <div className="@container flex min-h-0 flex-1 flex-col">
+    {selected && view && trouble}
     <p role="status" className="sr-only">{view ? `${waiting ? `${waiting} ügynök vár rád.` : ''} ${view.collisions.length ? 'Van, ahol ketten dolgoznak ugyanazon.' : ''}` : ''}</p>
     <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
       {/* Beside an open conversation a narrow column; where there is no room for both, the conversation alone. */}
       <div ref={list} className={cx('min-h-0 min-w-0 overflow-x-hidden overflow-y-auto', selected && view ? 'hidden w-72 shrink-0 border-r border-border @3xl:block @5xl:w-80' : 'flex-1')}>
         <div className={cx(COLUMN, '@container py-3', selected && 'px-2!')}>
-          {error && <p role="alert" className="mb-3 rounded-lg bg-destructive/15 px-3 py-2 text-destructive [overflow-wrap:anywhere]">{error}{view && ` Az alábbi lista ekkori: ${clock(view.at)}.`}</p>}
+          {!(selected && view) && trouble}
           {!view ? !error && <>
             <p role="status" className="sr-only">Körülnézek a gépeden…</p>
             <div aria-hidden>{Array.from({ length: 6 }, (_, i) => <div key={i} className="flex min-h-16 items-center gap-3 px-3">

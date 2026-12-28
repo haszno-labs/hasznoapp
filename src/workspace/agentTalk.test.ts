@@ -130,3 +130,11 @@ test('each file once with the sum of its lines, and nothing claimed that is not 
   assert.deepEqual(filesOf({ tools: [tool('Write', 'a.ts', { added: 2, removed: 0, input: 'egy\nkettő' })], cut: false }).files[0], { key: 'a.ts', name: 'a.ts', lines: { added: 2, removed: 0 }, texts: ['+egy\n+kettő'], short: false })
   assert.equal(filesOf({ tools: [edit('a.ts', file, 12, 1)], cut: false }).files[0]!.short, true)
 })
+
+test('pages with nothing to show are not walked again after the next look', () => {
+  const look = chat([said('a', 'owner'), said('b', 'agent')], { more: true, before: 'm2' })
+  const back = withEarlier(look, 'm2', chat([], { more: true, before: 'm1' }))
+  assert.equal(joined(back, structuredClone(look), true), back)
+  const more = joined(back, chat([said('a', 'owner'), said('b', 'agent'), said('c', 'agent')], { more: true, before: 'm2' }), true)
+  assert.deepEqual([more.before, ids(more)], ['m1', 'a b c'])
+})

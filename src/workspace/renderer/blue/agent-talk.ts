@@ -29,6 +29,8 @@ export function joined(kept: BlueChat | null, next: BlueChat, atEnd: boolean): B
   const ids = new Set(items.map((i) => i.id)), first = items.find((i) => known.has(i.id))
   // Nothing in common: it has begun another conversation.
   const above = first ? kept.items.slice(0, kept.items.indexOf(known.get(first.id)!)).filter((i) => !ids.has(i.id)) : []
+  // It begins where the kept one does: how far back was looked already stays, also over pages with nothing to show.
+  if (!above.length && first && first.id === kept.items[0]?.id && kept.more) return alike(kept.items, items) ? kept : { ...kept, items }
   if (!above.length || (atEnd && above.length + items.length > KEPT)) {
     return alike(kept.items, items) && kept.more === next.more && kept.before === next.before ? kept : { ...next, items }
   }

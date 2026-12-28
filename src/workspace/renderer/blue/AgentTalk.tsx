@@ -54,7 +54,7 @@ export function useTalk({ id, kind }: BlueMachineRow): Talk {
 
 /** Follows the newest lines only while the reader is at the end; earlier ones that come in above move nothing. A class, because only
  *  getSnapshotBeforeUpdate sees where things were just before they change. */
-class Reading extends Component<{ chat: BlueChat; atEnd: RefObject<boolean>; children: ReactNode }, object, { fromEnd: number; atEnd: boolean; above: boolean } | null> {
+class Reading extends Component<{ chat: BlueChat; /** What stands at the end changes with it too. */ state: string; atEnd: RefObject<boolean>; children: ReactNode }, object, { fromEnd: number; atEnd: boolean; above: boolean } | null> {
   private box = createRef<HTMLDivElement>()
   private sizes: ResizeObserver | null = null
 
@@ -70,9 +70,9 @@ class Reading extends Component<{ chat: BlueChat; atEnd: RefObject<boolean>; chi
   }
   componentWillUnmount(): void { this.sizes?.disconnect(); this.props.atEnd.current = true }
 
-  getSnapshotBeforeUpdate({ chat }: { chat: BlueChat }): { fromEnd: number; atEnd: boolean; above: boolean } | null {
+  getSnapshotBeforeUpdate({ chat, state }: { chat: BlueChat; state: string }): { fromEnd: number; atEnd: boolean; above: boolean } | null {
     const el = this.box.current, first = chat.items[0]?.id, { items } = this.props.chat
-    if (!el || chat.items === items) return null
+    if (!el || (chat.items === items && state === this.props.state)) return null
     this.look()
     return { fromEnd: el.scrollHeight - el.scrollTop, atEnd: this.props.atEnd.current, above: items[0]?.id !== first && items.some((i) => i.id === first) }
   }
@@ -121,7 +121,7 @@ export const AgentTalk = memo(function AgentTalk({ chat, state, earlier, load, a
   const plan = useMemo(() => live ? planNow(items) : null, [items, live])
   const turns = useMemo(() => turnsOf(items, !live, !!chat.more), [items, live, chat.more])
   const days = daysOf(rows), steps = now.filter((t) => !askedOf(t) && !(plan && planOf(t)))
-  return <Reading chat={chat} atEnd={atEnd}><div className={cx(COLUMN, 'flex flex-col gap-4 py-5')}>
+  return <Reading chat={chat} state={state} atEnd={atEnd}><div className={cx(COLUMN, 'flex flex-col gap-4 py-5')}>
     {chat.more && <div className="flex flex-col items-center text-center text-xs text-muted-foreground">
       {earlier === 'failed' && <p role="alert" className="text-destructive">A korábbi üzeneteket most nem sikerült elolvasni.</p>}
       {/* Not disabled while it loads: the focus would be lost. */}
