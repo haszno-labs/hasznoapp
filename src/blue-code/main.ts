@@ -6,14 +6,22 @@ import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
-import type { CodeScreen } from '../workspace/main/blue/control'
+import type { CodePast, CodeScreen } from '../workspace/main/blue/control'
+import { brainWords } from '../workspace/brain'
+import { fold } from '../workspace/renderer/shell/model'
 import { badge } from './brand'
 import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
 import { allOf, createCounter, follow, shownAt } from './counter'
 import { createEditor, createKeys, type Key } from './editor'
 import { closingRow, swarmRows, swarms, useRows } from './swarm'
-import { bold, cyan, dim, fit, oneLine, plain, STILL, width } from './text'
-import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, paper, placeholder, settled, statusRow, withFolder, workRow, type Item } from './view'
+import { changeRows, changesIn, pullIn, pullRows } from './changes'
+import { askedFile, fileRows, filesFor, filesIn, named, withoutSigns } from './files'
+import { brainFrom, brainRows } from './model'
+import { followRows, panelFolder, panelRows, placeOf, tellPanel } from './panel'
+import { createTyped, pastRows, when } from './past'
+import { createBell, titleOf } from './signal'
+import { bold, cyan, dim, fit, oneLine, STILL, width } from './text'
+import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, offered, offers, paper, placeholder, settled, statusRow, withFolder, workRow, type Item } from './view'
 
 // Set only to run this file; the programs started from here must not get it.
 delete process.env.ELECTRON_RUN_AS_NODE
@@ -115,12 +123,52 @@ let busyOutside = false, leaving = false
 /** When the last program started from here ended. */
 let outsideOver = 0
 let stopAt = 0, breakAt = 0
-const editor = createEditor()
+const typedBefore = createTyped(socketPath ? path.join(path.dirname(socketPath), 'code-typed.jsonl') : null)
+const editor = createEditor(typedBefore.all())
+const remember = (text: string): void => { editor.remember(text); typedBefore.add(text) }
+/** The agent whose panel is shown, and to whom what is typed goes. rows: undefined until the first look. */
+let watched: {
+  id: string; name: string; rows: string[] | null | undefined; gone: boolean
+  /** Its panel was away and came back under another name: another agent may work there now. When Enter was last pressed since, 0: not yet; null: it is the same. */
+  other: number | null
+} | null = null
+/** A second Enter so soon is a key held down, not a yes. */
+const SURE_MS = 1000
+/** Whom the text in the box is for. It changes by a key of the owner's only, never by itself: else words meant for one would go to another. */
+const addressee = (): string | null => watched?.id ?? null
+/** What could not be sent goes back into the box, but only where it still is for the same one. */
+function giveBack(text: string, to: string | null): void {
+  if (addressee() === to && !editor.text()) return editor.set(text)
+  editor.remember(text)
+  tellNote('Az el nem küldött üzeneted a ↑ alatt van.')
+}
+let pressed = -Infinity
+/** null: the terminal does not tell whether its window has the keyboard. */
+let looked: boolean | null = null
+const rings = createBell()
+let title = ''
+/** An old console prints these instead. */
+const TITLES = !/^(?:linux|dumb)?$/.test(process.env.TERM ?? '')
+/** The files of the folder, read when the first @ is typed and again when it is an old list. */
+let files: { folder: string; at: number; list: string[] } | null = null, reading = false
+const FILES_MS = 20_000
+/** Names chosen from that list: only their @ is taken away before they are sent. */
+const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
-let under: 'list' | 'keys' | 'no room' | '' = ''
+let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
+function fileChoices(): string[] {
+  const asked = menu && !watched && !/^[/!]/.test(editor.text()) ? askedFile(editor.before()) : null
+  if (asked === null) return []
+  const folder = folderNow(), have = files?.folder === folder ? files : null
+  if (!reading && (!have || Date.now() - have.at > FILES_MS)) {
+    reading = true
+    void filesIn(folder).catch(() => []).then((list) => { files = { folder, at: Date.now(), list }; reading = false; draw() })
+  }
+  return have ? filesFor(have.list, asked) : []
+}
 const waiting: string[] = []
 const say = (...rows: string[]): void => { waiting.push(...rows) }
 const tellNote = (text: string): void => say('', ...note(text, columns() - 1)), tellFault = (text: string): void => say('', ...fault(text, columns() - 1))
@@ -159,12 +207,15 @@ function draw(): void {
   let left = room - keep - (framed ? 2 : 0)
   if (tell && tell.until < now) tell = null
   const shown = screen?.swarm && screen.run ? { ...screen, swarm: shownAt(counter, screen.run, screen.swarm, now) } : screen
-  const list = choices(), lacks = lacking(editor.text())
-  under = left < 1 ? 'no room' : list.length ? 'list' : keysShown ? 'keys' : ''
-  const below = under === 'no room' ? [] : under === 'list' ? menuRows(list, chosen, cols, Math.min(left, 8)) : under === 'keys' ? keyRows(cols, left)
+  const list = choices(), found = list.length ? [] : fileChoices(), lacks = lacking(editor.text()), next = offers(screen), at = next.indexOf(editor.text())
+  const agent = watched && screen?.agents.find((a) => a.id === watched!.id)
+  under = left < 1 ? 'no room' : list.length ? 'list' : found.length ? 'files' : keysShown ? 'keys' : ''
+  const below = under === 'no room' ? [] : under === 'list' ? menuRows(list, chosen, cols, Math.min(left, 8)) : under === 'files' ? fileRows(found, chosen, cols, Math.min(left, 8)) : under === 'keys' ? keyRows(cols, left)
     : tell ? [cyan(fit(tell.text, cols))]
       : lacks ? [dim(fit(`/${lacks.name} ${lacks.hint}: ${lacks.what}`, cols))]
-        : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols)) : statusRow(shown, away, cols)]
+        : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols))
+          : watched ? dim(fit(!agent ? 'Esc: vissza BLUE-hoz' : editor.text() ? `Enter: üzenet neki: ${watched.name}` : 'Esc: vissza BLUE-hoz · élőben látod', cols))
+            : at >= 0 && next.length > 1 && !watched ? dim(fit(`Enter: küldés · Tab: másik javaslat (${at + 1}/${next.length})`, cols)) : statusRow(shown, away, cols)]
   left -= below.length
   let above: string[] = []
   const passing = sending ? ['', dim(fit(`▌  ${oneLine(sending)}`, cols))] : []
@@ -196,11 +247,12 @@ function draw(): void {
     // What waits for the owner's yes goes before everything else that moves.
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length
     above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing].slice(-rest) : []), ...asks, ...work]
-    const agents = swarms(shown) ? swarmRows(shown, cols, Math.min(left - above.length - 2, 16), now) : agentRows(screen, cols, Math.min(left - above.length - 2, 10))
+    if (watched && left - above.length > 3) above.push('', ...(agent ? watched.rows === undefined ? [] : followRows(agent, watched.rows, cols, left - above.length - 2) : [dim(fit(`${watched.name} most nem látszik a gépen.`, cols))]))
+    const agents = watched ? [] : swarms(shown) ? swarmRows(shown, cols, Math.min(left - above.length - 2, 16), now) : agentRows(screen, cols, Math.min(left - above.length - 2, 10))
     if (agents.length) above.push('', ...agents)
   } else if (left > 1) above = passing
   if (framed && left > above.length) above.push('')
-  const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : placeholder(screen), away)
+  const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : watched ? `Írj neki: ${watched.name}` : next.length && !sending ? offered(next[0]!, boxRoom(cols, framed) - 1) : placeholder(screen), away)
   paint(over, [...above, ...field.rows, ...below], { row: above.length + (framed ? 1 : 0) + box.row - from, column: field.x + box.column })
 }
 
@@ -236,9 +288,30 @@ async function look(anew = false): Promise<void> {
       screen = JSON.parse(await call('GET', '/screen')) as CodeScreen
       away = false
       heed(screen)
-    } catch { away = true } finally { looking = null }
+      signal(screen)
+      await watch(screen)
+    } catch { away = true; signal(null) } finally { looking = null }
     draw()
   })())
+}
+/** For whoever looks at another window by now. */
+function signal(s: CodeScreen | null): void {
+  if (busyOutside || leaving) return
+  const next = titleOf(s, away)
+  if (TITLES && next !== title) out.write(`\x1b]2;${title = next}\x07`)
+  if (s && rings(s, Date.now(), looked, pressed)) out.write('\x07')
+}
+/** The panel that is followed, with every look. */
+async function watch(s: CodeScreen): Promise<void> {
+  const f = watched, place = f && placeOf(f.id)
+  if (!f || !place) return
+  const a = s.agents.find((x) => x.id === f.id)
+  if (!a) { f.gone = true; return }
+  if (f.gone && oneLine(a.name) !== f.name) f.other = 0
+  f.gone = false
+  f.name = oneLine(a.name)
+  const rows = await panelRows(place)
+  if (watched === f) f.rows = rows
 }
 /** Its name goes into a sentence BLUE reads: one that could add words of its own to it is not told. */
 const odd = (dir: string): boolean => oneLine(dir) !== dir || /[[\]]/.test(dir)
@@ -254,7 +327,7 @@ async function ask(text: string, shown = text): Promise<void> {
   sending = shown
   draw()
   try {
-    const words = withFolder(text, mark === told ? null : folder)
+    const words = withFolder(withoutSigns(text, picked, folder ? '' : here === homedir() ? '~/' : ''), mark === told ? null : folder)
     sent.set(oneLine(words), shown)
     await call('POST', '/ask', words)
     await look(true)
@@ -264,7 +337,7 @@ async function ask(text: string, shown = text): Promise<void> {
     sending = null
     tellFault(why(err))
     // Not lost: it can be sent again.
-    if (!editor.text()) editor.set(shown)
+    giveBack(shown, null)
   }
   draw()
 }
@@ -302,31 +375,99 @@ async function outside(command: string): Promise<void> {
   if (code !== 0) tellNote(typeof code === 'number' ? `Kilépési kód: ${code}` : code)
   draw()
 }
-/** The end of what stands on the panel of an agent; tmux is asked here, with the owner's own rights. */
-async function agentScreen(n: number): Promise<void> {
-  const a = screen?.agents[n - 1], m = /^tmux:([\w.-]{1,80}):(%\d{1,9})$/.exec(a?.id ?? '')
-  if (!a) return void tellFault(`Nincs ${n}. ügynök. /agents: az összes.`)
-  if (!m) return void tellNote(`${oneLine(a.name)}: a képernyője csak a Haszno appban látszik.`)
-  const text = await new Promise<string | null>((done) => { execFile('tmux', ['-L', m[1]!, 'capture-pane', '-p', '-J', '-t', m[2]!], { timeout: 5000, maxBuffer: 1 << 20 }, (err, s) => done(err ? null : s)) })
-  if (text === null) return void tellFault('Az ügynök képernyője most nem olvasható.')
-  const rows = plain(text).trimEnd().split('\n').slice(-Math.max(8, (out.rows || 24) - 8))
-  say('', `${badge(oneLine(a.name))} ${bold(fit(oneLine(a.name), columns() - 4))}`, ...rows.map((r) => `${cyan('▏')} ${dim(fit(r, columns() - 4))}`))
+/** The agent of that number, with its panel. Says why when there is none. */
+function agentAt(n: number): { name: string; id: string; place: NonNullable<ReturnType<typeof placeOf>> } | null {
+  const a = screen?.agents[n - 1], place = placeOf(a?.id ?? null)
+  if (!a) tellFault(`Nincs ${n}. ügynök. /agents: az összes.`)
+  else if (!place) tellNote(`${oneLine(a.name)}: a képernyője csak a Haszno appban látszik.`)
+  return a && place ? { name: oneLine(a.name), id: a.id!, place } : null
+}
+async function followAgent(n: number): Promise<void> {
+  const a = agentAt(n)
+  if (!a) return
+  watched = { id: a.id, name: a.name, rows: undefined, gone: false, other: null }
+  await look(true)
+}
+async function tellAgent(id: string, name: string, text: string): Promise<void> {
+  sending = text
+  draw()
+  const { fault, arrived } = await tellPanel(id, text).catch(() => ({ fault: 'Az üzenet nem ment el.', arrived: false }))
+  sending = null
+  if (fault) { tellFault(`${name}: ${fault}`); if (arrived === false) giveBack(text, id) } else say('', `${cyan('→')}  ${bold(fit(`${name}: ${oneLine(text)}`, columns() - 4))}`)
+  await look(true)
+}
+async function changes(n: number | null): Promise<void> {
+  const a = n === null ? null : agentAt(n)
+  if (n !== null && !a) return
+  const folder = a ? await panelFolder(a.place) : folderNow()
+  if (!folder) return tellFault('Nem látszik, melyik mappában dolgozik.')
+  hint('Megnézem…', 20_000)
+  draw()
+  // GitHub is asked beside it: the changes do not wait for its answer.
+  const pull = pullIn(folder).then((p) => p ? pullRows(p, columns() - 1, a ? a.name : tilde(folder)) : null, () => [dim(fit('A pull requestet nem tudtam megnézni: ehhez a gh program kell, bejelentkezve.', columns() - 1))])
+  try {
+    const found = await changesIn(folder)
+    if (!found) { tell = null; return tellNote(`${tilde(folder)}: ez a mappa nincs gitben, ezért nem látszik, mi változott.`) }
+    say('', ...changeRows(found, columns() - 1, `Változások · ${a ? a.name : tilde(folder)}`))
+    draw()
+    const rows = await pull
+    // It may come after something else was asked for.
+    if (rows) say('', ...rows)
+  } catch (err) { tellFault(/unsafe git config/.test(String(err)) ? 'Ennek a mappának a git-beállításai saját programot futtatnának, ezért nem néztem bele.' : 'A git most nem válaszolt. Próbáld újra.') }
+  tell = null
+}
+async function earlier(rest: string): Promise<void> {
+  try {
+    const list = JSON.parse(await call('GET', '/past')) as CodePast[]
+    if (!list.length) return tellNote('Még nincs korábbi beszélgetésed.')
+    if (!rest) return say('', ...pastRows(list, columns() - 1))
+    const one = /^\d{1,3}$/.test(rest) ? list[Number(rest) - 1] : undefined
+    if (!one) return tellNote(`Így: /korabbi 1. Most ${list.length} van.`)
+    const messages = JSON.parse(await call('GET', `/past?run=${encodeURIComponent(one.id)}`)) as CodeScreen['messages'], cols = columns() - 1
+    const line = (t: string): string => dim(fit(`── ${t} ${'─'.repeat(cols)}`, cols).replace(/…$/, '─'))
+    const items = itemsOf({ run: one.id, state: one.state, shop: null, messages: messages.slice(-FIRST), steps: [], agents: [], asks: [], context: null }, cols, Date.now())
+    say('', line(when(one.at)), ...(messages.length > FIRST ? ['', ...note(`Az utolsó ${FIRST} üzenet; a többi a Haszno appban van.`, cols)] : []), ...paper(items, cols, Date.now()), '', line('eddig tartott'))
+  } catch (err) { tellFault(why(err)) }
+}
+async function model(rest: string): Promise<void> {
+  const brain = screen?.brain
+  if (!brain) return tellNote('A modell innen most nem látszik. Az appban BLUE beállításaiban választhatod ki.')
+  if (!rest) return say('', ...brainRows(brain, columns() - 1))
+  const next = brainFrom(rest, brain.next)
+  if (!next) { tellFault(`Ezt nem ismerem: ${rest}`); return say(...brainRows(brain, columns() - 1)) }
+  try {
+    await call('POST', '/brain', `${next.model} ${next.effort}`)
+    tellNote(`A következő beszélgetéstől: ${brainWords(next)}.${screen?.run ? ' A mostani azzal megy tovább, amivel elindult.' : ''}`)
+    await look(true)
+  } catch (err) { tellFault(why(err)) }
 }
 
 async function submit(text: string): Promise<void> {
-  editor.remember(text)
+  remember(text)
   editor.set('')
   if (text.startsWith('!') && text.length > 1) return outside(text.slice(1))
   if (sending && !/^\/(?!claude|plan)/.test(text)) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
   const m = /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
-  if (!m) return ask(text)
-  switch (m[1]) {
+  const to = watched && screen?.agents.find((a) => a.id === watched!.id)
+  if (!m && watched && !to) { editor.set(text); hint(`${watched.name} most nem látszik, ezért nem ment el. Esc: vissza BLUE-hoz`, 6000); return draw() }
+  if (!m && to && watched?.other != null) {
+    const now = Date.now(), before = watched.other
+    watched.other = now
+    if (!before || now - before < SURE_MS) { editor.set(text); hint(`Itt most más dolgozik: ${watched.name}. Ha neki szánod, még egy Enter.`, 6000); return draw() }
+    watched.other = null
+  }
+  if (!m) return to ? tellAgent(to.id!, oneLine(to.name), text) : ask(text)
+  const n = /^\d{1,3}$/.test(rest) ? Number(rest) : null
+  switch (fold(m[1]!)) {
     case 'help': say('', ...helpRows(columns() - 1)); break
     case 'exit': case 'quit': return bye()
     case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; afterStep = false; break
     case 'stop': return stop()
     case 'status': case 'agents': if (screen?.agents.length) say('', ...agentRows(screen, columns() - 1, 1000)); else tellNote('Most egy ügynök sincs nyitva.'); break
-    case 'agent': if (/^\d{1,3}$/.test(rest)) await agentScreen(Number(rest)); else tellNote('Így: /agent 2'); break
+    case 'agent': if (n !== null) await followAgent(n); else tellNote('Így: /agent 2'); break
+    case 'valtozasok': case 'diff': if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
+    case 'korabbi': case 'resume': case 'history': await earlier(rest); break
+    case 'modell': case 'model': await model(rest); break
     case 'tokenek': case 'tokens': case 'usage': case 'cost':
       if (screen?.swarm) say('', ...useRows(screen, columns() - 1))
       else tellNote(!screen?.run ? 'Még nincs beszélgetés, így nincs mit számolni.' : 'A tokenek most nem ismertek: vagy még olvasom őket, vagy a Haszno app régebbi ennél. Próbáld újra egy perc múlva.')
@@ -345,13 +486,31 @@ async function submit(text: string): Promise<void> {
 
 function press(key: Key): void {
   if (busyOutside) return
-  const now = Date.now()
+  if ('name' in key && (key.name === 'looked' || key.name === 'left it')) { looked = key.name === 'looked'; return }
+  const now = pressed = Date.now()
   // Only two in a row stop BLUE.
   if (!('name' in key) || key.name !== 'esc') stopAt = 0
-  const list = under === 'list' ? choices() : [], asked = keysShown
+  const list = under === 'list' ? choices() : [], found = under === 'files' ? fileChoices() : [], asked = keysShown
   keysShown = false
   // It only closes what is open, and is not the first of the two that stop BLUE.
   if ('name' in key && key.name === 'esc' && (list.length || asked)) { stopAt = 0; menu = false; if (list.length) editor.set(''); return draw() }
+  if (found.length && 'name' in key) {
+    if (key.name === 'esc') { stopAt = 0; menu = false; return draw() }
+    if (key.name === 'up' || key.name === 'down') { chosen = (chosen + (key.name === 'up' ? found.length - 1 : 1)) % found.length; return draw() }
+    if (key.name === 'tab' || key.name === 'enter') {
+      const file = found[chosen] ?? found[0]!
+      picked.add(file)
+      editor.swap(`@${askedFile(editor.before()) ?? ''}`, `${named(file)} `)
+      chosen = 0
+      return draw()
+    }
+  }
+  if ('name' in key && key.name === 'tab' && !list.length) {
+    // Into the box, not off: the owner reads it there, and may change it.
+    const next = offers(screen), at = next.indexOf(editor.text())
+    if (!watched && next.length && (!editor.text() || at >= 0)) editor.set(next[(at + 1) % next.length]!)
+    return draw()
+  }
   if ('text' in key && key.text === '?' && !editor.text() && under !== 'no room') { keysShown = !asked; return draw() }
   // It was the first letter of a message, not a question about the keys. / and ! are what the panel itself offers.
   if (asked && !('name' in key) && !/^[/!]/.test('text' in key ? key.text : key.paste)) editor.press({ text: '?' })
@@ -373,13 +532,15 @@ function press(key: Key): void {
     if (!text.trim()) return draw()
     void submit(text.trim())
   } else if (key.name === 'esc') {
+    if (watched && !editor.text()) { watched = null; return draw() }
     // What was typed is not lost: ↑ brings it back.
-    if (screen?.state !== 'running' && (editor.text() || screen?.state !== 'waiting')) { editor.remember(editor.text()); editor.set(''); return draw() }
+    if ((watched || screen?.state !== 'running') && (editor.text() || screen?.state !== 'waiting')) { editor.remember(editor.text()); editor.set(''); return draw() }
     if (now - stopAt < 3000) { stopAt = 0; void stop(); return }
     stopAt = now
     hint('Még egy Esc, és BLUE a csapatával leáll.')
   } else if (key.name === 'break') {
     if (editor.text()) editor.set('')
+    else if (watched) watched = null
     else if (now - breakAt < 2000) return bye()
     else { breakAt = now; hint('Kilépéshez nyomj még egy Ctrl+C-t.', 2000) }
   } else if (key.name === 'eof') {
@@ -403,10 +564,13 @@ function enter(): void {
   input.setRawMode(true)
   input.on('data', heard)
   input.resume()
-  out.write('\x1b[?2004h')
+  out.write(`\x1b[?2004h\x1b[?1004h${TITLES ? '\x1b[22;2t' : ''}`)
+  title = ''
 }
 function leave(): void {
-  out.write('\x1b[?2004l\x1b[?25h')
+  // The title goes back to what it was; a terminal that keeps none has an empty one, and its shell writes its own.
+  out.write(`\x1b[?2004l\x1b[?1004l\x1b[?25h${TITLES ? '\x1b]2;\x07\x1b[23;2t' : ''}`)
+  looked = null
   input.off('data', heard)
   input.setRawMode(false)
   input.pause()
@@ -431,14 +595,14 @@ function begin(): void {
   for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, bye)
   // Ctrl+C in a program started from here is for that program. A Mac tells of the program's end first, and of the key after it.
   for (const signal of ['SIGINT', 'SIGQUIT'] as const) process.on(signal, () => { if (!busyOutside && Date.now() - outsideOver > 1000) bye() })
-  process.on('SIGCONT', () => { if (busyOutside || leaving) return; input.setRawMode(false); input.setRawMode(true); out.write('\x1b[?2004h'); resized = true; draw() })
+  process.on('SIGCONT', () => { if (busyOutside || leaving) return; input.setRawMode(false); input.setRawMode(true); out.write('\x1b[?2004h\x1b[?1004h'); resized = true; draw() })
   // The terminal is gone, and no signal said so.
   for (const gone of ['end', 'close', 'error']) input.on(gone, () => process.exit(1))
   process.on('uncaughtException', (err) => { try { leave() } catch { /* the terminal is gone */ } process.stderr.write(`\r\n${err.stack}\n`); process.exit(1) })
   out.on('resize', () => { resized = true; draw() })
   enter()
   draw()
-  const turn = (): void => { void look().finally(() => { setTimeout(turn, !away && busy() ? LOOK_MS : REST_MS) }) }
+  const turn = (): void => { void look().finally(() => { setTimeout(turn, !away && (busy() || watched) ? LOOK_MS : REST_MS) }) }
   turn()
   setInterval(() => { if (busy() || tell || !headed) draw() }, STILL ? 1000 : SPIN_MS)
 }

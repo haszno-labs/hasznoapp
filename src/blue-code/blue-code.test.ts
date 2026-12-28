@@ -140,11 +140,11 @@ test('the signs of BLUE: two columns, one for an agent, none that only a colour 
 })
 
 test('the list of commands: what is typed narrows it, and it ends where the command does', () => {
-  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [9, ['agent', 'agents'], 'stop', [], [], []])
+  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [12, ['agent', 'agents'], 'stop', [], [], []])
   assert.deepEqual([lacking('/plan ')?.name, lacking('/plan'), lacking('/stop ')], ['plan', undefined, undefined])
-  assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  egy ügynök képernyőjének vége'])
+  assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  egy ügynök követése, és üzenet neki'])
   // As many as there is room for, with the marked one among them.
-  const few = bare(menuRows(matching('/'), 8, 60, 3))
+  const few = bare(menuRows(matching('/'), 11, 60, 3))
   assert.deepEqual([few.length, few.at(-1)!.startsWith('▸ /exit')], [3, true])
 })
 
@@ -286,7 +286,7 @@ test('the counter goes up from the old figure and ends at the new one exactly; w
 })
 
 const handlers = (screen: () => CodeScreen, more: Partial<ControlHandlers>): ControlHandlers => ({
-  ask: async () => undefined, status: () => ({ state: 'none', shop: null, summary: null, agents: [], lastToOwner: null }), screen: async () => screen(), stop: async () => undefined,
+  ask: async () => undefined, status: () => ({ state: 'none', shop: null, summary: null, agents: [], lastToOwner: null }), screen: async () => screen(), past: async () => [], talk: async () => null, setBrain: async () => '', stop: async () => undefined,
   phone: () => '', setPhone: async () => '', terminal: () => '', setTerminal: async () => '', logins: () => '', login: async () => '', ...more
 })
 async function until(done: () => boolean, what: () => string): Promise<void> {
