@@ -57,7 +57,7 @@ test('a new agent in a repository stands apart in a work tree of its own, and th
   writeFileSync(path.join(folder, 'uj.txt'), 'x\n')
   assert.match(said(await r.tool('start_machine', { ...START, folder })), /uncommitted changes\. They stay there/)
   const [ask] = await r.asks()
-  assert.match(ask!.why, /nincs commitolva, az ott marad: az új munkafa az utolsó commitból indul/)
+  assert.match(ask!.why, /nincs commitolva, az ott marad, az új munkafába nem kerül be/)
   assert.equal(existsSync(tree), false)
   await yes(t, r, ask!, 1)
   assert.deepEqual(opened(r)[0], { ...START, folder: tree, from: folder })
