@@ -4277,7 +4277,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!day && !due) return
     // Nobody is there to say who pays: nothing begins before the owner has, and they hear of it once.
     if (choose) {
-      if (!heldBack) main.notify(day ? 'A reggeli átnézés még nem indult el' : `Nem indult el: ${due!.schedule.title}`.slice(0, 200), 'Válaszd ki az appban, BLUE oldalán, hogy ezután kinek a Claude-jával dolgozzon.')
+      if (!heldBack) main.notify(day ? 'A reggeli átnézés még nem indult el' : `Nem indult el: ${due!.schedule.title}`.slice(0, 200), 'Válaszd ki az appban, BLUE oldalán, hogy ezután kinek a Claude-jával dolgozzon.', true)
       heldBack = true
       return
     }

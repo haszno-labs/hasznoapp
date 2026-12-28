@@ -120,7 +120,7 @@ esac
   const phone: { state?: PhoneState; acks: { id: string; ok: boolean; error?: string }[]; pictures: { device: string; id: string; mime: string; data: string; caption: string }[]; fetched: string[]; /** Downloads of pictures the app has given up. */ dropped: number; chats: { agent: string; chat: Chat }[]; /** The panels whose chat is open there. */ wanted?: string[] } = { acks: [], pictures: [], fetched: [], dropped: 0, chats: [] }
   /** What went to Haszno's diagnostics, and with which key. */
   const reports: { token: string; events: readonly unknown[] }[] = []
-  const notices: string[] = [], noticed: string[] = []
+  const notices: string[] = [], noticed: string[] = [], away: string[] = []
   /** What BLUE was asked to think over. */
   const thoughts: string[] = []
   const calls: unknown[][] = []
@@ -195,7 +195,7 @@ esac
   const handlers = new Map<string, (...a: unknown[]) => unknown>()
   const main: WorkspaceMainContext = {
     userDataDir: box, handle: (c, fn) => void handlers.set(c, fn), on: () => undefined, send: () => undefined, pickFolder: async () => null,
-    openPath: async () => undefined, trash: async () => undefined, notify: (title, body) => { notices.push(title); noticed.push(body) }, log: () => undefined
+    openPath: async () => undefined, trash: async () => undefined, notify: (title, body, far) => { notices.push(title); noticed.push(body); if (far) away.push(title) }, log: () => undefined
   }
   let commanded = false
   let wanted = 0
@@ -287,7 +287,7 @@ esac
     busy: (asked?: boolean): boolean => blue.busy(asked), wanted: (): number => wanted,
     /** What the app's own window does when the owner loads a settings file. */
     take: (...a: Parameters<typeof blue.take>): Promise<string[]> => blue.take(...a),
-    box, knobs, calls, notices, /** What stood under their titles. */ noticed, thoughts, reports, tool, call, state, phone,
+    box, knobs, calls, notices, /** What stood under their titles. */ noticed, /** The titles that are shown before BLUE's page has been opened, too. */ away, thoughts, reports, tool, call, state, phone,
     /** What stands on the team's panels instead of Claude Code at work, and how it looks after a Down. Null: a normal start. */
     screen(text: string | null, down = text): void {
       for (const [name, t] of [['screen', text], ['screen.down', down]] as const) {

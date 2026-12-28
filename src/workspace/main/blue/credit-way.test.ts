@@ -465,9 +465,9 @@ test('the morning look does not begin while nobody has said who pays, and does a
     await until(t, async () => !(await r.state()).run)
     r.knobs.token = 'masik-fiok-kulcsa'
     const told = (): number => r.notices.filter((n) => n === 'A reggeli átnézés még nem indult el').length
-    // The owner hears of it, once.
+    // The owner hears of it, once, and also where BLUE's page has not been opened since the app started.
     for (let i = 0; i < 3; i++) { await tick(t, 10 * 60_000); await settle() }
-    assert.deepEqual([(await r.state()).run, told()], [null, 1])
+    assert.deepEqual([(await r.state()).run, told(), r.away.includes('A reggeli átnézés még nem indult el')], [null, 1, true])
     await r.call('blue.credits', false)
     await tick(t, 10 * 60_000)
     await until(t, async () => !!(await r.state()).run)
