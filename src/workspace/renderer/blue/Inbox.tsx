@@ -8,6 +8,7 @@ import { cx } from '../shell/ui'
 import { runTitle } from '../../timed-drafts'
 import { changedPages, day, hasChanges, outcome, pageName, PHONE_LINK, type TodayItem } from './model'
 import { Btn, IconBtn, type OnError } from './parts'
+import { Permission } from './Permission'
 
 /** The open questions of the owner's other agents; empty while the whole-computer switch is off. */
 export function useWaiting(on: boolean): BlueWaiting[] {
@@ -25,12 +26,13 @@ export function useWaiting(on: boolean): BlueWaiting[] {
   return list
 }
 
-/** The answer is given in the agent's own window. */
+/** A permission can be given right here when all of it can be read; anything else is answered in the agent's own window. */
 export function Waiting({ list, onError }: { list: BlueWaiting[]; onError: OnError }) {
   return <ul className="divide-y divide-border">{list.map((w) => <li key={w.id} className="px-3 py-2 [overflow-wrap:anywhere]">
     <p dir="auto" className="font-medium">{w.title}</p>
     <p className="text-xs text-muted-foreground">{w.kind === 'permission' ? 'Engedélyt kér' : 'Kérdez'} · {w.where}</p>
-    <p dir="auto" className="mt-1 line-clamp-4 text-xs whitespace-pre-wrap text-muted-foreground select-text">{w.text}</p>
+    {w.choice ? <Permission key={w.choice.id} agent={w.id} choice={w.choice} onError={onError} className="mt-1" />
+      : <p dir="auto" className="mt-1 line-clamp-4 text-xs whitespace-pre-wrap text-muted-foreground select-text">{w.text}</p>}
     <Btn title="A terminálodban előtérbe hozza ezt a panelt" onClick={() => void api.blue.showWaiting(w.id).catch(onError)} quiet className="mt-1 -ml-3 text-identity-fg!">Odaugrom</Btn>
   </li>)}</ul>
 }

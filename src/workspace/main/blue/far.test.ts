@@ -20,6 +20,18 @@ test('a panel goes out as a name and a state; folder, place and panel id stay', 
   assert.doesNotMatch(JSON.stringify(far), /titkos|tmux|%\d/)
 })
 
+test('a question that counts down stays the same question', () => {
+  const left = (s: string): string => `rm -rf build\nClaude Code will automatically block this request in ${s}, to avoid holding up an unattended session`
+  const w = (s: string): BlueWaiting => asks(1, { kind: 'permission', text: left(s) })
+  assert.equal(questionId(w('0:49')), questionId(w('0:09')))
+  assert.equal(choiceId(agent(1), left('0:49')), choiceId(agent(1), left('0:09')))
+  let now = 0
+  const standing = createStanding(() => now)
+  assert.equal(standing([w('1:30')]).length, 0)
+  now = STANDS_MS
+  assert.equal(standing([w('0:30')]).length, 1)
+})
+
 test('an open choice goes out whole with its options, or not as a choice at all', () => {
   const open = { text: 'Fusson?\n1. Igen\n2. Nem', options: [{ key: '1', label: 'Igen' }, { key: '2', label: 'Nem' }] }
   const asked = [asks(1, { kind: 'permission' })]

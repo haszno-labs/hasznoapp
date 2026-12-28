@@ -16,6 +16,11 @@ const TO_WRITE = /^\s*[│|]?\s*(?:[❯›]\s*)?\d+[.)]\s+(?:\[.?\]\s*)?(?:type 
 const CHOSEN = /^\s*[│|]?\s*[❯›]\s*\d+[.)]\s/
 const ASKS = /\(y\/n\)|\[y\/n\]|enter to (?:confirm|select|submit)|space toggle/i
 
+/** Claude Code counts down in its question when nobody answers ("will automatically block this request in 0:49"). */
+const COUNTDOWN = /(\bautomatically\s+block\s+this\s+request\s+in\s+)\d+(?::\d+)*/gi
+/** For telling whether two texts are the same question: without the seconds that are left. Never for showing one. */
+export const steady = (text: string): string => text.replace(COUNTDOWN, '$1…')
+
 const lastWhere = (list: readonly string[], is: (l: string) => boolean): number => list.map(is).lastIndexOf(true)
 /** The last line of Codex's own questions. */
 export const CODEX_KEYS = /^\s*(?:press enter to confirm or esc to cancel|enter to submit \| esc to cancel)\s*$/i

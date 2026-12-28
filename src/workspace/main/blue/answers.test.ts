@@ -57,6 +57,15 @@ test('permissions and what is the owner\'s own never reach BLUE\'s thinking', as
   for (const text of ['A kosárral vagy a kereséssel kezdjem?', 'Should I write the tests first?', 'Folytassam a következő lépéssel?', 'Kék vagy zöld legyen a gomb?']) assert.equal(ownersOwn(text), false, text)
 })
 
+test('a permission that counts down is told once', async () => {
+  const { d, look } = desk()
+  for (let left = 90; left > 0; left -= 15) {
+    d.list = [ask(`rm -rf build\nClaude Code will automatically block this request in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}, to avoid holding up`, { kind: 'permission' })]
+    await look(15_000)
+  }
+  assert.equal(d.told.length, 1)
+})
+
 test('while the owner has the phone page open they get what is theirs at once; the thinking keeps its minute', async () => {
   const { d, a, look } = desk()
   const open = [ask('Futtassam?', { kind: 'permission' }), ask('Mehet élesbe?', { id: 'b' }), ask('A kosárral kezdjem?', { id: 'c' })]

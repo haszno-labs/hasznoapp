@@ -1,7 +1,7 @@
 // "Gépem": every agent of the computer, live. The list by what each needs, the details of one beside or below it.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, SquareTerminal, Square, TriangleAlert, X } from 'lucide-react'
-import type { BlueAnswer, BlueCollision, BlueMachineRow, BlueMachineView, BlueState } from '../../types'
+import type { BlueAnswer, BlueChoice, BlueCollision, BlueMachineRow, BlueMachineView, BlueState } from '../../types'
 import { api } from '../api'
 import { cx, errorText } from '../shell/ui'
 import { COLUMN } from './Conversation'
@@ -9,6 +9,7 @@ import { GROUPS, PROGRAM, groupOf, metaOf, orderOf, search, signOf, stateDot, st
 import { Flip, fadeIn, grow } from './flip'
 import { clock } from './model'
 import { Btn, Composer, Flags, IconBtn, Skeleton, TopBar, type OnError } from './parts'
+import { Permission } from './Permission'
 import { usePoll } from './poll'
 
 interface Props {
@@ -234,6 +235,8 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   const [sending, setSending] = useState(false)
   const [note, setNote] = useState('')
   const [stopping, setStopping] = useState(false)
+  /** undefined: not looked yet. null: not all of the question can be read here. */
+  const [choice, setChoice] = useState<BlueChoice | null>()
   const heading = useRef<HTMLHeadingElement>(null)
   const screen = useRef<HTMLPreElement>(null)
   /** The newest lines are followed until the owner scrolls up. */
@@ -245,6 +248,8 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
 
   useEffect(() => { heading.current?.focus() }, [])
   usePoll(() => api.blue.machineRead(row.id).then((s) => { setLines(s); setReadError('') }, (err) => setReadError(errorText(err))), 3000)
+  usePoll(() => api.blue.machineChoice(row.id).then(setChoice, () => setChoice(null)), panel && permission ? 2000 : null)
+  useEffect(() => { if (!permission) setChoice(undefined) }, [permission])
   useLayoutEffect(() => {
     const el = screen.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
@@ -279,7 +284,8 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
     <pre ref={screen} tabIndex={0} aria-label="Az utolsó sorok" onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8 }}
       className="m-0 min-h-28 flex-1 overflow-auto rounded-lg bg-card p-3 font-mono text-xs leading-5 whitespace-pre-wrap ring-1 ring-border select-text [overflow-wrap:anywhere]">{lines ?? (readError ? '' : 'Olvasom…')}</pre>
     {readError && <p role="alert" className="shrink-0 text-xs text-destructive">{readError}</p>}
-    {permission && <p className="shrink-0 rounded-lg px-3 py-2 ring-1 ring-busy/50">{panel ? 'Engedélyt kér. Erre csak a saját paneljében lehet válaszolni: nyisd meg, és ott dönts.' : 'Engedélyt kér.'}</p>}
+    {permission && (choice ? <section aria-label="Engedélyt kér" className="shrink-0 rounded-lg px-3 py-2 ring-1 ring-busy/50"><Permission key={choice.id} agent={row.id} choice={choice} onError={onError} /></section>
+      : <p className="shrink-0 rounded-lg px-3 py-2 ring-1 ring-busy/50">{!panel || choice === undefined ? 'Engedélyt kér.' : 'Engedélyt kér, de a teljes kérdés innen nem olvasható biztosan. Nyisd meg a terminálban, és ott dönts.'}</p>)}
     {(panel || row.state === 'working') && <div className="flex shrink-0 flex-wrap gap-2">
       {panel && show}
       {panel && row.state === 'working' && <Btn danger disabled={stopping} onClick={stop}><Square aria-hidden />Megállítás</Btn>}

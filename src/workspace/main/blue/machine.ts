@@ -15,7 +15,7 @@ import { hideSecrets } from './hide'
 import { notedBusy } from './session'
 import { createShells, type Shells } from './shells'
 import { typeSlash, type SlashTo } from './slash'
-import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, OUT_OF_SIGHT, surePart, TOP, wants } from './waiting'
+import { BLOCKED_TOP, blockedBox, CODEX_KEYS, CODEX_TOP, isBusy as busy, mainPart, OUT_OF_SIGHT, steady, surePart, TOP, wants } from './waiting'
 import { as, because, FCC, whyOf } from './sent'
 
 export { hideSecrets }
@@ -85,7 +85,7 @@ export interface Machine extends Shells {
   /** The open choice of a panel that stands before a prompt: its text and options, or null. `blocked`: also what auto mode has
    *  blocked and only its owner may run (parseBlocked); never for BLUE's own tools. */
   prompt(id: string, blocked?: boolean): Promise<Prompt | null>
-  /** Presses the key of one option, only while exactly the same prompt is still on the screen. `still` as for interrupt. `blocked`:
+  /** Presses the key of one option, only while exactly the same prompt is still on the screen (its countdown aside). `still` as for interrupt. `blocked`:
    *  the prompt was auto mode's own question; without it that one is never answered, whatever its words. */
   choose(id: string, key: string, text: string, still?: (now: MachineAgent) => boolean, blocked?: boolean): Promise<void>
   /** Closes a panel BLUE itself opened; any other one is refused. */
@@ -840,14 +840,14 @@ export function createMachine(deps: MachineDeps): Machine {
       const { server, pane } = split(id)
       if (await scrolling(server, pane).catch(as('unseen'))) throw because('scrolls', new Error('Its owner is scrolling in that panel right now. Try later.'))
       const now = await promptOf(id, agent.kind, blocked).catch(as('unseen'))
-      if (!now || now.text !== text || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
+      if (!now || steady(now.text) !== steady(text) || !!now.blocked !== blocked) throw because('changed', new Error('That question is not on the screen any more. Look again.'))
       if (!now.options.some((o) => o.key === key)) throw because('changed', new Error('There is no such option in this question.'))
       if (!still(agent)) throw because('stopped', new Error(STOPPED))
       if (now.blocked) {
         if (key !== RUN_ONCE) return
         await tmux(server, ['send-keys', '-t', pane, 'C-x', 'o']).catch(as('unsure'))
         const there = (): Promise<Prompt | null> => promptOf(id, agent.kind, true).catch(() => { throw new NotTaken('It cannot be seen any more.') })
-        for (const until = Date.now() + ANSWER_WAIT; (await there())?.text === text;) {
+        for (const until = Date.now() + ANSWER_WAIT; steady((await there())?.text ?? '') === steady(text);) {
           if (Date.now() >= until) throw new NotTaken('The question still stands there.')
           await new Promise((done) => setTimeout(done, 150))
         }

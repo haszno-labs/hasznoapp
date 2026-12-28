@@ -8,6 +8,7 @@ import type { ContextUse } from './context'
 import { cleanText, oneLine, visible } from './logic'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 import { accountName, outwardName, withoutPlaces } from './outward'
+import { steady } from './waiting'
 
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
   /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
@@ -32,16 +33,18 @@ export const WATCHED_MS = 2000
 export const CHOICE_MAX = 2000
 /** Characters that take no place on a screen: a prompt with one of them would not look like what it is. */
 const UNSEEN = /\p{Default_Ignorable_Code_Point}/u
+/** Looks like what it is. In the owner's own window that is enough. */
+export const allSeen = (c: Choice): boolean => !UNSEEN.test(c.text)
 /** May be answered from the phone, as far as its words go. */
-export const showsWhole = (c: Choice): boolean => c.text.length <= CHOICE_MAX && !UNSEEN.test(c.text)
+export const showsWhole = (c: Choice): boolean => c.text.length <= CHOICE_MAX && allSeen(c)
 export const KIND: Record<MachineAgent['kind'], string> = { claude: 'Claude Code', codex: 'Codex', worker: 'Háttérmunkás' }
 
 /** The same while the same words stand in the same panel; it tells the server nothing of either. */
-export const questionId = (w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string => idOf([w.id, w.kind, w.text.replace(/\s+/g, ' ')])
+export const questionId = (w: Pick<BlueWaiting, 'id' | 'kind' | 'text'>): string => idOf([w.id, w.kind, steady(w.text).replace(/\s+/g, ' ')])
 /** Of an agent, for the phone's stop button. Another agent in the same panel has another one. */
 export const taskId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>): string => idOf(['task', a.id, a.kind, a.pid ?? null])
 /** Of an open choice: another word in it, or another agent there, and it is another one. */
-export const choiceId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>, text: string): string => idOf(['choice', taskId(a), text])
+export const choiceId = (a: Pick<MachineAgent, 'id' | 'kind' | 'pid'>, text: string): string => idOf(['choice', taskId(a), steady(text)])
 /** …and of a member of BLUE's own team. */
 export const memberId = (run: string, agent: string): string => idOf(['member', run, agent])
 /** Of a piece of work: the same as long as the app knows its tree, whatever branch is checked out there. */

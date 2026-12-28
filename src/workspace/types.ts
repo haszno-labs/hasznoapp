@@ -193,7 +193,9 @@ export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title
 export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'start' | 'interrupt' | 'choose' | 'plan' | 'workflow' | 'close' | 'pause' | 'merge' | 'command'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[]; /** …and exactly for 'workflow'. */ phases?: BlueWorkflowPhase[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
-export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string }
+export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string; /** Only for this window, when it can be answered here. */ choice?: BlueChoice }
+/** The prompt an agent stands before, whole: what it asks and its options. id: of exactly this question of exactly this agent. */
+export interface BlueChoice { id: string; text: string; options: { key: string; label: string }[] }
 /** One question of another agent. answer: what BLUE told it; null: left to the owner, and why. question is from its screen. */
 export interface BlueAnswer { id: string; at: string; title: string; question: string; answer: string | null; why: string | null }
 /** Why BLUE or one of its workers has not begun: Claude Code asks something first, or (none) shows no sign of life. Answered in this window only.
@@ -490,7 +492,7 @@ export interface WorkspaceApi {
     /** Empty while the whole-computer switch is off. */
     waiting(): Promise<BlueWaiting[]>
     showWaiting(id: string): Promise<void>
-    /** A look at all agents now. This and the next four reject while the whole-computer switch is off. */
+    /** A look at all agents now. This and the next six reject while the whole-computer switch is off. */
     machineView(): Promise<BlueMachineView>
     /** The last lines of one, secrets hidden. */
     machineRead(id: string): Promise<string>
@@ -499,6 +501,10 @@ export interface WorkspaceApi {
     /** What can be run with a slash: in the panel of that agent, or null for BLUE's own box. */
     commands(agent: string | null): Promise<BlueCommand[]>
     machineInterrupt(id: string): Promise<void>
+    /** The prompt that agent stands before; null when it has none, or when not all of it can be read for certain. */
+    machineChoice(id: string): Promise<BlueChoice | null>
+    /** The owner's click on one option of the BlueChoice with this id; refused when something else stands there by now. */
+    machineChoose(id: string, key: string, choice: string): Promise<void>
     /** Brings the panel to the owner's terminal. */
     machineShow(id: string): Promise<void>
     /** The pieces of work that have a work tree of their own, the newest first. This and the next three reject while the whole-computer switch is off. */
