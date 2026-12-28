@@ -62,8 +62,8 @@ test('needs: what BLUE starts without is never called missing', () => {
 
 test('needs: a server is optional either way', () => {
   const absent = row(input({ server: false }), 'server')
-  assert.deepEqual([absent.state, absent.action?.id, absent.text], ['ok', 'server', 'Nincs. A tesztek ezen a gépen futnak, egyszerre egy.'])
-  assert.equal(row(input(), 'server').text, 'Megvan: a tesztek ott futnak.')
+  assert.deepEqual([absent.state, absent.action?.id, absent.text], ['ok', 'server', 'Nincs beállítva. Nélküle a tesztek ezen a gépen futnak, hacsak ki nem kapcsoltad.'])
+  assert.equal(row(input(), 'server').text, 'Be van állítva: a blue test ott futtat, ha elérhető.')
   assert.ok(!describeNeeds(input({ platform: 'win32', blue: blue({ supported: false }) })).extras.some((r) => r.id === 'server'))
 })
 

@@ -117,8 +117,8 @@ function extraRows(i: NeedsInput): NeedRow[] {
     i.ego ? { id: 'ego', title: 'Ügynökböngésző (ego-browser)', state: 'ok', text: 'Megvan.' }
       : { id: 'ego', title: 'Ügynökböngésző (ego-browser)', state: 'extra', text: 'Ebben nyitnak meg az ügynökök weboldalakat. A telepítés lépései az oldalán vannak.', action: { id: 'ego', label: 'Telepítési útmutató' } },
     adsRow(i),
-    i.server ? { id: 'server', title: 'Hasznoserver', state: 'ok', text: 'Megvan: a tesztek ott futnak.' }
-      : { id: 'server', title: 'Hasznoserver', state: 'ok', text: 'Nincs. A tesztek ezen a gépen futnak, egyszerre egy.', action: { id: 'server', label: 'Saját szerver beállítása' } }
+    i.server ? { id: 'server', title: 'Hasznoserver', state: 'ok', text: 'Be van állítva: a blue test ott futtat, ha elérhető.' }
+      : { id: 'server', title: 'Hasznoserver', state: 'ok', text: 'Nincs beállítva. Nélküle a tesztek ezen a gépen futnak, hacsak ki nem kapcsoltad.', action: { id: 'server', label: 'Saját szerver beállítása' } }
   ]
 }
 

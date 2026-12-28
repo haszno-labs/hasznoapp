@@ -2,9 +2,9 @@
 // Started by assets/blue-cli.sh, also while the app is closed, and by /teszt in BLUE Code.
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
-import { homedir, totalmem } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, totalmem, uptime } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
@@ -62,15 +62,27 @@ function destination(): { why: string; server?: never } | { server: string; why?
 const fail = (message: string, code = 96): number => { console.error(message); return code }
 const killed = (): number => fail('A parancs megszakadt, nincs eredmény.')
 
-/** Whether the holder of the lock is still at it. After a restart of the computer its number may belong to any other program. */
-function atWork(pid: number): boolean {
-  try { process.kill(pid, 0) } catch { return false }
+const alive = (id: number): boolean => { try { process.kill(id, 0); return true } catch { return false } }
+
+/** Whether the holder of the lock is still at it, or the command it started, whose number stands in the file. */
+function atWork(file: string): boolean {
+  let command: number
+  try {
+    // From before the last start of the computer: its numbers belong to other programs now.
+    if (statSync(file).mtimeMs < Date.now() - uptime() * 1000) return false
+    command = Number(readFileSync(file, 'utf8'))
+  } catch { return false }
+  // A killed runner leaves its command behind.
+  if (command > 1 && alive(-command)) return true
+  const pid = Number(basename(file).split('-')[0])
+  // This runner may have got the number of the dead one.
+  if (pid === process.pid || !alive(pid)) return false
   const ps = spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
   return typeof ps.stdout !== 'string' || ps.stdout.includes('test-run.js')
 }
 
 // Publish a nonempty directory in one step. A late waiter can only remove the dead owner's file.
-async function lock(stopped: () => boolean): Promise<() => void> {
+async function lock(stopped: () => boolean): Promise<{ started: (group: number) => void; release: () => void }> {
   const base = join(homedir(), '.cache', 'haszno')
   mkdirSync(base, { recursive: true, mode: 0o700 })
   const held = join(base, 'blue-test'), mine = mkdtempSync(held + '-')
@@ -81,9 +93,12 @@ async function lock(stopped: () => boolean): Promise<() => void> {
     while (!stopped()) {
       try {
         renameSync(mine, held)
-        return () => {
-          rmSync(join(held, owner), { force: true })
-          try { rmdirSync(held) } catch { /* already taken */ }
+        return {
+          started: (group) => { try { writeFileSync(join(held, owner), String(group)) } catch { /* a full disk: the test goes on */ } },
+          release: () => {
+            rmSync(join(held, owner), { force: true })
+            try { rmdirSync(held) } catch { /* already taken */ }
+          }
         }
       } catch (e) {
         if (!['EEXIST', 'ENOTEMPTY'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
@@ -94,14 +109,12 @@ async function lock(stopped: () => boolean): Promise<() => void> {
         throw e
       }
       if (!file) continue
-      const pid = Number(file.split('-')[0])
-      // This runner may have got the number of the dead one.
-      if (pid === process.pid || !atWork(pid)) { rmSync(join(held, file), { force: true }); continue }
+      if (!atWork(join(held, file))) { rmSync(join(held, file), { force: true }); continue }
       if (!waiting) console.error('Egy másik teszt fut ezen a gépen, várok rá…')
       waiting = true
       await sleep(500)
     }
-    return () => {}
+    return { started: () => {}, release: () => {} }
   } finally { rmSync(mine, { recursive: true, force: true }) }
 }
 
@@ -158,17 +171,20 @@ async function run(args: string[]): Promise<number> {
   if (why && existsSync(off)) return disabled()
   let there = command
   if (server) {
+    const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' })
     // Check both the index and the working tree, even if the two changes cancel out.
-    const git = spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' })
-    if (git.stdout?.trim()) return fail('A követett fájlok módosításait előbb commitold, a szerver az utolsó commitot futtatja.', 2)
-    // The server starts at the top of the repository.
-    const below = spawnSync('git', ['rev-parse', '--show-prefix'], { encoding: 'utf8' }).stdout?.trim().replace(/\/$/, '')
-    if (below) there = `cd ${/^[\w./-]+$/.test(below) ? below : `'${below.replaceAll("'", `'\\''`)}'`} && ${command}`
+    const changed = git('status', '--porcelain', '--untracked-files=no'), prefix = git('rev-parse', '--show-prefix')
+    if (changed.status !== 0 || prefix.status !== 0) return fail('A git itt nem tudta megmondani, mi van commitolva, ezért nem küldtem el a szervernek.')
+    if (changed.stdout.trim()) return fail('A követett fájlok módosításait előbb commitold, a szerver az utolsó commitot futtatja.', 2)
+    // The server starts at the top of the repository. Without the folder nothing of the command may run; a plain chain
+    // stays one, by which the server knows a small check.
+    const below = prefix.stdout.trim().replace(/\/$/, ''), chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
+    if (below) there = `cd ${/^[\w./-]+$/.test(below) ? below : `'${below.replaceAll("'", `'\\''`)}'`} ${chain ? '&&' : '|| exit 96;'} ${command}`
   }
 
   const abort = new AbortController()
   const { signal } = abort
-  let pid: number | undefined, release: (() => void) | undefined, container: string | undefined
+  let pid: number | undefined, held: Awaited<ReturnType<typeof lock>> | undefined, container: string | undefined
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
   /** To the command and everything it started; false: nothing of it is left. */
   const tell = (signal: NodeJS.Signals | 0): boolean => {
@@ -187,7 +203,7 @@ async function run(args: string[]): Promise<number> {
     let call: string[]
     if (why) {
       console.error(`Ezen a gépen fut: ${why}.`)
-      if (!nested) release = await lock(() => signal.aborted)
+      if (!nested) held = await lock(() => signal.aborted)
       if (signal.aborted) return killed()
       if (existsSync(off)) return disabled()
       env.HASZNO_BLUE_TEST = '1'
@@ -209,6 +225,7 @@ async function run(args: string[]): Promise<number> {
     const result = await new Promise<number | null>((done) => {
       const child = spawn(call[0]!, call.slice(1), { detached: !nested, stdio: ['ignore', 'inherit', 'inherit'], env })
       pid = child.pid
+      if (pid) held?.started(pid)
       child.once('error', () => done(null))
       child.once('exit', (code) => done(code))
     })
@@ -225,7 +242,7 @@ async function run(args: string[]): Promise<number> {
   } finally {
     clearTimeout(late)
     if (container) await docker(undefined, 'rm', '-f', container).catch(() => console.error('Ellenőrizd a Dockerben, hogy az ideiglenes adatbázis törlődött-e.'))
-    release?.()
+    held?.release()
     for (const signal of signals) process.off(signal, stop)
   }
 }

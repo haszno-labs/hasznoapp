@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
   const save = (name: string, value: string) => writeFileSync(join(home, name), value, { mode: 0o700 })
   save('app', `${process.execPath}\n${join(__dirname, 'main.js')}\n\n`)
   const fake = () => {
-    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; *) echo "$DIRTY" ;; esac\n')
+    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
     save('.local/bin/hasznoserver', `#!/bin/sh
 if [ "$1 $2" = "status --json" ]; then echo '{}'; exit "\${STATUS:-0}"; fi
 printf '%s\\n' "$@"
@@ -74,6 +74,11 @@ test('the saved server gets one argument and its result is final', unix, async (
   assert.equal((await blue('pnpm test')).out, 'check\ncd web && pnpm test\n')
   env.BELOW = "a b/it's/"
   assert.equal((await blue('true')).out, `check\ncd 'a b/it'\\''s' && true\n`)
+  assert.equal((await blue('true; false')).out, `check\ncd 'a b/it'\\''s' || exit 96; true; false\n`)
+  env.UNKNOWN = '128'
+  const unknown = await blue('echo local')
+  assert.deepEqual([unknown.code, unknown.out], [96, ''])
+  delete env.UNKNOWN
   env.DIRTY = '1'
   const dirty = await blue('echo local')
   assert.deepEqual([dirty.code, dirty.out], [2, ''])
@@ -126,6 +131,18 @@ test('a dead holder is reclaimed, nested calls run directly and a second caller 
   assert.equal((await first).code, 0)
   assert.match(second.err, /várok/)
   assert.equal(readFileSync(file, 'utf8'), 'start\nnested\nend\nnext\n')
+})
+
+test('the command of a killed runner keeps its place until it ends', unix, async (t) => {
+  const { blue, home, env } = fixture(t)
+  const file = join(home, 'order')
+  const child = execFile('/bin/sh', [join(home, 'bin', 'blue'), 'test', 'echo start > order; sleep 2; echo end >> order'], { cwd: home, env }, () => {})
+  for (let i = 0; i < 200 && !existsSync(file); i++) await sleep(25)
+  await sleep(200)
+  child.kill('SIGKILL')
+  const next = await blue('echo next >> order')
+  assert.match(next.err, /várok/)
+  assert.equal(readFileSync(file, 'utf8'), 'start\nend\nnext\n')
 })
 
 test('a killed local command and missing Docker give no result', unix, async (t) => {

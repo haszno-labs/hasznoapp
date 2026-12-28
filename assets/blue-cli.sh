@@ -52,13 +52,17 @@ wake() {
   done
   return 1
 }
+# Electron does not start with all of them. The program puts them back for what it starts itself.
+keep_options() {
+  [ -z "${NODE_OPTIONS:-}" ] || export HASZNO_NODE_OPTIONS="$NODE_OPTIONS"
+  unset NODE_OPTIONS
+}
 # Tests need the runtime alone, even when BLUE is asleep.
 if [ "${1:-}" = test ]; then
   shift
-  [ -z "${NODE_OPTIONS:-}" ] || export HASZNO_NODE_OPTIONS="$NODE_OPTIONS"
+  keep_options
   run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
   [ -f "$run" ] && [ -x "$run" ] && [ -n "$js" ] || { echo 'A blue test futtatásához nyisd meg egyszer a legújabb Haszno appot.' >&2; exit 3; }
-  unset NODE_OPTIONS
   export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
   # Only the runtime can see inside app.asar. AppRun needs --no-sandbox at the end.
   exec "$run" -e '
@@ -77,7 +81,7 @@ if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   fi
   run=$(sed -n 1p "$dir/app" 2>/dev/null) js=$(sed -n 2p "$dir/app" 2>/dev/null)
   [ -n "$run" ] && [ -n "$js" ] || { echo 'A BLUE Code-hoz újabb Haszno app kell. Addig: blue help' >&2; exit 3; }
-  unset NODE_OPTIONS
+  keep_options
   export ELECTRON_RUN_AS_NODE=1 HASZNO_BLUE_SOCKET="$sock"
   # An AppImage: a mount of its own, which stays when the app closes or updates. The last word keeps AppRun from putting --no-sandbox first, which node refuses.
   case $js in

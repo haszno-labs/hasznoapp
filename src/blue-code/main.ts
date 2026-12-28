@@ -358,7 +358,7 @@ async function outside(command: string, tests = false): Promise<void> {
   leave()
   const code = await new Promise<number | string>((resolve) => {
     const child = tests ? spawn(process.execPath, [path.join(__dirname, 'test-run.js'), ...testArgs(command)], {
-      stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+      stdio: 'inherit', env: { ...process.env, NODE_OPTIONS: undefined, HASZNO_NODE_OPTIONS: process.env.NODE_OPTIONS, ELECTRON_RUN_AS_NODE: '1' }
     }) : spawn(process.env.SHELL || '/bin/sh', ['-c', command], { stdio: 'inherit' })
     child.once('error', () => resolve('nem indult el'))
     child.once('exit', (n, signal) => resolve(n ?? signal ?? 0))
@@ -516,8 +516,8 @@ function press(key: Key): void {
   if (list.length && 'name' in key) {
     if (key.name === 'up' || key.name === 'down') { chosen = (chosen + (key.name === 'up' ? list.length - 1 : 1)) % list.length; return draw() }
     const c = list[chosen] ?? list[0]!, half = editor.text() !== `/${c.name}`
-    // Enter on a half word runs what is marked, but for the two that end something: those take a second Enter.
-    if (key.name === 'tab' || (key.name === 'enter' && (c.hint || (half && /^(?:stop|exit)$/.test(c.name))))) { editor.set(`/${c.name}${c.hint ? ' ' : ''}`); chosen = 0; return draw() }
+    // Enter on a half word runs what is marked, but for the two that end something and the one that starts a program of the project: those take a second Enter.
+    if (key.name === 'tab' || (key.name === 'enter' && (c.hint || (half && /^(?:stop|exit|teszt)$/.test(c.name))))) { editor.set(`/${c.name}${c.hint ? ' ' : ''}`); chosen = 0; return draw() }
     if (key.name === 'enter') { menu = false; void submit(`/${c.name}`); return }
   }
   // Not for a text that ↑ brought back: there the arrows go on in what was sent before.
