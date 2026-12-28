@@ -5,8 +5,9 @@ import type { Activity, ProviderUsage, UsageWindow } from '../types'
  * The JSON contains hooks for various events that write a short activity
  * identifier to a file inside the provided absolute directory. It also
  * contains a statusLine command that writes JSON status information.
+ * `more`: further settings, and hooks for events that are not used here.
  */
-export function claudeSettings(dir: string, userStatusLine: string | null): string {
+export function claudeSettings(dir: string, userStatusLine: string | null, more: { hooks?: Record<string, unknown> } = {}): string {
   // Quote the directory for safe use in a shell command. Single quotes are escaped as '\''
   const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'"
   const quotedDir = quote(dir)
@@ -14,6 +15,7 @@ export function claudeSettings(dir: string, userStatusLine: string | null): stri
   const activityCmd = (value: string) => `printf ${value} > ${quote(dir + '/activity')}`
 
   const hooks: Record<string, unknown> = {
+    ...more.hooks,
     UserPromptSubmit: [{ hooks: [{ type: 'command', command: activityCmd('working') }] }],
     PostToolUse: [{ hooks: [{ type: 'command', command: activityCmd('working') }] }],
     Notification: [{ hooks: [{ type: 'command', command: activityCmd('waiting') }] }],
@@ -26,6 +28,7 @@ export function claudeSettings(dir: string, userStatusLine: string | null): stri
     : `cat > ${quote(dir + '/status.json')}`
 
   const settings = {
+    ...more,
     hooks,
     statusLine: { type: 'command', command: statusCommand }
   }

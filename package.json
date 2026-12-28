@@ -1,7 +1,7 @@
 {
   "name": "hasznoapp",
   "productName": "Haszno",
-  "version": "0.8.32",
+  "version": "0.8.33",
   "description": "Haszno asztali alkalmazás (Linux elsőként) automatikus frissítéssel",
   "homepage": "https://haszno.com",
   "author": {
@@ -12,7 +12,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build-workspace.mjs && node scripts/build-label-page.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-workspace.mjs && node scripts/build-safety-net.mjs && node scripts/build-label-page.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p src/workspace/renderer/tsconfig.json",
     "test": "pnpm build && node --test \"dist/**/*.test.js\"",
     "start": "pnpm build && electron .",
@@ -31,6 +31,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
+    "cc-safety-net": "2.12.5",
     "electron": "45.4.1",
     "electron-builder": "26.15.3",
     "esbuild": "^0.28.2",
