@@ -1,11 +1,12 @@
 // "Mire mondtál igent?": what BLUE has asked, what the owner said and what became of it. What went without a question is a quiet line.
-import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, ChevronRight } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowRight, Check, ChevronRight, CircleAlert, FastForward, MessageCircle, Minus, X } from 'lucide-react'
 import { ANSWER_WORD, FILTER_WORD, fits, FROM_WORD, OUTCOME_WORD, type ApprovalFilter, type ApprovalOutcome, type BlueApproval, type BlueApprovals } from '../../approvals'
 import type { BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { COLUMN } from './Conversation'
+import { Pill, RowSign, Rows } from './marks'
 import { clock, day } from './model'
 import { Btn, Flags, TopBar, type OnError } from './parts'
 
@@ -26,6 +27,10 @@ export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { s
   useEffect(() => { const id = setTimeout(() => void load(), log ? 400 : 0); return () => clearTimeout(id) }, [state])
   const clear = (): void => void api.blue.approvalsClear().then(load, onError).then(() => { setSure(false); heading.current?.focus() })
   const list = log?.list.filter((a) => fits(a, filter)) ?? []
+  // One box for each day; the list comes newest first.
+  // One that was asked again after midnight stands between older ones: each day has one box all the same.
+  const days = new Map<string, BlueApproval[]>()
+  for (const a of list.slice(0, shown)) days.set(day(a.at), [...days.get(day(a.at)) ?? [], a])
   const talk = (run: string | null): (() => void) | null => run === null ? null : state.run?.id === run ? onCurrent : state.past.some((r) => r.id === run) ? () => onPast(run) : null
 
   return <>
@@ -36,17 +41,17 @@ export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { s
         <p className="mt-2 text-muted-foreground">Minden, amit BLUE megkérdezett tőled, és ami egy kapcsolód vagy engedélyed miatt kérdés nélkül ment. Csak ezen a gépen van meg: az utolsó 90 nap, legfeljebb 500 bejegyzés és 2 MB. A kulcsnak látszó részeket az app kitakarja, BLUE pedig nem látja ezt az oldalt.</p>
         {log?.trouble && <p role="alert" className="mt-4 rounded-lg bg-destructive/15 px-3 py-2 text-destructive">A naplót most nem sikerül írni, lehet, hogy megtelt a lemez. Amire igent mondasz, az elindul, de az app bezárása után nem lesz nyoma. Ami eddig kérdés nélkül ment, arra BLUE most rákérdez.</p>}
         <fieldset className="m-0 mt-5 min-w-0 border-0 p-0"><legend className="sr-only">Szűrés a válasz szerint</legend>
-          <div className="flex flex-wrap gap-1">{FILTERS.map((f) => <label key={f} className="relative cursor-pointer">
-            <input type="radio" name="approvals" checked={f === filter} onChange={() => { setFilter(f); setShown(PAGE) }} className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-lg" />
-            <span className="pointer-events-none flex min-h-11 items-center rounded-lg px-3 text-muted-foreground ring-1 ring-border peer-checked:bg-secondary peer-checked:font-medium peer-checked:text-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-ring">{FILTER_WORD[f]}</span>
+          <div className="flex flex-wrap gap-2">{FILTERS.map((f) => <label key={f} className="relative cursor-pointer">
+            <input type="radio" name="approvals" checked={f === filter} onChange={() => { setFilter(f); setShown(PAGE) }} className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-full" />
+            <span className="pointer-events-none flex min-h-11 items-center rounded-full px-4 text-sm text-muted-foreground ring-1 ring-border peer-checked:bg-secondary peer-checked:font-medium peer-checked:text-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-ring">{FILTER_WORD[f]}</span>
           </label>)}</div>
         </fieldset>
         <p role="status" className="sr-only">{log ? `${list.length} bejegyzés` : 'Betöltés…'}</p>
         {log && !list.length && <p className="mt-6 text-muted-foreground">{log.list.length ? 'Ilyen válaszod nincs a naplóban.' : 'Még üres. Ha BLUE kérdez tőled valamit, itt marad nyoma.'}</p>}
-        <ol className="mt-4 divide-y divide-border">{list.slice(0, shown).map((a, i) => <li key={a.id}>
-          {(i === 0 || day(list[i - 1]!.at) !== day(a.at)) && <h2 className="pt-4 pb-1 text-xs font-medium text-muted-foreground">{day(a.at)}</h2>}
-          <Entry a={a} open={talk(a.run)} />
-        </li>)}</ol>
+        {[...days].map(([name, d]) => <section key={name} className="mt-6">
+          <h2 className="px-1 pb-2 text-sm font-semibold text-muted-foreground">{name}</h2>
+          <Rows><ol className="divide-y divide-border">{d.map((a) => <li key={a.id}><Entry a={a} open={talk(a.run)} /></li>)}</ol></Rows>
+        </section>)}
         {list.length > shown && <Btn quiet className="mt-2 -ml-3" onClick={() => setShown((n) => n + PAGE)}>Régebbiek ({list.length - shown})</Btn>}
         {!!log?.list.length && <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-border pt-4">
           {sure ? <><span className="min-w-0 flex-1 text-muted-foreground">Az egész naplót törlöd, vissza nem hozható. Csak az marad, ami még a válaszodra vár vagy épp fut.</span>
@@ -58,18 +63,27 @@ export function Approvals({ state, onCurrent, onPast, onSettings, onError }: { s
   </>
 }
 
+/** The answer at a glance; the words beside it say the same. */
+const ANSWERED: Record<Exclude<BlueApproval['answer'], 'waiting'>, ReactNode> = { yes: <Check />, no: <X />, expired: <Minus />, gone: <Minus />, free: <FastForward /> }
+
 function Entry({ a, open }: { a: BlueApproval; /** Null: that conversation is gone. */ open: (() => void) | null }) {
   const free = a.answer === 'free'
-  const outcome = a.outcome && <span className={BAD.includes(a.outcome) ? 'text-destructive' : undefined}>{OUTCOME_WORD[a.outcome]}</span>
-  return <details className={cx('group', free && 'text-xs text-muted-foreground')}>
-    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-md py-2 hover:bg-secondary/60 [&::-webkit-details-marker]:hidden">
-      <time dateTime={a.at} className="w-10 shrink-0 text-xs text-muted-foreground tabular-nums">{clock(a.at)}</time>
-      {free ? <span className="min-w-0 flex-1 truncate"><span dir="auto">{a.title}</span>{a.times && ` (${a.times}×)`} · {a.from && `${FROM_WORD[a.from]} · `}{outcome}</span>
-        : <span className="min-w-0 flex-1"><span dir="auto" className="block font-medium">{a.title}</span>
-          <span className="block text-muted-foreground"><span className={a.answer === 'yes' ? 'text-ok' : a.answer === 'waiting' ? 'text-claude' : undefined}>{answered(a)}</span>{outcome && <> · {outcome}</>}</span></span>}
+  const bad = a.outcome && BAD.includes(a.outcome)
+  // The other two of BAD are whole sentences, too long for a pill.
+  const outcome = a.outcome && (a.outcome === 'failed' ? <Pill tone="bad" icon={<CircleAlert aria-hidden />}>{OUTCOME_WORD.failed}</Pill> : <span className={bad ? 'text-destructive' : undefined}>{OUTCOME_WORD[a.outcome]}</span>)
+  const said = free ? [`${ANSWER_WORD.free}${a.times ? ` (${a.times}×)` : ''}`, a.from && FROM_WORD[a.from]].filter(Boolean).join(' · ') : answered(a)
+  return <details className="group">
+    <summary className="flex min-h-13 cursor-pointer list-none items-center gap-3 px-4 py-2.5 hover:bg-secondary/60 [&::-webkit-details-marker]:hidden">
+      <span aria-hidden className="flex"><RowSign state={a.answer === 'waiting' ? 'question' : 'done'}>{a.answer !== 'waiting' && ANSWERED[a.answer]}</RowSign></span>
+      <span className="min-w-0 flex-1">
+        <span dir="auto" className={cx('block text-read leading-5.5', free ? 'text-muted-foreground' : 'font-medium')}>{a.title}</span>
+        {a.answer === 'waiting' ? <Pill tone="wait" icon={<MessageCircle aria-hidden />} className="mt-0.5">{ANSWER_WORD.waiting}</Pill>
+          : <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">{a.outcome === 'failed' ? <><span>{said}</span>{outcome}</> : <span>{said}{outcome && <> · {outcome}</>}</span>}</span>}
+      </span>
+      <time dateTime={a.at} className="shrink-0 text-xs text-muted-foreground tabular-nums">{clock(a.at)}</time>
       <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-open:rotate-90 motion-safe:transition-transform" />
     </summary>
-    <div className="mb-3 ml-13 flex flex-col gap-2 text-sm text-muted-foreground select-text max-sm:ml-0">
+    <div className="flex flex-col gap-2 pr-4 pb-4 pl-12 text-sm text-muted-foreground select-text max-sm:pl-4">
       {a.why && <p dir="auto" className="whitespace-pre-wrap">{a.why}</p>}
       {a.details.length > 0 && <dl className="flex flex-col gap-2">{a.details.map((d, i) => <div key={i}><dt className="text-xs">{d.label}</dt><dd dir="auto" className="m-0 max-h-72 overflow-y-auto whitespace-pre-wrap text-foreground">{d.value}</dd></div>)}</dl>}
       {a.after && <p>{a.after}</p>}

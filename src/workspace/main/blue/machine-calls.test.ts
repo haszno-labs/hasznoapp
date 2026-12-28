@@ -544,10 +544,21 @@ test('the owner sees and tells the agents without BLUE asking; a busy panel is t
 
 test('with the switch off the view and the owner\'s calls are refused', { skip }, (t) => rig(t, false, async (r) => {
   await r.call('blue.machine', false, false)
-  for (const [channel, ...args] of [['blue.machineView'], ['blue.machineRead', ONE.id], ['blue.machineSay', ONE.id, 'x'], ['blue.machineInterrupt', ONE.id], ['blue.machineShow', ONE.id], ['blue.machineChoice', ONE.id], ['blue.machineChoose', ONE.id, '1', 'x']] as const) {
+  for (const [channel, ...args] of [['blue.machineView'], ['blue.machineRead', ONE.id], ['blue.machineChat', ONE.id], ['blue.machineSay', ONE.id, 'x'], ['blue.machineInterrupt', ONE.id], ['blue.machineShow', ONE.id], ['blue.machineChoice', ONE.id], ['blue.machineChoose', ONE.id, '1', 'x']] as const) {
     await assert.rejects(r.call(channel, ...args), /kapcsold be/, channel)
   }
   assert.equal(r.calls.length, 0)
+}))
+
+test('the owner reads the conversation of a panel in this window, without the phone', { skip }, (t) => rig(t, false, async (r) => {
+  const session = 'aaaaaaaa-1111-4222-8333-444444444444', put = (file: string, text: string): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text) }
+  put(path.join(r.box, '.claude/sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: session, startedAt: Date.now() }))
+  put(path.join(r.box, '.claude/projects/-tmp-bolt', `${session}.jsonl`), `${JSON.stringify({ type: 'user', uuid: 'u-1', message: { role: 'user', content: 'Kész?' } })}\n`)
+  r.knobs.agents = [agent(1, { pid: process.pid }), agent(2)]
+  assert.deepEqual(await r.call('blue.machineChat', ONE.id), { source: 'record', items: [{ id: 'u-1', kind: 'owner', text: 'Kész?' }] })
+  assert.equal((await r.call<{ source: string }>('blue.machineChat', 'tmux:default:%2')).source, 'screen')
+  await assert.rejects(r.call('blue.machineChat', ONE.id, '../x'), /korábbi/)
+  await assert.rejects(r.call('blue.machineChat', 'tmux:default:%9'), /bezárult/)
 }))
 
 const ASKS = { id: 'tmux:default:%2', title: 'Agent 2', where: 'a:0.2 titkos', kind: 'question' as const, text: 'Kék legyen?' }

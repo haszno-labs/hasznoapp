@@ -1,12 +1,17 @@
-// "Gépem": every agent of the computer, live. The list by what each needs, the details of one beside or below it.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+// "Gépem": every agent of the computer, live. The list by what each needs, the conversation of one beside it.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, SquareTerminal, Square, TriangleAlert, X } from 'lucide-react'
 import type { BlueAnswer, BlueChoice, BlueCollision, BlueMachineRow, BlueMachineView, BlueState } from '../../types'
 import { api } from '../api'
-import { cx, errorText } from '../shell/ui'
+import { Bot, Check } from 'lucide-react'
+import codexLogo from '../assets/codex.png'
+import { Segmented, cx, errorText } from '../shell/ui'
+import { useOpened } from './AgentSteps'
+import { AgentTalk, useTalk } from './AgentTalk'
 import { COLUMN } from './Conversation'
-import { GROUPS, PROGRAM, groupOf, metaOf, orderOf, search, signOf, stateDot, stateWord, titleOf, waitingNews } from './fleet'
+import { GROUPS, PROGRAM, groupOf, metaOf, orderOf, search, stateDot, stateWord, titleOf, waitingNews } from './fleet'
 import { Flip, fadeIn, grow } from './flip'
+import { RowSign, StatePill, isBad } from './marks'
 import { clock } from './model'
 import { Btn, Composer, Flags, IconBtn, Skeleton, TopBar, type OnError } from './parts'
 import { Permission } from './Permission'
@@ -25,9 +30,10 @@ interface Props {
 
 export function Machine({ state, onBack, ...props }: Props) {
   return <>
-    <TopBar left={<div className="flex items-center gap-2"><Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn><h1 className="text-sm font-medium">Gépem</h1></div>}>
+    {/* Over a list that is a column at the left edge, the way back stands there too. */}
+    <div className={cx('contents', state.machine && props.selected && '[&>header]:pl-2')}><TopBar left={<div className="flex items-center gap-2"><Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza</Btn><h1 className="text-sm font-medium">Gépem</h1></div>}>
       <Flags state={state} onSettings={props.onSettings} />
-    </TopBar>
+    </TopBar></div>
     {/* The question itself is in the conversation, with what has to be read before a yes. */}
     {state.run && state.asks.length > 0 && <div className="flex flex-wrap items-center justify-center gap-x-3 border-b border-border bg-identity/15 px-4 py-1">
       <p role="status" className="text-identity-fg">BLUE a jóváhagyásodra vár.</p><Btn quiet onClick={onBack} className="text-foreground!">Megnézem</Btn></div>}
@@ -45,12 +51,12 @@ function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'st
   const [query, setQuery] = useState('')
   /** null: nothing was chosen, so a long group starts closed. */
   const [open, setOpen] = useState<boolean | null>(null)
-  /** Agents that began to wait at the last look: their cards call once. */
+  /** Agents that began to wait at the last look: their rows call once. */
   const [calling, setCalling] = useState<readonly string[]>([])
   const waited = useRef<Set<string> | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
-  /** Where the details are about to grow from; back: they are closing into this agent's card. */
+  /** Where the details are about to grow from; back: they are closing into this agent's row. */
   const moving = useRef<{ from: DOMRect; back?: string } | null>(null)
   usePoll(() => api.blue.machineView().then((v) => {
     const { waiting: now, news } = waitingNews(waited.current, v.rows)
@@ -98,41 +104,43 @@ function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'st
     if (!of.length) continue
     const folds = group === 'rest' && of.length > 8 && !searching
     const shown = !folds || (open ?? of.some((r) => r.id === selected))
-    const heading = 'px-1 text-xs font-medium text-muted-foreground'
-    items.push(<li key={group} data-flip={`h:${group}`} className="col-span-full">{folds
-      ? <button type="button" aria-expanded={shown} onClick={() => setOpen(!shown)} className={cx(heading, 'mt-1 flex min-h-11 w-full items-center gap-2 rounded-lg text-left hover:bg-secondary [&_svg]:size-4')}>
-        {shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}{label} ({of.length})</button>
-      : <h2 className={cx(heading, 'pt-2')}>{label} ({of.length})</h2>}</li>)
+    const heading = 'px-3 text-xs font-semibold text-muted-foreground'
+    items.push(<li key={group} data-flip={`h:${group}`}>{folds
+      ? <button type="button" aria-expanded={shown} onClick={() => setOpen(!shown)} className={cx(heading, 'mt-2 flex min-h-11 w-full items-center gap-1.5 rounded-xl text-left hover:bg-secondary [&_svg]:size-4')}>
+        {label} ({of.length}){shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}</button>
+      : <h2 className={cx(heading, 'pt-4 pb-1')}>{label} ({of.length})</h2>}</li>)
     if (shown) for (const r of of) items.push(<Row key={r.id} row={r} current={r.id === selected} calling={calling.includes(r.id)} onOpen={(from) => openCard(r.id, from)} />)
   }
-  const grid = 'grid grid-cols-1 gap-2 @xl:grid-cols-2'
 
+  const trouble = error && <p role="alert" className={cx('rounded-lg bg-destructive/15 px-3 py-2 text-destructive [overflow-wrap:anywhere]', selected && view ? 'm-2 shrink-0' : 'mb-3')}>{error}{view && ` A lista ekkori: ${clock(view.at)}.`}</p>
   return <div className="@container flex min-h-0 flex-1 flex-col">
+    {selected && view && trouble}
     <p role="status" className="sr-only">{view ? `${waiting ? `${waiting} ügynök vár rád.` : ''} ${view.collisions.length ? 'Van, ahol ketten dolgoznak ugyanazon.' : ''}` : ''}</p>
     <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
-      <div ref={list} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-        <div className={cx(COLUMN, '@container py-3')}>
-          {error && <p role="alert" className="mb-3 rounded-lg bg-destructive/15 px-3 py-2 text-destructive [overflow-wrap:anywhere]">{error}{view && ` Az alábbi lista ekkori: ${clock(view.at)}.`}</p>}
+      {/* Beside an open conversation a narrow column; where there is no room for both, the conversation alone. */}
+      <div ref={list} className={cx('min-h-0 min-w-0 overflow-x-hidden overflow-y-auto', selected && view ? 'hidden w-72 shrink-0 border-r border-border @3xl:block @5xl:w-80' : 'flex-1')}>
+        <div className={cx(COLUMN, '@container py-3', selected && 'px-2!')}>
+          {!(selected && view) && trouble}
           {!view ? !error && <>
             <p role="status" className="sr-only">Körülnézek a gépeden…</p>
-            <div aria-hidden className={grid}>{Array.from({ length: 6 }, (_, i) => <div key={i} className="flex gap-3 rounded-xl bg-card p-3 ring-1 ring-border">
-              <Skeleton className="size-9 shrink-0 rounded-lg" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2 py-0.5"><Skeleton className="h-3.5 w-3/4" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-1/2" /></div>
+            <div aria-hidden>{Array.from({ length: 6 }, (_, i) => <div key={i} className="flex min-h-16 items-center gap-3 px-3">
+              <Skeleton className="size-5 shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col gap-2"><Skeleton className="h-3.5 w-1/3" /><Skeleton className="h-3 w-2/3" /></div>
             </div>)}</div>
           </> : <>
             <Warnings collisions={view.collisions} rows={rows} onOpen={openCard} />
             <Answers list={answers} />
             {rows.length >= 10 && <input type="search" aria-label="Keresés az ügynökök között" placeholder="Keresés: név, repó, ág" value={query} onChange={(e) => setQuery(e.target.value)}
-              className="min-h-11 w-full rounded-lg bg-card px-3 ring-1 ring-input placeholder:text-muted-foreground" />}
+              className="min-h-11 w-full rounded-full bg-card px-4 ring-1 ring-input placeholder:text-muted-foreground" />}
             {!rows.length ? <p className="py-5 text-muted-foreground">Most egy ügynök sem fut. Indíts egyet a tmuxban a <code className="font-mono text-xs">claude</code> vagy a <code className="font-mono text-xs">codex</code> paranccsal, vagy kérd meg BLUE-t, és itt megjelenik.</p>
               : !searched.length ? <p role="status" className="py-5 text-muted-foreground">Nincs ilyen ügynök.</p>
-                // Out of scroll anchoring: a card that moves must not take the scroll position with it.
-                : <Flip order={orderOf(rows)}><ul className={cx(grid, '[overflow-anchor:none]')}>{items}</ul></Flip>}
+                // Out of scroll anchoring: a row that moves must not take the scroll position with it.
+                : <Flip order={orderOf(rows)}><ul className="flex flex-col gap-0.5 [overflow-anchor:none]">{items}</ul></Flip>}
           </>}
         </div>
       </div>
       {selected && view && <section ref={panel} aria-label="Az ügynök részletei" onKeyDown={(e) => { if (e.key === 'Escape') close() }}
-        className="flex h-[64%] min-h-0 shrink-0 flex-col border-t border-border @3xl:h-auto @3xl:w-1/2 @3xl:border-t-0 @3xl:border-l">
+        className="flex min-h-0 min-w-0 flex-1 flex-col">
         {row ? <Detail key={row.id} row={row} drafts={drafts} onClose={close} onError={onError} />
           : <div className="p-4"><p role="status" className="text-muted-foreground">Ez az ügynök már nincs a listán.</p><Btn autoFocus className="mt-3" onClick={close}>Bezárás</Btn></div>}
       </section>}
@@ -140,13 +148,11 @@ function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'st
   </div>
 }
 
-/** The project at a glance, and on its corner the colour of the state; the words beside it say both. */
-function Sign({ row }: { row: BlueMachineRow }) {
-  const { letters, hue } = signOf(row.repo ?? PROGRAM[row.kind])
-  return <span aria-hidden className="relative shrink-0">
-    {/* A dark ground with light letters of the same hue reads on any theme. */}
-    <span style={{ '--sign': hue } as CSSProperties} className={cx('grid size-9 place-items-center rounded-lg text-xs font-semibold', row.repo ? 'bg-[oklch(0.45_0.09_var(--sign))] text-[oklch(0.97_0.02_var(--sign))]' : 'bg-accent text-foreground')}>{letters}</span>
-    <span className={cx('absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-card', stateDot(row.state))} />
+/** Claude or Codex at a glance, with the marks Markdown.tsx uses; the words beside it say the same. */
+function Program({ kind, className }: { kind: BlueMachineRow['kind']; className?: string }) {
+  return <span aria-hidden className={cx('grid size-5 shrink-0 place-items-center text-muted-foreground [&>*]:size-5', className)}>
+    {kind === 'codex' ? <img src={codexLogo} alt="" draggable={false} /> : kind === 'worker' ? <Bot />
+      : <svg viewBox="0 0 24 24"><path fill="#D97757" d="M21 10.5h3v3h-3v3h-1.5v3H18v-3h-1.5v3H15v-3H9v3H7.5v-3H6v3H4.5v-3H3v-3H0v-3h3v-6h18Zm-15 0h1.5v-3H6Zm10.5 0H18v-3h-1.5z" /></svg>}
   </span>
 }
 
@@ -158,18 +164,23 @@ function Stuck({ text, className }: { text: string; className?: string }) {
 }
 
 function Row({ row, current, calling, onOpen }: { row: BlueMachineRow; current: boolean; calling: boolean; onOpen: (from: DOMRect) => void }) {
-  const title = titleOf(row)
-  const waits = groupOf(row.state) === 'waiting'
+  const title = titleOf(row), pill = groupOf(row.state) === 'waiting' || isBad(row.state)
   return <li data-flip={row.id} className="min-w-0">
-    <button type="button" data-agent={row.id} aria-current={current || undefined} onClick={(e) => onOpen(e.currentTarget.getBoundingClientRect())}
-      className={cx('flex h-full min-h-14 w-full items-start gap-3 rounded-xl p-3 text-left ring-1 hover:bg-secondary', current ? 'bg-secondary ring-ring' : cx('bg-card', waits ? 'ring-claude/50' : 'ring-border'), calling && 'motion-safe:animate-call')}>
-      <Sign row={row} />
+    <button type="button" data-agent={row.id} aria-current={current || undefined} title={`${title}\n${metaOf(row)}`} onClick={(e) => onOpen(e.currentTarget.getBoundingClientRect())}
+      className={cx('relative flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-secondary', current && 'bg-secondary', calling && 'motion-safe:animate-call')}>
+      <Program kind={row.kind} className="mt-0.5 self-start" />
       <span className="min-w-0 flex-1">
-        <span dir="auto" title={title} className="block truncate text-sm font-medium">{title}</span>
-        <span className="line-clamp-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"><span className={waits ? 'font-medium text-claude' : 'text-foreground'}>{stateWord(row.state)}</span> · {metaOf(row)}</span>
-        {row.last && <span dir="auto" title={row.last} className="mt-1 block truncate text-xs text-foreground/80">{row.last}</span>}
-        {row.stuck && <Stuck text={row.stuck} className="mt-1" />}
+        <span dir="auto" className="block truncate text-read font-medium">{title}</span>
+        {/* In the narrow column the mark alone says the program. The branch tells two agents of a project apart, so the project gives way first. */}
+        <span className="flex min-w-0 text-xs text-muted-foreground"><span className="shrink-0 whitespace-pre @max-md:sr-only">{PROGRAM[row.kind]}{row.account && ` (${row.account})`} · </span>
+          {row.repo ? <><span className="min-w-0 truncate">{row.repo}</span>{row.branch && <><span className="shrink-0 whitespace-pre"> / </span><span className="max-w-[75%] shrink-0 truncate">{row.branch}</span></>}</> : <span className="min-w-0 truncate">{row.where}</span>}</span>
+        {row.last && <span dir="auto" className="block truncate text-xs text-foreground/80 @max-md:hidden">{row.last}</span>}
+        {row.stuck && <Stuck text={row.stuck} className="mt-0.5" />}
+        <StatePill state={row.state} className="mt-1 @md:hidden" />
       </span>
+      <StatePill state={row.state} className="@max-md:hidden" />
+      {!pill && <span className="sr-only">{stateWord(row.state)}</span>}
+      <RowSign state={row.state}>{row.state === 'done' && <Check aria-hidden />}</RowSign>
     </button>
   </li>
 }
@@ -179,7 +190,7 @@ function Answers({ list }: { list: BlueAnswer[] }) {
   const [open, setOpen] = useState(false)
   if (!list.length) return null
   return <section aria-label="BLUE válaszai az ügynököknek" className="mb-2">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-1 text-left font-medium ring-1 ring-border hover:bg-secondary [&_svg]:size-4 [&_svg]:shrink-0">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-1 text-left font-medium hover:bg-secondary [&_svg]:size-4 [&_svg]:shrink-0">
       <span className="min-w-0 flex-1">BLUE válaszai az ügynököknek ({list.length})</span>{open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}</button>
     {open && <ul className="mt-1 divide-y divide-border motion-safe:animate-rise">{[...list].reverse().map((a) => <li key={a.id} className="px-3 py-2 select-text [overflow-wrap:anywhere]">
       <p className="text-xs text-muted-foreground"><bdi className="font-medium text-foreground">{a.title}</bdi> · {clock(a.at)}</p>
@@ -205,7 +216,7 @@ function Warnings({ collisions, rows, onOpen }: { collisions: BlueCollision[]; r
 }
 
 function FoldLine({ open, onClick, children }: { open: boolean; onClick: () => void; children: ReactNode }) {
-  return <button type="button" aria-expanded={open} onClick={onClick} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-1 text-left font-medium ring-1 ring-busy/50 hover:bg-secondary">
+  return <button type="button" aria-expanded={open} onClick={onClick} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-1 text-left font-medium hover:bg-secondary">
     <TriangleAlert aria-hidden className="size-4 shrink-0 text-busy" />
     {children}
     {open ? <ChevronDown aria-hidden className="size-4 shrink-0" /> : <ChevronRight aria-hidden className="size-4 shrink-0" />}
@@ -228,6 +239,8 @@ function Warning({ collision: c, rows, onOpen }: { collision: BlueCollision; row
   </section>
 }
 
+const VIEWS = [['talk', 'Beszélgetés'], ['screen', 'Terminál']] as const
+
 function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts: Props['drafts']; onClose: () => void; onError: OnError }) {
   const [lines, setLines] = useState<string | null>(null)
   const [readError, setReadError] = useState('')
@@ -243,8 +256,15 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   const follow = useRef(true)
   const panel = row.kind !== 'worker'
   const permission = row.state === 'permission'
+  /** It has ended with a question in its own words: that is answered with a message. A list to choose from is a 'permission', and there an Enter would be the answer. */
+  const question = row.state === 'question'
   const writable = !permission && (panel || row.state === 'running')
   const title = titleOf(row)
+  const talk = useTalk(row)
+  /** What is open in the conversation; it stays while the terminal is looked at. */
+  const opened = useOpened()
+  const [terminal, setTerminal] = useState(false)
+  const raw = terminal || talk.chat === null
 
   useEffect(() => { heading.current?.focus() }, [])
   usePoll(() => api.blue.machineRead(row.id).then((s) => { setLines(s); setReadError('') }, (err) => setReadError(errorText(err))), 3000)
@@ -253,7 +273,7 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   useLayoutEffect(() => {
     const el = screen.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
-  }, [lines])
+  }, [lines, raw])
 
   const setText = (v: string): void => { drafts.current[row.id] = v; setTextState(v); setNote('') }
   const send = (): void => {
@@ -271,27 +291,34 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   }
   const show = <Btn onClick={() => void api.blue.machineShow(row.id).catch(onError)}><SquareTerminal aria-hidden />Megnyitás a terminálban</Btn>
 
-  return <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-    <header className="flex shrink-0 items-start gap-3">
-      <Sign row={row} />
-      <div className="min-w-0 flex-1">
-        <h2 ref={heading} tabIndex={-1} dir="auto" title={title} className="truncate text-base font-semibold outline-none!">{title}</h2>
-        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]"><span className="text-foreground">{stateWord(row.state)}</span> · {metaOf(row)}</p>
-      </div>
-      <IconBtn label="Részletek bezárása" onClick={onClose}><X /></IconBtn>
-    </header>
-    {row.stuck && <Stuck text={row.stuck} className="shrink-0 px-1" />}
-    <pre ref={screen} tabIndex={0} aria-label="Az utolsó sorok" onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8 }}
-      className="m-0 min-h-28 flex-1 overflow-auto rounded-lg bg-card p-3 font-mono text-xs leading-5 whitespace-pre-wrap ring-1 ring-border select-text [overflow-wrap:anywhere]">{lines ?? (readError ? '' : 'Olvasom…')}</pre>
+  const foot = <>
     {readError && <p role="alert" className="shrink-0 text-xs text-destructive">{readError}</p>}
-    {permission && (choice ? <section aria-label="Engedélyt kér" className="shrink-0 rounded-lg px-3 py-2 ring-1 ring-busy/50"><Permission key={choice.id} agent={row.id} choice={choice} onError={onError} /></section>
-      : <p className="shrink-0 rounded-lg px-3 py-2 ring-1 ring-busy/50">{!panel || choice === undefined ? 'Engedélyt kér.' : 'Engedélyt kér, de a teljes kérdés innen nem olvasható biztosan. Nyisd meg a terminálban, és ott dönts.'}</p>)}
+    {permission && (choice ? <section aria-label="Engedélyt kér" className="shrink-0 rounded-2xl bg-card px-3 py-3 ring-1 ring-identity/60"><Permission key={choice.id} agent={row.id} choice={choice} onError={onError} /></section>
+      : <p className="shrink-0 rounded-2xl bg-card px-4 py-3 ring-1 ring-identity/60">{!panel || choice === undefined ? 'Engedélyt kér.' : 'Engedélyt kér, de a teljes kérdés innen nem olvasható biztosan. Nyisd meg a terminálban, és ott dönts.'}</p>)}
     {(panel || row.state === 'working') && <div className="flex shrink-0 flex-wrap gap-2">
       {panel && show}
-      {panel && row.state === 'working' && <Btn danger disabled={stopping} onClick={stop}><Square aria-hidden />Megállítás</Btn>}
+      {panel && row.state === 'working' && <Btn disabled={stopping} onClick={stop}><Square aria-hidden />Megállítás</Btn>}
     </div>}
     {!panel && <p className="shrink-0 text-xs text-muted-foreground">Ez egy raj egyik munkása, nincs saját panelje.</p>}
     <p role="status" className={cx('shrink-0 px-1 text-xs text-muted-foreground', !note && 'sr-only')}>{note}</p>
-    {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder="Üzenj neki" commands={row.kind === 'claude' ? () => api.blue.commands(row.id) : undefined} />}
+    {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder={question ? 'Válaszolj neki' : 'Üzenj neki'} commands={row.kind === 'claude' ? () => api.blue.commands(row.id) : undefined} />}
+  </>
+  return <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <header className="flex min-h-15 shrink-0 flex-wrap items-center gap-x-3 border-b border-border py-1.5 pr-2 pl-4">
+      <Program kind={row.kind} />
+      <div className="min-w-40 flex-1">
+        <h2 ref={heading} tabIndex={-1} dir="auto" title={title} className="truncate text-base font-semibold outline-none!">{title}</h2>
+        <p title={metaOf(row)} className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden className={cx('size-2 shrink-0 rounded-full', stateDot(row.state))} /><span className="min-w-0 truncate"><span className="text-foreground">{stateWord(row.state)}</span> · {metaOf(row)}</span></p>
+      </div>
+      {talk.chat && <Segmented label="Mit mutasson" value={terminal ? 'screen' : 'talk'} options={VIEWS} onChange={(v) => setTerminal(v === 'screen')} />}
+      <IconBtn label="Részletek bezárása" onClick={onClose}><X /></IconBtn>
+    </header>
+    {row.stuck && <div className={cx(COLUMN, 'shrink-0 pt-3')}><Stuck text={row.stuck} /></div>}
+    {raw ? <div className={cx(COLUMN, 'flex min-h-28 flex-1 flex-col pt-3')}>
+      <pre ref={screen} tabIndex={0} aria-label="Az utolsó sorok" onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8 }}
+        className="m-0 min-h-0 flex-1 overflow-auto rounded-2xl bg-card p-4 font-mono text-xs leading-5 whitespace-pre-wrap ring-1 ring-border select-text [overflow-wrap:anywhere]">{lines ?? (readError ? '' : 'Olvasom…')}</pre>
+    </div> : talk.chat ? <AgentTalk {...talk} chat={talk.chat} state={row.state} opened={opened} />
+      : <div className={cx(COLUMN, 'flex min-h-28 flex-1 flex-col gap-4 py-5')}><p role="status" className="sr-only">Olvasom…</p><Skeleton className="h-11 w-1/2 self-end rounded-3xl" /><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" /></div>}
+    <div className={cx(COLUMN, 'flex shrink-0 flex-col gap-2 pt-2 pb-3')}>{foot}</div>
   </div>
 }

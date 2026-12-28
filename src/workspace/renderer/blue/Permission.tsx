@@ -24,9 +24,9 @@ export function Permission({ agent, choice, onError, className }: { agent: strin
     api.blue.machineChoose(agent, key, choice.id).then(() => setStep('sent'), (err) => { setStep('open'); onError(err) })
   }
   return <div className={className}>
-    <pre tabIndex={0} aria-label="Mire kér engedélyt" className="m-0 max-h-48 overflow-auto font-mono text-xs leading-5 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{choice.text}</pre>
+    <pre tabIndex={0} aria-label="Mire kér engedélyt" className="m-0 max-h-48 overflow-auto rounded-2xl bg-secondary px-3 py-2 font-mono text-xs leading-5 whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{choice.text}</pre>
     <div className="mt-2 flex flex-wrap gap-2">{choice.options.map((o, i) => <Btn key={o.key} primary={i === 0} disabled={step !== 'open'} onClick={() => pick(o.key)}
-      className="h-auto! max-w-full py-1.5 text-left whitespace-normal! [overflow-wrap:anywhere]">{WORDS[o.label] ?? o.label}</Btn>)}</div>
+      className="h-auto! max-w-full px-3 py-1.5 text-left whitespace-normal! [overflow-wrap:anywhere]">{WORDS[o.label] ?? o.label}</Btn>)}</div>
     <p role="status" className={step === 'sent' ? 'mt-1 text-xs text-muted-foreground' : 'sr-only'}>{step === 'sent' ? 'Elküldtem a válaszodat.' : ''}</p>
   </div>
 }

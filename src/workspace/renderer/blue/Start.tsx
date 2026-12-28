@@ -1,6 +1,6 @@
 // The first screen: BLUE's live mark, one question and a large composer; under it what is known today, and the recipes.
 import { useRef, useState } from 'react'
-import { ChevronRight, Search, Square, Undo2 } from 'lucide-react'
+import { Search, Square, Undo2 } from 'lucide-react'
 import type { BlueScheduleInput, BlueShop, BlueStore, BlueState, BlueWaiting } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
@@ -9,10 +9,11 @@ import { COLUMN } from './Conversation'
 import { Digest } from './Digest'
 import { Today } from './Inbox'
 import { firstScreen } from './notes'
+import { Fold } from './marks'
 import { missing } from './model'
 import { Offers } from './Offer'
 import { Btn, Composer, CopyLine, Flags, Limit, TopBar, type OnError } from './parts'
-import { RECIPE_ROW, Recipes, SaveRecipe } from './Recipes'
+import { PickRow, Recipes, SaveRecipe } from './Recipes'
 import { isLoaded, isRecipe, planOf, type Picked } from './ready-recipes'
 import { chosenPlace, shopChoices } from './shopChoices'
 import { Tidy } from './Tidy'
@@ -62,8 +63,8 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
     requestAnimationFrame(() => { const el = box.current; el?.focus(); el?.setSelectionRange(0, 0); el?.scrollTo(0, 0) })
   }
   const recipes = <Recipes own={state.recipes} all={known} disabled={working} onPick={pick} onPlan={(r) => onPlan(planOf(r, shop || null))} onError={onError}>
-    <li className="mt-1 border-t border-border pt-1"><button type="button" disabled={!!need || working || !!chosen?.store} onClick={survey} className={RECIPE_ROW}>
-      <Search aria-hidden /><span className="min-w-0"><span className="text-foreground">Nézd át a webshopom.</span> Ez azonnal indul: BLUE megmondja, mit érdemes javítani, és közben semmin nem változtat.{chosen?.store ? ' Csak Hasznóban épített webshopra indítható.' : ''}</span></button></li>
+    <div className="border-y border-border py-0.5"><PickRow disabled={!!need || working || !!chosen?.store} onClick={survey} icon={Search} title="Nézd át a webshopom"
+      about={`Azonnal indul: BLUE megmondja, mit érdemes javítani, és közben semmin nem változtat.${chosen?.store ? ' Csak Hasznóban épített webshopra indítható.' : ''}`} /></div>
   </Recipes>
 
   return <>
@@ -71,15 +72,15 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
       <Flags state={state} onSettings={onSettings} />
       {working && <Btn onClick={onStop}><Square aria-hidden />Leállítás</Btn>}
     </TopBar>
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className={cx(COLUMN, 'flex flex-col gap-6 pb-10')}>
-        <header className="flex flex-col items-center gap-5 pt-[8vh] text-center">
-          <BlueMark mood={moodOf(state)} className="size-20" />
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">Mit csináljon a csapat?</h1>
+    <div className="relative min-h-0 flex-1 overflow-y-auto">
+      <div className={cx(COLUMN, 'flex flex-col gap-6 pb-16')}>
+        <header className="flex flex-col items-center gap-3 pt-[4vh] text-center">
+          <BlueMark mood={moodOf(state)} className="size-12" />
+          <h1 className="text-xl font-semibold tracking-tight text-balance">Mit csináljon a csapat?</h1>
         </header>
-        {need && <div className="rounded-2xl p-4 ring-1 ring-busy/50">
-          <h2 className="font-semibold">{need.title}</h2>
-          <p className="mt-1 text-muted-foreground">{need.text}</p>
+        {need && <div className="rounded-2xl bg-card p-4 ring-1 ring-border">
+          <h2 className="text-base font-semibold">{need.title}</h2>
+          <p className="mt-1 text-sm leading-[1.5] text-muted-foreground">{need.text}</p>
           {need.copy && <div className="mt-3"><CopyLine text={need.copy} /></div>}
           {need.connect && <Btn primary className="mt-3" disabled={connecting} onClick={() => { setConnecting(true); void api.blue.connect().catch(onError).finally(() => setConnecting(false)) }}>{connecting ? 'Kérés folyamatban…' : need.connect}</Btn>}
           {/* The window lists all of it at once, with the commands of this computer. */}
@@ -87,7 +88,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
         </div>}
         <div>
           <div className={state.limit ? 'mb-2' : undefined}><Limit text={state.limit} /></div>
-          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={4} commands={() => api.blue.commands(null)}
+          <Composer inputRef={box} autoFocus label="Mit csináljon BLUE?" send="Indítás" value={goal} onChange={(text) => { setGoal(text); setSaved(false) }} onSend={start} disabled={working} blocked={!!need || working || !goal.trim()} rows={3} commands={() => api.blue.commands(null)}
             placeholder="Írd le, mit szeretnél a boltodban.">
             {places.length > 1 ? <select aria-label="Webshop" value={chosen?.value} onChange={(e) => place(e.target.value)} className="min-h-11 max-w-full min-w-0 rounded-full bg-transparent px-2 text-muted-foreground hover:bg-secondary">
               {places.map((p) => <option key={p.value} value={p.value} className="bg-popover">{p.label}</option>)}</select>
@@ -107,9 +108,8 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
         {known ? <>
           {parts.length > 0 && <Digest state={state} parts={parts} onCurrent={onCurrent} onPast={onPast} onAgent={onAgent} onKnowledge={onKnowledge} onError={onError} />}
           {(items.length > 0 || more.length > 0) && <Today items={items} more={more} state={state} waiting={waiting} disabled={!!need || working} onMachine={onMachine} onPast={onPast} onSettings={onSettings} onError={onError} />}
-          <details className="group"><summary className="-mx-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-            Receptek<ChevronRight aria-hidden className="size-4 group-open:rotate-90 motion-safe:transition-transform" /></summary>{recipes}</details>
-        </> : <section aria-labelledby="recipes-h"><h2 id="recipes-h" className="px-3 pb-1 text-sm text-muted-foreground">Receptek: a szöveg a mezőbe kerül, átírhatod, és te indítod el.</h2>{recipes}</section>}
+          <Fold label="Receptek"><div className="pt-1">{recipes}</div></Fold>
+        </> : <section aria-labelledby="recipes-h"><h2 id="recipes-h" className="px-3 pb-4 text-sm text-muted-foreground">Receptek: a szöveg a mezőbe kerül, átírhatod, és te indítod el.</h2>{recipes}</section>}
         <p className="text-center text-xs text-muted-foreground">{chosen?.store ? 'BLUE ezen a bekötött boltodon dolgozik. Minden változtatásra előbb rákérdez.' : 'BLUE az egész boltodat látja. A weboldal változásai vázlatba kerülnek; ami élesben változtatna, arra előbb rákérdez.'}</p>
       </div>
     </div>

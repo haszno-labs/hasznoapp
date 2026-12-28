@@ -5,20 +5,28 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>BLUE</title>
 <style>
+  /* The colours of app.css, dark: this page has no style sheet of its own. */
   html, body, #root { margin: 0; height: 100%; overflow: hidden; }
-  body { background: #171717; color: #f0f0f0; font: 13px/1.35 system-ui, sans-serif; user-select: none; }
-  .mini { display: flex; height: 100%; box-sizing: border-box; border: 1px solid #333; }
-  .grip { width: 14px; flex: none; cursor: move; -webkit-app-region: drag; background: #2563eb; }
-  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-app-region: no-drag; }
-  .body:hover { background: #262626; }
-  .body:focus-visible { outline: 2px solid #93c5fd; outline-offset: -2px; }
+  body { background: #262624; color: #f5f4ee; font: 13px/1.35 system-ui, sans-serif; user-select: none; }
+  .mini { display: flex; height: 100%; box-sizing: border-box; border: 1px solid #3d3c39; }
+  .grip { display: grid; place-items: center; width: 20px; flex: none; cursor: move; -webkit-app-region: drag; color: #8c8a80; }
+  .body { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-app-region: no-drag; }
+  .body:hover { background: #30302e; }
+  .body:focus-visible { outline: 2px solid #aec8f3; outline-offset: -2px; }
+  .mark { width: 28px; height: 28px; flex: none; }
+  .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .top { display: flex; align-items: center; gap: 8px; }
-  .name { font-weight: 700; color: #93c5fd; }
-  .state { flex: 1; }
-  .working .state { color: #eab308; }
-  .done .state { color: #10b981; }
-  .count { border-radius: 9px; padding: 0 7px; background: #eab308; color: #171717; font-weight: 700; }
-  .task { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #acacac; }
+  .name { font-size: 15px; font-weight: 600; }
+  .state { color: #b0aea3; }
+  .waiting .state { border-radius: 99px; padding: 1px 8px; background: #1c2533; color: #aec8f3; font-size: 12px; font-weight: 600; }
+  .task { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #b0aea3; }
+  .count { flex: none; min-width: 20px; box-sizing: border-box; border-radius: 10px; padding: 0 6px; background: #2563eb; color: #fff; font-size: 12px; line-height: 20px; font-weight: 600; text-align: center; }
+  .ring { flex: none; }
+  .ring circle { stroke: #45433f; }
+  .ring path { stroke: #b0aea3; }
+  .check { flex: none; stroke: #10b981; }
+  @media (prefers-reduced-motion: no-preference) { .ring { animation: turn 1s linear infinite; } }
+  @keyframes turn { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body><div id="root"></div><script src="app.js"></script></body>

@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
@@ -112,6 +112,8 @@ const START_MS = 90_000
 const SILENT_MS = 30_000, SILENT_LOOK_MS = 15_000, RETRY_MS = 60_000
 /** How long the panels shown on the phone are good: less than the open phone page's three seconds, so every regular sync looks anew. */
 const FAR_MS = 2500
+/** So old a list of the panels may be when a conversation is read on the Gépem page, which looks around every 5 seconds. */
+const HERE_MS = 6000
 /** How often it is seen whether an agent still waits for a sign-in; nothing is asked while none does. */
 const LOGIN_LOOK_MS = 15_000
 const PROJECTS_MS = 60_000
@@ -198,6 +200,8 @@ const farSteps = (steps: readonly BluePlanStep[], names: boolean): PhoneAsk['det
 const TIDY_MS = 10 * 60_000
 /** phoneView shows so many asks. */
 const PHONE_ASKS = 5
+/** A mark of record.ts. */
+const CHAT_MARK = /^[A-Za-z0-9_-]{1,64}$/
 /** A panel id or a worker's. */
 const AGENT_ID = /^(tmux:[\w.-]+:%\d+|fcc:[\w.-]+)$/
 /** Names from the computer's screens and git: one clean, short line. */
@@ -5004,8 +5008,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return id
   }
   let lastPlaces: Places = { collisions: [], places: {}, tops: {} }
+  /** The last look of the Gépem page: an open conversation is read every few seconds, and does not look at every panel anew for it. */
+  let seenHere: { at: number; agents: MachineAgent[] } | null = null
   async function view(): Promise<BlueMachineView> {
     const list = await (await ownersMachine()).list()
+    seenHere = { at: now(), agents: list }
     // A slow git does not hold up the list; its answer is there at one of the next looks.
     const found = await Promise.race([places(list).then((p) => { lastPlaces = p; return p }), new Promise<Places>((done) => setTimeout(() => done(lastPlaces), 2500).unref())])
     if (!saved.machine) throw new UserError(SWITCHED_OFF)
@@ -5024,6 +5031,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const m = await ownersMachine()
     const which = agentId(id)
     try { return visible(await m.read(which)) } catch { throw new UserError('Nem sikerült elolvasni: lehet, hogy a panel már bezárult.') }
+  })
+  main.handle('blue.machineChat', async (id, before): Promise<BlueChat> => {
+    const m = await ownersMachine()
+    const which = agentId(id)
+    if (before !== undefined && (typeof before !== 'string' || !CHAT_MARK.test(before))) throw new UserError('Nincs ilyen korábbi rész.')
+    const known = (list: MachineAgent[]): MachineAgent | undefined => list.find((x) => x.id === which && x.kind !== 'worker')
+    const a = (seenHere && now() - seenHere.at < HERE_MS && known(seenHere.agents)) || known(await m.list())
+    try {
+      if (!a) throw new Error('no such panel')
+      const chat = await (before === undefined ? records.chat(a) : records.older(a, before))
+      // The switch may have been turned off while it was read.
+      if (saved.machine) return chat
+    } catch (err) {
+      main.log('blue: machine chat', err)
+      throw new UserError('Nem sikerült elolvasni: lehet, hogy a panel már bezárult.')
+    }
+    throw new UserError(SWITCHED_OFF)
   })
   const NOT_SURE = 'Az üzenetet beírtam, de nem látom, hogy az ügynök megkapta-e. Nézd meg a paneljét, mielőtt újra küldöd.'
   const NOT_SENT = 'Az üzenet nem ment el: az ügynök épp kérdez valamit, vagy már nem fut. Nézd meg a paneljét.'
