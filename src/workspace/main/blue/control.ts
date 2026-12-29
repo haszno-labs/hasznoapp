@@ -18,6 +18,9 @@ export interface ControlStatus {
 }
 /** What BLUE Code shows (src/blue-code): the conversation of the run, what was done in it, and the agents of the computer. */
 export interface CodeScreen {
+  /** BLUE's last turn ended with an error, and it has been told nothing since. signin: Claude Code is signed out, limit: the plan is used up. Missing: nothing is wrong, or an older app. */
+  trouble?: 'signin' | 'limit' | 'other'
+ 
   /** Opaque turn marker, not permission. Used to reject stale terminal continuations. */
   turnKey?: string
   edits?: { files: number; added: number; removed: number }
