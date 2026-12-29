@@ -19,7 +19,7 @@ const SHOWN = 30, READ = 300, LARGE = 1_000_000
 const EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 /** null: the folder is not in git. Git only reads, and nothing runs that the folder's own config names. */
-export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<Changes | null> {
+export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process.env, split = false): Promise<Changes | null> {
   const git = createSafeGit({ git: 'git', env })
   const top = await git.run(folder, ['rev-parse', '--show-toplevel']).then((o) => o.replace(/\n$/, ''), (err: { stderr?: string }) => { if (/not a git repository/.test(err.stderr ?? '')) return null; throw err })
   if (!top) return null
@@ -58,11 +58,18 @@ export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process
           if (hideSecrets(text) !== text) return
         }
         f.preview = []
-        let group = 0
+        let group = 0, left = 0, right = 0, used = 0
         for (const line of lines) {
-          if (line.kind === 'same') group++
-          else f.preview.push({ ...line, group })
-          if (f.preview.length === 8) break
+          if (line.kind === 'same') {
+            used += Math.max(left, right)
+            left = right = 0
+            group++
+            if (used >= 8) break
+          } else {
+            const row = line.kind === 'del' ? left++ : right++
+            if (!split || used + row < 8) f.preview.push({ ...line, group })
+            if (!split && f.preview.length === 8) break
+          }
         }
       }
     } catch { /* The file may already be gone. */ }

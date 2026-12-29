@@ -1106,13 +1106,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!grant || !active()) return refused('First obtain local folder access via inspect_machine. No phone or shop data.')
     try {
       if (projectFolder(args.folder) !== grant.folder) return refused('Use the approved folder only.')
+      const session = grant.edit ?? projectEdits(grant.folder)
+      const offer = await session.prepare(args)
+      if (!active() || (grant.edit && grant.edit !== session)) return refused(GONE)
       if (!grant.edit) {
         if (editSessions.size >= 4) return refused('Négy szerkesztett projekt után kezdj új beszélgetést. Olvasni továbbra is lehet.')
-        grant.edit = projectEdits(grant.folder)
-        editSessions.set(JSON.stringify([grant.run, grant.folder]), grant.edit)
+        grant.edit = session
+        editSessions.set(JSON.stringify([grant.run, grant.folder]), session)
       }
-      const offer = await grant.edit.prepare(args)
-      if (!active()) return refused(GONE)
       if (!offer.apply) return ok(offer.note)
       const { title, details, apply } = offer
       return actOut({ action: 'edit', title, why: 'BLUE a jóváhagyott mappán belül módosítana egy fájlt.', risk: 'high', details }, title,

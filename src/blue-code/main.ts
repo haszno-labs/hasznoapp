@@ -448,7 +448,7 @@ async function changes(n: number | null, split = false): Promise<void> {
   // GitHub is asked beside it: the changes do not wait for its answer.
   const pull = pullIn(folder).then((p) => p ? pullRows(p, columns() - 1, a ? a.name : tilde(folder)) : null, () => [dim(fit('A pull requestet nem tudtam megnézni: ehhez a gh program kell, bejelentkezve.', columns() - 1))])
   try {
-    const found = await changesIn(folder)
+    const found = await changesIn(folder, process.env, split && columns() - 1 >= 72)
     if (!found) { tell = null; return tellNote(`${tilde(folder)}: ez a mappa nincs gitben, ezért nem látszik, mi változott.`) }
     say('', ...changeRows(found, columns() - 1, `Változások · ${a ? a.name : tilde(folder)}`, split))
     draw()
