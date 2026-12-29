@@ -18,6 +18,8 @@ export interface ControlStatus {
 }
 /** What BLUE Code shows (src/blue-code): the conversation of the run, what was done in it, and the agents of the computer. */
 export interface CodeScreen {
+  /** Opaque turn marker, not permission. Used to reject stale terminal continuations. */
+  turnKey?: string
   edits?: { files: number; added: number; removed: number }
   run: string | null
   state: ControlStatus['state']
@@ -70,7 +72,7 @@ export interface CodeSwarm {
 }
 export interface ControlHandlers {
   /** Starts BLUE with this goal, or passes it on when BLUE is already at work. */
-  ask(text: string, shop: string | null, picture?: Buffer): Promise<void>
+  ask(text: string, shop: string | null, picture?: Buffer, turnKey?: string): Promise<void>
   status(): ControlStatus
   screen(): Promise<CodeScreen>
   /** The conversations of this account that are over, the newest first; what the screen would not show of them is not here either. */
@@ -152,6 +154,12 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
         return talk ? send(200, JSON.stringify(talk)) : send(404, 'Ez a beszélgetés már nincs meg.')
       }
       if (req.method === 'POST' && url.pathname === '/brain') return send(200, await handlers.setBrain((await readBody(req)).trim()))
+      if (req.method === 'POST' && url.pathname === '/continue') {
+        const { text, turnKey } = JSON.parse(await readBody(req))
+        if (typeof text !== 'string' || !text.trim() || text.length > 4000 || typeof turnKey !== 'string' || !turnKey) throw new Error('Hibás folytatás.')
+        await handlers.ask(text, null, undefined, turnKey)
+        return send(200, 'BLUE megkapta.')
+      }
       if (req.method === 'POST' && url.pathname === '/ask-picture') {
         const { text, picture } = JSON.parse(await readBody(req, 640000))
         if (typeof text !== 'string' || Buffer.byteLength(text) > BODY_MAX || typeof picture !== 'string' || !picture) throw new Error('Hibás kép.')

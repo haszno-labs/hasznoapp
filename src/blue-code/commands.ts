@@ -13,9 +13,9 @@ export const COMMANDS: Command[] = ([
   ['checkpoint', 'mentési pont a futásban', 'név'], ['restore', 'visszaállítás lépésenként', 'név'], ['undo', 'BLUE utolsó szerkesztésének visszavonása'],
   ['search', 'fájlnév és szöveg keresése', 'szöveg'], ['split', 'kéthasábos változások'], ['tools', 'Ctrl+O: eszközhívások részletei'],
   ['tree', 'élő ügynökfa és kontextus'], ['continue', 'folytatás előkészítése', 'szám'], ['model', 'automatikus választás: /model auto'],
-  ['history', 'keresés az előzményben'], ['resume', 'folytatás piszkozatból', 'szám'], ['memory', 'a projekt legutóbbi /code előzménye'],
+  ['history', 'keresés az előzményben'], ['resume', 'szám után feladattal azonnal folytat', 'szám'], ['memory', 'projektelőzmény; feladattal folytat'],
   ['compact', 'rövid előzmény piszkozatba'], ['phone', 'telefonos elérés: állapot, on vagy off'], ['detach', 'Ctrl+V-vel csatolt kép levétele'],
-  ['gx', 'GitGuardex állapot'], ['ship', 'PR és független ellenőrzés kérése, beolvasztás nélkül'], ['fix', 'felhős teszt, hiba esetén javítási piszkozat', 'parancs'],
+  ['gx', 'GitGuardex állapot'], ['ship', 'PR és független ellenőrzés kérése, beolvasztás nélkül'], ['fix', 'felhős teszt; --auto: hibakeresés napló nélkül', 'parancs'],
   ['stop', 'BLUE és a csapata leáll'], ['clear', 'üres képernyő'], ['help', 'mit tudok itt'], ['exit', 'kilépés (BLUE tovább dolgozik)']
 ] as [string, string, string?][]).map(([name, what, hint]) => ({ name, what, ...(hint ? { hint } : {}), from: 'command' }))
 const COUNTS = `Munka közben a legutóbbi üzeneted óta elhasznált tokeneket látod, alul az egész beszélgetését, BLUE minden ügynökével együtt. Minden modellhívás után nő. ${MEANING} Az ügynökök sorában minden az egész beszélgetésre szól, a munkaidejük is; a hívás ott eszközhívás: parancs, olvasás, keresés. Ami visszafelé számol: a kontextusból és a Claude-keretedből megmaradt rész. Amit egyik program sem jegyzett fel, az „nem ismert”, nem nulla.`

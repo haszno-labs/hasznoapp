@@ -1164,6 +1164,18 @@ const terminal = (r: Rig, method: string, at: string, body = ''): Promise<{ code
   }).on('error', reject).end(body)
 })
 
+test('a terminal continuation cannot cross a turn or be replayed', { skip }, (t) => rig(t, true, async r => {
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  const screen = JSON.parse((await terminal(r, 'GET', '/screen')).text) as CodeScreen
+  assert.ok(screen.turnKey)
+  const send = (turnKey?: string) => terminal(r, 'POST', '/continue', JSON.stringify({ turnKey, text: 'Folytasd a kosarat' }))
+  assert.equal((await send()).code, 400)
+  assert.equal((await send('other')).code, 400)
+  assert.equal((await send(screen.turnKey)).code, 200)
+  assert.equal((await send(screen.turnKey)).code, 400)
+  await until(t, () => r.told().includes('Folytasd a kosarat'))
+}))
+
 test('terminal pictures require a JPEG and preserve the ordinary message limit', { skip }, (t) => rig(t, true, async r => {
   await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
   const post = (body: string) => terminal(r, 'POST', '/ask-picture', body)

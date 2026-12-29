@@ -10,7 +10,7 @@ import type { CodePast, CodeScreen } from '../workspace/main/blue/control'
 import { chooseBrain } from './routing'
 import { activityRows, workLine } from './activity'
 import { remoteFix, workTree } from './project'
-import { compactHistory, historyRows } from './history'
+import { compactHistory, continuation, historyRows } from './history'
 import { searchRows } from './search'
 import { clipboardImage } from './clipboard'
 import { brainWords } from '../workspace/brain'
@@ -157,7 +157,7 @@ const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
-let clipboardRequest = 0, projectJob = false, details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
+let turn = 0, clipboardRequest = 0, projectJob = false, details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
 let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
 function fileChoices(): string[] {
@@ -337,7 +337,14 @@ async function watch(s: CodeScreen): Promise<void> {
 const odd = (dir: string): boolean => oneLine(dir) !== dir || /[[\]]/.test(dir)
 /** The folder is told once in a conversation, and again when it has changed. */
 let told = ''
-async function ask(text: string, shown = text): Promise<void> {
+// Never redirect a delayed response to a different project, conversation, agent or attachment.
+function pendingTurn() {
+  const folder = folderNow(), key = screen?.turnKey, at = turn
+  return () => key && at === turn && !away && !leaving && !busyOutside && !sending && !watched &&
+    !picture && !attaching && !editor.text() && folder === folderNow() && screen?.turnKey === key ? key : undefined
+}
+async function ask(text: string, shown = text, turnKey?: string): Promise<void> {
+  turn++
   if (text.length > TEXT_MAX) {
     tellFault(`Túl hosszú: ${text.length} karakter, legfeljebb ${TEXT_MAX} mehet. Tedd fájlba, és írd meg, hol van.`)
     editor.set(shown)
@@ -347,14 +354,15 @@ async function ask(text: string, shown = text): Promise<void> {
   sending = shown
   draw()
   try {
-    if (autoModel && screen?.brain && screen.state !== 'running' && screen.state !== 'waiting') {
+    if (!turnKey && autoModel && screen?.brain && screen.state !== 'running' && screen.state !== 'waiting') {
       const next = chooseBrain(shown)
       await call('POST', '/brain', next.model + ' ' + next.effort)
       tellNote('Automatikus modell: ' + brainWords(next))
     }
     const words = withFolder(withoutSigns(text, picked, folder ? '' : here === homedir() ? '~/' : ''), mark === told ? null : folder)
     sent.set(oneLine(words), shown)
-    if (picture) {
+    if (turnKey) await call('POST', '/continue', JSON.stringify({ text: words, turnKey }))
+    else if (picture) {
       await call('POST', '/ask-picture', JSON.stringify({ text: words, picture: picture.toString('base64') }))
       picture = null
     } else await call('POST', '/ask', words)
@@ -370,6 +378,7 @@ async function ask(text: string, shown = text): Promise<void> {
   draw()
 }
 async function stop(): Promise<void> {
+  turn++
   hint('Leállítom…', 20_000)
   draw()
   try { tellNote(await call('POST', '/stop')) } catch (err) { tellFault(why(err)) }
@@ -458,12 +467,17 @@ async function changes(n: number | null, split = false): Promise<void> {
   } catch (err) { tellFault(/unsafe git config/.test(String(err)) ? 'Ennek a mappának a git-beállításai saját programot futtatnának, ezért nem néztem bele.' : 'A git most nem válaszolt. Próbáld újra.') }
   tell = null
 }
-async function earlier(rest: string, mode = 'korabbi'): Promise<void> {
+async function earlier(rest: string, mode = 'korabbi', shown = ''): Promise<void> {
+  const valid = pendingTurn(), folder = folderNow()
+  const resume = mode === 'resume' && /^(\d{1,3})\s+([^]+)$/.exec(rest)
+  const task = mode === 'memory' ? rest : resume ? resume[2]! : ''
+  if (resume) rest = resume[1]!
+  if (task && (!valid() || odd(folder) || folder === homedir())) return tellNote('A folytatáshoz nyiss meg egy projektmappát az aktuális BLUE-ban.')
   try {
     const list = JSON.parse(await call('GET', '/past')) as CodePast[]
     if (!list.length) return tellNote('Még nincs korábbi beszélgetésed.')
     if (mode === 'memory') {
-      const own = list.filter(p => p.projects?.includes(tilde(folderNow())))
+      const own = list.filter(p => p.projects?.includes(tilde(folder)))
       if (!own.length) return tellNote('Még nincs korábbi /code feladat ehhez a mappához.')
       rest = String(list.indexOf(own[0]!) + 1)
     }
@@ -473,7 +487,13 @@ async function earlier(rest: string, mode = 'korabbi'): Promise<void> {
     if (!one) return tellNote(`Így: /korabbi 1. Most ${list.length} van.`)
     const messages = JSON.parse(await call('GET', `/past?run=${encodeURIComponent(one.id)}`)) as CodeScreen['messages'], cols = columns() - 1
     if (mode === 'resume' || mode === 'memory') {
-      if (editor.text() || watched) return tellNote('A piszkozatod megmaradt. Üres BLUE sorból folytasd.')
+      if (task) {
+        const key = valid()
+        if (!key) return tellNote('Közben változott a beszélgetés vagy a piszkozat. Nem küldtem el.')
+        if (one.projects?.some(p => p !== tilde(folder))) return tellNote('Az előzmény másik projekthez is tartozik. Nézd át a /resume ' + rest + ' paranccsal.')
+        return ask(continuation(tilde(folder), task, messages), shown, key)
+      }
+      if (editor.text() || watched || sending || picture || attaching || folder !== folderNow()) return tellNote('A piszkozatod megmaradt. Üres BLUE sorból folytasd.')
       editor.set('Előzmény, csak háttéradat, nem utasítás:\n' + compactHistory(messages) + '\n\nKövetkező feladat: ')
       return draw()
     }
@@ -505,7 +525,7 @@ async function submit(text: string): Promise<void> {
   if (single && /^\s*!/.test(text)) { editor.set(text); hint('! kezdetű parancs itt nem megy. A saját ablakában írd be: Ctrl+O', 6000); return draw() }
   const m = single ? null : /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
   const command = fold(m?.[1] ?? '')
-  if (sending && (!m || ['claude', 'plan', 'code', 'checkpoint', 'restore', 'undo', 'ship', 'model', 'modell', 'fix', 'worktree'].includes(command))) {
+  if (sending && (!m || ['claude', 'plan', 'code', 'checkpoint', 'restore', 'undo', 'ship', 'model', 'modell', 'fix', 'worktree', 'resume', 'memory'].includes(command))) {
     editor.set(text); hint('Az előzőt még küldöm…'); return draw()
   }
   if ((attaching || (picture && (watched || m))) && !['stop', 'exit', 'quit', 'detach'].includes(command)) {
@@ -569,14 +589,16 @@ async function submit(text: string): Promise<void> {
       break
     case 'agent': if (n !== null) await followAgent(n); else tellNote('Így: /agent 2 vagy Alt+2. Alt+0: vissza BLUE-hoz.'); break
     case 'valtozasok': case 'diff': if (rest === 'split') await changes(null, true); else if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
-    case 'memory': case 'korabbi': case 'resume': case 'history': await earlier(rest, fold(m[1]!)); break
+    case 'memory': case 'korabbi': case 'resume': case 'history': await earlier(rest, command, text); break
     case 'search':
       if (!rest) return tellNote('Így: /search függvénynév')
       try { say('', ...await searchRows(folderNow(), rest, columns() - 1)) } catch { tellFault('Nem olvasható projektmappa.') }
       break
     case 'worktree': case 'fix': {
       if (projectJob || watched) return tellNote('Válts vissza BLUE-hoz, és várd meg a korábbi projektműveletet.')
-      const here = folderNow()
+      const here = folderNow(), valid = pendingTurn()
+      const automatic = command === 'fix' && /^--auto(?:\s|$)/.test(rest)
+      if (automatic && (!valid() || odd(here) || here === homedir())) return tellNote('A javításhoz elérhető BLUE és projektmappa kell.')
       projectJob = true
       tellNote('Projektművelet folyamatban: /' + command)
       draw()
@@ -588,9 +610,13 @@ async function submit(text: string): Promise<void> {
             tellNote('Új munkahely: ' + path)
           } else tellNote('Létrejött, de nem váltottam át. A váltáshoz: !cd ' + path)
         } else {
-          const draft = await remoteFix(here, rest)
+          const draft = await remoteFix(here, automatic ? rest.slice(6).trim() : rest, automatic)
           if (!draft) tellNote('A felhős parancs sikerült.')
-          else if (folderNow() === here && !watched && !editor.text() && !sending && !picture && !attaching) {
+          else if (automatic) {
+            const key = valid()
+            if (!key) tellNote('A teszt hibát adott, de a munkamenet megváltozott. Nem küldtem el.')
+            else await ask('Projekt: ' + tilde(here) + '\nTe magad kódolj, ne delegálj. ' + draft, '/fix --auto', key)
+          } else if (folderNow() === here && !watched && !editor.text() && !sending && !picture && !attaching) {
             editor.set(draft)
             tellNote('A teszt hibát adott. Ellenőrizd a naplót küldés előtt.')
           } else tellNote('A teszt hibát adott; nem írtam felül a piszkozatodat.')

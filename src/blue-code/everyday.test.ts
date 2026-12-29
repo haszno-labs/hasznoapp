@@ -216,7 +216,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
   const on = (...args: string[]): string => execFileSync('tmux', args, { encoding: 'utf8', env })
   on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '80', '-y', '20', '-c', at, claude)
   const pane = on('list-panes', '-a', '-F', '#{pane_id}').trim(), asked: string[] = []
-  let screen: CodeScreen = { ...SCREEN, state: 'finished', agents: [{ id: `tmux:default:${pane}`, name: 'Kosaras', project: null, state: 'idle' }], prompts: ['Nézd meg telefonon is', '!rm -rf .', 'Írj hozzá tesztet'], brain: { next: { model: 'opus', effort: 'medium' } } }
+  let screen: CodeScreen = { ...SCREEN, turnKey: 'initial', state: 'finished', agents: [{ id: `tmux:default:${pane}`, name: 'Kosaras', project: null, state: 'idle' }], prompts: ['Nézd meg telefonon is', '!rm -rf .', 'Írj hozzá tesztet'], brain: { next: { model: 'opus', effort: 'medium' } } }
   const control = await openControl(box, {
     ask: async (t) => { if (t.startsWith('titok')) { await new Promise((next) => setTimeout(next, 900)); throw new Error('BLUE épp indul.') } asked.push(t); screen = { ...screen, prompts: undefined, state: 'running' } }, screen: async () => screen, stop: async () => { asked.push('STOP') },
     past: async () => [{ id: 'r0', at: '2026-12-27T12:00:00.000Z', state: 'finished', shop: null, first: 'Régi feladat', count: 2 }],
@@ -324,6 +324,10 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     await shows('Korábbi beszélgetések · 1')
     type('/korabbi 1\r')
     await shows('Régi válasz')
+    type('/resume 1 Ellenőrizd a kosarat\r')
+    await until(() => !!asked.at(-1)?.includes('Ellenőrizd a kosarat'), 'direct continuation')
+    assert.match(asked.at(-1)!, /Régi \*\*válasz\*\*/)
+    await shows('BLUE dolgozik')
     type('/modell sonnet magas\r')
     await until(() => asked.at(-1) === 'brain sonnet high', 'the model')
     // Work that is over rings; the window is not looked at.

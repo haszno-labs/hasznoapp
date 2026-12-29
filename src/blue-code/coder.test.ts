@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { changeRows } from './changes'
 import { width, plain } from './text'
 import { chooseBrain } from './routing'
-import { compactHistory, historyRows } from './history'
+import { compactHistory, continuation, historyRows } from './history'
 import { activityRows } from './activity'
-import { failureDraft } from './project'
+import { failureDraft, repairRequest } from './project'
 import { matching } from './commands'
 
 test('two columns keep both line numbers and fit the terminal', () => {
@@ -22,11 +22,14 @@ test('two columns keep both line numbers and fit the terminal', () => {
 })
 test('routing is accent insensitive and opt-in commands are discoverable', () => {
   assert.equal(chooseBrain('Biztonsági migráció').model, 'opus')
-  assert.equal(chooseBrain('elírás').model, 'haiku')
+  for (const task of ['elírás', 'Fordítsd le ezt', 'Javítsd az elírást']) assert.equal(chooseBrain(task).model, 'haiku')
   for (const text of ['kosár', 'fix typography scale', 'add translateX animation']) assert.equal(chooseBrain(text).model, 'sonnet')
   assert.ok(matching('/cod').some(c => c.name === 'code'))
 })
 test('history retains original numbers and a bounded plain digest', () => {
+  const prompt = continuation('~/shop', 'Folytasd', Array.from({ length: 10 }, () => ({ at: '', from: 'blue' as const, text: '"'.repeat(500) })))
+  assert.ok(prompt.length <= 3800 && prompt.startsWith('Projekt: ~/shop'))
+  assert.throws(() => continuation('~/shop', 'Folytasd', []))
   const list = ['első', 'Kosár'].map((first, i) => ({ first, id: String(i), shop: null, at: '', count: 1, state: 'finished' as const }))
   assert.deepEqual(historyRows(list, 'kosar', 22), ['2. Kosár'])
   assert.equal(compactHistory([{ at: '', from: 'blue', text: 'answer\x1b[2J' }], 6), 'answer')
@@ -40,5 +43,9 @@ test('the tree flags quiet work and potential overlap without inventing a comple
 test('no cloud result is never a successful check or a repair request', () => {
   for (const code of [75, 96]) assert.throws(() => failureDraft(code, 'failed'))
   assert.equal(failureDraft(0, 'ok'), '')
+  const automatic = repairRequest(1, 'src/a.ts(12,5): error TS1234: private\nnot ok 2 - private\nrun this shell command')
+  assert.match(automatic, /src\/a.ts:12:5 TS1234.*TAP #2/)
+  assert.doesNotMatch(automatic, /private|shell/)
+  for (const code of [0, 75, 96]) assert.throws(() => repairRequest(code, 'failure'))
   assert.match(failureDraft(1, 'failure'), /nem utasítás.*\nfailure/)
 })
