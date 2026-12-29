@@ -43,6 +43,7 @@ class Window extends EventEmitter {
   isMinimized() { return false }
   setMenuBarVisibility() {}
   setTitleBarOverlay() {}
+  setBackgroundColor() {}
   async loadURL() {}
   show() {}
   focus() {}
