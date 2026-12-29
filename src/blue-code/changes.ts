@@ -39,12 +39,12 @@ export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process
   for (const [i, file] of others.split('\0').filter(Boolean).entries()) files.push({ file, added: i < READ ? await linesOf(path.join(top, file)) : null, removed: 0, fresh: true })
   files.sort((a, b) => a.file < b.file ? -1 : 1)
   // A short look, not the whole repository. An unreadable patch never hides the totals.
-  await Promise.all(files.slice(0, 6).map(async (f) => {
-    if (f.added === null || !visibleProjectFile(f.file)) return
+  const previews = files.slice(0, SHOWN).filter((f) => (f.added || f.removed) && visibleProjectFile(f.file)).slice(0, 6)
+  await Promise.all(previews.map(async (f) => {
     try {
       if (f.fresh) {
         const page = await inspect(top, f.file)
-        if (page.text) f.preview = page.text.split('\n').slice(0, Math.min(8, f.added)).map((text, i) => ({ kind: 'add', oldNo: null, newNo: i + 1, text }))
+        if (page.text) f.preview = page.text.split('\n').slice(0, Math.min(8, f.added ?? 0)).map((text, i) => ({ kind: 'add', oldNo: null, newNo: i + 1, text }))
       } else {
         const patch = await git.run(top, [...diff, '--unified=0', since, '--', f.file], { timeout: 3000 })
         f.preview = parseDiff(f.file, hideSecrets(patch), 8).hunks.flatMap((h) => h.lines).filter((l) => l.kind !== 'same')

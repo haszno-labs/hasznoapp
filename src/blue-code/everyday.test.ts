@@ -141,9 +141,12 @@ test('what has changed: against where the branch began, with what git does not k
       '• Új új fájl.txt (+2 −0)', '1 + egy', '2 + kettő'
     ])
     for (const n of [12, 20, 31]) for (const row of changeRows(found, n)) assert.ok(width(row) <= n)
-    writeFileSync(path.join(at, '.env'), 'never preview this')
-    assert.doesNotMatch(bare(changeRows((await changesIn(at))!, 60)).join('\n'), /never preview this/)
-    rmSync(path.join(at, '.env'))
+    const hidden = ['.env', '.a', '.b', '.c', '.d', '.e']
+    for (const name of hidden) writeFileSync(path.join(at, name), 'never preview this')
+    const mixed = bare(changeRows((await changesIn(at))!, 60)).join('\n')
+    assert.doesNotMatch(mixed, /never preview this/)
+    assert.match(mixed, /2 − b/)
+    for (const name of hidden) rmSync(path.join(at, name))
     assert.deepEqual(bare(changeRows(want, 60)), ['Változások', 'claude/kosar · origin/main óta', '  +1 −0  olvass.md', '  +2 −1  src/kosar.ts', '  +2     új fájl.txt új', '3 fájl, +5 −1 sor'])
     for (const n of [12, 20, 31]) for (const row of changeRows(want, n)) assert.ok(width(row) <= n, `${n}: ${plain(row)}`)
     // Its config would run something at every look.
