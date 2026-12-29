@@ -8,7 +8,7 @@ import { inspect, visibleProjectFile } from '../workspace/main/blue/inspect'
 import { parseDiff, parseNumstat } from '../workspace/main/diff-parse'
 import type { BluePull, DiffLine } from '../workspace/types'
 import { syntaxBand } from './syntax'
-import { bold, blue, cyan, diffCounts, dim, digits, fit, fitEnd, oneLine, plain, red, teal, width } from './text'
+import { bold, blue, cyan, diffCounts, dim, digits, fit, fitEnd, oneLine, plain, red, split as graphemes, teal, width } from './text'
 
 /** added, removed: null for a picture and the like. fresh: git does not know it yet. */
 export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean; preview?: (DiffLine & { group?: number })[] }
@@ -94,6 +94,55 @@ export async function pullIn(folder: string, env: NodeJS.ProcessEnv = process.en
 }
 
 const sum = (list: readonly (number | null)[]): number => list.reduce<number>((n, x) => n + (x ?? 0), 0)
+const PREVIEW_ROWS = 16
+
+function previewRows(file: string, lines: NonNullable<Change['preview']>, columns: number, pair: boolean): string[] {
+  const rows: string[] = []
+  let omitted = false
+  const render = (line: DiffLine | undefined, room: number): string[] => {
+    if (!line) return []
+    const add = line.kind === 'add', number = String(line.newNo ?? line.oldNo).padStart(4)
+    const gutter = `${number} ${add ? '+' : '−'} `
+    const parts = graphemes(plain(line.text.slice(0, 2048).replace(/[\uD800-\uDBFF]$/, '')).replace(/\n/g, ' '))
+    // The last cluster may continue beyond the preview limit.
+    if (line.text.length > 2048) { parts.pop(); omitted = true }
+    const result: string[] = []
+    let row = gutter, used = gutter.length
+    for (const part of parts) {
+      const size = width(part)
+      if (used + size > room) {
+        result.push(syntaxBand(row, add, room, file))
+        if (rows.length + result.length >= PREVIEW_ROWS) { omitted = true; return result }
+        row = ' '.repeat(number.length) + ' ↳ '
+        used = gutter.length
+      }
+      row += part
+      used += size
+    }
+    return [...result, syntaxBand(row, add, room, file)]
+  }
+  if (!pair) {
+    for (const line of lines) {
+      if (rows.length >= PREVIEW_ROWS) { omitted = true; break }
+      rows.push(...render(line, columns))
+    }
+  } else {
+    const a = Math.floor((columns - 3) / 2), b = columns - 3 - a
+    const pad = (room: number, value = '') => value + ' '.repeat(room - width(value))
+    for (const group of new Set(lines.map(l => l.group))) {
+      const block = lines.filter(l => l.group === group)
+      const left = block.filter(l => l.kind === 'del'), right = block.filter(l => l.kind === 'add')
+      for (let i = 0; i < Math.max(left.length, right.length); i++) {
+        if (rows.length >= PREVIEW_ROWS) { omitted = true; break }
+        const old = render(left[i], a), next = render(right[i], b)
+        for (let j = 0; j < Math.max(old.length, next.length); j++) rows.push(pad(a, old[j]) + ' │ ' + pad(b, next[j]))
+      }
+    }
+  }
+  if (omitted) rows.push(dim(fit('  … részlet kimaradt', columns)))
+  return rows
+}
+
 export function changeRows(c: Changes, columns: number, title = 'Változások', split = false): string[] {
   const about = `${c.branch ? oneLine(c.branch) : 'ág nélkül'} · ${c.from ? `${oneLine(c.from)} óta` : 'az utolsó commit óta'}`
   const head = [bold(blue(fit(title, columns))), dim(fit(about, columns))]
@@ -108,29 +157,12 @@ export function changeRows(c: Changes, columns: number, title = 'Változások', 
         const counts = `(+${f.added} −${f.removed})`
         const label = f.fresh ? '• Új ' : '• '
         const title = `${label}${fitEnd(oneLine(f.file), columns - counts.length - label.length - 1)} ${counts}`
-        const pair = split && columns >= 72, room = pair ? Math.floor((columns - 3) / 2) : columns
-        const render = (line: DiffLine) => {
-          const add = line.kind === 'add', number = String(line.newNo ?? line.oldNo).padStart(4)
-          const row = `${number} ${add ? '+' : '−'} ${plain(line.text.slice(0, 2048)).replace(/\n/g, ' ')}`
-          return syntaxBand(fit(row, room), add, room, f.file)
-        }
-        const rows: string[] = []
-        if (!pair) rows.push(...f.preview.map(render))
-        else {
-          const cell = (line?: DiffLine) => {
-            const value = line ? render(line) : ''
-            return value + ' '.repeat(Math.max(0, room - width(value)))
-          }
-          for (const group of new Set(f.preview.map(l => l.group))) {
-            const lines = f.preview.filter(l => l.group === group)
-            const left = lines.filter(l => l.kind === 'del'), right = lines.filter(l => l.kind === 'add')
-            for (let i = 0; i < Math.max(left.length, right.length); i++) rows.push(cell(left[i]) + ' │ ' + cell(right[i]))
-          }
-        }
+        const rows = previewRows(f.file, f.preview, columns, split && columns >= 72)
         const more = (f.added ?? 0) + (f.removed ?? 0) - f.preview.length
         return [bold(diffCounts(fit(title, columns))), ...rows, ...(more > 0 ? [dim(fit(`  … még ${more} sor`, columns))] : [])]
       }
       const left = columns - a - b - 5, mark = f.fresh ? ' új' : f.added === null ? ' nem szöveg' : ''
+      if (left < 1) return fitEnd(oneLine(f.file), columns)
       return `  ${teal(plus[i]!.padStart(a))} ${red(minus[i]!.padEnd(b))}  ${left > mark.length + 4 ? `${fitEnd(oneLine(f.file), left - mark.length)}${dim(mark)}` : fitEnd(oneLine(f.file), Math.max(1, left))}`
     }),
     ...(rest > 0 ? [dim(fit(`  +${rest} további fájl`, columns))] : []),
