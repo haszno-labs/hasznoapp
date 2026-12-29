@@ -135,7 +135,7 @@ test('its screen tells that Claude Code only tries again, and why; work, however
   assert.match(why('✻ 500 msg: connection to a network · retrying… · attempt 4/10'), /^most hibát ad.*status\.claude\.com/)
   assert.match(why('✻ 529 Overloaded · retrying in 35s · attempt 7/10'), /^most hibát ad/)
   assert.match(why('✻ 429 slow down · retrying in 1m 0s · attempt 3/10'), /^most túl sok/)
-  assert.match(why('✻ 401 bad token · retrying in 3s · attempt 3/10'), /claude, majd \/login/)
+  assert.match(why('✻ 401 bad token · retrying in 3s · attempt 3/10'), /BLUE Code-ban a \/login.*„Belépés”/)
   assert.match(why('✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED) · retrying in 1s · attempt 1/10'), /^a géped most nem éri el/)
   assert.match(why('✻ Waiting for API response · will retry in 4m 15s · check your network'), /^a géped most nem éri el/)
   assert.doesNotMatch(why('✻ 500 TITOK · retrying in 3s · attempt 3/10'), /TITOK/)

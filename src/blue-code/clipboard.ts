@@ -8,6 +8,12 @@ function bytes(cmd: string, args: string[], input?: Buffer): Promise<Buffer> {
     child.stdin?.on('error', reject).end(input)
   })
 }
+export async function copyLink(link: string): Promise<void> {
+  const input = Buffer.from(link)
+  if (process.platform === 'darwin') await bytes('pbcopy', [], input)
+  else if (process.env.WAYLAND_DISPLAY) await bytes('wl-copy', [], input)
+  else await bytes('xclip', ['-selection', 'clipboard'], input)
+}
 export async function clipboardImage(): Promise<Buffer> {
   const png = process.platform === 'darwin' ? await bytes('pngpaste', ['-'])
     : process.env.WAYLAND_DISPLAY ? await bytes('wl-paste', ['--type', 'image/png'])

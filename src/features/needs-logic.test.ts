@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlueState } from '../workspace/types'
-import { claudeSignedIn, describeNeeds, ghSignedIn, installCommand, managersFor, type NeedsInput } from './needs-logic'
+import { describeNeeds, ghSignedIn, installCommand, managersFor, type NeedsInput } from './needs-logic'
 import { readSaid, SAY } from './own-page-logic'
 
 const blue = (over: Partial<BlueState> = {}): BlueState => ({ supported: true, tmux: true, claude: true, access: 'write', keyTrouble: null, ...over }) as BlueState
@@ -39,14 +39,14 @@ test('needs: Claude Code missing, old, signed out, or not telling', () => {
   assert.deepEqual([v.title, v.needed.map((r) => r.id)], ['1 dolog hiányzik BLUE-hoz', ['tmux', 'claude', 'key']])
   assert.equal(row(input({ claude: { version: '2.1.77', signedIn: true } }), 'claude').command, 'claude update')
   const out = row(input({ claude: { version: '2.1.358', signedIn: false } }), 'claude-login')
-  assert.deepEqual([out.state, out.command], ['todo', 'claude auth login'])
+  assert.deepEqual([out.state, out.action, out.command], ['todo', { id: 'claude', label: 'Belépés' }, undefined])
   // On Haszno credits the owner's own sign-in is not needed, the program still is.
   const on = { credits: { on: true, trouble: null } }
   assert.equal(row(input({ blue: blue(on), claude: { version: '2.1.358', signedIn: false } }), 'claude-login').state, 'ok')
   assert.equal(row(input({ blue: blue({ ...on, claude: false }) }), 'claude').state, 'todo')
   const unsure = describeNeeds(input({ claude: { version: null, signedIn: null } }))
   assert.deepEqual([unsure.title, unsure.needed.map((r) => r.state)], ['BLUE valószínűleg elindul', ['ok', 'unsure', 'unsure', 'ok']])
-  assert.deepEqual([claudeSignedIn('{"loggedIn":true}'), claudeSignedIn('{"loggedIn":false}'), claudeSignedIn('{}'), claudeSignedIn('null'), claudeSignedIn('error: unknown command')], [true, false, null, null, null])
+  assert.deepEqual(unsure.needed.find((r) => r.id === 'claude-login')?.action, out.action)
   assert.deepEqual([ghSignedIn(0, ''), ghSignedIn(1, 'You are not logged into any GitHub hosts.'), ghSignedIn(1, 'error connecting'), ghSignedIn(null, '')], [true, false, null, null])
 })
 

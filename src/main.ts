@@ -907,7 +907,7 @@ function installFeatures(): void {
     ['needs', () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { installNeeds } = require('./features/needs') as typeof import('./features/needs')
-      needs = installNeeds(makeContext('needs', base), { blue: blueState, connect, isSignedIn: () => checkSignedIn(0) })
+      needs = installNeeds(makeContext('needs', base), { blue: blueState, signin: () => workspace?.blue.signin, connect, isSignedIn: () => checkSignedIn(0) })
     }],
     ['intro', () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports

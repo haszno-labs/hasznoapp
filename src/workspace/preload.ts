@@ -40,6 +40,7 @@ const api: WorkspaceApi = {
   usage: { get: call('usage.get') },
   credits: { get: call('credits.get'), open: call('credits.open'), onChange: listen('credits.changed') },
   blue: {
+    signinState: call('blue.signinState'), signin: call('blue.signin'), signinCode: call('blue.signinCode'), signinCancel: call('blue.signinCancel'),
     state: call('blue.state'), onState: listen('blue.state'), shops: call('blue.shops'), stores: call('blue.stores'), start: call('blue.start'), say: call('blue.say'), stop: call('blue.stop'), stopWorkflow: call('blue.stopWorkflow'),
     show: call('blue.show'), terminal: call('blue.terminal'), connect: call('blue.connect'), openEditor: call('blue.openEditor'), machine: call('blue.machine'), credits: call('blue.credits'), machineAccounts: call('blue.machineAccounts'), machineAnswers: call('blue.machineAnswers'), machineTerminal: call('blue.machineTerminal'), machineAuto: call('blue.machineAuto'), goals: call('blue.goals'), goalsAnswer: call('blue.goalsAnswer'), machinePhone: call('blue.machinePhone'), machinePhoneWords: call('blue.machinePhoneWords'), machinePhonePicks: call('blue.machinePhonePicks'), phone: call('blue.phone'), answer: call('blue.answer'), startAnswer: call('blue.startAnswer'), waiting: call('blue.waiting'), showWaiting: call('blue.showWaiting'),
     level: call('blue.level'), levelYes: call('blue.levelYes'), approvals: call('blue.approvals'), approvalsClear: call('blue.approvalsClear'), spent: call('blue.spent'),

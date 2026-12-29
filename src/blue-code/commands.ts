@@ -8,6 +8,7 @@ import { bold, cyan, dim, fit, width, wrap } from './text'
 export type Command = BlueCommand & { what: string }
 export const COMMANDS: Command[] = ([
   ['claude', 'új Claude-ügynök ebben a mappában', 'feladat'], ['plan', 'terv, szétosztva az ügynökök között', 'cél'], ['agents', 'az összes ügynök'], ['agent', 'Alt+1…9: követés, Alt+0: vissza BLUE-hoz', 'szám'],
+  ['login', 'belépés a Claude Code-ba vagy a Codexbe'],
   ['valtozasok', 'mi változott itt, és melyik pull requestben'], ['tokenek', 'ki mennyi tokent használt eddig'], ['korabbi', 'a korábbi beszélgetéseid'], ['modell', 'melyik Claude, és mennyit gondolkodjon'],
   ['teszt', 'a projekt tesztje, vagy a megadott parancs'], ['code', 'BLUE maga szerkeszt, jóváhagyással', 'feladat'], ['search', 'fájlnév és szöveg keresése', 'szöveg'], ['resume', 'régi beszélgetés folytatása: szám, majd feladat', 'szám'],
   ['continue', 'egy ügynök megnyitása folytató üzenettel', 'szám'], ['stop', 'BLUE és a csapata leáll'], ['undo', 'BLUE utolsó szerkesztésének visszavonása'], ['clear', 'törli a képernyőt, a beszélgetés megmarad'],
