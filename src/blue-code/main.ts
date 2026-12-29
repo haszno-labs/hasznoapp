@@ -358,7 +358,7 @@ async function stop(): Promise<void> {
 function testArgs(command: string): string[] {
   const rest = command.slice('/teszt'.length).trim()
   if (/^--db(?:\s|$)/.test(rest)) return ['--db', rest.slice(4).trim()].filter(Boolean)
-  return /^local(?:\s+(?:on|off))?$/.test(rest) ? rest.split(/\s+/) : rest ? [rest] : []
+  return /^(?:local|cloud)(?:\s+(?:on|off))?$/.test(rest) ? rest.split(/\s+/) : rest ? [rest] : []
 }
 
 /** The screen is given to a program of the owner's choice until it ends. */

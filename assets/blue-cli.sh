@@ -10,6 +10,7 @@ blue --shop NÉV "feladat"    egy adott webshopon
 blue --wait "feladat"        megvárja a végét, és kiírja az összegzést
 blue test [--db] ["parancs"] teszt a saját szervereden vagy itt, egyszerre egy (--db: ideiglenes adatbázissal)
 blue test local [on|off]     futhat-e teszt ezen a gépen
+blue test cloud [on|off]     futhat-e teszt a Claude-felhőben, ha a szervered foglalt vagy nincs
 blue status                  ki min dolgozik most
 blue wait                    megvárja, amíg BLUE elkészül (legfeljebb 30 perc)
 blue stop                    leállítja a csapatot

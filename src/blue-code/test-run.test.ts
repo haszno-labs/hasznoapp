@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
   const save = (name: string, value: string) => writeFileSync(join(home, name), value, { mode: 0o700 })
   save('app', `${process.execPath}\n${join(__dirname, 'main.js')}\n\n`)
   const fake = () => {
-    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; cat-file) exit "${MISSING:-0}" ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
+    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; cat-file) case "$3" in HEAD:./) exit "${MISSING:-0}" ;; esac; [ "$3" = "HEAD:$LOCK" ] ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
     save('.local/bin/hasznoserver', `#!/bin/sh
 if [ "$1 $2" = "status --json" ]; then echo '{}'; exit "\${STATUS:-0}"; fi
 printf '%s\\n' "$@"
@@ -90,6 +90,64 @@ test('the saved server gets one argument and its result is final', unix, async (
   const dirty = await blue('echo local')
   assert.deepEqual([dirty.code, dirty.out], [2, ''])
   assert.match(dirty.err, /commit/)
+})
+
+test('the Claude cloud takes what would wait or run here, and never runs it twice', unix, async (t) => {
+  const { blue, home, fake, env, save } = fixture(t)
+  assert.equal((await blue('cloud', 'on')).code, 3)
+  save('bin/fcc-worker', `#!/bin/sh
+printf '%s\\n' cloud "$@"
+echo "\${SAID:-[fcc-cloud] abc exit=\${RESULT:-0} (5 s in the cloud, USAGE output=1)}" >&2
+exit "\${RESULT:-0}"
+`)
+  fake()
+  assert.match((await blue('echo here')).out, /^here$/m)
+  const on = await blue('cloud', 'on')
+  assert.match(on.out, /nyilvános repóban bárki láthatja[^]*\(on\)/)
+  env.RESULT = '7'
+  env.BELOW = 'web/'
+  const cloud = await blue('pnpm test')
+  assert.deepEqual([cloud.code, cloud.out], [7, 'cloud\ntest\ncd web && pnpm test\n'])
+  // A code without the line that names it is no result: not begun runs here, begun does not run again.
+  env.SAID = '[fcc-cloud] no place now: 6 tests run already'
+  assert.equal((await blue('exit 4')).code, 4)
+  for (env.SAID of ['[fcc-cloud] abc has begun there', '[fcc-cloud] abc runs in https://claude.ai/code/session_1']) {
+    assert.equal((await blue('exit 4')).code, 96)
+  }
+  delete env.SAID
+  // The packages come first there, and only there.
+  env.LOCK = 'pnpm-lock.yaml'
+  assert.match((await blue('pnpm test')).out, /^cloud\ntest\n\(cd \. && pnpm install --frozen-lockfile\) [^\n]* exit 96; }; cd web && pnpm test\n$/)
+  env.LOCK = 'web/package-lock.json'
+  assert.match((await blue('pnpm test')).out, /^cloud\ntest\n\(cd web && npm ci [^\n]* exit 96; }; cd web && pnpm test\n$/)
+  delete env.LOCK
+  // The starter itself was killed: nobody knows how far it got.
+  save('bin/fcc-worker.kept', readFileSync(join(home, 'bin/fcc-worker'), 'utf8'))
+  save('bin/fcc-worker', '#!/bin/sh\nkill -9 $$\n')
+  assert.equal((await blue('exit 4')).code, 96)
+  save('bin/fcc-worker', readFileSync(join(home, 'bin/fcc-worker.kept'), 'utf8'))
+  // Without a commit it runs here; where that is off, it says why not.
+  env.DIRTY = '1'
+  assert.equal((await blue('exit 4')).code, 4)
+  await blue('local', 'off')
+  const dirty = await blue('exit 4')
+  assert.deepEqual([dirty.code, dirty.out], [2, ''])
+  delete env.DIRTY
+  assert.equal((await blue('exit 4')).code, 7)
+  assert.equal((await blue('--db', 'exit 4')).code, 96)
+  // The owner's server comes first, unless others wait there.
+  env.HASZNOSERVER_SSH = 'example'
+  assert.match((await blue('true')).out, /^check\n/)
+  for (const line of ['{"places":2,"running":[{},{}],"waiting":[]}', '{"places":2,"running":[{}],"waiting":[{}]}']) {
+    save('.local/bin/hasznoserver', `#!/bin/sh\nif [ "$1" = status ]; then echo '${line}'; exit 0; fi\nprintf '%s\\n' "$@"\n`)
+    assert.match((await blue('true')).out, /^cloud\n/)
+    env.SAID = 'no session'
+    assert.match((await blue('true')).out, /^cloud\ntest\n[^]*check\n/)
+    delete env.SAID
+  }
+  await blue('cloud', 'off')
+  assert.match((await blue('true')).out, /^check\n/)
+  assert.ok(existsSync(join(home, 'test-local-off')))
 })
 
 test('local off persists and still allows a server', unix, async (t) => {

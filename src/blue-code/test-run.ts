@@ -1,4 +1,5 @@
-// `blue test`: a test, type check or build on the owner's own Hasznoserver, or without one here, one at a time for the whole account.
+// `blue test`: a test, type check or build on the owner's own Hasznoserver, in his Claude cloud when he switched that on, or here, one at
+// a time for the whole account.
 // Started by assets/blue-cli.sh, also while the app is closed, and by /teszt in BLUE Code.
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -47,16 +48,46 @@ function projectTest(): string | undefined {
   } catch { return }
 }
 
-function destination(): { why: string; server?: never } | { server: string; why?: never } {
+const quote = (dir: string): string => /^[\w./-]+$/.test(dir) ? dir : `'${dir.replaceAll("'", `'\\''`)}'`
+
+/** A cloud session starts with a bare checkout: first the packages, by the nearest lock file from the folder upwards. */
+function withPackages(command: string, folder: string): string {
+  // In the order of projectTest.
+  const installs = {
+    'pnpm-lock.yaml': 'pnpm install --frozen-lockfile', 'yarn.lock': 'yarn install', 'bun.lock': 'bun install --frozen-lockfile',
+    'bun.lockb': 'bun install --frozen-lockfile', 'package-lock.json': 'npm ci --no-audit --no-fund'
+  }
+  for (let dir = folder.replace(/^\.\//, '') || '.'; ; dir = dirname(dir)) {
+    for (const [file, install] of Object.entries(installs)) {
+      if (spawnSync('git', ['cat-file', '-e', 'HEAD:' + (dir === '.' ? file : `${dir}/${file}`)]).status !== 0) continue
+      // Without them the command would fail for the wrong reason: 96 is no result.
+      return `(cd ${quote(dir.replace(/^-/, './-'))} && ${install}) > /tmp/install.log 2>&1 || { tail -n 20 /tmp/install.log; exit 96; }; ${command}`
+    }
+    if (dir === '.') return command
+  }
+}
+
+function program(name: string): string | undefined {
   const paths = [...(process.env.PATH ?? '').split(':').filter(Boolean), join(homedir(), '.local', 'bin')]
   const bin = paths.find((dir) => {
-    try { accessSync(join(dir, 'hasznoserver'), constants.X_OK); return true } catch { return false }
+    try { accessSync(join(dir, name), constants.X_OK); return true } catch { return false }
   })
-  if (!bin) return { why: 'nincs hasznoserver parancs' }
+  return bin && resolve(bin, name)
+}
+
+/** busy: one more check would have to wait there. */
+function destination(): { why: string; server?: never; busy?: never } | { server: string; busy: boolean; why?: never } {
+  const server = program('hasznoserver')
+  if (!server) return { why: 'nincs hasznoserver parancs' }
   if (!serverConfigured()) return { why: 'nincs beállítva szerver' }
-  const server = resolve(bin, 'hasznoserver')
-  const { status } = spawnSync(server, ['status', '--json'], { timeout: 10000, stdio: 'ignore' })
-  return status === 0 ? { server } : { why: status === 2 ? 'nincs beállítva szerver' : 'a szerver nem válaszol' }
+  const { status, stdout } = spawnSync(server, ['status', '--json'], { timeout: 10000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  if (status !== 0) return { why: status === 2 ? 'nincs beállítva szerver' : 'a szerver nem válaszol' }
+  let busy = false
+  try {
+    const { places, running, waiting } = JSON.parse(stdout)
+    busy = waiting.length > 0 || running.length >= places
+  } catch { /* an older server: it has its own line */ }
+  return { server, busy }
 }
 
 const fail = (message: string, code = 96): number => { console.error(message); return code }
@@ -155,7 +186,7 @@ function localCommand(command: string): string[] {
 async function run(args: string[]): Promise<number> {
   const config = process.platform === 'darwin' ? join(homedir(), 'Library', 'Application Support') : process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
   const dir = dirname(process.env.HASZNO_BLUE_SOCKET || join(config, 'Haszno', 'blue', 'control.sock'))
-  const off = join(dir, 'test-local-off')
+  const off = join(dir, 'test-local-off'), cloudOn = join(dir, 'test-cloud-on')
   const usage = () => fail('Adj meg egy parancsot, például: blue test "npm test".', 2)
   if (args[0] === 'local') {
     if (args.length > 2 || (args.length === 2 && !['on', 'off'].includes(args[1]!))) return usage()
@@ -164,27 +195,46 @@ async function run(args: string[]): Promise<number> {
     console.log(existsSync(off) ? 'Helyi futtatás kikapcsolva (off).' : 'Helyi futtatás bekapcsolva (on).')
     return 0
   }
+  if (args[0] === 'cloud') {
+    if (args.length > 2 || (args.length === 2 && !['on', 'off'].includes(args[1]!))) return usage()
+    if (args[1] === 'on') {
+      if (!program('fcc-worker')) return fail('Ehhez a FreeSwarm kell (fcc-worker parancs): https://github.com/opencue/freeswarm', 3)
+      mkdirSync(dir, { recursive: true }); writeFileSync(cloudOn, '')
+      console.log('A parancs és a kimenete a futás idejére egy GitHub-ágra kerül: nyilvános repóban bárki láthatja. A Claude-előfizetésed keretéből megy.')
+    }
+    if (args[1] === 'off') rmSync(cloudOn, { force: true })
+    console.log(existsSync(cloudOn) ? 'Futtatás a Claude-felhőben bekapcsolva (on).' : 'Futtatás a Claude-felhőben kikapcsolva (off).')
+    return 0
+  }
   const db = args[0] === '--db'
   if (db) args.shift()
   const command = args[0] ?? projectTest()
   if (args.length > 1 || !command?.trim()) return usage()
   const nested = process.env.HASZNO_BLUE_TEST === '1'
-  const { why, server } = nested ? { why: 'a külső teszt részeként', server: undefined } : destination()
+  const { why, server, busy } = nested ? { why: 'a külső teszt részeként', server: undefined, busy: undefined } : destination()
   const disabled = () => fail(`Nem futott le: ${why}, ezen a gépen pedig ki van kapcsolva a futtatás (blue test local).`)
-  if (why && existsSync(off)) return disabled()
-  let there = command
-  if (server) {
+  // The cloud takes what would run here or wait. It gives no database.
+  let cloud = !nested && !db && (why || busy) && existsSync(cloudOn) ? program('fcc-worker') : undefined
+  if (why && !cloud && existsSync(off)) return disabled()
+  let there = command, below = ''
+  /** Elsewhere the last commit runs: what stands in the way of that, and the exit code. */
+  const uncommitted = (): [string, number?] | undefined => {
     const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' })
     // Check both the index and the working tree, even if the two changes cancel out.
     const changed = git('status', '--porcelain', '--untracked-files=no'), prefix = git('rev-parse', '--show-prefix')
-    if (changed.status !== 0 || prefix.status !== 0) return fail('A git itt nem tudta megmondani, mi van commitolva, ezért nem küldtem el a szervernek.')
-    if (changed.stdout.trim()) return fail('A követett fájlok módosításait előbb commitold, a szerver az utolsó commitot futtatja.', 2)
-    // The server starts at the top of the repository. Without the folder nothing of the command may run; a plain chain
+    if (changed.status !== 0 || prefix.status !== 0) return ['A git itt nem tudta megmondani, mi van commitolva, ezért nem küldtem el.']
+    if (changed.stdout.trim()) return ['A követett fájlok módosításait előbb commitold, mert az utolsó commit fut le.', 2]
+    // The server and the cloud start at the top of the repository. Without the folder nothing of the command may run; a plain chain
     // stays one, by which the server knows a small check.
-    if (prefix.stdout.trim() && git('cat-file', '-e', 'HEAD:./').status !== 0) return fail('Ez a mappa nincs benne az utolsó commitban, ezért a szerveren sincs meg.')
-    const below = prefix.stdout.replace(/\/?\n$/, '').replace(/^-/, './-'), chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
-    if (below) there = `cd ${/^[\w./-]+$/.test(below) ? below : `'${below.replaceAll("'", `'\\''`)}'`} ${chain ? '&&' : '|| exit 96;'} ${command}`
+    if (prefix.stdout.trim() && git('cat-file', '-e', 'HEAD:./').status !== 0) return ['Ez a mappa nincs benne az utolsó commitban, ezért ott sincs meg.']
+    below = prefix.stdout.replace(/\/?\n$/, '').replace(/^-/, './-')
+    const chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
+    if (below) there = `cd ${quote(below)} ${chain ? '&&' : '|| exit 96;'} ${command}`
+    return
   }
+  const left = server || cloud ? uncommitted() : undefined
+  if (left && (server || existsSync(off))) return fail(...left)
+  if (left) cloud = undefined
 
   const abort = new AbortController()
   const { signal } = abort
@@ -204,6 +254,31 @@ async function run(args: string[]): Promise<number> {
   for (const signal of signals) process.on(signal, stop)
   try {
     const env: NodeJS.ProcessEnv = { ...process.env }
+    // Without an input: a test runner that sees a keyboard would wait for changes, and never end.
+    const launch = (call: string[], heard?: (text: string) => void) => new Promise<number | null | undefined>((done) => {
+      const child = spawn(call[0]!, call.slice(1), { detached: !nested, stdio: ['ignore', 'inherit', heard ? 'pipe' : 'inherit'], env })
+      pid = child.pid
+      if (pid) held?.started(pid)
+      child.stderr?.setEncoding('utf8').on('data', (text: string) => { process.stderr.write(text); heard?.(text) })
+      child.once('error', () => done(child.pid ? null : undefined)) // undefined: it never started
+      // Its last words may come after its end, but nothing it left running may hold this up.
+      child.once('exit', (code) => heard ? setTimeout(() => { child.stderr?.destroy(); done(code) }, 1000).unref() : done(code))
+      child.once('close', (code) => done(code))
+    })
+    if (cloud) {
+      console.error('A Claude-felhőben fut.')
+      let said = ''
+      const code = await launch([cloud, 'test', withPackages(there, below)], (text) => { said += text })
+      pid = undefined
+      if (signal.aborted) return killed()
+      // Only this line says that the code is the command's own.
+      if (typeof code === 'number' && /^\[fcc-cloud\] \w+ exit=\d+ /m.test(said)) return code
+      // Once there is a session the command may have run, also when nothing was heard from it: it is not run a second time.
+      // Without an exit code nobody knows whether there is one.
+      if (code === null || /^\[fcc-cloud\] \w+ (runs in|has begun) /m.test(said)) return fail('A felhőben elindult, de nem jött eredmény. Indítsd újra.')
+      if (why && existsSync(off)) return disabled()
+      console.error('A felhőben most nem indult el.')
+    }
     let call: string[]
     if (why) {
       console.error(`Ezen a gépen fut: ${why}.`)
@@ -225,16 +300,9 @@ async function run(args: string[]): Promise<number> {
       call = [server!, 'check', ...(db ? ['--db'] : []), there]
     }
     if (signal.aborted) return killed()
-    // Without an input: a test runner that sees a keyboard would wait for changes, and never end.
-    const result = await new Promise<number | null>((done) => {
-      const child = spawn(call[0]!, call.slice(1), { detached: !nested, stdio: ['ignore', 'inherit', 'inherit'], env })
-      pid = child.pid
-      if (pid) held?.started(pid)
-      child.once('error', () => done(null))
-      child.once('exit', (code) => done(code))
-    })
+    const result = await launch(call)
     // A shell may report a signal as 128 + its number.
-    const cut = signal.aborted || result === null || (why && [129, 130, 137, 143].includes(result))
+    const cut = signal.aborted || result == null || (why && [129, 130, 137, 143].includes(result))
     // The shell may be over before what it started, also when it ended by itself: none of that runs on beside the next
     // test. Said only once: many programs take a second signal as "at once".
     if (cut || (why && !nested)) {
