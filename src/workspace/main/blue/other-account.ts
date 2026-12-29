@@ -60,8 +60,9 @@ export function inOrder(all: readonly (Account & { usage?: ProviderUsage })[], o
     .map((a) => ({ name: a.name, left: left(a.usage) ?? -1 })).sort((a, b) => b.left - a.left).map((a) => a.name)
 }
 
-export const signedIn = (claude: string, env: Record<string, string>): Promise<boolean> => new Promise((done) => {
-  execFile(claude, ['auth', 'status', '--json'], { env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: 15_000, windowsHide: true }, (_err, out) => {
+export const signedIn = (claude: string, env: Record<string, string>, signal?: AbortSignal): Promise<boolean> => new Promise((done) => {
+  execFile(claude, ['auth', 'status', '--json'], { env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, signal, timeout: 15_000, windowsHide: true }, (err, out) => {
+    if (err) return done(false)
     try { const d: unknown = JSON.parse(out); done(isObject(d) && d.loggedIn === true) } catch { done(false) }
   })
 })

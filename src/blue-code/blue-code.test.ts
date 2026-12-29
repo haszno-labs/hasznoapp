@@ -145,7 +145,8 @@ test('the signs of BLUE: two columns, one for an agent, none that only a colour 
 })
 
 test('the list of commands: what is typed narrows it, and it ends where the command does', () => {
-  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [33, ['agent', 'agents'], 'stop', [], [], []])
+  assert.deepEqual([matching('/').length, matching('/agent').map((c) => c.name), matching('/st')[0]!.name, matching('/agent 2'), matching('szöveg'), matching('/nincsilyen')], [34, ['agent', 'agents'], 'stop', [], [], []])
+  assert.equal(matching('/login')[0]?.name, 'login')
   assert.equal(matching('/t')[0]!.name, 'tokenek')
   assert.deepEqual([lacking('/plan ')?.name, lacking('/plan'), lacking('/stop ')], ['plan', undefined, undefined])
   assert.deepEqual(bare(menuRows(matching('/a').slice(0, 2), 1, 60, 8)), ['  /agents      az összes ügynök', '▸ /agent szám  Alt+1…9: követés, Alt+0: vissza BLUE-hoz'])

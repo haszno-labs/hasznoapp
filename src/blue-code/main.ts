@@ -20,6 +20,7 @@ import { helpRows, keyRows, lacking, menuChoices, menuRows } from './commands'
 import { allOf, createCounter, follow, shownAt } from './counter'
 import { createEditor, createKeys, type Key } from './editor'
 import { agentChoices, pickRows } from './pick-agent'
+import { createLogin } from './login'
 import { agentSummary, closingRow, swarmRows, swarms, useRows } from './swarm'
 import { changeRows, changesIn, pullIn, pullRows } from './changes'
 import { askedFile, fileRows, filesFor, filesIn, named, withoutSigns } from './files'
@@ -60,7 +61,7 @@ function call(method: 'GET' | 'POST', where: string, body = ''): Promise<string>
       res.on('end', () => {
         const text = Buffer.concat(parts).toString('utf8').trim()
         if (res.statusCode === 200) resolve(text)
-        else reject(Object.assign(new Error(text || 'Ismeretlen hiba.'), { said: true }))
+        else reject(Object.assign(new Error(text || 'Ismeretlen hiba.'), { said: true, status: res.statusCode }))
       })
     })
     r.on('timeout', () => r.destroy(new Error('timeout')))
@@ -179,6 +180,7 @@ const waiting: string[] = []
 const say = (...rows: string[]): void => { waiting.push(...rows) }
 const tellNote = (text: string): void => say('', ...note(text, columns() - 1)), tellFault = (text: string): void => say('', ...fault(text, columns() - 1))
 const hint = (text: string, ms = 3000): void => { tell = { text, until: Date.now() + ms } }
+const login = createLogin(call, draw, tellNote, tellFault)
 
 /** The name of a folder can hold anything, also in an archive somebody else made. */
 const tilde = (dir: string): string => oneLine(dir === homedir() ? '~' : dir.startsWith(`${homedir()}${path.sep}`) ? `~${dir.slice(homedir().length)}` : dir)
@@ -207,6 +209,8 @@ function draw(): void {
   }
   if (headed) over.push(...waiting.splice(0))
   if (over.length) afterStep = false
+  const signin = login.view(cols, Math.max(1, rows - 1))
+  if (signin) return paint(over, signin.rows, signin.at)
   // The keyboard of a phone leaves few rows: the text box first, then what works, then the agents. With hardly any the text stands alone.
   const room = Math.max(1, single ? rows : rows - 1), framed = room >= 5, box = (picker?.filter ?? editor).rows(boxRoom(cols, framed)), typed = box.rows
   const keep = Math.min(typed.length, Math.max(1, room - (single ? 9 : 4))), from = Math.max(0, Math.min(box.row - keep + 1, typed.length - keep))
@@ -359,6 +363,7 @@ function pendingTurn() {
 }
 async function ask(text: string, shown = text, turnKey?: string): Promise<void> {
   turn++
+  if (screen?.trouble === 'signin') { giveBack(shown, null); return login.open() }
   if (text.length > TEXT_MAX) {
     tellFault(`Túl hosszú: ${text.length} karakter, legfeljebb ${TEXT_MAX} mehet. Tedd fájlba, és írd meg, hol van.`)
     editor.set(shown)
@@ -571,6 +576,7 @@ async function submit(text: string): Promise<void> {
   if (!m) return to ? tellAgent(to.id!, oneLine(to.name), text) : ask(text)
   const n = /^\d{1,3}$/.test(rest) ? Number(rest) : null
   switch (fold(m[1]!)) {
+    case 'login': return login.open(rest)
     case 'detach': clipboardRequest++; attaching = false; picture = null; break
     case 'tools': details = !details; break
     case 'tree': tracking = !tracking; break
@@ -692,6 +698,7 @@ function press(key: Key): void {
   const now = pressed = Date.now()
   // Only two in a row stop BLUE.
   if (!('name' in key) || key.name !== 'esc') stopAt = 0
+  if (login.press(key)) return
   const list = under === 'list' ? choices() : [], found = under === 'files' ? fileChoices() : [], asked = keysShown
   keysShown = false
   if ('name' in key && key.name === 'agent') return switchAgent(key.number)
@@ -774,7 +781,7 @@ function press(key: Key): void {
     const text = editor.text()
     // A backslash before it, and the row goes on.
     if (text.endsWith('\\')) { editor.press({ name: 'back' }); editor.press({ name: 'newline' }); return draw() }
-    if (!text.trim()) return draw()
+    if (!text.trim()) return !single && !watched && screen?.trouble === 'signin' ? login.open() : draw()
     void submit(text.trim())
   } else if (key.name === 'esc') {
     if (watched && !editor.text()) { watched = null; return draw() }

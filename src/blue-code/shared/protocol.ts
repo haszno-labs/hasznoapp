@@ -80,3 +80,14 @@ export function placeOf(id: string | null): PanelPlace | null {
 export interface BluePull { /** owner/name */ repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed'; additions: number; deletions: number; files: number }
 /** What the owner can run with a slash. from: a skill, a command file, the program's own, or a recipe of BLUE's. */
 export interface BlueCommand { /** Without the slash. */ name: string; /** One line. */ what?: string; /** For the arguments. */ hint?: string; from: 'skill' | 'command' | 'program' | 'recipe' }
+
+/** The sign-in to an agent, carried out by the app (/signin on the socket). */
+export type AgentBrand = 'claude' | 'console' | 'codex'
+export interface AgentLoginState {
+  phase: 'idle' | 'opening' | 'waiting' | 'checking' | 'done' | 'failed'
+  brand?: AgentBrand
+  url?: string
+  message?: string
+  claude?: { found: boolean; signedIn: boolean }
+  codex?: { found: boolean; signedIn: boolean }
+}

@@ -4,8 +4,8 @@
 // Ids are opaque to the renderer. The main process resolves worktreeId → folder itself and never accepts an absolute
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
-import type { BlueCommand, BluePull } from '../blue-code/shared/protocol'
-export type { BlueCommand, BluePull } from '../blue-code/shared/protocol'
+import type { AgentBrand, AgentLoginState, BlueCommand, BluePull } from '../blue-code/shared/protocol'
+export type { AgentBrand, AgentLoginState, BlueCommand, BluePull } from '../blue-code/shared/protocol'
 import type { FileDiff } from '../blue-code/shared/diff-parse'
 export type { FileDiff, DiffHunk, DiffLine } from '../blue-code/shared/diff-parse'
 import type { BlueApprovals } from './approvals'
@@ -227,7 +227,15 @@ export interface BlueTidy { items: BlueTidyItem[]; unknown: { name: string; page
 export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' | 'refused' | 'offline'
 /** BLUE on Haszno credits instead of the owner's own Claude. trouble: why it cannot go on now, in Haszno's words; empty: the credits ran out. */
 export interface BlueCredits { on: boolean; /** They were switched on for another account than the one connected now: nothing starts until the owner says anew. */ choose?: true; trouble: { text: string; empty: boolean } | null }
+export interface AgentSignin {
+  state(): AgentLoginState
+  start(brand: AgentBrand): Promise<AgentLoginState>
+  paste(code: string): AgentLoginState
+  cancel(): AgentLoginState
+  claudeStatus(): Promise<boolean | null>
+}
 export interface BlueState {
+  trouble?: 'signin' | 'limit' | 'other'
   /** false on Windows: there is no tmux. */
   supported: boolean
   tmux: boolean
@@ -466,6 +474,10 @@ export interface WorkspaceApi {
   }
   blue: {
     state(): Promise<BlueState>
+    signinState(): Promise<AgentLoginState>
+    signin(): Promise<AgentLoginState>
+    signinCode(code: string): Promise<AgentLoginState>
+    signinCancel(): Promise<AgentLoginState>
     onState(listener: (state: BlueState) => void): () => void
     shops(): Promise<BlueShop[]>
     /** The connected stores; empty when Haszno does not tell. */

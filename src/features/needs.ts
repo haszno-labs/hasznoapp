@@ -1,24 +1,25 @@
 // „Mi hiányzik?” window (Súgó menu and BLUE's first page): reads what is on this computer and shows needs-logic.ts.
-// It looks and shows commands; it never runs an installer. The two buttons only open what the app has anyway.
+// It can start a sign-in, but never runs an installer.
 import { clipboard, type BrowserWindow } from 'electron'
 import { signInUrl } from '../auth-guard-logic'
 import { serverConfigured } from '../blue-code/test-run'
-import type { BlueState } from '../workspace/types'
+import type { AgentSignin, BlueState } from '../workspace/types'
 import { detectAdapter, detectAds, findProgram } from './agent/detect'
 import { askProgram } from './ask-program'
 import type { AppContext } from './context'
-import { claudeSignedIn, describeNeeds, EGO_PAGE, ghSignedIn, managersFor, type NeedsView } from './needs-logic'
+import { describeNeeds, EGO_PAGE, ghSignedIn, managersFor, type NeedsView } from './needs-logic'
 import { createOwnPage } from './own-page'
 
 export interface NeedsDeps {
   /** Null while the workspace could not start. */
   blue(): Promise<BlueState | null>
+  signin(): AgentSignin | undefined
   /** Asks for a key with write access; the answer is why haszno.com refused it, if it did. */
   connect(): Promise<string | null>
   isSignedIn(): Promise<boolean | null>
 }
 
-export async function readNeeds(deps: Pick<NeedsDeps, 'blue' | 'isSignedIn'>): Promise<NeedsView | null> {
+export async function readNeeds(deps: Pick<NeedsDeps, 'blue' | 'signin' | 'isSignedIn'>): Promise<NeedsView | null> {
   const blue = await deps.blue()
   if (!blue) return null
   // The environment the team gets: without the keys in the app's own, a sign-in that only they hold does not count.
@@ -26,10 +27,10 @@ export async function readNeeds(deps: Pick<NeedsDeps, 'blue' | 'isSignedIn'>): P
   const programs = async (): Promise<Pick<Parameters<typeof describeNeeds>[0], 'claude' | 'gh' | 'ego' | 'manager'>> => {
     const [claude, gh, ego, ...managers] = await Promise.all(['claude', 'gh', 'ego-browser', ...managersFor(process.platform)].map(findProgram))
     const [version, login, github] = await Promise.all([
-      claude ? askProgram(claude, ['--version'], env) : null, claude ? askProgram(claude, ['auth', 'status', '--json'], env) : null, gh ? askProgram(gh, ['auth', 'status'], env) : null
+      claude ? askProgram(claude, ['--version'], env) : null, claude ? deps.signin()?.claudeStatus() ?? null : null, gh ? askProgram(gh, ['auth', 'status'], env) : null
     ])
     return {
-      claude: { version: /^\d+\.\d+\.\d+/.exec(version?.out.trim() ?? '')?.[0] ?? null, signedIn: login && claudeSignedIn(login.out) },
+      claude: { version: /^\d+\.\d+\.\d+/.exec(version?.out.trim() ?? '')?.[0] ?? null, signedIn: login },
       gh: { found: !!gh, signedIn: github && ghSignedIn(github.code, github.out) }, ego: !!ego,
       manager: managersFor(process.platform).find((_, i) => managers[i]) ?? null
     }
@@ -49,8 +50,9 @@ const WORD={ok:['✓','Rendben'],todo:['!','Hiányzik'],extra:['+','Javasolt'],u
 const line=(r)=>{const [sign,word]=WORD[r.state];return el('li',{className:r.state},
   el('div',{className:'head'},el('span',{className:'sign','aria-hidden':'true',text:sign}),el('strong',{text:r.title}),el('span',{className:'word',text:word})),
   el('p',{text:r.text}),r.command&&command(r.command),
-  r.action&&el('button',{type:'button',className:r.state==='todo'?'':'sec',text:r.action.label,on:{click:()=>say('do',r.action.id)}}));};
+  r.action&&el('button',{type:'button',id:r.action.id,className:r.state==='todo'?'':'sec',text:r.action.label,on:{click:()=>say('do',r.action.id)}}));};
 window.show=(v)=>{
+  if(v.entering){if($('claude')){$('claude').disabled=true;$('claude').textContent='Lépj be a böngésződben…';}return;}
   if(v.message!==undefined){$('msg').textContent=v.message;return;}
   $('again').disabled=!!v.busy;$('again').textContent=v.busy?'Nézem…':'Újra megnézem';
   if(v.busy)return;
@@ -66,13 +68,37 @@ const CSS = `.head{display:flex;gap:8px;align-items:center}.head strong{flex:1;m
 li p{margin:4px 0 0 30px;color:var(--muted)}li .cmd,li>button{margin-left:30px}li>button{margin-top:8px}`
 
 export function installNeeds(ctx: AppContext, deps: NeedsDeps): { open(over?: BrowserWindow | null): void } {
-  let looking = false
+  let looking: Promise<NeedsView | null> | null = null
+  let entering = false
   const look = async (): Promise<void> => {
     if (looking) return
-    looking = true
     page.show({ busy: true })
-    const view = await readNeeds(deps).catch((err) => { ctx.log('needs', err); return null }).finally(() => { looking = false })
+    looking = readNeeds(deps).catch((err) => { ctx.log('needs', err); return null })
+    const view = await looking
+    looking = null
     page.show(view ?? { title: 'Most nem sikerült megnézni', lead: 'Próbáld újra. Ha így sem megy, indítsd újra a Hasznót.', needed: [], extras: [] })
+    if (entering) page.show({ entering })
+  }
+  const enter = async (): Promise<void> => {
+    const signin = deps.signin()
+    if (!signin || entering || looking) return
+    entering = true
+    page.show({ entering })
+    try {
+      let state = await signin.start('claude')
+      while (state.brand === 'claude' && ['opening', 'waiting', 'checking'].includes(state.phase)) {
+        await new Promise((resolve) => setTimeout(resolve, 750))
+        state = signin.state()
+      }
+      await looking
+      entering = false
+      await look()
+      if (state.phase === 'failed') page.show({ message: state.message ?? 'Nem sikerült belépni. Próbáld újra.' })
+    } catch {
+      entering = false
+      await look()
+      page.show({ message: 'Nem sikerült belépni. Próbáld újra.' })
+    }
   }
   const page = createOwnPage(ctx, {
     title: 'Mi hiányzik BLUE-hoz?', width: 600, height: 760, body: BODY, script: SCRIPT, style: CSS,
@@ -83,6 +109,7 @@ export function installNeeds(ctx: AppContext, deps: NeedsDeps): { open(over?: Br
       else if (name === 'do' && value === 'server') ctx.openExternal('https://docs.haszno.com/hu/own-server.html')
       else if (name === 'do' && value === 'ego') ctx.openExternal(EGO_PAGE)
       else if (name === 'do' && value === 'signIn') ctx.navigate(signInUrl(ctx.appOrigin, URL.parse(ctx.appUrl)))
+      else if (name === 'do' && value === 'claude') void enter()
       else if (name === 'do' && value === 'connect') {
         page.show({ message: 'Kérés folyamatban…' })
         void deps.connect().then(async (refused) => {

@@ -21,7 +21,7 @@ export const CLAUDE_INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash'
 export const EGO_PAGE = 'https://github.com/opencue/agenticbrowser'
 
 /** signIn: the sign-in page of haszno.com; connect: the key of this computer; ego: the page of ego-browser; server: the guide of the Hasznoserver. */
-export type NeedAction = 'signIn' | 'connect' | 'ego' | 'server'
+export type NeedAction = 'signIn' | 'claude' | 'connect' | 'ego' | 'server'
 export interface NeedRow {
   id: string
   title: string
@@ -48,13 +48,6 @@ export interface NeedsInput {
   ads: AdsInfo
 }
 
-/** What `claude auth status --json` says; null: nothing that can be read. */
-export function claudeSignedIn(out: string): boolean | null {
-  try {
-    const v = (JSON.parse(out) as { loggedIn?: unknown } | null)?.loggedIn
-    return typeof v === 'boolean' ? v : null
-  } catch { return null }
-}
 /** `gh auth status` ends with 0 when signed in; else only its own words tell being signed out from being offline. */
 export const ghSignedIn = (code: number | null, out: string): boolean | null => code === 0 ? true : /not logged in(?:to)?\b/i.test(out) ? false : null
 
@@ -76,8 +69,8 @@ function claudeRows({ blue, claude }: NeedsInput): NeedRow[] {
       : { ...row, state: 'extra', command: 'claude update', text: `Megvan, de régi (${version}). Ezzel BLUE nem veszi észre, ha a Claude hibával megáll. Így frissítheted:` },
     signedIn ? { id: 'claude-login', title: 'Belépés a Claude Code-ba', state: 'ok', text: 'Be vagy lépve.' }
       : blue.credits?.on ? { id: 'claude-login', title: 'Belépés a Claude Code-ba', state: 'ok', text: 'Nem kell hozzá: BLUE Haszno-kredittel dolgozik.' }
-      : { id: 'claude-login', title: 'Belépés a Claude Code-ba', state: signedIn === null ? 'unsure' : 'todo', command: 'claude auth login',
-        text: signedIn === null ? 'Nem derült ki, be vagy-e lépve. Ha BLUE nem indul el, lépj be ezzel:' : 'Nem vagy belépve. Ezzel tudsz, a böngésződben:' }
+      : { id: 'claude-login', title: 'Belépés a Claude Code-ba', state: signedIn === null ? 'unsure' : 'todo', action: { id: 'claude', label: 'Belépés' },
+        text: signedIn === null ? 'Nem derült ki, be vagy-e lépve. Ha BLUE nem indul el, lépj be újra.' : 'Nem vagy belépve. A böngésződben tudsz belépni.' }
   ]
 }
 

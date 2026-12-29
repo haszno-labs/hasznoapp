@@ -3,11 +3,12 @@ import { accessSync, chmodSync, constants, copyFileSync, lstatSync, mkdirSync, r
 import { createServer, type IncomingMessage } from 'node:http'
 import { connect } from 'node:net'
 import * as path from 'node:path'
-import { placeOf, type CodePast, type CodeScreen, type ControlStatus } from '../../../blue-code/shared/protocol'
+import { placeOf, type AgentBrand, type AgentLoginState, type CodePast, type CodeScreen, type ControlStatus } from '../../../blue-code/shared/protocol'
 
 export { NO_SERVER, placeOf, type CodePast, type CodeScreen, type CodeSwarm, type CodeUsed, type CodeWorker, type ControlStatus, type PanelPlace } from '../../../blue-code/shared/protocol'
 
 export interface ControlHandlers {
+  signin?(action: 'state' | 'quick' | 'cancel' | 'code' | AgentBrand, code?: string): Promise<AgentLoginState>
   /** Starts BLUE with this goal, or passes it on when BLUE is already at work. */
   ask(text: string, shop: string | null, picture?: Buffer, turnKey?: string): Promise<void>
   status(): ControlStatus
@@ -84,6 +85,18 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
       if (req.headers.origin !== undefined) return send(403, 'Nem engedélyezett.')
       if (req.method === 'GET' && url.pathname === '/status') return send(200, statusText(handlers.status()))
       if (req.method === 'GET' && url.pathname === '/screen') return send(200, JSON.stringify(await handlers.screen()))
+      if (handlers.signin && (url.pathname === '/signin' || url.pathname.startsWith('/signin/'))) {
+        const agent = url.searchParams.get('agent')
+        try {
+          if (url.pathname === '/signin') {
+            if (req.method === 'GET') return send(200, JSON.stringify(await handlers.signin(url.searchParams.get('quick') === '1' ? 'quick' : 'state')))
+            if (req.method === 'POST' && (agent === 'claude' || agent === 'console' || agent === 'codex')) return send(200, JSON.stringify(await handlers.signin(agent)))
+          }
+          if (req.method === 'POST' && url.pathname === '/signin/code') return send(200, JSON.stringify(await handlers.signin('code', await readBody(req, 4096))))
+          if (req.method === 'POST' && url.pathname === '/signin/cancel') return send(200, JSON.stringify(await handlers.signin('cancel')))
+        } catch { return send(400, 'Nem sikerült a belépés.') }
+        return send(400, 'Hibás belépési kérés.')
+      }
       if (req.method === 'GET' && url.pathname === '/past') {
         const id = url.searchParams.get('run')
         if (id === null) return send(200, JSON.stringify(await handlers.past()))

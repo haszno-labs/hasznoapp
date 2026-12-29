@@ -42,7 +42,8 @@ function stoppedRows(text: string, columns: number): string[] {
   if (columns < 30) return fault(text, columns)
   const title = text.startsWith('BLUE hiba') ? 'BLUE hiba miatt megállt' : 'BLUE megállt', body = text.replace(/^BLUE (?:hiba miatt )?megállt(?:, mert|\.)?\s*/, '')
   // What Claude Code said is quoted and may hold anything: the next step is looked for behind it.
-  const quoted = body.lastIndexOf('”') + 1, step = [...body.matchAll(/(?<=^|\. )(?:Ha|Jelentkezz|Nézd|Töltsd|Állítsd|Nyisd|Írj) /g)].find((m) => m.index >= quoted)?.index ?? body.length
+  const quoted = body.includes('A Claude Code üzenete:') ? body.lastIndexOf('”') + 1 : 0
+  const step = [...body.matchAll(/(?<=^|\. )(?:Ha|Jelentkezz|Nézd|Töltsd|Állítsd|Nyisd|Írj|Írd) /g)].find((m) => m.index >= quoted)?.index ?? body.length
   const cause = body.slice(0, step).trim(), next = body.slice(step).trim(), inner = Math.min(columns, 76) - 4
   const row = (t: string): string => `${red('┃')} ${t}${' '.repeat(Math.max(0, inner - width(t)))} ${red('┃')}`
   return [red(`┏━ ${bold(`✕ ${title}`)} ${'━'.repeat(Math.max(0, inner - width(title) - 3))}┓`),
@@ -156,7 +157,7 @@ export function head(about: { version: string; folder: string; shop: string | nu
 const STANDS: Record<CodeScreen['state'], string> = { none: `${dim('○')} BLUE készen áll`, running: `${blue('◐')} BLUE dolgozik`, waiting: amber(`${bold('!')} BLUE rád vár`), finished: `${cyan('✓')} BLUE elkészült`, stopped: `${dim('■')} BLUE leállt` }
 /** BLUE's turn ended with an error: the words under the box, shorter for a narrower window, and in the empty box. */
 const TROUBLE: Record<NonNullable<CodeScreen['trouble']>, { stands: string[]; box: string }> = {
-  signin: { stands: ['BLUE megállt: a Claude Code nincs bejelentkezve', 'BLUE megállt: nincs bejelentkezve', 'nincs bejelentkezve'], box: 'Bejelentkezés után írj újra…' },
+  signin: { stands: ['BLUE megállt: a Claude Code nincs bejelentkezve', 'BLUE megállt: nincs bejelentkezve', 'nincs bejelentkezve'], box: 'Enter: bejelentkezés' },
   limit: { stands: ['BLUE megállt: elfogyott a Claude-keret', 'elfogyott a Claude-keret', 'elfogyott a keret'], box: 'Ha megújult a keret, írj újra…' },
   other: { stands: ['BLUE megállt hibával', 'BLUE megállt'], box: 'Írj újra, hogy folytassa…' }
 }
