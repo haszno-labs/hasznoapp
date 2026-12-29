@@ -546,7 +546,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** null: the account the app itself runs with. */
   const accountHome = (name: string | null | undefined): string | null => name ? path.join(accountsDir(teamEnv(process.env)), name) : null
   const claudeEnv = (name: string | null | undefined): Record<string, string> => { const home = accountHome(name); return { ...teamEnv(process.env), ...(home ? { CLAUDE_CONFIG_DIR: home } : {}) } }
-  const insteadNow = (): string | null => anyAccount() && (resting.get(DEFAULT) ?? 0) > now() ? instead : null
+  const rests = (name: string): boolean => (resting.get(name) ?? 0) > now()
+  const insteadNow = (): string | null => anyAccount() && rests(DEFAULT) && instead !== null && !rests(instead) ? instead : null
+  /** What belongs to a conversation goes with its account, as long as the owner allows another one. */
+  const accountOf = (r: BlueRun): string | null => anyAccount() ? r.claude ?? null : null
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
     const mine = saved.run?.id, claude = await deps.find('claude'), version = claude === null ? '' : await versionOf(claude), tells = knowsFailure(version)
     // BLUE begins on what the switch says; its workers go on with what the conversation began on.
@@ -559,7 +562,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const dir = dirOf(r.id, agent.id)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     // A new conversation does not begin on an account that has just failed; a team goes on with BLUE's.
-    const other = paid ? null : agent.id === BLUE_ID ? insteadNow() : r.claude ?? null
+    const other = paid ? null : agent.id === BLUE_ID ? insteadNow() : accountOf(r)
     const key = randomBytes(32).toString('hex')
     const put = (name: string, text: string): void => writeFileSync(path.join(dir, name), text, { mode: 0o600 })
     // Claude Code gives up on a tool after a minute by itself, while the app goes on: BLUE would hear of a failure that was none.
@@ -741,10 +744,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     live.delete(BLUE_ID)
     liveOf(BLUE_ID).toldAt = began
     starts.delete(BLUE_ID)
-    if (from === DEFAULT || insteadNow() !== null) instead = to || null
+    instead = to || null
     patch({ claude: to || undefined })
     patchAgent(BLUE_ID, { state: 'working' })
-    note('app', 'owner', `BLUE átváltott ${to ? `a(z) ${to}` : 'az alapértelmezett'} Claude-fiókra, és ott folytatja, ahol abbahagyta, mert ${from ? `a(z) ${from}` : 'az alapértelmezett'} fiók${trouble === 'signin' ? ' nincs bejelentkezve' : 'nak elfogyott a kerete'}.`, 'message', { local: true })
+    note('app', 'owner', `BLUE átváltott ${to ? `a(z) ${to}` : 'az alapértelmezett'} Claude-fiókra, és ott folytatja, ahol abbahagyta, mert ${from ? `a(z) ${from}` : 'az alapértelmezett'} fiók${{ signin: ' nincs bejelentkezve', limit: 'nak elfogyott a kerete', billing: 'kal fizetési gond van' }[trouble]}.`, 'message', { local: true })
     return true
   }
   // ── Has it begun? ───────────────────────────────────────────────────────
@@ -771,7 +774,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // It was written to meanwhile: that turn is still to come.
       const activity = activityOf(BLUE_ID)
       const resumed = activity?.activity === 'working' && activity.at > at
-      Object.assign(l, { failed: !resumed && at >= l.toldAt, again: false, trouble: trouble ?? 'other' })
+      Object.assign(l, { failed: !resumed && at >= l.toldAt, again: false, trouble: trouble === 'signin' || trouble === 'limit' ? trouble : 'other' })
       // Known already before the app was started again, or the same once more with nothing between.
       if (r.messages.some((m, i) => m.from === 'app' && m.text === error && (i === r.messages.length - 1 || Date.parse(m.at) >= Math.floor(at)))) return
       const stopped = (): void => { note('app', 'owner', error, 'message', { local: false }); main.notify('BLUE megállt', error) }
@@ -5108,7 +5111,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const r = run()
     if (whose !== null && r?.id !== whose) throw new Error('that conversation is over')
     // What a conversation asks for is paid like the rest of it.
-    const paid = whose === null ? await pays.key() : r!.credits ? await pays.goOn(r!.account) : null, env = paid ? pays.env(teamEnv(process.env), paid) : claudeEnv(insteadNow())
+    const paid = whose === null ? await pays.key() : r!.credits ? await pays.goOn(r!.account) : null, env = paid ? pays.env(teamEnv(process.env), paid) : claudeEnv((whose === null ? null : accountOf(r!)) ?? insteadNow())
     return new Promise((resolve, reject) => {
       const child = execFile(claude, ['-p', ...(paid ? ['--model', servedModel(saved.brain), '--settings', JSON.stringify(creditSettings(paid))] : []), '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
         { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => {

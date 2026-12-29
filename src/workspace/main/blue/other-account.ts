@@ -16,14 +16,15 @@ export const DEFAULT = ''
 /** An account that has just failed is left alone for so long; so the search ends when all of them fail. */
 export const RESTS_MS = 30 * 60_000
 
-export type Trouble = 'signin' | 'limit'
+export type Trouble = 'signin' | 'limit' | 'billing'
 /** Why another account would help; null: it would not. */
 export function troubleOf(json: string): Trouble | null {
   try {
     const d: unknown = JSON.parse(json)
     if (!isObject(d) || d.hook_event_name !== 'StopFailure') return null
     if (d.error === 'authentication_failed' || d.error === 'oauth_org_not_allowed') return 'signin'
-    return d.error === 'billing_error' || (d.error === 'rate_limit' && usedUp(d.last_assistant_message)) ? 'limit' : null
+    if (d.error === 'billing_error') return 'billing'
+    return d.error === 'rate_limit' && usedUp(d.last_assistant_message) ? 'limit' : null
   } catch { return null }
 }
 
@@ -49,7 +50,7 @@ export async function carry(file: string, home: string, allowed: () => boolean):
 export function inOrder(all: readonly (Account & { usage?: ProviderUsage })[], o: { now: string; trouble: Trouble; resting: ReadonlyMap<string, number>; at: number }): string[] {
   const login = (name: string): string => all.find((a) => a.name === name)?.sameLoginAs ?? name
   const left = (u: ProviderUsage | undefined): number | null => { const w = windowsLeft(u, o.at); return w.length ? Math.min(...w.map((x) => x.left)) : null }
-  return all.filter((a) => a.name !== o.now && (o.resting.get(a.name) ?? 0) <= o.at && left(a.usage) !== 0 && !(o.trouble === 'limit' && login(a.name) === login(o.now)))
+  return all.filter((a) => a.name !== o.now && (o.resting.get(a.name) ?? 0) <= o.at && left(a.usage) !== 0 && !(o.trouble !== 'signin' && login(a.name) === login(o.now)))
     .map((a) => ({ name: a.name, left: left(a.usage) ?? -1 })).sort((a, b) => b.left - a.left).map((a) => a.name)
 }
 
