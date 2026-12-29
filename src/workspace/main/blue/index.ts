@@ -3418,9 +3418,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       }
       // Not by closedHere: such a run sees nothing else of the computer, and the tap is looked at inside.
       case 'start_fix': return startFix(args)
+      case 'inspect_machine': return inspectProject(args)
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
-      case 'inspect_machine': return inspectProject(args)
       case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
         return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : TERMINAL_TOOLS.some((t) => t.name === name) ? terminalCall(name, args) : machineCall(name, args))
