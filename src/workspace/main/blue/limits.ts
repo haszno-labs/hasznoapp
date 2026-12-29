@@ -98,6 +98,8 @@ export interface LimitsDeps {
   now?: () => Date
 }
 export interface Limits {
+  /** Memory alone, for a program that soon ends again: how many agents run, and what is left of a plan, says nothing here. */
+  hasRoom(pending?: number): Promise<boolean>
   /** pending: agents already allowed that may not have taken their memory yet (the earlier steps of a plan). */
   mayStart(program: Program, pending?: number, /** It is open already: only the limit of its plan counts. */ open?: boolean, /** claude only: whose plan it uses; without it the default account's. */ account?: string, /** The owner's own plan counts, also while BLUE works on credits. */ own?: boolean): Promise<MayStart>
   advice(kind: TaskKind): Promise<Advice>
@@ -136,6 +138,12 @@ export function createLimits(deps: LimitsDeps): Limits {
     return { account: best.name, why: `${of(account)} ${state}, ${of(best.name)} keretéből pedig ${Math.floor(best.left.pct)}% van meg` }
   }
 
+  /** What there is and what is needed, when that is too little. */
+  async function lacks(pending: number): Promise<{ bytes: number; need: number } | null> {
+    const bytes = await figure(free), need = RESERVE_BYTES + (pending + 1) * AGENT_BYTES
+    return bytes !== null && bytes < need ? { bytes, need } : null
+  }
+
   async function mayStart(program: Program, pending = 0, open = false, account = '', own = false): Promise<MayStart> {
     const no = (reason: string, told: string): MayStart => ({ ok: false, reason, told })
     const running = await figure(deps.running)
@@ -143,9 +151,9 @@ export function createLimits(deps: LimitsDeps): Limits {
     if (!open && running !== null && running >= RUNNING_MAX) {
       return no(`BLUE már ${running} ügynököt futtat, egyszerre legfeljebb ${RUNNING_MAX} futhat.`, `${running} agents you started are running already; at most ${RUNNING_MAX} at once. Wait until one has finished.`)
     }
-    const bytes = await figure(free)
-    const need = RESERVE_BYTES + (pending + 1) * AGENT_BYTES
-    if (!open && bytes !== null && bytes < need) {
+    const short = await lacks(pending)
+    if (!open && short) {
+      const { bytes, need } = short
       return no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`)
     }
     if (program !== 'worker') {
@@ -207,5 +215,5 @@ export function createLimits(deps: LimitsDeps): Limits {
     }
   }
 
-  return { mayStart, advice, pick }
+  return { mayStart, advice, pick, hasRoom: async (pending = 0) => !await lacks(pending) }
 }

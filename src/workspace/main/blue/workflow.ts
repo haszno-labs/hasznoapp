@@ -38,11 +38,11 @@ export interface WorkflowAsk { title: string; phases: BlueWorkflowPhase[] }
 interface Answer { phase: number; name: string; text: string }
 
 /** Without characters that take no place on a screen: what the owner sees is all there is. */
-const seen = (v: unknown, max: number): string => visible(cleanText(v, max)).replace(/\p{Default_Ignorable_Code_Point}/gu, '')
-const line = (v: unknown, max: number): string => seen(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
-const same = (a: string, b: string): boolean => a.toLocaleLowerCase('hu') === b.toLocaleLowerCase('hu')
+export const seen = (v: unknown, max: number): string => visible(cleanText(v, max)).replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+export const line = (v: unknown, max: number): string => seen(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '')
+export const same = (a: string, b: string): boolean => a.toLocaleLowerCase('hu') === b.toLocaleLowerCase('hu')
 
-const nameIn = (v: unknown): string => cleanName(seen(v, 200))
+export const nameIn = (v: unknown): string => cleanName(seen(v, 200))
 /** These would end the field in the list the program reads, or hide something in it. */
 const UNLISTED = /[|\p{Cc}]|\p{Default_Ignorable_Code_Point}/u
 

@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { BlueWaiting, BlueWork, BlueWorkPull } from '../../types'
 import type { ContextUse } from './context'
 import { cleanText, oneLine, visible } from './logic'
+import { isCloud } from './cloud'
 import { hideSecrets, type MachineAgent, type Prompt } from './machine'
 import { accountName, outwardName, withoutPlaces } from './outward'
 import { steady } from './waiting'
@@ -13,7 +14,7 @@ import { steady } from './waiting'
 export interface FarPanel { name: string; state: 'working' | 'waiting' | 'idle'; /** Says nothing of the panel (taskId). */ id: string; kind: MachineAgent['kind']
   /** Since when it is at work, or at rest after its work; absent when that began before anyone looked. */ since?: string; /** BLUE opened it. */ own?: true; /** The further Claude account it runs with. */ account?: string; /** The phone may stop it now. */ stops?: true; /** It takes a message from the phone now. */ takes?: true; /** The phone may open its conversation (chat.ts). */ chat?: true
   /** The name of the project it works in. */ project?: string; /** The last line it said. */ doing?: string; /** The tool it is in now. */ tool?: string
-  /** How full its context is. */ context?: ContextUse; /** Where its work runs, when not on this computer. */ place?: MachineAgent['place'] }
+  /** How full its context is. */ context?: ContextUse; /** Where its work runs, when not on this computer. */ place?: MachineAgent['place']; /** Of an agent in the Claude cloud: its session on claude.ai. */ link?: string }
 /** What is known of an agent beside its title; told only with the second switch. */
 export type About = (a: MachineAgent) => { project?: string; doing?: string }
 /** text null: to be read at the computer only. */
@@ -61,7 +62,7 @@ export const nameOf = (a: MachineAgent, words: boolean): string =>
   (words && outwardName(a.title.replace(/^[^\p{L}\p{N}[~/\\.]+/u, ''), 80)) || KIND[a.kind]
 
 /** The button is only for one that can be told from the next one in the same panel (taskId). */
-const canStop = (a: MachineAgent, state: FarPanel['state']): boolean => a.kind === 'worker' ? state === 'working' || a.state === 'queued' : state === 'working' && a.pid !== undefined
+const canStop = (a: MachineAgent, state: FarPanel['state']): boolean => a.kind === 'worker' || isCloud(a.id) ? state === 'working' || a.state === 'queued' : state === 'working' && a.pid !== undefined
 /** The owner's home folder, where its name says something: /root does not. */
 const HOME = /^\/[^/]+\/.*[^/]/.exec(homedir())?.[0] ?? null
 /** …and as Claude Code names a project's folder (-home-x-project). */
@@ -132,8 +133,8 @@ export function farOf(agents: readonly MachineAgent[], waiting: readonly BlueWai
   const panels = agents.filter((a) => a.kind !== 'worker' || a.state === 'running' || a.state === 'queued').map((a): FarPanel => {
     const known = words ? about(a) : {}
     const project = outwardName(known.project, 80), doing = told(withoutPlaces(short(oneLine(visible(cleanText(known.doing ?? '', 500))))), 160), account = words ? accountName(a.account) : null
-    const state = stateOf(a)
-    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' ? { chat: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}), ...(a.place ? { place: a.place } : {}) }
+    const state = stateOf(a), cloud = isCloud(a.id)
+    return { name: nameOf(a, words), state, id: taskId(a), kind: a.kind, ...(a.own ? { own: true as const } : {}), ...(canStop(a, state) ? { stops: true as const } : {}), ...(words && a.kind !== 'worker' && !cloud && state !== 'waiting' ? { takes: true as const } : {}), ...(words && a.kind !== 'worker' && !cloud ? { chat: true as const } : {}), ...(account ? { account } : {}), ...(project ? { project } : {}), ...(doing ? { doing } : {}), ...(a.place ? { place: a.place } : {}), ...(words && cloud && a.where.startsWith('https://claude.ai/code/') ? { link: a.where } : {}) }
   })
   // Too many for the phone: those at rest give way.
   const shown = panels.length > PANELS_MAX ? [...panels.filter((p) => p.state !== 'idle'), ...panels.filter((p) => p.state === 'idle')].slice(0, PANELS_MAX) : panels
