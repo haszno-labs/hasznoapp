@@ -754,7 +754,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const cwd = at.cwd, its = rootOf(cwd), files = ['GNUmakefile', 'makefile', 'Makefile'].filter((f) => { try { return readdirSync(cwd).includes(f) } catch { return false } }), file = its && files.length === 1 ? path.join(cwd, files[0]!) : null
     const text = file && mine(cwd) && same(its!, file.slice(its!.length + 1)) ? readText(file).text : null
     if (!rest.length || typeof text !== 'string' || !rest.every((w) => SCRIPT.test(w.t) && !w.t.includes('=')) || /^\s*-?include\b|\$\((?:shell|eval)|^\s*[\w.]+\s*!=|^\s*(?:if(?:n?eq|n?def)|else|endif|define)\b|^\.(?:RECIPEPREFIX|ONESHELL)\b|^[^\t\n=#]*%/m.test(text)) return HOLDS.unseen
-    if (/\.IGNORE\b|\bMAKEFLAGS\b/.test(text)) return HOLDS.unseen
+    if (/\.IGNORE\b|\b(?:GNU)?MAKEFLAGS\b/.test(text)) return HOLDS.unseen
     const all = text.split('\n').filter((l) => !l.startsWith('#')), recipes: string[] = []
     const seen = new Set<string>(), looks = (name: string): boolean => {
       if (seen.has(name)) return true
