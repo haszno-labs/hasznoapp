@@ -30,6 +30,7 @@ export function repeats(messages: readonly BlueMessage[]): { hidden: Set<BlueMes
     if (before && m.from === 'app' && before.from === 'app' && m.text === before.text && !m.picture && !before.picture) {
       hidden.add(before)
       times.set(m, (times.get(before) ?? 1) + 1)
+      times.delete(before)
     }
     before = m
   }
