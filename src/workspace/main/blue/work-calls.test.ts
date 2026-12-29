@@ -636,6 +636,11 @@ test('a pull request whose checks GitHub never started may be merged, and the qu
 })
 
 test('inspect_machine reads the approved folder only, even when automatic actions are on', { skip }, (t) => rig(t, true, async (r) => {
+  r.knobs.ego = true
+  writeFileSync(path.join(r.box, 'spaces.json'), JSON.stringify({ spaces: [] }))
+  assert.equal(said(await r.tool('list_browser')), '[]')
+  assert.match(said(await r.tool('list_machine')), /"collisions"/)
+  assert.deepEqual(await r.asks(), [])
   const folder = repo(r)
   const inspect = (file = '') => r.tool('inspect_machine', { folder, path: file })
   writeFileSync(path.join(folder, '.env'), 'private')
