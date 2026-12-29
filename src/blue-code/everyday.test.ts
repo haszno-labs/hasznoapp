@@ -166,6 +166,22 @@ test('what has changed: against where the branch began, with what git does not k
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('a change inside a private key in a tracked file shows counts but neither body', { skip }, async () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'bg-key-')))
+  try {
+    const at = project(dir)
+    const write = (value: string) => writeFileSync(path.join(at, 'example.ts'), `-----BEGIN PRIVATE KEY-----\n${value}\n-----END PRIVATE KEY-----\n`)
+    write('old body')
+    git(at, 'add', 'example.ts')
+    git(at, 'commit', '-qm', 'fixture')
+    git(at, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    write('new body')
+    const rows = bare(changeRows((await changesIn(at))!, 60)).join('\n')
+    assert.match(rows, /\+1 −1  example\.ts/)
+    assert.doesNotMatch(rows, /old body|new body/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('no row of the past or of a panel is wider than the window', () => {
   const past = [{ id: 'a', at: '2026-12-27T12:00:00.000Z', state: 'finished' as const, shop: null, first: 'Javítsd ki a kosarat, és nézd meg telefonon is', count: 3 }, { id: 'b', at: 'x', state: 'stopped' as const, shop: null, first: '', count: 0 }]
   const agent = { id: 'tmux:default:%4', name: 'Kosár 日本 '.repeat(6), project: null, state: 'working' as const }

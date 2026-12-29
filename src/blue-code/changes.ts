@@ -46,8 +46,17 @@ export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process
         const page = await inspect(top, f.file)
         if (page.text) f.preview = page.text.split('\n').slice(0, Math.min(8, f.added ?? 0)).map((text, i) => ({ kind: 'add', oldNo: null, newNo: i + 1, text }))
       } else {
-        const patch = await git.run(top, [...diff, '--unified=0', since, '--', f.file], { timeout: 3000 })
-        f.preview = parseDiff(f.file, hideSecrets(patch), 8).hunks.flatMap((h) => h.lines).filter((l) => l.kind !== 'same')
+        // Check both complete versions before selecting lines: a key's delimiters may be unchanged.
+        const patch = await git.run(top, [...diff, '--unified=1000000', since, '--', f.file], { timeout: 3000 })
+        if (patch.length > LARGE) return
+        const parsed = parseDiff(f.file, patch, 20000)
+        if (parsed.truncated || parsed.hunks.length !== 1) return
+        const lines = parsed.hunks[0]!.lines
+        for (const omit of ['add', 'del']) {
+          const text = lines.filter((l) => l.kind !== omit).map((l) => l.text).join('\n')
+          if (hideSecrets(text) !== text) return
+        }
+        f.preview = lines.filter((l) => l.kind !== 'same').slice(0, 8)
       }
     } catch { /* The file may already be gone. */ }
   }))
