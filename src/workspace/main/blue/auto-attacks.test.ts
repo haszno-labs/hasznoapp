@@ -287,7 +287,8 @@ test('what a Makefile starts is read too, and nothing is taken from another prog
   }, () => { rmSync(path.join(box, 'link')); for (const f of ['other.pid', 'other', 'f']) rmSync(path.join(tmp, f), { recursive: true }) })
 })
 test('a pattern that is a glob, an ignored folder by its name, and a switch that may have failed are asked', { skip: !CAN }, () => {
-  none(['grep -v -e conf/* src/a.ts', 'grep -e .en* src/a.ts', 'git ls-files | sort 5 | xargs cat', 'git ls-files | sort -n 5 | xargs cat'])
+  none(['grep -v -e conf/* src/a.ts', 'grep -e .en* src/a.ts', 'git ls-files | sort 5 | xargs cat'])
+  written('5', 'src/a.ts\n', () => none(['git ls-files | sort -n 5 | xargs cat']))
   every(['grep -v -e x src/a.ts'])
   meanwhile(() => { lay({ 'dist/private/server.key': 'K\n' }) }, () => none(['rg K dist', 'rg K dist/private']), () => rmSync(path.join(second, 'dist/private'), { recursive: true }))
   const was = at(second, 'symbolic-ref', 'HEAD')

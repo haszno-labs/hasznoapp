@@ -224,6 +224,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const p = place(t, cwd)
     if (p === null || t.includes('^')) return HOLDS.unseen
     const own = ours(p), its = own ? rootOf(near(path.dirname(p)))! : null, at = own ? p.slice(its!.length + 1) : p
+    if (own) made = true
     if (!own && (!temp(p) || meets(p))) return HOLDS.away
     if (!at || keeps(p)) return HOLDS.secret
     if (steers(at) || hooked(p)) return HOLDS.away
@@ -477,7 +478,13 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     for (; i < rest.length && rest[i]!.t.startsWith('-'); i++) if (!/^-(?:0|r|n\d+|P\d)$/.test(rest[i]!.t)) { if (/^-[nP]$/.test(rest[i]!.t) && /^\d+$/.test(rest[i + 1]?.t ?? '')) i++; else return HOLDS.unknown }
     let from = c.feeds
     // Whole lines only: a name that is cut (-c) is another name.
-    while (from && /^(?:head|tail|sort|uniq)$/.test(from.words[0]!.t) && from.words.slice(1).every((w, n, its) => (/^-/.test(w.t) || (/^\d+$/.test(w.t) && /^-[nk]$/.test(its[n - 1]?.t ?? ''))) && !/^-(?:\w*c|-)/.test(w.t))) from = from.feeds
+    while (from && /^(?:head|tail|sort|uniq)$/.test(from.words[0]!.t)) {
+      const [filter, ...options] = from.words
+      const { one, two } = READERS[filter!.t]!
+      // Use the reader's option arity: a positional operand replaces the incoming file list.
+      if (args(options, one, two)?.length !== 0 || options.some(w => /^-(?:\w*c|-)/.test(w.t))) return HOLDS.unseen
+      from = from.feeds
+    }
     if (!from || from.sets.length) return HOLDS.unseen
     const [head, ...left] = from.words, texts = left.map((w) => w.t)
     return feeds(rest.slice(i), () => {
@@ -747,7 +754,7 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const cwd = at.cwd, its = rootOf(cwd), files = ['GNUmakefile', 'makefile', 'Makefile'].filter((f) => { try { return readdirSync(cwd).includes(f) } catch { return false } }), file = its && files.length === 1 ? path.join(cwd, files[0]!) : null
     const text = file && mine(cwd) && same(its!, file.slice(its!.length + 1)) ? readText(file).text : null
     if (!rest.length || typeof text !== 'string' || !rest.every((w) => SCRIPT.test(w.t) && !w.t.includes('=')) || /^\s*-?include\b|\$\((?:shell|eval)|^\s*[\w.]+\s*!=|^\s*(?:if(?:n?eq|n?def)|else|endif|define)\b|^\.(?:RECIPEPREFIX|ONESHELL)\b|^[^\t\n=#]*%/m.test(text)) return HOLDS.unseen
-    const all = text.split('\n').filter((l) => !l.startsWith('#')), recipes: string[] = []
+    const all = text.replace(/\\\r?\n\t?/g, ' ').split('\n').filter((l) => !l.startsWith('#')), recipes: string[] = []
     const seen = new Set<string>(), looks = (name: string): boolean => {
       if (seen.has(name)) return true
       seen.add(name)
@@ -759,7 +766,9 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       const does = own.slice(0, end < 0 ? undefined : end).join('\n')
       const fine = !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(all[n]!) && all[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
       // After those of what it waits for, as make runs them.
-      recipes.push(...does.replace(/\\\n\t?/g, ' ').split('\n').map((l) => l.replace(/^[\s@+-]+/, '').trim()).filter((l) => l && !l.startsWith('#')))
+      // A failed command prefixed with '-' need not stop make. Don't assume its branch change succeeded.
+      if (/^[\t @+]*-/m.test(does)) return false
+      recipes.push(...does.split('\n').map((l) => l.replace(/^[\s@+]+/, '').trim()).filter((l) => l && !l.startsWith('#')))
       return fine
     }
     if (!rest.every((w) => looks(w.t))) return HOLDS.unseen
