@@ -25,6 +25,8 @@ export async function versionOf(claude: string): Promise<string> {
 }
 
 const LIMIT = /\bhit your\b.*\blimit\b|\blimit reached\b|\bout of\b.*\busage\b/i
+/** Of the words with a rate limit: the plan is used up, and it is not only too many requests at once. */
+export const usedUp = (words: unknown): boolean => { const said = oneLine(visible(cleanText(words, 200))).trim(); return LIMIT.test(said) && !/not your usage limit/i.test(said) }
 // It may go on by itself: with a message that came meanwhile, or when the plan is there again.
 const AGAIN = ' Ha nem folytatja magától, írj neki újra.'
 /** What the hook wrote down, told to the owner; null: that turn did not fail. */
@@ -35,7 +37,7 @@ export function turnError(json: string): string | null {
   const said = oneLine(visible(cleanText(d.last_assistant_message, 200))).trim()
   switch (d.error) {
     // Claude Code calls both a rate limit. Its own words tell when the plan is there again.
-    case 'rate_limit': return LIMIT.test(said) && !/not your usage limit/i.test(said)
+    case 'rate_limit': return usedUp(said)
       ? `BLUE megállt, mert elfogyott a Claude-előfizetésed kerete. A Claude Code üzenete: „${said}”. Ha a keret megújult, és nem folytatja magától, írj neki újra.`
       : `BLUE megállt, mert a Claude most túl sok kérést kap.${AGAIN}`
     case 'overloaded': case 'server_error': return `BLUE megállt, mert a Claude most nem elérhető.${AGAIN}`

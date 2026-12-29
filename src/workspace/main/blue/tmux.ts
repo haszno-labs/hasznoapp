@@ -14,6 +14,8 @@ export interface Panels {
   open(o: { conf: string; cwd: string; script: string; name: string }): Promise<string>
   /** Adds a panel beside the others. */
   add(o: { cwd: string; script: string; name: string }): Promise<string>
+  /** Ends what runs in the panel and starts the script in its place; the panel keeps its id. */
+  again(pane: string, o: { cwd: string; script: string }): Promise<void>
   /** pane → the program in it has ended. Empty when the session is gone. */
   list(): Promise<Map<string, boolean>>
   /** Pastes the text as one message and presses Enter. sending runs right before that key: what fails until then was surely not sent. */
@@ -94,6 +96,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       await arrange()
       return pane
     },
+    again: async (pane, { cwd, script }) => { await run(['respawn-pane', '-k', '-t', pane, '-c', cwd, 'sh', script]) },
     list,
     type: (pane, text, sending) => inTurn(pane, async () => {
       const buffer = `haszno-${++buffers}`

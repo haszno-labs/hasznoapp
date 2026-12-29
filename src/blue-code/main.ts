@@ -227,6 +227,8 @@ function draw(): void {
         : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols))
           : watched ? dim(fit(!agent ? 'Esc: vissza BLUE-hoz' : editor.text() ? `Enter: üzenet neki: ${watched.name}` : 'Esc: vissza BLUE-hoz · élőben látod', cols))
             : at >= 0 && next.length > 1 && !watched ? dim(fit(`Enter: küldés · Tab: másik javaslat (${at + 1}/${next.length})`, cols)) : statusRow(shown, away, cols)]
+  // Under the text box, where it does not push the conversation up; what waits for a yes and what works need their rows first.
+  if (shown && !under && !watched && left - below.length > askRows(shown, cols, left).length + 3) below.push(...agentSummary(shown, cols))
   left -= below.length
   let above: string[] = []
   const passing = sending ? ['', dim(fit(`▌  ${oneLine(sending)}`, cols))] : []
@@ -266,7 +268,6 @@ function draw(): void {
     ]) : []
     above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing, ...tools, ...track].slice(-rest) : []), ...asks, ...work]
     if (watched && left - above.length > 3) above.push('', ...(agent ? watched.rows === undefined ? [] : followRows(agent, watched.rows, cols, left - above.length - 2) : [dim(fit(`${watched.name} most nem látszik a gépen.`, cols))]))
-    if (!watched && left > above.length) above.push(...agentSummary(shown, cols))
   } else if (left > 1) above = passing
   if (picture && left > above.length) above.push(cyan(fit('Kép csatolva · /detach: levétel', cols)))
   if (framed && left > above.length) above.push('')

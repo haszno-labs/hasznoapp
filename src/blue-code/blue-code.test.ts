@@ -369,6 +369,9 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
       control = await open()
     }
     await shows('Ügynökök: 3 · 1 rád vár')
+    // Under the text box, behind how BLUE stands.
+    assert.match(plain(seen), /╰─+╯[^╭]*BLUE[^╭]*Ügynökök: 3 · 1 rád vár/)
+    assert.doesNotMatch(plain(seen), /Ügynökök: 3[^╰]*╭/)
     assert.ok(!plain(seen).includes('1. T Tesztek  munka'))
     pty.write('/agents\r')
     await shows('1. T Tesztek  munka')
