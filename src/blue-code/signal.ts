@@ -11,24 +11,42 @@ const HERE_MS = 5000
 
 /** Never a word of the conversation: a title is seen in the list of windows, and in a shared screen. */
 export const titleOf = (s: CodeScreen | null, away: boolean): string => away || !s || s.state === 'none' || s.state === 'stopped' ? 'BLUE'
-  : s.asks.length || s.state === 'waiting' ? '! BLUE rád vár' : s.state === 'running' ? 'BLUE dolgozik' : '✓ BLUE kész'
+  : s.asks.length ? '! BLUE rád vár'
+  : s.trouble === 'signin' ? '! BLUE nincs bejelentkezve'
+  : s.trouble === 'limit' ? '! BLUE kerete elfogyott'
+  : s.trouble ? '! BLUE hibával leállt'
+  : s.state === 'waiting' ? '! BLUE rád vár' : s.state === 'running' ? 'BLUE dolgozik' : '✓ BLUE kész'
 
-/** Whether this look is worth a bell: something new waits for a yes, or longer work is over. Never at the first look. */
+/** Ring for a new approval, a failure or the end of longer work. Never at the first look. */
 export function createBell(): (s: CodeScreen, now: number, /** null: the terminal does not tell. */ looked: boolean | null, /** When a key was last pressed. */ pressed?: number) => boolean {
-  let before: { run: string | null; asks: readonly string[]; since: number | null } | null = null, last = -Infinity
-  /** Something came just after a key: it rings later, unless another key shows that the owner is still here, or it is over by then. asks: which requests; empty: longer work that ended. */
-  let due: { at: number; asks: readonly string[] } | null = null
+  let before: Pick<CodeScreen, 'run' | 'asks' | 'turnKey' | 'state'> | null = null, last = -Infinity
+  let since: number | null = null, failed: CodeScreen['trouble']
+  /** After a recent key, wait only while the same event still matters. */
+  let due: { at: number; asks: readonly string[] } | { at: number; failure: boolean } | null = null
   return (s, now, looked, pressed = -Infinity) => {
     const works = s.state === 'running', was = before?.run === s.run ? before : null
-    // While something waits for a yes the work is not over: it goes on afterwards, from the same beginning.
-    before = { run: s.run, asks: s.asks, since: works || s.asks.length ? was?.since ?? now : null }
-    if (!was) { due = null; return false }
-    const over = was.since !== null && before.since === null && (s.state === 'finished' || s.state === 'waiting') && now - was.since >= LONG_MS
+    before = { run: s.run, asks: s.asks, turnKey: s.turnKey, state: s.state }
+    const trouble = s.state === 'none' || s.state === 'stopped' ? undefined : s.trouble
+    // The marker can change on completion too. Only fresh work clears a failed turn.
+    if (!was || (failed && works && !trouble && (was.state !== 'running' || !s.turnKey || was.turnKey !== s.turnKey))) {
+      failed = undefined
+      since = null
+      due = null
+    }
+    const failure = !!trouble && !s.asks.length && trouble !== failed
+    if (!s.asks.length && trouble) failed = trouble
+    const done = !failed && !s.asks.length && (s.state === 'finished' || s.state === 'waiting')
+    const over = done && since !== null && now - since >= LONG_MS
+    // An approval pauses work without restarting the clock.
+    since = !trouble && (works || s.asks.length) ? since ?? now : null
+    if (!was) return false
     const fresh = s.asks.filter((a) => !was.asks.includes(a)), more = s.asks.length > was.asks.length
-    if (fresh.length || more || over) due = { at: now, asks: fresh.length || !more ? fresh : s.asks }
+    if (fresh.length || more) due = { at: now, asks: fresh.length ? fresh : s.asks }
+    else if (failure || over) due = { at: now, failure }
     if (!due) return false
     // In front of the owner, or dealt with meanwhile on the phone or in the app.
-    if (looked === true || pressed > due.at || (due.asks.length ? !due.asks.some((a) => s.asks.includes(a)) : s.state !== 'finished' && s.state !== 'waiting')) { due = null; return false }
+    const pending = 'asks' in due ? due.asks.some((a) => s.asks.includes(a)) : due.failure ? trouble && !s.asks.length : done
+    if (looked === true || pressed > due.at || !pending) { due = null; return false }
     if (looked === null && now - pressed < HERE_MS) return false
     due = null
     if (now - last < APART_MS) return false
