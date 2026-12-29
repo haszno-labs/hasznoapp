@@ -48,6 +48,15 @@ function projectTest(): string | undefined {
   } catch { return }
 }
 
+/** A cloud session starts with a bare checkout: the packages by the lock file at the top, as the owner's server installs them. */
+function withPackages(command: string): string {
+  const has = (file: string): boolean => spawnSync('git', ['cat-file', '-e', 'HEAD:' + file]).status === 0
+  const install = has('pnpm-lock.yaml') ? 'pnpm install --frozen-lockfile' : has('package-lock.json') ? 'npm ci --no-audit --no-fund'
+    : has('yarn.lock') ? 'yarn install' : has('bun.lock') || has('bun.lockb') ? 'bun install --frozen-lockfile' : undefined
+  // Without them the command would fail for the wrong reason: 96 is no result.
+  return install ? `${install} > /tmp/install.log 2>&1 || { tail -n 20 /tmp/install.log; exit 96; }; ${command}` : command
+}
+
 function program(name: string): string | undefined {
   const paths = [...(process.env.PATH ?? '').split(':').filter(Boolean), join(homedir(), '.local', 'bin')]
   const bin = paths.find((dir) => {
@@ -248,12 +257,13 @@ async function run(args: string[]): Promise<number> {
     if (cloud) {
       console.error('A Claude-felhőben fut.')
       let said = ''
-      const code = await launch([cloud, 'test', there], (text) => { said += text })
+      const code = await launch([cloud, 'test', withPackages(there)], (text) => { said += text })
       pid = undefined
       if (signal.aborted) return killed()
       // Only this line says that the code is the command's own.
       if (code !== null && /^\[fcc-cloud\] \w+ exit=\d+ /m.test(said)) return code
-      if (/^\[fcc-cloud\] \w+ has begun there$/m.test(said)) return fail('A felhőben elkezdődött, de nem jött eredmény.')
+      // Once there is a session the command may have run, also when nothing was heard from it: it is not run a second time.
+      if (/^\[fcc-cloud\] \w+ (runs in|has begun) /m.test(said)) return fail('A felhőben elindult, de nem jött eredmény. Indítsd újra.')
       if (why && existsSync(off)) return disabled()
       console.error('A felhőben most nem indult el.')
     }

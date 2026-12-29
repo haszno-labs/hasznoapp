@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
   const save = (name: string, value: string) => writeFileSync(join(home, name), value, { mode: 0o700 })
   save('app', `${process.execPath}\n${join(__dirname, 'main.js')}\n\n`)
   const fake = () => {
-    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; cat-file) exit "${MISSING:-0}" ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
+    save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; cat-file) case "$3" in HEAD:./) exit "${MISSING:-0}" ;; esac; [ "$3" = "HEAD:$LOCK" ] ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
     save('.local/bin/hasznoserver', `#!/bin/sh
 if [ "$1 $2" = "status --json" ]; then echo '{}'; exit "\${STATUS:-0}"; fi
 printf '%s\\n' "$@"
@@ -111,9 +111,16 @@ exit "\${RESULT:-0}"
   // A code without the line that names it is no result: not begun runs here, begun does not run again.
   env.SAID = '[fcc-cloud] no place now: 6 tests run already'
   assert.equal((await blue('exit 4')).code, 4)
-  env.SAID = '[fcc-cloud] abc has begun there'
-  assert.equal((await blue('exit 4')).code, 96)
+  for (env.SAID of ['[fcc-cloud] abc has begun there', '[fcc-cloud] abc runs in https://claude.ai/code/session_1']) {
+    assert.equal((await blue('exit 4')).code, 96)
+  }
   delete env.SAID
+  // The packages come first there, and only there.
+  env.LOCK = 'pnpm-lock.yaml'
+  assert.match((await blue('pnpm test')).out, /^cloud\ntest\npnpm install --frozen-lockfile [^\n]* exit 96; }; cd web && pnpm test\n$/)
+  env.LOCK = 'package-lock.json'
+  assert.match((await blue('pnpm test')).out, /^cloud\ntest\nnpm ci [^\n]* exit 96; }; cd web && pnpm test\n$/)
+  delete env.LOCK
   // Without a commit it runs here; where that is off, it says why not.
   env.DIRTY = '1'
   assert.equal((await blue('exit 4')).code, 4)
