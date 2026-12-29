@@ -368,6 +368,9 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
       assert.notEqual(readFileSync(path.join(dir, 'group'), 'utf8').trim(), String(pty.pid))
       control = await open()
     }
+    await shows('Ügynökök: 3 · 1 rád vár')
+    assert.ok(!plain(seen).includes('1. T Tesztek  munka'))
+    pty.write('/agents\r')
     await shows('1. T Tesztek  munka')
     assert.match(plain(seen), /BLUE Code {2}\d+\.\d+/)
     // The list of commands: ↓ marks the next one, Enter puts it there with room for what it needs, and nothing has gone yet.
