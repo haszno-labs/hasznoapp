@@ -38,11 +38,11 @@ export function talkOf(json: string): { id: string; file: string } | null {
 }
 
 /** Claude Code finds a conversation only in the settings folder it runs with. */
-export async function carry(file: string, home: string): Promise<void> {
+export async function carry(file: string, home: string, allowed: () => boolean): Promise<void> {
   const to = path.join(home, 'projects', path.basename(path.dirname(file)), path.basename(file))
   if (to === file) return
   await mkdir(path.dirname(to), { recursive: true, mode: 0o700 })
-  await copyFile(file, to)
+  if (allowed()) await copyFile(file, to)
 }
 
 /** Those worth asking, the one with the most left first. What is not known of an account holds nothing back, but goes last. */

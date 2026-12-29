@@ -107,7 +107,7 @@ test('Markdown on a terminal: lists, a table, code, a diff, and where a link lea
 
 test('one live row, with the full list on demand; a worker with a panel counts once', () => {
   assert.deepEqual(agentSummary({ ...SCREEN, agents: [] }, 80), [])
-  assert.deepEqual(bare(agentSummary(SCREEN, 80)), ['Ügynökök: 3 · 1 rád vár · 1 dolgozik · 1 pihen · /agents'])
+  assert.deepEqual(bare(agentSummary(SCREEN, 80)), ['! 1 rád vár · Ügynökök: 3 · 1 dolgozik · 1 pihen · /agents'])
   const many = { ...SCREEN, agents: Array(20).fill(SCREEN.agents[0]) }
   assert.equal(agentSummary(many, 40).length, 1)
   assert.ok(width(agentSummary(many, 40)[0]!) <= 40)
@@ -368,9 +368,9 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
       assert.notEqual(readFileSync(path.join(dir, 'group'), 'utf8').trim(), String(pty.pid))
       control = await open()
     }
-    await shows('Ügynökök: 3 · 1 rád vár')
+    await shows('1 rád vár · Ügynökök: 3')
     // Under the text box, behind how BLUE stands.
-    assert.match(plain(seen), /╰─+╯[^╭]*BLUE[^╭]*Ügynökök: 3 · 1 rád vár/)
+    assert.match(plain(seen), /╰─+╯[^╭]*BLUE[^╭]*1 rád vár · Ügynökök: 3/)
     assert.doesNotMatch(plain(seen), /Ügynökök: 3[^╰]*╭/)
     assert.ok(!plain(seen).includes('1. T Tesztek  munka'))
     pty.write('/agents\r')

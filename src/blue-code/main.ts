@@ -16,9 +16,10 @@ import { clipboardImage } from './clipboard'
 import { brainWords } from '../workspace/brain'
 import { fold } from '../workspace/renderer/shell/model'
 import { badge } from './brand'
-import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
+import { helpRows, keyRows, lacking, menuChoices, menuRows } from './commands'
 import { allOf, createCounter, follow, shownAt } from './counter'
 import { createEditor, createKeys, type Key } from './editor'
+import { agentChoices, pickRows } from './pick-agent'
 import { agentSummary, closingRow, swarmRows, swarms, useRows } from './swarm'
 import { changeRows, changesIn, pullIn, pullRows } from './changes'
 import { askedFile, fileRows, filesFor, filesIn, named, withoutSigns } from './files'
@@ -155,11 +156,12 @@ const FILES_MS = 20_000
 /** Names chosen from that list: only their @ is taken away before they are sent. */
 const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
+let picker: { filter: ReturnType<typeof createEditor>; list: ReturnType<typeof agentChoices>; at: number } | null = null
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
 let turn = 0, clipboardRequest = 0, projectJob = false, details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
-let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
-const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
+let under: 'agents' | 'list' | 'files' | 'keys' | 'no room' | '' = ''
+const choices = (): ReturnType<typeof menuChoices> => menu ? menuChoices(editor.text()) : []
 function fileChoices(): string[] {
   const asked = menu && !watched && !/^[/!]/.test(editor.text()) ? askedFile(editor.before()) : null
   if (asked === null) return []
@@ -203,7 +205,7 @@ function draw(): void {
   if (headed) over.push(...waiting.splice(0))
   if (over.length) afterStep = false
   // The keyboard of a phone leaves few rows: the text box first, then what works, then the agents. With hardly any the text stands alone.
-  const room = Math.max(1, single ? rows : rows - 1), framed = room >= 5, box = editor.rows(boxRoom(cols, framed)), typed = box.rows
+  const room = Math.max(1, single ? rows : rows - 1), framed = room >= 5, box = (picker?.filter ?? editor).rows(boxRoom(cols, framed)), typed = box.rows
   const keep = Math.min(typed.length, Math.max(1, room - (single ? 9 : 4))), from = Math.max(0, Math.min(box.row - keep + 1, typed.length - keep))
   let left = room - keep - (framed ? 2 : 0)
   if (tell && tell.until < now) tell = null
@@ -219,9 +221,15 @@ function draw(): void {
     return paint([], [...above, ...field.rows, ...below], { row: above.length + (framed ? 1 : 0) + box.row - from, column: field.x + box.column })
   }
   const shown = screen?.swarm && screen.run ? { ...screen, swarm: shownAt(counter, screen.run, screen.swarm, now) } : screen
-  const list = choices(), found = list.length ? [] : fileChoices(), lacks = lacking(editor.text()), next = offers(screen), at = next.indexOf(editor.text())
-  under = left < 1 ? 'no room' : list.length ? 'list' : found.length ? 'files' : keysShown ? 'keys' : ''
-  const below = under === 'no room' ? [] : under === 'list' ? menuRows(list, chosen, cols, Math.min(left, 8)) : under === 'files' ? fileRows(found, chosen, cols, Math.min(left, 8)) : under === 'keys' ? keyRows(cols, left)
+  const list = choices(), found = list.length ? [] : fileChoices(), lacks = lacking(editor.text()), next = screen?.trouble ? [] : offers(screen), at = next.indexOf(editor.text())
+  if (picker) {
+    const id = picker.list[picker.at]?.agent.id
+    picker.list = agentChoices(screen?.agents ?? [], picker.filter.text())
+    picker.at = id ? Math.max(0, picker.list.findIndex(c => c.agent.id === id)) : Math.min(picker.at, Math.max(0, picker.list.length - 1))
+  }
+  under = left < 1 ? 'no room' : picker ? 'agents' : list.length ? 'list' : found.length ? 'files' : keysShown ? 'keys' : ''
+  const below = under === 'no room' ? [] : picker ? pickRows(picker.list, picker.at, cols, left)
+    : under === 'list' ? menuRows(list, chosen, cols, Math.min(left, 8)) : under === 'files' ? fileRows(found, chosen, cols, Math.min(left, 8)) : under === 'keys' ? keyRows(cols, left)
     : tell ? [cyan(fit(tell.text, cols))]
       : lacks ? [dim(fit(`/${lacks.name} ${lacks.hint}: ${lacks.what}`, cols))]
         : [editor.text().startsWith('!') ? dim(fit('Enter: a parancs itt, helyben fut', cols))
@@ -271,7 +279,9 @@ function draw(): void {
   } else if (left > 1) above = passing
   if (picture && left > above.length) above.push(cyan(fit('Kép csatolva · /detach: levétel', cols)))
   if (framed && left > above.length) above.push('')
-  const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : watched ? `Írj neki: ${watched.name}` : next.length && !sending ? offered(next[0]!, boxRoom(cols, framed) - 1) : placeholder(screen), away)
+  const prompt = picker ? 'Szűrés név vagy projekt szerint · ↑↓ választás · Enter követés · Esc vissza'
+    : watched ? `Írj neki: ${watched.name}` : next.length && !sending ? offered(next[0]!, boxRoom(cols, framed) - 1) : placeholder(screen)
+  const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, (picker?.filter ?? editor).text() ? '' : prompt, away)
   paint(over, [...above, ...field.rows, ...below], { row: above.length + (framed ? 1 : 0) + box.row - from, column: field.x + box.column })
 }
 
@@ -591,7 +601,12 @@ async function submit(text: string): Promise<void> {
     case 'exit': case 'quit': return bye()
     case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; afterStep = false; break
     case 'stop': return stop()
-    case 'status': case 'agents':
+    case 'agents':
+      menu = false
+      if (n !== null) await followAgent(n)
+      else picker = { filter: createEditor(), list: [], at: 0 }
+      break
+    case 'status':
       if (screen && swarms(screen)) say('', ...swarmRows(screen, columns() - 1, 1000, Date.now()))
       if (screen?.agents.length) say('', ...agentRows(screen, columns() - 1, 1000))
       else if (!screen || !swarms(screen)) tellNote('Most egy ügynök sincs nyitva.')
@@ -651,6 +666,18 @@ async function submit(text: string): Promise<void> {
   draw()
 }
 
+function switchAgent(number: number): void {
+  if (single) return
+  picker = null
+  menu = false
+  const before = addressee()
+  if (number) void followAgent(number)
+  else watched = null
+  // A draft for one must not become a message to another.
+  if (before !== addressee()) { editor.remember(editor.text()); editor.set(''); tell = null }
+  return draw()
+}
+
 function press(key: Key): void {
   if (busyOutside) return
   if ('name' in key && (key.name === 'looked' || key.name === 'left it')) { looked = key.name === 'looked'; return }
@@ -659,14 +686,26 @@ function press(key: Key): void {
   if (!('name' in key) || key.name !== 'esc') stopAt = 0
   const list = under === 'list' ? choices() : [], found = under === 'files' ? fileChoices() : [], asked = keysShown
   keysShown = false
-  if ('name' in key && key.name === 'agent') {
-    if (single) return
-    menu = false
-    const before = addressee()
-    if (key.number) void followAgent(key.number)
-    else watched = null
-    // A draft for one must not become a message to another.
-    if (before !== addressee()) { editor.remember(editor.text()); editor.set(''); tell = null }
+  if ('name' in key && key.name === 'agent') return switchAgent(key.number)
+  if (picker && 'text' in key && key.text.startsWith('/') && !picker.filter.text()) picker = null
+  if (picker) {
+    const { list, at, filter } = picker
+    if ('name' in key && (key.name === 'esc' || key.name === 'break')) {
+      picker = null
+      stopAt = 0
+    } else if ('name' in key && (key.name === 'up' || key.name === 'down')) {
+      if (list.length) picker.at = (at + (key.name === 'up' ? list.length - 1 : 1)) % list.length
+    } else if ('name' in key && key.name === 'enter') {
+      const choice = list[at]
+      if (under === 'agents' && choice && screen?.agents[choice.number - 1] === choice.agent) {
+        return switchAgent(choice.number)
+      }
+    } else if ('name' in key && key.name === 'redraw') resized = true
+    else {
+      const before = filter.text()
+      filter.press(key)
+      if (filter.text() !== before) { picker.list = []; picker.at = 0 }
+    }
     return draw()
   }
   if (!single && !watched && 'name' in key) {
@@ -705,7 +744,7 @@ function press(key: Key): void {
   }
   if ('name' in key && key.name === 'tab' && !list.length) {
     // Into the box, not off: the owner reads it there, and may change it.
-    const next = offers(screen), at = next.indexOf(editor.text())
+    const next = screen?.trouble ? [] : offers(screen), at = next.indexOf(editor.text())
     if (!watched && next.length && (!editor.text() || at >= 0)) editor.set(next[(at + 1) % next.length]!)
     return draw()
   }
