@@ -46,11 +46,17 @@ export async function carry(file: string, home: string, allowed: () => boolean):
   if (allowed()) await copyFile(file, to)
 }
 
+/** All names of the same login: its plan is one, so they run out together. */
+export function sameLogin(all: readonly Account[], name: string): string[] {
+  const login = (n: string): string => all.find((a) => a.name === n)?.sameLoginAs ?? n
+  return [...new Set([name, ...all.map((a) => a.name).filter((n) => login(n) === login(name))])]
+}
+
 /** Those worth asking, the one with the most left first. What is not known of an account holds nothing back, but goes last. */
 export function inOrder(all: readonly (Account & { usage?: ProviderUsage })[], o: { now: string; trouble: Trouble; resting: ReadonlyMap<string, number>; at: number }): string[] {
-  const login = (name: string): string => all.find((a) => a.name === name)?.sameLoginAs ?? name
+  const same = sameLogin(all, o.now)
   const left = (u: ProviderUsage | undefined): number | null => { const w = windowsLeft(u, o.at); return w.length ? Math.min(...w.map((x) => x.left)) : null }
-  return all.filter((a) => a.name !== o.now && (o.resting.get(a.name) ?? 0) <= o.at && left(a.usage) !== 0 && !(o.trouble !== 'signin' && login(a.name) === login(o.now)))
+  return all.filter((a) => a.name !== o.now && (o.resting.get(a.name) ?? 0) <= o.at && left(a.usage) !== 0 && !(o.trouble !== 'signin' && same.includes(a.name)))
     .map((a) => ({ name: a.name, left: left(a.usage) ?? -1 })).sort((a, b) => b.left - a.left).map((a) => a.name)
 }
 

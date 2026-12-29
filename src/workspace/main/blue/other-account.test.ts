@@ -5,7 +5,7 @@ import { request } from 'node:http'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import type { CodeScreen } from './control'
-import { inOrder, talkOf, troubleOf } from './other-account'
+import { inOrder, sameLogin, talkOf, troubleOf } from './other-account'
 import { rig, skip, until, type Rig } from './rig.test'
 
 const ID = '3c38e808-1286-4701-add1-bfa49ce747ae'
@@ -17,6 +17,11 @@ test('only a missing sign-in and a used-up plan are a reason to change', () => {
   for (const no of [failed('rate_limit', 'Too many requests'), failed('server_error'), failed('unknown'), '', 'null', JSON.stringify({ hook_event_name: 'Stop' })]) assert.equal(troubleOf(no), null)
   assert.deepEqual(talkOf(failed('x')), { id: ID, file: path.normalize(`/x/projects/-work/${ID}.jsonl`) })
   for (const no of ['', '{}', failed('x', '', 'relative.jsonl'), failed('x', '', '/x/other.jsonl')]) assert.equal(talkOf(no), null)
+})
+
+test('accounts of one login run out together', () => {
+  const all = [{ name: '', sameLoginAs: 'a' }, { name: 'a' }, { name: 'b', sameLoginAs: 'a' }, { name: 'c' }]
+  assert.deepEqual([sameLogin(all, '').sort(), sameLogin(all, 'a').sort(), sameLogin(all, 'c'), sameLogin(all, 'x')], [['', 'a', 'b'], ['', 'a', 'b'], ['c'], ['x']])
 })
 
 test('the account with the most left comes first; a used-up, resting or same one not at all', () => {

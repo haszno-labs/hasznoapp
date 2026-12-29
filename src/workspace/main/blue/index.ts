@@ -79,7 +79,7 @@ import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { accountsDir, keepPrograms, setupOf, type Account, type Programs } from './programs'
-import { accountLines, carry, DEFAULT, inOrder, RESTS_MS, signedIn, talkOf, troubleOf, type Trouble } from './other-account'
+import { accountLines, carry, DEFAULT, inOrder, RESTS_MS, sameLogin, signedIn, talkOf, troubleOf, type Trouble } from './other-account'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isCanvas, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
 import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
 import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
@@ -688,6 +688,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const base = setupOf(teamEnv(process.env).CLAUDE_CONFIG_DIR ?? '').account, facts = await (await programs()).accountFacts(), now_ = r.claude ?? DEFAULT
     // The account the app runs with may be one of the named ones: then it stands in the list once.
     const all: Account[] = [{ name: DEFAULT, ...(base ? { sameLoginAs: facts.find((a) => a.name === base)?.sameLoginAs ?? base } : {}) }, ...facts.filter((a) => a.name !== base)]
+    if (trouble !== 'signin') for (const name of sameLogin(all, now_)) resting.set(name, now() + RESTS_MS)
     const usage = facts.length ? new Map(await usageOf()) : new Map<string, ProviderUsage>()
     const own = usage.get(base ?? 'default')
     if (own) usage.set(DEFAULT, own)
