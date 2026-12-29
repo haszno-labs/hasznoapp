@@ -18,6 +18,8 @@
     "src/**/*.ts"
   ],
   "exclude": [
-    "src/workspace/renderer"
+    "src/workspace/renderer",
+    "src/blue-code/node_modules",
+    "src/blue-code/dist"
   ]
 }

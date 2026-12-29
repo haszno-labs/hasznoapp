@@ -41,7 +41,7 @@ export function turnError(json: string): string | null {
       ? `BLUE megállt, mert elfogyott a Claude-előfizetésed kerete. A Claude Code üzenete: „${said}”. Ha a keret megújult, és nem folytatja magától, írj neki újra.`
       : `BLUE megállt, mert a Claude most túl sok kérést kap.${AGAIN}`
     case 'overloaded': case 'server_error': return `BLUE megállt, mert a Claude most nem elérhető.${AGAIN}`
-    case 'authentication_failed': case 'oauth_org_not_allowed': return 'BLUE megállt, mert a gépeden a Claude Code nincs bejelentkezve. Jelentkezz be a gépnél (claude, majd /login), aztán írj neki újra. Ha van másik belépett Claude-fiókod, a „Másik Claude-fiókodat is használhatja” kapcsolóval BLUE magától átvált rá.'
+    case 'authentication_failed': case 'oauth_org_not_allowed': return 'BLUE megállt, mert a gépeden a Claude Code nincs bejelentkezve. Írd be a BLUE Code-ban a /login parancsot, vagy kattints az appban a „Belépés” gombra. Ha van másik belépett Claude-fiókod, a „Másik Claude-fiókodat is használhatja” kapcsolóval BLUE magától átvált rá.'
     case 'billing_error': return 'BLUE megállt, mert a Claude-fiókoddal fizetési gond van. Nézd meg a Claude-fiókodban, aztán írj neki újra.'
     default: return `BLUE hiba miatt megállt.${AGAIN}`
   }
@@ -69,7 +69,7 @@ export function retrying(screen: string, /** BLUE works on Haszno credits. */ cr
   // What a server says goes no further: only its kind is told.
   const said = line.slice(0, sign.index), status = Number(/^(\d{3})\b/.exec(said)?.[1] ?? 0), again = 'A Claude Code magától újra és újra próbálkozik'
   const why = status === 401 || (!status && /\/login|authenticat|oauth/i.test(said))
-    ? credits ? `nem fogadja el BLUE Haszno-kulcsát. Állítsd le, és indíts új beszélgetést.` : `nem fogadja el a gépeden a Claude Code bejelentkezését. ${again}. Ha pár perc múlva sem megy tovább, jelentkezz be a gépnél (claude, majd /login), aztán írj BLUE-nak újra.`
+    ? credits ? `nem fogadja el BLUE Haszno-kulcsát. Állítsd le, és indíts új beszélgetést.` : `nem fogadja el a gépeden a Claude Code bejelentkezését. ${again}. Ha pár perc múlva sem megy tovább, írd be a BLUE Code-ban a /login parancsot, vagy kattints az appban a „Belépés” gombra.`
     : status === 429 ? `most túl sok kérést kap. ${again}, neked most nincs dolgod vele.`
     : !status && NETWORK.test(said) ? `a géped most nem éri el, vagy akadozik a kapcsolat. ${again}. Nézd meg, van-e internet a gépen; ha van, várj pár percet.`
     : `most hibát ad, vagy túlterhelt. ${again}, neked most nincs dolgod vele.${credits ? '' : ' Hogy náluk van-e hiba, a status.claude.com oldalon látod.'}`

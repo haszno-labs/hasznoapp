@@ -84,6 +84,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
+        with:
+          submodules: recursive
       - uses: pnpm/action-setup@v4
         timeout-minutes: 5
         with:

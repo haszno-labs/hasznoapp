@@ -4,6 +4,10 @@
 // Ids are opaque to the renderer. The main process resolves worktreeId → folder itself and never accepts an absolute
 // path from the renderer; relative paths must stay inside the worktree (symlinks resolved).
 
+import type { AgentBrand, AgentLoginState, BlueCommand, BluePull } from '../blue-code/shared/protocol'
+export type { AgentBrand, AgentLoginState, BlueCommand, BluePull } from '../blue-code/shared/protocol'
+import type { FileDiff } from '../blue-code/shared/diff-parse'
+export type { FileDiff, DiffHunk, DiffLine } from '../blue-code/shared/diff-parse'
 import type { BlueApprovals } from './approvals'
 import type { CreditState } from './credits'
 import type { Brain } from './brain'
@@ -61,9 +65,6 @@ export interface ChangedFile {
   uncommitted: boolean
 }
 export interface ChangeSet { base: string; files: ChangedFile[]; commits: number; uncommitted: number; pushed: boolean; prUrl: string | null }
-export interface DiffLine { kind: 'add' | 'del' | 'same'; oldNo: number | null; newNo: number | null; text: string }
-export interface DiffHunk { header: string; lines: DiffLine[] }
-export interface FileDiff { rel: string; binary: boolean; truncated: boolean; hunks: DiffHunk[] }
 
 /** One goal given to several agents, each in its own worktree. */
 export interface Race { id: string; projectId: string; goal: string; createdAt: string; entries: { worktreeId: string; branch: string; kind: 'claude' | 'codex' }[]; winnerId: string | null }
@@ -80,8 +81,6 @@ export interface BlueMessage { at: string; from: string; to: string; kind: 'mess
   /** The phone's command it came with: the page has the same message already, and shows it once. */ command?: string }
 /** id: of the message it came with. name: for reading only, never a path. */
 export interface BlueFile { id: string; name: string; kind: 'pdf' | 'txt' | 'md' | 'csv' | 'json' | 'docx' | 'xlsx' | 'pptx'; size: number }
-/** A pull request of a run, as GitHub last told; the title is a stranger's text. */
-export interface BluePull { /** owner/name */ repo: string; number: number; title: string; state: 'open' | 'draft' | 'merged' | 'closed'; additions: number; deletions: number; files: number }
 /** A finished piece of work the owner can try on the phone (main/blue/tries.ts). Its words are data. to: who gets the owner's „Jó” or „Hibás”: a
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
@@ -228,7 +227,15 @@ export interface BlueTidy { items: BlueTidyItem[]; unknown: { name: string; page
 export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' | 'refused' | 'offline'
 /** BLUE on Haszno credits instead of the owner's own Claude. trouble: why it cannot go on now, in Haszno's words; empty: the credits ran out. */
 export interface BlueCredits { on: boolean; /** They were switched on for another account than the one connected now: nothing starts until the owner says anew. */ choose?: true; trouble: { text: string; empty: boolean } | null }
+export interface AgentSignin {
+  state(attempt?: string): AgentLoginState
+  start(brand: AgentBrand): Promise<AgentLoginState>
+  paste(attempt: string, code: string): AgentLoginState
+  cancel(attempt: string): AgentLoginState
+  claudeStatus(): Promise<boolean | null>
+}
 export interface BlueState {
+  trouble?: 'signin' | 'limit' | 'other'
   /** false on Windows: there is no tmux. */
   supported: boolean
   tmux: boolean
@@ -317,8 +324,6 @@ export interface BlueSchedule { id: string; title: string; task: string; shop: s
 export interface BlueScheduleInput { title: string; task: string; shop: string | null; days: number[]; time: string; drafts: boolean; /** The loaded recipe it began with. */ recipe?: string }
 /** A task the owner has saved to use again: the text goes into the field, nothing starts by itself. */
 export interface BlueRecipe { id: string; title: string; task: string; /** From a settings file: a stranger's words, until the owner has rewritten and saved them (loaded.ts). */ loaded?: true }
-/** What the owner can run with a slash. from: a skill, a command file, the program's own, or a recipe of BLUE's. */
-export interface BlueCommand { /** Without the slash. */ name: string; /** One line. */ what?: string; /** For the arguments. */ hint?: string; from: 'skill' | 'command' | 'program' | 'recipe' }
 export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'agent' | 'schedule' | 'suggestion'
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
@@ -469,6 +474,10 @@ export interface WorkspaceApi {
   }
   blue: {
     state(): Promise<BlueState>
+    signinState(attempt?: string): Promise<AgentLoginState>
+    signin(): Promise<AgentLoginState>
+    signinCode(attempt: string, code: string): Promise<AgentLoginState>
+    signinCancel(attempt: string): Promise<AgentLoginState>
     onState(listener: (state: BlueState) => void): () => void
     shops(): Promise<BlueShop[]>
     /** The connected stores; empty when Haszno does not tell. */

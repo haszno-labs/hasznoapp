@@ -1,10 +1,12 @@
 // Who works on the same files: two agents in one work tree, or the same changed files in two worktrees of a repository.
 // Git only reads here, in folders nobody vouched for, so it may run nothing that their own config names.
-import { execFile } from 'node:child_process'
 import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { MachineAgent } from './machine'
+import { createSafeGit } from '../../../blue-code/shared/git'
+
+export * from '../../../blue-code/shared/git'
 
 export interface Collision { agents: [string, string]; /** the same folder, or the same files in two worktrees of one repository */ kind: 'folder' | 'files'; repo: string; files: string[] /* at most 20, relative */ }
 export interface Places { collisions: Collision[]; /** agent id -> its repository's name and branch */ places: Record<string, { repo: string; branch: string | null; changed: number }>; /** agent id -> its work tree, or its folder outside git; known also when git could not tell the rest */ tops: Record<string, string> }
@@ -17,42 +19,6 @@ const MAX_FILES = 20
 const LATELY = 30 * 60_000
 /** Lock files and generated output change everywhere and say nothing about who does what. */
 const NOISE = /(^|\/)(pnpm-lock\.yaml$|package-lock\.json$|yarn\.lock$|dist\/|build\/)/
-
-// ── The one protected git, for every module that looks into a folder nobody vouched for ──
-
-export interface SafeGit {
-  /** `ok` lists exit codes that only mean "nothing there". `hooks`: a folder with no hooks in it. */
-  run(cwd: string, args: string[], o?: { ok?: number[]; hooks?: string; timeout?: number; /** It downloads. Everything else may reach no other computer. */ net?: true }): Promise<string>
-  /** Arguments that switch off the filters of the folder's own config. Throws when that cannot be done. */
-  off(cwd: string): Promise<string[]>
-}
-
-export function createSafeGit(deps: { git: string; env: NodeJS.ProcessEnv }): SafeGit {
-  const env: NodeJS.ProcessEnv = { ...deps.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_ALLOW_PROTOCOL: '', GIT_LFS_SKIP_SMUDGE: '1' }
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name]
-  // Nobody sits in front of it: what would ask for a password fails instead.
-  const net: NodeJS.ProcessEnv = { ...env, GIT_ALLOW_PROTOCOL: 'https:ssh:file', GIT_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never' }
-  const run: SafeGit['run'] = (cwd, args, o = {}) => new Promise((resolve, reject) => {
-    execFile(deps.git, ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${o.hooks ?? '/dev/null'}`, '-c', 'submodule.recurse=false', ...args],
-      { cwd, env: o.net ? net : env, timeout: o.timeout ?? 10_000, killSignal: 'SIGKILL', maxBuffer: 8_000_000, windowsHide: true },
-      (err, out, stderr) => !err ? resolve(out) : typeof err.code === 'number' && o.ok?.includes(err.code) ? resolve('') : reject(Object.assign(err, { stderr })))
-  })
-  return {
-    run,
-    async off(cwd) {
-      const found = (await run(cwd, ['config', '-z', '--show-scope', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$|^lfs\\.extension\\.|^hook\\.'], { ok: [1] })).split('\0')
-      const off: string[] = []
-      for (let i = 0; i + 1 < found.length; i += 2) {
-        if (found[i] !== 'local' && found[i] !== 'worktree') continue
-        const key = found[i + 1]
-        // Hooks written into the config do not listen to core.hooksPath. -c ends a name at the first "=".
-        if (key.includes('=') || key.startsWith('lfs.') || key.startsWith('hook.')) throw new Error('unsafe git config in this folder')
-        off.push('-c', `${key}=${key.endsWith('.required') ? 'false' : ''}`)
-      }
-      return off
-    }
-  }
-}
 
 /** `top` is the work tree, or the plain folder when it is not in git (`common` null). */
 interface Spot { top: string; common: string | null }

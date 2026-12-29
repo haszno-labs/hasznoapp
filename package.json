@@ -12,7 +12,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build-workspace.mjs && node scripts/build-safety-net.mjs && node scripts/build-label-page.mjs",
+    "build": "node scripts/check-blue-code.mjs && tsc -p tsconfig.json && node scripts/build-workspace.mjs && node scripts/build-safety-net.mjs && node scripts/build-label-page.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p src/workspace/renderer/tsconfig.json",
     "test": "pnpm build && node --test \"dist/**/*.test.js\"",
     "start": "pnpm build && electron .",

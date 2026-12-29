@@ -6,9 +6,10 @@ import * as path from 'node:path'
 import { checksOn, createGh, githubRepo, plainChecks, type Checks, unfinishedOperation, type GhDeps } from './check'
 import { createSafeGit } from './collide'
 import { inTime } from './line'
-import { cleanText, oneLine, visible } from './logic'
 import type { PullSource } from './pulls'
-import type { BluePull } from '../../types'
+import { createBranchReader, parsed, PLAIN_REPO, RepoError, said, sizeOf, SIZES, unseen } from '../../../blue-code/shared/repo'
+
+export { RepoError }
 
 export interface RepoLook {
   /** "owner/name" on github.com, or null. */
@@ -54,25 +55,15 @@ export interface Pull {
 export interface OwnPull { repo: string; number: number; title: string; added: number; removed: number; draft: boolean; checks: ReturnType<typeof plainChecks> }
 export type MergeMethod = 'squash' | 'merge'
 /** Something the caller can be told as it is. */
-export class RepoError extends Error {}
 
 const FIELDS = 'number,title,headRefName,baseRefName,state,isDraft,mergeable,reviewDecision,statusCheckRollup,updatedAt,headRefOid,author,headRepository,headRepositoryOwner'
 const PULLS_MAX = 30
 /** For one git command, when many folders wait for their turn. */
 const STAND_MS = 5000
 const STATUS_AT_ONCE = 4
-const SIZES = 'number,title,state,isDraft,additions,deletions,changedFiles,headRefName,isCrossRepository'
-/** There is no such thing, or this gh may not see it: asking again changes nothing. */
-const unseen = (err: unknown): boolean => /could not resolve to a (?:pullrequest|repository)/i.test((err as { stderr?: string }).stderr ?? '')
-const PLAIN_REPO = /^[A-Za-z0-9][\w.-]*\/[\w.-]+$/
 /** For the phone's list: each repository is one question to GitHub, asked again every few minutes. */
 const OWN_REPOS_MAX = 8
 const OWN_PULLS_MAX = 20
-const said = (v: unknown, max: number): string => oneLine(visible(cleanText(v, max)))
-function parsed(text: string): unknown {
-  try { return JSON.parse(text) as unknown } catch { throw new RepoError('GitHub\'s answer could not be read.') }
-}
-
 const field = (v: unknown, key: string): unknown => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[key] : undefined)
 
 function pullOf(raw: Record<string, unknown>, checks: Checks): Pull {
@@ -87,11 +78,6 @@ function pullOf(raw: Record<string, unknown>, checks: Checks): Pull {
 }
 
 /** How much a pull request changes. A field GitHub did not give is NaN, and isPull refuses it. */
-const sizeOf = (repo: string, raw: Record<string, unknown>): BluePull => ({
-  repo, number: Number(raw.number), title: said(raw.title, 200), state: raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : raw.isDraft === true ? 'draft' : 'open',
-  additions: Number(raw.additions), deletions: Number(raw.deletions), files: Number(raw.changedFiles)
-})
-
 /** Everything the owner is shown of a pull request: a yes covers it only while none of it has changed. */
 export const sameAsShown = (a: Pull, b: Pull): boolean =>
   a.number === b.number && a.head === b.head && a.base === b.base && a.branch === b.branch && a.title === b.title && a.author === b.author && a.from === b.from && a.checks === b.checks && a.unstarted === b.unstarted && a.review === b.review
@@ -217,12 +203,7 @@ export function createRepo(deps: GhDeps & { git: string }): {
       if (pull.number !== number) throw new RepoError('GitHub answered about another pull request.')
       return { repo, pull }
     },
-    async place(folder) {
-      const at = await realpath(folder)
-      const one = async (args: string[]): Promise<string> => (await git.run(at, args, { ok: [1] })).trim()
-      return { repo: githubRepo(await one(['config', '--get', 'remote.origin.url'])), branch: await one(['symbolic-ref', '--quiet', '--short', 'HEAD']) || null,
-        main: (await one(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])).replace(/^origin\//, '') || null }
-    },
+    ...createBranchReader(deps),
     async counted(repo, number) {
       if (!gh) throw new RepoError('The gh program is not on this computer.')
       if (!PLAIN_REPO.test(repo) || !Number.isInteger(number) || number < 1) return null
@@ -234,19 +215,6 @@ export function createRepo(deps: GhDeps & { git: string }): {
       const raw = (parsed(text) ?? {}) as Record<string, unknown>
       const pull = sizeOf(repo, raw)
       return pull.number === number ? { pull, branch: raw.isCrossRepository === false && typeof raw.headRefName === 'string' ? raw.headRefName : null, created: Date.parse(String(raw.createdAt)) } : null
-    },
-    async onBranch(repo, branch, since) {
-      if (!gh) throw new RepoError('The gh program is not on this computer.')
-      if (!PLAIN_REPO.test(repo)) return []
-      let text: string
-      try { text = await gh(['pr', 'list', `--repo=${repo}`, `--head=${branch}`, '--state=all', '--limit=10', '--json', `${SIZES},updatedAt`]) } catch (err) {
-        if (unseen(err)) return []
-        throw new RepoError('GitHub gave no answer.')
-      }
-      const list = parsed(text)
-      // A fork can have a branch of the same name.
-      return (Array.isArray(list) ? list as Record<string, unknown>[] : []).filter((p) => p.headRefName === branch && p.isCrossRepository === false && Date.parse(String(p.updatedAt)) >= since)
-        .map((p) => sizeOf(repo, p)).sort((a, b) => a.number - b.number)
     },
     async own(folders) {
       if (!gh) return []

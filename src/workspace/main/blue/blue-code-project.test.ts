@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { remoteFix, workTree } from './project'
-import { projectEdits } from '../workspace/main/blue/project-edit'
+import { remoteFix, workTree } from '../../../blue-code/project'
+import { projectEdits } from './project-edit'
 
 test('worktree, cloud revision checks and independent approvals', { skip: process.platform === 'win32' }, async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'blue-project-')))

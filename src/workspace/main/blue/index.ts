@@ -79,6 +79,8 @@ import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
 import { accountsDir, keepPrograms, setupOf, type Account, type Programs } from './programs'
+import type { AgentSignin, AgentLoginState } from '../../types'
+import { agentLogin } from './agent-login'
 import { accountLines, carry, DEFAULT, inOrder, RESTS_MS, sameLogin, signedIn, talkOf, troubleOf, type Trouble } from './other-account'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isCanvas, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
 import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
@@ -226,7 +228,7 @@ type FarAsk = CardAsk & { plain?: PhoneAsk['details'] }
 export interface BlueDeps {
   access: HasznoAccess
   /** Absolute path of a program, or null. Launchers that ask questions first (version-manager shims) are skipped. */
-  find(program: 'tmux' | 'claude' | 'fcc-worker' | 'ego-browser' | 'gh' | 'gx' | 'cue' | 'authmux'): Promise<string | null>
+  find(program: 'tmux' | 'codex' | 'claude' | 'fcc-worker' | 'ego-browser' | 'gh' | 'gx' | 'cue' | 'authmux'): Promise<string | null>
   attach(o: { title: string; file: string; args: string[]; cwd: string }): Promise<TerminalInfo>
   isRunning(terminalId: string): boolean
   /** The plain terminals of the app's own workspace. */
@@ -304,7 +306,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** When its panel was last read for the next one. */ silentAt?: number
   /** Claude Code only tries to reach Claude again: since when, at which attempt, and whether the owner knows. */ retry?: { since: number; attempt: number; told: boolean } }
 
-export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispose(): void; busy(asked?: boolean): boolean; moved(): void; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
+export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signin: AgentSignin; dispose(): void; busy(asked?: boolean): boolean; moved(): void; ready: Promise<void>; state(): Promise<BlueState>; take(account: string | null, v: Taken & { goals?: string }): Promise<string[]> } {
   const { access, socket = TMUX_SOCKET, now = Date.now } = deps
   const haszno: NonNullable<BlueDeps['haszno']> = deps.haszno ?? createHaszno(new URL('/api/mcp', access.origin).href, access.fetch)
   // The team's diagnostics: only with the key of the account whose work it was, or not at all.
@@ -524,6 +526,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const [tmux, claude] = process.platform === 'win32' ? [null, null] : await Promise.all([deps.find('tmux'), deps.find('claude')])
     const key = activeAccount()
     return {
+      trouble: currentTrouble(),
       ...keeper.state(key), sites: sites.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       credits: pays.view(), supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
       run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
@@ -698,18 +701,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     }
     return null
   }
-  /** Goes on with the conversation that has just failed on another account. False: it stays as it is, and the owner is told of the error. */
+  function canResume(r: BlueRun, l: Live): boolean {
+    return moving === l && !disposed && !starting && run()?.id === r.id && run()?.state === 'running' && blueRuns() && !!l.failed && turnEnded() === l.answeredAt
+  }
+
   async function changeAccount(r: BlueRun, trouble: Trouble, json: string, l: Live): Promise<boolean> {
-    const allowed = (): boolean => moving === l && !disposed && !starting && run()?.id === r.id && blueRuns() && anyAccount() && !!l.failed && turnEnded() === l.answeredAt
+    const allowed = (): boolean => canResume(r, l) && anyAccount()
     const from = r.claude ?? DEFAULT, talk = talkOf(json), claude = await deps.find('claude')
     if (!talk || !claude || !allowed()) return false
     resting.set(from, now() + RESTS_MS)
     const to = await nextAccount(r, trouble, claude, allowed)
     if (to === null || !allowed()) return false
-    const dir = dirOf(r.id, BLUE_ID), home = accountHome(to) ?? teamEnv(process.env).CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude')
+    return resumeConversation(r, l, talk, claude, to, allowed, trouble)
+  }
+
+  async function resumeConversation(r: BlueRun, l: Live, talk: NonNullable<ReturnType<typeof talkOf>>, claude: string, to: string, allowed: () => boolean, trouble?: Trouble): Promise<boolean> {
+    const from = r.claude ?? DEFAULT
+    const dir = dirOf(r.id, BLUE_ID)
     const version = await versionOf(claude)
     if (!allowed()) return false
-    await carry(talk.file, home, allowed)
+    if (trouble) await carry(talk.file, accountHome(to) ?? teamEnv(process.env).CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), allowed)
     const lead = run()?.agents.find((a) => a.id === BLUE_ID)
     if (!lead?.pane || !panels || !allowed()) return false
     const pane = lead.pane
@@ -728,8 +739,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         renameSync(file, `${file}.previous`)
         kept.push(file)
       }
-      put('task.txt', noFiles(fromApp('Az eddigi Claude-fiók kiesett, ezért ugyanezt a beszélgetést egy másikkal folytatod. Az utolsó köröd félbeszakadt: válaszolj a tulajdonos utolsó üzenetére, és fejezd be, ami félbemaradt. Ami már kész, azt ne csináld meg újra; ha nem biztos, hogy megtörtént, előbb nézd meg.')))
-      put('start.sh', launchScript({ claude, dir, name: 'BLUE', flags: [...brainFlags(r.brain ?? saved.brain, version), '--resume', talk.id, '--fork-session'], before: accountLines(accountHome(to)) }))
+      const why = trouble ? 'Az eddigi Claude-fiók kiesett, ezért ugyanezt a beszélgetést egy másikkal folytatod.' : 'A tulajdonos újra bejelentkezett ugyanabba a Claude-fiókba.'
+      put('task.txt', noFiles(fromApp(why + ' Az utolsó köröd félbeszakadt: válaszolj a tulajdonos utolsó üzenetére, és fejezd be, ami félbemaradt. Ami már kész, azt ne csináld meg újra; ha nem biztos, hogy megtörtént, előbb nézd meg.')))
+      put('start.sh', launchScript({ claude, dir, name: 'BLUE', flags: [...brainFlags(r.brain ?? saved.brain, version), '--resume', talk.id, ...(trouble ? ['--fork-session'] : [])], before: accountLines(accountHome(to)) }))
       await panels.again(pane, { cwd: work, script: path.join(dir, 'start.sh') })
     } catch (err) {
       for (const file of kept.reverse()) {
@@ -741,14 +753,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     for (const file of kept) {
       try { rmSync(`${file}.previous`, { force: true }) } catch (err) { main.log('blue: previous turn', err) }
     }
-    if (moving !== l || disposed || run()?.id !== r.id || !blueRuns()) return true
+    if (moving !== l || disposed || run()?.id !== r.id || run()?.state !== 'running' || !blueRuns()) return true
     live.delete(BLUE_ID)
     liveOf(BLUE_ID).toldAt = began
     starts.delete(BLUE_ID)
     instead = to || null
     patch({ claude: to || undefined })
     patchAgent(BLUE_ID, { state: 'working' })
-    note('app', 'owner', `BLUE átváltott ${to ? `a(z) ${to}` : 'az alapértelmezett'} Claude-fiókra, és ott folytatja, ahol abbahagyta, mert ${from ? `a(z) ${from}` : 'az alapértelmezett'} fiók${{ signin: ' nincs bejelentkezve', limit: 'nak elfogyott a kerete', billing: 'kal fizetési gond van' }[trouble]}.`, 'message', { local: true })
+    note('app', 'owner', trouble ? `BLUE átváltott ${to ? `a(z) ${to}` : 'az alapértelmezett'} Claude-fiókra, és ott folytatja, ahol abbahagyta, mert ${from ? `a(z) ${from}` : 'az alapértelmezett'} fiók${{ signin: ' nincs bejelentkezve', limit: 'nak elfogyott a kerete', billing: 'kal fizetési gond van' }[trouble]}.` : 'Újra bejelentkeztél. BLUE ott folytatja, ahol abbahagyta.', 'message', { local: true })
     return true
   }
   // ── Has it begun? ───────────────────────────────────────────────────────
@@ -4643,7 +4655,51 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (previousTurn !== stamp) { previousTurn = stamp; turnKey = randomUUID() }
     return turnKey
   }
+  function currentTrouble(): CodeScreen['trouble'] {
+    const lead = live.get(BLUE_ID)
+    return run() && lead?.failed && !lead.again ? lead.trouble : undefined
+  }
+
+  const login = agentLogin(program => deps.find(program))
+  const loginAccount = (): string | null => blueRuns() ? run()?.claude ?? null : null
+  const signin: AgentSignin = {
+    state: login.state, paste: login.paste, cancel: login.cancel,
+    claudeStatus: () => login.status('claude', claudeEnv(loginAccount())),
+    start(brand) {
+      if (brand === 'codex') return login.start(brand, teamEnv(process.env))
+      const account = loginAccount(), id = run()?.id
+      return login.start(brand, claudeEnv(account), () => {
+        resting.delete(account ?? DEFAULT)
+        const r = run(), l = live.get(BLUE_ID)
+        if (disposed || r?.id !== id) return
+        if (!r) return main.notify('Claude Code', 'Sikeresen bejelentkeztél.')
+        const signed = (): void => {
+          if (!disposed && run()?.id === id) note('app', 'owner', 'Újra bejelentkeztél a Claude Code-ba.', 'message', { local: true })
+        }
+        if (r.state !== 'running' || !l || moving || typingBlue || currentTrouble() !== 'signin' || r.credits || loginAccount() !== account) return signed()
+        moving = l
+        const allowed = (): boolean => canResume(r, l) && currentTrouble() === 'signin' && loginAccount() === account && (!account || anyAccount())
+        void hold(async () => {
+          if (!allowed()) return false
+          const talk = talkOf(readFileSync(path.join(dirOf(r.id, BLUE_ID), 'answer.json'), 'utf8'))
+          const claude = await deps.find('claude')
+          return talk && claude && allowed() ? resumeConversation(r, l, talk, claude, account ?? DEFAULT, allowed) : false
+        }).catch(() => false).then(resumed => { if (!resumed) signed() }).finally(() => { if (moving === l) moving = null })
+      })
+    }
+  }
+
   const handlers = {
+    async signin(action: 'state' | 'quick' | 'cancel' | 'code' | 'claude' | 'console' | 'codex', attempt?: string, code?: string): Promise<AgentLoginState> {
+      if (!saved.machine || disposed) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
+      if (action === 'quick') return signin.state(attempt)
+      if (action === 'cancel') return signin.cancel(attempt ?? '')
+      if (action === 'code') return signin.paste(attempt ?? '', code ?? '')
+      if (action !== 'state') return signin.start(action)
+      const [claude, codex] = await Promise.all([signin.claudeStatus(), login.status('codex', teamEnv(process.env))])
+      const info = (value: boolean | null) => ({ found: value !== null, signedIn: value === true })
+      return { ...signin.state(), claude: info(claude), codex: info(codex) }
+    },
     async ask(text: string, shop: string | null, picture?: Buffer, expected?: string): Promise<void> {
       if (expected !== undefined) {
         if (expected !== terminalTurn()) throw new UserError('Közben megváltozott a beszélgetés. Nem küldtem el.')
@@ -4675,12 +4731,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (r && (r.account ?? saved.account) !== activeAccount()) return { run: null, state: 'none', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
       const shut = !!r && shutFor(r)
       const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seenCode(a.name, 80)
-      const lead = live.get(BLUE_ID)
       const messages = r ? codeMessages(r) : []
       const prompts = r && !shut && !starting && state !== 'running' && !asks.length && !starts.size ? r.prompts ?? [] : []
       return {
         turnKey: terminalTurn(),
-        ...(r && lead?.failed && !lead.again ? { trouble: lead.trouble } : {}),
+        trouble: currentTrouble(),
         ...(r && !shut && approved?.run === r.id && approved.edit && mayInspect() ? { edits: approved.edit.stats() } : {}),
         run: r?.id ?? null, state, shop, messages, ...((r ? r.credits : pays.on()) ? { credits: true as const } : {}), context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
@@ -5925,6 +5980,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
 
   return {
     ready,
+    signin,
     /** For the app's own windows (features/needs.ts, intro.ts, transfer.ts). */
     state: async (): Promise<BlueState> => { await ready; return state() },
     /** What the owner loads from a file; account: the one it was shown for. The goals only wait: BLUE answers other agents by them. */
@@ -5943,6 +5999,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     busy: (asked = false): boolean => {
       const r = run()
       // These live in this app's memory only, also after the run has ended.
+      if (['opening', 'waiting', 'checking'].includes(login.state().phase)) return true
       if (starting || answering || following || inHand > 0 || flowRuns() || flows.ends() || ownerRetries.size > 0 || asks.length > 0 || starts.size > 0 || openings.size > 0 || retries.size > 0 || followed.size > 0 || awaited.size > 0 || planOpen || grantNow() || phone?.busy()) return true
       // Its watch lives here too, but may take hours: the owner's own wish goes first.
       if (!asked && fixes?.active()) return true
@@ -5955,6 +6012,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     dispose() {
       if (!disposed) saveNow()
       disposed = true
+      login.dispose()
       pays.dispose()
       // Saved as running: the next start tells BLUE that it was cut off.
       thinkingUp?.abort()

@@ -29,7 +29,7 @@ import { installUsage } from './usage'
  * The workspace: projects, worktrees, terminals, artifacts. A view with its own local page and preload, in the main window or in
  * one of its own: the haszno.com page can never reach a terminal or a file, it only says where the view goes.
  */
-export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'> & { /** A POST with `{}` on haszno.com with the main window's sign-in. */ post(path: string): Promise<Response> }, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; watch(w: BrowserWindow): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; moved(): void; busy(asked?: boolean): boolean; dispose(): void; look(): Look; setLook(v: Look): void; blue: { state(): Promise<BlueState>; set: ReturnType<typeof createExtras>['set']; take: ReturnType<typeof installBlue>['take'] } } {
+export function installWorkspace(ctx: AppContext, userDataDir: string, access: HasznoAccess, haszno: Omit<HasznoProjectsDeps, 'projects'> & { /** A POST with `{}` on haszno.com with the main window's sign-in. */ post(path: string): Promise<Response> }, app?: BlueDeps['app'], help?: { needs(): void }): { open(at?: 'blue'): void; window(): BrowserWindow | null; watch(w: BrowserWindow): void; mini(): BrowserWindow | null; reopenMini(): void; closeMini(): void; moved(): void; busy(asked?: boolean): boolean; dispose(): void; look(): Look; setLook(v: Look): void; blue: { signin: ReturnType<typeof installBlue>['signin']; state(): Promise<BlueState>; set: ReturnType<typeof createExtras>['set']; take: ReturnType<typeof installBlue>['take'] } } {
   let view: WebContentsView | null = null
   let host: BrowserWindow | null = null
   let detached: BrowserWindow | null = null
@@ -147,6 +147,10 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     code: () => electronApp?.isPackaged && process.env.APPIMAGE && process.env.APPDIR && process.execPath.startsWith(`${process.env.APPDIR}/`) // not inherited from another AppImage
       ? { exec: process.env.APPIMAGE, script: 'app.asar/dist/blue-code/main.js', launcher: process.env.APPIMAGE }
       : { exec: process.execPath, script: path.join(ctx.assetsDir, '..', 'dist', 'blue-code', 'main.js'), launcher: electronApp?.isPackaged ? process.execPath : null }, eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
+  main.handle('blue.signinState', (id) => blue.signin.state(typeof id === 'string' ? id : undefined))
+  main.handle('blue.signin', () => blue.signin.start('claude'))
+  main.handle('blue.signinCode', (id, code) => blue.signin.paste(typeof id === 'string' ? id : '', typeof code === 'string' ? code : ''))
+  main.handle('blue.signinCancel', (id) => blue.signin.cancel(typeof id === 'string' ? id : ''))
   const preview = installPreview(main, ctx.openExternal, () => view && !view.webContents.isDestroyed() ? view.webContents.getZoomFactor() : 1)
   const frameFile = path.join(userDataDir, 'workspace-frame.json')
   let where: FrameState['where'] = readJson(frameFile, 1000) === 'window' ? 'window' : 'inside'
@@ -389,5 +393,5 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   // The page can be faster than this and have asked in vain.
   tellPage()
 
-  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { state: blue.state, set: extras.set, take: blue.take }, open, window: current, watch, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { cancel(); release(); closeHost(); credits.dispose(); blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
+  return { look: () => look, setLook: (v) => { keepLook(v); main.send('look', look) }, blue: { signin: blue.signin, state: blue.state, set: extras.set, take: blue.take }, open, window: current, watch, mini: extras.window, reopenMini: extras.reopen, closeMini: extras.close, moved: blue.moved, busy: (asked) => calls > 0 || terminals.working() || terminals.holds() || blue.busy(asked), dispose: () => { cancel(); release(); closeHost(); credits.dispose(); blue.dispose(); extras.dispose(); terminals.dispose(); leaveGuard(userDataDir) } }
 }

@@ -1,25 +1,20 @@
 // Before BLUE believes "kész": what the work tree really holds since the step began. Nothing of the folder is run,
 // no test and no script; git only reads, with the same protections as in collide.ts.
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueCheck } from '../../types'
 import { createSafeGit } from './collide'
 import { inTime, line } from './line'
+import { createGh, githubRepo } from '../../../blue-code/shared/github'
+
+export * from '../../../blue-code/shared/github'
 
 /** A merge, rebase or the like that was begun and not finished, in this work tree's own git folder. */
 export function unfinishedOperation(gitDir: string): 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null {
   const has = (name: string): boolean => existsSync(path.join(gitDir, name))
   return has('MERGE_HEAD') ? 'merge' : has('rebase-merge') || has('rebase-apply') ? 'rebase' : has('CHERRY_PICK_HEAD') ? 'cherry-pick' : has('REVERT_HEAD') ? 'revert' : null
-}
-
-/** "owner/name" when the origin is on github.com, else null. */
-export function githubRepo(url: string): string | null {
-  const m = /^(?:https:\/\/(?:[^@/\s]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/)([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())
-  return m && m[2] !== '.' && m[2] !== '..' ? `${m[1]}/${m[2]}` : null
 }
 
 /** How the work tree stood when a step began. Plain data, so it can be kept in a file. */
@@ -29,22 +24,9 @@ export interface Checked { check: BlueCheck; /** For BLUE: facts and numbers onl
 const HASHED = 2 * 1024 * 1024
 const LOOKED = 1000
 const FAILED = new Set(['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'])
-const GH_ENV = ['PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SystemRoot', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'GH_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY']
 const OPERATION = { merge: 'egyesítés (merge)', rebase: 'rebase', 'cherry-pick': 'cherry-pick', revert: 'visszavonás (revert)' }
 
 type Ci = 'passed' | 'failed' | 'pending' | 'stale' | 'no-pr' | 'no-checks' | 'unsure' | 'unknown'
-
-export interface GhDeps { env: NodeJS.ProcessEnv; /** null: no gh on this computer. */ gh: string | null; /** Instead of running gh; for tests. */ runGh?: (args: string[]) => Promise<string> }
-/** Runs gh with a bare environment, outside every folder; null when this computer has no gh. */
-export function createGh(deps: GhDeps, timeout = 20_000): ((args: string[]) => Promise<string>) | null {
-  return deps.runGh ?? (deps.gh === null ? null : (args: string[]): Promise<string> => new Promise((resolve, reject) => {
-    const env: NodeJS.ProcessEnv = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', GH_HOST: 'github.com' }
-    for (const name of GH_ENV) if (deps.env[name] !== undefined) env[name] = deps.env[name]
-    // Not in the folder: everything gh needs is in the arguments.
-    execFile(deps.gh!, args, { cwd: deps.env.HOME || homedir(), env, timeout, maxBuffer: 2_000_000, windowsHide: true },
-      (err, out, stderr) => err ? reject(Object.assign(err, { stderr })) : resolve(out))
-  }))
-}
 
 /** unstarted: so many never began (checksOn), which is no result. unsure: GitHub calls so many failed, but gave no answer in time on
  *  whether they ever began. Neither is in `failed`; the state is 'unsure' when nothing else decides it. */

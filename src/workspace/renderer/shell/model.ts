@@ -1,10 +1,10 @@
 // Pure state of the workspace shell. Behaviour adapted from Orca (MIT): components/{sidebar,worktree-jump,tab-bar}.
 import type { Project, TerminalInfo, TerminalKind, Worktree } from '../../types'
+import { fold } from '../../../blue-code/shared/fold'
+
+export { fold }
 
 export const RECENT_WORKTREES = 5
-
-/** Lower case without accents: "Árfutár" → "arfutar". */
-export const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 /** "most", "5 p", "3 ó", "11 n", "4 hó", "2 é" */
 export function ageText(iso: string | null, now = Date.now()): string {
