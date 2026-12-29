@@ -7,16 +7,14 @@ import { bold, cyan, dim, fit, width, wrap } from './text'
 /** hint: what it needs behind it. */
 export type Command = BlueCommand & { what: string }
 export const COMMANDS: Command[] = ([
-  ['claude', 'új Claude-ügynök ebben a mappában', 'feladat'], ['plan', 'terv, szétosztva az ügynökök között', 'cél'], ['valtozasok', 'mi változott itt, és melyik pull requestben'], ['agents', 'az összes ügynök'], ['agent', 'Alt+1…9: követés, Alt+0: vissza BLUE-hoz', 'szám'],
-  ['tokenek', 'ki mennyi tokent használt eddig'], ['teszt', 'a projekt tesztje, vagy a megadott parancs'], ['korabbi', 'a korábbi beszélgetéseid'], ['modell', 'melyik Claude, és mennyit gondolkodjon'],
-  ['code', 'BLUE maga szerkeszt, jóváhagyással', 'feladat'], ['worktree', 'külön GitGuardex-munkaág és mappa', 'nev'],
-  ['checkpoint', 'mentési pont a futásban', 'név'], ['restore', 'visszaállítás lépésenként', 'név'], ['undo', 'BLUE utolsó szerkesztésének visszavonása'],
-  ['search', 'fájlnév és szöveg keresése', 'szöveg'], ['split', 'kéthasábos változások'], ['tools', 'Ctrl+O: eszközhívások részletei'],
-  ['tree', 'élő ügynökfa és kontextus'], ['continue', 'folytatás előkészítése', 'szám'], ['model', 'automatikus választás: /model auto'],
-  ['history', 'keresés az előzményben'], ['resume', 'szám után feladattal azonnal folytat', 'szám'], ['memory', 'projektelőzmény; feladattal folytat'],
-  ['compact', 'rövid előzmény piszkozatba'], ['phone', 'telefonos elérés: állapot, on vagy off'], ['detach', 'Ctrl+V-vel csatolt kép levétele'],
-  ['gx', 'GitGuardex állapot'], ['ship', 'PR és független ellenőrzés kérése, beolvasztás nélkül'], ['fix', 'felhős teszt; --auto: hibakeresés napló nélkül', 'parancs'],
-  ['stop', 'BLUE és a csapata leáll'], ['clear', 'üres képernyő'], ['help', 'mit tudok itt'], ['exit', 'kilépés (BLUE tovább dolgozik)']
+  ['claude', 'új Claude-ügynök ebben a mappában', 'feladat'], ['plan', 'terv, szétosztva az ügynökök között', 'cél'], ['agents', 'az összes ügynök'], ['agent', 'Alt+1…9: követés, Alt+0: vissza BLUE-hoz', 'szám'],
+  ['valtozasok', 'mi változott itt, és melyik pull requestben'], ['tokenek', 'ki mennyi tokent használt eddig'], ['korabbi', 'a korábbi beszélgetéseid'], ['modell', 'melyik Claude, és mennyit gondolkodjon'],
+  ['teszt', 'a projekt tesztje, vagy a megadott parancs'], ['code', 'BLUE maga szerkeszt, jóváhagyással', 'feladat'], ['search', 'fájlnév és szöveg keresése', 'szöveg'], ['resume', 'régi beszélgetés folytatása: szám, majd feladat', 'szám'],
+  ['continue', 'egy ügynök megnyitása folytató üzenettel', 'szám'], ['stop', 'BLUE és a csapata leáll'], ['undo', 'BLUE utolsó szerkesztésének visszavonása'], ['clear', 'törli a képernyőt, a beszélgetés megmarad'],
+  ['help', 'mit tudok itt'], ['tree', 'ki kinek dolgozik, és mit csinál (ki/be)'], ['tools', 'Ctrl+O: BLUE lépéseinek részletei'], ['split', 'változások régi és új oszlopban'],
+  ['checkpoint', 'mentési pont, ide később visszaállhatsz', 'név'], ['restore', 'vissza egy mentési ponthoz, lépésenként jóváhagyva', 'név'], ['compact', 'a beszélgetés kivonata a beviteli sorba'], ['memory', 'e mappa utolsó /code munkája; feladattal folytatja'],
+  ['worktree', 'külön mappa és ág az új munkának', 'nev'], ['gx', 'GitGuardex állapot'], ['ship', 'pull request és átnézés kérése, beolvasztás nélkül'], ['fix', 'felhős teszt, hibánál feladatot ír; --auto: el is küldi', 'parancs'],
+  ['phone', 'telefonos elérés: állapot, on vagy off'], ['detach', 'Ctrl+V-vel csatolt kép levétele'], ['history', 'keresés az előzményben'], ['model', 'automatikus választás: /model auto'], ['exit', 'kilépés (BLUE tovább dolgozik)']
 ] as [string, string, string?][]).map(([name, what, hint]) => ({ name, what, ...(hint ? { hint } : {}), from: 'command' }))
 const COUNTS = `Munka közben a legutóbbi üzeneted óta elhasznált tokeneket látod, alul az egész beszélgetését, BLUE minden ügynökével együtt. Minden modellhívás után nő. ${MEANING} Az ügynökök sorában minden az egész beszélgetésre szól, a munkaidejük is; a hívás ott eszközhívás: parancs, olvasás, keresés. Ami visszafelé számol: a kontextusból és a Claude-keretedből megmaradt rész. Amit egyik program sem jegyzett fel, az „nem ismert”, nem nulla.`
 const KEYS: [string, string][] = [
@@ -27,7 +25,9 @@ const KEYS: [string, string][] = [
 ]
 
 /** What the typed text may become, as in the app's own list. */
-export const matching = (text: string): Command[] => { const asked = askedFor(text); return asked === null ? [] : commandsFor(COMMANDS, asked) as Command[] }
+const MENU = COMMANDS.filter(c => c.name !== 'history' && c.name !== 'model')
+export const matching = (text: string, all = COMMANDS): Command[] => { const asked = askedFor(text); return asked === null ? [] : commandsFor(all, asked) as Command[] }
+export const menuChoices = (text: string): Command[] => matching(text, MENU)
 /** The command is there, what it needs is not yet. */
 export const lacking = (text: string): Command | undefined => COMMANDS.find((c) => c.hint && text === `/${c.name} `)
 

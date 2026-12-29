@@ -40,12 +40,10 @@ export function agentSummary(s: CodeScreen, columns: number): string[] {
     : s.agents
   if (!states.length) return []
   const count = (state: CodeWorker['state']) => states.filter(a => a.state === state).length
-  const parts = (['waiting', 'working', 'queued', 'idle'] as const).flatMap(state => {
-    const n = count(state)
-    return n ? [`${n} ${WORD[state]}`] : []
-  })
-  const line = [`Ügynökök: ${states.length}`, ...parts, '/agents'].join(' · ')
-  return [(count('waiting') ? amber : dim)(fit(line, columns))]
+  const waits = count('waiting'), many = (state: CodeWorker['state'], rank: number) => ({ forms: count(state) ? [`${count(state)} ${WORD[state]}`] : [], rank })
+  // Who waits for the owner stands first; in a narrow window the less telling parts give way whole.
+  const said = fitting([{ forms: waits ? [`! ${waits} ${WORD.waiting}`] : [], rank: 0 }, { forms: [`Ügynökök: ${states.length}`], rank: 1 }, many('working', 2), many('queued', 4), many('idle', 5), { forms: ['/agents'], rank: 3 }], columns)
+  return said.length ? [said.map((p, i) => (waits && !i ? amber : dim)(p)).join(dim(' · '))] : []
 }
 
 /** The team as a tree. most: how many rows there are. With fewer than it needs, first the helpers that are over become a number, then what each

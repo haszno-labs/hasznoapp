@@ -36,10 +36,23 @@ function stepRows(all: Step[], columns: number, now: number): string[] {
   const row = `${RAIL}  ${MARKS[s.state]} ${who ? `${badge(who)} ` : ''}${name}${about && left > 3 ? `  ${dim(fit(about, left))}` : ''}${left >= -2 ? dim(time) : ''}`
   return [row, ...(result ? [`${RAIL}    ${(s.state === 'failed' ? red : dim)(fit(result, room))}`] : [])]
 }
+const STOPPED = /^BLUE (?:hiba miatt )?megállt/
+/** The app says that BLUE stopped with an error: a card with what happened, and on its own row what to do. */
+function stoppedRows(text: string, columns: number): string[] {
+  if (columns < 30) return fault(text, columns)
+  const title = text.startsWith('BLUE hiba') ? 'BLUE hiba miatt megállt' : 'BLUE megállt', body = text.replace(/^BLUE (?:hiba miatt )?megállt(?:, mert|\.)?\s*/, '')
+  // What Claude Code said is quoted and may hold anything: the next step is looked for behind it.
+  const quoted = body.lastIndexOf('”') + 1, step = [...body.matchAll(/(?<=^|\. )(?:Ha|Jelentkezz|Nézd|Töltsd|Állítsd|Nyisd|Írj) /g)].find((m) => m.index >= quoted)?.index ?? body.length
+  const cause = body.slice(0, step).trim(), next = body.slice(step).trim(), inner = Math.min(columns, 76) - 4
+  const row = (t: string): string => `${red('┃')} ${t}${' '.repeat(Math.max(0, inner - width(t)))} ${red('┃')}`
+  return [red(`┏━ ${bold(`✕ ${title}`)} ${'━'.repeat(Math.max(0, inner - width(title) - 3))}┓`),
+    ...(cause ? wrap(cause[0]!.toLocaleUpperCase('hu') + cause.slice(1), inner).map(row) : []), ...(cause && next ? [row('')] : []),
+    ...(next ? wrap(next, inner - 2).map((r, i) => row(`${i ? ' ' : bold('→')} ${r}`)) : []), red(`┗${'━'.repeat(inner + 2)}┛`)]
+}
 function messageRows(m: CodeScreen['messages'][number], columns: number, sent: Sent): string[] {
   const own = m.from === 'passed' ? sent.get(oneLine(m.text)) : undefined, text = plain(own ?? m.text).trim(), room = Math.max(1, columns - 3)
   if (m.from === 'blue') return markdown(text, room).map((r, i) => i ? r && `   ${r}` : `${ICON} ${r}`)
-  if (m.from === 'app') return wrap(text, room).map((r, i) => `${dim(i ? ' ' : '▪')}  ${r}`)
+  if (m.from === 'app') return STOPPED.test(text) ? stoppedRows(oneLine(text), columns) : wrap(text, room).map((r, i) => `${dim(i ? ' ' : '▪')}  ${r}`)
   // Another program's words are not the owner's: no bar of the owner's before them.
   if (m.from === 'passed' && own === undefined) return wrap(text, room).map((r, i) => dim(`${i ? ' ' : '›'}  ${r}`))
   return ownRows(text, columns)
@@ -141,10 +154,17 @@ export function head(about: { version: string; folder: string; shop: string | nu
 }
 
 const STANDS: Record<CodeScreen['state'], string> = { none: `${dim('○')} BLUE készen áll`, running: `${blue('◐')} BLUE dolgozik`, waiting: amber(`${bold('!')} BLUE rád vár`), finished: `${cyan('✓')} BLUE elkészült`, stopped: `${dim('■')} BLUE leállt` }
+/** BLUE's turn ended with an error: the words under the box, shorter for a narrower window, and in the empty box. */
+const TROUBLE: Record<NonNullable<CodeScreen['trouble']>, { stands: string[]; box: string }> = {
+  signin: { stands: ['BLUE megállt: a Claude Code nincs bejelentkezve', 'BLUE megállt: nincs bejelentkezve', 'nincs bejelentkezve'], box: 'Bejelentkezés után írj újra…' },
+  limit: { stands: ['BLUE megállt: elfogyott a Claude-keret', 'elfogyott a Claude-keret', 'elfogyott a keret'], box: 'Ha megújult a keret, írj újra…' },
+  other: { stands: ['BLUE megállt hibával', 'BLUE megállt'], box: 'Írj újra, hogy folytassa…' }
+}
 /** Under the text box: how it stands, and as much of the rest as there is room for. */
 export function statusRow(s: CodeScreen | null, away: boolean, columns: number): string {
   const working = s?.agents.filter((a) => a.state === 'working').length ?? 0
-  const state = away ? red('✕ nincs kapcsolat a Haszno appal') : s ? STANDS[s.state] : dim('○ kapcsolódás…')
+  const trouble = s?.trouble && TROUBLE[s.trouble].stands
+  const state = away ? red('✕ nincs kapcsolat a Haszno appal') : trouble ? red(`✕ ${trouble.find((w) => width(w) + 2 <= columns) ?? trouble.at(-1)!}`) : s ? STANDS[s.state] : dim('○ kapcsolódás…')
   const long = longIn(columns), all = s?.swarm?.total, free = s?.state === 'running' ? null : freeOf(s && contextOf(s)), left = s?.limits ?? [], least = [...left].sort((a, b) => a.left - b.left)[0]
   const more = fitting([
     { forms: s?.state === 'running' && !away ? ['2× Esc: leállítás'] : [], rank: 1 },
@@ -163,7 +183,7 @@ export function statusRow(s: CodeScreen | null, away: boolean, columns: number):
 export const offers = (s: CodeScreen | null): string[] => (s?.prompts ?? []).map(oneLine).filter((p) => p && !/^[/!]/.test(p))
 /** The first of them stands in the empty box, with the key that takes it. */
 export const offered = (p: string, columns: number): string => { const key = '  (Tab)'; return columns < 24 ? fit(p, columns) : fit(p, columns - key.length) + key }
-export const placeholder = (s: CodeScreen | null): string => s?.state === 'running' ? 'Írhatsz közben is, BLUE megkapja…' : s?.state === 'waiting' ? 'Válaszolj BLUE-nak…' : 'Írd le, mit szeretnél…'
+export const placeholder = (s: CodeScreen | null): string => s?.trouble ? TROUBLE[s.trouble].box : s?.state === 'running' ? 'Írhatsz közben is, BLUE megkapja…' : s?.state === 'waiting' ? 'Válaszolj BLUE-nak…' : 'Írd le, mit szeretnél…'
 
 /** rows: what is typed, cut to `boxRoom`. x: how far the first letter is from the edge. */
 export const boxRoom = (columns: number, framed: boolean): number => columns - (framed && columns >= 30 ? 6 : 2)

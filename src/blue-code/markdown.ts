@@ -101,30 +101,38 @@ function table(align: Align[], head: Inline[][], body: Inline[][][], columns: nu
   return [...line(all[0]!), rule('─', '─┼─'), ...rows.flatMap((r, i) => tall && i ? [rule('┈', '┈┼┈'), ...r] : r)]
 }
 
-function blocks(all: Block[], columns: number): string[] {
+/** base: the style of all the words, of a quote. */
+function blocks(all: Block[], columns: number, base = 0): string[] {
   return all.flatMap((b, i) => {
     const before = all[i - 1]
     // What belongs together stands together: a list under the sentence that opens it, a text under its title.
     const gap = before && before.t !== 'h' && !(before.t === 'p' && b.t === 'list' && textOf(before.c).endsWith(':')) && !(before.t === 'note' && b.t === 'note')
-    return [...(gap ? [''] : []), ...rowsOf(b, columns)]
+    return [...(gap ? [''] : []), ...rowsOf(b, columns, base)]
   })
 }
-function rowsOf(b: Block, columns: number): string[] {
+function rowsOf(b: Block, columns: number, base: number): string[] {
   switch (b.t) {
-    case 'p': return inked(styled(b.c), columns)
-    case 'h': return inked(styled(b.c, b.level < 3 ? BOLD | TITLE : BOLD), columns)
-    case 'note': return inked(styled(b.c), columns - 2).map((r) => `${cyan('▌')} ${r}`)
+    case 'p': return inked(styled(b.c, base), columns)
+    // Every heading in blue, as bold alone is a stressed word; without colours the large ones are underlined.
+    case 'h': return inked(styled(b.c, base | BOLD | TITLE), columns).map((r) => COLOURS === 'none' && b.level < 3 ? under(r) : r)
+    case 'note': return inked(styled(b.c, base), columns - 2).map((r) => `${cyan('▌')} ${r}`)
     case 'hr': return [dim('─'.repeat(Math.max(1, Math.min(columns, 24))))]
     case 'code': return code(b.v, b.lang, columns)
-    case 'quote': return blocks(b.c, Math.max(1, columns - 2)).map((r) => `${dim('▏')} ${r}`)
+    case 'quote': return blocks(b.c, Math.max(1, columns - 2), base).map((r) => `${dim('▏')} ${r}`)
     case 'table': return table(b.align, b.head, b.rows, columns)
-    case 'list': return b.items.flatMap((item, i) => {
-      const box = item[0]?.t === 'p' ? /^\[([ xX])\] /.exec(textOf(item[0].c)) : null
-      const sign = box ? box[1] === ' ' ? '○' : '✓' : b.ordered ? `${b.start + i}.`.padStart(`${b.start + b.items.length - 1}.`.length) : '•', hang = sign.length + 1
-      const [first, ...more] = item, room = Math.max(1, columns - hang)
-      const rows = first?.t === 'p' ? [...inked(styled(first.c).slice(box ? 4 : 0), room), ...more.flatMap((x) => rowsOf(x, room))] : item.flatMap((x) => rowsOf(x, room))
-      return (rows.length ? rows : ['']).map((r, k) => `${k ? ' '.repeat(hang) : `${cyan(sign)} `}${r}`)
-    })
+    case 'list': {
+      const items = b.items.map((item, i) => {
+        const box = item[0]?.t === 'p' ? /^\[([ xX])\] /.exec(textOf(item[0].c)) : null
+        const sign = box ? box[1] === ' ' ? '○' : '✓' : b.ordered ? `${b.start + i}.`.padStart(`${b.start + b.items.length - 1}.`.length) : '•', hang = sign.length + 1
+        const [first, ...more] = item, room = Math.max(1, columns - hang)
+        const own = first?.t === 'p' ? inked(styled(first.c, base).slice(box ? 4 : 0), room) : []
+        const rows = first?.t === 'p' ? [...own, ...more.flatMap((x) => rowsOf(x, room, base))] : item.flatMap((x) => rowsOf(x, room, base))
+        return { wraps: own.length > 1, rows: (rows.length ? rows : ['']).map((r, k) => k ? r && `${' '.repeat(hang)}${r}` : `${cyan(sign)} ${r}`) }
+      })
+      // Numbered steps of several rows each get air between them.
+      const apart = b.ordered && items.some((x) => x.wraps)
+      return items.flatMap((x, i) => [...(apart && i ? [''] : []), ...x.rows])
+    }
   }
 }
 /** Where frames in frames leave no room for the words, they stand as they were written. */

@@ -78,7 +78,8 @@ import { cleanPrompts } from './prompts'
 import { createPulls, PULLS_MS as RUN_PULLS_MS } from './pulls'
 import { createTasks, isOver, workOf as taskIn } from './tasks'
 import { createAccountUsage, withUsage } from './accounts'
-import { keepPrograms, setupOf, type Account, type Programs } from './programs'
+import { accountsDir, keepPrograms, setupOf, type Account, type Programs } from './programs'
+import { accountLines, carry, DEFAULT, inOrder, RESTS_MS, signedIn, talkOf, troubleOf, type Trouble } from './other-account'
 import { apiArgs, articleKey, ASK_MS, ASKS_MAX, askDetails, askOf, canonical, cleanArgs, closedPage, findTools, hideKeys, isApiChange, isBlog, isCanvas, isRead, isWebshopChange, mayWaitForReview, noSaves, noteSave, outcomeOf, pinApi, refusedCall, savesDraft, signInPage, titleOf, webshopIdOf } from './reach'
 import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from './commands'
 import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
@@ -298,6 +299,7 @@ interface Live { seenAt: number; toldAt: number; /** The last answer of BLUE tha
   /** Its goal has reached Claude Code. */ given: boolean
   /** …and it has done something: from here on nothing of its start is left to watch. */ begun: boolean
   /** Its last turn ended with an error, and it has been told nothing since. */ failed?: boolean
+  trouble?: CodeScreen['trouble']
   /** …and Claude Code went on by itself; so says its screen. */ again?: boolean
   /** When its panel was last read for the next one. */ silentAt?: number
   /** Claude Code only tries to reach Claude again: since when, at which attempt, and whether the owner knows. */ retry?: { since: number; attempt: number; told: boolean } }
@@ -535,6 +537,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** The command of the phone that is being carried out; there is never more than one. */
   let commandNow: string | null = null
   const byPhone = (from: string): { command?: string } => from === 'phone' && commandNow ? { command: commandNow } : {}
+  /** The Claude accounts that have just failed, and until when they are left alone; and the one BLUE works with instead. Gone with the app. */
+  const resting = new Map<string, number>()
+  let instead: string | null = null
+  /** BLUE is changing to another account: nothing is typed into its panel meanwhile. */
+  let moving: Live | null = null
+  let typingBlue = 0
+  /** null: the account the app itself runs with. */
+  const accountHome = (name: string | null | undefined): string | null => name ? path.join(accountsDir(teamEnv(process.env)), name) : null
+  const claudeEnv = (name: string | null | undefined): Record<string, string> => { const home = accountHome(name); return { ...teamEnv(process.env), ...(home ? { CLAUDE_CONFIG_DIR: home } : {}) } }
+  const isResting = (name: string): boolean => (resting.get(name) ?? 0) > now()
+  const insteadNow = (): string | null => anyAccount() && isResting(DEFAULT) && instead !== null && !isResting(instead) ? instead : null
+  /** What belongs to a conversation goes with its account, as long as the owner allows another one. */
+  const accountOf = (r: BlueRun): string | null => anyAccount() ? r.claude ?? null : null
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
     const mine = saved.run?.id, claude = await deps.find('claude'), version = claude === null ? '' : await versionOf(claude), tells = knowsFailure(version)
     // BLUE begins on what the switch says; its workers go on with what the conversation began on.
@@ -546,6 +561,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (agent.id !== BLUE_ID && saved.looksOnly) throw new UserError(LOOKS_ONLY)
     const dir = dirOf(r.id, agent.id)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // A new conversation does not begin on an account that has just failed; a team goes on with BLUE's.
+    const other = paid ? null : agent.id === BLUE_ID ? insteadNow() : accountOf(r)
     const key = randomBytes(32).toString('hex')
     const put = (name: string, text: string): void => writeFileSync(path.join(dir, name), text, { mode: 0o600 })
     // Claude Code gives up on a tool after a minute by itself, while the app goes on: BLUE would hear of a failure that was none.
@@ -563,13 +580,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     put('system.txt', o.system)
     put('task.txt', noFiles(o.task))
     const brain = r.brain ?? saved.brain, flags = brainFlags(brain, version)
-    put('start.sh', launchScript({ claude, dir, name: agent.name, ...(paid ? { flags: servedFlags(flags, brain), before: pays.script(dir, paid) } : { flags }) }))
+    put('start.sh', launchScript({ claude, dir, name: agent.name, ...(paid ? { flags: servedFlags(flags, brain), before: pays.script(dir, paid) } : { flags, before: accountLines(accountHome(other)) }) }))
     saved = { ...saved, keys: { ...saved.keys, [agent.id]: key } }
     live.delete(agent.id)
     liveOf(agent.id)
     starts.delete(agent.id)
-    patch({ agents: [...r.agents, agent], ...(agent.id === BLUE_ID && (paid || r.credits) ? { credits: paid ? true as const : undefined } : {}) })
-    if (agent.id !== BLUE_ID) tasks.start({ agent: agent.id, kind: 'webshop', name: agent.name, program: 'Claude Code', account: paid ? null : setupOf(teamEnv(process.env).CLAUDE_CONFIG_DIR ?? '').account ?? null, project: r.shop, own: true })
+    patch({ agents: [...r.agents, agent], ...(agent.id === BLUE_ID && (paid || r.credits) ? { credits: paid ? true as const : undefined } : {}), ...(agent.id === BLUE_ID && (other || r.claude) ? { claude: other ?? undefined } : {}) })
+    if (agent.id !== BLUE_ID) tasks.start({ agent: agent.id, kind: 'webshop', name: agent.name, program: 'Claude Code', account: paid ? null : setupOf(claudeEnv(other).CLAUDE_CONFIG_DIR ?? '').account ?? null, project: r.shop, own: true })
     handed = true
     const panel = { cwd: work, script: path.join(dir, 'start.sh'), name: agent.page ? `${agent.name} (${agent.page})` : agent.name }
     try {
@@ -618,6 +635,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function openPane(id: string): Promise<string> {
     const agent = run()?.agents.find((a) => a.id === id)
     if (!agent?.pane || agent.state === 'stopped' || !panels) throw new UserError('Ez az ügynök már nem fut.')
+    if (id === BLUE_ID && moving) throw new UserError('BLUE épp másik Claude-fiókra vált. Próbáld újra fél perc múlva.')
     // The Enter after the words would answer a question that stands there, or one that is about to come.
     if (!goalGiven(id)) await lookAtStart(agent)
     const start = starts.get(id)
@@ -629,7 +647,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Types a message into a panel; what the agent did before it no longer counts as its answer. All that is written down
    *  about it is there before the agent can read it: it may have answered, or finished, before tmux says that the key is pressed.
    *  sending: more of that (busy: BLUE is in the middle of a turn); what it returns takes it back when the message surely did not go. */
-  const tell = (id: string, text: string, sending?: (busy: boolean) => () => void): Promise<void> => hold(() => typeTo(id, text, sending))
+  const tell = (id: string, text: string, sending?: (busy: boolean) => () => void): Promise<void> => hold(async () => {
+    if (id === BLUE_ID) typingBlue++
+    try { await typeTo(id, text, sending) } finally { if (id === BLUE_ID) typingBlue-- }
+  })
   async function typeTo(id: string, text: string, sending?: (busy: boolean) => () => void): Promise<void> {
     const pane = await openPane(id), r = run()!.id
     let undo: (() => void) | null = null
@@ -662,17 +683,86 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     patchAgent(a.id, { state: 'stopped', pane: null })
     if (a.pane) await panels?.close(a.pane)
   }
+  /** Another account of the owner's for BLUE; null: none is signed in and has room. */
+  async function nextAccount(r: BlueRun, trouble: Trouble, claude: string, allowed: () => boolean): Promise<string | null> {
+    const base = setupOf(teamEnv(process.env).CLAUDE_CONFIG_DIR ?? '').account, facts = await (await programs()).accountFacts(), now_ = r.claude ?? DEFAULT
+    // The account the app runs with may be one of the named ones: then it stands in the list once.
+    const all: Account[] = [{ name: DEFAULT, ...(base ? { sameLoginAs: facts.find((a) => a.name === base)?.sameLoginAs ?? base } : {}) }, ...facts.filter((a) => a.name !== base)]
+    const usage = facts.length ? new Map(await usageOf()) : new Map<string, ProviderUsage>()
+    const own = usage.get(base ?? 'default')
+    if (own) usage.set(DEFAULT, own)
+    for (const name of inOrder(withUsage(all, usage), { now: now_, trouble, resting, at: now() })) {
+      if (!allowed()) return null
+      if (await signedIn(claude, claudeEnv(name))) return name
+    }
+    return null
+  }
+  /** Goes on with the conversation that has just failed on another account. False: it stays as it is, and the owner is told of the error. */
+  async function changeAccount(r: BlueRun, trouble: Trouble, json: string, l: Live): Promise<boolean> {
+    const allowed = (): boolean => moving === l && !disposed && !starting && run()?.id === r.id && blueRuns() && anyAccount() && !!l.failed && turnEnded() === l.answeredAt
+    const from = r.claude ?? DEFAULT, talk = talkOf(json), claude = await deps.find('claude')
+    if (!talk || !claude || !allowed()) return false
+    resting.set(from, now() + RESTS_MS)
+    const to = await nextAccount(r, trouble, claude, allowed)
+    if (to === null || !allowed()) return false
+    const dir = dirOf(r.id, BLUE_ID), home = accountHome(to) ?? teamEnv(process.env).CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude')
+    const version = await versionOf(claude)
+    if (!allowed()) return false
+    await carry(talk.file, home, allowed)
+    const lead = run()?.agents.find((a) => a.id === BLUE_ID)
+    if (!lead?.pane || !panels || !allowed()) return false
+    const pane = lead.pane
+    await lookAgain(lead)
+    const activity = activityOf(BLUE_ID)
+    if (activity?.activity === 'working' && activity.at > l.answeredAt) l.failed = false
+    if (!allowed()) return false
+    const put = (name: string, text: string): void => writeFileSync(path.join(dir, name), text, { mode: 0o600 })
+    // Keep the old turn (including its timestamps) until tmux has taken the new script.
+    const kept: string[] = [], began = Date.now()
+    try {
+      if (!existsSync(path.join(dir, 'first.txt'))) copyFileSync(path.join(dir, 'task.txt'), path.join(dir, 'first.txt'))
+      for (const name of ['task.txt', 'start.sh', 'activity', 'answer.json', 'status.json', 'ready', 'listed', 'toolless']) {
+        const file = path.join(dir, name)
+        if (!existsSync(file)) continue
+        renameSync(file, `${file}.previous`)
+        kept.push(file)
+      }
+      put('task.txt', noFiles(fromApp('Az eddigi Claude-fiók kiesett, ezért ugyanezt a beszélgetést egy másikkal folytatod. Az utolsó köröd félbeszakadt: válaszolj a tulajdonos utolsó üzenetére, és fejezd be, ami félbemaradt. Ami már kész, azt ne csináld meg újra; ha nem biztos, hogy megtörtént, előbb nézd meg.')))
+      put('start.sh', launchScript({ claude, dir, name: 'BLUE', flags: [...brainFlags(r.brain ?? saved.brain, version), '--resume', talk.id, '--fork-session'], before: accountLines(accountHome(to)) }))
+      await panels.again(pane, { cwd: work, script: path.join(dir, 'start.sh') })
+    } catch (err) {
+      for (const file of kept.reverse()) {
+        if (existsSync(file) && !['task.txt', 'start.sh'].includes(path.basename(file))) continue
+        renameSync(`${file}.previous`, file)
+      }
+      throw err
+    }
+    for (const file of kept) {
+      try { rmSync(`${file}.previous`, { force: true }) } catch (err) { main.log('blue: previous turn', err) }
+    }
+    if (moving !== l || disposed || run()?.id !== r.id || !blueRuns()) return true
+    live.delete(BLUE_ID)
+    liveOf(BLUE_ID).toldAt = began
+    starts.delete(BLUE_ID)
+    instead = to || null
+    patch({ claude: to || undefined })
+    patchAgent(BLUE_ID, { state: 'working' })
+    note('app', 'owner', `BLUE átváltott ${to ? `a(z) ${to}` : 'az alapértelmezett'} Claude-fiókra, és ott folytatja, ahol abbahagyta, mert ${from ? `a(z) ${from}` : 'az alapértelmezett'} fiók${{ signin: ' nincs bejelentkezve', limit: 'nak elfogyott a kerete', billing: 'kal fizetési gond van' }[trouble]}.`, 'message', { local: true })
+    return true
+  }
   // ── Has it begun? ───────────────────────────────────────────────────────
 
   /** The words BLUE ended its turn with stand in its panel, where the owner does not look: they go into the chat, once. */
   function showAnswer(r: BlueRun): void {
+    if (moving || disposed || !ticker) return
     const file = path.join(dirOf(r.id, BLUE_ID), 'answer.json'), l = liveOf(BLUE_ID)
-    let at: number, text: string, error: string | null
+    let at: number, text: string, error: string | null, trouble: Trouble | null = null, json = ''
     try {
       at = statSync(file).mtimeMs
       if (at <= l.answeredAt) return
-      const json = readFileSync(file, 'utf8')
+      json = readFileSync(file, 'utf8')
       error = r.credits ? pays.turn(json) : turnError(json)
+      if (!r.credits) trouble = troubleOf(json)
       if (r.credits) deps.credits?.spent()
       text = error === null ? lastWords(json) : ''
       if (error !== null) main.log('blue: turn failed', error)
@@ -682,11 +772,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     Object.assign(l, { answeredAt: at, shownAt: Date.now() })
     if (error !== null) {
       // It was written to meanwhile: that turn is still to come.
-      Object.assign(l, { failed: at >= l.toldAt, again: false })
+      const activity = activityOf(BLUE_ID)
+      const resumed = activity?.activity === 'working' && activity.at > at
+      Object.assign(l, { failed: !resumed && at >= l.toldAt, again: false, trouble: trouble === 'signin' || trouble === 'limit' ? trouble : 'other' })
       // Known already before the app was started again, or the same once more with nothing between.
       if (r.messages.some((m, i) => m.from === 'app' && m.text === error && (i === r.messages.length - 1 || Date.parse(m.at) >= Math.floor(at)))) return
-      note('app', 'owner', error, 'message', { local: false })
-      return main.notify('BLUE megállt', error)
+      const stopped = (): void => { note('app', 'owner', error, 'message', { local: false }); main.notify('BLUE megállt', error) }
+      // The conversation goes to another login only while the owner allows it.
+      if (!trouble || !l.failed || typingBlue || !anyAccount()) return stopped()
+      moving = l
+      void hold(() => changeAccount(r, trouble!, json, l)).catch((err) => { main.log('blue: other account', err); return false }).then((gone) => {
+        if (!gone && moving === l && !disposed && run()?.id === r.id && blueRuns() && l.failed && turnEnded() === at) stopped()
+      }).finally(() => { if (moving === l) moving = null })
+      return
     }
     Object.assign(l, { failed: false, again: false })
     if (!text || r.survey) return
@@ -3882,9 +3980,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         const l = liveOf(a.id)
         // First: an error it ended with is no question at its start.
         if (a.id === BLUE_ID && goalGiven(a.id)) showAnswer(run()!)
+        if (a.id === BLUE_ID && moving) continue
         if (!answering) await lookAtStart(a)
         if (starts.has(a.id)) continue
         if (a.id === BLUE_ID) showAnswer(run()!)
+        if (a.id === BLUE_ID && moving) continue
         await lookAgain(a)
         await lookRetry(a)
         const { at, activity } = activityOf(a.id) ?? { at: 0, activity: null }
@@ -3977,6 +4077,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     studio.stop()
     if (ticker) clearInterval(ticker)
     ticker = null
+    moving = null
     stopIdeas()
     await panels?.end()
     // The last answers have been written down by now, and the folder that says where goes next.
@@ -4042,6 +4143,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
           // What the agents did while the app was closed still counts; what was already told does not count again.
           const spoke = (id: string): boolean => r.messages.some((m) => m.from === id)
           for (const a of r.agents) live.set(a.id, { seenAt: 0, toldAt: 0, answeredAt: 0, shownAt: 0, reported: a.state === 'done' || a.state === 'blocked', nudged: a.state === 'idle', since: now(), given: spoke(a.id), begun: spoke(a.id) })
+          const last = r.messages.filter((m) => m.to === BLUE_ID).at(-1)
+          if (last) liveOf(BLUE_ID).toldAt = Date.parse(last.at) || 0
           watchPanels()
           restorePlan()
           restoreWork()
@@ -4571,10 +4674,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       if (r && (r.account ?? saved.account) !== activeAccount()) return { run: null, state: 'none', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
       const shut = !!r && shutFor(r)
       const nameIn = (a: BlueAgent | undefined): string => shut || !a ? 'Ügynök' : seenCode(a.name, 80)
+      const lead = live.get(BLUE_ID)
       const messages = r ? codeMessages(r) : []
       const prompts = r && !shut && !starting && state !== 'running' && !asks.length && !starts.size ? r.prompts ?? [] : []
       return {
         turnKey: terminalTurn(),
+        ...(r && lead?.failed && !lead.again ? { trouble: lead.trouble } : {}),
         ...(r && !shut && approved?.run === r.id && approved.edit && mayInspect() ? { edits: approved.edit.stats() } : {}),
         run: r?.id ?? null, state, shop, messages, ...((r ? r.credits : pays.on()) ? { credits: true as const } : {}), context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
@@ -5006,7 +5111,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const r = run()
     if (whose !== null && r?.id !== whose) throw new Error('that conversation is over')
     // What a conversation asks for is paid like the rest of it.
-    const paid = whose === null ? await pays.key() : r!.credits ? await pays.goOn(r!.account) : null, env = paid ? pays.env(teamEnv(process.env), paid) : teamEnv(process.env)
+    const paid = whose === null ? await pays.key() : r!.credits ? await pays.goOn(r!.account) : null, env = paid ? pays.env(teamEnv(process.env), paid) : claudeEnv((whose === null ? null : accountOf(r!)) ?? insteadNow())
     return new Promise((resolve, reject) => {
       const child = execFile(claude, ['-p', ...(paid ? ['--model', servedModel(saved.brain), '--settings', JSON.stringify(creditSettings(paid))] : []), '--output-format', 'json', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--system-prompt', system],
         { cwd: work, env: { ...env, PATH: `${path.dirname(claude)}:${env.PATH ?? ''}` }, timeout: ms, signal, maxBuffer: 1_000_000, windowsHide: true }, (err, out) => {

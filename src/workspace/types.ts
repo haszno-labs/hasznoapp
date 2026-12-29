@@ -89,6 +89,8 @@ export interface BlueTry { id: string; account: string; at: string; to: string; 
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** What it was begun with; its whole team keeps to it. Missing: a run of an older app. */
   brain?: Brain
+  /** The further Claude account it has changed to (other-account.ts); missing: the one the app runs with. */
+  claude?: string
   /** BLUE was started on Haszno credits, not with the owner's own Claude. */
   credits?: true
   /** Only looks and suggests; the app refuses every change. */
