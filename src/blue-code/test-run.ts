@@ -48,13 +48,22 @@ function projectTest(): string | undefined {
   } catch { return }
 }
 
-/** A cloud session starts with a bare checkout: the packages by the lock file at the top, as the owner's server installs them. */
-function withPackages(command: string): string {
-  const has = (file: string): boolean => spawnSync('git', ['cat-file', '-e', 'HEAD:' + file]).status === 0
-  const install = has('pnpm-lock.yaml') ? 'pnpm install --frozen-lockfile' : has('package-lock.json') ? 'npm ci --no-audit --no-fund'
-    : has('yarn.lock') ? 'yarn install' : has('bun.lock') || has('bun.lockb') ? 'bun install --frozen-lockfile' : undefined
-  // Without them the command would fail for the wrong reason: 96 is no result.
-  return install ? `${install} > /tmp/install.log 2>&1 || { tail -n 20 /tmp/install.log; exit 96; }; ${command}` : command
+const quote = (dir: string): string => /^[\w./-]+$/.test(dir) ? dir : `'${dir.replaceAll("'", `'\\''`)}'`
+
+/** A cloud session starts with a bare checkout: first the packages, by the nearest lock file from the folder upwards. */
+function withPackages(command: string, folder: string): string {
+  const installs = {
+    'pnpm-lock.yaml': 'pnpm install --frozen-lockfile', 'package-lock.json': 'npm ci --no-audit --no-fund',
+    'yarn.lock': 'yarn install', 'bun.lock': 'bun install --frozen-lockfile', 'bun.lockb': 'bun install --frozen-lockfile'
+  }
+  for (let dir = folder || '.'; ; dir = dirname(dir)) {
+    for (const [file, install] of Object.entries(installs)) {
+      if (spawnSync('git', ['cat-file', '-e', 'HEAD:' + (dir === '.' ? file : `${dir}/${file}`)]).status !== 0) continue
+      // Without them the command would fail for the wrong reason: 96 is no result.
+      return `(cd ${quote(dir)} && ${install}) > /tmp/install.log 2>&1 || { tail -n 20 /tmp/install.log; exit 96; }; ${command}`
+    }
+    if (dir === '.') return command
+  }
 }
 
 function program(name: string): string | undefined {
@@ -206,7 +215,7 @@ async function run(args: string[]): Promise<number> {
   // The cloud takes what would run here or wait. It gives no database.
   let cloud = !nested && !db && (why || busy) && existsSync(cloudOn) ? program('fcc-worker') : undefined
   if (why && !cloud && existsSync(off)) return disabled()
-  let there = command
+  let there = command, below = ''
   /** Elsewhere the last commit runs: what stands in the way of that, and the exit code. */
   const uncommitted = (): [string, number?] | undefined => {
     const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' })
@@ -217,8 +226,9 @@ async function run(args: string[]): Promise<number> {
     // The server and the cloud start at the top of the repository. Without the folder nothing of the command may run; a plain chain
     // stays one, by which the server knows a small check.
     if (prefix.stdout.trim() && git('cat-file', '-e', 'HEAD:./').status !== 0) return ['Ez a mappa nincs benne az utolsó commitban, ezért ott sincs meg.']
-    const below = prefix.stdout.replace(/\/?\n$/, '').replace(/^-/, './-'), chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
-    if (below) there = `cd ${/^[\w./-]+$/.test(below) ? below : `'${below.replaceAll("'", `'\\''`)}'`} ${chain ? '&&' : '|| exit 96;'} ${command}`
+    below = prefix.stdout.replace(/\/?\n$/, '').replace(/^-/, './-')
+    const chain = !/[;&|\n]/.test(command.replace(/&&| 2>&1/g, ''))
+    if (below) there = `cd ${quote(below)} ${chain ? '&&' : '|| exit 96;'} ${command}`
     return
   }
   const left = server || cloud ? uncommitted() : undefined
@@ -251,19 +261,20 @@ async function run(args: string[]): Promise<number> {
       child.stderr?.setEncoding('utf8').on('data', (text: string) => { process.stderr.write(text); heard?.(text) })
       child.once('error', () => done(null))
       // Its last words may come after its end, but nothing it left running may hold this up.
-      child.once('exit', (code) => heard ? setTimeout(() => done(code), 1000).unref() : done(code))
+      child.once('exit', (code) => heard ? setTimeout(() => { child.stderr?.destroy(); done(code) }, 1000).unref() : done(code))
       child.once('close', (code) => done(code))
     })
     if (cloud) {
       console.error('A Claude-felhőben fut.')
       let said = ''
-      const code = await launch([cloud, 'test', withPackages(there)], (text) => { said += text })
+      const code = await launch([cloud, 'test', withPackages(there, below)], (text) => { said += text })
       pid = undefined
       if (signal.aborted) return killed()
       // Only this line says that the code is the command's own.
       if (code !== null && /^\[fcc-cloud\] \w+ exit=\d+ /m.test(said)) return code
       // Once there is a session the command may have run, also when nothing was heard from it: it is not run a second time.
-      if (/^\[fcc-cloud\] \w+ (runs in|has begun) /m.test(said)) return fail('A felhőben elindult, de nem jött eredmény. Indítsd újra.')
+      // Without an exit code nobody knows whether there is one.
+      if (code === null || /^\[fcc-cloud\] \w+ (runs in|has begun) /m.test(said)) return fail('A felhőben elindult, de nem jött eredmény. Indítsd újra.')
       if (why && existsSync(off)) return disabled()
       console.error('A felhőben most nem indult el.')
     }

@@ -117,10 +117,15 @@ exit "\${RESULT:-0}"
   delete env.SAID
   // The packages come first there, and only there.
   env.LOCK = 'pnpm-lock.yaml'
-  assert.match((await blue('pnpm test')).out, /^cloud\ntest\npnpm install --frozen-lockfile [^\n]* exit 96; }; cd web && pnpm test\n$/)
-  env.LOCK = 'package-lock.json'
-  assert.match((await blue('pnpm test')).out, /^cloud\ntest\nnpm ci [^\n]* exit 96; }; cd web && pnpm test\n$/)
+  assert.match((await blue('pnpm test')).out, /^cloud\ntest\n\(cd \. && pnpm install --frozen-lockfile\) [^\n]* exit 96; }; cd web && pnpm test\n$/)
+  env.LOCK = 'web/package-lock.json'
+  assert.match((await blue('pnpm test')).out, /^cloud\ntest\n\(cd web && npm ci [^\n]* exit 96; }; cd web && pnpm test\n$/)
   delete env.LOCK
+  // The starter itself was killed: nobody knows how far it got.
+  save('bin/fcc-worker.kept', readFileSync(join(home, 'bin/fcc-worker'), 'utf8'))
+  save('bin/fcc-worker', '#!/bin/sh\nkill -9 $$\n')
+  assert.equal((await blue('exit 4')).code, 96)
+  save('bin/fcc-worker', readFileSync(join(home, 'bin/fcc-worker.kept'), 'utf8'))
   // Without a commit it runs here; where that is off, it says why not.
   env.DIRTY = '1'
   assert.equal((await blue('exit 4')).code, 4)
