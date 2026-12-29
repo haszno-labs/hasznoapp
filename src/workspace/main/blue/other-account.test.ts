@@ -15,7 +15,7 @@ const LIMIT = "You've hit your 5-hour limit · resets 6:51am (UTC)"
 test('only a missing sign-in and a used-up plan are a reason to change', () => {
   assert.deepEqual([failed('authentication_failed'), failed('oauth_org_not_allowed'), failed('billing_error'), failed('rate_limit', LIMIT)].map(troubleOf), ['signin', 'signin', 'limit', 'limit'])
   for (const no of [failed('rate_limit', 'Too many requests'), failed('server_error'), failed('unknown'), '', 'null', JSON.stringify({ hook_event_name: 'Stop' })]) assert.equal(troubleOf(no), null)
-  assert.deepEqual(talkOf(failed('x')), { id: ID, file: `/x/projects/-work/${ID}.jsonl` })
+  assert.deepEqual(talkOf(failed('x')), { id: ID, file: path.normalize(`/x/projects/-work/${ID}.jsonl`) })
   for (const no of ['', '{}', failed('x', '', 'relative.jsonl'), failed('x', '', '/x/other.jsonl')]) assert.equal(talkOf(no), null)
 })
 
