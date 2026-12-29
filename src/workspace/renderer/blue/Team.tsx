@@ -133,8 +133,8 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                       const m = part.answer, next = parts[j + 1]
                       return <div key={j} className="msg flex flex-col gap-4">
                         <div>{m.from !== 'blue' && <p className="mb-1 text-xs text-muted-foreground">{whoName(run, m.from)}</p>}{m.picture ? <Shot runId={run.id} id={m.picture} caption={m.text} video={m.video} /> : <Answer>{m.text}</Answer>}</div>
-                        {/* Under the last of what was said together. */}
-                        {!(next && 'answer' in next) && !(j === parts.length - 1 && summary) && <Under text={m.text} time={clock(m.at)} times={again.times.get(m)} last={m === finalAnswer} />}
+                        {/* Under the last of what was said together, and wherever it has to say how often. */}
+                        {(again.times.has(m) || (!(next && 'answer' in next) && !(j === parts.length - 1 && summary))) && <Under text={m.text} time={clock(m.at)} times={again.times.get(m)} last={m === finalAnswer} />}
                       </div>
                     })}
                     {summary && <Answer>{summary}</Answer>}

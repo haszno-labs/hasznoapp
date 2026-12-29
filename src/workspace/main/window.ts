@@ -186,6 +186,8 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   }
 
   function theme(): void {
+    if (view && !view.webContents.isDestroyed()) view.setBackgroundColor(ground())
+    if (detached && !detached.isDestroyed()) detached.setBackgroundColor(ground())
     if (process.platform !== 'darwin' && detached && !detached.isDestroyed()) {
       detached.setTitleBarOverlay({ height: 36, color: light ? '#f2f2f7' : '#1a1918', symbolColor: light ? '#0f172a' : '#fafafa' })
     }
