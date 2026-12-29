@@ -48,9 +48,9 @@ export async function remoteFix(folder: string, command: string): Promise<string
   let draft = ''
   try { await run('fcc-worker', ['test', '-d', root, command], { cwd: root, timeout: 1800000, maxBuffer: 4000000 }) }
   catch (e) {
-    const err = e as { code?: number; stdout?: string }
+    const err = e as { code?: number; stdout?: string; stderr?: string }
     if (typeof err.code !== 'number') throw new Error('A felhős futás nem adott eredményt.')
-    draft = failureDraft(err.code, err.stdout ?? '')
+    draft = failureDraft(err.code, [err.stdout, err.stderr].filter(Boolean).join('\n'))
   }
   if (await revision() !== head) throw new Error('Közben változott a projekt.')
   return draft

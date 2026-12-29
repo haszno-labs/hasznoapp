@@ -11,7 +11,7 @@ import { syntaxBand } from './syntax'
 import { bold, blue, cyan, diffCounts, dim, digits, fit, fitEnd, oneLine, plain, red, teal, width } from './text'
 
 /** added, removed: null for a picture and the like. fresh: git does not know it yet. */
-export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean; preview?: DiffLine[] }
+export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean; preview?: (DiffLine & { group?: number })[] }
 export interface Changes { branch: string | null; /** The branch they are counted from; null: from the last commit. */ from: string | null; files: Change[] }
 
 const SHOWN = 30, READ = 300, LARGE = 1_000_000
@@ -57,7 +57,13 @@ export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process
           const text = lines.filter((l) => l.kind !== omit).map((l) => l.text).join('\n')
           if (hideSecrets(text) !== text) return
         }
-        f.preview = lines.filter((l) => l.kind !== 'same').slice(0, 8)
+        f.preview = []
+        let group = 0
+        for (const line of lines) {
+          if (line.kind === 'same') group++
+          else f.preview.push({ ...line, group })
+          if (f.preview.length === 8) break
+        }
       }
     } catch { /* The file may already be gone. */ }
   }))
@@ -104,12 +110,15 @@ export function changeRows(c: Changes, columns: number, title = 'Változások', 
         const rows: string[] = []
         if (!pair) rows.push(...f.preview.map(render))
         else {
-          const left = f.preview.filter(l => l.kind !== 'add'), right = f.preview.filter(l => l.kind === 'add')
           const cell = (line?: DiffLine) => {
             const value = line ? render(line) : ''
             return value + ' '.repeat(Math.max(0, room - width(value)))
           }
-          for (let i = 0; i < Math.max(left.length, right.length); i++) rows.push(cell(left[i]) + ' │ ' + cell(right[i]))
+          for (const group of new Set(f.preview.map(l => l.group))) {
+            const lines = f.preview.filter(l => l.group === group)
+            const left = lines.filter(l => l.kind === 'del'), right = lines.filter(l => l.kind === 'add')
+            for (let i = 0; i < Math.max(left.length, right.length); i++) rows.push(cell(left[i]) + ' │ ' + cell(right[i]))
+          }
         }
         const more = (f.added ?? 0) + (f.removed ?? 0) - f.preview.length
         return [bold(diffCounts(fit(title, columns))), ...rows, ...(more > 0 ? [dim(fit(`  … még ${more} sor`, columns))] : [])]

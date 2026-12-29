@@ -26,7 +26,7 @@ export function activityRows(s: CodeScreen, columns: number, now: number): strin
 export function workLine(s: CodeScreen, columns: number, now: number): string[] {
   const steps = s.steps.filter(step => step.state === 'working')
   if (!steps.length) return []
-  const active = steps.at(-1)!
+  const active = steps.reduce((a, b) => Date.parse(a.at) < Date.parse(b.at) ? a : b)
   const elapsed = Math.floor((now - Date.parse(active.at)) / 1000)
   return [dim(fit((elapsed >= 300 ? '⚠ Hosszú művelet · ' : '') + oneLine(active.from + ': ' + active.tool) + ' · ' + steps.length + ' fut', columns))]
 }

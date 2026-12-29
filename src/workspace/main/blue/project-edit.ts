@@ -1,6 +1,6 @@
 // An edit is an offer, not permission. Only the desktop approval callback may apply it.
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, linkSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, openSync, existsSync, linkSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { createSafeGit } from './collide'
 import { hideSecrets } from './hide'
@@ -51,8 +51,9 @@ function save(root: string, edit: Edit, back: boolean) {
   const target = path.join(root, file)
   if (next.body === null) return unlinkSync(target) // only undoing BLUE's own creation
   const temp = path.join(path.dirname(target), '.blue-' + randomUUID())
-  writeFileSync(temp, next.body, { flag: 'wx', mode: 0o600 })
+  const fd = openSync(temp, 'wx', 0o600)
   try {
+    try { writeFileSync(fd, next.body) } finally { closeSync(fd) }
     chmodSync(temp, next.mode)
     verify()
     if (expected.body === null) linkSync(temp, target)
@@ -62,12 +63,29 @@ function save(root: string, edit: Edit, back: boolean) {
 }
 
 export function projectEdits(root: string) {
+  const lanes = new Map<string, ReturnType<typeof branchEdits>>()
+  let current: ReturnType<typeof branchEdits> | undefined
+  return {
+    async prepare(args: Record<string, unknown>) {
+      const on = await branch(root)
+      let lane = lanes.get(on)
+      if (!lane) {
+        if (lanes.size >= 4) return fail('Négy ág után kezdj új beszélgetést.')
+        lane = branchEdits(root, on)
+        lanes.set(on, lane)
+      }
+      current = lane
+      return lane.prepare(args)
+    },
+    stats: () => current?.stats() ?? { files: 0, added: 0, removed: 0 }
+  }
+}
+
+function branchEdits(root: string, on: string) {
   const edits: Edit[] = [], marks = new Map<string, number>()
-  let revision = 0, lane: string | undefined
-  return async (args: Record<string, unknown>) => {
-    const version = revision, on = await branch(root)
-    if (lane !== undefined && lane !== on) return fail(changed)
-    lane = on
+  let revision = 0
+  const prepare = (args: Record<string, unknown>) => {
+    const version = revision
     const name = typeof args.name === 'string' ? args.name : ''
     if (args.action === 'checkpoint') {
       if (!/^[\p{L}\d_-]{1,48}$/u.test(name) || marks.has(name) || marks.size >= 32) return fail('Adj új, rövid nevet a mentési pontnak.')
@@ -83,8 +101,10 @@ export function projectEdits(root: string) {
     } else {
       const { path: file, before: from, after: to } = args
       if (args.action !== 'edit' || typeof file !== 'string' || typeof from !== 'string' || typeof to !== 'string' ||
-          from === to || from.length + to.length > 12000 || edits.length >= 32) return fail('Egy pontos, legfeljebb 12 000 karakteres cserét adj meg.')
+          from === to || from.length + to.length > 12000) return fail('Egy pontos, legfeljebb 12 000 karakteres cserét adj meg.')
+      if (edits.length >= 32) return fail('Az ág 32 szerkesztési helye betelt. Kezdj új beszélgetést vagy vonj vissza egy módosítást.')
       const before = read(root, file)
+      if (edits.reduce((n, e) => n + (e.before.body?.length ?? 0), before.body?.length ?? 0) > 2000000) return fail('A visszavonási tár megtelt. Kezdj új beszélgetést.')
       let body = to
       if (before.body !== null) {
         const at = before.body.indexOf(from)
@@ -94,7 +114,7 @@ export function projectEdits(root: string) {
       if (!safe(body) || Buffer.byteLength(body) > MAX) return fail('Túl nagy vagy érzékeny tartalom.')
       edit = { file, before, after: { body, mode: before.mode }, from, to }
     }
-    const details = [{ label: 'Mappa', value: root }, { label: 'Fájl', value: edit.file },
+    const details = [{ label: 'Mappa', value: root }, { label: 'Ág', value: on || 'nincs Git' }, { label: 'Fájl', value: edit.file },
       { label: 'Előtte', value: JSON.stringify(back ? edit.to : edit.from) }, { label: 'Utána', value: JSON.stringify(back ? edit.from : edit.to) }]
     const title = back ? edit.before.body === null ? 'Létrehozott fájl törlése' : 'Szerkesztés visszavonása' : edit.before.body === null ? 'Új fájl' : 'Fájl szerkesztése'
     return { title, details, apply: async (holds: () => boolean) => {
@@ -109,4 +129,11 @@ export function projectEdits(root: string) {
       return 'Kész: ' + edit.file + (left ? '. A mentési pontig még ' + left + ' lépés van. Ismételd meg a restore hívást ugyanazzal a névvel.' : '')
     } }
   }
+  // Counts of applied replacement fragments, not a git diff or changes made by others.
+  const stats = () => {
+    const lines = (s: string) => s ? s.replace(/\n$/, '').split('\n').length : 0
+    return { files: new Set(edits.map(e => e.file)).size,
+      added: edits.reduce((n, e) => n + lines(e.to), 0), removed: edits.reduce((n, e) => n + lines(e.from), 0) }
+  }
+  return { prepare, stats }
 }

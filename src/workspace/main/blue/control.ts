@@ -18,6 +18,7 @@ export interface ControlStatus {
 }
 /** What BLUE Code shows (src/blue-code): the conversation of the run, what was done in it, and the agents of the computer. */
 export interface CodeScreen {
+  edits?: { files: number; added: number; removed: number }
   run: string | null
   state: ControlStatus['state']
   shop: string | null
@@ -153,7 +154,7 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
       if (req.method === 'POST' && url.pathname === '/brain') return send(200, await handlers.setBrain((await readBody(req)).trim()))
       if (req.method === 'POST' && url.pathname === '/ask-picture') {
         const { text, picture } = JSON.parse(await readBody(req, 640000))
-        if (typeof text !== 'string' || typeof picture !== 'string' || !picture) throw new Error('Hibás kép.')
+        if (typeof text !== 'string' || Buffer.byteLength(text) > BODY_MAX || typeof picture !== 'string' || !picture) throw new Error('Hibás kép.')
         await handlers.ask(text, null, Buffer.from(picture, 'base64'))
         return send(200, 'OK')
       }

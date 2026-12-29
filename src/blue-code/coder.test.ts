@@ -14,6 +14,9 @@ test('two columns keep both line numbers and fit the terminal', () => {
     { kind: 'add' as const, oldNo: null, newNo: 20, text: 'const x = "猫"' }
   ]
   const rows = changeRows({ branch: 'a', from: 'b', files: [{ file: 'a.ts', fresh: false, removed: 1, added: 1, preview }] }, 91, 'diff', true)
+  const separate = preview.map((l, group) => ({ ...l, group }))
+  const split = changeRows({ branch: 'a', from: 'b', files: [{ file: 'a.ts', fresh: false, removed: 1, added: 1, preview: separate }] }, 91, 'diff', true)
+  assert.equal(split.filter(r => r.includes('│')).length, 2)
   assert.ok(rows.every(r => width(r) <= 91))
   assert.match(plain(rows.join('\n')), /20 − const x = "á".*│.*20 \+ const x = "猫"/)
 })

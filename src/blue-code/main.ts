@@ -157,7 +157,7 @@ const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
-let details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
+let projectJob = false, details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
 let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
 function fileChoices(): string[] {
@@ -258,6 +258,8 @@ function draw(): void {
     // What waits for the owner's yes goes before everything else that moves.
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length
     const track = tracking ? [...activityRows(screen, cols, now), ...workLine(screen, cols, now)] : []
+    const edits = screen.edits
+    if (edits?.files) track.push(fit('BLUE · ' + edits.files + ' fájl · szerkesztett sorok: +' + edits.added + ' −' + edits.removed, cols))
     const tools = details ? screen.steps.slice(-12).flatMap(s => [
       fit(oneLine(s.from + ' · ' + s.tool + ' · ' + s.state), cols),
       ...[s.input, s.output].filter(Boolean).map(t => dim(fit('  ' + oneLine(t!), cols)))
@@ -346,7 +348,7 @@ async function ask(text: string, shown = text): Promise<void> {
   draw()
   try {
     if (autoModel && screen?.brain && screen.state !== 'running' && screen.state !== 'waiting') {
-      const next = chooseBrain(text)
+      const next = chooseBrain(shown)
       await call('POST', '/brain', next.model + ' ' + next.effort)
       tellNote('Automatikus modell: ' + brainWords(next))
     }
@@ -502,9 +504,12 @@ async function submit(text: string): Promise<void> {
   if (!single && text.startsWith('!') && text.length > 1) return outside(text.slice(1))
   // The program would run it as a command of the computer, without asking.
   if (single && /^\s*!/.test(text)) { editor.set(text); hint('! kezdetű parancs itt nem megy. A saját ablakában írd be: Ctrl+O', 6000); return draw() }
-  if (sending && (single || !/^\/(?!claude|plan)/.test(text))) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
   const m = single ? null : /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
-  if (attaching || (picture && (watched || m && m[1] !== 'detach'))) {
+  const command = fold(m?.[1] ?? '')
+  if (sending && !['stop', 'exit', 'quit', 'help', 'status', 'tools', 'tree'].includes(command)) {
+    editor.set(text); hint('Az előzőt még küldöm…'); return draw()
+  }
+  if ((attaching || (picture && (watched || m))) && !['stop', 'exit', 'quit', 'detach'].includes(command)) {
     editor.set(text)
     hint(attaching ? 'A képet még olvasom.' : 'A kép csak BLUE-nak, sima üzenettel küldhető. /detach: levétel.')
     return draw()
@@ -570,25 +575,26 @@ async function submit(text: string): Promise<void> {
       try { say('', ...await searchRows(folderNow(), rest, columns() - 1)) } catch { tellFault('Nem olvasható projektmappa.') }
       break
     case 'worktree': case 'fix': {
-      if (watched || sending) return tellNote('Válts vissza BLUE-hoz, és várd meg a küldést.')
+      if (projectJob || watched) return tellNote('Válts vissza BLUE-hoz, és várd meg a korábbi projektműveletet.')
       const here = folderNow()
-      sending = text
+      projectJob = true
+      tellNote('Projektművelet folyamatban: /' + command)
       draw()
       try {
         if (fold(m[1]!) === 'worktree') {
           const path = await workTree(here, rest)
-          if (folderNow() === here && !editor.text() && !watched) process.chdir(path)
+          if (folderNow() === here && !editor.text() && !watched && !sending && !picture && !attaching) process.chdir(path)
           tellNote('Új munkahely: ' + path)
         } else {
           const draft = await remoteFix(here, rest)
           if (!draft) tellNote('A felhős parancs sikerült.')
-          else if (folderNow() === here && !watched && !editor.text()) {
+          else if (folderNow() === here && !watched && !editor.text() && !sending && !picture && !attaching) {
             editor.set(draft)
             tellNote('A teszt hibát adott. Ellenőrizd a naplót küldés előtt.')
           } else tellNote('A teszt hibát adott; nem írtam felül a piszkozatodat.')
         }
       } catch (e) { tellFault(e instanceof Error && !('code' in e) ? e.message : 'Nem sikerült. Ellenőrizd a gx, a git és az fcc-worker állapotát.') }
-      finally { sending = null }
+      finally { projectJob = false }
       break
     }
     case 'modell': case 'model': await model(rest); break
