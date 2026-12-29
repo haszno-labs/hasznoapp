@@ -754,7 +754,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
     const cwd = at.cwd, its = rootOf(cwd), files = ['GNUmakefile', 'makefile', 'Makefile'].filter((f) => { try { return readdirSync(cwd).includes(f) } catch { return false } }), file = its && files.length === 1 ? path.join(cwd, files[0]!) : null
     const text = file && mine(cwd) && same(its!, file.slice(its!.length + 1)) ? readText(file).text : null
     if (!rest.length || typeof text !== 'string' || !rest.every((w) => SCRIPT.test(w.t) && !w.t.includes('=')) || /^\s*-?include\b|\$\((?:shell|eval)|^\s*[\w.]+\s*!=|^\s*(?:if(?:n?eq|n?def)|else|endif|define)\b|^\.(?:RECIPEPREFIX|ONESHELL)\b|^[^\t\n=#]*%/m.test(text)) return HOLDS.unseen
-    const all = text.replace(/\\\r?\n\t?/g, ' ').split('\n').filter((l) => !l.startsWith('#')), recipes: string[] = []
+    if (/^\s*\.IGNORE\b|\bMAKEFLAGS\b/m.test(text)) return HOLDS.unseen
+    const all = text.split('\n').filter((l) => !l.startsWith('#')), recipes: string[] = []
     const seen = new Set<string>(), looks = (name: string): boolean => {
       if (seen.has(name)) return true
       seen.add(name)
@@ -766,8 +767,8 @@ export function allowed(text: string, folder: string, o: Options): { why: Verdic
       const does = own.slice(0, end < 0 ? undefined : end).join('\n')
       const fine = !MORE.test(does) && !BESIDE.test(does) && !/[%$*]/.test(all[n]!) && all[n]!.replace(/^[^:]*:/, '').split(/\s+/).filter(Boolean).every((d) => /^[\w./-]+$/.test(d) && looks(d))
       // After those of what it waits for, as make runs them.
-      // A failed command prefixed with '-' need not stop make. Don't assume its branch change succeeded.
-      if (/^[\t @+]*-/m.test(does)) return false
+      // Continued shell lines and ignored errors can change which commands actually run.
+      if (/^[\t @+]*-|\\\r?$/m.test(does)) return false
       recipes.push(...does.split('\n').map((l) => l.replace(/^[\s@+]+/, '').trim()).filter((l) => l && !l.startsWith('#')))
       return fine
     }
