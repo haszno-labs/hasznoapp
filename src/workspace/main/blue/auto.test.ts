@@ -70,7 +70,7 @@ const FREE = [
 const ASKED = [
   'npx tsc -p .', 'npx tsc', 'npx tsc -b', 'curl -s http://localhost:3000/api/health',
   // Harmless, but the shell or another program fills something in, or it is an option nobody has listed.
-  'git ls-files | xargs wc -l', 'git ls-files | head -5 | xargs grep -n foo', 'pnpm install --frozen-lockfile && npm test', 'for i in {1..3}; do echo $i; done', 'nice -n 5 pnpm test', 'timeout -k 5 60 npm test', '[[ -f a.txt ]] && ls *.txt', 'cat < a.txt', 'echo $((1 + 2))', '(( 1 + 2 ))', 'x=$(( $(cat a.txt | wc -l) + 1 ))',
+  'git ls-files | xargs wc -l', 'git ls-files | head -5 | xargs grep -n foo', 'git ls-files | sort -u | tail -n 3 | xargs grep -n foo', 'pnpm install --frozen-lockfile && npm test', 'for i in {1..3}; do echo $i; done', 'nice -n 5 pnpm test', 'timeout -k 5 60 npm test', '[[ -f a.txt ]] && ls *.txt', 'cat < a.txt', 'echo $((1 + 2))', '(( 1 + 2 ))', 'x=$(( $(cat a.txt | wc -l) + 1 ))',
   'node x.mjs --test', 'node x.mjs --check', 'cp a.txt package.json && npm test', 'echo x > scripts/ok.sh; bash scripts/ok.sh', 'bash scripts/ok.sh & cp a.txt scripts/ok.sh', 'cp -r src . && npm test', 'ln -s src y && cp a.txt y/ok.sh && bash scripts/ok.sh',
   'cat .git/config', 'git log -p -- .env', 'cp .env x.txt', 'npx tsc --outDir /etc', 'rm -rf dist/../src', 'gh auth token', 'cat ~/.claude.json', 'nslookup $(cat a.txt).x',
   'git push', 'git push origin munka', 'git  pu\\\nsh', 'g"it" push', 'git -c alias.x=push x', 'git merge munka2', 'git checkout main && git merge origin/main', 'git switch main; git merge munka', 'git fetch origin main:main',

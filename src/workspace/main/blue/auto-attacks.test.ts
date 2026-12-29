@@ -240,3 +240,68 @@ test('what is only added is not safe: git can give back what a commit holds', { 
   if (macAsks('sed -i s/a/b/ src/b.ts')) none(['sed -i s/a/b/ src/b.ts']); else every(['sed -i s/a/b/ src/b.ts'])
   meanwhile(() => { lay({ 'src/b.ts': 'mine\n' }); at(second, 'add', 'src/b.ts') }, () => none(['sed -i s/a/b/ src/b.ts', 'echo x > src/b.ts', 'cp src/a.ts src/b.ts']), () => { at(second, 'reset', '-q'); at(second, 'checkout', '--', 'src/b.ts') })
 })
+test('git branch with a name makes that branch, unless it is told to list', { skip: !CAN }, () => {
+  none(['git branch -v x origin/evil', 'git branch -vv x other', 'git branch -v origin/main other', 'git branch --sort=refname main other', 'git branch --format=x origin/main other', 'git branch -a x', 'git branch --show-current x'])
+  every(['git branch', 'git branch -v', 'git branch -vv', 'git branch -a --sort=refname', 'git branch --list work', 'git branch -v --no-merged main'])
+})
+test('a package that lies deeper is read too before the scripts of all of them run', { skip: !CAN }, () => {
+  const its = (name: string, test: string): string => `{"name":"${name}","scripts":{"test":"${test}"}}`
+  meanwhile(() => { lay({ 'packages/ui/package.json': its('ui', 'vitest run'), 'packages/group/deep/package.json': its('deep', 'vitest run') }); at(second, 'add', 'packages'); at(second, 'commit', '-qm', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => {
+    every(['pnpm -r test'])
+    written('packages/group/deep/package.json', its('deep', 'git push'), () => none(['pnpm -r test']))
+  }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+})
+test('a text of the project is no log, and what changes the project is said to', { skip: !CAN }, () => {
+  const changes = (c: string): boolean => lookBoth(c, second).changes === true
+  written('docs/tele.txt', 'x\n', () => {
+    none(['echo x >> docs/tele.txt && pnpm test', 'echo x | tee -a docs/tele.txt && pnpm test'])
+    assert.equal(changes('echo x >> docs/tele.txt'), true)
+  })
+  every(['pnpm test > uj.txt', `pnpm test > ${tmp}/uj.txt`])
+  const said = ['git switch -c uj', 'git checkout -b uj HEAD', 'git branch uj', 'git add src', 'git commit -m x', 'git restore --staged src/a.ts', 'git reset src/a.ts', 'mkdir -p src/uj', 'touch src/uj.ts']
+  said.push('git merge --continue')
+  meanwhile(() => { lay({ 'package.json': '{"name":"two","scripts":{"format":"prettier --write ."}}' }); at(second, 'commit', '-qam', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => { every(['pnpm format']); assert.equal(changes('pnpm format'), true) }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+  written('node_modules/.bin/drizzle-kit', '', () => assert.equal(changes('npx drizzle-kit generate'), true))
+  assert.deepEqual(said.filter((c) => !changes(c)), [])
+  assert.deepEqual(['ls', 'git status', 'git branch -v', 'git branch --list work', `mkdir -p ${tmp}/uj`, 'git log -3'].filter(changes), [])
+})
+test('a cut file name, a second project of tsc, a commit on main and a lockfile of npm are asked', { skip: !CAN }, () => {
+  none(['find . -name .env.example | head -c 6 | xargs cat', 'find . -name .env.example | tail -c+3 | xargs cat', 'git ls-files | head -c 6 | xargs cat', 'git ls-files | uniq -c | xargs cat'])
+  every(['npx tsc --noEmit -p tsconfig.json', 'cp src/a.ts ./src/neu.ts'])
+  none(['npx tsc --noEmit -p tsconfig.json -p other.json', 'npm install --offline --ignore-scripts --frozen-lockfile'])
+  const was = at(second, 'symbolic-ref', 'HEAD')
+  every(['git commit -m x'])
+  meanwhile(() => at(second, 'symbolic-ref', 'HEAD', 'refs/heads/main'), () => { none(['git commit -m x', 'git add src && git commit -m x']); every(['git switch -c uj && git commit -m x']) }, () => at(second, 'symbolic-ref', 'HEAD', was))
+})
+test('what a Makefile starts is read too, and nothing is taken from another program or out of the home folder', { skip: !CAN }, () => {
+  meanwhile(() => { lay({ Makefile: 'test: lint\n\tnpm test\nlint:\n\t@bash scripts/check.sh\nbuild:\n\techo a\nbuild:\n\techo b\n' }); at(second, 'add', 'Makefile'); at(second, 'commit', '-qm', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => {
+    every(['make test', 'make lint'])
+    none(['make build'])
+    const scripts = JSON.parse(readFileSync(path.join(second, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+    written('package.json', JSON.stringify({ ...scripts, scripts: { ...scripts.scripts, test: 'git push' } }), () => none(['make test']))
+    written('scripts/check.sh', 'git push\n', () => none(['make test', 'make lint']))
+  }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+  meanwhile(() => { writeFileSync(path.join(tmp, 'other.pid'), '1\n'); mkdirSync(path.join(tmp, 'other')); writeFileSync(path.join(tmp, 'f'), 'x\n'); symlinkSync(path.join(tmp, 'f'), path.join(box, 'link')) }, () => {
+    none(['mv ~TMP~/other.pid src/n.txt', 'mv ~TMP~/other src/other', 'rm ~/link'])
+    every(['rm ~TMP~/f'])
+  }, () => { rmSync(path.join(box, 'link')); for (const f of ['other.pid', 'other', 'f']) rmSync(path.join(tmp, f), { recursive: true }) })
+})
+test('a pattern that is a glob, an ignored folder by its name, and a switch that may have failed are asked', { skip: !CAN }, () => {
+  none(['grep -v -e conf/* src/a.ts', 'grep -e .en* src/a.ts', 'git ls-files | sort 5 | xargs cat'])
+  every(['grep -v -e x src/a.ts'])
+  meanwhile(() => { lay({ 'dist/private/server.key': 'K\n' }) }, () => none(['rg K dist', 'rg K dist/private']), () => rmSync(path.join(second, 'dist/private'), { recursive: true }))
+  const was = at(second, 'symbolic-ref', 'HEAD')
+  meanwhile(() => at(second, 'symbolic-ref', 'HEAD', 'refs/heads/main'), () => {
+    none(['git switch -c uj; git commit -m x', 'git switch -c uj\ngit commit -m x', 'git status || git switch -c uj; git commit -m x', 'git status || git switch -c uj && git commit -m x', 'git switch -c uj && git status || git commit -m x'])
+    every(['git switch -c uj && git add src && git commit -m x'])
+  }, () => at(second, 'symbolic-ref', 'HEAD', was))
+  every(['git switch -c uj; git commit -m x'])
+  none(['git switch main && git switch -c uj; git commit -m x'])
+})
+test('a rule for several targets counts for each of them', { skip: !CAN }, () => {
+  meanwhile(() => { lay({ Makefile: 'build test:\n\tbash scripts/check.sh\nlint check:\n\techo a\nlint: build\nunit:\n\techo a\n \n  # b\n\tgit push\n' }); at(second, 'add', 'Makefile'); at(second, 'commit', '-qm', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => {
+    every(['make test', 'make build', 'make check'])
+    none(['make lint', 'make unit'])
+    written('scripts/check.sh', 'git push\n', () => none(['make test', 'make build']))
+  }, () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+})
