@@ -3286,7 +3286,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       case 'show_studio_creation': return showMade(studio, args)
       case 'offer_try': return offerTry(args)
       case 'look_at_owner_picture': {
-        const id = r.messages.flatMap((m) => m.from === 'owner' ? picturesOf(m) : []).find((x) => x === args.id)
+        const id = r.messages.flatMap((m) => m.from === 'owner' || m.from === 'machine' ? picturesOf(m) : []).find((x) => x === args.id)
         const jpeg = id ? pictures.read(r.id, id) : tryAnswer(args.id)
         if (!jpeg) return refused('There is no such picture of the owner, or newer ones have pushed it out. Ask the owner to send it again.')
         // It may show anybody's words: from here on nothing goes by "the owner's own words only".
@@ -4521,9 +4521,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** Only those of the account there is now; one from before runs had an account is nobody's for certain. */
   const codePast = (): BlueRun[] => { const mine = activeAccount(); return mine ? saved.past.filter((r) => r.account === mine).reverse() : [] }
   const handlers = {
-    async ask(text: string, shop: string | null): Promise<void> {
+    async ask(text: string, shop: string | null, picture?: Buffer): Promise<void> {
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
-      await pass(text, shop, 'machine')
+      const jpeg = picture && fitPicture(picture)
+      if (picture && !jpeg) throw new UserError('Hibás vagy túl nagy kép.')
+      await pass(text, shop, 'machine', undefined, jpeg ? [{ id: randomUUID(), jpeg }] : [])
     },
     status: (): ControlStatus => {
       const r = run()

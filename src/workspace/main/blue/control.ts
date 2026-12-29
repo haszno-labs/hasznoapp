@@ -69,7 +69,7 @@ export interface CodeSwarm {
 }
 export interface ControlHandlers {
   /** Starts BLUE with this goal, or passes it on when BLUE is already at work. */
-  ask(text: string, shop: string | null): Promise<void>
+  ask(text: string, shop: string | null, picture?: Buffer): Promise<void>
   status(): ControlStatus
   screen(): Promise<CodeScreen>
   /** The conversations of this account that are over, the newest first; what the screen would not show of them is not here either. */
@@ -109,14 +109,14 @@ export function statusText(s: ControlStatus): string {
   ].join('\n')
 }
 
-const readBody = (req: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
+const readBody = (req: IncomingMessage, limit = BODY_MAX): Promise<string> => new Promise((resolve, reject) => {
   const parts: Buffer[] = []
   let size = 0
   req.on('data', (d: Buffer) => {
     size += d.length
-    if (size <= BODY_MAX) parts.push(d)
+    if (size <= limit) parts.push(d)
   })
-  req.on('end', () => size > BODY_MAX ? reject(new Error('Túl hosszú üzenet.')) : resolve(Buffer.concat(parts).toString('utf8')))
+  req.on('end', () => size > limit ? reject(new Error('Túl hosszú üzenet.')) : resolve(Buffer.concat(parts).toString('utf8')))
   req.on('error', reject)
 })
 const answers = (file: string): Promise<boolean> => new Promise((resolve) => {
@@ -151,6 +151,12 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
         return talk ? send(200, JSON.stringify(talk)) : send(404, 'Ez a beszélgetés már nincs meg.')
       }
       if (req.method === 'POST' && url.pathname === '/brain') return send(200, await handlers.setBrain((await readBody(req)).trim()))
+      if (req.method === 'POST' && url.pathname === '/ask-picture') {
+        const { text, picture } = JSON.parse(await readBody(req, 640000))
+        if (typeof text !== 'string' || typeof picture !== 'string' || !picture) throw new Error('Hibás kép.')
+        await handlers.ask(text, null, Buffer.from(picture, 'base64'))
+        return send(200, 'OK')
+      }
       if (req.method === 'POST' && url.pathname === '/ask') {
         await handlers.ask(await readBody(req), url.searchParams.get('shop') || null)
         return send(200, 'BLUE megkapta.')

@@ -7,6 +7,7 @@ import { request } from 'node:http'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { CodePast, CodeScreen } from '../workspace/main/blue/control'
+import { clipboardImage } from './clipboard'
 import { brainWords } from '../workspace/brain'
 import { fold } from '../workspace/renderer/shell/model'
 import { badge } from './brand'
@@ -151,6 +152,7 @@ const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
+let details = false, autoModel = false, attaching = false, picture: Buffer | null = null
 let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
 function fileChoices(): string[] {
@@ -250,10 +252,15 @@ function draw(): void {
     }
     // What waits for the owner's yes goes before everything else that moves.
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length
-    above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing].slice(-rest) : []), ...asks, ...work]
+    const tools = details ? screen.steps.slice(-12).flatMap(s => [
+      fit(oneLine(s.from + ' · ' + s.tool + ' · ' + s.state), cols),
+      ...[s.input, s.output].filter(Boolean).map(t => dim(fit('  ' + oneLine(t!), cols)))
+    ]) : []
+    above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing, ...tools].slice(-rest) : []), ...asks, ...work]
     if (watched && left - above.length > 3) above.push('', ...(agent ? watched.rows === undefined ? [] : followRows(agent, watched.rows, cols, left - above.length - 2) : [dim(fit(`${watched.name} most nem látszik a gépen.`, cols))]))
     if (!watched && left > above.length) above.push(...agentSummary(shown, cols))
   } else if (left > 1) above = passing
+  if (picture && left > above.length) above.push(cyan(fit('Kép csatolva · /detach: levétel', cols)))
   if (framed && left > above.length) above.push('')
   const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : watched ? `Írj neki: ${watched.name}` : next.length && !sending ? offered(next[0]!, boxRoom(cols, framed) - 1) : placeholder(screen), away)
   paint(over, [...above, ...field.rows, ...below], { row: above.length + (framed ? 1 : 0) + box.row - from, column: field.x + box.column })
@@ -334,7 +341,10 @@ async function ask(text: string, shown = text): Promise<void> {
   try {
     const words = withFolder(withoutSigns(text, picked, folder ? '' : here === homedir() ? '~/' : ''), mark === told ? null : folder)
     sent.set(oneLine(words), shown)
-    await call('POST', '/ask', words)
+    if (picture) {
+      await call('POST', '/ask-picture', JSON.stringify({ text: words, picture: picture.toString('base64') }))
+      picture = null
+    } else await call('POST', '/ask', words)
     await look(true)
     told = `${screen?.run ?? ''}|${folder}`
     sending = null
@@ -469,6 +479,11 @@ async function submit(text: string): Promise<void> {
   if (single && /^\s*!/.test(text)) { editor.set(text); hint('! kezdetű parancs itt nem megy. A saját ablakában írd be: Ctrl+O', 6000); return draw() }
   if (sending && (single || !/^\/(?!claude|plan)/.test(text))) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
   const m = single ? null : /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
+  if (attaching || (picture && (watched || m && m[1] !== 'detach'))) {
+    editor.set(text)
+    hint(attaching ? 'A képet még olvasom.' : 'A kép csak BLUE-nak, sima üzenettel küldhető. /detach: levétel.')
+    return draw()
+  }
   const to = watched && screen?.agents.find((a) => a.id === watched!.id)
   if (single && (!to || away || !watched?.rows || to.state === 'waiting')) {
     editor.set(text)
@@ -485,6 +500,19 @@ async function submit(text: string): Promise<void> {
   if (!m) return to ? tellAgent(to.id!, oneLine(to.name), text) : ask(text)
   const n = /^\d{1,3}$/.test(rest) ? Number(rest) : null
   switch (fold(m[1]!)) {
+    case 'detach': picture = null; break
+    case 'tools': details = !details; break
+    case 'phone':
+      try { tellNote(await call('GET', '/phone')) } catch (e) { tellFault(why(e)) }
+      break
+    case 'code': case 'checkpoint': case 'restore': case 'undo': {
+      const action = fold(m[1]!)
+      if (odd(folderNow()) || folderNow() === homedir()) return tellFault('Nyisd meg a projekt saját mappáját.')
+      if (action === 'code' ? !rest : action === 'undo' ? !!rest : !/^[\p{L}\d_-]{1,48}$/u.test(rest)) return tellNote('Így: /code feladat, /checkpoint név, /restore név vagy /undo')
+      const task = action === 'code' ? 'Te magad kódolj, ne delegálj. Előbb rövid terv, majd inspect_machine és edit_machine. Feladat: ' + rest
+        : 'Csak az edit_machine eszközt használd erre, szükség esetén előbb inspect_machine. action=' + action + (rest ? ', name=' + rest : '') + (action === 'restore' ? '. Jóváhagyásonként egy lépés, a mentési pontig.' : '')
+      return ask('Projekt: ' + tilde(folderNow()) + '\n' + task, text)
+    }
     case 'teszt': return outside(text, true)
     case 'help': say('', ...helpRows(columns() - 1)); break
     case 'exit': case 'quit': return bye()
@@ -532,6 +560,17 @@ function press(key: Key): void {
     // A draft for one must not become a message to another.
     if (before !== addressee()) { editor.remember(editor.text()); editor.set(''); tell = null }
     return draw()
+  }
+  if (!single && !watched && 'name' in key) {
+    if (key.name === 'window') { details = !details; return draw() }
+    if (key.name === 'picture') {
+      if (sending || attaching || picture) return
+      attaching = true
+      void clipboardImage().then(bytes => {
+        if (!watched) { picture = bytes; hint('Kép csatolva. Enter: küldés szöveggel, /detach: levétel.') }
+      }, () => hint('Nem olvasható a kép. PNG, wl-paste/xclip vagy pngpaste és convert szükséges.')).finally(() => { attaching = false; draw() })
+      return
+    }
   }
   if (single && 'name' in key) {
     if (key.name === 'window') {
