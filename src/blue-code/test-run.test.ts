@@ -92,6 +92,52 @@ test('the saved server gets one argument and its result is final', unix, async (
   assert.match(dirty.err, /commit/)
 })
 
+test('the Claude cloud takes what would wait or run here, and never runs it twice', unix, async (t) => {
+  const { blue, home, fake, env, save } = fixture(t)
+  assert.equal((await blue('cloud', 'on')).code, 3)
+  save('bin/fcc-worker', `#!/bin/sh
+printf '%s\\n' cloud "$@"
+echo "\${SAID:-[fcc-cloud] abc exit=\${RESULT:-0} (5 s in the cloud, USAGE output=1)}" >&2
+exit "\${RESULT:-0}"
+`)
+  fake()
+  assert.match((await blue('echo here')).out, /^here$/m)
+  const on = await blue('cloud', 'on')
+  assert.match(on.out, /nyilvános repóban bárki láthatja[^]*\(on\)/)
+  env.RESULT = '7'
+  env.BELOW = 'web/'
+  const cloud = await blue('pnpm test')
+  assert.deepEqual([cloud.code, cloud.out], [7, 'cloud\ntest\ncd web && pnpm test\n'])
+  // A code without the line that names it is no result: not begun runs here, begun does not run again.
+  env.SAID = '[fcc-cloud] no place now: 6 tests run already'
+  assert.equal((await blue('exit 4')).code, 4)
+  env.SAID = '[fcc-cloud] abc has begun there'
+  assert.equal((await blue('exit 4')).code, 96)
+  delete env.SAID
+  // Without a commit it runs here; where that is off, it says why not.
+  env.DIRTY = '1'
+  assert.equal((await blue('exit 4')).code, 4)
+  await blue('local', 'off')
+  const dirty = await blue('exit 4')
+  assert.deepEqual([dirty.code, dirty.out], [2, ''])
+  delete env.DIRTY
+  assert.equal((await blue('exit 4')).code, 7)
+  assert.equal((await blue('--db', 'exit 4')).code, 96)
+  // The owner's server comes first, unless others wait there.
+  env.HASZNOSERVER_SSH = 'example'
+  assert.match((await blue('true')).out, /^check\n/)
+  for (const line of ['{"places":2,"running":[{},{}],"waiting":[]}', '{"places":2,"running":[{}],"waiting":[{}]}']) {
+    save('.local/bin/hasznoserver', `#!/bin/sh\nif [ "$1" = status ]; then echo '${line}'; exit 0; fi\nprintf '%s\\n' "$@"\n`)
+    assert.match((await blue('true')).out, /^cloud\n/)
+    env.SAID = 'no session'
+    assert.match((await blue('true')).out, /^cloud\ntest\n[^]*check\n/)
+    delete env.SAID
+  }
+  await blue('cloud', 'off')
+  assert.match((await blue('true')).out, /^check\n/)
+  assert.ok(existsSync(join(home, 'test-local-off')))
+})
+
 test('local off persists and still allows a server', unix, async (t) => {
   const { blue, fake, env } = fixture(t)
   assert.match((await blue('local')).out, /\(on\)/)

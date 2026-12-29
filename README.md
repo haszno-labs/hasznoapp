@@ -230,6 +230,8 @@ A kapcsoló a **BLUE csapata** oldalon van. Bekapcsolva:
 - **Tesztek, típusellenőrzés és build** az app megnyitása nélkül is, például `blue test "pnpm build"`. A `blue test` magában a projekt tesztjét futtatja, BLUE Code-ban ugyanez a `/teszt` vagy `/teszt pnpm build`.
   Ha a [saját Hasznoservered](https://docs.haszno.com/hu/own-server.html) válaszol, az utolsó commitot ellenőrzi. A követett fájlok módosításait előbb commitold. A szerveren elkezdett parancsot nem ismétli meg helyben.
   Ha nincs elérhető szerver, a gépeden fut, egyszerre egy parancs. A `blue test local off` ezt letiltja, a `blue test local on` visszakapcsolja, a `blue test local` megmutatja a beállítást.
+  A `blue test cloud on` után a Claude-felhőben is futhat: ha a szervered foglalt, vagy nincs, a feltöltött (pusholt) utolsó commitot egy külön felhős gép ellenőrzi, így nem kell sorban állni.
+  Ehhez a [FreeSwarm](https://github.com/opencue/freeswarm) `fcc-worker` parancsa és Claude-előfizetés kell; egy futás kb. 31 000 token a legkisebb modellel, akármeddig tart. A parancs és a kimenete addig egy GitHub-ágon áll: nyilvános repóban bárki láthatja. Ha ott nem indul el, a szerveren vagy a gépeden fut.
   A `blue test --db "npm test"` ideiglenes adatbázist is ad hozzá, helyben ehhez Docker kell. A 96-os kilépési kód azt jelenti, hogy nincs eredmény.
 - **BLUE Code:** írd be bármelyik terminálba, hogy `blue`, és ott beszélgetsz BLUE-val. A válaszai előtt egy kis kék „b” áll. Látod a lépéseit, a géped ügynökeit és azt, ami a válaszodra vár.
   Az ügynök maga a Haszno appban fut: ha a terminált bezárod, tovább dolgozik, ha pedig az app van bezárva (Linuxon és macOS-en), a `blue` ablak nélkül elindítja. Az első üzenettel BLUE megkapja a mappát is, amelyikben állsz.
