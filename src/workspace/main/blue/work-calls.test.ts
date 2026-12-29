@@ -635,6 +635,43 @@ test('a pull request whose checks GitHub never started may be merged, and the qu
   } finally { rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
 })
 
+test('BLUE codes directly only after an exact local approval; undo preserves outside work', { skip }, (t) => rig(t, true, async (r) => {
+  const folder = repo(r), file = path.join(folder, 'a.txt')
+  const edit = (action: string, extra = {}) => r.tool('edit_machine', { folder, action, ...extra })
+  const replace = () => edit('edit', { path: 'a.txt', before: 'egy', after: 'kettő' })
+  const accept = async (action: string) => {
+    const [ask] = await r.asks()
+    assert.equal(ask!.action, action)
+    await r.call('blue.answer', ask!.id, true)
+  }
+  assert.ok((await replace()).isError)
+  await r.tool('inspect_machine', { folder })
+  await accept('inspect')
+  assert.ok((await replace()).isError) // protected base
+  git(folder, 'checkout', '-qb', 'agent/test')
+  assert.ok(!(await edit('checkpoint', { name: 'first' })).isError)
+  for (const p of ['../other', '.env', '/etc/passwd']) assert.ok((await edit('edit', { path: p, before: '', after: 'x' })).isError)
+  await replace()
+  assert.equal(readFileSync(file, 'utf8'), 'egy\n')
+  await accept('edit')
+  await until(t, () => readFileSync(file, 'utf8') === 'kettő\n')
+  assert.equal(r.did('open').length, 0)
+  await edit('edit', { path: 'new.ts', before: '', after: 'export const a = 1' })
+  await accept('edit')
+  await until(t, () => existsSync(path.join(folder, 'new.ts')))
+  await edit('undo')
+  await accept('edit')
+  await until(t, () => !existsSync(path.join(folder, 'new.ts')))
+  await edit('restore', { name: 'first' })
+  await accept('edit')
+  await until(t, () => readFileSync(file, 'utf8') === 'egy\n')
+  await replace()
+  writeFileSync(file, 'manual')
+  await assert.rejects(accept('edit'), /Nem sikerült/)
+  await settle()
+  assert.equal(readFileSync(file, 'utf8'), 'manual')
+}))
+
 test('inspect_machine reads the approved folder only, even when automatic actions are on', { skip }, (t) => rig(t, true, async (r) => {
   r.knobs.ego = true
   writeFileSync(path.join(r.box, 'spaces.json'), JSON.stringify({ spaces: [] }))
