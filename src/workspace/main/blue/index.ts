@@ -4529,8 +4529,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   /** Only those of the account there is now; one from before runs had an account is nobody's for certain. */
   const codePast = (): BlueRun[] => { const mine = activeAccount(); return mine ? saved.past.filter((r) => r.account === mine).reverse() : [] }
+  // A long cloud run or history lookup may finish after a stop, account switch or a new turn.
+  let previousTurn = '', turnKey = ''
+  function terminalTurn(): string | undefined {
+    const mine = activeAccount(), current = run()
+    if (!mine || starting || !saved.machine || saved.looksOnly || current && ((current.account ?? saved.account) !== mine || current.phone || shutFor(current))) return undefined
+    const last = current?.messages.at(-1)
+    const stamp = JSON.stringify([mine, era, current?.id, current?.messages.length, last?.at, current?.state])
+    if (previousTurn !== stamp) { previousTurn = stamp; turnKey = randomUUID() }
+    return turnKey
+  }
   const handlers = {
-    async ask(text: string, shop: string | null, picture?: Buffer): Promise<void> {
+    async ask(text: string, shop: string | null, picture?: Buffer, expected?: string): Promise<void> {
+      if (expected !== undefined) {
+        if (expected !== terminalTurn()) throw new UserError('Közben megváltozott a beszélgetés. Nem küldtem el.')
+        previousTurn = ''
+      }
       if (!saved.machine) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
       const jpeg = picture && fitPicture(picture)
       if (picture && !jpeg) throw new UserError('Hibás vagy túl nagy kép.')
@@ -4560,6 +4574,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const messages = r ? codeMessages(r) : []
       const prompts = r && !shut && !starting && state !== 'running' && !asks.length && !starts.size ? r.prompts ?? [] : []
       return {
+        turnKey: terminalTurn(),
         ...(r && !shut && approved?.run === r.id && approved.edit && mayInspect() ? { edits: approved.edit.stats() } : {}),
         run: r?.id ?? null, state, shop, messages, ...((r ? r.credits : pays.on()) ? { credits: true as const } : {}), context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),

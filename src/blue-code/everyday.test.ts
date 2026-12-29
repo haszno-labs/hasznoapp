@@ -216,7 +216,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
   const on = (...args: string[]): string => execFileSync('tmux', args, { encoding: 'utf8', env })
   on('-f', '/dev/null', 'new-session', '-d', '-s', 'a', '-x', '80', '-y', '20', '-c', at, claude)
   const pane = on('list-panes', '-a', '-F', '#{pane_id}').trim(), asked: string[] = []
-  let screen: CodeScreen = { ...SCREEN, state: 'finished', agents: [{ id: `tmux:default:${pane}`, name: 'Kosaras', project: null, state: 'idle' }], prompts: ['Nézd meg telefonon is', '!rm -rf .', 'Írj hozzá tesztet'], brain: { next: { model: 'opus', effort: 'medium' } } }
+  let screen: CodeScreen = { ...SCREEN, turnKey: 'initial', state: 'finished', agents: [{ id: `tmux:default:${pane}`, name: 'Kosaras', project: null, state: 'idle' }], prompts: ['Nézd meg telefonon is', '!rm -rf .', 'Írj hozzá tesztet'], brain: { next: { model: 'opus', effort: 'medium' } } }
   const control = await openControl(box, {
     ask: async (t) => { if (t.startsWith('titok')) { await new Promise((next) => setTimeout(next, 900)); throw new Error('BLUE épp indul.') } asked.push(t); screen = { ...screen, prompts: undefined, state: 'running' } }, screen: async () => screen, stop: async () => { asked.push('STOP') },
     past: async () => [{ id: 'r0', at: '2026-12-27T12:00:00.000Z', state: 'finished', shop: null, first: 'Régi feladat', count: 2 }],
@@ -324,8 +324,26 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     await shows('Korábbi beszélgetések · 1')
     type('/korabbi 1\r')
     await shows('Régi válasz')
+    type('/resume 1 Ellenőrizd a kosarat\r')
+    await until(() => asked.join('|').includes('Ellenőrizd a kosarat'), 'direct continuation')
+    assert.match(asked.at(-1)!, /Régi \*\*válasz\*\*/)
     type('/modell sonnet magas\r')
     await until(() => asked.at(-1) === 'brain sonnet high', 'the model')
+    // A fake cloud check returns only a location to BLUE. A new draft wins over a delayed result.
+    git(at, 'add', '.')
+    git(at, 'commit', '-qm', 'harmadik')
+    git(at, 'remote', 'add', 'origin', at)
+    git(at, 'update-ref', 'refs/remotes/origin/claude/kosar', 'HEAD')
+    git(at, 'branch', '--set-upstream-to=origin/claude/kosar')
+    writeFileSync(path.join(bin, 'fcc-worker'), '#!/bin/sh\necho "src/kosar.ts(3,5): error TS2345: private-test-output"\nexit 1\n', { mode: 0o700 })
+    const count = asked.length
+    type('/fix --auto check\r')
+    await until(() => asked.join('|').includes('TS2345'), 'automatic repair')
+    assert.doesNotMatch(asked.join('|'), /private-test-output/)
+    type('/fix --auto check\rpiszkozat')
+    await shows('Nem küldtem el.')
+    assert.equal(asked.length, count + 1)
+    type('\x15')
     // Work that is over rings; the window is not looked at.
     type('\x1b[O')
     screen = { ...screen, asks: ['Új ügynök'] }
