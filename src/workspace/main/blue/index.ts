@@ -546,8 +546,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** null: the account the app itself runs with. */
   const accountHome = (name: string | null | undefined): string | null => name ? path.join(accountsDir(teamEnv(process.env)), name) : null
   const claudeEnv = (name: string | null | undefined): Record<string, string> => { const home = accountHome(name); return { ...teamEnv(process.env), ...(home ? { CLAUDE_CONFIG_DIR: home } : {}) } }
-  const rests = (name: string): boolean => (resting.get(name) ?? 0) > now()
-  const insteadNow = (): string | null => anyAccount() && rests(DEFAULT) && instead !== null && !rests(instead) ? instead : null
+  const isResting = (name: string): boolean => (resting.get(name) ?? 0) > now()
+  const insteadNow = (): string | null => anyAccount() && isResting(DEFAULT) && instead !== null && !isResting(instead) ? instead : null
   /** What belongs to a conversation goes with its account, as long as the owner allows another one. */
   const accountOf = (r: BlueRun): string | null => anyAccount() ? r.claude ?? null : null
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {

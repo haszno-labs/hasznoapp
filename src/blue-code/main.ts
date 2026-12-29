@@ -604,7 +604,12 @@ async function submit(text: string): Promise<void> {
     case 'agents':
       menu = false
       if (n !== null) await followAgent(n)
-      else picker = { filter: createEditor(), list: [], at: 0 }
+      else {
+        // Helpers without a panel of their own cannot be followed: they are only told of.
+        if (screen && swarms(screen)) say('', ...swarmRows(screen, columns() - 1, 1000, Date.now()))
+        if (screen?.agents.length) picker = { filter: createEditor(), list: [], at: 0 }
+        else if (!screen || !swarms(screen)) tellNote('Most egy ügynök sincs nyitva.')
+      }
       break
     case 'status':
       if (screen && swarms(screen)) say('', ...swarmRows(screen, columns() - 1, 1000, Date.now()))
