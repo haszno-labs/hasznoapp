@@ -11,37 +11,48 @@ export function ClaudeSignin({ onError }: { onError: OnError }) {
   const [copied, setCopied] = useState(false)
   const code = useRef<HTMLInputElement>(null)
   const active = state.phase === 'opening' || state.phase === 'waiting' || state.phase === 'checking'
-  const other = state.brand === 'codex'
+  const attempt = active ? state.attempt : undefined
+  const generation = useRef(0)
   usePoll(async () => {
+    const mine = generation.current
     try {
-      const next = await api.blue.signinState()
-      setState((old) => old.phase === 'waiting' && next.phase === 'waiting' && old.url === next.url ? old : next)
+      const next = await api.blue.signinState(attempt)
+      if (mine !== generation.current) return
+      setState(old => {
+        if (old.phase === 'waiting' && next.phase === 'waiting' && old.url === next.url) return old
+        if (old.phase === 'failed' && next.phase === 'failed' && !next.message) return old
+        return { ...next, attempt }
+      })
     } catch (err) { onError(err) }
   }, busy ? null : 750)
   const act = (request: Promise<AgentLoginState>): void => {
+    generation.current++
     setCopied(false)
     setBusy(true)
-    void request.then(setState, onError).finally(() => setBusy(false))
+    void request.then(next => {
+      generation.current++
+      setState(active && next.phase !== 'idle' ? { ...next, attempt } : next)
+    }, onError).finally(() => setBusy(false))
   }
   return <div className="space-y-2 rounded-2xl bg-card px-4 py-3 ring-1 ring-border motion-safe:animate-rise">
     <div className="flex flex-wrap items-center gap-3">
       <ClaudeLogo className="size-6" />
       <h2 className="flex-1 text-read font-semibold">A Claude Code kijelentkezett</h2>
-      {active ? !other && <Btn disabled={busy} onClick={() => act(api.blue.signinCancel())}>Mégse</Btn>
+      {active ? attempt && <Btn disabled={busy} onClick={() => act(api.blue.signinCancel(attempt))}>Mégse</Btn>
         : <Btn primary disabled={busy} onClick={() => act(api.blue.signin())}>Belépés</Btn>}
     </div>
-    <p role="status" className="text-muted-foreground">{active && other ? 'Előbb fejezd be a belépést a Codexbe.'
+    <p role="status" className="text-muted-foreground">{active && !attempt ? 'Egy másik ablakban már folyamatban van a belépés.'
       : state.phase === 'opening' ? 'Megnyitom a böngészőt…' : state.phase === 'checking' ? 'Ellenőrzöm a belépést…'
       : state.phase === 'waiting' ? state.message ?? 'Lépj be a böngésződben. Ha nem nyílt meg, másold be ezt a linket.'
-      : !other && state.phase === 'failed' ? state.message : 'Lépj be újra, hogy BLUE folytathassa a munkát.'}</p>
-    {!other && state.phase === 'waiting' && <>
+      : state.phase === 'failed' && state.message ? state.message : 'Lépj be újra, hogy BLUE folytathassa a munkát.'}</p>
+    {attempt && state.phase === 'waiting' && <>
       {state.url && <Btn onClick={() => void navigator.clipboard.writeText(state.url!).then(() => setCopied(true), onError)}>
         {copied ? 'Kimásolva' : 'Belépési link másolása'}
       </Btn>}
       <form className="flex items-center gap-2" onSubmit={(event) => {
         event.preventDefault()
         if (busy || !code.current?.value) return
-        act(api.blue.signinCode(code.current.value))
+        act(api.blue.signinCode(attempt, code.current.value))
         code.current.value = ''
       }}>
         <input ref={code} type="password" autoComplete="off" maxLength={4096} required aria-label="Belépési kód" placeholder="Ha kaptál kódot, másold ide"

@@ -8,7 +8,7 @@ import { placeOf, type AgentBrand, type AgentLoginState, type CodePast, type Cod
 export { NO_SERVER, placeOf, type CodePast, type CodeScreen, type CodeSwarm, type CodeUsed, type CodeWorker, type ControlStatus, type PanelPlace } from '../../../blue-code/shared/protocol'
 
 export interface ControlHandlers {
-  signin?(action: 'state' | 'quick' | 'cancel' | 'code' | AgentBrand, code?: string): Promise<AgentLoginState>
+  signin?(action: 'state' | 'quick' | 'cancel' | 'code' | AgentBrand, attempt?: string, code?: string): Promise<AgentLoginState>
   /** Starts BLUE with this goal, or passes it on when BLUE is already at work. */
   ask(text: string, shop: string | null, picture?: Buffer, turnKey?: string): Promise<void>
   status(): ControlStatus
@@ -87,13 +87,14 @@ export async function openControl(dir: string, handlers: ControlHandlers, log: (
       if (req.method === 'GET' && url.pathname === '/screen') return send(200, JSON.stringify(await handlers.screen()))
       if (handlers.signin && (url.pathname === '/signin' || url.pathname.startsWith('/signin/'))) {
         const agent = url.searchParams.get('agent')
+        const attempt = url.searchParams.get('attempt') ?? undefined
         try {
           if (url.pathname === '/signin') {
-            if (req.method === 'GET') return send(200, JSON.stringify(await handlers.signin(url.searchParams.get('quick') === '1' ? 'quick' : 'state')))
+            if (req.method === 'GET') return send(200, JSON.stringify(await handlers.signin(url.searchParams.get('quick') === '1' ? 'quick' : 'state', attempt)))
             if (req.method === 'POST' && (agent === 'claude' || agent === 'console' || agent === 'codex')) return send(200, JSON.stringify(await handlers.signin(agent)))
           }
-          if (req.method === 'POST' && url.pathname === '/signin/code') return send(200, JSON.stringify(await handlers.signin('code', await readBody(req, 4096))))
-          if (req.method === 'POST' && url.pathname === '/signin/cancel') return send(200, JSON.stringify(await handlers.signin('cancel')))
+          if (req.method === 'POST' && url.pathname === '/signin/code') return send(200, JSON.stringify(await handlers.signin('code', attempt, await readBody(req, 4096))))
+          if (req.method === 'POST' && url.pathname === '/signin/cancel') return send(200, JSON.stringify(await handlers.signin('cancel', attempt)))
         } catch { return send(400, 'Nem sikerült a belépés.') }
         return send(400, 'Hibás belépési kérés.')
       }

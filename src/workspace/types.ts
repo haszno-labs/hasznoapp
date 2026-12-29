@@ -228,10 +228,10 @@ export type PhoneLink = 'off' | 'connecting' | 'connected' | 'other' | 'nokey' |
 /** BLUE on Haszno credits instead of the owner's own Claude. trouble: why it cannot go on now, in Haszno's words; empty: the credits ran out. */
 export interface BlueCredits { on: boolean; /** They were switched on for another account than the one connected now: nothing starts until the owner says anew. */ choose?: true; trouble: { text: string; empty: boolean } | null }
 export interface AgentSignin {
-  state(): AgentLoginState
+  state(attempt?: string): AgentLoginState
   start(brand: AgentBrand): Promise<AgentLoginState>
-  paste(code: string): AgentLoginState
-  cancel(): AgentLoginState
+  paste(attempt: string, code: string): AgentLoginState
+  cancel(attempt: string): AgentLoginState
   claudeStatus(): Promise<boolean | null>
 }
 export interface BlueState {
@@ -474,10 +474,10 @@ export interface WorkspaceApi {
   }
   blue: {
     state(): Promise<BlueState>
-    signinState(): Promise<AgentLoginState>
+    signinState(attempt?: string): Promise<AgentLoginState>
     signin(): Promise<AgentLoginState>
-    signinCode(code: string): Promise<AgentLoginState>
-    signinCancel(): Promise<AgentLoginState>
+    signinCode(attempt: string, code: string): Promise<AgentLoginState>
+    signinCancel(attempt: string): Promise<AgentLoginState>
     onState(listener: (state: BlueState) => void): () => void
     shops(): Promise<BlueShop[]>
     /** The connected stores; empty when Haszno does not tell. */

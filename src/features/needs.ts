@@ -86,9 +86,10 @@ export function installNeeds(ctx: AppContext, deps: NeedsDeps): { open(over?: Br
     page.show({ entering })
     try {
       let state = await signin.start('claude')
-      while (state.brand === 'claude' && ['opening', 'waiting', 'checking'].includes(state.phase)) {
+      const attempt = state.attempt
+      while (attempt && state.brand === 'claude' && ['opening', 'waiting', 'checking'].includes(state.phase)) {
         await new Promise((resolve) => setTimeout(resolve, 750))
-        state = signin.state()
+        state = signin.state(attempt)
       }
       await looking
       entering = false

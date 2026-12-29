@@ -147,10 +147,10 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     code: () => electronApp?.isPackaged && process.env.APPIMAGE && process.env.APPDIR && process.execPath.startsWith(`${process.env.APPDIR}/`) // not inherited from another AppImage
       ? { exec: process.env.APPIMAGE, script: 'app.asar/dist/blue-code/main.js', launcher: process.env.APPIMAGE }
       : { exec: process.execPath, script: path.join(ctx.assetsDir, '..', 'dist', 'blue-code', 'main.js'), launcher: electronApp?.isPackaged ? process.execPath : null }, eyes: createEyes(main.log), film: createFilm(), shrink: createShrink(), stage: createStage(main.log) })
-  main.handle('blue.signinState', () => blue.signin.state())
+  main.handle('blue.signinState', (id) => blue.signin.state(typeof id === 'string' ? id : undefined))
   main.handle('blue.signin', () => blue.signin.start('claude'))
-  main.handle('blue.signinCode', (code) => blue.signin.paste(typeof code === 'string' ? code : ''))
-  main.handle('blue.signinCancel', () => blue.signin.cancel())
+  main.handle('blue.signinCode', (id, code) => blue.signin.paste(typeof id === 'string' ? id : '', typeof code === 'string' ? code : ''))
+  main.handle('blue.signinCancel', (id) => blue.signin.cancel(typeof id === 'string' ? id : ''))
   const preview = installPreview(main, ctx.openExternal, () => view && !view.webContents.isDestroyed() ? view.webContents.getZoomFactor() : 1)
   const frameFile = path.join(userDataDir, 'workspace-frame.json')
   let where: FrameState['where'] = readJson(frameFile, 1000) === 'window' ? 'window' : 'inside'

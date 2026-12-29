@@ -30,12 +30,14 @@ case "$*" in
   *) exit 1 ;;
 esac`)
     let completed = 0
-    await login.start(brand, env, () => { completed++ })
+    const { attempt } = await login.start(brand, env, () => { completed++ })
+    assert.ok(attempt)
     assert.equal((await login.start('codex', env)).phase, 'failed')
     await until(t, () => login.state().phase === 'waiting')
-    assert.equal(login.state().url, 'https://platform.claude.com/authorize')
-    for (const bad of ['', 'a\nb', 'a\rb', 'x'.repeat(4097)]) assert.equal(login.paste(bad).phase, 'waiting')
-    assert.equal(login.paste('sample').phase, 'checking')
+    assert.deepEqual(login.state(), { phase: 'waiting', brand })
+    assert.ok(login.state(attempt).url === 'https://platform.claude.com/authorize')
+    for (const bad of ['', 'a\nb', 'a\rb', 'x'.repeat(4097)]) assert.equal(login.paste(attempt, bad).phase, 'waiting')
+    assert.equal(login.paste(attempt, 'sample').phase, 'checking')
     await until(t, () => login.state().phase === 'done')
     assert.equal(completed, 1)
     assert.equal(login.state().url, undefined)
@@ -48,11 +50,12 @@ echo 'https://claude.ai/authorize'
 IFS= read -r line
 echo "$line" >&2
 exit 1`)
-  await login.start('claude', env)
+  const { attempt } = await login.start('claude', env)
+  assert.ok(attempt)
   await until(t, () => login.state().phase === 'waiting')
-  login.paste('sample')
+  login.paste(attempt, 'sample')
   await until(t, () => login.state().phase === 'failed')
-  assert.ok(!JSON.stringify(login.state()).includes('sample'))
+  assert.ok(!JSON.stringify(login.state(attempt)).includes('sample'))
   assert.equal(existsSync(join(dir, 'checked')), false)
 })
 
@@ -75,28 +78,52 @@ test('Codex writes its link to stderr and checks the exit code of login status',
     'login status') exit 0 ;;
     *) exit 1 ;;
   esac`)
-  await login.start('codex', env)
+  const { attempt } = await login.start('codex', env)
+  assert.ok(attempt)
   await until(t, () => login.state().phase === 'waiting')
-  assert.equal(login.paste('sample').phase, 'waiting')
+  assert.equal(login.paste(attempt, 'sample').phase, 'waiting')
   writeFileSync(join(dir, 'ready'), '')
   await until(t, () => login.state().phase === 'done')
 })
 
+test('Codex and both status checks find a helper beside the launcher', { skip }, async t => {
+  const { login, dir, env } = standIn(t, 'exec blue-login-helper')
+  writeFileSync(join(dir, 'blue-login-helper'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+  await login.start('codex', env)
+  await until(t, () => login.state().phase === 'done')
+  assert.equal(await login.status('codex', env), true)
+})
+
 for (const end of ['cancel', 'dispose', 'timeout'] as const) {
-  test(`${end} stops the child and ignores its late exit`, { skip }, async t => {
-    const { login, env, dir } = standIn(t, 'echo $$ > "$CLAUDE_CONFIG_DIR/pid"\nexec sleep 30', end === 'timeout' ? 1000 : undefined)
-    await login.start('claude', env)
-    await until(t, () => existsSync(join(dir, 'pid')))
+  test(`${end} stops the sign-in program, and never the browser it opened`, { skip }, async t => {
+    const { login, env, dir } = standIn(t, `
+echo $$ > "$CLAUDE_CONFIG_DIR/pid"
+sh "$CLAUDE_CONFIG_DIR/program" auth login &
+sh "$CLAUDE_CONFIG_DIR/browser" 'https://claude.ai/oauth/authorize?login=1 login' &
+wait`, end === 'timeout' ? 1000 : undefined)
+    writeFileSync(join(dir, 'program'), 'trap "" TERM; echo $$ > "$CLAUDE_CONFIG_DIR/child"; while :; do sleep 0.1; done')
+    writeFileSync(join(dir, 'browser'), 'echo $$ > "$CLAUDE_CONFIG_DIR/window"; while [ -d "$CLAUDE_CONFIG_DIR" ]; do sleep 0.1; done')
+    const { attempt } = await login.start('claude', env)
+    assert.ok(attempt)
+    await until(t, () => ['child', 'window'].every((f) => existsSync(join(dir, f)) && !!readFileSync(join(dir, f), 'utf8')))
     const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'))
-    if (end !== 'timeout') login[end]()
+    const child = Number(readFileSync(join(dir, 'child'), 'utf8'))
+    if (end === 'cancel') login.cancel(attempt)
+    if (end === 'dispose') login.dispose()
     await until(t, () => {
-      try { process.kill(pid, 0); return false } catch { return true }
+      try { process.kill(pid, 0); return false } catch { /* The launcher exited. */ }
+      try {
+        process.kill(child, 0)
+        // A container's init may not reap the orphan right away.
+        return process.platform === 'linux' && /^State:\s+Z/m.test(readFileSync('/proc/' + child + '/status', 'utf8'))
+      } catch { return true }
     })
+    process.kill(Number(readFileSync(join(dir, 'window'), 'utf8')), 0)
     assert.equal(login.state().phase, end === 'timeout' ? 'failed' : 'idle')
   })
 }
 
-test('the socket resumes the failed conversation without permission to switch accounts', { skip }, t => rig(t, true, async r => {
+for (const finished of [false, true]) test(finished ? 'sign-in leaves a finished run alone' : 'the socket resumes the failed conversation without permission to switch accounts', { skip }, t => rig(t, true, async r => {
   const id = '3c38e808-1286-4701-add1-bfa49ce747ae'
   const dir = join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue')
   const file = join(r.box, 'stand-in')
@@ -117,15 +144,40 @@ esac`, { mode: 0o700 })
       })
     }).on('error', reject).end(body)
   })
+  if (finished) {
+    await until(t, async () => !(await r.tool('finish_run', { summary: 'Kész.' })).isError)
+    assert.equal((await r.state()).run!.state, 'finished')
+  }
   writeFileSync(join(dir, 'answer.json'), JSON.stringify({ hook_event_name: 'StopFailure', error: 'authentication_failed', session_id: id, transcript_path: join(dir, id + '.jsonl') }))
   writeFileSync(join(dir, 'activity'), 'done')
   await until(t, async () => (await r.state()).trouble === 'signin')
   const status = await call('/signin')
   assert.deepEqual(status.claude, { found: true, signedIn: true })
   assert.deepEqual(status.codex, { found: false, signedIn: false })
-  await call('/signin?agent=claude', '')
+  const first = (await call('/signin?agent=claude', '')).attempt
+  assert.ok(first)
+  assert.equal((await call('/signin/cancel?attempt=' + first, '')).phase, 'idle')
+  const { attempt } = await call('/signin?agent=claude', '')
+  assert.ok(attempt && first !== attempt)
   await until(t, async () => (await call('/signin?quick=1')).phase === 'waiting')
-  await call('/signin/code', 'sample')
+  for (const path of ['/signin', '/signin?quick=1', '/signin?attempt=' + attempt]) {
+    const shared = await call(path)
+    assert.ok(!shared.url && !shared.attempt && shared.phase === 'waiting')
+  }
+  assert.equal((await call('/signin?quick=1&attempt=' + first)).phase, 'failed')
+  for (const suffix of ['', '?attempt=' + first]) {
+    assert.equal((await call('/signin/code' + suffix, 'sample')).phase, 'failed')
+    assert.equal((await call('/signin/cancel' + suffix, '')).phase, 'failed')
+  }
+  const owner = await call('/signin?quick=1&attempt=' + attempt)
+  assert.ok(owner.url && !owner.attempt && owner.phase === 'waiting')
+  await call('/signin/code?attempt=' + attempt, 'sample')
+  if (finished) {
+    await until(t, async () => (await r.state()).run!.messages.some(m => m.text.includes('Újra bejelentkeztél')))
+    assert.equal(existsSync(join(r.box, 'again')), false)
+    assert.equal((await r.state()).run!.state, 'finished')
+    return
+  }
   await until(t, async () => !(await r.state()).trouble && existsSync(join(r.box, 'again')))
   const script = readFileSync(join(r.box, 'again'), 'utf8')
   assert.ok(script.includes('--resume ' + id) && !script.includes('--fork-session'))

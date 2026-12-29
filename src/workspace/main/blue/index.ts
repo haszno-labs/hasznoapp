@@ -702,7 +702,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     return null
   }
   function canResume(r: BlueRun, l: Live): boolean {
-    return moving === l && !disposed && !starting && run()?.id === r.id && blueRuns() && !!l.failed && turnEnded() === l.answeredAt
+    return moving === l && !disposed && !starting && run()?.id === r.id && run()?.state === 'running' && blueRuns() && !!l.failed && turnEnded() === l.answeredAt
   }
 
   async function changeAccount(r: BlueRun, trouble: Trouble, json: string, l: Live): Promise<boolean> {
@@ -753,7 +753,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     for (const file of kept) {
       try { rmSync(`${file}.previous`, { force: true }) } catch (err) { main.log('blue: previous turn', err) }
     }
-    if (moving !== l || disposed || run()?.id !== r.id || !blueRuns()) return true
+    if (moving !== l || disposed || run()?.id !== r.id || run()?.state !== 'running' || !blueRuns()) return true
     live.delete(BLUE_ID)
     liveOf(BLUE_ID).toldAt = began
     starts.delete(BLUE_ID)
@@ -4676,7 +4676,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         const signed = (): void => {
           if (!disposed && run()?.id === id) note('app', 'owner', 'Újra bejelentkeztél a Claude Code-ba.', 'message', { local: true })
         }
-        if (!l || moving || typingBlue || currentTrouble() !== 'signin' || r.credits || loginAccount() !== account) return signed()
+        if (r.state !== 'running' || !l || moving || typingBlue || currentTrouble() !== 'signin' || r.credits || loginAccount() !== account) return signed()
         moving = l
         const allowed = (): boolean => canResume(r, l) && currentTrouble() === 'signin' && loginAccount() === account && (!account || anyAccount())
         void hold(async () => {
@@ -4690,11 +4690,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
 
   const handlers = {
-    async signin(action: 'state' | 'quick' | 'cancel' | 'code' | 'claude' | 'console' | 'codex', code?: string): Promise<AgentLoginState> {
+    async signin(action: 'state' | 'quick' | 'cancel' | 'code' | 'claude' | 'console' | 'codex', attempt?: string, code?: string): Promise<AgentLoginState> {
       if (!saved.machine || disposed) throw new UserError('Ez most ki van kapcsolva a Haszno appban.')
-      if (action === 'quick') return signin.state()
-      if (action === 'cancel') return signin.cancel()
-      if (action === 'code') return signin.paste(code ?? '')
+      if (action === 'quick') return signin.state(attempt)
+      if (action === 'cancel') return signin.cancel(attempt ?? '')
+      if (action === 'code') return signin.paste(attempt ?? '', code ?? '')
       if (action !== 'state') return signin.start(action)
       const [claude, codex] = await Promise.all([signin.claudeStatus(), login.status('codex', teamEnv(process.env))])
       const info = (value: boolean | null) => ({ found: value !== null, signedIn: value === true })

@@ -1,8 +1,10 @@
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { delimiter, dirname } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentBrand, AgentLoginState } from '../../types'
 import { signedIn } from './other-account'
+import { killAdapter, spawnAdapter } from '../../../features/agent/acp'
 
 const hosts = new Set(['claude.ai', 'claude.com', 'platform.claude.com', 'console.anthropic.com', 'auth.openai.com'])
 const failed = (message: string): AgentLoginState => ({ phase: 'failed', message })
@@ -23,10 +25,26 @@ function browserLink(line: string): string | undefined {
   }
 }
 
+/** Ends the sign-in program and its launchers. A browser it opened is in the same process group and must stay: that is the owner's. */
+function endLogin(child: ChildProcessWithoutNullStreams): void {
+  if (process.platform === 'win32') return killAdapter(child)
+  if (!child.pid) return
+  try {
+    for (const line of execFileSync('ps', ['-A', '-o', 'pid=,pgid=,args='], { encoding: 'utf8', timeout: 3000, maxBuffer: 32 * 1024 * 1024 }).split('\n')) {
+      const [, pid, group, args = ''] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []
+      if (Number(group) !== child.pid || Number(pid) === child.pid || !/(?:^|\s)login(?:\s|$)/.test(args) || /https?:/.test(args)) continue
+      try { process.kill(Number(pid), 'SIGKILL') } catch { /* It has just ended. */ }
+    }
+  } catch { /* Without a list at least the program itself ends. */ }
+  child.kill('SIGKILL')
+}
+
+const withPath = (file: string, env: Env): Env => ({ ...env, PATH: dirname(file) + delimiter + (env.PATH ?? '') })
+
 function check(program: Program, file: string, env: Env, signal?: AbortSignal): Promise<boolean> {
   if (program === 'claude') return signedIn(file, env, signal)
   return new Promise(resolve => {
-    execFile(file, ['login', 'status'], { env, signal, timeout: 15_000, windowsHide: true }, err => resolve(!err))
+    execFile(file, ['login', 'status'], { env: withPath(file, env), signal, timeout: 15_000, windowsHide: true }, err => resolve(!err))
   })
 }
 
@@ -34,6 +52,13 @@ export function agentLogin(find: (program: Program) => Promise<string | null>, l
   let state: AgentLoginState = { phase: 'idle' }
   let active: Job | undefined
   let disposed = false
+  let attempt: string | undefined
+  const stale = (): AgentLoginState => failed('Ez a belépés már nem aktív.')
+
+  function poll(id?: string): AgentLoginState {
+    if (id === undefined) return { phase: state.phase, brand: state.brand }
+    return id === attempt ? state : stale()
+  }
 
   function finish(next: AgentLoginState): AgentLoginState {
     const job = active
@@ -41,7 +66,7 @@ export function agentLogin(find: (program: Program) => Promise<string | null>, l
     if (job) {
       clearTimeout(job.timer)
       job.abort.abort()
-      job.child?.kill('SIGKILL')
+      if (job.child) endLogin(job.child)
     }
     return state = next
   }
@@ -49,6 +74,7 @@ export function agentLogin(find: (program: Program) => Promise<string | null>, l
   async function start(brand: AgentBrand, env: Env, success?: () => void): Promise<AgentLoginState> {
     if (disposed || !['claude', 'console', 'codex'].includes(brand)) return failed('Nem indítható el a belépés.')
     if (active) return failed('Már folyamatban van egy belépés.')
+    const id = attempt = randomUUID()
     const program = brand === 'codex' ? 'codex' : 'claude'
     state = { phase: 'opening', brand }
     const job: Job = { abort: new AbortController(), timer: setTimeout(() => finish(failed('Lejárt a tíz perc. Próbáld újra.')), limit) }
@@ -56,10 +82,10 @@ export function agentLogin(find: (program: Program) => Promise<string | null>, l
     const fail = (): void => { if (active === job) finish(failed('Nem sikerült belépni. Próbáld újra.')) }
     try {
       const file = await find(program)
-      if (active !== job) return state
+      if (active !== job) return stale()
       if (!file) return finish(failed(program === 'claude' ? 'Nem találom a Claude Code-ot.' : 'Nem találom a Codexet.'))
       const args = brand === 'codex' ? ['login'] : ['auth', 'login', brand === 'console' ? '--console' : '--claudeai']
-      const child = job.child = spawn(file, args, { env: { ...env, PATH: dirname(file) + delimiter + (env.PATH ?? '') }, windowsHide: true })
+      const child = job.child = spawnAdapter(file, args, withPath(file, env))
       child.once('error', fail)
       child.stdin.on('error', fail)
       for (const stream of [child.stdout, child.stderr]) {
@@ -86,10 +112,12 @@ export function agentLogin(find: (program: Program) => Promise<string | null>, l
         success?.()
       })
     } catch { fail() }
+    if (active === job) return { ...state, attempt: id }
     return state
   }
 
-  function paste(code: string): AgentLoginState {
+  function paste(id: string, code: string): AgentLoginState {
+    if (!id || id !== attempt || !active) return stale()
     if (!active?.child || state.phase !== 'waiting' || state.brand === 'codex') return state
     if (typeof code !== 'string' || !/^[!-~]{1,4096}$/.test(code)) return { ...state, message: 'A kódot egy sorban másold be.' }
     state = { phase: 'checking', brand: state.brand }
@@ -102,8 +130,12 @@ export function agentLogin(find: (program: Program) => Promise<string | null>, l
     return file ? check(program, file, env) : null
   }
   return {
-    start, paste, status, state: () => state,
-    cancel: () => finish({ phase: 'idle' }),
+    start, paste, status, state: poll,
+    cancel(id: string) {
+      if (!id || id !== attempt || !active) return stale()
+      attempt = undefined
+      return finish({ phase: 'idle' })
+    },
     dispose() { disposed = true; finish({ phase: 'idle' }) }
   }
 }
