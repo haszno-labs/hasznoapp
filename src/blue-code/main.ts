@@ -623,7 +623,7 @@ async function submit(text: string): Promise<void> {
           else if (automatic) {
             const key = valid()
             if (!key) tellNote('A teszt hibát adott, de a munkamenet megváltozott. Nem küldtem el.')
-            else await ask('Projekt: ' + tilde(here) + '\nTe magad kódolj, ne delegálj. ' + draft, '/fix --auto', key)
+            else await ask('Projekt: ' + tilde(here) + '\nTe magad kódolj, ne delegálj. ' + draft, text, key)
           } else if (folderNow() === here && !watched && !editor.text() && !sending && !picture && !attaching) {
             editor.set(draft)
             tellNote('A teszt hibát adott. Ellenőrizd a naplót küldés előtt.')
