@@ -57,6 +57,8 @@ import { createMachine, hideSecrets, LEAVE_IT, notSure, NotTaken, PanelBusy, Pan
 import { AUTO_LOOK_MS, dangers } from './danger'
 import { repoOf } from './danger-rules'
 import { commandFolder, wholeCommand, type Shell } from './shells'
+import { inspect, projectFolder } from './inspect'
+import { INSPECT_TOOL } from './logic'
 import { onlyOwnersWords } from './memory'
 import { createOwner, type Taken } from './owner'
 import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
@@ -1071,6 +1073,29 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     asks = [...asks, ask]
     changed()
     main.notify('BLUE jóváhagyást kér', (ask.kind === 'message' ? `Üzenne neki: ${ask.to}` : ask.title).slice(0, 200))
+  }
+  // A local conversation may have no webshop. Never open the other machine tools on that account.
+  const mayInspect = (): boolean => saved.machine && !saved.looksOnly && run()?.shopOnly === false && !run()?.phone
+  let approved: { run: string; folder: string } | undefined
+  async function inspectProject(args: Record<string, unknown>): Promise<ToolResult> {
+    if (!mayInspect()) return refused('Project access requires a local conversation with computer access enabled.')
+    const r = open()
+    let folder: string
+    try { folder = projectFolder(args.folder) } catch { return refused('Give a real, visible project folder inside the home folder, not home itself.') }
+    if (approved?.run !== r.id || approved.folder !== folder) {
+      const title = 'Projekt olvasása'
+      return actOut({ action: 'inspect', title, why: 'BLUE a mappa tartalmából válaszolna.', risk: 'normal', details: [{ label: 'Mappa', value: folder }] }, title, async (_, __, holds) => {
+        if (!holds() || !mayInspect() || run()?.id !== r.id) throw new UserError(GONE)
+        approved = { run: r.id, folder }
+        return 'Call inspect_machine again for the approved folder.'
+      }, undefined, undefined, true)
+    }
+    if (!r.sawMachine) patch({ sawMachine: true })
+    const grant = approved
+    try {
+      const data = await inspect(folder, args.path, args.part)
+      return grant === approved && mayInspect() && run()?.id === r.id ? ok(data) : refused(GONE)
+    } catch { return refused('Cannot read this path. Use a visible directory or regular UTF-8 file up to 512 KiB inside the approved folder, without links.') }
   }
   async function machineCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const m = await machine()
@@ -2428,6 +2453,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   }
   function dropLater(): void {
     era++
+    approved = undefined
     if (!disposed) fixes?.drop()
     for (const timer of retries) clearTimeout(timer)
     retries.clear()
@@ -3394,6 +3420,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       case 'start_fix': return startFix(args)
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
+      case 'inspect_machine': return inspectProject(args)
       case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
         return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : TERMINAL_TOOLS.some((t) => t.name === name) ? terminalCall(name, args) : machineCall(name, args))
@@ -3739,7 +3766,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         }
         const r = run()
         mark(id, 'listed')
-        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID && mayLeaveShop() ? [...MACHINE_TOOLS, ...TERMINAL_TOOLS] : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))]
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID && mayInspect() ? [INSPECT_TOOL] : []), ...(id === BLUE_ID && mayLeaveShop() ? [...MACHINE_TOOLS, ...TERMINAL_TOOLS] : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))]
       },
       async call(id, name, args) {
         // From here its first message may go on (promptHook). An empty answer adds nothing to the message.

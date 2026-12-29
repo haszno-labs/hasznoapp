@@ -2,7 +2,7 @@
 // git is the real one, in the test's own folder.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -634,6 +634,24 @@ test('a pull request whose checks GitHub never started may be merged, and the qu
     }, { gh })
   } finally { rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
 })
+
+test('inspect_machine reads the approved folder only, even when automatic actions are on', { skip }, (t) => rig(t, true, async (r) => {
+  const folder = repo(r)
+  const inspect = (file = '') => r.tool('inspect_machine', { folder, path: file })
+  writeFileSync(path.join(folder, '.env'), 'private')
+  symlinkSync(path.join(home(r), 'blue'), path.join(folder, 'outside'))
+  assert.doesNotMatch(said(await inspect('a.txt')), /egy/)
+  const [ask] = await r.asks()
+  assert.equal(ask!.action, 'inspect')
+  await r.call('blue.answer', ask!.id, true)
+  const list = said(await inspect())
+  assert.match(list, /a\.txt/)
+  assert.doesNotMatch(list, /outside|\.env|\.git/)
+  assert.match(said(await inspect('a.txt')), /egy/)
+  for (const file of ['../blue/state.json', 'outside/state.json', '.env', '/etc/passwd']) assert.ok((await inspect(file)).isError)
+  await r.tool('inspect_machine', { folder: repo(r, 'other') })
+  assert.equal((await r.asks())[0]!.action, 'inspect')
+}))
 
 test('BLUE looks at all repositories at once, and its tools for them are there in the same runs as git_folder', () => {
   const names = MACHINE_TOOLS.map((x) => x.name)
