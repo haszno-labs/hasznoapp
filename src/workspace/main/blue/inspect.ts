@@ -6,6 +6,7 @@ import { commandFolder } from './shells'
 
 const hidden = /^(?:\.|node_modules$|credentials(?:\.|$)|secrets?(?:\.|$)|id_(?:rsa|ed25519))|\.(?:pem|key|p12|pfx|asar)$|[\p{Cc}\p{Cf}\\:]/iu
 const MAX = 512 * 1024, PAGE = 12000
+export const visibleProjectFile = (file: string): boolean => file.split('/').every((s) => !!s && !hidden.test(s))
 
 export function projectFolder(folder: unknown): string {
   if (typeof folder !== 'string' || /[\p{Cc}\p{Cf}]/u.test(folder) || hideSecrets(folder) !== folder) throw new Error()
@@ -19,7 +20,7 @@ export function projectFolder(folder: unknown): string {
 export async function inspect(root: string, file: unknown = '', part: unknown = 1) {
   if (typeof file !== 'string' || typeof part !== 'number' || !Number.isSafeInteger(part) || part < 1) throw new Error()
   const names = file === '' || file === '.' ? [] : file.split('/')
-  if (names.some((s) => !s || hidden.test(s))) throw new Error()
+  if (names.length && !visibleProjectFile(file)) throw new Error()
   const target = path.join(root, ...names)
   if (await realpath(target) !== target) throw new Error()
   const before = await lstat(target)

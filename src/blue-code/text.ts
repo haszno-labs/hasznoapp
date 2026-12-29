@@ -25,6 +25,18 @@ export const amber = ink([184, 106, 6], 130)
 /** Only for faults. */
 export const red = ink([229, 72, 77], 167)
 
+const added = ground([30, 58, 44], 22), removed = ground([71, 37, 39], 52)
+const plus = ink([163, 230, 172], 157), minus = ink([255, 180, 179], 217)
+/** Keep the sign and line number readable even without ANSI colours. */
+export function diffBand(row: string, add: boolean, columns: number): string {
+  if (COLOURS === 'none') return row
+  const full = row + ' '.repeat(Math.max(0, columns - width(row)))
+  return add ? added(plus(full)) : removed(minus(full))
+}
+
+export const diffCounts = (row: string): string => row.replace(/\(\+(\d+) ([-−])(\d+)\)/g,
+  (_, a, sign, b) => `(${teal('+' + a)} ${red(sign + b)})`)
+
 const SGR = /\x1b\[[\d;]*m/g
 /** What others wrote may hold escape sequences, signs that turn the direction of the writing, and ones nobody sees. */
 export const plain = (s: string): string => s.replace(/\r\n?/g, '\n').replace(/\t/g, '  ')

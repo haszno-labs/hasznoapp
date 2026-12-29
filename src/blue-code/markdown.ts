@@ -1,7 +1,7 @@
 // An answer as rows of a terminal, none wider than the window. It is read by the same reader as in the app; the text is plain() already,
 // so what steers the terminal comes from here only.
 import { parse, textOf, tokens, withNotes, type Align, type Block, type Inline } from '../workspace/renderer/blue/markdownTree'
-import { blue, bold, COLOURS, cyan, dim, italic, mauve, most, split, struck, teal, under, width, wrap } from './text'
+import { blue, bold, COLOURS, cyan, diffBand, dim, italic, most, split, struck, under, width, wrap } from './text'
 
 const BOLD = 1, ITALIC = 2, CODE = 4, LINK = 8, FAINT = 16, STRUCK = 32, TITLE = 64
 interface Cell { g: string; s: number }
@@ -66,7 +66,7 @@ function hard(line: Cell[], columns: number): Cell[][] {
 }
 function code(text: string, tag: string, columns: number): string[] {
   const lines = text.split('\n'), diff = /^(?:diff|patch)(?!\S)/i.test(tag) || (!tag && lines.some((l) => /^@@ .+ @@/.test(l)))
-  const paint = (l: string): ((s: string) => string) => /^(?:\+\+\+ |--- |diff |index )/.test(l) ? dim : l.startsWith('@@') ? cyan : l.startsWith('+') ? teal : l.startsWith('-') ? mauve : (s) => s
+  const paint = (l: string): ((s: string) => string) => /^(?:\+\+\+ |--- |diff |index )/.test(l) ? dim : l.startsWith('@@') ? cyan : /^[+-]/.test(l) ? (s) => diffBand(s, l[0] === '+', 0) : (s) => s
   let body: string[]
   if (diff) body = lines.flatMap((l) => hard(cells(l), columns - 2).map((r) => paint(l)(r.map((c) => c.g).join(''))))
   else {
