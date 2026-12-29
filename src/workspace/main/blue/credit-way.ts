@@ -114,6 +114,7 @@ const RENEW_AGAIN_MS = 5 * 60_000
 /** For BLUE, beside the accounts it could choose from. */
 export const CREDITS_TOLD = 'BLUE and the Claude agents you start run on the owner\'s Haszno credits. Leave out account and profile: with one of them that agent uses the owner\'s own Claude plan instead, and the owner is asked each time; so it is in a folder that has a cue profile. An agent that is open already goes on as it was started, on whichever of the two that was.'
 export const NOT_ON_CREDITS = 'The owner lets you work on Haszno credits, and the claude agents of a workflow would use the owner\'s own Claude plan. Leave out claude, so that they run on the free models, or use start_machine or propose_plan.'
+export const NO_CLOUD_ON_CREDITS = 'The owner lets you work on Haszno credits, and agents in the Claude cloud would use the owner\'s own Claude plan, so none can be started there. Use start_machine or propose_plan.'
 export { PAYS }
 /** Credits were switched on for another account than the one that is connected now: the owner says anew. */
 export const CHOOSE = 'BLUE eddig Haszno-kreditből dolgozott, de azóta másik fiók vagy kulcs van összekötve. Válaszd ki az appban, BLUE oldalán, hogy ezután kinek a Claude-jával dolgozzon.'

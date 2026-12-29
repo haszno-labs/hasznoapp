@@ -1127,7 +1127,8 @@ test('several pictures and what came beside them: a server that lacks any mix of
     takesFixes: (s) => !!s.takesFixes,
     files: (s) => !!s.takesFiles,
     terminal: (s) => s.permissions?.terminal !== undefined,
-    auto: (s) => !!s.takesAuto || s.permissions?.auto !== undefined
+    auto: (s) => !!s.takesAuto || s.permissions?.auto !== undefined,
+    cloud: (s) => !!s.takesCloud
   }
   const names = Object.keys(words)
   for (let mix = 0; mix < 2 ** names.length; mix++) {
@@ -1135,7 +1136,7 @@ test('several pictures and what came beside them: a server that lacks any mix of
     const t = rig()
     t.takesMorePictures = true
     t.takesFiles = true
-    t.more = { brain: { model: 'opus', effort: 'medium' }, takesAuto: true, takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true, auto: true } }
+    t.more = { brain: { model: 'opus', effort: 'medium' }, takesCloud: true, takesAuto: true, takesNoShop: true, takesStores: true, store, takesFixes: true, fixes: [{ action: 'site-1', state: 'merged', number: 7 }], permissions: { free: true, accounts: false, machine: true, words: false, terminal: true, auto: true } }
     t.messages = [{ ...sentOnes(...two), id: two[0]! }]
     const refuses = (s: Sent): boolean => !!s.body.state && lacks.some((n) => words[n]!(s.body.state!))
     t.respond = (s) => isPicture(s) ? new Response(null, { status: 204 }) : refuses(s) ? new Response('{}', { status: 400 }) : answer()

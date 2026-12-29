@@ -39,7 +39,7 @@ const named = (files: readonly string[], more: (n: number) => string): string =>
 /** A download that takes longer is given up, and the last one is used. */
 const FETCH_MS = 60_000
 /** The folder's own config could name a program for these, or send the download elsewhere. The owner's global config stays in force. */
-const STEERS = '^(core\\.(sshcommand|gitproxy|askpass)|credential\\..*|url\\..*|http\\..*|remote\\.origin\\.(uploadpack|vcs|proxy.*|promisor|partialclonefilter))$'
+export const STEERS = '^(core\\.(sshcommand|gitproxy|askpass)|credential\\..*|url\\..*|http\\..*|remote\\.origin\\.(uploadpack|vcs|proxy.*|promisor|partialclonefilter))$'
 
 /** The remote's default branch as a work tree of it knows it; null without one. */
 export async function mainOf(git: SafeGit, cwd: string): Promise<{ name: string; ref: string } | null> {

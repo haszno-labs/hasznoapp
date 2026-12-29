@@ -1,6 +1,6 @@
 // What waits for the owner's yes, pinned above the composer: one card at a time, so the buttons always belong to what is read.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, Bot, CirclePause, CircleStop, FolderOpen, GitMerge, ListChecks, PanelTopClose, Reply, Send, SquareTerminal, Store, Tag, TriangleAlert, Workflow } from 'lucide-react'
+import { ArrowDown, ArrowRight, Bot, CirclePause, CircleStop, Cloud, FolderOpen, GitMerge, ListChecks, PanelTopClose, Reply, Send, SquareTerminal, Store, Tag, TriangleAlert, Workflow } from 'lucide-react'
 import { afterYes, LOST, payerOf, WATCH } from '../../approvals'
 import type { BlueAsk, BlueMachineAsk, BluePlanStep } from '../../types'
 import { api } from '../api'
@@ -18,7 +18,7 @@ import { WorkflowPlan } from './Workflow'
 const COVERS = 'Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.'
 
 const SIGN: Record<BlueMachineAsk['action'], ReactNode> = {
-  edit: <FolderOpen />, inspect: <FolderOpen />, start: <Bot />, interrupt: <CircleStop />, choose: <Reply />, plan: <ListChecks />, workflow: <Workflow />, close: <PanelTopClose />, pause: <CirclePause />, merge: <GitMerge />, command: <SquareTerminal />
+  edit: <FolderOpen />, inspect: <FolderOpen />, start: <Bot />, interrupt: <CircleStop />, choose: <Reply />, plan: <ListChecks />, workflow: <Workflow />, cloud: <Cloud />, close: <PanelTopClose />, pause: <CirclePause />, merge: <GitMerge />, command: <SquareTerminal />
 }
 const signOf = (ask: BlueAsk): ReactNode => ask.kind === 'message' ? <Send /> : ask.kind === 'machine' ? SIGN[ask.action] : /pric/.test(ask.tool) ? <Tag /> : <Store />
 

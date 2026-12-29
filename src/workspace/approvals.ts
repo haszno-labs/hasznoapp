@@ -44,6 +44,7 @@ export function afterYes(ask: BlueAsk): string {
     const n = ask.phases?.reduce((sum, p) => sum + p.agents.length, 0) ?? 0
     return (ask.phases?.length ?? 0) > 1 ? `Ha igent mondasz, elindul az első fázis, utána magától a többi: összesen ${n} ügynök.` : `Ha igent mondasz, mind a ${n} ügynök elindul egyszerre.`
   }
+  if (ask.action === 'cloud') return `Ha igent mondasz, mind a ${ask.details.filter((d) => /^\d+\. /.test(d.label)).length} ügynök elindul a Claude felhőben, egyszerre legfeljebb kettő indul.`
   if (ask.action === 'start') return 'Ha igent mondasz, BLUE új ügynököt indít a gépeden az itt leírt feladattal.'
   if (ask.action === 'interrupt' && ask.title.startsWith(`${REFUSE}: `)) return 'Ha igent mondasz, BLUE elutasítja ezt az egy nyitott kérést: amit az ügynök kért, nem történik meg, amit eddig csinált, az megmarad.'
   if (ask.action === 'interrupt') return 'Ha igent mondasz, BLUE megállítja, amit a másik ügynök most csinál.'

@@ -47,7 +47,7 @@ test('plain work goes on without it', () => {
 test('only what can be undone goes without a card', () => {
   const details = [{ label: 'Név', value: 'kosár' }, { label: 'Feladat', value: 'Javítsd a gombot' }]
   for (const action of ['start', 'interrupt', 'pause', 'close'] as const) assert.equal(mayGoFree({ action, details }), true, action)
-  for (const action of ['choose', 'plan', 'workflow', 'merge', 'command'] as const) assert.equal(mayGoFree({ action, details }), false, action)
+  for (const action of ['choose', 'plan', 'workflow', 'cloud', 'merge', 'command'] as const) assert.equal(mayGoFree({ action, details }), false, action)
   assert.equal(mayGoFree({ action: 'something new' as 'start', details }), false)
   assert.equal(mayGoFree({ action: 'start', details }, true), false)
   assert.equal(mayGoFree({ action: 'start', details: [{ label: 'Feladat', value: 'Javítsd, aztán pushold' }] }), false)

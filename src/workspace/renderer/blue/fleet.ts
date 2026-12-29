@@ -10,7 +10,7 @@ export const groupOf = (state: string): Group => state === 'question' || state =
 
 const WORD: Record<string, string> = {
   question: 'Kérdez', permission: 'Engedélyt kér', working: 'Dolgozik', running: 'Dolgozik', queued: 'Sorban áll', idle: 'Tétlen', done: 'Végzett',
-  failed: 'Nem sikerült', timeout: 'Lejárt az ideje', stopped: 'Leállt', 'no-memory': 'Nem volt elég memória', denied: 'Elutasítva',
+  failed: 'Nem sikerült', lost: 'Nem jött eredmény', timeout: 'Lejárt az ideje', stopped: 'Leállt', 'no-memory': 'Nem volt elég memória', denied: 'Elutasítva',
   'check-failed': 'Az ellenőrzés elbukott', 'no-shots': 'Nem készült kép'
 }
 export const stateWord = (state: string): string => WORD[state] ?? 'Nem látszik'
@@ -26,6 +26,7 @@ export const titleOf = (row: BlueMachineRow): string => row.title.replace(/^[^\p
 
 export const metaOf = (row: BlueMachineRow): string => [
   PROGRAM[row.kind],
+  row.cloud && 'a Claude felhőben',
   row.account && `fiók: ${row.account}`,
   row.repo ? `${row.repo}${row.branch ? ` / ${row.branch}` : ''}` : row.where,
   row.changed > 0 && `${row.changed} módosított fájl`,

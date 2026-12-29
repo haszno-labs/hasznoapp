@@ -21,8 +21,9 @@ type Earlier = 'idle' | 'loading' | 'failed'
 export interface Talk { /** undefined: not looked yet. null: only the screen can be read. */ chat: BlueChat | null | undefined; earlier: Earlier; load: () => void; /** The reader is at the newest lines. */ atEnd: RefObject<boolean> }
 
 /** An agent's conversation, looked at again every 3 seconds; a worker of a swarm has none. */
-export function useTalk({ id, kind }: BlueMachineRow): Talk {
-  const [chat, setChat] = useState<Talk['chat']>(kind === 'worker' ? null : undefined)
+export function useTalk({ id, kind, cloud }: BlueMachineRow): Talk {
+  const none = kind === 'worker' || !!cloud
+  const [chat, setChat] = useState<Talk['chat']>(none ? null : undefined)
   const [earlier, setEarlier] = useState<Earlier>('idle')
   const atEnd = useRef(true), latest = useRef(chat), open = useRef(true), loading = useRef(false)
   const put = useCallback((next: Talk['chat']): void => { latest.current = next; if (open.current) setChat(next) }, [])
@@ -34,7 +35,7 @@ export function useTalk({ id, kind }: BlueMachineRow): Talk {
     if (next.source === 'screen') return miss()
     missed.current = 0
     put(joined(latest.current ?? null, next, atEnd.current))
-  }, miss), kind === 'worker' ? null : 3000)
+  }, miss), none ? null : 3000)
   const load = useCallback((): void => {
     if (loading.current) return
     loading.current = true

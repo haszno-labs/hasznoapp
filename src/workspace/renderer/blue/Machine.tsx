@@ -257,11 +257,11 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
   const screen = useRef<HTMLPreElement>(null)
   /** The newest lines are followed until the owner scrolls up. */
   const follow = useRef(true)
-  const panel = row.kind !== 'worker'
+  const panel = row.kind !== 'worker' && !row.cloud
   const permission = row.state === 'permission'
   /** It has ended with a question in its own words: that is answered with a message. A list to choose from is a 'permission', and there an Enter would be the answer. */
   const question = row.state === 'question'
-  const writable = !permission && (panel || row.state === 'running')
+  const writable = !permission && !row.cloud && (panel || row.state === 'running')
   const title = titleOf(row)
   const talk = useTalk(row)
   /** What is open in the conversation; it stays while the terminal is looked at. */
@@ -298,11 +298,15 @@ function Detail({ row, drafts, onClose, onError }: { row: BlueMachineRow; drafts
     {readError && <p role="alert" className="shrink-0 text-xs text-destructive">{readError}</p>}
     {permission && (choice ? <section aria-label="Engedélyt kér" className="shrink-0 rounded-2xl bg-card px-3 py-3 ring-1 ring-identity/60"><Permission key={choice.id} agent={row.id} choice={choice} onError={onError} /></section>
       : <p className="shrink-0 rounded-2xl bg-card px-4 py-3 ring-1 ring-identity/60">{!panel || choice === undefined ? 'Engedélyt kér.' : 'Engedélyt kér, de a teljes kérdés innen nem olvasható biztosan. Nyisd meg a terminálban, és ott dönts.'}</p>)}
-    {(panel || row.state === 'working') && <div className="flex shrink-0 flex-wrap gap-2">
+    {!row.cloud && (panel || row.state === 'working') && <div className="flex shrink-0 flex-wrap gap-2">
       {panel && show}
       {panel && row.state === 'working' && <Btn disabled={stopping} onClick={stop}><Square aria-hidden />Megállítás</Btn>}
     </div>}
-    {!panel && <p className="shrink-0 text-xs text-muted-foreground">Ez egy raj egyik munkása, nincs saját panelje.</p>}
+    {row.cloud && <div className="flex shrink-0 flex-wrap items-center gap-2">
+      {(row.state === 'working' || row.state === 'queued') && <Btn disabled={stopping} onClick={stop}><Square aria-hidden />Megállítás</Btn>}
+      {row.cloud.link && <a href={row.cloud.link} target="_blank" rel="noreferrer" className="text-identity-fg underline underline-offset-2">Megnyitás a claude.ai-on</a>}
+    </div>}
+    {row.kind === 'worker' && <p className="shrink-0 text-xs text-muted-foreground">Ez egy raj egyik munkása, nincs saját panelje.</p>}
     <p role="status" className={cx('shrink-0 px-1 text-xs text-muted-foreground', !note && 'sr-only')}>{note}</p>
     {writable && <Composer label="Üzenj neki" send="Küldés" value={text} onChange={setText} onSend={send} disabled={false} blocked={sending || !text.trim()} rows={1} placeholder={question ? 'Válaszolj neki' : 'Üzenj neki'} commands={row.kind === 'claude' ? () => api.blue.commands(row.id) : undefined} />}
   </>
