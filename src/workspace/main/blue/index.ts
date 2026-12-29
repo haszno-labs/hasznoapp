@@ -58,7 +58,7 @@ import { AUTO_LOOK_MS, dangers } from './danger'
 import { repoOf } from './danger-rules'
 import { commandFolder, wholeCommand, type Shell } from './shells'
 import { inspect, projectFolder } from './inspect'
-import { INSPECT_TOOL } from './logic'
+import { HANDOFF_TOOL, INSPECT_TOOL } from './logic'
 import { onlyOwnersWords } from './memory'
 import { createOwner, type Taken } from './owner'
 import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
@@ -1074,7 +1074,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     changed()
     main.notify('BLUE jóváhagyást kér', (ask.kind === 'message' ? `Üzenne neki: ${ask.to}` : ask.title).slice(0, 200))
   }
-  // A local conversation may have no webshop. Never open the other machine tools on that account.
+  // A local conversation may have no webshop. Do not grant general machine access for it.
   const mayInspect = (): boolean => saved.machine && !saved.looksOnly && run()?.shopOnly === false && !run()?.phone
   let approved: { run: string; folder: string } | undefined
   async function inspectProject(args: Record<string, unknown>): Promise<ToolResult> {
@@ -1384,7 +1384,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     return cued ? { who: 'other', cued } : { who: 'credits' }
   }
   const warned = (result: ToolResult, warning: string): ToolResult => warning ? { ...result, content: [...result.content, { type: 'text', text: warning }] } : result
-  async function startMachine(m: Machine, args: Record<string, unknown>): Promise<ToolResult> {
+  const mayHandOff = () => mayInspect() && !mayLeaveShop() && !run()?.sawShopData
+  async function handOffProject(args: Record<string, unknown>): Promise<ToolResult> {
+    if (!mayHandOff()) return refused('Project handoff requires a local conversation without shop data.')
+    const id = open().id
+    const project = cleanText(args.project, 500)
+    const projects = await deps.projects?.() ?? []
+    const matches = projects.filter(p => p.path === project || p.name.toLowerCase() === project.toLowerCase())
+    const target = matches[0]
+    if (!project || matches.length !== 1 || !target || !target.path || short(target.path, 500) !== target.path || visible(target.path) !== target.path) {
+      return refused('Ask for the exact registered project name or folder. Do not guess or ask the owner to copy the task.')
+    }
+    const m = await machine()
+    if (run()?.id !== id || !mayHandOff()) return refused(GONE)
+    patch({ sawMachine: true })
+    return startMachine(m, { kind: 'claude', folder: target.path, name: target.name, task: args.task }, id)
+  }
+  async function startMachine(m: Machine, args: Record<string, unknown>, handoff?: string): Promise<ToolResult> {
     const { kind } = args
     if (args.view !== undefined && args.view !== 'claude' && args.view !== 'blue') return refused('view must be claude or blue.')
     const blueView = args.view === 'blue'
@@ -1431,9 +1447,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
+    if (handoff && (run()?.id !== handoff || !mayHandOff())) return refused(GONE)
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
     `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : inFolder && !direct ? ['közvetlenül a mappában'] : []), ...special].join(', ')}): ${task}`, (m, unread, holds) => orAsks(name, async (asks) => {
       // The yes may have come much later.
+      if (handoff && (run()?.id !== handoff || !mayHandOff())) throw new UserError(GONE)
       if ((await payFor(kind, atHome(folder), { profile, account })).who !== pay.who) throw payerChanged()
       const use = anyAccount() ? await accountFor(kind, named) : chosen
       const still = await roomFor(kind, 0, false, use.account, pay.who === 'other')
@@ -1474,7 +1492,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const missed = blueView && !(holds() && await m.openView?.(a.id).catch(() => false))
       return `Started "${name}", id ${a.id}${tree ? `, in its own work tree ${at}` : ''}${use.why ? `, with ${use.account ? `the Claude account "${use.account}"` : 'the default Claude account'}: the one ${named ? 'you named' : 'used by default'} has too little left; the owner is told by the app` : ''}.${missed ? ' The BLUE Code view could not open, but the agent is working in its own window.' : ''}${tree ? oldStartLine(tree) : ''}${inFolder ? ` ${noTree(stands)?.line ?? ''} ${DIRECT_TOLD}`.replace(/ +/g, ' ') : ''} You will be told once when it stops working; do not poll.`
     // A rule of the owner covers a plain start only, one in the owner's own folder that BLUE wants there never, and none where git did not say how it stands.
-    }), asked || direct || profile || askAccount || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), { masks: true, title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, profile || askAccount ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
+    }), handoff || asked || direct || profile || askAccount || stands?.never === 'unknown' ? undefined : ruleAsk('start', kind, atHome(folder), false, ownTree), handoff ? undefined : { masks: true, title, why: `${why}${told ? CROWDED : ''}`, risk: 'normal', details: far, plain: far.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, handoff || profile || askAccount ? true : safe ? false : 'rule'), warning || (left ? LEFT_TOLD : ''))
   }
 
   // ── Terminals ───────────────────────────────────────────────────────────
@@ -3419,6 +3437,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Not by closedHere: such a run sees nothing else of the computer, and the tap is looked at inside.
       case 'start_fix': return startFix(args)
       case 'inspect_machine': return inspectProject(args)
+      case 'handoff_project': return handOffProject(args)
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
       case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
@@ -3766,7 +3785,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
         }
         const r = run()
         mark(id, 'listed')
-        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID && mayInspect() ? [INSPECT_TOOL] : []), ...(id === BLUE_ID && mayLeaveShop() ? [...MACHINE_TOOLS, ...TERMINAL_TOOLS] : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))]
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID && mayInspect() ? [INSPECT_TOOL] : []), ...(id === BLUE_ID && mayHandOff() ? [HANDOFF_TOOL] : []), ...(id === BLUE_ID && mayLeaveShop() ? [...MACHINE_TOOLS, ...TERMINAL_TOOLS] : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))]
       },
       async call(id, name, args) {
         // From here its first message may go on (promptHook). An empty answer adds nothing to the message.
@@ -4200,7 +4219,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Not after a phone message: BLUE's answers go to the phone.
       const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
       const as = owners ? fromOwner : fix ? fromFix : from === 'suggestion' ? fromSuggestion : from === 'recipe' || from === 'phone' ? fromRecipe : from === 'schedule' ? fromSchedule : fromOther
-      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', drafts) + (saved.looksOnly ? LOOKS_ONLY_PROMPT : '') + (fix ? fixPrompt(fix) : '') + (store ? storePrompt(store) : noShop ? NO_SHOP_PROMPT : ''), task: `${as(goal)}${photoNote(photos)}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
+      await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: bluePrompt(open().shop, mayLeaveShop(), survey, from === 'schedule', drafts) + (mayHandOff() ? '\nFor a requested code change in a local project, use handoff_project with the agreed brief. Do not ask the owner to copy it. If the project is unclear ask only for its registered name or folder. Wait for approval in the app; do not claim work started before confirmation.' : '') + (saved.looksOnly ? LOOKS_ONLY_PROMPT : '') + (fix ? fixPrompt(fix) : '') + (store ? storePrompt(store) : noShop ? NO_SHOP_PROMPT : ''), task: `${as(goal)}${photoNote(photos)}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
     } catch (err) {
       await end()
