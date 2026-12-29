@@ -41,14 +41,22 @@ async function fail(r: Rig, error: string, words = '', home = '.claude'): Promis
   return dir
 }
 
+test('without the owner\'s switch the conversation stays where it is', { skip }, (t) => rig(t, true, async (r) => {
+  claude(r, 'claude4')
+  await fail(r, 'authentication_failed')
+  await until(t, async () => (await told(r)).some((m) => m.includes('megállt')))
+  assert.deepEqual([(await r.state()).run!.claude, existsSync(path.join(r.box, 'again'))], [undefined, false])
+}))
+
 test('BLUE whose account is signed out goes on with the same conversation on another one, and then on the next', { skip }, (t) => rig(t, true, async (r) => {
   r.knobs.accountUse = { claude5: 10, claude6: 1 }
+  await r.call('blue.machineAccounts', true)
   claude(r, 'claude5', 'claude4')
   const dir = await fail(r, 'authentication_failed')
   await until(t, async () => (await r.state()).run!.claude === 'claude5')
   const script = readFileSync(path.join(r.box, 'again'), 'utf8')
   assert.match(script, /CLAUDE_CONFIG_DIR='[^']*\/\.claude-accounts\/claude5'\nexport CLAUDE_CONFIG_DIR\n/)
-  assert.ok(script.includes(`--resume ${ID}`))
+  assert.ok(script.includes(`--resume ${ID} --fork-session`))
   assert.equal(readFileSync(path.join(r.box, '.claude-accounts', 'claude5', 'projects', '-work', `${ID}.jsonl`), 'utf8'), 'beszélgetés')
   assert.equal(existsSync(path.join(dir, 'answer.json')), false)
   assert.equal((await told(r)).filter((m) => m.includes('megállt')).length, 0)

@@ -544,7 +544,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   /** null: the account the app itself runs with. */
   const accountHome = (name: string | null | undefined): string | null => name ? path.join(accountsDir(teamEnv(process.env)), name) : null
   const claudeEnv = (name: string | null | undefined): Record<string, string> => { const home = accountHome(name); return { ...teamEnv(process.env), ...(home ? { CLAUDE_CONFIG_DIR: home } : {}) } }
-  const insteadNow = (): string | null => (resting.get(DEFAULT) ?? 0) > now() ? instead : null
+  const insteadNow = (): string | null => anyAccount() && (resting.get(DEFAULT) ?? 0) > now() ? instead : null
   async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
     const mine = saved.run?.id, claude = await deps.find('claude'), version = claude === null ? '' : await versionOf(claude), tells = knowsFailure(version)
     // BLUE begins on what the switch says; its workers go on with what the conversation began on.
@@ -690,7 +690,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   async function changeAccount(r: BlueRun, trouble: Trouble, json: string): Promise<boolean> {
     const from = r.claude ?? DEFAULT, talk = talkOf(json), claude = await deps.find('claude')
     resting.set(from, now() + RESTS_MS)
-    if (!talk || !claude) return false
+    if (!talk || !claude || !anyAccount()) return false
     const to = await nextAccount(r, trouble, claude)
     if (to === null) return false
     const dir = dirOf(r.id, BLUE_ID), home = accountHome(to) ?? teamEnv(process.env).CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude')
@@ -702,7 +702,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     // retryStart begins with the first task.
     if (!existsSync(path.join(dir, 'first.txt'))) copyFileSync(path.join(dir, 'task.txt'), path.join(dir, 'first.txt'))
     put('task.txt', noFiles(fromApp('Az eddigi Claude-fiók kiesett, ezért ugyanezt a beszélgetést egy másikkal folytatod. Az utolsó köröd félbeszakadt: válaszolj a tulajdonos utolsó üzenetére, és fejezd be, ami félbemaradt. Ami már kész, azt ne csináld meg újra; ha nem biztos, hogy megtörtént, előbb nézd meg.')))
-    put('start.sh', launchScript({ claude, dir, name: 'BLUE', flags: [...brainFlags(r.brain ?? saved.brain, version), '--resume', talk.id], before: accountLines(accountHome(to)) }))
+    put('start.sh', launchScript({ claude, dir, name: 'BLUE', flags: [...brainFlags(r.brain ?? saved.brain, version), '--resume', talk.id, '--fork-session'], before: accountLines(accountHome(to)) }))
     // Of the turn that failed. Left here, it would be read as the end of the next one.
     for (const f of ['activity', 'answer.json', 'status.json', 'ready', 'listed', 'toolless']) rmSync(path.join(dir, f), { force: true })
     await panels.again(pane, { cwd: work, script: path.join(dir, 'start.sh') })
@@ -740,7 +740,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       // Known already before the app was started again, or the same once more with nothing between.
       if (r.messages.some((m, i) => m.from === 'app' && m.text === error && (i === r.messages.length - 1 || Date.parse(m.at) >= Math.floor(at)))) return
       const stopped = (): void => { note('app', 'owner', error, 'message', { local: false }); main.notify('BLUE megállt', error) }
-      if (!trouble || !l.failed) return stopped()
+      // The conversation goes to another login only while the owner allows it.
+      if (!trouble || !l.failed || !anyAccount()) return stopped()
       moving = true
       void hold(() => changeAccount(r, trouble!, json)).catch((err) => { main.log('blue: other account', err); return false }).then((gone) => { if (!gone && run()?.id === r.id) stopped() }).finally(() => { moving = false; changed() })
       return

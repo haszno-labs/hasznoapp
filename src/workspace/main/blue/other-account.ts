@@ -1,6 +1,7 @@
 // When the Claude account BLUE works with is signed out or its plan is used up, BLUE goes on with another one of the owner's accounts
 // on this computer: the same conversation, from where it stopped. Which account is signed in is asked of Claude Code itself; no login
-// is read here.
+// is read here. Only while the owner's switch „Másik Claude-fiókodat is használhatja” is on: what was said goes to the other login too.
+// Claude Code itself goes on under another login only with a copy of the conversation (--fork-session).
 import { execFile } from 'node:child_process'
 import { copyFile, mkdir } from 'node:fs/promises'
 import * as path from 'node:path'

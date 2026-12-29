@@ -171,7 +171,8 @@ function MachineSwitch({ state, onError }: { state: BlueState; onError: OnError 
           { warn: true, text: 'Az ügynökök parancsokat is futtathatnak a gépeden, és törlés előtt is csak a legsúlyosabb esetekben állnak meg (adatbázis, kulcs, rendszer, másik gép, a git előélete). A Claude Code-ügynökök akkor is kérdeznek, mielőtt curl, wget, scp vagy rsync paranccsal adatot küldenének ki a gépedről; a sima git push és amit egy saját program küld, nem tartozik ide. BLUE pedig idegen szöveget is olvas a weboldaladról, ezért csak akkor engedd, ha megbízol benne.' }]}
         on={state.machineFree} onChange={(on) => on ? setSure(true) : set(true, false)} />
       <Setting icon={<ClaudeLogo />} name="Másik Claude-fiókodat is használhatja kérdezés nélkül" line="Ha az alapértelmezett Claude-fiókod kerete fogytán van, BLUE az új ügynököt egy másik fiókoddal indítja, amelyikkel ezen a gépen az authmuxban már be vagy jelentkezve."
-        points={['A fiók miatt nem kérdez, a beszélgetésben megírja, melyikre váltott és miért.',
+        points={['Ha BLUE saját fiókja kijelentkezik, vagy elfogy a kerete, BLUE is átvált egy másikra, és ott folytatja a beszélgetést. Az eddigi beszélgetést ilyenkor a másik fiók is megkapja.',
+          'A fiók miatt nem kérdez, a beszélgetésben megírja, melyikre váltott és miért.',
           state.machineFree
             ? 'A „Kérdezés nélkül irányíthat” is be van kapcsolva, így az ügynök indítását sem kell jóváhagynod. Tervnél, más cue-profilnál, telefonos üzenet és bolti adat után továbbra is kérdez.'
             : 'Az ügynök indítását így is te hagyod jóvá. Ha azt sem szeretnéd, kapcsold be fent a „Kérdezés nélkül irányíthat” kapcsolót is.',

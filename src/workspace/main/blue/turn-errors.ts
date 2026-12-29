@@ -41,7 +41,7 @@ export function turnError(json: string): string | null {
       ? `BLUE megállt, mert elfogyott a Claude-előfizetésed kerete. A Claude Code üzenete: „${said}”. Ha a keret megújult, és nem folytatja magától, írj neki újra.`
       : `BLUE megállt, mert a Claude most túl sok kérést kap.${AGAIN}`
     case 'overloaded': case 'server_error': return `BLUE megállt, mert a Claude most nem elérhető.${AGAIN}`
-    case 'authentication_failed': case 'oauth_org_not_allowed': return 'BLUE megállt, mert a gépeden a Claude Code nincs bejelentkezve. Jelentkezz be a gépnél (claude, majd /login), aztán írj neki újra.'
+    case 'authentication_failed': case 'oauth_org_not_allowed': return 'BLUE megállt, mert a gépeden a Claude Code nincs bejelentkezve. Jelentkezz be a gépnél (claude, majd /login), aztán írj neki újra. Ha van másik belépett Claude-fiókod, a „Másik Claude-fiókodat is használhatja” kapcsolóval BLUE magától átvált rá.'
     case 'billing_error': return 'BLUE megállt, mert a Claude-fiókoddal fizetési gond van. Nézd meg a Claude-fiókodban, aztán írj neki újra.'
     default: return `BLUE hiba miatt megállt.${AGAIN}`
   }
