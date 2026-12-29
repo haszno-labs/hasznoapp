@@ -13,7 +13,7 @@ import { badge } from './brand'
 import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
 import { allOf, createCounter, follow, shownAt } from './counter'
 import { createEditor, createKeys, type Key } from './editor'
-import { closingRow, swarmRows, swarms, useRows } from './swarm'
+import { agentSummary, closingRow, swarmRows, swarms, useRows } from './swarm'
 import { changeRows, changesIn, pullIn, pullRows } from './changes'
 import { askedFile, fileRows, filesFor, filesIn, named, withoutSigns } from './files'
 import { brainFrom, brainRows } from './model'
@@ -252,8 +252,7 @@ function draw(): void {
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length
     above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing].slice(-rest) : []), ...asks, ...work]
     if (watched && left - above.length > 3) above.push('', ...(agent ? watched.rows === undefined ? [] : followRows(agent, watched.rows, cols, left - above.length - 2) : [dim(fit(`${watched.name} most nem látszik a gépen.`, cols))]))
-    const agents = watched ? [] : swarms(shown) ? swarmRows(shown, cols, Math.min(left - above.length - 2, 16), now) : agentRows(screen, cols, Math.min(left - above.length - 2, 10))
-    if (agents.length) above.push('', ...agents)
+    if (!watched && left > above.length) above.push(...agentSummary(shown, cols))
   } else if (left > 1) above = passing
   if (framed && left > above.length) above.push('')
   const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : watched ? `Írj neki: ${watched.name}` : next.length && !sending ? offered(next[0]!, boxRoom(cols, framed) - 1) : placeholder(screen), away)
@@ -491,7 +490,11 @@ async function submit(text: string): Promise<void> {
     case 'exit': case 'quit': return bye()
     case 'clear': out.write('\x1b[2J\x1b[3J\x1b[H'); live = []; cursor = 0; afterStep = false; break
     case 'stop': return stop()
-    case 'status': case 'agents': if (screen?.agents.length) say('', ...agentRows(screen, columns() - 1, 1000)); else tellNote('Most egy ügynök sincs nyitva.'); break
+    case 'status': case 'agents':
+      if (screen && swarms(screen)) say('', ...swarmRows(screen, columns() - 1, 1000, Date.now()))
+      if (screen?.agents.length) say('', ...agentRows(screen, columns() - 1, 1000))
+      else if (!screen || !swarms(screen)) tellNote('Most egy ügynök sincs nyitva.')
+      break
     case 'agent': if (n !== null) await followAgent(n); else tellNote('Így: /agent 2 vagy Alt+2. Alt+0: vissza BLUE-hoz.'); break
     case 'valtozasok': case 'diff': if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
     case 'korabbi': case 'resume': case 'history': await earlier(rest); break

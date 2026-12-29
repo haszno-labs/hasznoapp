@@ -32,6 +32,22 @@ const others = (s: CodeScreen, swarm: CodeSwarm): CodeScreen['agents'] => s.agen
 
 /** Whether there is a team to show: somebody beside BLUE, until the run is over and nobody is at work any more. */
 export const swarms = (s: CodeScreen): boolean => !!s.swarm && s.swarm.workers.length > 1 && (s.state === 'running' || s.state === 'waiting' || s.swarm.workers.some((w) => w.state === 'working' || w.state === 'waiting'))
+/** Keep the live list to one line. A worker with its own panel also occurs in agents. */
+export function agentSummary(s: CodeScreen, columns: number): string[] {
+  const swarm = swarms(s) ? s.swarm : null
+  const states = swarm
+    ? [...others(s, swarm), ...swarm.workers.slice(1).filter(w => !over(w))]
+    : s.agents
+  if (!states.length) return []
+  const count = (state: CodeWorker['state']) => states.filter(a => a.state === state).length
+  const parts = (['waiting', 'working', 'queued', 'idle'] as const).flatMap(state => {
+    const n = count(state)
+    return n ? [`${n} ${WORD[state]}`] : []
+  })
+  const line = [`Ügynökök: ${states.length}`, ...parts, '/agents'].join(' · ')
+  return [(count('waiting') ? amber : dim)(fit(line, columns))]
+}
+
 /** The team as a tree. most: how many rows there are. With fewer than it needs, first the helpers that are over become a number, then what each
  *  does goes into its own row, then those give way that are not at work: the ones that ended first before the others. */
 export function swarmRows(s: CodeScreen, columns: number, most: number, now: number): string[] {

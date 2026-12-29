@@ -885,6 +885,30 @@ test('BLUE gets the owner\'s projects by name and folder', { skip }, (t) => rig(
   assert.deepEqual(projects, [{ name: 'opus-5.6', folder: '/home/teszt/trading/opus-5.6' }])
 }))
 
+test('BLUE Code can hand off a project without a shop, only after an explicit approval', { skip }, (t) => rig(t, true, async (r) => {
+  await r.call('blue.stop')
+  r.knobs.shop = async () => { throw new Error('no webshop') }
+  r.knobs.projects = [{ name: 'Haszno app', path: START.folder }]
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  assert.equal((await terminal(r, 'POST', '/ask', 'Javítsd a Haszno appot')).code, 200)
+  assert.equal((await r.state()).run!.shop, null)
+  assert.equal((await r.tool('list_machine')).isError, true)
+  assert.equal((await r.tool('start_machine', START)).isError, true)
+  const hand = (project: string) => r.tool('handoff_project', { project, task: 'Javítsd a gombot' })
+  assert.equal((await hand('nincs')).isError, true)
+  r.knobs.projects.push({ name: 'Haszno app', path: '/tmp/other' })
+  assert.equal((await hand('Haszno app')).isError, true)
+  assert.equal((await r.asks()).length, 0)
+  r.knobs.projects.pop()
+  assert.equal((await hand('Haszno app')).isError, undefined)
+  const [ask] = await r.asks()
+  assert.equal(ask!.action, 'start')
+  assert.equal(r.did('open').length, 0)
+  await r.call('blue.answer', ask!.id, true)
+  await until(t, () => r.did('open').length === 1)
+  assert.match(JSON.stringify(r.did('open')), /Javítsd a gombot/)
+}))
+
 test('a run started from the phone without a webshop reaches the computer too, only with the switch', { skip }, (t) => rig(t, true, async (r) => {
   await r.call('blue.machinePhone', true)
   await r.call('blue.stop')

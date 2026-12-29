@@ -12,7 +12,7 @@ import { helpRows, keyRows, lacking, matching, menuRows } from './commands'
 import { createEditor, createKeys, type Key } from './editor'
 import { markdown } from './markdown'
 import { followRows, placeOf } from './panel'
-import { closingRow, swarmRows, swarms, useRows } from './swarm'
+import { agentSummary, closingRow, swarmRows, swarms, useRows } from './swarm'
 import { tokens as appTokens } from '../workspace/spent'
 import { digits, fit, plain, tokens, width, wrap } from './text'
 import { agentRows, askRows, boxRoom, fault, head, inputBox, itemsOf, note, paper, settled, statusRow, withFolder, workRow } from './view'
@@ -103,6 +103,16 @@ test('Markdown on a terminal: lists, a table, code, a diff, and where a link lea
     for (const row of markdown(text, columns)) assert.ok(width(row) <= columns || columns < 2, `${columns}: ${plain(row)}`)
     assert.ok(Date.now() - from < 2000, text.slice(0, 20))
   }
+})
+
+test('one live row, with the full list on demand; a worker with a panel counts once', () => {
+  assert.deepEqual(agentSummary({ ...SCREEN, agents: [] }, 80), [])
+  assert.deepEqual(bare(agentSummary(SCREEN, 80)), ['Ügynökök: 3 · 1 rád vár · 1 dolgozik · 1 pihen · /agents'])
+  const many = { ...SCREEN, agents: Array(20).fill(SCREEN.agents[0]) }
+  assert.equal(agentSummary(many, 40).length, 1)
+  assert.ok(width(agentSummary(many, 40)[0]!) <= 40)
+  assert.equal(agentRows(many, 80, 1000).length, 21)
+  assert.deepEqual(bare(agentSummary(team([BLUE, worker('Tesztek', { row: 1 })]), 80)), bare(agentSummary(SCREEN, 80)))
 })
 
 test('no row is wider than the window', () => {
@@ -358,6 +368,9 @@ test('`blue` in a terminal: starts the app when it is closed, shows the work, pa
       assert.notEqual(readFileSync(path.join(dir, 'group'), 'utf8').trim(), String(pty.pid))
       control = await open()
     }
+    await shows('Ügynökök: 3 · 1 rád vár')
+    assert.ok(!plain(seen).includes('1. T Tesztek  munka'))
+    pty.write('/agents\r')
     await shows('1. T Tesztek  munka')
     assert.match(plain(seen), /BLUE Code {2}\d+\.\d+/)
     // The list of commands: ↓ marks the next one, Enter puts it there with room for what it needs, and nothing has gone yet.
