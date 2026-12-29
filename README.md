@@ -426,6 +426,8 @@ pnpm dist:linux     # helyi .deb + AppImage a release/ mappába
 3. A **macOS** csomagot a **Release macOS** workflow teszi hozzá, amint a GitHub ad hozzá Mac-gépet; addig a Mac-letöltés
    az előző verziót adja. Béta verzióból nem készül macOS csomag,
    és a fokozatos kiadás a Macre nem érvényes.
+   **A kiadással nem várunk a Macre:** a `main`-be olvasztáshoz elég, ha a CI Linuxon és Windowson zöld. A Mac-csomag előtt
+   a saját tesztje úgyis lefut. Ha viszont a Mac-teszt lefutott és elbukott, az valódi hiba, javítani kell.
 4. Ha a Windows vagy a Linux elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést. Az elbukott vagy
    elakadt részt a **Release retry** workflow magától újraindítja, legfeljebb kétszer.
 
