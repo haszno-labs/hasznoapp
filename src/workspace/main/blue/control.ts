@@ -42,7 +42,7 @@ export interface CodeScreen {
   credits?: true
 }
 /** A conversation that is over. first: its first message, as `messages` has it. */
-export interface CodePast { id: string; at: string; state: 'finished' | 'stopped'; shop: string | null; first: string; count: number }
+export interface CodePast { projects?: string[]; id: string; at: string; state: 'finished' | 'stopped'; shop: string | null; first: string; count: number }
 /** Tokens as Claude counts them (src/workspace/spent.ts): input is what was read anew, the rest of what went in came from the cache or went into it. */
 export interface CodeUsed { input: number; output: number; cacheRead: number; cacheWrite: number; /** Calls of the model; missing: not told. */ calls?: number }
 export interface CodeWorker {

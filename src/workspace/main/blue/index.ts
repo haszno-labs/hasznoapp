@@ -842,7 +842,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     const lead = a.id === BLUE_ID
     // The first message to BLUE is the goal itself.
     const later = lead ? open().messages.filter((m) => m.to === BLUE_ID && m.kind === 'message').slice(1) : []
-    const task = [first, ...later.map((m) => `${signed(m.from, m.text)}${m.from === 'owner' && m.picture ? pictureNote(picturesOf(m)) : ''}${m.file ? fileNote(m.file) : ''}`)].join('\n\n')
+    const task = [first, ...later.map((m) => `${signed(m.from, m.text)}${(m.from === 'owner' || m.from === 'machine') && m.picture ? pictureNote(picturesOf(m)) : ''}${m.file ? fileNote(m.file) : ''}`)].join('\n\n')
     if (lead) { starting = true; cancelled = false }
     starts.delete(a.id)
     // Off the list first: a panel that closes now is not a team member that has left.
@@ -4573,7 +4573,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       await ready
       return codePast().map((r) => {
         const all = codeMessages(r)
-        return { id: r.id, at: r.createdAt, state: r.state === 'finished' ? 'finished' : 'stopped', shop: r.shop ?? r.store?.name ?? null, first: short(all[0]?.text ?? '', 200), count: all.length }
+        // The title is flattened and shortened. Keep the exact project tag separately, only on visible local tasks.
+        const projects = shutFor(r) ? [] : [...new Set(all.flatMap(m => {
+          const match = m.from === 'passed' && /^Projekt: ([^\n]+)\nTe magad kódolj,/.exec(m.text)
+          return match ? [match[1]!] : []
+        }))].slice(-8)
+        return { ...(projects.length ? { projects } : {}), id: r.id, at: r.createdAt, state: r.state === 'finished' ? 'finished' : 'stopped', shop: r.shop ?? r.store?.name ?? null, first: short(all[0]?.text ?? '', 200), count: all.length }
       })
     },
     async talk(id: string): Promise<CodeScreen['messages'] | null> {

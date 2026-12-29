@@ -14,7 +14,7 @@ export const COMMANDS: Command[] = ([
   ['search', 'fájlnév és szöveg keresése', 'szöveg'], ['split', 'kéthasábos változások'], ['tools', 'Ctrl+O: eszközhívások részletei'],
   ['tree', 'élő ügynökfa és kontextus'], ['continue', 'folytatás előkészítése', 'szám'], ['model', 'automatikus választás: /model auto'],
   ['history', 'keresés az előzményben'], ['resume', 'folytatás piszkozatból', 'szám'], ['memory', 'a projekt legutóbbi /code előzménye'],
-  ['compact', 'rövid előzmény piszkozatba'], ['phone', 'telefonos elérés állapota'], ['detach', 'Ctrl+V-vel csatolt kép levétele'],
+  ['compact', 'rövid előzmény piszkozatba'], ['phone', 'telefonos elérés: állapot, on vagy off'], ['detach', 'Ctrl+V-vel csatolt kép levétele'],
   ['gx', 'GitGuardex állapot'], ['ship', 'PR és független ellenőrzés kérése, beolvasztás nélkül'], ['fix', 'felhős teszt, hiba esetén javítási piszkozat', 'parancs'],
   ['stop', 'BLUE és a csapata leáll'], ['clear', 'üres képernyő'], ['help', 'mit tudok itt'], ['exit', 'kilépés (BLUE tovább dolgozik)']
 ] as [string, string, string?][]).map(([name, what, hint]) => ({ name, what, ...(hint ? { hint } : {}), from: 'command' }))
@@ -53,5 +53,5 @@ export function keyRows(columns: number, most: number): string[] {
 /** On a narrow screen what a command does stands under it. */
 export function helpRows(columns: number): string[] {
   const list = (all: [string, string][]): string[] => columns < 56 ? all.flatMap(([a, b]) => [cyan(fit(a, columns)), ...wrap(b, columns - 2).map((x) => `  ${dim(x)}`)]) : pairs(all, columns)
-  return [...wrap('Írd le, mit szeretnél, és Enter. BLUE a gépeden dolgozik, és ügynököket is nyit hozzá.', columns), '', bold('Parancsok'), ...list(COMMANDS.map((c) => [call(c), c.what])), '', bold('Billentyűk'), ...list(KEYS), '', bold('Számláló'), ...wrap(COUNTS, columns).map(dim)]
+  return [...wrap('Írd le, mit szeretnél, és Enter. BLUE a gépeden dolgozik, és ügynököket is nyit hozzá.', columns), '', bold('Parancsok'), ...list(COMMANDS.map((c) => [call(c), c.what])), '', bold('Billentyűk'), ...list(KEYS), '', bold('Számláló'), ...wrap(COUNTS, columns).map(dim), '', bold('Téma'), ...wrap('Indításkor HASZNO_BLUE_THEME=codex blue · blue, codex, claude, midnight, dark, light', columns)]
 }

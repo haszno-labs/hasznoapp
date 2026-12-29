@@ -463,8 +463,7 @@ async function earlier(rest: string, mode = 'korabbi'): Promise<void> {
     const list = JSON.parse(await call('GET', '/past')) as CodePast[]
     if (!list.length) return tellNote('Még nincs korábbi beszélgetésed.')
     if (mode === 'memory') {
-      const prefix = 'Projekt: ' + tilde(folderNow()) + '\n'
-      const own = list.filter(p => p.first.startsWith(prefix))
+      const own = list.filter(p => p.projects?.includes(tilde(folderNow())))
       if (!own.length) return tellNote('Még nincs korábbi /code feladat ehhez a mappához.')
       rest = String(list.indexOf(own[0]!) + 1)
     }
@@ -506,7 +505,7 @@ async function submit(text: string): Promise<void> {
   if (single && /^\s*!/.test(text)) { editor.set(text); hint('! kezdetű parancs itt nem megy. A saját ablakában írd be: Ctrl+O', 6000); return draw() }
   const m = single ? null : /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
   const command = fold(m?.[1] ?? '')
-  if (sending && !['stop', 'exit', 'quit', 'help', 'status', 'tools', 'tree'].includes(command)) {
+  if (sending && (!m || ['claude', 'plan', 'code', 'checkpoint', 'restore', 'undo', 'ship', 'model', 'modell', 'fix', 'worktree'].includes(command))) {
     editor.set(text); hint('Az előzőt még küldöm…'); return draw()
   }
   if ((attaching || (picture && (watched || m))) && !['stop', 'exit', 'quit', 'detach'].includes(command)) {
@@ -547,7 +546,8 @@ async function submit(text: string): Promise<void> {
       if (watched && !editor.text()) editor.set('Jelentsd az utolsó ellenőrzött lépést. Ha biztonságos, folytasd onnan, ne kezdd újra.')
       break
     case 'phone':
-      try { tellNote(await call('GET', '/phone')) } catch (e) { tellFault(why(e)) }
+      if (rest && rest !== 'on' && rest !== 'off') return tellNote('Így: /phone, /phone on vagy /phone off')
+      try { tellNote(await (rest ? call('POST', '/phone?to=' + rest) : call('GET', '/phone'))) } catch (e) { tellFault(why(e)) }
       break
     case 'code': case 'checkpoint': case 'restore': case 'undo': {
       const action = fold(m[1]!)
