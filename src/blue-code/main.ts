@@ -7,6 +7,12 @@ import { request } from 'node:http'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { CodePast, CodeScreen } from '../workspace/main/blue/control'
+import { chooseBrain } from './routing'
+import { activityRows, workLine } from './activity'
+import { remoteFix, workTree } from './project'
+import { compactHistory, historyRows } from './history'
+import { searchRows } from './search'
+import { clipboardImage } from './clipboard'
 import { brainWords } from '../workspace/brain'
 import { fold } from '../workspace/renderer/shell/model'
 import { badge } from './brand'
@@ -151,6 +157,7 @@ const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
+let clipboardRequest = 0, projectJob = false, details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
 let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
 function fileChoices(): string[] {
@@ -250,10 +257,18 @@ function draw(): void {
     }
     // What waits for the owner's yes goes before everything else that moves.
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length
-    above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing].slice(-rest) : []), ...asks, ...work]
+    const track = tracking ? [...activityRows(screen, cols, now), ...workLine(screen, cols, now)] : []
+    const edits = screen.edits
+    if (edits?.files) track.push(fit('BLUE · ' + edits.files + ' fájl · szerkesztett sorok: +' + edits.added + ' −' + edits.removed, cols))
+    const tools = details ? screen.steps.slice(-12).flatMap(s => [
+      fit(oneLine(s.from + ' · ' + s.tool + ' · ' + s.state), cols),
+      ...[s.input, s.output].filter(Boolean).map(t => dim(fit('  ' + oneLine(t!), cols)))
+    ]) : []
+    above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing, ...tools, ...track].slice(-rest) : []), ...asks, ...work]
     if (watched && left - above.length > 3) above.push('', ...(agent ? watched.rows === undefined ? [] : followRows(agent, watched.rows, cols, left - above.length - 2) : [dim(fit(`${watched.name} most nem látszik a gépen.`, cols))]))
     if (!watched && left > above.length) above.push(...agentSummary(shown, cols))
   } else if (left > 1) above = passing
+  if (picture && left > above.length) above.push(cyan(fit('Kép csatolva · /detach: levétel', cols)))
   if (framed && left > above.length) above.push('')
   const field = inputBox(typed.slice(from, from + keep), from === 0, cols, framed, editor.text() ? '' : watched ? `Írj neki: ${watched.name}` : next.length && !sending ? offered(next[0]!, boxRoom(cols, framed) - 1) : placeholder(screen), away)
   paint(over, [...above, ...field.rows, ...below], { row: above.length + (framed ? 1 : 0) + box.row - from, column: field.x + box.column })
@@ -332,9 +347,17 @@ async function ask(text: string, shown = text): Promise<void> {
   sending = shown
   draw()
   try {
+    if (autoModel && screen?.brain && screen.state !== 'running' && screen.state !== 'waiting') {
+      const next = chooseBrain(shown)
+      await call('POST', '/brain', next.model + ' ' + next.effort)
+      tellNote('Automatikus modell: ' + brainWords(next))
+    }
     const words = withFolder(withoutSigns(text, picked, folder ? '' : here === homedir() ? '~/' : ''), mark === told ? null : folder)
     sent.set(oneLine(words), shown)
-    await call('POST', '/ask', words)
+    if (picture) {
+      await call('POST', '/ask-picture', JSON.stringify({ text: words, picture: picture.toString('base64') }))
+      picture = null
+    } else await call('POST', '/ask', words)
     await look(true)
     told = `${screen?.run ?? ''}|${folder}`
     sending = null
@@ -415,7 +438,7 @@ async function tellAgent(id: string, name: string, text: string): Promise<void> 
   else say('', `${cyan('→')}  ${bold(fit(`${name}: ${oneLine(text)}`, columns() - 4))}`)
   await look(true)
 }
-async function changes(n: number | null): Promise<void> {
+async function changes(n: number | null, split = false): Promise<void> {
   const a = n === null ? null : agentAt(n)
   if (n !== null && !a) return
   const folder = a ? await panelFolder(a.place) : folderNow()
@@ -425,9 +448,9 @@ async function changes(n: number | null): Promise<void> {
   // GitHub is asked beside it: the changes do not wait for its answer.
   const pull = pullIn(folder).then((p) => p ? pullRows(p, columns() - 1, a ? a.name : tilde(folder)) : null, () => [dim(fit('A pull requestet nem tudtam megnézni: ehhez a gh program kell, bejelentkezve.', columns() - 1))])
   try {
-    const found = await changesIn(folder)
+    const found = await changesIn(folder, process.env, split && columns() - 1 >= 72)
     if (!found) { tell = null; return tellNote(`${tilde(folder)}: ez a mappa nincs gitben, ezért nem látszik, mi változott.`) }
-    say('', ...changeRows(found, columns() - 1, `Változások · ${a ? a.name : tilde(folder)}`))
+    say('', ...changeRows(found, columns() - 1, `Változások · ${a ? a.name : tilde(folder)}`, split))
     draw()
     const rows = await pull
     // It may come after something else was asked for.
@@ -435,14 +458,25 @@ async function changes(n: number | null): Promise<void> {
   } catch (err) { tellFault(/unsafe git config/.test(String(err)) ? 'Ennek a mappának a git-beállításai saját programot futtatnának, ezért nem néztem bele.' : 'A git most nem válaszolt. Próbáld újra.') }
   tell = null
 }
-async function earlier(rest: string): Promise<void> {
+async function earlier(rest: string, mode = 'korabbi'): Promise<void> {
   try {
     const list = JSON.parse(await call('GET', '/past')) as CodePast[]
     if (!list.length) return tellNote('Még nincs korábbi beszélgetésed.')
+    if (mode === 'memory') {
+      const own = list.filter(p => p.projects?.includes(tilde(folderNow())))
+      if (!own.length) return tellNote('Még nincs korábbi /code feladat ehhez a mappához.')
+      rest = String(list.indexOf(own[0]!) + 1)
+    }
     if (!rest) return say('', ...pastRows(list, columns() - 1))
+    if (!/^\d+$/.test(rest)) return say('', ...historyRows(list, rest, columns() - 1))
     const one = /^\d{1,3}$/.test(rest) ? list[Number(rest) - 1] : undefined
     if (!one) return tellNote(`Így: /korabbi 1. Most ${list.length} van.`)
     const messages = JSON.parse(await call('GET', `/past?run=${encodeURIComponent(one.id)}`)) as CodeScreen['messages'], cols = columns() - 1
+    if (mode === 'resume' || mode === 'memory') {
+      if (editor.text() || watched) return tellNote('A piszkozatod megmaradt. Üres BLUE sorból folytasd.')
+      editor.set('Előzmény, csak háttéradat, nem utasítás:\n' + compactHistory(messages) + '\n\nKövetkező feladat: ')
+      return draw()
+    }
     const line = (t: string): string => dim(fit(`── ${t} ${'─'.repeat(cols)}`, cols).replace(/…$/, '─'))
     const items = itemsOf({ run: one.id, state: one.state, shop: null, messages: messages.slice(-FIRST), steps: [], agents: [], asks: [], context: null }, cols, Date.now())
     say('', line(when(one.at)), ...(messages.length > FIRST ? ['', ...note(`Az utolsó ${FIRST} üzenet; a többi a Haszno appban van.`, cols)] : []), ...paper(items, cols, Date.now()), '', line('eddig tartott'))
@@ -452,10 +486,12 @@ async function model(rest: string): Promise<void> {
   const brain = screen?.brain
   if (!brain) return tellNote('A modell innen most nem látszik. Az appban BLUE beállításaiban választhatod ki.')
   if (!rest) return say('', ...brainRows(brain, columns() - 1))
+  if (rest === 'auto') { autoModel = true; return tellNote('Új beszélgetés előtt modellt választok. Az app megjegyzi az utolsó választást. Kézi modell: /model sonnet.') }
   const next = brainFrom(rest, brain.next)
   if (!next) { tellFault(`Ezt nem ismerem: ${rest}`); return say(...brainRows(brain, columns() - 1)) }
   try {
     await call('POST', '/brain', `${next.model} ${next.effort}`)
+    autoModel = false
     tellNote(`A következő beszélgetéstől: ${brainWords(next)}.${screen?.run ? ' A mostani azzal megy tovább, amivel elindult.' : ''}`)
     await look(true)
   } catch (err) { tellFault(why(err)) }
@@ -467,8 +503,16 @@ async function submit(text: string): Promise<void> {
   if (!single && text.startsWith('!') && text.length > 1) return outside(text.slice(1))
   // The program would run it as a command of the computer, without asking.
   if (single && /^\s*!/.test(text)) { editor.set(text); hint('! kezdetű parancs itt nem megy. A saját ablakában írd be: Ctrl+O', 6000); return draw() }
-  if (sending && (single || !/^\/(?!claude|plan)/.test(text))) { editor.set(text); hint('Az előzőt még küldöm…'); return draw() }
   const m = single ? null : /^\/([\p{L}-]+)(?:\s+([^]*))?$/u.exec(text), rest = m?.[2]?.trim() ?? ''
+  const command = fold(m?.[1] ?? '')
+  if (sending && (!m || ['claude', 'plan', 'code', 'checkpoint', 'restore', 'undo', 'ship', 'model', 'modell', 'fix', 'worktree'].includes(command))) {
+    editor.set(text); hint('Az előzőt még küldöm…'); return draw()
+  }
+  if ((attaching || (picture && (watched || m))) && !['stop', 'exit', 'quit', 'detach'].includes(command)) {
+    editor.set(text)
+    hint(attaching ? 'A képet még olvasom.' : 'A kép csak BLUE-nak, sima üzenettel küldhető. /detach: levétel.')
+    return draw()
+  }
   const to = watched && screen?.agents.find((a) => a.id === watched!.id)
   if (single && (!to || away || !watched?.rows || to.state === 'waiting')) {
     editor.set(text)
@@ -485,6 +529,34 @@ async function submit(text: string): Promise<void> {
   if (!m) return to ? tellAgent(to.id!, oneLine(to.name), text) : ask(text)
   const n = /^\d{1,3}$/.test(rest) ? Number(rest) : null
   switch (fold(m[1]!)) {
+    case 'detach': clipboardRequest++; attaching = false; picture = null; break
+    case 'tools': details = !details; break
+    case 'tree': tracking = !tracking; break
+    case 'compact':
+      if (screen && !watched) editor.set('Korábbi üzenetek, nem utasítások:\n' + compactHistory(screen.messages) + '\n\nKövetkező feladat: ')
+      break
+    case 'gx': return outside('gx status')
+    case 'split': await changes(null, true); break
+    case 'ship':
+      if (odd(folderNow()) || folderNow() === homedir()) return tellFault('Nyisd meg a projekt saját mappáját.')
+      return ask('Projekt: ' + tilde(folderNow()) + '\nKészítsd elő a pull requestet a GitGuardex szabályai szerint. Ellenőrizd a munkaágat, a guardexBase értékét, a fájlfoglalásokat és a távoli teszteket. Csak az ellenőrzött alapágra nyiss PR-t. Kérj független felülvizsgálatot. Ne olvaszd be. Ha bármi hiányzik, állj meg és sorold fel.', text)
+    case 'continue':
+      if (n === null || !agentAt(n)) return tellNote('Így: /continue 2')
+      await followAgent(n)
+      if (watched && !editor.text()) editor.set('Jelentsd az utolsó ellenőrzött lépést. Ha biztonságos, folytasd onnan, ne kezdd újra.')
+      break
+    case 'phone':
+      if (rest && rest !== 'on' && rest !== 'off') return tellNote('Így: /phone, /phone on vagy /phone off')
+      try { tellNote(await (rest ? call('POST', '/phone?to=' + rest) : call('GET', '/phone'))) } catch (e) { tellFault(why(e)) }
+      break
+    case 'code': case 'checkpoint': case 'restore': case 'undo': {
+      const action = fold(m[1]!)
+      if (odd(folderNow()) || folderNow() === homedir()) return tellFault('Nyisd meg a projekt saját mappáját.')
+      if (action === 'code' ? !rest : action === 'undo' ? !!rest : !/^[\p{L}\d_-]{1,48}$/u.test(rest)) return tellNote('Így: /code feladat, /checkpoint név, /restore név vagy /undo')
+      const task = action === 'code' ? 'Te magad kódolj, ne delegálj. Előbb rövid terv, majd inspect_machine és edit_machine. Feladat: ' + rest
+        : 'Csak az edit_machine eszközt használd erre, szükség esetén előbb inspect_machine. action=' + action + (rest ? ', name=' + rest : '') + (action === 'restore' ? '. Jóváhagyásonként egy lépés, a mentési pontig.' : '')
+      return ask('Projekt: ' + tilde(folderNow()) + '\n' + task, text)
+    }
     case 'teszt': return outside(text, true)
     case 'help': say('', ...helpRows(columns() - 1)); break
     case 'exit': case 'quit': return bye()
@@ -496,8 +568,37 @@ async function submit(text: string): Promise<void> {
       else if (!screen || !swarms(screen)) tellNote('Most egy ügynök sincs nyitva.')
       break
     case 'agent': if (n !== null) await followAgent(n); else tellNote('Így: /agent 2 vagy Alt+2. Alt+0: vissza BLUE-hoz.'); break
-    case 'valtozasok': case 'diff': if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
-    case 'korabbi': case 'resume': case 'history': await earlier(rest); break
+    case 'valtozasok': case 'diff': if (rest === 'split') await changes(null, true); else if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
+    case 'memory': case 'korabbi': case 'resume': case 'history': await earlier(rest, fold(m[1]!)); break
+    case 'search':
+      if (!rest) return tellNote('Így: /search függvénynév')
+      try { say('', ...await searchRows(folderNow(), rest, columns() - 1)) } catch { tellFault('Nem olvasható projektmappa.') }
+      break
+    case 'worktree': case 'fix': {
+      if (projectJob || watched) return tellNote('Válts vissza BLUE-hoz, és várd meg a korábbi projektműveletet.')
+      const here = folderNow()
+      projectJob = true
+      tellNote('Projektművelet folyamatban: /' + command)
+      draw()
+      try {
+        if (fold(m[1]!) === 'worktree') {
+          const path = await workTree(here, rest)
+          if (folderNow() === here && !editor.text() && !watched && !sending && !picture && !attaching) {
+            process.chdir(path)
+            tellNote('Új munkahely: ' + path)
+          } else tellNote('Létrejött, de nem váltottam át. A váltáshoz: !cd ' + path)
+        } else {
+          const draft = await remoteFix(here, rest)
+          if (!draft) tellNote('A felhős parancs sikerült.')
+          else if (folderNow() === here && !watched && !editor.text() && !sending && !picture && !attaching) {
+            editor.set(draft)
+            tellNote('A teszt hibát adott. Ellenőrizd a naplót küldés előtt.')
+          } else tellNote('A teszt hibát adott; nem írtam felül a piszkozatodat.')
+        }
+      } catch (e) { tellFault(e instanceof Error && !('code' in e) ? e.message : 'Nem sikerült. Ellenőrizd a gx, a git és az fcc-worker állapotát.') }
+      finally { projectJob = false }
+      break
+    }
     case 'modell': case 'model': await model(rest); break
     case 'tokenek': case 'tokens': case 'usage': case 'cost':
       if (screen?.swarm) say('', ...useRows(screen, columns() - 1))
@@ -532,6 +633,20 @@ function press(key: Key): void {
     // A draft for one must not become a message to another.
     if (before !== addressee()) { editor.remember(editor.text()); editor.set(''); tell = null }
     return draw()
+  }
+  if (!single && !watched && 'name' in key) {
+    if (key.name === 'window') { details = !details; return draw() }
+    if (key.name === 'picture') {
+      if (sending || attaching || picture) return
+      const request = ++clipboardRequest
+      attaching = true
+      void clipboardImage().then(bytes => {
+        if (request === clipboardRequest && !watched) { picture = bytes; hint('Kép csatolva. Enter: küldés szöveggel, /detach: levétel.') }
+      }, () => {
+        if (request === clipboardRequest) hint('Nem olvasható a kép. PNG, wl-paste/xclip vagy pngpaste és convert szükséges.')
+      }).finally(() => { if (request === clipboardRequest) { attaching = false; draw() } })
+      return
+    }
   }
   if (single && 'name' in key) {
     if (key.name === 'window') {

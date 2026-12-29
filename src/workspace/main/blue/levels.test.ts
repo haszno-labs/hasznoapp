@@ -83,7 +83,7 @@ const ALWAYS = {
 
 test('every kind of card: only what can be undone may go without one, and not with such words in it', () => {
   // Complete by its type: a new kind of card has to be put here.
-  const free: Record<BlueMachineAsk['action'], boolean> = { inspect: false, start: true, interrupt: true, pause: true, close: true, choose: false, plan: false, workflow: false, merge: false, command: false }
+  const free: Record<BlueMachineAsk['action'], boolean> = { edit: false, inspect: false, start: true, interrupt: true, pause: true, close: true, choose: false, plan: false, workflow: false, merge: false, command: false }
   for (const [action, may] of Object.entries(free) as [BlueMachineAsk['action'], boolean][]) {
     assert.equal(mayGoFree({ action, details: [] }), may, action)
     assert.equal(mayGoFree({ action, details: [] }, true), false, action)

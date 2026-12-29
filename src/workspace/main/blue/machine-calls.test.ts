@@ -11,7 +11,7 @@ import type { BlueState, ProviderUsage } from '../../types'
 import { taskId } from './far'
 import { because } from './sent'
 import { MACHINE_MESSAGES_MAX } from './logic'
-import { agent, CHOICE, mockClock, repoIn, rig, settle, skip, tick, until, type Rig } from './rig.test'
+import { agent, CHOICE, jpeg, mockClock, repoIn, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
 const START = { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki\u202e a hibát' }
 const ONE = { id: 'tmux:default:%1' }
@@ -1163,6 +1163,18 @@ const terminal = (r: Rig, method: string, at: string, body = ''): Promise<{ code
     res.setEncoding('utf8').on('data', (d: string) => { text += d }).on('end', () => resolve({ code: res.statusCode!, text }))
   }).on('error', reject).end(body)
 })
+
+test('terminal pictures require a JPEG and preserve the ordinary message limit', { skip }, (t) => rig(t, true, async r => {
+  await until(t, () => existsSync(path.join(r.box, 'blue', 'control.sock')))
+  const post = (body: string) => terminal(r, 'POST', '/ask-picture', body)
+  const picture = jpeg(48, 32).toString('base64')
+  for (const body of ['{', JSON.stringify({ text: 'a', picture: '' }), JSON.stringify({ text: 'x'.repeat(64001), picture }),
+    JSON.stringify({ text: 'a', picture: 'eA==' }), JSON.stringify({ text: 'a', picture: 'A'.repeat(640001) })]) {
+    assert.equal((await post(body)).code, 400)
+  }
+  assert.equal((await post(JSON.stringify({ text: 'Nézd meg ezt a képet.', picture }))).code, 200)
+  await until(t, () => r.told().includes('look_at_owner_picture'))
+}))
 
 /** The app asks the phone's server every two seconds, and an answer goes back with the turn after. */
 async function heard(done: () => boolean | Promise<boolean>): Promise<void> {

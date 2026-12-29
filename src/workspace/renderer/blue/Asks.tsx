@@ -18,7 +18,7 @@ import { WorkflowPlan } from './Workflow'
 const COVERS = 'Az igened arra is szól, hogy BLUE ezeknek az ügynököknek később üzenhessen.'
 
 const SIGN: Record<BlueMachineAsk['action'], ReactNode> = {
-  inspect: <FolderOpen />, start: <Bot />, interrupt: <CircleStop />, choose: <Reply />, plan: <ListChecks />, workflow: <Workflow />, close: <PanelTopClose />, pause: <CirclePause />, merge: <GitMerge />, command: <SquareTerminal />
+  edit: <FolderOpen />, inspect: <FolderOpen />, start: <Bot />, interrupt: <CircleStop />, choose: <Reply />, plan: <ListChecks />, workflow: <Workflow />, close: <PanelTopClose />, pause: <CirclePause />, merge: <GitMerge />, command: <SquareTerminal />
 }
 const signOf = (ask: BlueAsk): ReactNode => ask.kind === 'message' ? <Send /> : ask.kind === 'machine' ? SIGN[ask.action] : /pric/.test(ask.tool) ? <Tag /> : <Store />
 
@@ -129,7 +129,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
       {covers && <p className="w-full text-sm">{COVERS}</p>}
-      <p id={whyNot} className={cx('min-w-[180px] flex-1 text-sm', read && 'text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps || phases ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : ask.kind === 'machine' && ask.action === 'inspect' ? 'Csak megbízható projektmappát engedélyezz.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
+      <p id={whyNot} className={cx('min-w-[180px] flex-1 text-sm', read && 'text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps || phases ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : ask.kind === 'machine' && ask.action === 'edit' ? 'Ellenőrizd az útvonalat és a teljes cserét.' : ask.kind === 'machine' && ask.action === 'inspect' ? 'Csak megbízható projektmappát engedélyezz.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
       <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-28 text-sm max-sm:flex-1">Nem</Btn>
       {/* Always primary: the box of the other kind would lie over the red. */}
       <Btn primary disabled={sent || !armed || !read} aria-describedby={whyNot} onClick={() => answer(true)} className={cx('min-w-28 text-sm max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps || phases ? 'Mehet mind' : 'Igen'}</Btn>

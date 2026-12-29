@@ -1,7 +1,7 @@
 // The line one writes in: keys in, text and cursor out.
 import { plain, split, width } from './text'
 
-export type Key = { text: string } | { paste: string } | { name: 'agent'; number: number } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' | 'tab' | 'looked' | 'left it' | 'window' }
+export type Key = { text: string } | { paste: string } | { name: 'agent'; number: number } | { name: 'enter' | 'newline' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'home' | 'end' | 'back' | 'delete' | 'word' | 'all' | 'rest' | 'break' | 'eof' | 'redraw' | 'back word' | 'next word' | 'tab' | 'looked' | 'left it' | 'window' | 'picture' }
 type Name = Exclude<Extract<Key, { name: string }>['name'], 'agent'>
 
 const SEQUENCES: Record<string, Name> = {
@@ -13,7 +13,7 @@ const SEQUENCES: Record<string, Name> = {
 }
 const CONTROLS: Record<string, Name> = {
   '\r': 'enter', '\n': 'newline', '\t': 'tab', '\x7f': 'back', '\b': 'back', '\x01': 'home', '\x05': 'end', '\x02': 'left', '\x06': 'right',
-  '\x10': 'up', '\x0e': 'down', '\x17': 'word', '\x15': 'all', '\x0b': 'rest', '\x03': 'break', '\x04': 'eof', '\x0c': 'redraw', '\x0f': 'window'
+  '\x10': 'up', '\x0e': 'down', '\x17': 'word', '\x15': 'all', '\x0b': 'rest', '\x03': 'break', '\x04': 'eof', '\x0c': 'redraw', '\x0f': 'window', '\x16': 'picture'
 }
 const PASTE = '\x1b[200~', PASTED = '\x1b[201~'
 

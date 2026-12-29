@@ -7,10 +7,11 @@ import { hideSecrets } from '../workspace/main/blue/hide'
 import { inspect, visibleProjectFile } from '../workspace/main/blue/inspect'
 import { parseDiff, parseNumstat } from '../workspace/main/diff-parse'
 import type { BluePull, DiffLine } from '../workspace/types'
-import { bold, blue, cyan, diffBand, diffCounts, dim, digits, fit, fitEnd, oneLine, plain, red, teal, width } from './text'
+import { syntaxBand } from './syntax'
+import { bold, blue, cyan, diffCounts, dim, digits, fit, fitEnd, oneLine, plain, red, teal, width } from './text'
 
 /** added, removed: null for a picture and the like. fresh: git does not know it yet. */
-export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean; preview?: DiffLine[] }
+export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean; preview?: (DiffLine & { group?: number })[] }
 export interface Changes { branch: string | null; /** The branch they are counted from; null: from the last commit. */ from: string | null; files: Change[] }
 
 const SHOWN = 30, READ = 300, LARGE = 1_000_000
@@ -18,7 +19,7 @@ const SHOWN = 30, READ = 300, LARGE = 1_000_000
 const EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 /** null: the folder is not in git. Git only reads, and nothing runs that the folder's own config names. */
-export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<Changes | null> {
+export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process.env, split = false): Promise<Changes | null> {
   const git = createSafeGit({ git: 'git', env })
   const top = await git.run(folder, ['rev-parse', '--show-toplevel']).then((o) => o.replace(/\n$/, ''), (err: { stderr?: string }) => { if (/not a git repository/.test(err.stderr ?? '')) return null; throw err })
   if (!top) return null
@@ -56,7 +57,20 @@ export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process
           const text = lines.filter((l) => l.kind !== omit).map((l) => l.text).join('\n')
           if (hideSecrets(text) !== text) return
         }
-        f.preview = lines.filter((l) => l.kind !== 'same').slice(0, 8)
+        f.preview = []
+        let group = 0, left = 0, right = 0, used = 0
+        for (const line of lines) {
+          if (line.kind === 'same') {
+            used += Math.max(left, right)
+            left = right = 0
+            group++
+            if (used >= 8) break
+          } else {
+            const row = line.kind === 'del' ? left++ : right++
+            if (!split || used + row < 8) f.preview.push({ ...line, group })
+            if (!split && f.preview.length === 8) break
+          }
+        }
       }
     } catch { /* The file may already be gone. */ }
   }))
@@ -80,7 +94,7 @@ export async function pullIn(folder: string, env: NodeJS.ProcessEnv = process.en
 }
 
 const sum = (list: readonly (number | null)[]): number => list.reduce<number>((n, x) => n + (x ?? 0), 0)
-export function changeRows(c: Changes, columns: number, title = 'Változások'): string[] {
+export function changeRows(c: Changes, columns: number, title = 'Változások', split = false): string[] {
   const about = `${c.branch ? oneLine(c.branch) : 'ág nélkül'} · ${c.from ? `${oneLine(c.from)} óta` : 'az utolsó commit óta'}`
   const head = [bold(blue(fit(title, columns))), dim(fit(about, columns))]
   if (!c.files.length) return [...head, dim(fit('Nincs változás.', columns))]
@@ -94,12 +108,26 @@ export function changeRows(c: Changes, columns: number, title = 'Változások'):
         const counts = `(+${f.added} −${f.removed})`
         const label = f.fresh ? '• Új ' : '• '
         const title = `${label}${fitEnd(oneLine(f.file), columns - counts.length - label.length - 1)} ${counts}`
-        const rows = f.preview.map((line) => {
+        const pair = split && columns >= 72, room = pair ? Math.floor((columns - 3) / 2) : columns
+        const render = (line: DiffLine) => {
           const add = line.kind === 'add', number = String(line.newNo ?? line.oldNo).padStart(4)
           const row = `${number} ${add ? '+' : '−'} ${plain(line.text.slice(0, 2048)).replace(/\n/g, ' ')}`
-          return diffBand(fit(row, columns), add, columns)
-        })
-        const more = (f.added ?? 0) + (f.removed ?? 0) - rows.length
+          return syntaxBand(fit(row, room), add, room, f.file)
+        }
+        const rows: string[] = []
+        if (!pair) rows.push(...f.preview.map(render))
+        else {
+          const cell = (line?: DiffLine) => {
+            const value = line ? render(line) : ''
+            return value + ' '.repeat(Math.max(0, room - width(value)))
+          }
+          for (const group of new Set(f.preview.map(l => l.group))) {
+            const lines = f.preview.filter(l => l.group === group)
+            const left = lines.filter(l => l.kind === 'del'), right = lines.filter(l => l.kind === 'add')
+            for (let i = 0; i < Math.max(left.length, right.length); i++) rows.push(cell(left[i]) + ' │ ' + cell(right[i]))
+          }
+        }
+        const more = (f.added ?? 0) + (f.removed ?? 0) - f.preview.length
         return [bold(diffCounts(fit(title, columns))), ...rows, ...(more > 0 ? [dim(fit(`  … még ${more} sor`, columns))] : [])]
       }
       const left = columns - a - b - 5, mark = f.fresh ? ' új' : f.added === null ? ' nem szöveg' : ''
