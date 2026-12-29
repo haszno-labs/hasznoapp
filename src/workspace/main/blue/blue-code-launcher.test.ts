@@ -22,7 +22,7 @@ function fixture(t: TestContext) {
   symlinkSync(join(process.cwd(), 'assets', 'blue-cli.sh'), join(bin, 'blue'))
   const env: NodeJS.ProcessEnv = { HOME: home, PATH: bin, HASZNO_BLUE_SOCKET: join(home, 'control.sock'), XDG_CONFIG_HOME: home }
   const save = (name: string, value: string) => writeFileSync(join(home, name), value, { mode: 0o700 })
-  save('app', `${process.execPath}\n${join(__dirname, 'main.js')}\n\n`)
+  save('app', `${process.execPath}\n${join(__dirname, '../../../blue-code/main.js')}\n\n`)
   const fake = () => {
     save('bin/git', '#!/bin/sh\ncase "$1" in rev-parse) echo "$BELOW" ;; cat-file) case "$3" in HEAD:./) exit "${MISSING:-0}" ;; esac; [ "$3" = "HEAD:$LOCK" ] ;; *) echo "$DIRTY"; exit "${UNKNOWN:-0}" ;; esac\n')
     save('.local/bin/hasznoserver', `#!/bin/sh

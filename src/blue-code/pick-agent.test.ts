@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CodeScreen } from '../workspace/main/blue/control'
+import type { CodeScreen } from './shared/protocol'
 import { matching, menuChoices } from './commands'
 import { agentChoices, pickRows } from './pick-agent'
 import { plain, width } from './text'

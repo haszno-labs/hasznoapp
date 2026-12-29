@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { CodeScreen } from '../workspace/main/blue/control'
+import type { CodeScreen } from './shared/protocol'
 import { markdown } from './markdown'
 import { agentSummary } from './swarm'
 import { plain, width } from './text'

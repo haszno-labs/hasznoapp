@@ -1,6 +1,6 @@
 // What can be typed here besides words for BLUE: the list under the text box, and /help.
-import { askedFor, commandsFor } from '../workspace/renderer/blue/slash-menu'
-import type { BlueCommand } from '../workspace/types'
+import { askedFor, commandsFor } from './shared/slash-menu'
+import type { BlueCommand } from './shared/protocol'
 import { MEANING } from './swarm'
 import { bold, cyan, dim, fit, width, wrap } from './text'
 

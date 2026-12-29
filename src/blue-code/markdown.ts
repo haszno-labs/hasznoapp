@@ -1,6 +1,6 @@
 // An answer as rows of a terminal, none wider than the window. It is read by the same reader as in the app; the text is plain() already,
 // so what steers the terminal comes from here only.
-import { parse, textOf, tokens, withNotes, type Align, type Block, type Inline } from '../workspace/renderer/blue/markdownTree'
+import { parse, textOf, tokens, withNotes, type Align, type Block, type Inline } from './shared/markdownTree'
 import { blue, bold, COLOURS, cyan, diffBand, dim, italic, most, split, struck, under, width, wrap } from './text'
 
 const BOLD = 1, ITALIC = 2, CODE = 4, LINK = 8, FAINT = 16, STRUCK = 32, TITLE = 64

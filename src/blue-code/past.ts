@@ -1,8 +1,8 @@
 // What was before: the owner's own messages behind ↑, kept from one terminal to the next, and the conversations that are over.
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import type { CodePast } from '../workspace/main/blue/control'
-import { hideSecrets, SECRET_WORD } from '../workspace/main/blue/hide'
-import { fold } from '../workspace/renderer/shell/model'
+import type { CodePast } from './shared/protocol'
+import { hideSecrets, SECRET_WORD } from './shared/hide'
+import { fold } from './shared/fold'
 import { blue, bold, cyan, dim, fit, oneLine, plain, width } from './text'
 
 const KEPT = 200, LONG = 2000

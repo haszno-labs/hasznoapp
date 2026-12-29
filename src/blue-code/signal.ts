@@ -1,5 +1,5 @@
 // What reaches the owner who looks at another window: the bell, and a word in the title of this one.
-import type { CodeScreen } from '../workspace/main/blue/control'
+import type { CodeScreen } from './shared/protocol'
 
 /** Shorter work than this ends while the owner still looks. */
 const LONG_MS = 10_000

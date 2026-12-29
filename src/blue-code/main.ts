@@ -6,15 +6,15 @@ import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
-import type { CodePast, CodeScreen } from '../workspace/main/blue/control'
+import type { CodePast, CodeScreen } from './shared/protocol'
 import { chooseBrain } from './routing'
 import { activityRows, workLine } from './activity'
 import { remoteFix, workTree } from './project'
 import { compactHistory, continuation, historyRows } from './history'
 import { searchRows } from './search'
 import { clipboardImage } from './clipboard'
-import { brainWords } from '../workspace/brain'
-import { fold } from '../workspace/renderer/shell/model'
+import { brainWords } from './shared/brain'
+import { fold } from './shared/fold'
 import { badge } from './brand'
 import { helpRows, keyRows, lacking, menuChoices, menuRows } from './commands'
 import { allOf, createCounter, follow, shownAt } from './counter'
@@ -46,7 +46,10 @@ const TEXT_MAX = 3800
 const FIRST = 20
 /** The head waits so long for the name of the shop. */
 const HEAD_MS = 600
-const version = ((): string => { try { return oneLine(String((JSON.parse(readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as { version?: string }).version ?? '')) } catch { return '' } })()
+const version = ((): string => {
+  const root = path.basename(__dirname) === 'blue-code' ? '../..' : '..'
+  try { return oneLine(String((JSON.parse(readFileSync(path.join(__dirname, root, 'package.json'), 'utf8')) as { version?: string }).version ?? '')) } catch { return '' }
+})()
 
 function call(method: 'GET' | 'POST', where: string, body = ''): Promise<string> {
   return new Promise((resolve, reject) => {

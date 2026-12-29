@@ -1,5 +1,5 @@
-import type { CodeScreen } from '../workspace/main/blue/control'
-import { fold } from '../workspace/renderer/shell/model'
+import type { CodeScreen } from './shared/protocol'
+import { fold } from './shared/fold'
 import { badge } from './brand'
 import { amber, cyan, dim, fit, oneLine, width } from './text'
 

@@ -1,5 +1,5 @@
 // The team in BLUE Code: who works, on what, for how long and with how many tokens; and what is said of the figures at the end.
-import type { CodeScreen, CodeSwarm, CodeUsed, CodeWorker } from '../workspace/main/blue/control'
+import type { CodeScreen, CodeSwarm, CodeUsed, CodeWorker } from './shared/protocol'
 import { badge, ICON } from './brand'
 import { allOf, arrows, freeOf, intoOf } from './counter'
 import { amber, blue, bold, cyan, digits, dim, fit, fitting, longIn, oneLine, red, took, tokens, width, wrap } from './text'

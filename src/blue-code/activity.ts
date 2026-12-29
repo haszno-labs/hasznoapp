@@ -1,4 +1,4 @@
-import type { CodeScreen } from '../workspace/main/blue/control'
+import type { CodeScreen } from './shared/protocol'
 import { dim, fit, oneLine } from './text'
 
 export function activityRows(s: CodeScreen, columns: number, now: number): string[] {

@@ -1,6 +1,6 @@
 // The figures of BLUE Code: what the one number of tokens means, and how it goes up after every call: from the old one to the new
 // one in a moment, and exactly the new one at its end.
-import type { CodeSwarm, CodeUsed } from '../workspace/main/blue/control'
+import type { CodeSwarm, CodeUsed } from './shared/protocol'
 import { STILL, tokens } from './text'
 
 /** The one number shown everywhere: all that went into the model, from its cache too, and all that it wrote. The app counts the use of a run the same way. */

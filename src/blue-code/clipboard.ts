@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { BYTES_MAX, fitPicture } from '../workspace/main/blue/pictures'
+import { BYTES_MAX, fitPicture } from './shared/pictures'
 
 // Only on an explicit keypress. Neither the app socket nor a model can request clipboard access.
 function bytes(cmd: string, args: string[], input?: Buffer): Promise<Buffer> {

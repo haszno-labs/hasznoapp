@@ -398,6 +398,10 @@ meglévő receptjeidet és feladataidat nem írja felül. A céljaid helyére cs
 
 ## Fejlesztés
 
+A [BLUE Code](https://github.com/haszno-labs/blue-code) külön tárolóban él, a `src/blue-code` mappában Git-almodulként találod. Klónozd az almodullal együtt a `git clone --recurse-submodules https://github.com/haszno-labs/hasznoapp.git` paranccsal. Ha már klónoztad, futtasd a `git submodule update --init --recursive` parancsot.
+
+Ha újabb BLUE Code-verzióra váltasz, futtasd a `git submodule update --remote src/blue-code` parancsot, majd a `git add src/blue-code` után az app tárolójában rögzítsd az új hivatkozást egy commitban.
+
 ```bash
 pnpm install
 pnpm start          # fejlesztői indítás

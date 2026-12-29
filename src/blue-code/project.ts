@@ -3,9 +3,9 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { createSafeGit } from '../workspace/main/blue/collide'
-import { hideSecrets } from '../workspace/main/blue/hide'
-import { projectFolder } from '../workspace/main/blue/inspect'
+import { createSafeGit } from './shared/git'
+import { hideSecrets } from './shared/hide'
+import { projectFolder } from './shared/inspect'
 import { oneLine, plain } from './text'
 
 const run = promisify(execFile)

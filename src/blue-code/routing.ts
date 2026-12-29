@@ -1,5 +1,5 @@
-import type { Brain } from '../workspace/brain'
-import { fold } from '../workspace/renderer/shell/model'
+import type { Brain } from './shared/brain'
+import { fold } from './shared/fold'
 
 export function chooseBrain(task: string): Brain {
   const words = fold(task)

@@ -2,8 +2,8 @@
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
-import { createSafeGit } from '../workspace/main/blue/collide'
-import { fold } from '../workspace/renderer/shell/model'
+import { createSafeGit } from './shared/git'
+import { fold } from './shared/fold'
 import { bold, cyan, dim, fitEnd, oneLine } from './text'
 
 const MOST = 50_000, WALK = 5000

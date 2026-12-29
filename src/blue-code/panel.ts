@@ -1,13 +1,13 @@
 // An agent's own panel in tmux: its last rows while they change, the folder it works in, and the owner's message into its input line.
 // It is asked here, with the rights of whoever sits at this terminal, and not through the app: there the words would be another program's.
 import { execFile } from 'node:child_process'
-import type { Machine } from '../workspace/main/blue/machine'
+import type { createPanels } from './shared/panels'
 import { badge, ICON } from './brand'
-import { NO_SERVER, type CodeScreen, type PanelPlace as Place } from '../workspace/main/blue/control'
+import { NO_SERVER, type CodeScreen, type PanelPlace as Place } from './shared/protocol'
 import { figures } from './swarm'
 import { amber, blue, bold, cyan, diffBand, diffCounts, dim, fit, longIn, oneLine, plain, width } from './text'
 
-export { placeOf, type PanelPlace as Place } from '../workspace/main/blue/control'
+export { placeOf, type PanelPlace as Place } from './shared/protocol'
 
 type Agent = CodeScreen['agents'][number]
 const ask = (p: Place, args: string[]): Promise<string | null> => new Promise((done) => {
@@ -26,12 +26,13 @@ export async function panelGone(p: Place): Promise<boolean> {
   return list !== null && !list.split('\n').includes(`${p.pane} 0`)
 }
 
+type Machine = ReturnType<typeof createPanels>
 let machine: Promise<Machine> | undefined
-const here = (): Promise<Machine> => machine ??= import('../workspace/main/blue/machine').then(({ createMachine }) => createMachine({ tmux: 'tmux', fcc: null, env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)), ownSocket: 'haszno-blue' }))
+const here = (): Promise<Machine> => machine ??= import('./shared/panels').then(({ createPanels }) => createPanels({ tmux: 'tmux', fcc: null, env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)), ownSocket: 'haszno-blue' }))
 export const showPanel = async (id: string): Promise<void> => (await here()).show(id)
 /** Typed as the app types: only into an input line that is empty and seen, never over a question, and sent once. fault: what went wrong. arrived null: it may be there, whole or in its input line, so it is not offered to be sent again. */
 export async function tellPanel(id: string, text: string): Promise<{ fault: string | null; arrived: boolean | null }> {
-  const [{ notSure, PanelBusy }, { reasonOf, whyOf }] = await Promise.all([import('../workspace/main/blue/machine'), import('../workspace/main/blue/sent')])
+  const [{ notSure, PanelBusy }, { reasonOf, whyOf }] = await Promise.all([import('./shared/panels'), import('./shared/sent')])
   try {
     await (await here()).send(id, text)
     return { fault: null, arrived: true }

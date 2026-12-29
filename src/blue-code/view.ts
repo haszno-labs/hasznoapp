@@ -1,5 +1,5 @@
 // What BLUE Code writes: the finished part of the conversation once, for good, and below it what still moves.
-import type { CodeScreen } from '../workspace/main/blue/control'
+import type { CodeScreen } from './shared/protocol'
 import { badge, gradient, ICON, mark, ribbon } from './brand'
 import { allOf, arrows, freeOf } from './counter'
 import { markdown } from './markdown'

@@ -3,19 +3,13 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { isObject } from './logic'
+import { NotSure, type Mail } from '../../../blue-code/shared/panels'
+
+export { NotSure, type Mail }
 
 /** This many seconds the message may wait there to be taken. */
 const WAIT = 3
 const TIMEOUT = 8000
-
-/** The message may have reached the agent or not, and it cannot be found out: it is not sent again by itself. */
-export class NotSure extends Error {
-  /** why: as sent.ts has it. */
-  constructor(message: string, readonly why: 'unsure' | 'mailed' = 'unsure') { super(message) }
-}
-
-/** True: the agent's Claude Code has it. False: it has not, and will not get it either, so it may be sent another way. */
-export type Mail = (pid: number, text: string, alive?: () => boolean) => Promise<boolean>
 
 export function createMail(cue: string, env: Record<string, string>): Mail {
   /** cue's answer; 'none' when this cue cannot do it, null when it is not known what became of the call. */

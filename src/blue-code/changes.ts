@@ -1,12 +1,12 @@
 // /valtozasok: what is different in a folder from where its branch began, and the pull request it is in.
 import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
-import { createSafeGit } from '../workspace/main/blue/collide'
-import { createRepo } from '../workspace/main/blue/repo'
-import { hideSecrets } from '../workspace/main/blue/hide'
-import { inspect, visibleProjectFile } from '../workspace/main/blue/inspect'
-import { parseDiff, parseNumstat } from '../workspace/main/diff-parse'
-import type { BluePull, DiffLine } from '../workspace/types'
+import { createSafeGit } from './shared/git'
+import { createBranchReader } from './shared/repo'
+import { hideSecrets } from './shared/hide'
+import { inspect, visibleProjectFile } from './shared/inspect'
+import { parseDiff, parseNumstat, type DiffLine } from './shared/diff-parse'
+import type { BluePull } from './shared/protocol'
 import { syntaxBand } from './syntax'
 import { bold, blue, cyan, diffCounts, dim, digits, fit, fitEnd, oneLine, plain, red, teal, width } from './text'
 
@@ -89,7 +89,7 @@ async function linesOf(file: string): Promise<number | null> {
 
 /** The newest pull request of the branch the folder is on. null: there is none; throws when GitHub was not reached. */
 export async function pullIn(folder: string, env: NodeJS.ProcessEnv = process.env): Promise<BluePull | null> {
-  const repo = createRepo({ git: 'git', gh: 'gh', env }), at = await repo.place(folder)
+  const repo = createBranchReader({ git: 'git', gh: 'gh', env }), at = await repo.place(folder)
   return at?.repo && at.branch ? (await repo.onBranch(at.repo, at.branch, 0)).at(-1) ?? null : null
 }
 

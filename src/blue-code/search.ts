@@ -1,6 +1,6 @@
 import { filesIn } from './files'
-import { inspect, projectFolder, visibleProjectFile } from '../workspace/main/blue/inspect'
-import { hideSecrets } from '../workspace/main/blue/hide'
+import { inspect, projectFolder, visibleProjectFile } from './shared/inspect'
+import { hideSecrets } from './shared/hide'
 import { fit, oneLine } from './text'
 
 export async function searchRows(folder: string, query: string, columns: number): Promise<string[]> {

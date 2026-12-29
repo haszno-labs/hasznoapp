@@ -1,7 +1,7 @@
 // /modell: which Claude BLUE thinks with, and how hard.
-import { brainWords, EFFORT_WORD, EFFORTS, MODELS, MODEL_WORD, type Brain, type Effort, type Model } from '../workspace/brain'
-import type { CodeScreen } from '../workspace/main/blue/control'
-import { fold } from '../workspace/renderer/shell/model'
+import { brainWords, EFFORT_WORD, EFFORTS, MODELS, MODEL_WORD, type Brain, type Effort, type Model } from './shared/brain'
+import type { CodeScreen } from './shared/protocol'
+import { fold } from './shared/fold'
 import { cyan, dim, wrap } from './text'
 
 const effortOf = (t: string): Effort | undefined => EFFORTS.find((e) => t === e || t === fold(EFFORT_WORD[e]))

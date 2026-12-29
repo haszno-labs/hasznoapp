@@ -1,6 +1,6 @@
-import type { CodePast, CodeScreen } from '../workspace/main/blue/control'
-import { hideSecrets } from '../workspace/main/blue/hide'
-import { fold } from '../workspace/renderer/shell/model'
+import type { CodePast, CodeScreen } from './shared/protocol'
+import { hideSecrets } from './shared/hide'
+import { fold } from './shared/fold'
 import { fit, oneLine } from './text'
 
 export function historyRows(list: CodePast[], query: string, columns: number): string[] {
