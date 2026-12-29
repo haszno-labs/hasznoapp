@@ -1078,7 +1078,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
   // A local conversation may have no webshop. Do not grant general machine access for it.
   const mayInspect = (): boolean => saved.machine && !saved.looksOnly && run()?.shopOnly === false && !run()?.phone
   const editSessions = new Map<string, ReturnType<typeof projectEdits>>()
-  let approved: { run: string; folder: string; edit: ReturnType<typeof projectEdits> } | undefined
+  let approved: { run: string; folder: string; edit?: ReturnType<typeof projectEdits> } | undefined
   async function inspectProject(args: Record<string, unknown>): Promise<ToolResult> {
     if (!mayInspect()) return refused('Project access requires a local conversation with computer access enabled.')
     const r = open()
@@ -1089,10 +1089,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       return actOut({ action: 'inspect', title, why: 'BLUE a mappa tartalmából válaszolna.', risk: 'normal', details: [{ label: 'Mappa', value: folder }] }, title, async (_, __, holds) => {
         if (!holds() || !mayInspect() || run()?.id !== r.id) throw new UserError(GONE)
         const key = JSON.stringify([r.id, folder])
-        const edit = editSessions.get(key) ?? projectEdits(folder)
-        if (!editSessions.has(key) && editSessions.size >= 4) throw new UserError('Négy projekt után kezdj új beszélgetést.')
-        editSessions.set(key, edit)
-        approved = { run: r.id, folder, edit }
+        approved = { run: r.id, folder, edit: editSessions.get(key) }
         return 'Call inspect_machine again for the approved folder.'
       }, undefined, undefined, true)
     }
@@ -1109,6 +1106,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
     if (!grant || !active()) return refused('First obtain local folder access via inspect_machine. No phone or shop data.')
     try {
       if (projectFolder(args.folder) !== grant.folder) return refused('Use the approved folder only.')
+      if (!grant.edit) {
+        if (editSessions.size >= 4) return refused('Négy szerkesztett projekt után kezdj új beszélgetést. Olvasni továbbra is lehet.')
+        grant.edit = projectEdits(grant.folder)
+        editSessions.set(JSON.stringify([grant.run, grant.folder]), grant.edit)
+      }
       const offer = await grant.edit.prepare(args)
       if (!active()) return refused(GONE)
       if (!offer.apply) return ok(offer.note)
@@ -4557,7 +4559,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { dispo
       const messages = r ? codeMessages(r) : []
       const prompts = r && !shut && !starting && state !== 'running' && !asks.length && !starts.size ? r.prompts ?? [] : []
       return {
-        ...(r && !shut && approved?.run === r.id && mayInspect() ? { edits: approved.edit.stats() } : {}),
+        ...(r && !shut && approved?.run === r.id && approved.edit && mayInspect() ? { edits: approved.edit.stats() } : {}),
         run: r?.id ?? null, state, shop, messages, ...((r ? r.credits : pays.on()) ? { credits: true as const } : {}), context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
         ...(prompts.length ? { prompts } : {}), brain: { ...(r?.brain ? { now: r.brain } : {}), next: saved.brain },

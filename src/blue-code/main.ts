@@ -157,7 +157,7 @@ const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
-let projectJob = false, details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
+let clipboardRequest = 0, projectJob = false, details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
 let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
 function fileChoices(): string[] {
@@ -529,7 +529,7 @@ async function submit(text: string): Promise<void> {
   if (!m) return to ? tellAgent(to.id!, oneLine(to.name), text) : ask(text)
   const n = /^\d{1,3}$/.test(rest) ? Number(rest) : null
   switch (fold(m[1]!)) {
-    case 'detach': picture = null; break
+    case 'detach': clipboardRequest++; attaching = false; picture = null; break
     case 'tools': details = !details; break
     case 'tree': tracking = !tracking; break
     case 'compact':
@@ -583,8 +583,10 @@ async function submit(text: string): Promise<void> {
       try {
         if (fold(m[1]!) === 'worktree') {
           const path = await workTree(here, rest)
-          if (folderNow() === here && !editor.text() && !watched && !sending && !picture && !attaching) process.chdir(path)
-          tellNote('Új munkahely: ' + path)
+          if (folderNow() === here && !editor.text() && !watched && !sending && !picture && !attaching) {
+            process.chdir(path)
+            tellNote('Új munkahely: ' + path)
+          } else tellNote('Létrejött, de nem váltottam át. A váltáshoz: !cd ' + path)
         } else {
           const draft = await remoteFix(here, rest)
           if (!draft) tellNote('A felhős parancs sikerült.')
@@ -636,10 +638,13 @@ function press(key: Key): void {
     if (key.name === 'window') { details = !details; return draw() }
     if (key.name === 'picture') {
       if (sending || attaching || picture) return
+      const request = ++clipboardRequest
       attaching = true
       void clipboardImage().then(bytes => {
-        if (!watched) { picture = bytes; hint('Kép csatolva. Enter: küldés szöveggel, /detach: levétel.') }
-      }, () => hint('Nem olvasható a kép. PNG, wl-paste/xclip vagy pngpaste és convert szükséges.')).finally(() => { attaching = false; draw() })
+        if (request === clipboardRequest && !watched) { picture = bytes; hint('Kép csatolva. Enter: küldés szöveggel, /detach: levétel.') }
+      }, () => {
+        if (request === clipboardRequest) hint('Nem olvasható a kép. PNG, wl-paste/xclip vagy pngpaste és convert szükséges.')
+      }).finally(() => { if (request === clipboardRequest) { attaching = false; draw() } })
       return
     }
   }
