@@ -24,9 +24,10 @@ export function IconBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonE
 /** The head of a page, 52 px: at the left who one talks to, in the middle the tabs, at the right the round signs. With little room the tabs get a line of their own;
  *  narrower still, the signs stay beside the name and a warning in words takes the last line. */
 export function TopBar({ left, middle, children }: { left?: ReactNode; middle?: ReactNode; children?: ReactNode }) {
-  return <div className="@container shrink-0"><header className={cx('flex min-h-13 flex-wrap items-center gap-x-3 border-b-[0.5px] border-border bg-head pr-1.5 pl-3 backdrop-blur-xl', !!middle && '@max-[480px]:gap-x-0 @max-[480px]:py-1 @[720px]:grid @[720px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]')}>
+  // In em, from the size of the text the owner chose: larger words need more room before all of it fits in one line.
+  return <div className="@container shrink-0 text-base"><header className={cx('flex min-h-13 flex-wrap items-center gap-x-3 border-b-[0.5px] border-border bg-head pr-1.5 pl-3 text-sm backdrop-blur-xl', !!middle && '@max-[480px]:gap-x-0 @max-[480px]:py-1 @[55em]:grid @[55em]:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]')}>
     <div className={cx('flex min-w-0 items-center', !!middle && '@max-[480px]:flex-1')}>{left}</div>
-    {middle && <div className="order-last flex w-full justify-center @[720px]:order-none @[720px]:w-auto">{middle}</div>}
+    {middle && <div className="order-last flex w-full justify-center @[55em]:order-none @[55em]:w-auto">{middle}</div>}
     <div className={cx('ml-auto flex min-w-0 flex-wrap items-center justify-end', !!middle && '@max-[480px]:contents')}>{children}</div>
   </header></div>
 }
