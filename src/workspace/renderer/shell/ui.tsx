@@ -15,9 +15,9 @@ export function Button({ primary, danger, className, ...rest }: ButtonHTMLAttrib
 }
 
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }) {
-  return <div role="group" aria-label={label} className="flex rounded-lg bg-background/60 p-0.5 ring-1 ring-border">
+  return <div role="group" aria-label={label} className="flex rounded-[9px] bg-sign p-0.5">
     {options.map(([id, text]) => <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}
-      className={cx('h-6 flex-1 rounded-md px-2.5 pointer-coarse:h-11 whitespace-nowrap text-muted-foreground', id === value && 'bg-accent font-medium text-foreground')}>{text}</button>)}
+      className={cx('h-6 flex-1 rounded-[7px] px-2.5 pointer-coarse:h-11 whitespace-nowrap text-muted-foreground', id === value && 'bg-seg-on font-medium text-foreground shadow-sm')}>{text}</button>)}
   </div>
 }
 
@@ -31,5 +31,5 @@ export function Modal({ label, onClose, className, children }: { label: string; 
   }, [])
   return <dialog ref={ref} aria-label={label} onCancel={(e) => { e.preventDefault(); onClose() }}
     onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
-    className={cx('mx-auto mt-[14vh] mb-auto rounded-xl bg-popover p-0 text-foreground shadow-floating backdrop:bg-black/60 backdrop:backdrop-blur-sm', className)}>{children}</dialog>
+    className={cx('mx-auto mt-[14vh] mb-auto rounded-[20px] bg-popover p-0 text-foreground shadow-floating backdrop:bg-scrim backdrop:backdrop-blur-sm', className)}>{children}</dialog>
 }

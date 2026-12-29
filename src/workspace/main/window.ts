@@ -1,4 +1,4 @@
-import { app as electronApp, BrowserWindow, WebContentsView, Notification, dialog, ipcMain, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app as electronApp, BrowserWindow, WebContentsView, Notification, dialog, ipcMain, nativeTheme, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
 import { findProgram } from '../../features/agent/detect'
@@ -157,7 +157,10 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   let rect: unknown = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let requested: 'blue' | undefined
-  let light = false
+  /** Before the page has told: by the look the owner chose. */
+  const wantsLight = (): boolean => look.theme === 'light' || (look.theme === 'system' && !nativeTheme.shouldUseDarkColors)
+  let light = wantsLight()
+  const ground = (): string => light ? '#ffffff' : '#1f1e1d'
   const state = () => ({ where, open: !!current() })
   let last = state()
 
@@ -184,7 +187,7 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
 
   function theme(): void {
     if (process.platform !== 'darwin' && detached && !detached.isDestroyed()) {
-      detached.setTitleBarOverlay({ height: 36, color: light ? '#e9e9e9' : '#1a1918', symbolColor: light ? '#171717' : '#fafafa' })
+      detached.setTitleBarOverlay({ height: 36, color: light ? '#f2f2f7' : '#1a1918', symbolColor: light ? '#0f172a' : '#fafafa' })
     }
   }
 
@@ -196,9 +199,10 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
       }
     })
     view = v
-    v.setBackgroundColor('#1f1e1d')
+    light = wantsLight()
+    v.setBackgroundColor(ground())
     v.webContents.on('did-change-theme-color', (_e, color) => {
-      light = color?.toLowerCase() === '#e9e9e9'
+      light = color?.toLowerCase() === '#f2f2f7'
       theme()
     })
     const own = (wc: Electron.WebContents | null, isMainFrame: boolean): boolean => view === v && wc === v.webContents && isMainFrame
@@ -267,11 +271,11 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
     const w = new BrowserWindow({
       width: 1440, height: 900, minWidth: 900, minHeight: 600,
       title: 'Haszno munkaterület', icon: path.join(ctx.assetsDir, 'icon.png'),
-      backgroundColor: '#1f1e1d', autoHideMenuBar: true, show: false,
+      backgroundColor: ground(), autoHideMenuBar: true, show: false,
       titleBarStyle: 'hidden',
       ...(process.platform === 'darwin'
         ? { trafficLightPosition: { x: 12, y: 12 } }
-        : { titleBarOverlay: { height: 36, color: '#1a1918', symbolColor: '#fafafa' } })
+        : { titleBarOverlay: { height: 36, color: light ? '#f2f2f7' : '#1a1918', symbolColor: light ? '#0f172a' : '#fafafa' } })
     })
     detached = w
     w.setMenuBarVisibility(false)

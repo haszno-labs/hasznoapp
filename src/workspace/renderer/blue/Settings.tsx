@@ -64,13 +64,13 @@ export function Settings({ state, shop, at, onClose, onError }: { state: BlueSta
   }
   // React hands the Escape of the second yes on to this dialog too: that one closes alone.
   const close = (): void => { if (document.querySelectorAll('dialog[open]').length < 2) onClose() }
-  return <Modal label="Beállítások" onClose={close} className="mt-[7.5vh]! w-[min(860px,94vw)] overflow-hidden rounded-2xl!">
+  return <Modal label="Beállítások" onClose={close} className="mt-[7.5vh]! w-[min(860px,94vw)] overflow-hidden">
     <div className="flex h-[min(720px,85vh)] max-[760px]:flex-col">
       <div className="flex w-56 shrink-0 flex-col border-r border-border bg-sidebar max-[760px]:w-full max-[760px]:border-r-0 max-[760px]:border-b">
         <h2 className="px-5 pt-5 pb-3 text-lg font-semibold tracking-tight max-[760px]:pb-1">Beállítások</h2>
         <div role="tablist" aria-label="Beállítások részei" onKeyDown={onKey} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3 max-[760px]:flex-none max-[760px]:flex-row max-[760px]:flex-wrap">
           {list.map((id) => <button key={id} ref={(el) => { tabs.current[id] = el }} type="button" role="tab" id={`set-${id}`} aria-selected={id === now} aria-controls={`set-${id}-panel`} tabIndex={id === now ? 0 : -1} onClick={() => open(id)}
-            className={cx('flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-left text-sm [&_svg]:size-4.5 [&_svg]:shrink-0', id === now ? 'bg-accent font-medium' : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground')}>
+            className={cx('flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-left text-sm [&_svg]:size-4.5 [&_svg]:shrink-0', id === now ? 'chosen font-medium' : 'text-muted-foreground hover:bg-hover hover:text-foreground')}>
             <span aria-hidden>{ICON[id]}</span><span className="min-w-0 flex-1">{SECTION_WORD[id]}</span>{id === 'wait' && <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-identity" />}</button>)}
         </div>
       </div>

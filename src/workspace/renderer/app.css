@@ -37,34 +37,44 @@
   --code-str: #a7d8a0;
   --code-kw: #c4b5fd;
   --scroll: rgb(245 244 238 / 0.2);
+  /* The shapes of a computer: grouped lists, the round grey signs, the segmented control, the see-through head. */
+  --group: #262624;
+  --hover: rgb(255 255 255 / 0.06);
+  --sign: rgb(118 118 128 / 0.26);
+  --seg-on: #56544f;
+  --off: #45433f;
+  --head: rgb(31 30 29 / 0.82);
+  --warn: #3a2f12;
+  --scrim: rgb(0 0 0 / 0.6);
+  --float: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 12px 40px rgb(0 0 0 / 0.5);
   /* The text size the owner chose (blue/look.ts): only text grows, so nothing can start to scroll sideways. */
   --text-scale: 1;
 }
 :root[data-text='large'] { --text-scale: 1.15; }
 :root[data-text='larger'] { --text-scale: 1.3; }
 
-/* Light, by the owner's choice only; text holds 4.5:1 on every surface it sits on. */
+/* Light, the look unless the owner chose another; text holds 4.5:1 on every surface it sits on. */
 :root[data-theme='light'] {
   color-scheme: light;
   --background: #ffffff;
-  --foreground: #171717;
-  --card: #f7f7f7;
+  --foreground: #0f172a;
+  --card: #ffffff;
   --popover: #ffffff;
-  --primary: #262626;
-  --primary-foreground: #fafafa;
-  --secondary: #efefef;
-  --muted: #efefef;
-  --muted-foreground: #555555;
-  --accent: #dedede;
-  --border: rgb(0 0 0 / 0.11);
-  --input: rgb(0 0 0 / 0.2);
-  --ring: #5f5f5f;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f2f7;
+  --muted: #f2f2f7;
+  --muted-foreground: #5b6472;
+  --accent: #e5e5ea;
+  --border: #3c3c4336;
+  --input: rgb(60 60 67 / 0.26);
+  --ring: #2563eb;
   --destructive: #b91c1c;
-  --sidebar: #efefef;
-  --shell-frame: #e9e9e9;
+  --sidebar: #f2f2f7;
+  --shell-frame: #f2f2f7;
   --ok: #047857;
   --busy: #854d0e;
-  --brand: #0f766e;
+  --brand: #2563eb;
   --claude: #a4462a;
   --identity-fg: #1d4ed8;
   --live: #2563eb;
@@ -75,6 +85,15 @@
   --code-str: #166534;
   --code-kw: #6d28d9;
   --scroll: rgb(0 0 0 / 0.25);
+  --group: #ffffff;
+  --hover: #0000000a;
+  --sign: #7676801f;
+  --seg-on: #ffffff;
+  --off: #c7c7cc;
+  --head: rgb(255 255 255 / 0.82);
+  --warn: #fef3c7;
+  --scrim: rgb(15 23 42 / 0.3);
+  --float: 0 0 0 0.5px #0f172a1f, 0 12px 40px #0f172a24;
 }
 /* Terminals stay dark in both themes, and so does whatever lies on them. */
 :root[data-theme='light'] .bg-terminal {
@@ -120,6 +139,16 @@
   --color-pill-ok-fg: var(--pill-ok-fg);
   --color-code-str: var(--code-str);
   --color-code-kw: var(--code-kw);
+  --color-group: var(--group);
+  --color-hover: var(--hover);
+  --color-sign: var(--sign);
+  --color-seg-on: var(--seg-on);
+  --color-off: var(--off);
+  --color-head: var(--head);
+  --color-warn: var(--warn);
+  --color-scrim: var(--scrim);
+  /* Sheets, menus and cards. */
+  --radius-2xl: 20px;
   /* Motion: always behind motion-safe:. */
   --animate-rise: rise 260ms cubic-bezier(0.32, 0.72, 0, 1);
   --animate-pop: pop 220ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -155,7 +184,7 @@
   --text-lg: calc(1.125rem * var(--text-scale));
   --text-xl: calc(1.25rem * var(--text-scale));
   --text-2xl: calc(1.5rem * var(--text-scale));
-  --shadow-floating: 0 16px 48px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.09);
+  --shadow-floating: var(--float);
 }
 
 @layer base {
@@ -166,3 +195,35 @@
   :focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
   * { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
 }
+
+@layer components {
+  /* A white grouped list: its rows are its children, the hairlines between them begin at the words (--inset). */
+  .ios-list { overflow: hidden; border-radius: 14px; background: var(--group); }
+  .ios-list > * { position: relative; }
+  .ios-list > * + *::before { content: ''; position: absolute; top: 0; right: 0; left: var(--inset, 12px); z-index: 1; border-top: 0.5px solid var(--border); pointer-events: none; }
+  /* A round grey sign, 30 px in a target of 44. */
+  /* The chosen row has no hairline, neither above it nor below. */
+  .ios-list > :is(.chosen, :has(.chosen))::before, .ios-list > :is(.chosen, :has(.chosen)) + *::before { display: none; }
+  .sign { position: relative; isolation: isolate; }
+  .sign::before { content: ''; position: absolute; top: 50%; left: 50%; z-index: -1; width: 30px; height: 30px; border-radius: 99px; background: var(--sign); translate: -50% -50%; }
+}
+/* The chosen row: blue, with white words and signs. What stands in a pill of its own keeps its colours. Outside the layers, so it wins. */
+.chosen, .chosen:hover { background: var(--identity); }
+.chosen :not([data-pill], [data-pill] *) { color: #ffffff; }
+.chosen .bg-identity { background: #ffffff; }
+.chosen [data-count] { background: #ffffff; color: #2563eb; }
+.chosen [data-mark] { border-radius: 99px; background: #ffffff; }
+.chosen [data-mark] * { color: #0f172a; }
+/* Smaller than the white circle, so that no corner of the mark reaches its edge. */
+.chosen [data-mark] svg { width: 18px; height: 18px; }
+.chosen .grayscale { filter: brightness(0) invert(1); }
+.chosen circle.stroke-accent { stroke: rgb(255 255 255 / 0.4); }
+.chosen path.stroke-muted-foreground { stroke: #ffffff; }
+.chosen [data-zoom]:hover { background: rgb(255 255 255 / 0.18); }
+.chosen :focus-visible { outline-color: #ffffff; outline-offset: -3px; }
+/* The time and the small signs of a message: there when it is pointed at or the keyboard is in it, and always on a touch screen. */
+@media (hover: hover) {
+  .msg .on-hover { transition: opacity 200ms cubic-bezier(0.32, 0.72, 0, 1); }
+  .msg:not(:hover, :focus-within) .on-hover { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .msg .on-hover { transition: none; } }
