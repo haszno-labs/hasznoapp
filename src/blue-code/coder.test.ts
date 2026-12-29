@@ -23,7 +23,7 @@ test('two columns keep both line numbers and fit the terminal', () => {
 test('routing is accent insensitive and opt-in commands are discoverable', () => {
   assert.equal(chooseBrain('Biztonsági migráció').model, 'opus')
   assert.equal(chooseBrain('elírás').model, 'haiku')
-  assert.equal(chooseBrain('kosár').model, 'sonnet')
+  for (const text of ['kosár', 'fix typography scale', 'add translateX animation']) assert.equal(chooseBrain(text).model, 'sonnet')
   assert.ok(matching('/cod').some(c => c.name === 'code'))
 })
 test('history retains original numbers and a bounded plain digest', () => {

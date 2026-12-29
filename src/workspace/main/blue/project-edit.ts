@@ -84,6 +84,10 @@ export function projectEdits(root: string) {
 function branchEdits(root: string, on: string) {
   const edits: Edit[] = [], marks = new Map<string, number>()
   let revision = 0
+  function checkRoom(before: FileState) {
+    if (edits.length >= 32) fail('Az ág 32 szerkesztési helye betelt. Kezdj új beszélgetést vagy vonj vissza egy módosítást.')
+    if (edits.reduce((n, e) => n + (e.before.body?.length ?? 0), before.body?.length ?? 0) > 2000000) fail('A visszavonási tár megtelt. Kezdj új beszélgetést.')
+  }
   const prepare = (args: Record<string, unknown>) => {
     const version = revision
     const name = typeof args.name === 'string' ? args.name : ''
@@ -102,9 +106,8 @@ function branchEdits(root: string, on: string) {
       const { path: file, before: from, after: to } = args
       if (args.action !== 'edit' || typeof file !== 'string' || typeof from !== 'string' || typeof to !== 'string' ||
           from === to || from.length + to.length > 12000) return fail('Egy pontos, legfeljebb 12 000 karakteres cserét adj meg.')
-      if (edits.length >= 32) return fail('Az ág 32 szerkesztési helye betelt. Kezdj új beszélgetést vagy vonj vissza egy módosítást.')
       const before = read(root, file)
-      if (edits.reduce((n, e) => n + (e.before.body?.length ?? 0), before.body?.length ?? 0) > 2000000) return fail('A visszavonási tár megtelt. Kezdj új beszélgetést.')
+      checkRoom(before)
       let body = to
       if (before.body !== null) {
         const at = before.body.indexOf(from)
@@ -118,7 +121,8 @@ function branchEdits(root: string, on: string) {
       { label: 'Előtte', value: JSON.stringify(back ? edit.to : edit.from) }, { label: 'Utána', value: JSON.stringify(back ? edit.from : edit.to) }]
     const title = back ? edit.before.body === null ? 'Létrehozott fájl törlése' : 'Szerkesztés visszavonása' : edit.before.body === null ? 'Új fájl' : 'Fájl szerkesztése'
     return { title, details, apply: async (holds: () => boolean) => {
-      if (await branch(root) !== on || !holds() || revision !== version) return fail(changed)
+      if (await branch(root) !== on || !holds() || (back && revision !== version)) return fail(changed)
+      if (!back) checkRoom(edit.before)
       save(root, edit, back)
       revision++
       if (back) {

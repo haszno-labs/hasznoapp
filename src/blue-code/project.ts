@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { createSafeGit } from '../workspace/main/blue/collide'
 import { hideSecrets } from '../workspace/main/blue/hide'
@@ -17,7 +18,7 @@ export async function workTree(folder: string, task: string): Promise<string> {
   const base = (await git.run(root, ['symbolic-ref', '--short', 'HEAD'])).trim()
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(base) || base.startsWith('agent/')) throw new Error('A kiinduló ágból indíts új munkát.')
   await git.run(root, ['show-ref', '--verify', '--quiet', 'refs/remotes/origin/' + base])
-  const area = join(homedir(), 'BLUE-worktrees')
+  const area = join(realpathSync(homedir()), 'BLUE-worktrees')
   const trees = async () => (await git.run(root, ['worktree', 'list', '--porcelain', '-z'])).split('\0').filter(s => s.startsWith('worktree ')).map(s => s.slice(9))
   const before = await trees()
   await run('gx', ['branch', 'start', task, 'blue', '--base', base, '--worktree-root', area, '--new'], { cwd: root, timeout: 120000 })
