@@ -300,7 +300,7 @@ test('a pattern that is a glob, an ignored folder by its name, and a switch that
   none(['git switch main && git switch -c uj; git commit -m x'])
 })
 test('make error overrides require approval even on another target', { skip: !CAN }, () => {
-  for (const setting of ['.IGNORE:', '.PHONY .IGNORE:', 'MAKEFLAGS += -i', 'GNUMAKEFLAGS += -i']) {
+  for (const setting of ['.IGNORE:', '.PHONY .IGNORE:', 'MAKEFLAGS += -i', 'GNUMAKEFLAGS += -i', 'X = MAKE\n$(X)FLAGS += -i', 'X = IGNORE\n.$(X):']) {
     meanwhile(() => {
       lay({ Makefile: setting + '\ncheck:\n\techo a\n' })
       at(second, 'add', 'Makefile')
