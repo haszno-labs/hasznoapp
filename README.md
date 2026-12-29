@@ -67,6 +67,7 @@ kérdezel vagy feladatot adsz. A boltodról valós adatokból válaszol, a jóv�
 szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 
 - **A munkaterület** a Haszno menüje mellett nyílik meg. Külön ablakba teheted egy másik monitorra, majd visszahozhatod. Közben a terminálok tovább futnak, a piszkozatok és a görgetési helyek megmaradnak.
+- **Világos megjelenés:** a munkaterület és BLUE alapból fehér; a sötét téma a Beállítások → Megjelenés alatt választható.
 - BLUE a gépeden lévő Claude Code-ot használja, és annak az alapértelmezett modelljével dolgozik. Az magától frissül, így az új modellek is maguktól jönnek.
   Ha nincs külön Claude Code a gépen, vagy régebbi, az adapterrel érkező változat fut.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.

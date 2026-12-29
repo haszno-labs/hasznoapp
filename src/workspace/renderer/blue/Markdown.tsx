@@ -93,7 +93,7 @@ function block(b: Block, key: number, delay?: number): ReactNode {
 export const Markdown = memo(function Markdown({ text, appear, answer }: { text: string; appear?: boolean; answer?: boolean }) {
   const tree = useMemo(() => answer ? withPrograms(withNotes(parse(text))) : parse(text), [text, answer])
   const step = Math.min(90, 400 / Math.max(1, tree.length - 1))
-  return <div className="flex min-w-0 flex-col gap-4 text-base leading-[1.625] select-text [overflow-wrap:anywhere]">
+  return <div className="flex min-w-0 flex-col gap-4 text-base leading-[1.55] select-text [overflow-wrap:anywhere]">
     {tree.map((b, i) => block(b, i, appear ? Math.round(i * step) : undefined))}
   </div>
 })

@@ -21,27 +21,33 @@ export function IconBtn({ className, ...rest }: ButtonHTMLAttributes<HTMLButtonE
   return <IconButton {...rest} className={cx('size-11! rounded-full!', className)} />
 }
 
-/** The slim line over the column: what is shown on the left, under the column's left edge when there is room. */
-export function TopBar({ left, children }: { left?: ReactNode; children?: ReactNode }) {
-  return <header className={cx('flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 pr-2 pl-[max(0.75rem,calc(50%-360px))]', left ? 'border-b border-border' : '')}>
-    <div className="flex min-w-0 items-center">{left}</div>
-    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">{children}</div>
-  </header>
+/** The head of a page, 52 px: at the left who one talks to, in the middle the tabs, at the right the round signs. With little room the tabs get a line of their own;
+ *  narrower still, the signs stay beside the name and a warning in words takes the last line. */
+export function TopBar({ left, middle, children }: { left?: ReactNode; middle?: ReactNode; children?: ReactNode }) {
+  // In em, from the size of the text the owner chose: larger words need more room before all of it fits in one line.
+  return <div className="@container shrink-0 text-base"><header className={cx('flex min-h-13 flex-wrap items-center gap-x-3 border-b-[0.5px] border-border bg-head pr-1.5 pl-3 text-sm backdrop-blur-xl', !!middle && '@max-[480px]:gap-x-0 @max-[480px]:py-1 @[55em]:grid @[55em]:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]')}>
+    <div className={cx('flex min-w-0 items-center', !!middle && '@max-[480px]:flex-1')}>{left}</div>
+    {middle && <div className="order-last flex w-full justify-center @[55em]:order-none @[55em]:w-auto">{middle}</div>}
+    <div className={cx('ml-auto flex min-w-0 flex-wrap items-center justify-end', !!middle && '@max-[480px]:contents')}>{children}</div>
+  </header></div>
 }
 
 /** What is switched on and reaches beyond this window; a broken phone link and unasked messages stand out. */
 export function Flags({ state, onSettings }: { state: BlueState; onSettings: (at?: SectionId) => void }) {
   const phoneDown = state.phone.on && state.phone.link !== 'connected'
   const free = state.machineAuto ? 'Automata mód' : state.machineFree ? 'Egész gép, kérdezés nélkül' : null
-  const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs hover:bg-secondary [&_svg]:size-4'
+  // Quiet: a round grey sign. What matters is said in words, in an amber pill.
+  const chip = 'flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full text-xs [&_svg]:size-4'
+  const quiet = 'sign text-muted-foreground hover:text-foreground'
+  const loud = 'px-1 text-busy @max-[480px]:order-last @max-[480px]:basis-full [&>span.pill]:flex [&>span.pill]:min-h-7.5 [&>span.pill]:items-center [&>span.pill]:gap-1.5 [&>span.pill]:rounded-full [&>span.pill]:bg-warn [&>span.pill]:px-2.5 [&>span.pill]:py-1 [&>span.pill]:font-medium'
   return <>
-    {state.credits?.on && <button type="button" aria-label={state.credits.trouble ? 'Haszno-kredittel: gond van, beállítás' : 'Haszno-kredittel: beállítás'} title={state.credits.trouble?.text ?? 'BLUE Haszno-kredittel dolgozik'} onClick={() => onSettings('model')} className={cx(chip, state.credits.trouble ? 'text-busy' : 'text-muted-foreground')}><span className="relative grid place-items-center"><Coin />{state.credits.trouble && <span aria-hidden className="absolute -top-1 -right-1 size-2 rounded-full bg-busy ring-2 ring-background" />}</span><span className="max-sm:hidden">Haszno-kredittel</span></button>}
-    {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={() => onSettings('daily')} className={cx(chip, 'text-muted-foreground')}><Sunrise aria-hidden /><span className="max-[1439px]:hidden">Reggeli átnézés</span></button>}
-    {state.looksOnly && <button type="button" aria-label="Csak néz: beállítás" title="BLUE most csak néz: semmin nem változtat" onClick={() => onSettings('may')} className={cx(chip, 'text-busy')}><Eye aria-hidden /><span className="max-sm:hidden">Csak néz</span></button>}
+    {state.credits?.on && <button type="button" aria-label={state.credits.trouble ? 'Haszno-kredittel: gond van, beállítás' : 'Haszno-kredittel: beállítás'} title={state.credits.trouble?.text ?? 'BLUE Haszno-kredittel dolgozik'} onClick={() => onSettings('model')} className={cx(chip, quiet)}><span className="relative grid place-items-center"><Coin />{state.credits.trouble && <span aria-hidden className="absolute -top-1 -right-1 size-2 rounded-full bg-busy ring-2 ring-background" />}</span></button>}
+    {state.daily && <button type="button" aria-label="Reggeli átnézés beállítása" title="Reggeli átnézés bekapcsolva" onClick={() => onSettings('daily')} className={cx(chip, quiet)}><Sunrise aria-hidden /></button>}
+    {state.looksOnly && <button type="button" aria-label="Csak néz: beállítás" title="BLUE most csak néz: semmin nem változtat" onClick={() => onSettings('may')} className={cx(chip, loud)}><span className="pill"><Eye aria-hidden />Csak néz</span></button>}
     {state.machine && <button type="button" aria-label={free ? `${free}: beállítás` : 'Egész gép beállítása'} title={state.machineAuto ? 'Automata mód: amit az app ellenőrzött, az kérdezés nélkül megy' : state.machineFree ? 'Egész gép, kérdezés nélkül irányíthat' : 'Egész gép'} onClick={() => onSettings('machine')}
-      className={cx(chip, free ? 'text-busy' : 'text-muted-foreground')}><Monitor aria-hidden /><span className="max-[1439px]:hidden">{free ?? 'Egész gép'}</span></button>}
+      className={cx(chip, free ? loud : quiet)}>{free ? <span className="pill text-left"><Monitor aria-hidden className="shrink-0" />{free}</span> : <Monitor aria-hidden />}</button>}
     {state.phone.on && <button type="button" aria-label={phoneDown ? 'Telefon: nincs kapcsolat, beállítás' : 'Telefonos elérés beállítása'} title={state.phone.note ?? PHONE_LINK[state.phone.link]} onClick={() => onSettings('phone')}
-      className={cx(chip, phoneDown ? 'text-busy' : 'text-muted-foreground')}><Smartphone aria-hidden />{phoneDown ? <span className="max-sm:hidden">Telefon: nincs kapcsolat</span> : <span className="max-[1439px]:hidden">Telefon</span>}</button>}
+      className={cx(chip, phoneDown ? loud : quiet)}>{phoneDown ? <span className="pill text-left"><Smartphone aria-hidden className="shrink-0" />Telefon: nincs kapcsolat</span> : <Smartphone aria-hidden />}</button>}
   </>
 }
 
@@ -69,12 +75,12 @@ export function Composer({ label, send, value, onChange, onSend, disabled, block
   const extra = <div className={cx('flex min-w-0 items-center', line ? 'max-w-[35%] min-h-11 max-sm:hidden' : 'flex-1')}>{children}</div>
   const buttons = <>
     <div className="flex max-w-[45%] min-w-0 shrink-0 justify-end"><MicButton onText={dictated} disabled={disabled} onError={setProblem} /></div>
-    <button type="submit" aria-label={send} title={send} disabled={blocked} className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground [&_svg]:size-5"><ArrowUp aria-hidden /></button>
+    <button type="submit" aria-label={send} title={send} disabled={blocked} className="group/send grid size-11 shrink-0 place-items-center text-white disabled:opacity-100 [&_svg]:size-5"><span className="grid size-9 place-items-center rounded-full bg-identity group-disabled/send:bg-off"><ArrowUp aria-hidden /></span></button>
   </>
-  return <form onSubmit={(e) => { e.preventDefault(); setProblem(''); onSend() }} className={cx('shrink-0 rounded-[30px] bg-card p-2 ring-1 ring-input focus-within:ring-2 focus-within:ring-identity', line && 'flex items-end gap-2', line && problem && 'flex-wrap', slash.open && '[anchor-name:--slash]')}>
+  return <form onSubmit={(e) => { e.preventDefault(); setProblem(''); onSend() }} className={cx('shrink-0 rounded-[24px] bg-card p-1 shadow-[0_0_0_0.5px_var(--input),0_4px_16px_#0f172a14] focus-within:shadow-[0_0_0_2px_var(--identity),0_4px_16px_#0f172a14]', line && 'flex items-end gap-1', line && problem && 'flex-wrap', slash.open && '[anchor-name:--slash]')}>
     {slash.menu}
     <textarea ref={box} {...slash.box} autoFocus={autoFocus} aria-label={label} rows={rows} maxLength={4000} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (!slash.onKey(e)) onEnter(onSend)(e) }}
-      placeholder={placeholder} className={cx('block resize-none bg-transparent px-3 text-read leading-6 outline-none! placeholder:text-muted-foreground', line ? 'field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 py-2.5' : 'field-sizing-content max-h-[45vh] w-full pt-2 pb-1')} style={line ? undefined : { minHeight: rows * 24 + 12 }} />
+      placeholder={placeholder} className={cx('block resize-none bg-transparent px-3 text-base leading-6 outline-none! placeholder:text-muted-foreground', line ? 'field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 py-2.5' : 'field-sizing-content max-h-[45vh] w-full pt-2 pb-1')} style={line ? undefined : { minHeight: rows * 24 + 12 }} />
     {line ? <>{extra}{buttons}</> : <div className="flex items-center gap-2">{extra}{buttons}</div>}
     <p role="status" className={problem ? 'order-last basis-full px-3 pt-1 pb-1 text-xs text-busy select-text [overflow-wrap:anywhere]' : 'sr-only'}>{problem}</p>
   </form>

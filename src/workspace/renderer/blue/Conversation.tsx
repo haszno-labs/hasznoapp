@@ -17,13 +17,13 @@ import { elapsed, nowOf, pageTitle } from './talk'
 import { SpeakButton } from './Voice'
 
 /** The reading column: one width for the messages, the ask and the composer. */
-export const COLUMN = 'mx-auto w-full max-w-[752px] px-4'
+export const COLUMN = 'mx-auto w-full max-w-[760px] px-4'
 
 /** The owner's words: the only ones in a bubble. */
 export function Bubble({ children, meta, above }: { children: ReactNode; meta: ReactNode; above?: ReactNode }) {
-  return <article className="ml-auto flex w-fit max-w-[85%] min-w-0 flex-col items-end gap-1.5">
+  return <article className="msg ml-auto flex w-fit max-w-[85%] min-w-0 flex-col items-end gap-1">
     {above}
-    <p dir="auto" className="rounded-[22px] bg-secondary px-4 py-2.5 text-base leading-[1.625] whitespace-pre-wrap select-text [overflow-wrap:anywhere]">{children}</p>
+    <p dir="auto" className="rounded-[20px] rounded-br-[6px] bg-identity px-4 py-2.5 text-base leading-[1.55] whitespace-pre-wrap text-white select-text selection:bg-white/30 [overflow-wrap:anywhere]">{children}</p>
     <p className="px-1 text-xs text-muted-foreground">{meta}</p>
   </article>
 }
@@ -63,12 +63,16 @@ export function Answer({ children }: { children: string }): ReactNode {
 }
 
 /** The quiet line under an answer: copy it, hear it, and when it came. */
-export function Under({ text, time, children }: { text?: string | null; time: string; children?: ReactNode }) {
+export function Under({ text, time, times = 1, last, children }: { text?: string | null; time: string; /** How often the same was said in a row; time is the last one's. */ times?: number; /** The last answer always shows its signs. */ last?: boolean; children?: ReactNode }) {
   const [done, setDone] = useState(false)
+  const often = `${times} alkalommal, utoljára ${time}`
   return <div className="-mt-2 -ml-3.5 flex flex-wrap items-center">
+    {times > 1 && <span title={often} className="ml-3.5 inline-flex min-h-6 items-center rounded-full bg-secondary px-2 text-xs font-semibold text-muted-foreground tabular-nums"><span aria-hidden>{times}× · {time}</span><span className="sr-only">{often}</span></span>}
+    <span className={cx('flex flex-wrap items-center', !last && 'on-hover')}>
     {text && <IconBtn label={done ? 'Kimásolva' : 'Válasz másolása'} onClick={() => void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }, () => undefined)}>{done ? <Check /> : <Copy />}</IconBtn>}
     {text && <SpeakButton key={text} text={text} />}
-    {time && <time className={cx('flex min-h-11 items-center pr-2 text-xs text-muted-foreground tabular-nums', text ? 'pl-1' : 'pl-3.5')}>{time}</time>}
+    {time && times === 1 && <time className={cx('flex min-h-11 items-center pr-2 text-xs text-muted-foreground tabular-nums', text ? 'pl-1' : 'pl-3.5')}>{time}</time>}
+    </span>
     {children}
   </div>
 }
@@ -149,7 +153,7 @@ function PastBody({ run, canUndo, onError }: { run: BlueRun; canUndo: boolean; o
       {run.ideas && <Ideas ideas={run.ideas} />}
       {run.workflow && <Workflow workflow={run.workflow} />}
       {run.messages.map((m) => m.picture && (m.pictures?.length ? <Shots key={m.picture} runId={run.id} ids={[m.picture, ...m.pictures]} /> : <Shot key={m.picture} runId={run.id} id={m.picture} caption={m.from === 'owner' ? 'A képed' : m.text} video={m.video} />))}
-      <Under text={run.summary} time=""><Changes run={run} canUndo={canUndo} onError={onError} /></Under>
+      <Under text={run.summary} time="" last><Changes run={run} canUndo={canUndo} onError={onError} /></Under>
       <div className="-mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-muted-foreground">
         {how.endsWith('nézd át') ? <Pill tone="wait">{how}</Pill> : <span>{how}</span>}{changed && <><span aria-hidden>·</span><span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{changed}</span></>}
       </div>

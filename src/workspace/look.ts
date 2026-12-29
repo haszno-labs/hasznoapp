@@ -5,8 +5,8 @@ export type Theme = (typeof THEMES)[number]
 export type TextSize = (typeof SIZES)[number]
 export interface Look { theme: Theme; size: TextSize }
 
-// Dark unless the owner says otherwise: nobody's screen changes by itself.
-export const DEFAULT_LOOK: Look = { theme: 'dark', size: 'normal' }
+// White unless the owner has chosen: a saved choice, dark too, stays as it is.
+export const DEFAULT_LOOK: Look = { theme: 'light', size: 'normal' }
 
 /** Anything else than a known value counts as not said. */
 export function parseLook(v: unknown): Look {

@@ -35,7 +35,7 @@ test('loaded from a file: kept off, without the yes to drafts, and as a stranger
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('the look: only known values, dark when nothing was said', () => {
+test('the look: only known values, light when nothing was said', () => {
   assert.deepEqual(parseLook({ theme: 'light', size: 'larger', more: 1 }), { theme: 'light', size: 'larger' })
   for (const v of [null, 'light', [], { theme: 'LIGHT', size: 2 }]) assert.deepEqual(parseLook(v), DEFAULT_LOOK)
 })

@@ -10,7 +10,7 @@ const TONE: Record<Tone, string> = { wait: 'bg-pill text-identity-fg', bad: 'bg-
 
 /** A short word in a rounded box. Only where the owner has something to do with it, or it tells two alike rows apart. */
 export function Pill({ tone = 'quiet', icon, className, children }: { tone?: Tone; icon?: ReactNode; className?: string; children: ReactNode }) {
-  return <span className={cx('inline-flex min-h-5.5 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-xs font-semibold [&_svg]:size-3.5 [&_svg]:shrink-0', TONE[tone], className)}>{icon}<span className="min-w-0 truncate">{children}</span></span>
+  return <span data-pill className={cx('inline-flex min-h-5.5 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-xs font-semibold [&_svg]:size-3.5 [&_svg]:shrink-0', TONE[tone], className)}>{icon}<span className="min-w-0 truncate">{children}</span></span>
 }
 
 /** Failed, however the state calls it. */
@@ -44,7 +44,7 @@ export function PlusMinus({ added = 0, removed = 0, className }: { added?: numbe
 
 /** A box of rows with hairlines between them: what belongs together stands in one box. */
 export function Rows({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx('divide-y divide-border overflow-hidden rounded-2xl bg-card ring-1 ring-border', className)}>{children}</div>
+  return <div className={cx('divide-y divide-border overflow-hidden rounded-[14px] bg-card ring-1 ring-border', className)}>{children}</div>
 }
 
 /** The rounded square with the icon that begins a row or a card. */

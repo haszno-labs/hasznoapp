@@ -33,12 +33,12 @@ interface RowProps {
 }
 
 export function TalkRow({ mark, title, note, hint, stand, end, active, disabled, onClick, zoom }: RowProps) {
-  return <div className="group relative">
+  return <div className={cx('group relative', active && 'chosen')}>
     <button type="button" disabled={disabled} onClick={onClick} aria-current={active ? 'page' : undefined} title={hint}
-      className={cx('flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-1 text-left', active ? 'bg-secondary' : 'group-hover:bg-secondary/60')}>
-      {mark && <span aria-hidden className="-ml-1 grid size-7 shrink-0 place-items-center">{mark}</span>}
+      className={cx('flex min-h-11 w-full items-center gap-2.5 px-3 py-1 text-left -outline-offset-2', !active && 'group-hover:bg-hover')}>
+      {mark && <span aria-hidden data-mark className="-ml-1 grid size-7 shrink-0 place-items-center">{mark}</span>}
       <span className="min-w-0 flex-1">
-        <span dir="auto" className="block truncate text-read leading-5">{title}</span>
+        <span dir="auto" className="block truncate text-read leading-5 font-medium">{title}</span>
         {stand.tone ? <StandPill stand={stand} className="mt-0.5" /> : note && <span dir="auto" className="block truncate text-xs leading-4 text-muted-foreground">{note}</span>}
       </span>
       {/* Without a mouse there is nothing to point with: both stand there. */}

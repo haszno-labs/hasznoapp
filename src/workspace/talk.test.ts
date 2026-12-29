@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueAgent, BlueMessage, BlueRun } from './types'
-import { elapsed, languageName, nowOf, pageTitle, standing, turns } from './renderer/blue/talk'
+import { elapsed, languageName, nowOf, pageTitle, repeats, standing, turns } from './renderer/blue/talk'
 import { groupRecipes, RECIPES } from './renderer/blue/ready-recipes'
 
 const at = (minute: number): string => `2026-12-28T09:${String(minute).padStart(2, '0')}:00.000Z`
@@ -63,4 +63,15 @@ test('the recipes stand in groups, the own ones first, and a short list keeps th
   assert.deepEqual(groupRecipes(own).flatMap((g) => g.rows.map((r) => r.id)), ['x', ...RECIPES.map((r) => r.id)])
   assert.deepEqual(groupRecipes([]).map((g) => g.rows.length), [3, 3, 3])
   assert.deepEqual(groupRecipes(own, 5).map((g) => [g.title, g.rows.length]), [['Saját receptek', 1], ['Rendelések és vevők', 3], ['Készlet, árak, forgalom', 1]])
+})
+
+test('the same words of the app several times in a row are drawn once, at the last time', () => {
+  const fail = (minute: number): BlueMessage => said(minute, 'app', 'owner', 'BLUE megállt')
+  const messages = [fail(1), said(2, 'owner', 'blue'), fail(3), fail(4), said(5, 'blue', 'owner'), fail(6)]
+  const { hidden, times } = repeats(messages)
+  assert.deepEqual(messages.filter((m) => !hidden.has(m)), [messages[1], messages[3], messages[4], messages[5]])
+  assert.equal(times.get(messages[3]!), 3)
+  assert.equal(times.size, 1)
+  // BLUE may well say the same twice; that is its answer.
+  assert.equal(repeats([said(1, 'blue', 'owner'), said(2, 'blue', 'owner')]).hidden.size, 0)
 })
