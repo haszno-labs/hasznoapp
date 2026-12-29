@@ -52,15 +52,16 @@ const quote = (dir: string): string => /^[\w./-]+$/.test(dir) ? dir : `'${dir.re
 
 /** A cloud session starts with a bare checkout: first the packages, by the nearest lock file from the folder upwards. */
 function withPackages(command: string, folder: string): string {
+  // In the order of projectTest.
   const installs = {
-    'pnpm-lock.yaml': 'pnpm install --frozen-lockfile', 'package-lock.json': 'npm ci --no-audit --no-fund',
-    'yarn.lock': 'yarn install', 'bun.lock': 'bun install --frozen-lockfile', 'bun.lockb': 'bun install --frozen-lockfile'
+    'pnpm-lock.yaml': 'pnpm install --frozen-lockfile', 'yarn.lock': 'yarn install', 'bun.lock': 'bun install --frozen-lockfile',
+    'bun.lockb': 'bun install --frozen-lockfile', 'package-lock.json': 'npm ci --no-audit --no-fund'
   }
-  for (let dir = folder || '.'; ; dir = dirname(dir)) {
+  for (let dir = folder.replace(/^\.\//, '') || '.'; ; dir = dirname(dir)) {
     for (const [file, install] of Object.entries(installs)) {
       if (spawnSync('git', ['cat-file', '-e', 'HEAD:' + (dir === '.' ? file : `${dir}/${file}`)]).status !== 0) continue
       // Without them the command would fail for the wrong reason: 96 is no result.
-      return `(cd ${quote(dir)} && ${install}) > /tmp/install.log 2>&1 || { tail -n 20 /tmp/install.log; exit 96; }; ${command}`
+      return `(cd ${quote(dir.replace(/^-/, './-'))} && ${install}) > /tmp/install.log 2>&1 || { tail -n 20 /tmp/install.log; exit 96; }; ${command}`
     }
     if (dir === '.') return command
   }
@@ -254,12 +255,12 @@ async function run(args: string[]): Promise<number> {
   try {
     const env: NodeJS.ProcessEnv = { ...process.env }
     // Without an input: a test runner that sees a keyboard would wait for changes, and never end.
-    const launch = (call: string[], heard?: (text: string) => void) => new Promise<number | null>((done) => {
+    const launch = (call: string[], heard?: (text: string) => void) => new Promise<number | null | undefined>((done) => {
       const child = spawn(call[0]!, call.slice(1), { detached: !nested, stdio: ['ignore', 'inherit', heard ? 'pipe' : 'inherit'], env })
       pid = child.pid
       if (pid) held?.started(pid)
       child.stderr?.setEncoding('utf8').on('data', (text: string) => { process.stderr.write(text); heard?.(text) })
-      child.once('error', () => done(null))
+      child.once('error', () => done(child.pid ? null : undefined)) // undefined: it never started
       // Its last words may come after its end, but nothing it left running may hold this up.
       child.once('exit', (code) => heard ? setTimeout(() => { child.stderr?.destroy(); done(code) }, 1000).unref() : done(code))
       child.once('close', (code) => done(code))
@@ -271,7 +272,7 @@ async function run(args: string[]): Promise<number> {
       pid = undefined
       if (signal.aborted) return killed()
       // Only this line says that the code is the command's own.
-      if (code !== null && /^\[fcc-cloud\] \w+ exit=\d+ /m.test(said)) return code
+      if (typeof code === 'number' && /^\[fcc-cloud\] \w+ exit=\d+ /m.test(said)) return code
       // Once there is a session the command may have run, also when nothing was heard from it: it is not run a second time.
       // Without an exit code nobody knows whether there is one.
       if (code === null || /^\[fcc-cloud\] \w+ (runs in|has begun) /m.test(said)) return fail('A felhőben elindult, de nem jött eredmény. Indítsd újra.')
@@ -301,7 +302,7 @@ async function run(args: string[]): Promise<number> {
     if (signal.aborted) return killed()
     const result = await launch(call)
     // A shell may report a signal as 128 + its number.
-    const cut = signal.aborted || result === null || (why && [129, 130, 137, 143].includes(result))
+    const cut = signal.aborted || result == null || (why && [129, 130, 137, 143].includes(result))
     // The shell may be over before what it started, also when it ended by itself: none of that runs on beside the next
     // test. Said only once: many programs take a second signal as "at once".
     if (cut || (why && !nested)) {
