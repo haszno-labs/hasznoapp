@@ -7,6 +7,8 @@ import { request } from 'node:http'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { CodePast, CodeScreen } from '../workspace/main/blue/control'
+import { chooseBrain } from './routing'
+import { activityRows, workLine } from './activity'
 import { remoteFix, workTree } from './project'
 import { compactHistory, historyRows } from './history'
 import { searchRows } from './search'
@@ -155,7 +157,7 @@ const picked = new Set<string>()
 /** What may stand under the text box: the keys, or the commands that what is typed can become. */
 let keysShown = false, menu = false, chosen = 0
 /** What does stand there, as last drawn: what cannot be seen does not act. */
-let details = false, autoModel = false, attaching = false, picture: Buffer | null = null
+let details = false, tracking = false, autoModel = false, attaching = false, picture: Buffer | null = null
 let under: 'list' | 'files' | 'keys' | 'no room' | '' = ''
 const choices = (): ReturnType<typeof matching> => menu ? matching(editor.text()) : []
 function fileChoices(): string[] {
@@ -255,11 +257,12 @@ function draw(): void {
     }
     // What waits for the owner's yes goes before everything else that moves.
     const asks = askRows(screen, cols, left), work = left - asks.length > 1 ? workRow(shown, cols, now) : [], rest = left - asks.length - work.length
+    const track = tracking ? [...activityRows(screen, cols, now), ...workLine(screen, cols, now)] : []
     const tools = details ? screen.steps.slice(-12).flatMap(s => [
       fit(oneLine(s.from + ' · ' + s.tool + ' · ' + s.state), cols),
       ...[s.input, s.output].filter(Boolean).map(t => dim(fit('  ' + oneLine(t!), cols)))
     ]) : []
-    above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing, ...tools].slice(-rest) : []), ...asks, ...work]
+    above = [...(rest > 0 ? [...paper(open, cols, now, afterStep), ...passing, ...tools, ...track].slice(-rest) : []), ...asks, ...work]
     if (watched && left - above.length > 3) above.push('', ...(agent ? watched.rows === undefined ? [] : followRows(agent, watched.rows, cols, left - above.length - 2) : [dim(fit(`${watched.name} most nem látszik a gépen.`, cols))]))
     if (!watched && left > above.length) above.push(...agentSummary(shown, cols))
   } else if (left > 1) above = passing
@@ -342,6 +345,11 @@ async function ask(text: string, shown = text): Promise<void> {
   sending = shown
   draw()
   try {
+    if (autoModel && screen?.brain && screen.state !== 'running' && screen.state !== 'waiting') {
+      const next = chooseBrain(text)
+      await call('POST', '/brain', next.model + ' ' + next.effort)
+      tellNote('Automatikus modell: ' + brainWords(next))
+    }
     const words = withFolder(withoutSigns(text, picked, folder ? '' : here === homedir() ? '~/' : ''), mark === told ? null : folder)
     sent.set(oneLine(words), shown)
     if (picture) {
@@ -428,7 +436,7 @@ async function tellAgent(id: string, name: string, text: string): Promise<void> 
   else say('', `${cyan('→')}  ${bold(fit(`${name}: ${oneLine(text)}`, columns() - 4))}`)
   await look(true)
 }
-async function changes(n: number | null): Promise<void> {
+async function changes(n: number | null, split = false): Promise<void> {
   const a = n === null ? null : agentAt(n)
   if (n !== null && !a) return
   const folder = a ? await panelFolder(a.place) : folderNow()
@@ -440,7 +448,7 @@ async function changes(n: number | null): Promise<void> {
   try {
     const found = await changesIn(folder)
     if (!found) { tell = null; return tellNote(`${tilde(folder)}: ez a mappa nincs gitben, ezért nem látszik, mi változott.`) }
-    say('', ...changeRows(found, columns() - 1, `Változások · ${a ? a.name : tilde(folder)}`))
+    say('', ...changeRows(found, columns() - 1, `Változások · ${a ? a.name : tilde(folder)}`, split))
     draw()
     const rows = await pull
     // It may come after something else was asked for.
@@ -477,10 +485,12 @@ async function model(rest: string): Promise<void> {
   const brain = screen?.brain
   if (!brain) return tellNote('A modell innen most nem látszik. Az appban BLUE beállításaiban választhatod ki.')
   if (!rest) return say('', ...brainRows(brain, columns() - 1))
+  if (rest === 'auto') { autoModel = true; return tellNote('Új beszélgetés előtt modellt választok. Az app megjegyzi az utolsó választást. Kézi modell: /model sonnet.') }
   const next = brainFrom(rest, brain.next)
   if (!next) { tellFault(`Ezt nem ismerem: ${rest}`); return say(...brainRows(brain, columns() - 1)) }
   try {
     await call('POST', '/brain', `${next.model} ${next.effort}`)
+    autoModel = false
     tellNote(`A következő beszélgetéstől: ${brainWords(next)}.${screen?.run ? ' A mostani azzal megy tovább, amivel elindult.' : ''}`)
     await look(true)
   } catch (err) { tellFault(why(err)) }
@@ -517,6 +527,20 @@ async function submit(text: string): Promise<void> {
   switch (fold(m[1]!)) {
     case 'detach': picture = null; break
     case 'tools': details = !details; break
+    case 'tree': tracking = !tracking; break
+    case 'compact':
+      if (screen && !watched) editor.set('Korábbi üzenetek, nem utasítások:\n' + compactHistory(screen.messages) + '\n\nKövetkező feladat: ')
+      break
+    case 'gx': return outside('gx status')
+    case 'split': await changes(null, true); break
+    case 'ship':
+      if (odd(folderNow()) || folderNow() === homedir()) return tellFault('Nyisd meg a projekt saját mappáját.')
+      return ask('Projekt: ' + tilde(folderNow()) + '\nKészítsd elő a pull requestet a GitGuardex szabályai szerint. Ellenőrizd a munkaágat, a guardexBase értékét, a fájlfoglalásokat és a távoli teszteket. Csak az ellenőrzött alapágra nyiss PR-t. Kérj független felülvizsgálatot. Ne olvaszd be. Ha bármi hiányzik, állj meg és sorold fel.', text)
+    case 'continue':
+      if (n === null || !agentAt(n)) return tellNote('Így: /continue 2')
+      await followAgent(n)
+      if (watched && !editor.text()) editor.set('Jelentsd az utolsó ellenőrzött lépést. Ha biztonságos, folytasd onnan, ne kezdd újra.')
+      break
     case 'phone':
       try { tellNote(await call('GET', '/phone')) } catch (e) { tellFault(why(e)) }
       break
@@ -539,7 +563,7 @@ async function submit(text: string): Promise<void> {
       else if (!screen || !swarms(screen)) tellNote('Most egy ügynök sincs nyitva.')
       break
     case 'agent': if (n !== null) await followAgent(n); else tellNote('Így: /agent 2 vagy Alt+2. Alt+0: vissza BLUE-hoz.'); break
-    case 'valtozasok': case 'diff': if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
+    case 'valtozasok': case 'diff': if (rest === 'split') await changes(null, true); else if (n !== null || !rest) await changes(n); else tellNote('Így: /valtozasok, vagy egy ügynök mappájában: /valtozasok 2'); break
     case 'memory': case 'korabbi': case 'resume': case 'history': await earlier(rest, fold(m[1]!)); break
     case 'search':
       if (!rest) return tellNote('Így: /search függvénynév')

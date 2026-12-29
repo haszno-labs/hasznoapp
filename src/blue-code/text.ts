@@ -16,8 +16,18 @@ export const ink = (rgb: Rgb, near: number): ((s: string) => string) => COLOURS 
 export const ground = (rgb: Rgb, near: number): ((s: string) => string) => COLOURS === 'none' ? inverse : sgr(colour(48, rgb, near), '49')
 // Of middle lightness each: nobody tells whether the window is dark or light, and they read on both.
 export const dim = ink([120, 132, 154], 244)
-export const blue = ink([47, 125, 246], 33)
-export const cyan = ink([10, 136, 168], 31)
+export const themes = {
+  blue: [[47, 125, 246], 33, [10, 136, 168], 31],
+  codex: [[92, 178, 255], 75, [86, 211, 170], 79],
+  claude: [[217, 119, 87], 173, [212, 165, 104], 180],
+  midnight: [[168, 151, 255], 141, [119, 207, 240], 117],
+  light: [[21, 76, 158], 25, [7, 105, 121], 24],
+  dark: [[137, 186, 255], 111, [73, 220, 229], 80]
+} as const
+const wanted = process.env.HASZNO_BLUE_THEME ?? ''
+const palette = Object.hasOwn(themes, wanted) ? themes[wanted as keyof typeof themes] : themes.blue
+export const blue = ink(palette[0], palette[1])
+export const cyan = ink(palette[2], palette[3])
 export const teal = ink([21, 154, 108], 29)
 export const mauve = ink([181, 101, 156], 133)
 /** Only for what waits for the owner. */

@@ -17,6 +17,9 @@ function read(root: string, file: string): FileState {
   if (projectFolder(root) !== root || !visibleProjectFile(file) || !safe(file) || file.length > 400 || file.trim() !== file || /[\r\n\t]/.test(file)) return fail('Nem szerkeszthető útvonal.')
   const target = path.join(root, file)
   if (realpathSync(path.dirname(target)) !== path.dirname(target)) return fail('Hivatkozott mappa.')
+  for (let dir = path.dirname(target); dir !== root; dir = path.dirname(dir)) {
+    if (dir === path.dirname(dir) || existsSync(path.join(dir, '.git'))) return fail('Beágyazott projekt. Külön nyisd meg a saját mappáját.')
+  }
   const s = lstatSync(target, { throwIfNoEntry: false })
   if (!s) return { body: null, mode: 0o644 }
   if (!s.isFile() || s.nlink !== 1 || s.size > MAX || realpathSync(target) !== target) return fail('Csak kis, normál szövegfájl szerkeszthető.')
@@ -33,7 +36,8 @@ async function branch(root: string): Promise<string> {
     dir = path.dirname(dir)
   }
   const name = (await git.run(root, ['symbolic-ref', '--short', 'HEAD'])).trim()
-  if (!name || /^(main|master|dev|develop|production)$/i.test(name)) return fail('Védett ág. Először nyiss külön munkaágat, majd abban dolgozz.')
+  const upstream = (await git.run(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { ok: [1, 128] })).trim()
+  if (!name || upstream === 'origin/' + name || /^(main|master|dev|develop|production)$/i.test(name)) return fail('Védett ág. Először nyiss külön munkaágat, majd abban dolgozz.')
   return name
 }
 
