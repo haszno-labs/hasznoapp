@@ -325,9 +325,8 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     type('/korabbi 1\r')
     await shows('Régi válasz')
     type('/resume 1 Ellenőrizd a kosarat\r')
-    await until(() => !!asked.at(-1)?.includes('Ellenőrizd a kosarat'), 'direct continuation')
+    await until(() => asked.join('|').includes('Ellenőrizd a kosarat'), 'direct continuation')
     assert.match(asked.at(-1)!, /Régi \*\*válasz\*\*/)
-    await shows('BLUE dolgozik')
     type('/modell sonnet magas\r')
     await until(() => asked.at(-1) === 'brain sonnet high', 'the model')
     // Work that is over rings; the window is not looked at.

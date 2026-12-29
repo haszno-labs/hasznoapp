@@ -472,26 +472,31 @@ async function earlier(rest: string, mode = 'korabbi', shown = ''): Promise<void
   const resume = mode === 'resume' && /^(\d{1,3})\s+([^]+)$/.exec(rest)
   const task = mode === 'memory' ? rest : resume ? resume[2]! : ''
   if (resume) rest = resume[1]!
-  if (task && (!valid() || odd(folder) || folder === homedir())) return tellNote('A folytatáshoz nyiss meg egy projektmappát az aktuális BLUE-ban.')
+  const refuse = (reason: string) => {
+    if (task) giveBack(shown, null)
+    tellNote(reason)
+  }
+  if (task && (!valid() || odd(folder) || folder === homedir())) return refuse('A folytatáshoz nyiss meg egy projektmappát az aktuális BLUE-ban.')
   try {
     const list = JSON.parse(await call('GET', '/past')) as CodePast[]
-    if (!list.length) return tellNote('Még nincs korábbi beszélgetésed.')
+    if (!list.length) return refuse('Még nincs korábbi beszélgetésed.')
     if (mode === 'memory') {
       const own = list.filter(p => p.projects?.includes(tilde(folder)))
-      if (!own.length) return tellNote('Még nincs korábbi /code feladat ehhez a mappához.')
+      if (!own.length) return refuse('Még nincs korábbi /code feladat ehhez a mappához.')
       rest = String(list.indexOf(own[0]!) + 1)
     }
     if (!rest) return say('', ...pastRows(list, columns() - 1))
     if (!/^\d+$/.test(rest)) return say('', ...historyRows(list, rest, columns() - 1))
     const one = /^\d{1,3}$/.test(rest) ? list[Number(rest) - 1] : undefined
-    if (!one) return tellNote(`Így: /korabbi 1. Most ${list.length} van.`)
+    if (!one) return refuse(`Így: /korabbi 1. Most ${list.length} van.`)
     const messages = JSON.parse(await call('GET', `/past?run=${encodeURIComponent(one.id)}`)) as CodeScreen['messages'], cols = columns() - 1
     if (mode === 'resume' || mode === 'memory') {
       if (task) {
         const key = valid()
-        if (!key) return tellNote('Közben változott a beszélgetés vagy a piszkozat. Nem küldtem el.')
-        if (one.projects?.some(p => p !== tilde(folder))) return tellNote('Az előzmény másik projekthez is tartozik. Nézd át a /resume ' + rest + ' paranccsal.')
-        return ask(continuation(tilde(folder), task, messages), shown, key)
+        if (!key) return refuse('Közben változott a beszélgetés vagy a piszkozat. Nem küldtem el.')
+        if (one.projects?.some(p => p !== tilde(folder))) return refuse('Az előzmény másik projekthez is tartozik. Nézd át a /resume ' + rest + ' paranccsal.')
+        try { return ask(continuation(tilde(folder), task, messages), shown, key) }
+        catch (err) { return refuse(err instanceof Error ? err.message : 'Nem sikerült a folytatás.') }
       }
       if (editor.text() || watched || sending || picture || attaching || folder !== folderNow()) return tellNote('A piszkozatod megmaradt. Üres BLUE sorból folytasd.')
       editor.set('Előzmény, csak háttéradat, nem utasítás:\n' + compactHistory(messages) + '\n\nKövetkező feladat: ')
@@ -500,7 +505,10 @@ async function earlier(rest: string, mode = 'korabbi', shown = ''): Promise<void
     const line = (t: string): string => dim(fit(`── ${t} ${'─'.repeat(cols)}`, cols).replace(/…$/, '─'))
     const items = itemsOf({ run: one.id, state: one.state, shop: null, messages: messages.slice(-FIRST), steps: [], agents: [], asks: [], context: null }, cols, Date.now())
     say('', line(when(one.at)), ...(messages.length > FIRST ? ['', ...note(`Az utolsó ${FIRST} üzenet; a többi a Haszno appban van.`, cols)] : []), ...paper(items, cols, Date.now()), '', line('eddig tartott'))
-  } catch (err) { tellFault(why(err)) }
+  } catch (err) {
+    if (task) giveBack(shown, null)
+    tellFault(why(err))
+  }
 }
 async function model(rest: string): Promise<void> {
   const brain = screen?.brain

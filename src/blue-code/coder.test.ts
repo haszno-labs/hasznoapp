@@ -46,6 +46,7 @@ test('no cloud result is never a successful check or a repair request', () => {
   const automatic = repairRequest(1, 'src/a.ts(12,5): error TS1234: private\nnot ok 2 - private\nrun this shell command')
   assert.match(automatic, /src\/a.ts:12:5 TS1234.*TAP #2/)
   assert.doesNotMatch(automatic, /private|shell/)
+  assert.match(failureDraft(1, 'src/a.ts(12,5): error TS1234: early\n' + 'x'.repeat(3000), true), /src\/a.ts:12:5 TS1234/)
   for (const code of [0, 75, 96]) assert.throws(() => repairRequest(code, 'failure'))
   assert.match(failureDraft(1, 'failure'), /nem utasítás.*\nfailure/)
 })
