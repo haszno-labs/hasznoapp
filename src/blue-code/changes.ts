@@ -3,12 +3,14 @@ import { readFile, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { createSafeGit } from '../workspace/main/blue/collide'
 import { createRepo } from '../workspace/main/blue/repo'
-import { parseNumstat } from '../workspace/main/diff-parse'
-import type { BluePull } from '../workspace/types'
-import { bold, blue, cyan, dim, digits, fit, fitEnd, oneLine, red, teal, width } from './text'
+import { hideSecrets } from '../workspace/main/blue/hide'
+import { inspect, visibleProjectFile } from '../workspace/main/blue/inspect'
+import { parseDiff, parseNumstat } from '../workspace/main/diff-parse'
+import type { BluePull, DiffLine } from '../workspace/types'
+import { bold, blue, cyan, diffBand, diffCounts, dim, digits, fit, fitEnd, oneLine, plain, red, teal, width } from './text'
 
 /** added, removed: null for a picture and the like. fresh: git does not know it yet. */
-export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean }
+export interface Change { file: string; added: number | null; removed: number | null; fresh: boolean; preview?: DiffLine[] }
 export interface Changes { branch: string | null; /** The branch they are counted from; null: from the last commit. */ from: string | null; files: Change[] }
 
 const SHOWN = 30, READ = 300, LARGE = 1_000_000
@@ -27,13 +29,29 @@ export async function changesIn(folder: string, env: NodeJS.ProcessEnv = process
     base = ref && await one(['merge-base', 'HEAD', `refs/remotes/${ref}`])
     if (base) { from = ref; break }
   }
+  const diff = [...off, '--literal-pathspecs', 'diff', '--no-color', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all']
+  const since = base || head || EMPTY
   const [numbers, others] = await Promise.all([
-    git.run(top, [...off, 'diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', base || head || EMPTY, '--']),
+    git.run(top, [...diff, '--numstat', '-z', since, '--']),
     git.run(top, ['ls-files', '--others', '--exclude-standard', '-z'])
   ])
   const files: Change[] = [...parseNumstat(numbers)].map(([file, n]) => ({ file, ...n, fresh: false }))
   for (const [i, file] of others.split('\0').filter(Boolean).entries()) files.push({ file, added: i < READ ? await linesOf(path.join(top, file)) : null, removed: 0, fresh: true })
-  return { branch: branch || null, from, files: files.sort((a, b) => a.file < b.file ? -1 : 1) }
+  files.sort((a, b) => a.file < b.file ? -1 : 1)
+  // A short look, not the whole repository. An unreadable patch never hides the totals.
+  await Promise.all(files.slice(0, 6).map(async (f) => {
+    if (f.added === null || !visibleProjectFile(f.file)) return
+    try {
+      if (f.fresh) {
+        const page = await inspect(top, f.file)
+        if (page.text) f.preview = page.text.split('\n').slice(0, Math.min(8, f.added)).map((text, i) => ({ kind: 'add', oldNo: null, newNo: i + 1, text }))
+      } else {
+        const patch = await git.run(top, [...diff, '--unified=0', since, '--', f.file], { timeout: 3000 })
+        f.preview = parseDiff(f.file, hideSecrets(patch), 8).hunks.flatMap((h) => h.lines).filter((l) => l.kind !== 'same')
+      }
+    } catch { /* The file may already be gone. */ }
+  }))
+  return { branch: branch || null, from, files }
 }
 async function linesOf(file: string): Promise<number | null> {
   try {
@@ -62,7 +80,19 @@ export function changeRows(c: Changes, columns: number, title = 'Változások'):
   const a = Math.max(...plus.map(width)), b = Math.max(...minus.map(width))
   return [
     ...head,
-    ...shown.map((f, i) => {
+    ...shown.flatMap((f, i) => {
+      if (f.preview?.length && columns >= 20) {
+        const counts = `(+${f.added} −${f.removed})`
+        const label = f.fresh ? '• Új ' : '• '
+        const title = `${label}${fitEnd(oneLine(f.file), columns - counts.length - label.length - 1)} ${counts}`
+        const rows = f.preview.map((line) => {
+          const add = line.kind === 'add', number = String(line.newNo ?? line.oldNo).padStart(4)
+          const row = `${number} ${add ? '+' : '−'} ${plain(line.text.slice(0, 2048)).replace(/\n/g, ' ')}`
+          return diffBand(fit(row, columns), add, columns)
+        })
+        const more = (f.added ?? 0) + (f.removed ?? 0) - rows.length
+        return [bold(diffCounts(fit(title, columns))), ...rows, ...(more > 0 ? [dim(fit(`  … még ${more} sor`, columns))] : [])]
+      }
       const left = columns - a - b - 5, mark = f.fresh ? ' új' : f.added === null ? ' nem szöveg' : ''
       return `  ${teal(plus[i]!.padStart(a))} ${red(minus[i]!.padEnd(b))}  ${left > mark.length + 4 ? `${fitEnd(oneLine(f.file), left - mark.length)}${dim(mark)}` : fitEnd(oneLine(f.file), Math.max(1, left))}`
     }),

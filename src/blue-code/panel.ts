@@ -5,7 +5,7 @@ import type { Machine } from '../workspace/main/blue/machine'
 import { badge, ICON } from './brand'
 import { NO_SERVER, type CodeScreen, type PanelPlace as Place } from '../workspace/main/blue/control'
 import { figures } from './swarm'
-import { amber, blue, bold, cyan, dim, fit, longIn, oneLine, plain, width } from './text'
+import { amber, blue, bold, cyan, diffBand, diffCounts, dim, fit, longIn, oneLine, plain, width } from './text'
 
 export { placeOf, type PanelPlace as Place } from '../workspace/main/blue/control'
 
@@ -60,5 +60,8 @@ export function followRows(a: Agent, rows: readonly string[] | null, columns: nu
   }
   if (a.state === 'waiting') head.push(amber(fit('Az ügynök saját ablakában válaszolj.', columns)))
   const take = Math.max(1, most - head.length)
-  return [...head.slice(0, most - take), ...(rows ?? ['A képernyője most nem olvasható.']).slice(-take).map((r) => `${cyan('▏')} ${dim(fit(r, columns - 2))}`)]
+  return [...head.slice(0, most - take), ...(rows ?? ['A képernyője most nem olvasható.']).slice(-take).map((r) => {
+    const row = fit(r, columns - 2), sign = /^\s*\d+\s+([+−-])(?:\s|$)/.exec(r)?.[1]
+    return `${cyan('▏')} ${sign ? diffBand(row, sign === '+', columns - 2) : diffCounts(dim(row))}`
+  })]
 }

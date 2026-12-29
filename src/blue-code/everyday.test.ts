@@ -13,7 +13,8 @@ import { brainFrom, brainRows } from './model'
 import { followRows, placeOf } from './panel'
 import { createTyped, pastRows } from './past'
 import { createBell, titleOf } from './signal'
-import { fitEnd, plain, width } from './text'
+import { COLOURS, fitEnd, plain, width } from './text'
+import { markdown } from './markdown'
 import { offered, offers } from './view'
 
 const skip = process.platform === 'win32'
@@ -132,7 +133,17 @@ test('what has changed: against where the branch began, with what git does not k
   try {
     const at = project(dir)
     const want = { branch: 'claude/kosar', from: 'origin/main', files: [{ file: 'olvass.md', added: 1, removed: 0, fresh: false }, { file: 'src/kosar.ts', added: 2, removed: 1, fresh: false }, { file: 'új fájl.txt', added: 2, removed: 0, fresh: true }] }
-    assert.deepEqual(await changesIn(path.join(at, 'src')), want)
+    const found = (await changesIn(path.join(at, 'src')))!
+    assert.deepEqual({ ...found, files: found.files.map(({ preview, ...f }) => f) }, want)
+    const rows = changeRows(found, 60)
+    assert.deepEqual(bare(rows).slice(2, -1).map((s) => s.trim()), [
+      '• olvass.md (+1 −0)', '2 + y', '• src/kosar.ts (+2 −1)', '2 − b', '2 + c', '3 + d',
+      '• Új új fájl.txt (+2 −0)', '1 + egy', '2 + kettő'
+    ])
+    for (const n of [12, 20, 31]) for (const row of changeRows(found, n)) assert.ok(width(row) <= n)
+    writeFileSync(path.join(at, '.env'), 'never preview this')
+    assert.doesNotMatch(bare(changeRows((await changesIn(at))!, 60)).join('\n'), /never preview this/)
+    rmSync(path.join(at, '.env'))
     assert.deepEqual(bare(changeRows(want, 60)), ['Változások', 'claude/kosar · origin/main óta', '  +1 −0  olvass.md', '  +2 −1  src/kosar.ts', '  +2     új fájl.txt új', '3 fájl, +5 −1 sor'])
     for (const n of [12, 20, 31]) for (const row of changeRows(want, n)) assert.ok(width(row) <= n, `${n}: ${plain(row)}`)
     // Its config would run something at every look.
@@ -155,6 +166,15 @@ test('what has changed: against where the branch began, with what git does not k
 test('no row of the past or of a panel is wider than the window', () => {
   const past = [{ id: 'a', at: '2026-12-27T12:00:00.000Z', state: 'finished' as const, shop: null, first: 'Javítsd ki a kosarat, és nézd meg telefonon is', count: 3 }, { id: 'b', at: 'x', state: 'stopped' as const, shop: null, first: '', count: 0 }]
   const agent = { id: 'tmux:default:%4', name: 'Kosár 日本 '.repeat(6), project: null, state: 'working' as const }
+  const live = followRows(agent, ['Edited foo.ts (+1 -1)', '  12 - before', '  12 + after'], 50, 5)
+  const code = markdown('```diff\n-before\n+after\n```', 50)
+  for (const [del, add] of [[live[2]!, live[3]!], [code[1]!, code[2]!]]) {
+    if (COLOURS === 'none') assert.doesNotMatch(del + add, /\x1b\[48;/)
+    else {
+      assert.match(del, /\x1b\[48;(?:5;52|2;71;37;39)m/)
+      assert.match(add, /\x1b\[48;(?:5;22|2;30;58;44)m/)
+    }
+  }
   for (const n of [20, 33, 60, 100]) for (const row of [...pastRows(past, n), ...followRows(agent, ['x'.repeat(200), ''], n, 9)]) assert.ok(width(row) <= n, `${n}: ${plain(row)}`)
   assert.match(bare(pastRows(past, 80))[2]!, /Üres beszélgetés/)
   assert.deepEqual([followRows(agent, ['a', 'b', 'c'], 60, 3).length, followRows(agent, ['a'], 60, 1)], [3, []])
