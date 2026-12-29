@@ -94,6 +94,15 @@ test('Codex and both status checks find a helper beside the launcher', { skip },
   assert.equal(await login.status('codex', env), true)
 })
 
+test('a browser that keeps the output open does not hold the sign-in back', { skip }, async t => {
+  const { login, env } = standIn(t, `case "$*" in
+  'auth login --claudeai') (while [ -d "$CLAUDE_CONFIG_DIR" ]; do sleep 0.1; done) & ;;
+  'auth status --json') echo '{"loggedIn":true}' ;;
+esac`)
+  await login.start('claude', env)
+  await until(t, () => login.state().phase === 'done')
+})
+
 for (const end of ['cancel', 'dispose', 'timeout'] as const) {
   test(`${end} stops the sign-in program, and never the browser it opened`, { skip }, async t => {
     const { login, env, dir } = standIn(t, `

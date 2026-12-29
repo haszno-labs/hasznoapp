@@ -100,7 +100,8 @@ export function agentLogin(find: (program: Program) => Promise<string | null>, l
           }
         })
       }
-      child.once('close', async code => {
+      // Not 'close': a browser that took over its output would hold that back until it is shut.
+      child.once('exit', async code => {
         if (active !== job) return
         job.child = undefined
         if (code !== 0) return fail()
