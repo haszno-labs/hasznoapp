@@ -5,12 +5,16 @@ import { ClaudeLogo } from '../shell/PayerLogos'
 import { Btn, type OnError } from './parts'
 import { usePoll } from './poll'
 
+/** The sign-in started from this card: it outlives the card, which goes away while an older conversation is shown. */
+let started: string | undefined
+const runs = (s: AgentLoginState): boolean => s.phase === 'opening' || s.phase === 'waiting' || s.phase === 'checking'
+
 export function ClaudeSignin({ onError }: { onError: OnError }) {
-  const [state, setState] = useState<AgentLoginState>({ phase: 'idle' })
+  const [state, setState] = useState<AgentLoginState>(() => started ? { phase: 'opening', attempt: started } : { phase: 'idle' })
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const code = useRef<HTMLInputElement>(null)
-  const active = state.phase === 'opening' || state.phase === 'waiting' || state.phase === 'checking'
+  const active = runs(state)
   const attempt = active ? state.attempt : undefined
   const generation = useRef(0)
   usePoll(async () => {
@@ -18,6 +22,7 @@ export function ClaudeSignin({ onError }: { onError: OnError }) {
     try {
       const next = await api.blue.signinState(attempt)
       if (mine !== generation.current) return
+      if (!runs(next)) started = undefined
       setState(old => {
         if (old.phase === 'waiting' && next.phase === 'waiting' && old.url === next.url) return old
         if (old.phase === 'failed' && next.phase === 'failed' && !next.message) return old
@@ -31,7 +36,9 @@ export function ClaudeSignin({ onError }: { onError: OnError }) {
     setBusy(true)
     void request.then(next => {
       generation.current++
-      setState(active && next.phase !== 'idle' ? { ...next, attempt } : next)
+      const now = active && next.phase !== 'idle' ? { ...next, attempt } : next
+      started = runs(now) ? now.attempt : undefined
+      setState(now)
     }, onError).finally(() => setBusy(false))
   }
   return <div className="space-y-2 rounded-2xl bg-card px-4 py-3 ring-1 ring-border motion-safe:animate-rise">
