@@ -20,7 +20,7 @@ import { Compare, ResultActions, UNDONE } from './Result'
 import { Shot, Shots } from './Shot'
 import { Spent } from './Spent'
 import { StartCard } from './StartCard'
-import { lastClock, standing, turns } from './talk'
+import { lastClock, repeats, standing, turns } from './talk'
 import { Tidy } from './Tidy'
 import { Workflow } from './Workflow'
 
@@ -78,6 +78,8 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
   const messages = finished && run.summary ? run.messages.filter((m) => !(m.from === 'blue' && m.to === 'owner' && !m.picture && m.text === run.summary)) : run.messages
   const goalShown = messages.some((m) => m.from === 'owner' && m.text === run.goal)
   const talk = turns(messages)
+  const again = repeats(messages)
+  const finalAnswer = messages.findLast((m) => m.kind === 'message' && m.to === 'owner')
   const mood = alive ? moodOf(state) : 'rest'
   /** While somebody works; since: the request it is about. */
   const now: Now | null = stands.busy ? { sign: <BlueMark mood={mood} className="size-6" />, since: talk.at(-1)?.ask?.at ?? run.createdAt, note: stands.word === 'Dolgozik…' ? '' : stands.word } : null
@@ -86,12 +88,17 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
 
   return <>
     <TopBar left={past ? <Btn quiet onClick={onBack}><ArrowLeft aria-hidden />Vissza a mostanihoz</Btn>
-      : <nav aria-label="BLUE nézetei" className="flex gap-1 sm:gap-4">{tabs.map(([id, label]) => <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => openTab(id)}
-        className={cx('relative min-h-12 min-w-11 px-1 text-sm', tab === id ? "font-medium after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground after:content-['']" : 'text-muted-foreground hover:text-foreground')}>{label}</button>)}</nav>}>
+      : <span className="flex min-h-11 items-center gap-2 text-read font-semibold"><BlueMark className="size-5.5" />BLUE</span>}
+      middle={!past && <nav aria-label="BLUE nézetei" className="relative flex max-w-full">
+        {/* The grey ground is 32 px high, the buttons on it 44 to press. */}
+        <span aria-hidden className="absolute inset-x-0 inset-y-1.5 rounded-[9px] bg-sign" />
+        {tabs.map(([id, label]) => <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => openTab(id)}
+          className={cx('group/seg relative min-h-11 min-w-11 px-0.5 text-sm', tab === id ? 'font-medium' : 'text-muted-foreground hover:text-foreground')}>
+          <span className={cx('flex h-7 items-center rounded-[7px] px-3', tab === id && 'bg-seg-on shadow-sm')}>{label}</span></button>)}</nav>}>
       <Flags state={state} onSettings={onSettings} />
-      <IconBtn label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconBtn>
+      <IconBtn className="sign" label="Szerkesztő megnyitása" onClick={() => void api.blue.openEditor().catch(onError)}><ExternalLink /></IconBtn>
       {/* An earlier conversation on the screen is not what this would stop. */}
-      {!past && <IconBtn label="Csapat leállítása" onClick={onStop}><Square /></IconBtn>}
+      {!past && <IconBtn className="sign" label="Csapat leállítása" onClick={onStop}><Square /></IconBtn>}
     </TopBar>
 
     {past ? <Past run={past} state={state} onBack={onBack} onSettings={onSettings} onError={onError} inTeam />
@@ -114,30 +121,30 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                 const last = i === talk.length - 1, summary = last && finished ? run.summary : null
                 // The card of the work in progress stands last: after an answer it begins without steps.
                 const tail = turn.parts.at(-1)
-                const parts = last && now && !(tail && 'steps' in tail) ? [...turn.parts, { steps: [] }] : turn.parts
+                const parts = (last && now && !(tail && 'steps' in tail) ? [...turn.parts, { steps: [] }] : turn.parts).filter((p) => !('answer' in p && again.hidden.has(p.answer)))
                 return <div key={i} className="flex flex-col gap-6">
                   {turn.ask && <Bubble above={turn.ask.picture && turn.ask.pictures?.length ? <Shots runId={run.id} ids={[turn.ask.picture, ...turn.ask.pictures]} className="justify-end" /> : undefined}
-                    meta={<><span className={turn.ask.from === 'owner' ? 'sr-only' : undefined}>{whoName(run, turn.ask.from)} · </span><time className="tabular-nums">{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
+                    meta={<><span className={turn.ask.from === 'owner' ? 'sr-only' : undefined}>{whoName(run, turn.ask.from)} · </span><time className="on-hover tabular-nums">{clock(turn.ask.at)}</time></>}>{turn.ask.text}</Bubble>}
                   {turn.ask?.picture && !turn.ask.pictures?.length && <div className="ml-auto w-full max-w-[85%] sm:max-w-xs"><Shot runId={run.id} id={turn.ask.picture} caption="A képed" /></div>}
                   {turn.ask?.file && <p className="ml-auto flex max-w-[85%] items-center gap-2 text-sm text-muted-foreground"><FileText aria-hidden className="size-4 shrink-0" /><span className="min-w-0 truncate">{turn.ask.file.name}</span></p>}
-                  <article aria-label="BLUE válasza" className="flex flex-col gap-4">
+                  {(parts.length > 0 || summary || (last && (finished || !now))) && <article aria-label="BLUE válasza" className="flex flex-col gap-4">
                     {parts.map((part, j) => {
                       if ('steps' in part) return <Steps key={j} run={run} steps={part.steps} now={last && j === parts.length - 1 ? now : null} />
                       const m = part.answer, next = parts[j + 1]
-                      return <div key={j} className="flex flex-col gap-4">
+                      return <div key={j} className="msg flex flex-col gap-4">
                         <div>{m.from !== 'blue' && <p className="mb-1 text-xs text-muted-foreground">{whoName(run, m.from)}</p>}{m.picture ? <Shot runId={run.id} id={m.picture} caption={m.text} video={m.video} /> : <Answer>{m.text}</Answer>}</div>
-                        {/* Under the last of what was said together. */}
-                        {!(next && 'answer' in next) && !(j === parts.length - 1 && summary) && <Under text={m.text} time={clock(m.at)} />}
+                        {/* Under the last of what was said together, and wherever it has to say how often. */}
+                        {(again.times.has(m) || (!(next && 'answer' in next) && !(j === parts.length - 1 && summary))) && <Under text={m.text} time={clock(m.at)} times={again.times.get(m)} last={m === finalAnswer} />}
                       </div>
                     })}
                     {summary && <Answer>{summary}</Answer>}
                     {last && finished && (summary || changed) && <div className="flex flex-col gap-1">
-                      {summary && <Under text={summary} time={lastClock(run)} />}
+                      {summary && <Under text={summary} time={lastClock(run)} last />}
                       <div className="flex flex-wrap items-center gap-2 empty:hidden"><ResultActions run={run} onLook={(u) => { setUndo(u); onTab('changes') }} onError={onError} /></div>
                     </div>}
                     {last && finished && <div className="-my-2"><Spent spent={run.spent} credits={run.credits} /></div>}
                     {last && !now && <Stands word={stands.word} tone={stands.tone} mark={<BlueMark mood={mood} className="size-5 shrink-0" />} />}
-                  </article>
+                  </article>}
                 </div>
               })}
               {!talk.length && (now ? <Steps run={run} steps={[]} now={now} /> : <Stands word={stands.word} tone={stands.tone} mark={<BlueMark mood={mood} className="size-5 shrink-0" />} />)}
@@ -148,7 +155,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
                   beside an ask, whose yes is on its card. While something is written there it is paler and cannot be clicked. */}
               {prompts.length > 0 && <div role="group" aria-label="BLUE javasolt üzenetei" aria-live="off" className="flex flex-col items-end gap-2">
                 {prompts.map((p) => <button key={p} type="button" disabled={!!text.trim()} title="Az üzenetmezőbe teszi, nem küldi el" onClick={() => { setText((now) => now.trim() ? now : p); box.current?.focus() }}
-                  className="min-h-11 max-w-[85%] rounded-[22px] border border-input px-4 py-2.5 text-left text-read leading-6 whitespace-pre-wrap text-muted-foreground transition-opacity duration-200 [overflow-wrap:anywhere] enabled:hover:bg-secondary enabled:hover:text-foreground disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none">{p}</button>)}
+                  className="min-h-11 max-w-[85%] rounded-[20px] rounded-br-[6px] border border-input px-4 py-2.5 text-left text-read leading-6 whitespace-pre-wrap text-muted-foreground transition-opacity duration-200 [overflow-wrap:anywhere] enabled:hover:bg-secondary enabled:hover:text-foreground disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none">{p}</button>)}
               </div>}
             </div>
           </div>}

@@ -308,20 +308,20 @@ export function Shell() {
   }
 
   return <div className="flex h-full flex-col">
-    <header className="shrink-0 border-b border-border bg-card">
+    <header className="shrink-0 border-b-[0.5px] border-border bg-sidebar">
       {/* Inside the main window there is no title bar: the strip is what the workspace is pulled out by. A drag region there would move the main window. */}
       <div {...(inside ? frame.handle : {})} title={inside ? 'Húzd ki a Haszno ablakából, és külön ablakban nyílik' : undefined}
-        className={cx('flex items-center gap-2 px-2', inside ? 'h-8 cursor-grab touch-none active:cursor-grabbing pointer-coarse:h-11' : '[-webkit-app-region:drag]')}
+        className={cx('flex items-center gap-2 px-2', inside ? 'h-11 cursor-grab touch-none active:cursor-grabbing' : '[-webkit-app-region:drag]')}
         // The window's own area can lag behind the page or be of another width; wider than the page it would make all of it scroll sideways.
         style={inside ? undefined : { marginLeft: 'env(titlebar-area-x, 78px)', width: 'env(titlebar-area-width, calc(100% - 78px))', maxWidth: 'calc(100% - env(titlebar-area-x, 78px))', height: 'env(titlebar-area-height, 36px)' }}>
         {inside && <GripHorizontal aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">Haszno munkaterület</span>
         <button type="button" onClick={inside ? frame.detach : frame.attach} aria-label={inside ? OUT : IN} title={inside ? OUT : IN}
-          className="flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground [-webkit-app-region:no-drag] hover:bg-accent/60 hover:text-foreground pointer-coarse:h-11 pointer-coarse:min-w-11">
+          className={cx('flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground [-webkit-app-region:no-drag] hover:bg-accent/60 hover:text-foreground pointer-coarse:h-11 pointer-coarse:min-w-11', inside && 'h-11 min-w-11')}>
           {inside ? <PictureInPicture2 aria-hidden className="size-4" /> : <SquareArrowDownLeft aria-hidden className="size-4" />}
           <span className="max-sm:hidden">{inside ? OUT : IN}</span>
         </button>
-        <IconButton label="Jobb oldali fájlpanel (Ctrl+L)" className="[-webkit-app-region:no-drag] disabled:opacity-40 pointer-coarse:size-11"
+        <IconButton label="Jobb oldali fájlpanel (Ctrl+L)" className={cx('[-webkit-app-region:no-drag] disabled:opacity-40 pointer-coarse:size-11', inside && 'size-11!')}
           disabled={!worktree} aria-pressed={page === 'work' && right === 'files'} aria-keyshortcuts="Control+L Meta+L"
           aria-controls={page === 'work' && right === 'files' && worktree ? 'workspace-file-panel' : undefined}
           active={page === 'work' && right === 'files'} onClick={toggleFiles}>
@@ -335,13 +335,13 @@ export function Shell() {
     </header>
     <p role="status" className={frame.out ? 'pointer-events-none fixed top-12 left-1/2 z-50 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-2xl bg-popover px-4 py-3 text-sm font-medium shadow-floating motion-safe:animate-rise' : 'sr-only'}>{frame.out && 'Engedd el, és külön ablakban nyílik'}</p>
     <div className="flex min-h-0 flex-1">
-      <nav aria-label="Nézetek" className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r border-border py-2">
-        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className="size-8! rounded-xl! pointer-coarse:size-11!"><BlueMark className="text-identity-fg" /></IconButton>
-        <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className="size-8! rounded-xl! pointer-coarse:size-11!"><Layers /></IconButton>
-        <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className="size-8! rounded-xl! pointer-coarse:size-11!"><Files /></IconButton>
-        <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className="size-8! rounded-xl! pointer-coarse:size-11!"><Trophy /></IconButton>
-        <IconButton label="Ugrás (Ctrl+K)" onClick={() => setPalette(true)} className="size-8! rounded-xl! pointer-coarse:size-11!"><Search /></IconButton>
-        <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-8! rounded-xl! pointer-coarse:size-11!"><PanelLeft /></IconButton>
+      <nav aria-label="Nézetek" className={cx('flex w-11 shrink-0 flex-col items-center gap-1 bg-sidebar py-2', page !== 'blue' && 'border-r-[0.5px] border-border')}>
+        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className={cx('size-11! rounded-xl!', page === 'blue' && 'bg-group! shadow-sm')}><BlueMark className="text-identity-fg" /></IconButton>
+        <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className={cx('size-11! rounded-xl!', page === 'work' && 'chosen')}><Layers /></IconButton>
+        <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className={cx('size-11! rounded-xl!', page === 'artifacts' && 'chosen')}><Files /></IconButton>
+        <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className={cx('size-11! rounded-xl!', page === 'races' && 'chosen')}><Trophy /></IconButton>
+        <IconButton label="Ugrás (Ctrl+K)" onClick={() => setPalette(true)} className="size-11! rounded-xl!"><Search /></IconButton>
+        <IconButton label="Bal oldalsáv (Ctrl+Shift+B)" aria-pressed={left} onClick={() => setLeft(!left)} className="mt-auto size-11! rounded-xl!"><PanelLeft /></IconButton>
       </nav>
       {/* A small window has no room for the list next to the preview, and a very small one none beside any right panel. */}
       {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden', right && page === 'work' && !!worktree && 'max-[800px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
@@ -408,14 +408,14 @@ export function Shell() {
     {error && <div role="alert" className="fixed bottom-11 left-14 z-40 flex max-w-md items-start gap-3 rounded-2xl bg-popover p-4 shadow-floating motion-safe:animate-rise">
       <span className="flex-1 select-text">{error}</span><button type="button" aria-label="Üzenet bezárása" onClick={() => setError('')}><X className="size-4 text-muted-foreground" /></button></div>}
     {palette && <Palette projects={projects ?? []} worktrees={all} actions={actions} currentProject={project} busy={running} onRun={run} onClose={() => setPalette(false)} />}
-    {dialog?.type === 'create' && <Modal label="Új worktree" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(440px,92vw)] rounded-2xl!">
+    {dialog?.type === 'create' && <Modal label="Új worktree" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(440px,92vw)]">
       <form className="p-5" onSubmit={(e) => { e.preventDefault(); if (dialog.name.trim() && !busy) void create(dialog.project, dialog.name) }}>
         <h2 className="text-base font-semibold">Új worktree · {dialog.project.name}</h2>
         <p className="mt-1 mb-4 text-muted-foreground">Új ág az alapágból, külön mappában.</p>
         <input autoFocus value={dialog.name} onChange={(e) => setDialog({ ...dialog, name: e.target.value })} placeholder="például: uj-fooldal" aria-label="Az ág neve" className="h-11 w-full rounded-xl bg-background px-3.5 text-sm ring-1 ring-input outline-none focus:ring-2 focus:ring-identity" />
         <div className="mt-5 flex justify-end gap-2"><Btn disabled={busy} onClick={() => setDialog(null)}>Mégse</Btn><Btn type="submit" primary disabled={busy || !dialog.name.trim()}>{busy ? 'Létrehozás…' : 'Létrehozás'}</Btn></div>
       </form></Modal>}
-    {dialog?.type === 'remove' && <Modal label="Worktree törlése" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)] rounded-2xl!">
+    {dialog?.type === 'remove' && <Modal label="Worktree törlése" onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)]">
       <div className="p-5">
         <h2 className="text-base font-semibold break-words">Törlöd ezt: {dialog.worktree.branch}?</h2>
         <p className="mt-2 text-muted-foreground">A mappája törlődik a gépről, az ág és a commitok megmaradnak.</p>
@@ -424,7 +424,7 @@ export function Shell() {
           <Btn danger disabled={busy || dialog.changes === null} onClick={() => void remove(dialog.worktree, !!dialog.changes)}>{dialog.changes === null ? 'Ellenőrzés…' : busy ? 'Törlés…' : dialog.changes ? 'Törlés a módosításokkal' : 'Törlés'}</Btn></div>
       </div></Modal>}
     {dialog?.type === 'race' && <RaceDialog projectName={dialog.project.name} busy={busy} onStart={(goal, kinds) => void startRace(dialog.project, goal, kinds)} onClose={() => { if (!busy) setDialog(null) }} />}
-    {dialog?.type === 'confirm' && <Modal label={dialog.title} onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)] rounded-2xl!">
+    {dialog?.type === 'confirm' && <Modal label={dialog.title} onClose={() => { if (!busy) setDialog(null) }} className="w-[min(460px,92vw)]">
       <div className="p-5"><h2 className="text-base font-semibold">{dialog.title}</h2><p className="mt-2 text-muted-foreground [overflow-wrap:anywhere]">{dialog.text}</p>
         <div className="mt-5 flex justify-end gap-2"><Btn autoFocus disabled={busy} onClick={() => setDialog(null)}>Mégse</Btn><Btn danger disabled={busy} onClick={() => void confirm(dialog.run)}>{dialog.label}</Btn></div></div></Modal>}
   </div>

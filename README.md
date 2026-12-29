@@ -67,6 +67,7 @@ kérdezel vagy feladatot adsz. A boltodról valós adatokból válaszol, a jóv�
 szétosztja, és oldalanként külön ügynököt indít egy-egy tmux-panelben.
 
 - **A munkaterület** a Haszno menüje mellett nyílik meg. Külön ablakba teheted egy másik monitorra, majd visszahozhatod. Közben a terminálok tovább futnak, a piszkozatok és a görgetési helyek megmaradnak.
+- **Világos megjelenés:** a munkaterület és BLUE alapból fehér; a sötét téma a Beállítások → Megjelenés alatt választható.
 - BLUE a gépeden lévő Claude Code-ot használja, és annak az alapértelmezett modelljével dolgozik. Az magától frissül, így az új modellek is maguktól jönnek.
   Ha nincs külön Claude Code a gépen, vagy régebbi, az adapterrel érkező változat fut.
 - Az első megnyitáskor BLUE magától csatlakozik a belépett fiókhoz. A bolt tulajdonosánál módosítási joggal, másnál csak olvasásival.
@@ -428,6 +429,8 @@ pnpm dist:linux     # helyi .deb + AppImage a release/ mappába
 3. A **macOS** csomagot a **Release macOS** workflow teszi hozzá, amint a GitHub ad hozzá Mac-gépet; addig a Mac-letöltés
    az előző verziót adja. Béta verzióból nem készül macOS csomag,
    és a fokozatos kiadás a Macre nem érvényes.
+   **A kiadással nem várunk a Macre:** a `main`-be olvasztáshoz elég, ha a CI Linuxon és Windowson zöld. A Mac-csomag előtt
+   a saját tesztje úgyis lefut. Ha viszont a Mac-teszt lefutott és elbukott, az valódi hiba, javítani kell.
 4. Ha a Windows vagy a Linux elbukik, a kiadás piszkozat marad, így senki nem kap félkész frissítést. Az elbukott vagy
    elakadt részt a **Release retry** workflow magától újraindítja, legfeljebb kétszer.
 

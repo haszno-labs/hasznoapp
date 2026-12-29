@@ -95,9 +95,9 @@ const LONG = { chars: 700, lines: 12 }
 const Words = memo(function Words({ item, opened }: { item: Said; opened: Opened }) {
   const { text, at, kind, id } = item, open = opened.has(id), folds = text.length > LONG.chars || text.split('\n', LONG.lines + 1).length > LONG.lines
   const who = kind === 'blue' ? <span className="font-semibold text-identity-fg">BLUE</span> : <span className="sr-only">Te</span>
-  return <Bubble meta={<>{who}{at && <>{kind === 'blue' && ' · '}{clock(at)}</>}</>}>
+  return <Bubble meta={<>{who}{at && <span className="on-hover">{kind === 'blue' && ' · '}{clock(at)}</span>}</>}>
     <span className={folds && !open ? 'line-clamp-[10]' : undefined}>{text}</span>
-    {folds && <button type="button" aria-expanded={open} onClick={(e) => opened.toggle(e, [id], !open)} className="-mb-2 block min-h-9 text-sm font-medium text-muted-foreground hover:text-foreground">{open ? 'Kevesebb' : 'Teljes üzenet'}</button>}
+    {folds && <button type="button" aria-expanded={open} onClick={(e) => opened.toggle(e, [id], !open)} className="-mb-2 block min-h-11 text-sm font-medium text-white underline underline-offset-2">{open ? 'Kevesebb' : 'Teljes üzenet'}</button>}
   </Bubble>
 })
 
@@ -111,7 +111,7 @@ const Answer = memo(function Answer({ item, last, turn, opened }: AnswerProps) {
     <h3 className="sr-only">{['Az ügynök', at].filter(Boolean).join(' · ')}</h3>
     <Markdown text={item.text} answer />
     {edited}
-    {last && <div className="mt-3"><Under text={item.text} time={at || ''} /></div>}
+    {last && <div className="mt-3"><Under text={item.text} time={at || ''} last /></div>}
   </article>
 }, (a, b) => a.item === b.item && a.last === b.last && a.opened === b.opened && sameTurn(a.turn, b.turn))
 

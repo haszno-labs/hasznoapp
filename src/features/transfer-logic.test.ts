@@ -65,7 +65,7 @@ test('settings file: goals with a password in them stay out, and the owner is to
 test('settings file: a round to another computer, and a second time nothing is left to do', () => {
   const file = read(saved(settings({ quietHours: '22-7', labelPrinter: 'Zebra' }))).file
   assert.deepEqual(file, saved(settings({ quietHours: '22-7' })))
-  const plan = planTransfer(file, here())
+  const plan = planTransfer(file, here({ look: { theme: 'dark', size: 'normal' } }))
   assert.deepEqual(plan.settings, { quietHours: '22-7' })
   assert.deepEqual([plan.look, plan.mini, plan.awake, plan.goals, plan.recipes, plan.schedules, plan.account], [{ theme: 'light', size: 'large' }, true, false, 'Több visszatérő vevő.', [recipe], [timed], ACCOUNT])
   // Every one of them is on the list the owner reads.

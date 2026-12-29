@@ -20,6 +20,23 @@ export function turns(messages: readonly BlueMessage[]): Turn[] {
   return out
 }
 
+/** What the app said to the owner several times in a row, such as the same failure: it is drawn once, at the last time. Words of the
+ *  owner or steps between them do not break the row; another answer does. */
+export function repeats(messages: readonly BlueMessage[]): { hidden: Set<BlueMessage>; times: Map<BlueMessage, number> } {
+  const hidden = new Set<BlueMessage>(), times = new Map<BlueMessage, number>()
+  let before: BlueMessage | null = null
+  for (const m of messages) {
+    if (m.kind !== 'message' || m.to !== 'owner') continue
+    if (before && m.from === 'app' && before.from === 'app' && m.text === before.text && !m.picture && !before.picture) {
+      hidden.add(before)
+      times.set(m, (times.get(before) ?? 1) + 1)
+      times.delete(before)
+    }
+    before = m
+  }
+  return { hidden, times }
+}
+
 /** A page by the name of who works on it: „Tálak oldal”, not „talak”. */
 export const pageTitle = (run: Pick<BlueRun, 'agents'>, page: string): string => page === 'home' ? 'Főoldal' : run.agents.find((a) => a.page === page)?.name || pageName(page)
 
