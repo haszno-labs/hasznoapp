@@ -299,6 +299,16 @@ test('a pattern that is a glob, an ignored folder by its name, and a switch that
   every(['git switch -c uj; git commit -m x'])
   none(['git switch main && git switch -c uj; git commit -m x'])
 })
+test('make error overrides require approval even on another target', { skip: !CAN }, () => {
+  for (const setting of ['.IGNORE:', '.PHONY .IGNORE:', 'MAKEFLAGS += -i']) {
+    meanwhile(() => {
+      lay({ Makefile: setting + '\ncheck:\n\techo a\n' })
+      at(second, 'add', 'Makefile')
+      at(second, 'commit', '-qm', 'override')
+      at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    }, () => none(['make check']), () => { at(second, 'reset', '-q', '--hard', 'HEAD~1'); at(second, 'update-ref', 'refs/remotes/origin/main', 'origin/main~1') })
+  }
+})
 test('a rule for several targets counts for each of them', { skip: !CAN }, () => {
   meanwhile(() => { lay({ Makefile: 'continued:\n\techo a \\\n    && git push\nignored:\n\t-git switch -c uj\n\tgit commit -m x\nbuild test:\n\tbash scripts/check.sh\nlint check:\n\techo a\nlint: build\nunit:\n\techo a\n \n  # b\n\tgit push\n' }); at(second, 'add', 'Makefile'); at(second, 'commit', '-qm', 'x'); at(second, 'update-ref', 'refs/remotes/origin/main', 'HEAD') }, () => {
     every(['make test', 'make build', 'make check'])
