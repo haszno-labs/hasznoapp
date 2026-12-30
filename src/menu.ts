@@ -1,5 +1,6 @@
 import { app, shell, dialog, Menu, type MenuItemConstructorOptions } from 'electron'
 import { macMenuTemplate } from './features/mac-menu'
+import { historyItems, type HistoryStep } from './features/page-history'
 
 export interface MenuActions {
   checkForUpdates(): void
@@ -19,6 +20,8 @@ export interface MenuActions {
   openBlueTeam(): void
   /** The current page in the system browser, signed in to the same account (features/session-sync.ts). */
   openInBrowser(): void
+  /** Back, forward or home in the main window. */
+  stepHistory(step: HistoryStep): void
 }
 
 export function buildMenu(actions: MenuActions): Menu {
@@ -35,6 +38,8 @@ export function buildMenu(actions: MenuActions): Menu {
     {
       label: 'Nézet',
       submenu: [
+        ...historyItems(actions.stepHistory, process.platform),
+        { type: 'separator' },
         { label: 'Munkaterület', accelerator: 'CmdOrCtrl+Shift+M', click: () => actions.openWorkspace() },
         { label: 'BLUE csapata', click: () => actions.openBlueTeam() },
         { type: 'separator' },

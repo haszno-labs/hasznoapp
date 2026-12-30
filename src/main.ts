@@ -47,6 +47,7 @@ import type { Machine } from './workspace/main/blue/machine'
 import type { installWorkspace as InstallWorkspace } from './workspace/main/window'
 import type { AdapterInfo, AgentScope, AgentSession, PairResult } from './features/agent/types'
 import { installSessionKeep } from './features/session-keep'
+import { attachMouseHistory, stepHistory } from './features/page-history'
 import { attachTaskbarBadge, installJumpList, setAppIdentity } from './features/windows'
 import { DEFAULT_APP_URL, isInternalUrl, isPermissionAllowed, isSafeExternalUrl } from './url-policy'
 
@@ -246,6 +247,7 @@ function createWindow(deepLink: string | null = null): void {
   win = w
   workspace?.watch(w)
   attachTaskbarBadge(w)
+  attachMouseHistory(w, APP_URL)
   // maximize() also shows the window: one that starts in the tray gets it when it is opened.
   if (st.maximized) {
     if (startHidden) {
@@ -665,7 +667,8 @@ function refreshMenus(): void {
       toggleAgent: () => agentPanel?.toggle(),
       openInBrowser: () => void sessionSync?.openInBrowser(),
       openWorkspace: () => workspace?.open(),
-      openBlueTeam: () => workspace?.open('blue')
+      openBlueTeam: () => workspace?.open('blue'),
+      stepHistory: (step) => stepHistory(win, step, APP_URL)
     })
   )
   // The tray adds its own two items itself; give it everyone else's.
