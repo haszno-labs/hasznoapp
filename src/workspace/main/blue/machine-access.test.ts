@@ -141,7 +141,9 @@ test('only the fixed SSH git login is exempt from the credential guard', { skip 
   const message = (text: string) => r.tool('message_machine', { id: r.knobs.agents[0]!.id, text })
   for (const prefix of ['https://git@', 'ssh://alice@', 'ssh://git:secret@', 'ssh://git@secret@'])
     assert.equal((await message(url + ' ' + prefix + 'github.com/owner/shop.git')).isError, true)
+  assert.equal((await message('Javítsd:\nhttps://alice:secret@github.com/owner/shop.git')).isError, true)
   assert.equal((await r.asks()).length, 0)
-  assert.equal((await message(url)).isError, undefined)
+  // Harmless over several lines: an address and an e-mail address under it, and the fixed login at the start of a line.
+  assert.equal((await message('Nézd meg:\n' + url + '\nhttps://pelda.hu\ninfo@pelda.hu')).isError, undefined)
   assert.equal((await r.asks()).length, 1)
 }))
