@@ -70,9 +70,9 @@ function Row({ row, render }: { row: NoteRow; render: RenderRow }) {
         {warning ? <TriangleAlert size={16} strokeWidth={2.5} /> : row.kind === 'next' ? <ArrowRight size={16} /> : '!'}
       </span>
       <div ref={column} className={cx('min-w-0 flex-1', !row.quote && toggle && 'pr-5')}>
-        <div dir="auto" className="font-bold">{row.label}</div>
+        <div dir="auto" className="font-bold">{row.label.replace(/\s*[:：]$/, '')}</div>
         <div id={id} ref={body} dir="auto" inert={collapsed}
-          className={cx('min-w-0 [&_.whitespace-nowrap]:whitespace-normal', !collapsed && '[&_a]:relative [&_a]:z-10', !warning && 'text-muted-foreground',
+          className={cx('min-w-0 first-letter:uppercase [&_.whitespace-nowrap]:whitespace-normal', !collapsed && '[&_a]:relative [&_a]:z-10', !warning && 'text-muted-foreground',
             collapsed ? 'truncate [&_p]:truncate' : 'whitespace-pre-wrap')}>{render(row, collapsed && canFold(row, false))}</div>
       </div>
       {toggle && <button type="button" aria-label={row.label} aria-controls={id} aria-expanded={open}
