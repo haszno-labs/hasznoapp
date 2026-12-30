@@ -1284,9 +1284,8 @@ test('from the phone only drafts; after a phone message the computer is asked ab
     assert.equal((await state()).run!.phone, true)
     const screen = await rpc('tools/call', { name: 'read_machine', arguments: { id: 'fcc:w1' } }) as ToolResult
     assert.match(screen.content[0]!.text!, /^Refused: the owner has written from the phone/)
-    assert.equal((await toWorker()).isError, undefined)
-    assert.deepEqual([sentLines(), (await state()).asks.length], [1, 1])
-    await until(async () => synced.some((s) => s.includes('"approvals":1')))
+    assert.equal((await toWorker()).isError, true)
+    assert.deepEqual([sentLines(), (await state()).asks.length], [1, 0])
     assert.equal(synced.some((s) => s.includes('TITOK')), false)
     await call('blue.phone', false)
     await call('blue.stop')

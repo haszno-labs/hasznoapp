@@ -304,7 +304,16 @@ export function createFixes(deps: FixDeps) {
     /** This very to-do is being repaired: its run, its agent, its pull request with the checks, or the card about it. */
     alive: (action: string): boolean => (!!open && open.fix.action === action && !open.told && holds(open)) || (asked?.action === action && (asked.sending || deps.cardUp(asked.repo, asked.number))),
     /** Somebody else's words came into the run, or it is over: what BLUE does next is not what was tapped. */
-    spend(): void { if (open?.stage === 'new') open = null },
+    spend(): (() => void) | undefined {
+      if (open?.stage !== 'new') return
+      const previous = open
+      open = null
+      return () => {
+        if (open) return
+        open = previous
+        if (!holds(previous)) open = null
+      }
+    },
     /** From now on only the owner's yes starts it. */
     card(): void { if (open) open.carded = true },
     carded: (): boolean => !!open?.carded,

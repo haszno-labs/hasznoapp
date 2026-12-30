@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test'
 import type { BlueMachineAsk, BlueWorkView } from '../../types'
 import type { ToolResult } from './gate'
 import { bluePrompt, MACHINE_TOOLS } from './logic'
+import { folderChecker } from './machine-folder'
 import { ON_ITS_OWN } from './needs-owner'
 import { agent, mockClock, rig, settle, skip, tick, until, type Rig } from './rig.test'
 
@@ -81,6 +82,56 @@ test('ownTree: false, a linked work tree and a folder outside git: the agent wor
   await r.tool('start_machine', { ...START, folder: linked, ownTree: true })
   assert.equal(opened(r)[3]!.folder, path.join(home(r), 'bolt-blue-kosar'))
 }))
+
+test('the real checker allows a new tree and a follow-up plan in a dirty linked panel', { skip }, async t => {
+  const projects: { path: string }[] = []
+  const checkFolder = folderChecker(async () => projects, { PATH: process.env.PATH })
+  await rig(t, false, async r => {
+    const folder = repo(r), tree = path.join(home(r), 'linked'), other = repo(r, 'other')
+    projects.push({ path: folder }, { path: other })
+    git(folder, 'worktree', 'add', '-q', tree)
+    await r.tool('start_machine', { ...START, folder: tree, ownTree: true })
+    await yes(t, r, (await r.asks())[0]!, 1)
+    assert.equal(opened(r)[0]!.from, tree)
+    assert.notEqual(opened(r)[0]!.folder, tree)
+    writeFileSync(path.join(tree, 'a.txt'), 'pending')
+    const panel = agent(5, { folder: tree, state: 'idle' })
+    r.knobs.agents = [panel]
+    const next = step('Kettő', other, { after: [0] })
+    assert.equal((await plan(r, step('Egy', tree, { ownTree: false }), next)).isError, true)
+    assert.equal((await plan(r, { name: 'Egy', agent: panel.id, task: 'Folytasd' }, next)).isError, undefined)
+    await r.call('blue.answer', (await r.asks())[0]!.id, true)
+    await until(t, () => r.did('send').length === 1)
+  }, { checkFolder })
+})
+
+test('a new plan panel can resume a dirty tree created by BLUE', { skip }, t => rig(t, false, async r => {
+  const folder = repo(r)
+  await r.tool('start_machine', { ...START, folder })
+  await yes(t, r, (await r.asks())[0]!, 1)
+  const tree = opened(r)[0]!.folder
+  writeFileSync(path.join(tree, 'a.txt'), 'pending')
+  const next = step('Kettő', repo(r, 'other'), { after: [0] })
+  assert.equal((await plan(r, step('Egy', tree, { ownTree: false }), next)).isError, undefined)
+  await yes(t, r, (await r.asks())[0]!, 2)
+  assert.equal(opened(r)[1]!.folder, tree)
+}))
+
+test('an existing panel needs only its identity, even when its folder changes or is unknown', { skip }, async t => {
+  const checked: string[] = []
+  await rig(t, false, async r => {
+    const panel = agent(5, { folder: path.join(repo(r), 'sub'), state: 'idle' })
+    mkdirSync(panel.folder!)
+    r.knobs.agents = [panel, agent(6, { state: 'idle' })]
+    const steps = r.knobs.agents.map(a => ({ name: a.title, agent: a.id, task: 'Folytasd' }))
+    assert.equal((await plan(r, ...steps)).isError, undefined)
+    r.knobs.agents[0] = { ...panel, folder: home(r) }
+    await r.call('blue.answer', (await r.asks())[0]!.id, true)
+    await until(t, () => r.did('send').length === 2)
+    assert.deepEqual(checked, [])
+    assert.equal(opened(r).length, 0)
+  }, { checkFolder: async ({ folder }) => { checked.push(folder); return { error: 'unregistered' } } })
+})
 
 test('in a tracked folder of the repository the agent stands in the same folder of its tree', { skip }, (t) => rig(t, true, async (r) => {
   const folder = path.join(repo(r), 'api')
