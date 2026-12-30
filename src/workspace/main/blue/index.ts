@@ -4178,7 +4178,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         const who = id === BLUE_ID ? 'blue' : 'worker'
         // An agent can call any name, and a made-up one could hold anything.
         if (['start_machine', 'handoff_project', 'propose_plan', 'run_workflow', 'message_machine'].includes(name) &&
-            [...JSON.stringify(args ?? {}).matchAll(/([a-z][a-z0-9+.-]*):\/\/([^/\s"]+)@/gi)]
+            // Line breaks become spaces first: as \n they would join an address to the words of the next line.
+            [...JSON.stringify(args ?? {}, (_, v) => typeof v === 'string' ? v.replace(/\s/g, ' ') : v).matchAll(/([a-z][a-z0-9+.-]*):\/\/([^/\s"]+)@/gi)]
               .some(([, scheme, login]) => scheme!.toLowerCase() !== 'ssh' || login !== 'git')) {
           return refused('A feladatban szereplő címből töröld a bejelentkezési adatokat.')
         }
