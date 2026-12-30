@@ -668,7 +668,7 @@ function refreshMenus(): void {
       openInBrowser: () => void sessionSync?.openInBrowser(),
       openWorkspace: () => workspace?.open(),
       openBlueTeam: () => workspace?.open('blue'),
-      stepHistory: (step) => stepHistory(win, step, APP_URL)
+      stepHistory: (step, from) => { if (from === win) stepHistory(win, step, APP_URL) }
     })
   )
   // The tray adds its own two items itself; give it everyone else's.

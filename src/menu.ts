@@ -1,4 +1,4 @@
-import { app, shell, dialog, Menu, type MenuItemConstructorOptions } from 'electron'
+import { app, shell, dialog, Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron'
 import { macMenuTemplate } from './features/mac-menu'
 import { historyItems, type HistoryStep } from './features/page-history'
 
@@ -20,8 +20,8 @@ export interface MenuActions {
   openBlueTeam(): void
   /** The current page in the system browser, signed in to the same account (features/session-sync.ts). */
   openInBrowser(): void
-  /** Back, forward or home in the main window. */
-  stepHistory(step: HistoryStep): void
+  /** Back, forward or home, when asked for in the main window. */
+  stepHistory(step: HistoryStep, from?: BaseWindow): void
 }
 
 export function buildMenu(actions: MenuActions): Menu {

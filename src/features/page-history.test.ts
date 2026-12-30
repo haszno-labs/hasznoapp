@@ -5,40 +5,66 @@ import { attachMouseHistory, historyItems, stepHistory } from './page-history'
 
 const HOME = 'https://haszno.com/app'
 
-function fakeWindow(back: boolean, forward = false) {
-  const did: string[] = []
+/** A window with a history that moves, as the real one does. */
+function fakeWindow(pages: string[], at = pages.length - 1) {
+  let loads = 0
   let command: ((e: unknown, c: string) => void) | undefined
   const w = {
     isDestroyed: () => false,
     on: (name: string, listener: typeof command) => { if (name === 'app-command') command = listener },
     webContents: {
-      loadURL: (url: string) => { did.push(url); return Promise.resolve() },
+      getURL: () => pages[at],
+      loadURL: (url: string) => {
+        loads++
+        pages = [...pages.slice(0, at + 1), url]
+        at = pages.length - 1
+        return Promise.resolve()
+      },
       navigationHistory: {
-        canGoBack: () => back, canGoForward: () => forward,
-        goBack: () => did.push('back'), goForward: () => did.push('forward')
+        canGoBack: () => at > 0, canGoForward: () => at < pages.length - 1,
+        goBack: () => { at-- }, goForward: () => { at++ },
+        clear: () => { pages = [pages[at]]; at = 0 }
       }
     }
   } as unknown as BrowserWindow
-  return { w, did, press: (c: string) => command?.({}, c) }
+  return { w, url: () => pages[at], loads: () => loads, press: (c: string) => command?.({}, c) }
 }
+const settle = () => new Promise((r) => setImmediate(r))
 
-test('back goes to the page before', () => {
-  const { w, did } = fakeWindow(true)
-  stepHistory(w, 'back', HOME)
-  assert.deepEqual(did, ['back'])
+test('back goes to the page before, forward returns', () => {
+  const f = fakeWindow(['/a', '/b'])
+  stepHistory(f.w, 'back', HOME)
+  assert.equal(f.url(), '/a')
+  stepHistory(f.w, 'forward', HOME)
+  assert.equal(f.url(), '/b')
+  stepHistory(f.w, 'forward', HOME)
+  assert.equal(f.url(), '/b')
 })
 
-test('back with no page before leads to the start page, forward then does nothing', () => {
-  const { w, did } = fakeWindow(false)
-  stepHistory(w, 'back', HOME)
-  stepHistory(w, 'forward', HOME)
-  assert.deepEqual(did, [HOME])
+test('back with no page before leads to the start page once, and never back to the page that was left', async () => {
+  const f = fakeWindow(['https://haszno.com/valtozas/x'])
+  stepHistory(f.w, 'back', HOME)
+  await settle()
+  assert.equal(f.url(), HOME)
+  stepHistory(f.w, 'back', HOME)
+  await settle()
+  assert.equal(f.url(), HOME)
+  assert.equal(f.loads(), 1)
 })
 
-test('home opens the start page also when there is a page before', () => {
-  const { w, did } = fakeWindow(true)
-  stepHistory(w, 'home', HOME)
-  assert.deepEqual(did, [HOME])
+test('back on the start page does not load it again', () => {
+  const f = fakeWindow([HOME + '/?tab=1#top'])
+  stepHistory(f.w, 'back', HOME)
+  assert.equal(f.loads(), 0)
+})
+
+test('home opens the start page, and back returns from it', async () => {
+  const f = fakeWindow(['/a', '/b'])
+  stepHistory(f.w, 'home', HOME)
+  await settle()
+  assert.equal(f.url(), HOME)
+  stepHistory(f.w, 'back', HOME)
+  assert.equal(f.url(), '/b')
 })
 
 test('no window: nothing happens', () => {
@@ -46,12 +72,13 @@ test('no window: nothing happens', () => {
 })
 
 test('the side buttons of the mouse go back and forward, others are left alone', () => {
-  const { w, did, press } = fakeWindow(true, true)
-  attachMouseHistory(w, HOME)
-  press('browser-backward')
-  press('browser-forward')
-  press('volume-up')
-  assert.deepEqual(did, ['back', 'forward'])
+  const f = fakeWindow(['/a', '/b'])
+  attachMouseHistory(f.w, HOME)
+  f.press('browser-backward')
+  assert.equal(f.url(), '/a')
+  f.press('browser-forward')
+  f.press('volume-up')
+  assert.equal(f.url(), '/b')
 })
 
 test('a Mac keeps Option+arrow for moving in a text', () => {
