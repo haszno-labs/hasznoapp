@@ -630,12 +630,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** To BLUE; what comes while it is at work is kept until it has surely read it, so that finish_run does not pass over it. */
   async function tellBlue(text: string, sending?: () => () => void): Promise<void> {
     // The tap was for the to-do alone, not for what is said now.
-    fixes?.spend()
     await tell(BLUE_ID, text, (busy) => {
+      const restore = fixes?.spend()
       const missed = { at: Date.now(), text }
       if (busy) patch({ unread: [...run()?.unread ?? [], missed].slice(-UNREAD_MAX) })
       const undo = sending?.()
       return () => {
+        restore?.()
         if (run()?.unread?.includes(missed)) patch({ unread: run()!.unread!.filter((m) => m !== missed) })
         undo?.()
       }
@@ -754,7 +755,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       put('task.txt', noFiles(next?.text ?? fromApp(why + ' Az utolsó köröd félbeszakadt: válaszolj a tulajdonos utolsó üzenetére, és fejezd be, ami félbemaradt. Ami már kész, azt ne csináld meg újra; ha nem biztos, hogy megtörtént, előbb nézd meg.')))
       const brain = r.brain ?? saved.brain, flags = brainFlags(brain, version)
       put('start.sh', launchScript({ claude, dir, name: 'BLUE', flags: [...(paid ? servedFlags(flags, brain) : flags), '--resume', talk.id, ...(trouble ? ['--fork-session'] : [])], before: paid ? pays.script(dir, paid) : accountLines(accountHome(to)) }))
-      rollback = next?.sending()
+      if (next) {
+        const undo = next.sending()
+        const restore = fixes?.spend()
+        rollback = () => { restore?.(); undo() }
+      }
       await panels.again(pane, { cwd: work, script: path.join(dir, 'start.sh') })
     } catch (err) {
       if (paid) pays.unused(dir)
@@ -1054,7 +1059,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     return createBrowser(ego, teamEnv(process.env), saved.chiefKey)
   }
   const sameOwner = (r: BlueRun): boolean => !!saved.account && saved.account === activeAccount() && (!r.account || r.account === saved.account)
-  const blocked = (r: BlueRun) => machineBlock(r, saved.machine, saved.looksOnly, sameOwner(r), saved.phone && fromAfar())
+  const blocked = (r: BlueRun, approvedHere = false) => machineBlock(r, saved.machine, saved.looksOnly, sameOwner(r), approvedHere || (saved.phone && fromAfar()))
+  // A legacy run without an account can only request a local command card after
+  // the owner enables terminals here. Never infer ownership for other tools.
+  let localTerminal: { id: string; account: string } | undefined
+  const localCommand = (r: BlueRun) => !saved.account && !r.account && !r.phone && !r.strangers && !r.sawShopData && r.ownWords === true &&
+    r.shopOnly === false && !!r.shop && mayUseTerminal() && localTerminal?.id === r.id &&
+    localTerminal.account === activeAccount() && !machineBlock(r, saved.machine, saved.looksOnly, true, false)
   const mayLeaveShop = (): boolean => !!run() && !blocked(run()!)
   function leaderPrompt(r: BlueRun, fix?: Fix): string {
     const reason = blocked(r)
@@ -1143,7 +1154,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Changes the owner allowed that have not come back yet. */
   const running = new Set<string>()
   /** When a message was written, and to which agent. */
-  const letters = new WeakMap<BlueMessageAsk, { at: number; to?: MachineAgent; /** The owner has not read it. */ unread?: true; /** …and only „Automata mód” lets it go. */ auto?: true }>()
+  const letters = new WeakMap<BlueMessageAsk, { at: number; to?: MachineAgent; local?: boolean; /** The owner has not read it. */ unread?: true; /** …and only „Automata mód” lets it go. */ auto?: true }>()
   /** What a machine ask will do, gone with the ask. */
   const acts = new Map<string, Act>()
   /** A machine or message ask as the phone may show it: BLUE's own words and addresses, nothing from a screen. An ask without
@@ -1326,7 +1337,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (!run()?.plan?.steps.some((s) => s.agent === to.id)) followed.delete(to.id)
         return open ? 'Its open request was refused, not approved, and has left the screen. The panel is open; message_machine reaches it.' : 'Stopped what it was doing; the panel is open.'
       // A refusal answers for the owner: asked always, and it counts towards no rule.
-      }, open ? undefined : ruleAsk('interrupt', to.kind, to.folder, to.own), { title: open ? `${REFUSE}: egy másik ügynök` : 'Megállítás egy másik ügynöknél', why, risk: 'normal', details: [{ label: 'Ügynök', value: farName(to) }] }, !!open)
+      }, open ? undefined : ruleAsk('interrupt', to.kind, to.folder, to.own), { title: open ? `${REFUSE}: egy másik ügynök` : 'Megállítás egy másik ügynöknél', why, risk: 'normal', details: [{ label: 'Ügynök', value: farName(to) }] }, !!open || (!!run()?.phone && !saved.phone))
       }
       case 'choose_machine': {
         const why = visible(cleanText(args.why, 600))
@@ -1565,7 +1576,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const current = await checkFolder(check.request, false)
     if ('error' in current) throw new UserError(current.error)
     if (check.identity !== current.identity) throw new UserError('A távoli tároló időközben megváltozott, kérj új jóváhagyást.')
-    if (direct && (await works.stand(current.folder))?.dirty) throw new UserError(dirtyFolder)
+    if (direct && (await works.stand(current.folder))?.dirty && (await works.treeAt(current.folder))?.owners !== false) throw new UserError(dirtyFolder)
   }
   async function startMachine(m: Machine, args: Record<string, unknown>, handoff?: string): Promise<ToolResult> {
     const { kind } = args
@@ -1594,7 +1605,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const ownTree = asked || (!direct && stands?.apart === true)
     /** In the owner's own folder: BLUE wants it so, or no work tree can be made of it. */
     const inFolder = direct || !!noTree(stands)
-    if (!ownTree && stands?.dirty) return refused(dirtyFolder)
+    // Only a tree created by BLUE may resume with its own uncommitted work.
+    const safe = ownTree || (await works.treeAt(atHome(folder)))?.owners === false
+    if (!safe && stands?.dirty) return refused(dirtyFolder)
     const left = ownTree && stands?.dirty === true
     if (profile || named) {
       if (kind !== 'claude') return refused('A profile or an account can be chosen for claude only.')
@@ -1611,8 +1624,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const { warning, told } = ownTree ? { warning: '', told: '' } : await crowd(m, [folder])
     if (era !== began) throw new UserError(GONE)
     if (warning) heardOthers()
-    // Only in a work tree of BLUE's can everything be undone: elsewhere the switch is no yes, a rule of the owner for this folder still is.
-    const safe = ownTree || (await works.treeAt(atHome(folder)))?.owners === false
     const title = `Új ügynök indítása: ${name}`
     const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${checked.warning ? ' ' + checked.warning : ''}${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
@@ -1620,19 +1631,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
-    const permitted = () => era === began && (handoff ? run()?.id === handoff && mayHandOff() : mayLeaveShop())
+    const permitted = (approved = false) => era === began && (handoff ? run()?.id === handoff && mayHandOff() : !!run() && !blocked(run()!, approved))
     if (!permitted()) return refused(GONE)
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
     `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : inFolder && !direct ? ['közvetlenül a mappában'] : []), ...special].join(', ')}): ${task}`, (m, unread, holds) => orAsks(name, async (asks) => {
-      // The yes may have come much later.
-      if (!permitted() || !holds()) throw new UserError(GONE)
+      // holds also checks the phone grant for an approval given there.
+      const alive = () => holds() && permitted(!unread)
+      if (!alive()) throw new UserError(GONE)
       if ((await payFor(kind, atHome(folder), { profile, account })).who !== pay.who) throw payerChanged()
       const use = anyAccount() ? await accountFor(kind, named) : chosen
       const still = await roomFor(kind, 0, false, use.account, pay.who === 'other')
       if (!still.ok) throw because('room', new UserError(still.told))
       if (era !== began) throw new UserError(GONE)
       await unchanged({ request, identity: checked.identity }, !ownTree)
-      if (!permitted() || !holds()) throw new UserError(GONE)
+      if (!alive()) throw new UserError(GONE)
       const tree = !ownTree ? null : await trees.create(atHome(folder), name, undefined, kind).catch((err: unknown) => {
         main.log('blue: tree', err)
         throw new UserError(`Its own work tree could not be made.${asked ? '' : ' With ownTree: false it would work in the folder itself.'}`)
@@ -1645,7 +1657,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (tree) await works.clear(tree.path, m).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(cue ? { profile: cue } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, () => holds() && permitted(), asks)
+      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(cue ? { profile: cue } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive, asks)
         .catch(async (err: unknown) => {
           // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
           if (tree && err instanceof PanelLeft) agentTrees.set(err.id, tree.path)
@@ -1746,17 +1758,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (era !== began || after?.id !== r.id) return refused(GONE_MEANWHILE)
     if (!after.ownWords || after.survey || after.scheduled) return refused(OWN_WORDS_ONLY)
     if (!mayUseTerminal()) return askTerminal(command, folder, why, rows)
-    const clear = checked && plainText(command) && alone
+    const local = localCommand(after) ? localTerminal : undefined
+    if (!local && !mayLeaveShop()) return refused(GONE)
+    const clear = !local && checked && plainText(command) && alone
     const ask = card(rows)
     if (auto() && !rows.length && owners) ask.why += BECAUSE(owners)
     if (auto() && checked && !alone) ask.why += ' Közben még fut egy parancs, amely ugyanezt a projektet érintheti, ez pedig módosítaná a fájljait.'
     if (auto() && clear && rows.length) ask.why += ' A figyelmeztetés a projekt saját ellenőrző scriptjéről szól, amely ugyanaz, mint a main ágon.'
     const { action: _action, ...far } = ask
     return actOut(ask, `Parancs (${folder}): ${command}`, async (m, free, holds) => {
-      if (!mayUseTerminal()) throw new UserError(GONE)
+      const allowed = () => era === began && !!run() && mayUseTerminal() && (local ? localTerminal === local && localCommand(run()!) : sameOwner(run()!) && holds())
+      if (!allowed()) throw new UserError(GONE)
       // The yes was to what the script held when the card was made.
       if (!await same(free) || (free && changes && !await nothingRuns(folder))) throw because('script', new UserError('Nothing has run: a script file this command runs has changed since the owner was asked, or another command runs in this project now. If it is still needed, call run_command again, and the owner is asked anew.'))
-      const id = await m.runCommand({ command, folder, keep: awaited }, () => era === began && mayUseTerminal() && (!free || holds()))
+      const id = await m.runCommand({ command, folder, keep: awaited }, allowed)
       awaited.add(id)
       const its = goesOn(id, command, folder, free, async () => { const all = await ownShells(); return all && (all.find((s) => s.id === id)?.ended ?? true) })
       if (free) its.free = command
@@ -1767,7 +1782,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (late && era === began) await toldByApp(`Befejeződött a parancs: ${short(command, 200)}. ${late}`)
       })().catch((err) => main.log('blue: command', err)).finally(() => awaited.delete(id))
       return `It is still running, id ${id}. You will be told when it ends; do not poll. read_terminal shows what it prints; if it asks something, the owner answers it in that panel.`
-    }, undefined, far, true, clear)
+    }, undefined, local ? undefined : far, true, clear)
   }
   /** How it ended, with its last lines; null while it runs, or when nobody waits for it any more. */
   async function commandEnd(m: Machine, id: string, began: number, wait: number): Promise<string | null> {
@@ -1801,6 +1816,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!title || raw.length < 2 || raw.length > 6) return refused('title and 2 to 6 steps are required.')
     const steps: BluePlanStep[] = []
     const notices = new Set<string>()
+    let uncertain = false
     const there = raw.some((s) => isObject(s) && s.agent !== undefined) ? await m.list() : []
     const targets = new Map<BluePlanStep, MachineAgent>()
     /** Steps whose new tree is made of a folder that has uncommitted changes. */
@@ -1829,6 +1845,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       const checked = await checkFolder(request)
       if ('error' in checked) return refused(checked.error)
       if (checked.warning) notices.add(checked.warning)
+      uncertain ||= checked.uncertain
       folder = checked.folder
       // An open panel keeps its own; the card names it.
       const account = short(rest.account, 60) || undefined
@@ -1917,7 +1934,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         const direct = steps.filter((s) => s.inFolder).map((s) => s.name)
         return runPlan(title, steps).then((said) => said && direct.length ? `${said} ${direct.join(', ')}: ${DIRECT_TOLD}` : said)
       }, undefined,
-      { masks: true, title: heading, why: `${why}${notice}${left ? LEFT : ''}${blind}${late}${covers}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }, steps.some((s) => payOf.get(s)?.who === 'other')), warning), left ? LEFT_TOLD : '')
+      { masks: true, title: heading, why: `${why}${notice}${left ? LEFT : ''}${blind}${late}${covers}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }, uncertain || steps.some((s) => payOf.get(s)?.who === 'other')), warning), left ? LEFT_TOLD : '')
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
     const plan = run()?.plan
@@ -2911,19 +2928,26 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const mine = to && crew.get(to.id)
     return !!mine && !!to && mine.kind === to.kind && mine.pid === to.pid && (!!to.own || (isFree(to) && to.folder === mine.folder)) && !run()?.phone && !run()?.sawShopData
   }
+  // A phone message ends the plan's standing consent. With the phone grant off,
+  // use only the already known agent and ask at the computer.
+  function localPlanAgent(to?: MachineAgent): boolean {
+    const r = run()
+    return !!to && crew.get(to.id) === to && !!r?.phone && !r.shopOnly && r.ownWords === true && !blocked(r, true)
+  }
   async function messageOut(message: Omit<BlueMessageAsk, 'id' | 'kind'>, to?: MachineAgent, shown?: string): Promise<ToolResult> {
     if (!message.text) return refused('text is required.')
     // What the owner reads must be what is sent: no characters that hide or turn words around.
     message = { ...message, text: visible(message.text) }
-    if (!mayLeaveShop()) return refused(GONE)
+    const local = !mayLeaveShop()
+    if (local && !localPlanAgent(to)) return refused(GONE)
     if (tooMany()) return refused(TOO_MANY)
     const ask: BlueMessageAsk = { id: randomUUID(), kind: 'message', ...message }
-    letters.set(ask, { at: now(), to })
+    letters.set(ask, { at: now(), to, local })
     // Shop data holds strangers' words, and the other agents can run commands: then the owner reads each message first.
     const rule = to && ruleAsk('message', to.kind, to.folder, to.own)
     const far: CardAsk = { masks: true, id: ask.id, title: 'Üzenet egy másik ügynöknek', why: 'BLUE ezt küldené el neki. Ha igent mondasz, az az ügynök megkapja, és dolgozhat rajta.', risk: 'normal',
       details: [{ label: 'Ügynök', value: to ? farName(to) : farSpace(ask.agent.slice(4)) }, { label: 'Üzenet', value: shown || ask.text }] }
-    const by: ApprovalFrom | null = needsOwner(ask.text) ? null : covered(to) ? 'plan' : saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : rule && ruled(rule) ? 'rule' : auto() ? 'auto' : null
+    const by: ApprovalFrom | null = (run()?.phone && crew.has(ask.agent)) || needsOwner(ask.text) ? null : covered(to) ? 'plan' : saved.machineFree && !run()?.phone && !run()?.sawShopData ? 'switch' : rule && ruled(rule) ? 'rule' : auto() ? 'auto' : null
     if (by && trace.free(ask, by)) {
       const began = era
       letters.set(ask, { at: now(), to, unread: true, ...(by === 'auto' ? { auto: true as const } : {}) })
@@ -2935,7 +2959,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     if (asks.filter((a) => a.kind === 'message').length >= ASKS_MAX) return refused('The owner has not answered your earlier messages yet.')
     if (rule) askRules.set(ask.id, rule)
-    farAsks.set(ask.id, far)
+    if (!local) farAsks.set(ask.id, far)
     newAsk(ask)
     return ok('The owner sees it and decides. You will be told; do not wait and do not send it again.' + whereSeen(ask.id))
   }
@@ -2950,10 +2974,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const worded = (ask: BlueMessageAsk): string => letters.get(ask)?.unread ? `${ask.text}${ON_ITS_OWN}` : ask.text
   async function typedTo(ask: BlueMessageAsk, began: number): Promise<'typed' | 'mail'> {
     const m = await machine()
-    const { to, auto: alone } = letters.get(ask) ?? {}
-    if (!mayLeaveShop() || era !== began) throw new UserError(GONE)
+    const { to, auto: alone, local } = letters.get(ask) ?? {}
+    const allowed = () => era === began && (local ? localPlanAgent(to) : mayLeaveShop()) && (!alone || auto())
+    if (!allowed()) throw new UserError(GONE)
     if (to) await sameAgent(m, to)
-    return await m.send(ask.agent, `[BLUE üzenete] ${worded(ask)}`, () => era === began && mayLeaveShop() && (!alone || auto()), true) ?? 'typed'
+    return await m.send(ask.agent, `[BLUE üzenete] ${worded(ask)}`, allowed, true) ?? 'typed'
   }
   /** Written down before it is typed, so nothing is ever sent without a trace. 'later': the panel is busy, and it has no mailbox. */
   const deliver = async (ask: BlueMessageAsk): Promise<keyof typeof SENT> => {
@@ -3078,10 +3103,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     ]) }
   }
   /** Why the rest of the computer is closed to BLUE now, or null; then it is noted that BLUE has seen it. */
-  function closedHere(_name: string): ToolResult | null {
+  function closedHere(name: string): ToolResult | null {
     const r = open()
     const reason = blocked(r)
     if (reason) {
+      // Turning off sync does not revoke the account's machine grant. A stop
+      // still needs a decision at the computer.
+      if (name === 'interrupt_machine' && !saved.phone && fromAfar() && !blocked(r, true)) return null
+      if (name === 'run_command' && localCommand(r)) return null
+      if (name === 'start_machine' && !sameOwner(r) && pays.way() === 'choose') return refused(CHOOSE)
       const hint = r.phone && !fromAfar() && saved.machine
         ? 'Refused: the owner has written from the phone.' + PHONE_SWITCH : 'In this run you see the webshop only.'
       return refused(hint + ' Tell the owner: ' + reason)
@@ -3775,6 +3805,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'start_cloud_agents': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
       case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
+        if (name === 'message_machine' && !mayLeaveShop() && typeof args.id === 'string') {
+          const to = crew.get(args.id)
+          if (to && localPlanAgent(to) && !flows.owns(to.id) && !args.file)
+            return messageOut({ agent: to.id, to: `${to.title || to.id} (${to.where})`, text: cleanText(args.text, 4000) }, to)
+        }
         return closedHere(name) ?? (name.endsWith('_browser') ? browserCall(name, args) : TERMINAL_TOOLS.some((t) => t.name === name) ? terminalCall(name, args) : machineCall(name, args))
       default: return null
     }
@@ -4598,7 +4633,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const file = path.join(dir, 'answer.json')
     const talk = existsSync(file) && talkOf(readFileSync(file, 'utf8'))
     const unavailable = 'Az engedélyek megváltoztak, de a beszélgetést nem tudtam folytatni, így az üzenet nem ment el.'
-    if (!talk || moving) throw new UserError(unavailable)
+    if (moving) throw new UserError(unavailable)
+    if (!talk) return tellBlue(text, sending)
     const l = liveOf(BLUE_ID)
     moving = l
     try {
@@ -4634,7 +4670,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const file = writeDown(sent)
     const said = `${signed(from, text)}${photoNote(photos)}${sentNote(file)}`
     const { id } = open()
-    fixes?.spend()
     await hold(() => tellOwnerTurn(said, () => {
       const { prompts, state, summary, messages } = open()
       note(from === 'phone' ? 'owner' : from, BLUE_ID, text, 'message', { ...byPhone(from), ...photosIn(photos), ...fileIn(file) })
@@ -5487,7 +5522,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     changed()
     if (!on && !saveNow()) throw new UserError(OFF_NOT_KEPT('A „Terminált is használhat” most ki van kapcsolva'))
   }
-  main.handle('blue.machineTerminal', async (on): Promise<void> => { await ready; setTerminal(on === true) })
+  main.handle('blue.machineTerminal', async (on): Promise<void> => {
+    await ready
+    const r = run(), account = activeAccount()
+    localTerminal = on === true && r && !saved.account && !r.account && account ? { id: r.id, account } : undefined
+    setTerminal(on === true)
+  })
   /** Only from the window, the owner's phone, or their yes on the phone to `blue auto on`: no tool of BLUE leads here. What waits for the
    *  owner already goes on waiting, and what is off lets nothing more go (auto). Off is on disk before anyone hears that it is done; where it
    *  cannot be written, it is off all the same until the app is started again, and whoever switched it is told so. */

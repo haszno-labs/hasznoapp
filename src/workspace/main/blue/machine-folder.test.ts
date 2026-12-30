@@ -55,11 +55,10 @@ test('folder, registration, git, expected remote and permission are checked in o
   assert.equal(probes, 3)
 })
 
-test('only explicit write refusals prove denial', () => {
-  for (const reason of ['Permission denied (publickey)', 'Authentication failed', 'HTTP 403: API rate limit exceeded', 'HTTP 404', 'Access denied'])
+test('only a repository-wide refusal proves denial across identities', () => {
+  for (const reason of ['Permission denied (publickey)', 'Authentication failed', 'HTTP 403: API rate limit exceeded', 'HTTP 404', 'Access denied', 'Permission to team/shop.git denied to user', 'Write access to repository not granted'])
     assert.equal(probeFailure(reason), 'unknown')
-  for (const reason of ['Permission to team/shop.git denied to user', 'Write access to repository not granted', 'Repository marked as read only'])
-    assert.equal(probeFailure(reason), 'denied')
+  assert.equal(probeFailure('Repository marked as read only'), 'denied')
 })
 
 test('repository hints exclude paths and references, and unsupported URLs never reach the probe', async t => {
@@ -70,22 +69,26 @@ test('repository hints exclude paths and references, and unsupported URLs never 
   git('remote', 'add', 'origin', 'https://github.com/team/shop.git')
   let probes = 0
   const check = folderChecker(async () => [{ path: folder }], { PATH: process.env.PATH }, async () => { probes++; return 'allowed' })
-  assert.ok('error' in await check({ folder, task: 'repo other/shop' }))
+  for (const task of ['repo other/shop', 'repo: team/next.js', 'repo: team/pelda.hu', 'repo: team/other.git', 'repo: https://github.com/team/other.git'])
+    assert.ok('error' in await check({ folder, task }))
   assert.ok('identity' in await check({ folder, repo: 'team/shop', task: 'repo other/shop https://github.com/upstream/shop/issues/1' }))
-  for (const task of ['repo src/cart.ts', 'src/cart.ts repository', 'repo src/lib/cart', 'See https://github.com/upstream/shop/issues/1'])
+  for (const task of ['repo src/cart.ts', 'src/cart.ts repository', 'repo src/lib/cart', 'See https://github.com/upstream/shop/issues/1', 'See https://github.com/upstream/shop'])
     assert.ok('identity' in await check({ folder, task }))
-  assert.equal(probes, 5)
-  for (const raw of ['ssh://git@host:2222/team/shop.git', 'alice@host:team/shop.git', '/tmp/bare.git', 'https://alice:secret-password@host:8443/team/shop.git']) {
+  assert.equal(probes, 6)
+  for (const raw of ['git@github-work:team/shop.git', 'ssh://git@host:2222/team/shop.git', 'alice@host:team/shop.git', '/tmp/bare.git', 'https://alice:secret-password@host:8443/team/shop.git']) {
     git('remote', 'set-url', 'origin', raw)
-    const result = await check({ folder, task: 'Fix' })
-    assert.ok('warning' in result && result.warning && result.uncertain)
-    assert.doesNotMatch(JSON.stringify(result), /secret-password|alice|host|bare/)
+    for (const task of ['Fix', 'repo: team/shop.git']) {
+      const result = await check({ folder, task })
+      assert.ok('warning' in result && result.warning && result.uncertain)
+      assert.match(result.warning, /egyezését/)
+      assert.doesNotMatch(JSON.stringify(result), /secret-password|alice|host|bare|github-work/)
+    }
   }
   git('remote', 'set-url', 'origin', 'https://github.com/team/shop.git')
   for (const name of ['shop', 'mirror']) git('remote', 'set-url', '--add', '--push', 'origin', 'git@github.com:team/' + name)
   const multiple = await check({ folder, task: 'Fix' })
   assert.ok('warning' in multiple && multiple.uncertain)
-  assert.equal(probes, 5)
+  assert.equal(probes, 6)
 })
 
 test('a copied worktree pointer, subfolder, symlink or unregistered common directory grants no access', async t => {

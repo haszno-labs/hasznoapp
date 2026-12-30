@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
@@ -12,6 +13,7 @@ const outside = 'Ez a mappa nincs az alkalmazásban engedélyezett projektek kö
 const notGit = 'A megadott mappa nem Git-tároló.'
 const wrong = 'A mappa távoli tárolója nem egyezik a feladatban megadottal.'
 const unknown = 'A távoli tároló elérését és a feltöltési jogot nem tudtam ellenőrizni.'
+const unmatched = 'A távoli tároló címét nem tudtam azonosítani, ezért a feladattal való egyezését és a feltöltési jogot nem tudtam ellenőrizni.'
 const local = 'Nincs távoli tároló beállítva, ezért csak helyben lehet dolgozni.'
 export const dirtyFolder = 'A mappában nem mentett módosítások vannak, ezért csak külön munkafában indulhat ügynök.'
 
@@ -31,12 +33,14 @@ function remote(raw: string): Remote | null {
 }
 
 export function probeFailure(message: string): Access {
-  return /permission to \S+ denied|write access .*not granted|marked as read only/i.test(message) ? 'denied' : 'unknown'
+  return /repository marked as read only/i.test(message) ? 'denied' : 'unknown'
 }
 
 function guessedRepo(task: string): string | undefined {
-  // Infer only a labelled owner/name pair. Ignore file paths and deeper GitHub links.
-  const text = task.replace(/https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/?(?=\s|$)/gi, '$1')
+  // Only an explicit colon or a repository URL disambiguates dotted names from file paths.
+  const labelled = task.match(/\b(?:repo|repository|repó|tároló)(?::\s*|[: ]+https?:\/\/github\.com\/)([\w-]+\/[\w.-]*[\w-])(?=\.?($|\s)|[,!])/i)
+  if (labelled) return labelled[1]
+  const text = task.replace(/https?:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?(?=\s|$)/gi, '$1')
   return text.match(/\b(?:repo|repository|repó|tároló)[: ]+([\w-]+\/[\w-]+)(?=\.?($|\s)|[,!])/i)?.[1] ??
     text.match(/(?:^|\s)([\w-]+\/[\w-]+)\s+(?:repo(?:sitory)?|repó|tároló)\w*/i)?.[1]
 }
@@ -55,13 +59,27 @@ async function probe({ host, repo, ssh }: Remote, env: NodeJS.ProcessEnv): Promi
     }
     if (host === 'github.com' && repo.split('/').length === 2) {
       const { stdout } = await run('gh', ['api', '--hostname', 'github.com', 'repos/' + repo, '--jq', '.permissions.push'], options)
-      return stdout.trim() === 'true' ? 'allowed' : stdout.trim() === 'false' ? 'denied' : 'unknown'
+      return stdout.trim() === 'true' ? 'allowed' : 'unknown'
     }
     await run('git', ['ls-remote', '--', 'https://' + host + '/' + repo + '.git', 'HEAD'], options)
     return 'unknown' // Read access alone never proves write access.
   } catch (err) {
     return probeFailure((err as { stderr?: string }).stderr ?? '')
   }
+}
+
+// Git for Windows prints forward slashes and may spell the drive or directory case differently.
+function pathKey(value: string): string {
+  const resolved = path.resolve(value)
+  if (process.platform !== 'win32') return resolved
+  // Native realpath expands short names. Only do that if the JS walk
+  // leaves the path unchanged, so a registered symlink cannot grant access.
+  if (/~\d/.test(resolved)) {
+    try {
+      if (realpathSync(resolved) === resolved) return realpathSync.native(resolved).toLowerCase()
+    } catch { /* Missing paths still have to pass the registration and Git checks. */ }
+  }
+  return resolved.toLowerCase()
 }
 
 export function folderChecker(projects: Projects, env: NodeJS.ProcessEnv, access = probe) {
@@ -73,30 +91,30 @@ export function folderChecker(projects: Projects, env: NodeJS.ProcessEnv, access
       at = await realpath(folder)
     } catch { return { error: missing } }
     // Registered project roots are canonical. Never follow a registered root replaced by a link.
-    if (!path.isAbsolute(folder) || folder.split(path.sep).includes('..') || at !== path.normalize(folder).replace(/\/$/, '')) return { error: outside }
-    const roots = new Set((await projects().catch(() => [])).filter(p => path.isAbsolute(p.path)).map(p => path.resolve(p.path)))
+    if (!path.isAbsolute(folder) || folder.split(/[\\/]/).includes('..') || pathKey(at) !== pathKey(folder)) return { error: outside }
+    const roots = new Set((await projects().catch(() => [])).filter(p => path.isAbsolute(p.path)).map(p => pathKey(p.path)))
     const read = (...args: string[]) => git.run(at, args, { timeout: 2000 })
     let repository = false
     try {
       const meta = path.join(at, '.git')
       const entry = await lstat(meta).catch(() => null)
-      if (!entry?.isFile() && !roots.has(at)) return { error: outside }
+      if (!entry?.isFile() && !roots.has(pathKey(at))) return { error: outside }
       if (!entry || (!entry.isDirectory() && !entry.isFile())) return { error: notGit }
-      const [top, gitDir, common] = (await read('rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-common-dir')).split('\n')
-      if (top !== at) return { error: notGit }
+      const [top, gitDir, common] = (await read('rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-common-dir')).split(/\r?\n/)
+      if (!top || !gitDir || !common || pathKey(top) !== pathKey(at)) return { error: notGit }
       const shared = await realpath(path.resolve(at, common))
       if (entry.isFile()) {
         const root = path.dirname(shared)
-        if (!roots.has(root) || shared !== path.join(root, '.git') || path.dirname(gitDir) !== path.join(shared, 'worktrees') ||
-            await realpath(gitDir) !== gitDir) return { error: outside }
+        if (!roots.has(pathKey(root)) || pathKey(shared) !== pathKey(path.join(root, '.git')) || pathKey(path.dirname(gitDir)) !== pathKey(path.join(shared, 'worktrees')) ||
+            pathKey(await realpath(gitDir)) !== pathKey(gitDir)) return { error: outside }
         // A listed tree must not borrow a different tree's administrative directory.
         const back = (await readFile(path.join(gitDir, 'gitdir'), 'utf8')).trimEnd()
-        if (path.resolve(gitDir, back) !== meta) return { error: outside }
+        if (pathKey(path.resolve(gitDir, back)) !== pathKey(meta)) return { error: outside }
         const list = await git.run(root, ['worktree', 'list', '--porcelain', '-z'], { timeout: 2000 })
-        if (!list.split('\0\0').some(record => record.split('\0')[0] === 'worktree ' + at)) return { error: outside }
-      } else if (gitDir !== meta || shared !== meta) return { error: notGit }
+        if (!list.split('\0\0').some(record => record.startsWith('worktree ') && pathKey(record.split('\0')[0]!.slice(9)) === pathKey(at))) return { error: outside }
+      } else if (pathKey(gitDir) !== pathKey(meta) || pathKey(shared) !== pathKey(meta)) return { error: notGit }
       repository = true
-      const names = (await read('remote')).trim().split('\n').filter(Boolean)
+      const names = (await read('remote')).trim().split(/\r?\n/).filter(Boolean)
       const named = names.includes('origin') ? 'origin' : names[0]
       if (repo !== undefined && (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo))) return { error: wrong }
       const expected = typeof repo === 'string' ? repo : guessedRepo(task)
@@ -108,11 +126,16 @@ export function folderChecker(projects: Projects, env: NodeJS.ProcessEnv, access
       const fetch = (await read('remote', 'get-url', '--all', named)).trimEnd()
       const send = (await read('remote', 'get-url', '--push', '--all', named)).trimEnd()
       const url = remote(send), source = remote(fetch)
-      if (url && source && (source.host !== url.host || source.repo !== url.repo ||
-          (expected && (url.host !== 'github.com' || expected.replace(/\.git$/i, '').toLowerCase() !== url.repo.toLowerCase())))) return { error: wrong }
-      const result = network && url && source ? await access(url, env) : 'unknown'
+      const identity = createHash('sha256').update(JSON.stringify([fetch, send])).digest('hex')
+      if (url && source && (source.repo !== url.repo || (source.host !== url.host && !url.ssh && !source.ssh))) return { error: wrong }
+      if (expected && [url, source].some(r => r && r.repo.toLowerCase() !== expected.replace(/\.git$/i, '').toLowerCase())) return { error: wrong }
+      // SSH aliases may resolve to the same host. Never probe an unresolved alias.
+      if (!url || !source || source.host !== url.host || ((url.ssh || source.ssh) && !url.host.includes('.'))) {
+        return { folder: at, identity, uncertain: true, warning: unmatched }
+      }
+      const result = network ? await access(url, env) : 'unknown'
       if (result === 'denied') return { error: 'Ezzel a hozzáféréssel nem tölthetsz fel módosításokat a távoli tárolóba.' }
-      return { folder: at, identity: createHash('sha256').update(JSON.stringify([fetch, send])).digest('hex'),
+      return { folder: at, identity,
         uncertain: result === 'unknown', warning: result === 'unknown' ? unknown : '' }
     } catch {
       return { error: repository ? 'Nem tudtam kiolvasni a projekt távoli tárolóját.' : notGit }
