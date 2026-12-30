@@ -1,9 +1,10 @@
 // BLUE's answer as formatted text. Only React elements are made of it; nothing of the text becomes HTML.
 import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowRight, Check, Copy, TriangleAlert } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
 import { cx } from '../shell/ui'
 import codexLogo from '../assets/codex.png'
-import { parse, textOf, tokens, withNotes, withPrograms, type Block, type Inline } from './markdownTree'
+import { NoteCard } from './NoteCard'
+import { noteCards, parse, textOf, tokens, withNotes, withPrograms, type Block, type Inline } from './markdownTree'
 import { IconBtn } from './parts'
 import { languageName } from './talk'
 
@@ -52,8 +53,6 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   </div>
 }
 
-/** The tinted boxes of the phone; the words themselves say what it is, so the sign is decoration. */
-const NOTE = { important: 'bg-busy/10 ring-busy/25', warning: 'bg-busy/10 ring-busy/25', next: 'bg-pill-ok ring-ok/30' }
 const ALIGN = { left: 'text-left', center: 'text-center', right: 'text-right' }
 
 /** delay: set on the outermost blocks of an answer that just arrived. */
@@ -68,9 +67,7 @@ function block(b: Block, key: number, delay?: number): ReactNode {
       const Tag = b.level < 3 ? 'h3' : 'h4'
       return wrap(<Tag dir="auto" className={cx('font-semibold tracking-tight', b.level === 1 ? 'text-xl' : b.level === 2 ? 'text-lg' : 'text-base')}>{spans(b.c)}</Tag>)
     }
-    case 'note': return wrap(<div className={cx('flex gap-3 rounded-2xl px-4 py-3 ring-1 ring-inset', NOTE[b.kind])}>
-      <span aria-hidden className={cx('flex h-[1.625em] shrink-0 items-center [&_svg]:size-5', b.kind === 'next' ? 'text-pill-ok-fg' : 'text-busy')}>{b.kind === 'next' ? <ArrowRight /> : <TriangleAlert />}</span>
-      <p dir="auto" className="min-w-0 flex-1">{spans(b.c)}</p></div>)
+    case 'note': return wrap(<p dir="auto">{spans(b.c)}</p>)
     case 'code': return wrap(<CodeBlock lang={b.lang} code={b.v} />)
     case 'quote': return wrap(<blockquote dir="auto" className="m-0 flex flex-col gap-2 border-l-2 border-input pl-4 text-muted-foreground">{b.c.map((c, i) => block(c, i))}</blockquote>)
     case 'list': {
@@ -91,9 +88,13 @@ function block(b: Block, key: number, delay?: number): ReactNode {
 
 /** answer: an agent's words, with the mark of Codex and Claude Code before their names and the lines not to be missed in boxes. appear: the outermost blocks come in one after the other, all of them within 600 ms. */
 export const Markdown = memo(function Markdown({ text, appear, answer }: { text: string; appear?: boolean; answer?: boolean }) {
-  const tree = useMemo(() => answer ? withPrograms(withNotes(parse(text))) : parse(text), [text, answer])
+  const tree = useMemo(() => answer ? noteCards(withPrograms(withNotes(parse(text)))) : parse(text), [text, answer])
   const step = Math.min(90, 400 / Math.max(1, tree.length - 1))
   return <div className="flex min-w-0 flex-col gap-4 text-base leading-[1.55] select-text [overflow-wrap:anywhere]">
-    {tree.map((b, i) => block(b, i, appear ? Math.round(i * step) : undefined))}
+    {tree.map((b, i) => b.t === 'card'
+      ? <NoteCard key={i} rows={b.rows} render={(row, preview) =>
+        preview && row.body.length > 0
+          ? <>{spans(row.body)}…</> : row.list ? block(row.list, 0) : spans(row.body)} />
+      : block(b, i, appear ? Math.round(i * step) : undefined))}
   </div>
 })

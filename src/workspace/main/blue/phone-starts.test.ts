@@ -352,7 +352,7 @@ test('a word for a password counts behind the run too, and "kód" and "login" on
 })
 
 test('BLUE knows the headings and the lines not to be missed, and they reach the owner as written', { skip }, (t) => rig(t, false, async (r) => {
-  assert.match(bluePrompt(null), /## Lifted \(133 termék\).*\*\*Fontos:\*\*.*\*\*Figyelem:\*\*.*\*\*Következő lépés:\*\*.*none when nothing is important/)
+  assert.match(bluePrompt(null), /## Lifted \(133 termék\).*\*\*Fontos:\*\*.*\*\*Figyelem:\*\*.*\*\*Következő lépés:\*\*.*none when nothing is important.*one or two short sentences.*blockquote.*immediately after.*Következő lépés/)
   r.knobs.said = false
   await atComputer(t, r)
   const text = '## Lifted (133 termék)\n\n**Fontos:** ma jár le.\n\n1. Nézd át\n2. Küldd el'
