@@ -4633,7 +4633,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!existsSync(listed) || (readFileSync(listed, 'utf8') === toolNames() &&
         readFileSync(path.join(dir, 'system.txt'), 'utf8') === leaderPrompt(r))) return tellBlue(text, sending)
     const began = era
-    const valid = () => !disposed && era === began && run()?.id === r.id && blueRuns() && sameOwner(r)
+    // A run from before accounts were kept has none; it is still the owner's own conversation. Tools check for themselves.
+    const valid = () => !disposed && era === began && run()?.id === r.id && blueRuns() && (sameOwner(r) || (!saved.account && !r.account))
     if (!valid() || moving) throw new UserError('Az engedélyek megváltoztak, ezért az üzenet nem ment el.')
     // Keep the stale listing until the next idle send. Every tool still checks current permissions.
     if (midTurn() || typingBlue) return tellBlue(text, sending)
