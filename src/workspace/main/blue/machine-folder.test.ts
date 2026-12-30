@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { folderChecker } from './machine-folder'
+import { folderChecker, probeFailure } from './machine-folder'
 
 test('folder, registration, git, expected remote and permission are checked in order without revealing the URL', async t => {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'blue-folder-')))
@@ -53,4 +53,63 @@ test('folder, registration, git, expected remote and permission are checked in o
   git('remote', 'set-url', '--push', 'origin', 'git@github.com:someone/else.git')
   await failure(folder, /nem egyezik/)
   assert.equal(probes, 3)
+})
+
+test('only explicit write refusals prove denial', () => {
+  for (const reason of ['Permission denied (publickey)', 'Authentication failed', 'HTTP 403: API rate limit exceeded', 'HTTP 404', 'Access denied'])
+    assert.equal(probeFailure(reason), 'unknown')
+  for (const reason of ['Permission to team/shop.git denied to user', 'Write access to repository not granted', 'Repository marked as read only'])
+    assert.equal(probeFailure(reason), 'denied')
+})
+
+test('repository hints exclude paths and references, and unsupported URLs never reach the probe', async t => {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'blue-remote-')))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' })
+  git('init', '-q')
+  git('remote', 'add', 'origin', 'https://github.com/team/shop.git')
+  let probes = 0
+  const check = folderChecker(async () => [{ path: folder }], { PATH: process.env.PATH }, async () => { probes++; return 'allowed' })
+  assert.ok('error' in await check({ folder, task: 'repo other/shop' }))
+  assert.ok('identity' in await check({ folder, repo: 'team/shop', task: 'repo other/shop https://github.com/upstream/shop/issues/1' }))
+  for (const task of ['repo src/cart.ts', 'src/cart.ts repository', 'repo src/lib/cart', 'See https://github.com/upstream/shop/issues/1'])
+    assert.ok('identity' in await check({ folder, task }))
+  assert.equal(probes, 5)
+  for (const raw of ['ssh://git@host:2222/team/shop.git', 'alice@host:team/shop.git', '/tmp/bare.git', 'https://alice:secret-password@host:8443/team/shop.git']) {
+    git('remote', 'set-url', 'origin', raw)
+    const result = await check({ folder, task: 'Fix' })
+    assert.ok('warning' in result && result.warning && result.uncertain)
+    assert.doesNotMatch(JSON.stringify(result), /secret-password|alice|host|bare/)
+  }
+  git('remote', 'set-url', 'origin', 'https://github.com/team/shop.git')
+  for (const name of ['shop', 'mirror']) git('remote', 'set-url', '--add', '--push', 'origin', 'git@github.com:team/' + name)
+  const multiple = await check({ folder, task: 'Fix' })
+  assert.ok('warning' in multiple && multiple.uncertain)
+  assert.equal(probes, 5)
+})
+
+test('a copied worktree pointer, subfolder, symlink or unregistered common directory grants no access', async t => {
+  const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'blue-linked-')))
+  t.after(() => rmSync(box, { recursive: true, force: true }))
+  const root = path.join(box, 'root'), tree = path.join(box, 'tree'), copy = path.join(box, 'copy')
+  mkdirSync(root)
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+  git('init', '-q')
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'init', '--allow-empty')
+  git('worktree', 'add', '-q', '--detach', tree)
+  mkdirSync(copy)
+  copyFileSync(path.join(tree, '.git'), path.join(copy, '.git'))
+  mkdirSync(path.join(tree, 'sub'))
+  symlinkSync(tree, path.join(root, 'link'), 'dir')
+  const known = [{ path: tree }]
+  const check = folderChecker(async () => known, { PATH: process.env.PATH })
+  assert.ok('error' in await check({ folder: tree, task: 'Fix' }))
+  known.push({ path: root })
+  assert.ok('identity' in await check({ folder: tree, task: 'Fix' }))
+  for (const folder of [copy, path.join(tree, 'sub'), path.join(root, 'link')])
+    assert.ok('error' in await check({ folder, task: 'Fix' }))
+  const second = path.join(box, 'second')
+  git('worktree', 'add', '-q', '--detach', second)
+  copyFileSync(path.join(tree, '.git'), path.join(second, '.git'))
+  assert.ok('error' in await check({ folder: second, task: 'Fix' }))
 })

@@ -20,6 +20,8 @@ test('no shop is needed, phone consent and owner provenance are independent', ()
     for (const extra of [{ scheduled: true }, { survey: true }, { fix: 'open' }, { shopOnly: true, ownWords: undefined }] as const)
       assert.ok(machineBlock({ ...run, ...extra }, true, false, true, true))
   }
+  for (const restored of [{ shop: 'shop', survey: false }, { shop: 'shop', survey: false, phone: true, ownWords: true }])
+    assert.ok(machineBlock(restored as Parameters<typeof machineBlock>[0], true, false, true, true))
   assert.ok(machineBlock({ ...local, shopOnly: true }, true, false, true, true))
   assert.ok(machineBlock({ ...local, sawShopData: true }, true, false, true, true))
   assert.match(machineBlock({ ...phone, ownWords: undefined, strangers: true }, true, false, true, true)!, /Más program/)
@@ -52,6 +54,22 @@ test('the next owner message resumes the same no-shop conversation with the curr
   }
 }))
 
+test('a busy turn takes the correction immediately and refreshes tools on the next idle message', { skip }, t => rig(t, false, async r => {
+  const dir = readFileSync(path.join(r.box, 'dir'), 'utf8').trim()
+  assert.ok((await r.toolNames()).includes('start_machine'))
+  writeFileSync(path.join(dir, 'activity'), 'working')
+  await r.call('blue.machine', false, false)
+  await r.call('blue.say', 'Pontosítás')
+  assert.match(r.told(), /Pontosítás/)
+  assert.equal((await r.tool('list_machine')).isError, true)
+  const session = '20000000-0000-4000-8000-000000000002'
+  writeFileSync(path.join(dir, 'answer.json'), JSON.stringify({ session_id: session, transcript_path: path.join(dir, session + '.jsonl') }))
+  writeFileSync(path.join(dir, 'activity'), 'done')
+  await r.call('blue.say', 'Folytasd')
+  assert.ok(readFileSync(path.join(r.box, 'again'), 'utf8').includes('--resume ' + session))
+  assert.doesNotMatch(readFileSync(path.join(dir, 'system.txt'), 'utf8'), /start_machine/)
+}))
+
 test('desktop owner without a shop continues from the phone only with the account grant', { skip }, t => rig(t, true, async r => {
   await r.call('blue.stop')
   r.knobs.shop = async () => { throw new Error('no webshop') }
@@ -82,6 +100,13 @@ test('an uncertain remote forces a card even with free starts, and a changed rem
     projects.push({ path: folder })
     const git = (...args: string[]) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' })
     git('remote', 'add', 'origin', 'https://alice:secret-password@github.com/owner/shop.git')
+    git('remote', 'set-url', '--push', 'origin', 'ssh://alice:secret-password@host:2222/team/shop.git')
+    const unsupported = await start()
+    const [ask] = await r.asks()
+    assert.match(ask!.why, /nem tudtam ellenőrizni/)
+    assert.doesNotMatch(JSON.stringify({ unsupported, ask }), /alice|secret-password/)
+    await r.call('blue.answer', ask!.id, false)
+    git('config', '--unset', 'remote.origin.pushurl')
     const result = await start()
     const cards = await r.asks()
     assert.equal(cards.length, 1)

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import { createSafeGit } from './collide'
@@ -17,7 +17,7 @@ export const dirtyFolder = 'A mappában nem mentett módosítások vannak, ezér
 
 export type FolderCheck = { error: string } | { folder: string; identity: string; warning: string; uncertain: boolean }
 export type FolderRequest = { folder: string; task: string; repo?: unknown; push?: unknown }
-type Access = 'allowed' | 'denied' | 'unknown' | 'missing'
+type Access = 'allowed' | 'denied' | 'unknown'
 type Projects = () => Promise<{ path: string }[]>
 type Remote = { host: string; repo: string; ssh: boolean }
 
@@ -28,6 +28,17 @@ function remote(raw: string): Remote | null {
   const repo = match[4].replace(/\.git$/i, '')
   if (repo.split('/').some(s => !s || s === '.' || s === '..')) return null
   return { host: match[2].toLowerCase(), repo, ssh: !match[1] }
+}
+
+export function probeFailure(message: string): Access {
+  return /permission to \S+ denied|write access .*not granted|marked as read only/i.test(message) ? 'denied' : 'unknown'
+}
+
+function guessedRepo(task: string): string | undefined {
+  // Infer only a labelled owner/name pair. Ignore file paths and deeper GitHub links.
+  const text = task.replace(/https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/?(?=\s|$)/gi, '$1')
+  return text.match(/\b(?:repo|repository|repó|tároló)[: ]+([\w-]+\/[\w-]+)(?=\.?($|\s)|[,!])/i)?.[1] ??
+    text.match(/(?:^|\s)([\w-]+\/[\w-]+)\s+(?:repo(?:sitory)?|repó|tároló)\w*/i)?.[1]
 }
 
 async function probe({ host, repo, ssh }: Remote, env: NodeJS.ProcessEnv): Promise<Access> {
@@ -49,10 +60,7 @@ async function probe({ host, repo, ssh }: Remote, env: NodeJS.ProcessEnv): Promi
     await run('git', ['ls-remote', '--', 'https://' + host + '/' + repo + '.git', 'HEAD'], options)
     return 'unknown' // Read access alone never proves write access.
   } catch (err) {
-    const message = (err as { stderr?: string }).stderr ?? ''
-    if (/permission denied|access denied|write access .*not granted|authentication failed|\b403\b/i.test(message)) return 'denied'
-    if (/repository .*not found|\b404\b/i.test(message)) return 'missing'
-    return 'unknown'
+    return probeFailure((err as { stderr?: string }).stderr ?? '')
   }
 }
 
@@ -65,34 +73,45 @@ export function folderChecker(projects: Projects, env: NodeJS.ProcessEnv, access
       at = await realpath(folder)
     } catch { return { error: missing } }
     // Registered project roots are canonical. Never follow a registered root replaced by a link.
-    if (!path.isAbsolute(folder) || folder.split(path.sep).includes('..') || at !== path.normalize(folder).replace(/\/$/, '') ||
-        !(await projects().catch(() => [])).some(p => path.resolve(p.path) === at && path.isAbsolute(p.path))) return { error: outside }
+    if (!path.isAbsolute(folder) || folder.split(path.sep).includes('..') || at !== path.normalize(folder).replace(/\/$/, '')) return { error: outside }
+    const roots = new Set((await projects().catch(() => [])).filter(p => path.isAbsolute(p.path)).map(p => path.resolve(p.path)))
     const read = (...args: string[]) => git.run(at, args, { timeout: 2000 })
     let repository = false
     try {
       const meta = path.join(at, '.git')
-      if (!(await lstat(meta)).isDirectory()) return { error: notGit }
+      const entry = await lstat(meta).catch(() => null)
+      if (!entry?.isFile() && !roots.has(at)) return { error: outside }
+      if (!entry || (!entry.isDirectory() && !entry.isFile())) return { error: notGit }
       const [top, gitDir, common] = (await read('rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-common-dir')).split('\n')
-      if (top !== at || gitDir !== meta || await realpath(path.resolve(at, common)) !== meta) return { error: notGit }
+      if (top !== at) return { error: notGit }
+      const shared = await realpath(path.resolve(at, common))
+      if (entry.isFile()) {
+        const root = path.dirname(shared)
+        if (!roots.has(root) || shared !== path.join(root, '.git') || path.dirname(gitDir) !== path.join(shared, 'worktrees') ||
+            await realpath(gitDir) !== gitDir) return { error: outside }
+        // A listed tree must not borrow a different tree's administrative directory.
+        const back = (await readFile(path.join(gitDir, 'gitdir'), 'utf8')).trimEnd()
+        if (path.resolve(gitDir, back) !== meta) return { error: outside }
+        const list = await git.run(root, ['worktree', 'list', '--porcelain', '-z'], { timeout: 2000 })
+        if (!list.split('\0\0').some(record => record.split('\0')[0] === 'worktree ' + at)) return { error: outside }
+      } else if (gitDir !== meta || shared !== meta) return { error: notGit }
       repository = true
       const names = (await read('remote')).trim().split('\n').filter(Boolean)
       const named = names.includes('origin') ? 'origin' : names[0]
-      const expected = task.match(/(?:\bgithub\.com[/:]|\b(?:repo|repository|repó|tároló)[: ]+)([\w.-]+\/[\w.-]+)/i)?.[1]?.replace(/\.$/, '') ??
-        task.match(/(?:^|\s)([\w-]+\/[\w.-]+)\s+(?:repo(?:sitory)?|repó|tároló)\w*/i)?.[1]
       if (repo !== undefined && (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo))) return { error: wrong }
+      const expected = typeof repo === 'string' ? repo : guessedRepo(task)
       if (!named) {
-        if (repo || expected || push === true || needsOwner(task) === 'kód feltöltése vagy beolvasztása') return { error: 'Ehhez a feladathoz távoli tároló kell, de a mappához nincs beállítva.' }
+        if (expected || push === true || needsOwner(task) === 'kód feltöltése vagy beolvasztása') return { error: 'Ehhez a feladathoz távoli tároló kell, de a mappához nincs beállítva.' }
         return { folder: at, identity: '', warning: local, uncertain: false }
       }
       if (named.startsWith('-') || (!names.includes('origin') && names.length > 1)) return { error: 'Nem egyértelmű, melyik a projekt távoli tárolója.' }
       const fetch = (await read('remote', 'get-url', '--all', named)).trimEnd()
       const send = (await read('remote', 'get-url', '--push', '--all', named)).trimEnd()
       const url = remote(send), source = remote(fetch)
-      if (!url || !source || source.host !== url.host || source.repo !== url.repo ||
-          [repo, expected].some(n => typeof n === 'string' && (url.host !== 'github.com' || n.replace(/\.git$/i, '').toLowerCase() !== url.repo.toLowerCase()))) return { error: wrong }
-      const result = network ? await access(url, env) : 'unknown'
+      if (url && source && (source.host !== url.host || source.repo !== url.repo ||
+          (expected && (url.host !== 'github.com' || expected.replace(/\.git$/i, '').toLowerCase() !== url.repo.toLowerCase())))) return { error: wrong }
+      const result = network && url && source ? await access(url, env) : 'unknown'
       if (result === 'denied') return { error: 'Ezzel a hozzáféréssel nem tölthetsz fel módosításokat a távoli tárolóba.' }
-      if (result === 'missing') return { error: 'A távoli tároló nem található ezzel a fiókkal.' }
       return { folder: at, identity: createHash('sha256').update(JSON.stringify([fetch, send])).digest('hex'),
         uncertain: result === 'unknown', warning: result === 'unknown' ? unknown : '' }
     } catch {

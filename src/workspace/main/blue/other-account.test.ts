@@ -61,6 +61,29 @@ test('without the owner\'s switch the conversation stays where it is', { skip },
   assert.deepEqual([(await r.state()).run!.claude, existsSync(path.join(r.box, 'again'))], [undefined, false])
 }))
 
+test('account recovery keeps the active fix prompt until a new owner message', { skip }, t => rig(t, false, async r => {
+  await r.call('blue.stop')
+  await r.call('blue.machine', true, false)
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.phone', true)
+  await until(t, () => r.phone.state !== undefined && r.phone.acks.length > 0)
+  await r.call('blue.stop')
+  const id = '00000000-0000-4000-8000-100000000001'
+  r.knobs.inbox.push({ id, kind: 'fix', text: 'Javítsd', shop: null, ask: null, fix: { action: 'site-pelda.hu', kind: 'site', domain: 'pelda.hu' } } as never)
+  await until(t, () => r.phone.acks.some(a => a.id === id && a.ok))
+  await r.call('blue.machineAccounts', true)
+  claude(r, 'claude4')
+  const dir = await fail(r, 'authentication_failed')
+  await until(t, async () => (await r.state()).run!.claude === 'claude4')
+  const system = () => readFileSync(path.join(dir, 'system.txt'), 'utf8')
+  assert.match(system(), /The website is pelda.hu/)
+  await r.toolNames()
+  writeFileSync(path.join(dir, 'answer.json'), JSON.stringify({ session_id: ID, transcript_path: path.join(dir, ID + '.jsonl') }))
+  writeFileSync(path.join(dir, 'activity'), 'done')
+  await r.call('blue.say', 'Mégis mást')
+  assert.doesNotMatch(system(), /The website is pelda.hu/)
+}))
+
 test('BLUE whose account is signed out goes on with the same conversation on another one, and then on the next', { skip }, (t) => rig(t, true, async (r) => {
   r.knobs.accountUse = { claude5: 10, claude6: 1 }
   await r.call('blue.machineAccounts', true)

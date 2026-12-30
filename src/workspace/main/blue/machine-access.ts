@@ -8,7 +8,7 @@ export function machineBlock(r: Origin, machine: boolean, looksOnly: boolean, sa
   if (!same) return 'Megváltozott a kapcsolt fiók, ezért ebben a beszélgetésben nem irányíthatom a gépet.'
   if (r.scheduled) return 'Időzített feladatból nem irányíthatom a gépet.'
   if (r.survey) return 'Átnézés közben nem irányíthatom a gépet.'
-  if (r.fix || (r.shopOnly && !(r.phone && r.ownWords === true))) return 'Ez a feladat csak a boltra szól, indíts új beszélgetést a saját szavaiddal.'
+  if (r.fix || (r.shopOnly !== false && !(r.shopOnly === true && r.phone && r.ownWords === true))) return 'Ez a feladat csak a boltra szól, indíts új beszélgetést a saját szavaiddal.'
   if (looksOnly) return 'A „Csak néz” szinten nem irányíthatom a gépet.'
   if (!machine) return 'Az „Egész gép” kapcsoló ki van kapcsolva a BLUE beállításaiban.'
   if (r.phone && !lead) return 'Ennél a telefonnál és fióknál a gépen be kell kapcsolnod a „Telefonról is irányíthatja a gépet” engedélyt.'

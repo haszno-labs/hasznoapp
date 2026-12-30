@@ -750,7 +750,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         kept.push(file)
       }
       const why = trouble ? 'Az eddigi Claude-fiók kiesett, ezért ugyanezt a beszélgetést egy másikkal folytatod.' : 'A tulajdonos újra bejelentkezett ugyanabba a Claude-fiókba.'
-      put('system.txt', leaderPrompt(open()))
+      put('system.txt', leaderPrompt(open(), next ? undefined : fixes?.now() ?? undefined))
       put('task.txt', noFiles(next?.text ?? fromApp(why + ' Az utolsó köröd félbeszakadt: válaszolj a tulajdonos utolsó üzenetére, és fejezd be, ami félbemaradt. Ami már kész, azt ne csináld meg újra; ha nem biztos, hogy megtörtént, előbb nézd meg.')))
       const brain = r.brain ?? saved.brain, flags = brainFlags(brain, version)
       put('start.sh', launchScript({ claude, dir, name: 'BLUE', flags: [...(paid ? servedFlags(flags, brain) : flags), '--resume', talk.id, ...(trouble ? ['--fork-session'] : [])], before: paid ? pays.script(dir, paid) : accountLines(accountHome(to)) }))
@@ -1843,7 +1843,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       const never = wanted && noTree(stands)
       if (never) return refused(`${name}: ${never.line} Leave out ownTree there to have the agent work in the folder itself.`)
       const ownTree = wanted || (!to && rest.ownTree !== false && stands?.apart === true)
-      if (!ownTree && stands?.dirty) return refused(dirtyFolder)
+      if (!to && !ownTree && stands?.dirty) return refused(dirtyFolder)
       const inFolder = !to && !ownTree && (stands?.apart === true || !!noTree(stands))
       if (stands && noTree(stands)) alone.set(folder, noTree(stands)!.line)
       const after = rest.after ?? []
@@ -2046,7 +2046,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const alive = () => current() && mayLeaveShop()
     const checked = planFolders.get(s)
     if (!checked || !mayLeaveShop()) throw new UserError(GONE)
-    await unchanged(checked, !s.ownTree)
+    await unchanged(checked, !s.agent && !s.ownTree)
     if (!alive()) throw new UserError(GONE)
     const target = targetOf.get(s)
     if (target) return handStep(m, s, target, alive)
@@ -4591,8 +4591,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         readFileSync(path.join(dir, 'system.txt'), 'utf8') === leaderPrompt(r))) return tellBlue(text, sending)
     const began = era
     const valid = () => !disposed && era === began && run()?.id === r.id && blueRuns() && sameOwner(r)
-    for (let i = 0; i < 50 && valid() && (midTurn() || typingBlue); i++) await new Promise(done => setTimeout(done, 200))
-    if (!valid() || moving || midTurn() || typingBlue) throw new UserError('Az engedélyek megváltoztak, de BLUE még dolgozik, ezért az üzenet nem ment el. Próbáld újra a válasz után.')
+    if (!valid() || moving) throw new UserError('Az engedélyek megváltoztak, ezért az üzenet nem ment el.')
+    // Keep the stale listing until the next idle send. Every tool still checks current permissions.
+    if (midTurn() || typingBlue) return tellBlue(text, sending)
     showAnswer(open())
     const file = path.join(dir, 'answer.json')
     const talk = existsSync(file) && talkOf(readFileSync(file, 'utf8'))
