@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { inline, parse, safeUrl, textOf, tokens, withNotes, withPrograms, type Block } from './renderer/blue/markdownTree'
+import { canFold, copyQuote, inline, noteCards, parse, safeUrl, textOf, tokens, withNotes, withPrograms, type Block } from './renderer/blue/markdownTree'
 
 const kinds = (src: string): string[] => parse(src).map((b) => b.t)
 
@@ -88,4 +88,61 @@ test('the lines not to be missed become blocks of their own, and no word is lost
   assert.deepEqual(of('**Next step:** go on'), ['next|Next step: go on'])
   for (const plain of ['Ez **Fontos:** szó.', '**Fontos:**', '**Fontos** dolog', 'Fontos: ez', '**Más:** ez', '**Egy**\nkettő']) assert.deepEqual(withNotes(parse(plain)), parse(plain), plain)
   assert.deepEqual(of('- **Fontos:** a\n\n```\n**Fontos:** a\n```'), ['list', 'code'])
+})
+
+const answer = (src: string) => noteCards(withPrograms(withNotes(parse(src))))
+function firstRow(src: string) {
+  const [card] = answer(src)
+  assert.ok(card.t === 'card')
+  return card.rows[0]
+}
+
+test('only consecutive notes share a card, including while an answer grows', () => {
+  const start = '**Fontos:** ' + 'x'.repeat(5000)
+  const tree = answer(start + '\n**Figyelem**: veszély\n\nKözben.\n**Következő lépés:** kész')
+  assert.deepEqual(tree.map(b => b.t === 'card' ? b.rows.map(r => r.kind) : b.t), [['important', 'warning'], 'p', ['next']])
+  assert.ok(tree[0].t === 'card')
+  assert.deepEqual(tree[0].rows[0], firstRow(start))
+  assert.equal(textOf(tree[0].rows[1].body), 'veszély')
+  assert.equal(canFold(firstRow(start), false), false)
+  assert.equal(canFold(firstRow(start), true), true)
+})
+
+test('translated warnings stay fully visible even on narrow screens', () => {
+  for (const label of ['Figyelem', 'Warning', 'Achtung', 'Atención', 'Uwaga', 'Atenție', 'Pozor', '注意', '警告']) {
+    const row = firstRow(`**${label}：** veszély`)
+    assert.equal(row.kind, 'warning', label)
+    assert.equal(canFold(row, true), false)
+  }
+})
+
+test('standalone labels retain rich text and lists', () => {
+  const row = firstRow('**Fontos:**\n**Ma** [itt](https://a.hu)')
+  assert.deepEqual(row.body.map(n => n.t), ['strong', 'text', 'link'])
+  assert.deepEqual(answer('**Fontos:**\nMa.\nMás.\n**Warning:** Stop.').map(b => b.t), ['card', 'p', 'card'])
+  const list = firstRow('**Next step:**\n- **A**\n- B')
+  assert.equal(list.list?.items.length, 2)
+  assert.equal(textOf(list.body), 'A')
+  assert.equal(canFold(list, false), true)
+  assert.equal(canFold(firstRow('**Warning:**\n- A\n- B'), true), false)
+})
+
+test('a label over what the card cannot take in stays ordinary text', () => {
+  for (const src of ['**Figyelem:**\n\nElvész az adat.', '**Figyelem:**\n\n```\nrm x\n```']) assert.equal(answer(src).some(b => b.t === 'card'), false, src)
+  assert.equal(firstRow('**Következő lépés:** Küldd.\n\n> - a\n>   - b').quote, '- a\n\n   - b')
+})
+
+test('only a directly following quote is copied and it also remains in the answer', async () => {
+  const next = '**Következő lépés:** Küldd el.'
+  const quote = '\n\n> Kedves **Anna**!\n> Második sor.\n>\n> [Itt](https://a.hu) a `kód`.'
+  const tree = answer(next + quote)
+  assert.deepEqual(tree.map(b => b.t), ['card', 'quote'])
+  const text = firstRow(next + quote).quote
+  assert.equal(firstRow('**Következő lépés:**\nKüldd el.' + quote).quote, text)
+  assert.equal(text, 'Kedves Anna!\nMásodik sor.\n\nItt (https://a.hu) a kód.')
+  for (const src of [next, next + '\nMás.' + quote, '**Fontos:** Igen.' + quote]) assert.equal(firstRow(src).quote, undefined)
+  let written = ''
+  assert.equal(await copyQuote(text, async value => { written = value }), 'Kimásolva')
+  assert.equal(written, text)
+  assert.equal(await copyQuote(text, async () => { throw new Error('denied') }), 'Másolási hiba')
 })
