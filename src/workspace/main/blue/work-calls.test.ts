@@ -105,6 +105,34 @@ test('the real checker allows a new tree and a follow-up plan in a dirty linked 
   }, { checkFolder })
 })
 
+test('a new plan panel can resume a dirty tree created by BLUE', { skip }, t => rig(t, false, async r => {
+  const folder = repo(r)
+  await r.tool('start_machine', { ...START, folder })
+  await yes(t, r, (await r.asks())[0]!, 1)
+  const tree = opened(r)[0]!.folder
+  writeFileSync(path.join(tree, 'a.txt'), 'pending')
+  const next = step('Kettő', repo(r, 'other'), { after: [0] })
+  assert.equal((await plan(r, step('Egy', tree, { ownTree: false }), next)).isError, undefined)
+  await yes(t, r, (await r.asks())[0]!, 2)
+  assert.equal(opened(r)[1]!.folder, tree)
+}))
+
+test('an existing panel needs only its identity, even when its folder changes or is unknown', { skip }, async t => {
+  const checked: string[] = []
+  await rig(t, false, async r => {
+    const panel = agent(5, { folder: path.join(repo(r), 'sub'), state: 'idle' })
+    mkdirSync(panel.folder!)
+    r.knobs.agents = [panel, agent(6, { state: 'idle' })]
+    const steps = r.knobs.agents.map(a => ({ name: a.title, agent: a.id, task: 'Folytasd' }))
+    assert.equal((await plan(r, ...steps)).isError, undefined)
+    r.knobs.agents[0] = { ...panel, folder: home(r) }
+    await r.call('blue.answer', (await r.asks())[0]!.id, true)
+    await until(t, () => r.did('send').length === 2)
+    assert.deepEqual(checked, [])
+    assert.equal(opened(r).length, 0)
+  }, { checkFolder: async ({ folder }) => { checked.push(folder); return { error: 'unregistered' } } })
+})
+
 test('in a tracked folder of the repository the agent stands in the same folder of its tree', { skip }, (t) => rig(t, true, async (r) => {
   const folder = path.join(repo(r), 'api')
   mkdirSync(folder)

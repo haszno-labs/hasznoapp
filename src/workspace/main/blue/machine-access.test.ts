@@ -118,3 +118,30 @@ test('an uncertain remote forces a card even with free starts, and a changed rem
     assert.equal(r.did('open').length, 0)
   }, { checkFolder })
 })
+
+test('ambiguous repository hints require an owner card even for free starts', { skip }, async t => {
+  const projects: { path: string }[] = []
+  const checkFolder = folderChecker(async () => projects, { PATH: process.env.PATH }, async () => 'allowed')
+  await rig(t, true, async r => {
+    const folder = repoIn(r)
+    projects.push({ path: folder })
+    for (const [i, task] of ['Clean up the repo src/components', 'check the repo and/or docs'].entries()) {
+      if (i) execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/team/shop.git'], { cwd: folder })
+      assert.equal((await r.tool('start_machine', { folder, kind: 'claude', name: 'Kosár', task })).isError, undefined)
+      const [ask] = await r.asks()
+      assert.match(ask!.why, /nem egyértelmű/)
+      assert.equal(r.did('open').length, 0)
+      await r.call('blue.answer', ask!.id, false)
+    }
+  }, { checkFolder })
+})
+
+test('only the fixed SSH git login is exempt from the credential guard', { skip }, t => rig(t, false, async r => {
+  const url = 'ssh://git@github.com/owner/shop.git'
+  const message = (text: string) => r.tool('message_machine', { id: r.knobs.agents[0]!.id, text })
+  for (const prefix of ['https://git@', 'ssh://alice@', 'ssh://git:secret@', 'ssh://git@secret@'])
+    assert.equal((await message(url + ' ' + prefix + 'github.com/owner/shop.git')).isError, true)
+  assert.equal((await r.asks()).length, 0)
+  assert.equal((await message(url)).isError, undefined)
+  assert.equal((await r.asks()).length, 1)
+}))

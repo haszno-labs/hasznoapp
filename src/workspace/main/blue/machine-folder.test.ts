@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -50,9 +50,13 @@ test('folder, registration, git, expected remote and permission are checked in o
   permission = 'allowed'
   const allowed = await check({ folder, task })
   assert.ok('identity' in allowed && !allowed.uncertain)
+  git('remote', 'set-url', 'origin', 'https://github.com/Owner/Shop.git')
+  git('remote', 'set-url', '--push', 'origin', 'https://github.com/owner/shop.git')
+  const mixed = await check({ folder, task, repo: 'OWNER/SHOP' })
+  assert.ok('identity' in mixed && !mixed.uncertain)
   git('remote', 'set-url', '--push', 'origin', 'git@github.com:someone/else.git')
   await failure(folder, /nem egyezik/)
-  assert.equal(probes, 3)
+  assert.equal(probes, 4)
 })
 
 test('only a repository-wide refusal proves denial across identities', () => {
@@ -69,7 +73,7 @@ test('repository hints exclude paths and references, and unsupported URLs never 
   git('remote', 'add', 'origin', 'https://github.com/team/shop.git')
   let probes = 0
   const check = folderChecker(async () => [{ path: folder }], { PATH: process.env.PATH }, async () => { probes++; return 'allowed' })
-  for (const task of ['repo other/shop', 'repo: team/next.js', 'repo: team/pelda.hu', 'repo: team/other.git', 'repo: https://github.com/team/other.git'])
+  for (const task of ['repo other/shop', 'repo: team/next.js', 'repo: team/pelda.hu', 'repo: team/other.git', 'repo: https://github.com/team/other.git', 'repo https://github.com/team/other/'])
     assert.ok('error' in await check({ folder, task }))
   assert.ok('identity' in await check({ folder, repo: 'team/shop', task: 'repo other/shop https://github.com/upstream/shop/issues/1' }))
   for (const task of ['repo src/cart.ts', 'src/cart.ts repository', 'repo src/lib/cart', 'See https://github.com/upstream/shop/issues/1', 'See https://github.com/upstream/shop'])
@@ -105,7 +109,16 @@ test('a copied worktree pointer, subfolder, symlink or unregistered common direc
   mkdirSync(path.join(tree, 'sub'))
   symlinkSync(tree, path.join(root, 'link'), 'dir')
   const known = [{ path: tree }]
-  const check = folderChecker(async () => known, { PATH: process.env.PATH })
+  // Simulate pre-2.36 Git while keeping real worktree metadata and pointer checks.
+  const env = { PATH: process.env.PATH }
+  if (process.platform !== 'win32') {
+    writeFileSync(path.join(box, 'git'), `#!/bin/sh
+case " $* " in *" worktree list "*" -z "*) exit 129 ;; esac
+PATH="\${PATH#*:}" exec git "$@"
+`, { mode: 0o755 })
+    env.PATH = box + path.delimiter + process.env.PATH
+  }
+  const check = folderChecker(async () => known, env)
   assert.ok('error' in await check({ folder: tree, task: 'Fix' }))
   known.push({ path: root })
   assert.ok('identity' in await check({ folder: tree, task: 'Fix' }))

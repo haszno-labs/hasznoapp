@@ -1835,18 +1835,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (short(rest.account, 60)) return refused('An agent that is open already keeps its account: leave out account, or leave out agent for a new panel.')
         if (rest.ownTree === true) return refused('An agent that is open already works in the folder it is in: leave out ownTree, or leave out agent for a new panel.')
         if (steps.some((x) => x.agent === to!.id)) return refused('Two steps name the same agent. Put them into one task, or give one of them to another agent.')
-        if (!to.folder) return refused('The folder of that agent is not known.')
+        if (flows.owns(to.id)) return refused('That is an agent of the workflow: it works only on the task the owner has approved. stop_workflow ends the workflow.')
         program = to.kind
-        folder = to.folder
+        folder = to.folder ?? ''
       }
-      if ((program !== 'claude' && program !== 'codex') || !name || !folder || !task) return refused('Every step needs name and task, and either agent, or program (claude or codex) and folder.')
-      if ((!to && rest.folder !== folder) || folder.split('/').includes('..')) return refused('Add meg a projekt pontos mappanevét.')
-      const request = { folder: atHome(folder), task, repo: rest.repo, push: rest.push }
-      const checked = await checkFolder(request)
-      if ('error' in checked) return refused(checked.error)
-      if (checked.warning) notices.add(checked.warning)
-      uncertain ||= checked.uncertain
-      folder = checked.folder
+      if ((program !== 'claude' && program !== 'codex') || !name || (!to && !folder) || !task) return refused('Every step needs name and task, and either agent, or program (claude or codex) and folder.')
+      let selection: CheckedFolder | undefined
+      if (!to) {
+        if (rest.folder !== folder || folder.split('/').includes('..')) return refused('Add meg a projekt pontos mappanevét.')
+        const request = { folder: atHome(folder), task, repo: rest.repo, push: rest.push }
+        const checked = await checkFolder(request)
+        if ('error' in checked) return refused(checked.error)
+        if (checked.warning) notices.add(checked.warning)
+        uncertain ||= checked.uncertain
+        folder = checked.folder
+        selection = { request, identity: checked.identity }
+      }
       // An open panel keeps its own; the card names it.
       const account = short(rest.account, 60) || undefined
       if (account) {
@@ -1855,18 +1859,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       }
       // As for start_machine; an agent that is open already stays where it is.
       const wanted = rest.ownTree === true
-      if (!seen.has(folder)) seen.set(folder, works.stand(atHome(folder)))
-      const stands = await seen.get(folder)!
+      // A known panel location still matters for shared work and dependent trees.
+      if (folder && !seen.has(folder)) seen.set(folder, works.stand(atHome(folder)))
+      const stands = await seen.get(folder) ?? null
       const never = wanted && noTree(stands)
       if (never) return refused(`${name}: ${never.line} Leave out ownTree there to have the agent work in the folder itself.`)
       const ownTree = wanted || (!to && rest.ownTree !== false && stands?.apart === true)
-      if (!to && !ownTree && stands?.dirty) return refused(dirtyFolder)
+      if (!to && !ownTree && stands?.dirty && (await works.treeAt(atHome(folder)))?.owners !== false) return refused(dirtyFolder)
       const inFolder = !to && !ownTree && (stands?.apart === true || !!noTree(stands))
       if (stands && noTree(stands)) alone.set(folder, noTree(stands)!.line)
       const after = rest.after ?? []
       if (!Array.isArray(after) || !after.every((n): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < steps.length)) return refused('after holds indexes (from 0) of earlier steps only.')
       steps.push({ name, program, ...(to?.account ?? account ? { account: to?.account ?? account } : {}), folder, task: `${task}${shopNote(run())}`, ...(after.length ? { after: [...new Set(after)] } : {}), ...(ownTree ? { ownTree: true } : inFolder ? { inFolder: true as const } : {}), ...(to ? { agent: to.id, panel: short(to.title, 120) || to.id } : {}) })
-      planFolders.set(steps.at(-1)!, { request, identity: checked.identity })
+      if (selection) planFolders.set(steps.at(-1)!, selection)
       if (to) targets.set(steps.at(-1)!, to)
       if (stands?.common || ownTree) madeOf.set(steps.at(-1)!, { asked: wanted, ...(stands?.common ? { common: stands.common } : {}) })
       // What an open agent does in a tree of the app can be built on, as the work of a new one.
@@ -1891,7 +1896,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (era !== began) throw new UserError(GONE)
     if (targets.size) heardOthers()
     // A step with a work tree of its own shares none.
-    const { shared, warning, told } = await crowd(m, steps.filter((s) => !s.ownTree).map((s) => s.folder))
+    const { shared, warning, told } = await crowd(m, steps.filter((s) => !s.ownTree && s.folder).map((s) => s.folder))
     if (era !== began) throw new UserError(GONE)
     const only = steps.flatMap((s) => s.ownTree ? [] : alone.get(s.folder) ?? [])
     if (shared && only.length > 1) return refused(`Two steps work in the same folder or work tree. ${only[0]} Put the steps for that folder into one task for one agent, then propose again.`)
@@ -2029,9 +2034,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const busy = (): Unsettled => new Unsettled(`A(z) ${s.name} lépést kapó panel most foglalt: dolgozik, kérdez valamit, vagy épp te írsz bele. Ha igent mondasz, újra megpróbálom.`)
     const found = (await m.list()).find((a) => a.id === to.id && a.kind === to.kind && a.pid === to.pid)
     if (!found) throw new UserError('That agent is gone.')
-    if (found.folder !== to.folder) throw new UserError('That agent works in another folder by now.')
+    if (flows.owns(found.id)) throw new UserError(GONE)
     if (!isFree(found)) throw busy()
-    const mark = await (await checker()).mark(atHome(s.folder))
+    const folder = found.folder && atHome(found.folder)
+    const mark = folder ? await (await checker()).mark(folder) : null
     if (!alive()) throw new UserError(GONE)
     note(BLUE_ID, 'machine', `${s.name}: ${s.task}`)
     try { await m.send(to.id, `[BLUE üzenete] A tulajdonos által jóváhagyott terv feladata neked: ${s.task}`, alive) } catch (err) {
@@ -2041,11 +2047,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     if (era !== began) return to.id
     halted.delete(to.id)
-    crew.set(to.id, to)
+    crew.set(to.id, found)
     marks.set(to.id, mark)
-    pulls.works(atHome(s.folder), to.id)
-    tasks.start(taskOf(to, { name: s.name, folder: atHome(s.folder) }))
-    follow(to.id, `${s.name} (${s.folder})`, 2)
+    if (folder) pulls.works(folder, to.id)
+    tasks.start(taskOf(found, { name: s.name }))
+    follow(to.id, `${s.name} (${found.folder || found.where})`, 2)
     return to.id
   }
   /** The steps of the plan, for the card of those that are left. */
@@ -2061,12 +2067,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const began = era
     const m = await machine()
     const alive = () => current() && mayLeaveShop()
-    const checked = planFolders.get(s)
-    if (!checked || !mayLeaveShop()) throw new UserError(GONE)
-    await unchanged(checked, !s.agent && !s.ownTree)
     if (!alive()) throw new UserError(GONE)
     const target = targetOf.get(s)
     if (target) return handStep(m, s, target, alive)
+    const checked = planFolders.get(s)
+    if (!checked || s.agent) throw new UserError(GONE)
+    await unchanged(checked, !s.ownTree)
+    if (!alive()) throw new UserError(GONE)
     const pay = payOf.get(s) ?? {}
     if (s.program === 'claude' && pays.way() === 'choose') throw new Unsettled(CHOOSE)
     if ((await payFor(s.program, atHome(s.folder), s)).who !== pay.who) throw await asksWhoPays()
@@ -4171,7 +4178,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         const who = id === BLUE_ID ? 'blue' : 'worker'
         // An agent can call any name, and a made-up one could hold anything.
         if (['start_machine', 'handoff_project', 'propose_plan', 'run_workflow', 'message_machine'].includes(name) &&
-            /[a-z][a-z0-9+.-]*:\/\/[^/\s"]+@/i.test(JSON.stringify(args ?? {}))) {
+            [...JSON.stringify(args ?? {}).matchAll(/([a-z][a-z0-9+.-]*):\/\/([^/\s"]+)@/gi)]
+              .some(([, scheme, login]) => scheme!.toLowerCase() !== 'ssh' || login !== 'git')) {
           return refused('A feladatban szereplő címből töröld a bejelentkezési adatokat.')
         }
         const step: PhoneStep = { at: new Date().toISOString(), from: id, tool: isKnownTool(name) ? name : 'unknown', state: 'working', input: stepInput(args) }
