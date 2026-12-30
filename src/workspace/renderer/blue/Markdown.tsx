@@ -92,7 +92,7 @@ export const Markdown = memo(function Markdown({ text, appear, answer }: { text:
   const step = Math.min(90, 400 / Math.max(1, tree.length - 1))
   return <div className="flex min-w-0 flex-col gap-4 text-base leading-[1.55] select-text [overflow-wrap:anywhere]">
     {tree.map((b, i) => b.t === 'card'
-      ? <NoteCard key={i} rows={b.rows} render={(row, preview) =>
+      ? <NoteCard key={i} rows={b.rows} delay={appear ? Math.round(i * step) : undefined} render={(row, preview) =>
         preview && row.body.length > 0
           ? <>{spans(row.body)}…</> : row.list ? block(row.list, 0) : spans(row.body)} />
       : block(b, i, appear ? Math.round(i * step) : undefined))}

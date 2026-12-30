@@ -127,6 +127,11 @@ test('standalone labels retain rich text and lists', () => {
   assert.equal(canFold(firstRow('**Warning:**\n- A\n- B'), true), false)
 })
 
+test('a label over what the card cannot take in stays ordinary text', () => {
+  for (const src of ['**Figyelem:**\n\nElvész az adat.', '**Figyelem:**\n\n```\nrm x\n```']) assert.equal(answer(src).some(b => b.t === 'card'), false, src)
+  assert.equal(firstRow('**Következő lépés:** Küldd.\n\n> - a\n>   - b').quote, '- a\n\n   - b')
+})
+
 test('only a directly following quote is copied and it also remains in the answer', async () => {
   const next = '**Következő lépés:** Küldd el.'
   const quote = '\n\n> Kedves **Anna**!\n> Második sor.\n>\n> [Itt](https://a.hu) a `kód`.'

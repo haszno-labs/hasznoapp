@@ -72,7 +72,7 @@ function Row({ row, render }: { row: NoteRow; render: RenderRow }) {
       <div ref={column} className={cx('min-w-0 flex-1', !row.quote && toggle && 'pr-5')}>
         <div dir="auto" className="font-bold">{row.label.replace(/\s*[:：]$/, '')}</div>
         <div id={id} ref={body} dir="auto" inert={collapsed}
-          className={cx('min-w-0 first-letter:uppercase [&_.whitespace-nowrap]:whitespace-normal', !collapsed && '[&_a]:relative [&_a]:z-10', !warning && 'text-muted-foreground',
+          className={cx('min-w-0 [&_.whitespace-nowrap]:whitespace-normal', !collapsed && '[&_a]:relative [&_a]:z-10', !warning && 'text-muted-foreground',
             collapsed ? 'truncate [&_p]:truncate' : 'whitespace-pre-wrap')}>{render(row, collapsed && canFold(row, false))}</div>
       </div>
       {toggle && <button type="button" aria-label={row.label} aria-controls={id} aria-expanded={open}
@@ -85,8 +85,8 @@ function Row({ row, render }: { row: NoteRow; render: RenderRow }) {
   </div>
 }
 
-export function NoteCard({ rows, render }: { rows: NoteRow[]; render: RenderRow }) {
-  return <div className="min-w-0 divide-y divide-border rounded-2xl border border-border bg-card shadow-sm [[data-theme=light]_&]:divide-[#e2e8f0] [[data-theme=light]_&]:border-[#e2e8f0]">
+export function NoteCard({ rows, render, delay }: { rows: NoteRow[]; render: RenderRow; /** As for the other blocks of an answer that just arrived. */ delay?: number }) {
+  return <div style={delay === undefined ? undefined : { animationDelay: `${delay}ms` }} className={cx(delay !== undefined && 'motion-safe:animate-rise [animation-fill-mode:backwards]', 'min-w-0 divide-y divide-border rounded-2xl border border-border bg-card shadow-sm [[data-theme=light]_&]:divide-[#e2e8f0] [[data-theme=light]_&]:border-[#e2e8f0]')}>
     {rows.map((row, i) => <Row key={i} row={row} render={render} />)}
   </div>
 }

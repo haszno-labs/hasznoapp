@@ -79,7 +79,9 @@ export function withNotes(blocks: Block[]): Block[] {
       const line = lines[i]
       const row = rowOf(line)
       const prev = result.at(-1)
-      if (row && (row.body.length || i + 1 < lines.length || all[index + 1])) {
+      const after = all[index + 1]?.t
+      // Alone only over what the card can take in: else the words would stand outside an empty row.
+      if (row && (row.body.length || i + 1 < lines.length || after === 'list' || (row.kind === 'next' && after === 'quote'))) {
         // A label on its own can introduce the next line, never the rest of the paragraph.
         const next = lines[i + 1]
         if (!row.body.length && next && !rowOf(next)) {
@@ -109,7 +111,7 @@ function quoteText(blocks: Block[]): string {
       case 'code': return b.v
       case 'hr': return '---'
       case 'table': return [b.head, ...b.rows].map(row => row.map(plain).join('\t')).join('\n')
-      case 'list': return b.items.map((item, i) => `${b.ordered ? b.start + i + '.' : '-'} ${quoteText(item)}`).join('\n')
+      case 'list': return b.items.map((item, i) => `${b.ordered ? b.start + i + '.' : '-'} ${quoteText(item).replace(/\n(?=[^\n])/g, '\n   ')}`).join('\n')
       default: return plain(b.c)
     }
   }).join('\n\n')
