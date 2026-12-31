@@ -466,6 +466,8 @@ test('Claude trust covers only the exact consent, directory and worktree shown a
   const direct = dialog('folder', cwd)
   const tree = dialog('repository', repo + '\n Opened from ' + cwd)
   assert.equal(trustKey(direct, cwd, cwd), 'Down')
+  assert.equal(trustKey(direct, cwd, repo), null)
+  assert.equal(trustKey(direct.slice(0, -6), cwd, cwd), 'drawing')
   assert.equal(trustKey(selected(direct), cwd, cwd), 'Enter')
   assert.equal(trustKey(tree, cwd, repo), 'Down')
   assert.equal(trustKey(tree, cwd, cwd), null)
@@ -597,6 +599,7 @@ esac`)
     // The start card covered this exact folder. Claude gets one digit, then the task.
     const trust = (dir: string) => `${rule}${rule}\n Accessing workspace:\n ${dir}\n Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`
     const numbered = trust('/home/me/shop')
+    assert.equal(trustKey(numbered, '/home/me/shop', '/home/me/other'), null)
     assert.equal(trustKey(numbered.replace('trust?', 'trust? And every other folder?'), '/home/me/shop', '/home/me/shop'), null)
     assert.equal(trustKey(numbered.replace(/Quick safety check:.*\n/, ''), '/home/me/shop', '/home/me/shop'), null)
     const approved = folder('approved', trust(path.join(box, 'approved')))
@@ -616,6 +619,16 @@ esac`)
     await until(async () => (await m.read(branch.id)).includes('KAPTAM:Első feladat'))
     assert.match(readFileSync(path.join(tree, 'keys'), 'utf8'), /^\x1b[O\[]B\r$/)
     await m.close(branch.id)
+
+    // A changed question after Down must never receive Enter.
+    const changed = folder('changed-trust')
+    writeFileSync(path.join(changed, 'screen'), dialog('folder', changed) + '\n')
+    writeFileSync(path.join(changed, 'arrow'), '')
+    writeFileSync(path.join(changed, 'after'), selected(dialog('folder', approved)) + '\n')
+    const left = await m.open({ ...task, folder: changed, trustFolder: changed }).catch((err: unknown) => err)
+    assert.ok(left instanceof PanelLeft)
+    assert.match(readFileSync(path.join(changed, 'keys'), 'utf8'), /^\x1b[O\[]B$/)
+    on('kill-pane', '-t', left.id.split(':')[2]!)
 
     // A question or an ended program: the panel stays, and the error says what is there.
     folder('trust', dialog('folder', path.join(box, 'trust')))

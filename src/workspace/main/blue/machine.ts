@@ -231,15 +231,17 @@ export function trustKey(screen: string, cwd: string, approved: string): 'Down' 
   const body = lines.join('\n')
   const folder = `Trust this folder?\n${cwd}`
   const repo = `Trust this repository?\n${approved}\nOpened from ${cwd}`
-  const intro = cwd !== approved && lines[0] === 'Trust this repository?' ? repo : folder
+  const intro = cwd !== approved ? repo : folder
   const header = intro + '\nFiles here can run code without asking. Learn more\n'
   const yes = intro === repo ? 'Yes, I trust this repository' : 'Yes, I trust this folder'
   const footer = '\nenter to confirm · esc to cancel'
-  if (body === header + '❯ No, exit\n' + yes + footer) return 'Down'
-  if (body === header + 'No, exit\n❯ ' + yes + footer) return 'Enter'
+  const no = header + '❯ No, exit\n' + yes + footer
+  const confirm = header + 'No, exit\n❯ ' + yes + footer
+  if (body === no) return 'Down'
+  if (body === confirm) return 'Enter'
   const older = `Accessing workspace:\n${cwd}\nQuick safety check: Is this a project you created or one you trust?\n❯ 1. Yes, I trust this folder\n2. No, exit\nEnter to confirm · Esc to cancel`
-  if (body === older) return '1'
-  return body && older.startsWith(body) ? 'drawing' : null
+  if (cwd === approved && body === older) return '1'
+  return body && (no.startsWith(body) || confirm.startsWith(body) || (cwd === approved && older.startsWith(body))) ? 'drawing' : null
 }
 
 /** The two answers to what auto mode has blocked. The second presses nothing: the command stays blocked. */
@@ -365,21 +367,22 @@ export function createMachine(deps: MachineDeps): Machine {
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => inTurnOf('', work)
   /** Where a new agent may work: a real folder inside the owner's home, and none of the hidden ones there (keys, settings). */
   /** Hold the manual-answer lock. Move once, then wait for the same dialog to mark Yes. */
-  function acceptFolder(id: string, cwd: string, approved: string, alive: () => boolean): Promise<boolean> {
+  function acceptFolder(id: string, first: string, cwd: string, approved: string, alive: () => boolean): Promise<boolean> {
     return inPanel(id, async () => {
       const { server, pane } = split(id)
       const read = () => tmux(server, ['capture-pane', '-p', '-J', '-t', pane])
-      const first = await read()
+      // Bind the reply to the first question seen by open, before waiting for this lock.
       const initial = trustKey(first, cwd, approved)
       if (!initial) return false
       let moved = false
-      for (let i = 0; i < 10; i++) {
+      for (const until = Date.now() + ANSWER_WAIT; Date.now() < until;) {
         const agent = await findPanel(id)
         if (!agent.own || agent.kind !== 'claude' || agent.folder !== cwd || await scrolling(server, pane)) return false
         const shown = await read()
         const key = trustKey(shown, cwd, approved)
         if (!key || !alive() || workFolder(cwd) !== cwd || workFolder(approved) !== approved) return false
-        if (initial === 'drawing' ? key !== '1' && key !== 'drawing' : first.replace('❯', ' ') !== shown.replace('❯', ' ')) return false
+        if (initial === 'drawing' && !shown.trim().startsWith(first.trim()) && !moved) return false
+        if (initial !== 'drawing' && first.replace('❯', ' ') !== shown.replace('❯', ' ')) return false
         if (key === 'Down' && !moved) {
           await tmux(server, ['send-keys', '-t', pane, 'Down'])
           moved = true
@@ -537,7 +540,7 @@ export function createMachine(deps: MachineDeps): Machine {
         return { server, pane }
       })
       const id = `tmux:${server}:${pane}`
-      const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => null)
+      const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', trustFolder ? '-J' : '-e', '-t', pane]).catch(() => null)
       const failed = async (why: string): Promise<Error> => {
         const shown = plain(await screen() ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-15).join('\n')
         return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideOnScreen(cleanText(shown, 4000)).slice(-700)}`, id)
@@ -562,7 +565,7 @@ export function createMachine(deps: MachineDeps): Machine {
             if (trustFolder && !asked && kind === 'claude') {
               const approved = trustFolder
               trustFolder = undefined
-              if (await acceptFolder(id, cwd, approved, alive)) {
+              if ((approved === cwd || from === approved) && await acceptFolder(id, now, cwd, approved, alive)) {
                 await new Promise(done => setTimeout(done, 300))
                 continue
               }
