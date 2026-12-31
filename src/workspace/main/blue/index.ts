@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueBudget, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, AUTO_WHEN, LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
@@ -32,7 +32,8 @@ import { LOOK_IN_STUDIO, MAKE_IN_STUDIO, orderOf, priceOf, priceQuestion, STUDIO
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type MadeVideosDeps, type Shrink } from './made-video'
 import { createApprovals } from './approvals'
 import { createLevelChange } from './level-change'
-import { BECAUSE, closedToLooking, freeLook, givenTo, LOOKS_ONLY, LOOKS_ONLY_PROMPT, mayGoFree, needsOwner, NOT_APART, ON_ITS_OWN } from './needs-owner'
+import { BECAUSE, closedToLooking, freeLook, givenTo, LOOKS_ONLY, LOOKS_ONLY_PROMPT, mayGoFree, needsOwner, NOT_APART, ON_ITS_OWN, spendsCredits } from './needs-owner'
+import { createBudget } from './budget'
 import { chargedBy, createSpending, thoughtOf } from './spent'
 import { createSwarm, membersOf, type Swarm } from './swarm'
 import { createTrace, howEnded, NOT_WRITTEN } from './trace'
@@ -436,11 +437,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     dir: root, now, log: main.log, dirOf, run: () => run(), account: () => saved.account ?? activeAccount(),
     find: (id) => [saved.run, ...saved.past].find((x) => x?.id === id) ?? null,
     set(id, spent) {
-      if (run()?.id === id) return patch({ spent })
+      if (run()?.id === id) { patch({ spent }); return budget.check() }
       saved = { ...saved, past: saved.past.map((x) => x.id === id ? { ...x, spent } : x) }
       changed()
     }
   })
+  const budget = createBudget({
+    run: () => run(), set: (b) => patch({ budget: b }), look: () => spending.look(true), credits: () => pays.on(), open: () => ticker !== null,
+    past: () => saved.past.filter((r) => r.account && r.account === activeAccount()),
+    // What was used stays off the phone.
+    tell(title, text) { note('app', 'owner', `${title}. ${text}`, 'message', { local: true }); main.notify(title, text) },
+    goOn() { void toldByApp('A tulajdonos megemelte a feladat keretét. Folytasd, ami emiatt maradt el.'); goOn() }
+  })
+  /** What begins something new and is held at the limit of the task. */
+  const BEGINS = new Set(['start_agent', 'start_fix', 'start_machine', 'propose_plan', 'run_workflow', 'start_cloud_agents', 'handoff_project'])
 
   let saving: Promise<void> = Promise.resolve()
   let changes = 0, stored = 0
@@ -539,7 +549,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       trouble: currentTrouble(),
       ...keeper.state(key), sites: sites.list(key), proofs: proofs.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       credits: pays.view(), supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      budget: budget.view(), run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -2150,6 +2160,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     strange: () => strange,
     leads: () => saved.machine && blueRuns() && run()?.state === 'running',
     room: async (s, pending) => {
+      // It waits, and is looked at again: no new card, the owner has the one of the budget.
+      const over = await budget.no()
+      if (over) return { ok: false, reason: '', told: over }
       const to = targetOf.get(s)
       // It is open already, so only the limit of its plan counts.
       return roomFor(s.program, pending, !!to, to ? to.account : (await accountFor(s.program, s.account)).account, !to && payOf.get(s)?.who === 'other')
@@ -3719,6 +3732,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       }
       return ok(args.status === 'progress' ? 'Noted.' : 'BLUE has it. End your turn now.')
     }
+    if (BEGINS.has(name)) { const over = await budget.no(); if (over) return refused(over) }
     switch (name) {
       case 'start_agent': return startWorker(args)
       case 'list_agents': return ok(r.agents.filter((a) => a.id !== BLUE_ID).map((a) => ({ name: a.name, page: a.page, state: a.state })))
@@ -4079,6 +4093,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     // Whatever the server calls the generic tool, a change through it is a change, and so is what may spend credits.
     if (freeLook(tool, args)) return callShop(name, args)
+    if (spendsCredits(name, args)) { const over = await budget.no('call'); if (over) return refused(over) }
     // One that costs is asked as ever; one that changes something would change it in a shop.
     if (r.noShop && !isRead(tool)) return refused(NO_SHOP)
     if (saved.looksOnly) return refused(LOOKS_ONLY)
@@ -4675,7 +4690,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     files.only(r.id, kept)
   }
   /** from 'recipe': words of a settings file, which the owner has only started. from 'phone': the owner's own words, but never more than drafts; with sawMachine those of such a file again. alive: false when a phone command may no longer be delivered. */
-  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photos: readonly Photo[] = [], sent?: SentFile, timed?: Schedule, fix?: Fix, store?: BlueStore, noShop = false): Promise<void> => {
+  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photos: readonly Photo[] = [], sent?: SentFile, timed?: Schedule, fix?: Fix, store?: BlueStore, noShop = false, limit?: BlueBudget): Promise<void> => {
     await ready
     if (noShop && (store || shopArg)) throw new UserError('Egy feladat vagy egy boltról szól, vagy egyikről sem.')
     const owners = from === 'owner' || (from === 'phone' && !sawMachine && !fix)
@@ -4714,7 +4729,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, brain: saved.brain, account: account(a.token), readElse: !!fix, ...(fix ? { fix: 'over' as const } : {}), ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, ...(store ? { store } : {}), ...(noShop ? { noShop: true as const } : {}), summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' || !!fix, sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
+      saved = { ...saved, run: { id: randomUUID(), goal, ...(limit ? { budget: limit } : {}), brain: saved.brain, account: account(a.token), readElse: !!fix, ...(fix ? { fix: 'over' as const } : {}), ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, ...(store ? { store } : {}), ...(noShop ? { noShop: true as const } : {}), summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' || !!fix, sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
         draft: before && (!survey || drafts) ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       // The tap: from here on, for this run alone.
       if (fix) {
@@ -4850,11 +4865,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     return to ? commands.of(to) : []
   })
 
-  main.handle('blue.start', async (goal, shop, recipe, was, storeId) => {
+  main.handle('blue.budgetOffer', async (store) => { await ready; return budget.offer({ store: store === true }) })
+  main.handle('blue.budgetRaise', async (limit): Promise<void> => { await ready; budget.raise(limit) })
+  main.handle('blue.start', async (goal, shop, recipe, was, storeId, limit) => {
     const store = storeId === undefined || storeId === null ? undefined : await storeOf(storeId)
     const { text, loaded: its } = await typedHere(goal)
     const loaded = its || keeper.loaded(activeAccount(), text, recipe, was === true)
-    return start(text, shop, loaded ? 'recipe' : 'owner', false, loaded, undefined, undefined, undefined, undefined, undefined, store)
+    return start(text, shop, loaded ? 'recipe' : 'owner', false, loaded, undefined, undefined, undefined, undefined, undefined, store, undefined, budget.begin(limit))
   })
   main.handle('blue.survey', (shop) => start(SURVEY_TASK, shop, 'owner', true))
   main.handle('blue.suggestion', async (id, take): Promise<void> => {
@@ -6289,6 +6306,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
 
   const answerAsk = (id: string, yes: boolean, from: 'computer' | 'phone' = 'computer', afar?: Afar, cloudToday = false): Promise<void> => hold(() => answerNow(id, yes, from, afar, cloudToday))
   async function answerNow(id: string, yes: boolean, from: 'computer' | 'phone', afar?: Afar, cloudToday = false): Promise<void> {
+    const wanted = yes && asks.find((a) => a.id === id)
+    if (wanted && wanted.kind === 'machine' && ['start', 'plan', 'workflow', 'cloud'].includes(wanted.action)) await budget.blocks()
+    if (wanted && wanted.kind === 'haszno' && spendsCredits(wanted.tool, JSON.parse(frozen.get(id)?.args ?? '{}') as Record<string, unknown>)) await budget.blocks('call')
     expire()
     const ask = asks.find((a) => a.id === id)
     if (!ask) throw new UserError(GONE)

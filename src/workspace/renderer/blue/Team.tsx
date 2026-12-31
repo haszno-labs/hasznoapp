@@ -7,6 +7,7 @@ import { cx } from '../shell/ui'
 import { TerminalView } from '../terminal/TerminalView'
 import { Asks } from './Asks'
 import { BlueMark, moodOf } from './BlueMark'
+import { Budget } from './Budget'
 import { Answer, Bubble, COLUMN, Opened, Past, Steps, Under, type Now } from './Conversation'
 import { CreditTrouble } from './Credits'
 import { ClaudeSignin } from './ClaudeSignin'
@@ -164,6 +165,7 @@ export function Team({ state, run, past, tab: wanted, onTab, onBack, onStop, onA
     <div className={cx(COLUMN, 'flex min-h-0 flex-col gap-2 pt-1 pb-4')}>
       {!past && start && <StartCard key={start.id} start={start} onError={onError} onPanel={() => { openTab('panels'); void api.blue.show(start.agent, true).catch(onError) }} />}
       <Asks asks={state.asks} onError={onError} />
+      {!past && state.budget && <Budget budget={state.budget} onStop={onStop} onError={onError} />}
       {/* Never on top of an ask. */}
       {!past && <Offers offers={state.asks.length ? [] : state.offers} onError={onError} />}
       {!past && !state.asks.length && state.tidy && <Tidy tidy={state.tidy} onError={onError} />}

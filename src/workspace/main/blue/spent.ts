@@ -254,7 +254,8 @@ export function createSpending(deps: { dir: string; now?: () => number; log(mess
       const r = deps.run()
       if (!r) return
       if (!last && (looking || (meter?.run === r.id && now() - meter.at < LOOK_MS))) return
-      await looking
+      // Two that wait for the same look go on one after the other: a log read by both at once would lose lines.
+      while (looking) await looking
       await (looking = read(r, last).catch((err) => deps.log('blue: spent', err)).finally(() => { looking = null }))
     },
     paid(run, charge) {
