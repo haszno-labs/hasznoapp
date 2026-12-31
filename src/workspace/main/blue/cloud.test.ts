@@ -346,6 +346,35 @@ for (const revoke of [false, true]) test(`memory returns before launch, Autopilo
   } })
 })
 
+test('only an explicit local grant lets the next owner task run once, up to three launches in 24 hours', { skip }, (t) => app(t, async (r, s) => {
+  await r.call('blue.machineTerminal', true)
+  await r.call('blue.machineAuto', true)
+  const send = (task: string) => r.tool('start_cloud_agents', { ...ASK, agents: [{ name: 'Kosár', task }] })
+  const next = async (goal: string) => {
+    await r.call('blue.stop')
+    await r.call('blue.start', goal, 'bolt')
+  }
+  await send('Munka')
+  const [first] = await r.asks()
+  assert.equal(first?.kind === 'machine' && 'cloudToday' in first, true)
+  await r.call('blue.answer', first!.id, true, true)
+  await until(t, () => s.started.length === 1)
+  for (const task of ['Nézd át a kosarat', 'Javítsd a kosarat']) {
+    await next(task)
+    const count = s.started.length
+    await send(task)
+    assert.equal((await r.asks()).length, 0)
+    await until(t, () => s.started.length === count + 1)
+    await send(task)
+    assert.equal((await r.asks()).length, 1)
+    assert.equal(s.started.length, count + 1)
+  }
+  await next('Ellenőrizd az árat')
+  await send('Ellenőrizd az árat')
+  assert.equal((await r.asks()).length, 1)
+  assert.equal(s.started.length, 3)
+}, true))
+
 test('Autopilot checks memory again and offers a single cloud decision before any local start', { skip }, (t) => {
   let samples = 0
   return app(t, async (r, s) => {
