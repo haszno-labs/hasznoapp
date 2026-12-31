@@ -492,7 +492,7 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then
   clearbox() { printf '\\033[2J\\033[H'; }
   redraw() { sed "s/$/$(printf '\\r')/" after; }
-  if [ -f drawing ]; then cat drawing; sleep 0.6; clearbox; fi
+  if [ -f drawing ]; then cat drawing; sleep 0.6; clearbox; sleep 0.25; printf '${rule}${rule}\\r\\n Accessing work'; sleep 0.25; clearbox; fi
   cat screen; stty raw -echo; : > keys
   if [ -f after ]; then
     n=1; [ -f arrow ] && n=3

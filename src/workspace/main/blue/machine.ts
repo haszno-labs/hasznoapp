@@ -388,7 +388,7 @@ export function createMachine(deps: MachineDeps): Machine {
         if (!agent.own || agent.kind !== 'claude' || agent.folder !== cwd || await scrolling(server, pane)) return false
         const shown = await read()
         const lines = trustLines(shown)
-        if (moved && repainting(lines)) {
+        if (repainting(lines)) {
           await new Promise(done => setTimeout(done, 100))
           continue
         }
