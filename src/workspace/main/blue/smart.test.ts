@@ -60,6 +60,19 @@ test('a step behind another starts only after the app\'s check of that one passe
   assert.match(r.told(), /App check: no problem seen/)
 }))
 
+test('Smart Autopilot checks a standalone agent before reporting completion and never replays an empty task', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  const result = await r.tool('start_machine', { ...START, folder: repo(r, 'solo') })
+  assert.equal(result.isError, undefined, result.content[0]?.text)
+  const [ask] = await r.asks()
+  if (ask) await r.call('blue.answer', ask.id, true)
+  await until(t, () => opened(r).length === 1, 250)
+  allIdle(r)
+  await until(t, () => r.told().includes('Megállt, akit követsz'), 10_000)
+  assert.match(r.told(), /App check: PROBLEM.*changed_files=0/)
+  assert.deepEqual(opened(r), [START.name])
+}, { state: { machineTerminal: true, machineAuto: true } }))
+
 const free = (n: number, folder: string, more = {}) => agent(n, { state: 'idle', folder, ...more })
 test('a plan gives its steps to free panels that are open, and opens one only where none is named', { skip }, (t) => rig(t, true, async (r) => {
   mockClock(t)
