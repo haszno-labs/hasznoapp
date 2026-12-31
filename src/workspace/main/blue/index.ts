@@ -2660,6 +2660,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const marks = new Map<string, CheckMark | null>()
   /** Stopped in the middle: whatever its folder holds, it is not done. */
   const halted = new Set<string>()
+  const repairOffered = new Set<string>()
   const unchecked = (text: string, line: string): Checked => ({ check: { ok: null, files: 0, text }, line: `Check skipped: ${line}, so it is not taken as done.` })
   const looked = async (id: string): Promise<Checked> => halted.has(id)
     ? unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
@@ -2686,11 +2687,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const usageOf = createAccountUsage({ fetch: deps.fetch ?? access.fetch ?? fetch, origin: access.origin, token: () => access.get()?.token ?? null, now })
   /** What rig_machine adds to the names of the further Claude accounts: how much of each plan is used. */
   async function accountsLeft(known: unknown): Promise<Record<string, unknown>> {
-    if (!Array.isArray(known) || !known.length) return {}
+    if (!Array.isArray(known) || !known.length) {
+      if (!smartPilot()) return {}
+      const plans = await Promise.resolve(deps.usage?.() ?? []).catch((): ProviderUsage[] => [])
+      return smartPilot() ? { plans: planWindows(plans) } : {}
+    }
     const [usage, own] = await Promise.all([usageOf(), Promise.resolve(deps.usage?.() ?? []).catch((): ProviderUsage[] => [])])
     const left = (u: ProviderUsage | undefined): Record<string, unknown> => u?.windows.length ? { windows: u.windows, measuredAt: u.measuredAt } : { windows: 'not known' }
     const main = own.find((u) => u.provider === 'claude')
-    return { defaultAccount: left(main?.windows.length ? main : usage.get('default')), accounts: withUsage(known as Account[], usage).map(({ usage: u, ...a }) => ({ ...a, ...left(u) })) }
+    return { ...(smartPilot() ? { plans: planWindows(own) } : {}), defaultAccount: left(main?.windows.length ? main : usage.get('default')), accounts: withUsage(known as Account[], usage).map(({ usage: u, ...a }) => ({ ...a, ...left(u) })) }
+  }
+  function planWindows(plans: ProviderUsage[]) {
+    return { claude: windowsLeft(plans.find((p) => p.provider === 'claude'), now()), codex: windowsLeft(plans.find((p) => p.provider === 'codex'), now()) }
   }
   const limits = createLimits({
     // On credits what is left of the owner's own plan holds nothing back.
@@ -2886,6 +2894,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!disposed) { flows.stop(); clouds.drop() }
     card = null
     marks.clear()
+    repairOffered.clear()
     halted.clear()
     watch.clear()
     stopFollower()
@@ -2930,14 +2939,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         } else {
           followed.delete(id)
           watch.forget(id)
-          if (step) {
+          const solo = !step && a?.own && a.state === 'idle' && agentTrees.has(id) && marks.has(id) && smartPilot()
+          if (step || solo) {
             const checked = a ? await looked(id) : null
             if (era !== began) return
             // Given new work during the check.
             if (followed.has(id)) continue
-            line = checked?.line ?? ''
-            ok = checked?.check.ok ?? null
-            settle(id, a ? 'done' : 'failed', checked?.check)
+            if (step || smartPilot()) {
+              line = checked?.line ?? ''
+              ok = checked?.check.ok ?? null
+              if (step) settle(id, a ? 'done' : 'failed', checked?.check)
+              if (checked?.failedChecks && smartPilot() && a?.own && a.state === 'idle' && agentTrees.has(id)) {
+                line += repairOffered.has(id)
+                  ? ' Stop: the repair did not pass. Report the blocker to the owner; do not retry.'
+                  : ' For an authorized code change only, ask this same agent via message_machine to fix the failing checks in scope once and rerun them remotely. Do not duplicate a repair already in progress, weaken tests, or merge. Verify again with check_machine.'
+                repairOffered.add(id)
+              }
+            }
           }
         }
         // One that asks something has not ended.

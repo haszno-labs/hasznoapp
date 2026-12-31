@@ -19,7 +19,7 @@ export function unfinishedOperation(gitDir: string): 'merge' | 'rebase' | 'cherr
 
 /** How the work tree stood when a step began. Plain data, so it can be kept in a file. */
 export interface CheckMark { top: string; head: string | null; dirty: Record<string, string> }
-export interface Checked { check: BlueCheck; /** For BLUE: facts and numbers only, no name or text out of the folder. */ line: string }
+export interface Checked { check: BlueCheck; /** Failed checks on this head, not missing or unstarted checks. */ failedChecks?: true; /** For BLUE: facts and numbers only, no name or text out of the folder. */ line: string }
 
 const HASHED = 2 * 1024 * 1024
 const LOOKED = 1000
@@ -231,7 +231,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
           'A projekt tesztjeit az app nem futtatta.'
         ].filter(Boolean).join(' ')
         const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}${checks.unstarted ? ` pr_checks_github_never_started=${checks.unstarted}` : ''}${checks.unsure ? ` pr_checks_failed_or_never_started=${checks.unsure}` : ''}. The project's tests and code were not run by the app.`
-        return { check: { ok, files, text: hu }, line }
+        return { check: { ok, files, text: hu }, line, ...(checks.state === 'failed' && files && !marked && !unmerged && !operation && !rewritten && !uncommitted ? { failedChecks: true as const } : {}) }
       } catch {
         return unchecked('A git nem adott választ, vagy a mappa beállításai nem biztonságosak.', 'git failed or the folder\'s git config is unsafe')
       }
