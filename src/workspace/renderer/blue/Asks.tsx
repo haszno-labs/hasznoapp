@@ -44,6 +44,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
   // The next card appears where the last one was: a double click must not answer it unread.
   const [armed, setArmed] = useState(false)
   const [sent, setSent] = useState(false)
+  const [cloudToday, setCloudToday] = useState(false)
   // Yes only to what was on the screen to its end.
   const [read, setRead] = useState(false)
   /** Something is under the lower edge right now. */
@@ -79,7 +80,7 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     setSent(true)
     onAnswer()
     if (yes && ask.kind === 'machine' && ask.action === 'plan') approve()
-    api.blue.answer(ask.id, yes).catch((err: unknown) => { setSent(false); onError(err) })
+    api.blue.answer(ask.id, yes, yes && cloudToday).catch((err: unknown) => { setSent(false); onError(err) })
   }
   const steps = ask.kind === 'machine' && ask.action === 'plan' ? ask.steps ?? [] : null
   const phases = ask.kind === 'machine' && ask.action === 'workflow' ? ask.phases ?? [] : null
@@ -129,7 +130,11 @@ function AskCard({ ask, more, onAnswer, onError }: { ask: BlueAsk; more: number;
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-2 sm:py-3">
       {covers && <p className="w-full text-sm">{COVERS}</p>}
-      <p id={whyNot} className={cx('min-w-[180px] flex-1 text-sm', read && 'text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps || phases ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : ask.kind === 'machine' && ask.action === 'edit' ? 'Ellenőrizd az útvonalat és a teljes cserét.' : ask.kind === 'machine' && ask.action === 'inspect' ? 'Csak megbízható projektmappát engedélyezz.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
+      {ask.kind === 'machine' && ask.cloudToday && <label className="flex w-full items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={cloudToday} disabled={sent || !armed || !read} onChange={(e) => setCloudToday(e.target.checked)} />
+        Ennél a projektnél 24 órán át a saját feladataimat telefonról is indíthatja a Claude-felhőben, újabb kérdés nélkül. Futásonként egy ügynök, 24 órán belül összesen három indításig. Az Automata mód kikapcsolása vagy az app bezárása törli az engedélyt.
+      </label>}
+      <p id={whyNot} className={cx('min-w-[180px] flex-1 text-sm', read && 'text-muted-foreground', read && !view.high && 'max-sm:sr-only')}>{!read ? steps || phases ? 'Görgesd végig a tervet, utána indíthatod.' : 'Görgesd végig a kérést, utána mondhatsz igent.' : ask.kind === 'machine' && ask.action === 'edit' ? 'Ellenőrizd az útvonalat és a teljes cserét.' : ask.kind === 'machine' && ask.action === 'inspect' ? 'Csak megbízható projektmappát engedélyezz.' : cloudToday ? 'Az igennel a következő feladatokat is engedélyezed.' : !view.high ? 'Pontosan ez fut le, és csak egyszer.' : ask.kind === 'machine' ? (ask.action === 'command' ? 'Csak akkor engedd, ha érted, mit csinál a parancs.' : 'Ezzel a másik ügynök parancsot futtathat a gépeden.') : 'Ez törölhet, pénzt, rendelést vagy közzétételt érinthet, vagy vásárlóknak küld.'}</p>
       <Btn disabled={sent || !armed} onClick={() => answer(false)} className="min-w-28 text-sm max-sm:flex-1">Nem</Btn>
       {/* Always primary: the box of the other kind would lie over the red. */}
       <Btn primary disabled={sent || !armed || !read} aria-describedby={whyNot} onClick={() => answer(true)} className={cx('min-w-28 text-sm max-sm:flex-1', view.high && 'bg-destructive! text-background! hover:bg-destructive/90!')}>{steps || phases ? 'Mehet mind' : 'Igen'}</Btn>

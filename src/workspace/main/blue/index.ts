@@ -225,7 +225,7 @@ type StepState = NonNullable<BlueRun['plan']>['steps'][number]['state']
 const unfinished = (s: { state: StepState }): boolean => s.state === 'waiting' || s.state === 'working'
 
 /** What a machine ask will do: fixed when it is made. era: it holds only while nothing was dropped since. */
-interface Act { era: number; at: number; same: string; title: string; said: string; /** unread: the owner has not seen its words. */ go(m: Machine, unread: boolean, /** The yes still counts: ask right before anything is handed over, which may be long after it. */ holds: () => boolean): Promise<string> }
+interface Act { era: number; at: number; same: string; title: string; said: string; /** unread: the owner has not seen its words. */ go(m: Machine, unread: boolean, /** The yes still counts: ask right before anything is handed over, which may be long after it. */ holds: () => boolean, cloudToday?: boolean): Promise<string> }
 
 /** An ask as the phone gets it. plain: its rows while the second switch is off, when they differ. */
 type FarAsk = CardAsk & { plain?: PhoneAsk['details'] }
@@ -2301,6 +2301,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const signed = await login.status('claude', claudeEnv(account))
     return signed === null ? 'Claude Code is not installed on this computer, and it is what starts agents in the cloud. Tell the owner.' : signed ? null : 'Claude Code is not signed in on this computer, so it cannot start agents in the cloud. Tell the owner to sign in.'
   }
+  // Only a desktop decision can add a project. No grant survives an app restart.
+  const cloudProjects = new Map<string, number>()
   async function proposeCloud(m: Machine, args: Record<string, unknown>, fallback = false): Promise<ToolResult> {
     const began = era
     if (run()?.state !== 'running') return refused('This run is over.')
@@ -2320,19 +2322,35 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const title = fallback ? `Kevés a memória. Induljon a Claude felhőben? ${ask.title}` : `${n} ügynök a Claude felhőben: ${ask.title}`
     const why = `BLUE ${n > 1 ? 'ezeket az ügynököket' : 'ezt az ügynököt'} a Claude felhőben (claude.ai/code) indítaná, a Claude-előfizetésed keretéből; a gépedet nem terhelik. Csak azt látják, ami fent van a GitHubon. Mindegyik saját ágra dolgozik, azt feltölti, és pull requestet nyithat, de semmit nem olvaszt be. Az águkat és a jelentésüket mindenki látja, aki a tárolót látja.`
     const details = [{ label: 'Mappa', value: ask.folder }, { label: 'Tároló', value: `${at.repo} (${at.main})` }, { label: 'Modell', value: ask.model }, ...(account ? [{ label: ACCOUNT, value: `${account}${chosen ? ` (${chosen})` : ''}` }] : []), ...cloudDetails(ask.agents)]
-    return actOut({ action: 'cloud', title, why, risk: 'normal', details }, `${title} (${at.repo}): ${ask.agents.map((a) => a.name).join(', ')}`, async (theirs, _unread, holds) => {
+    const owner = saved.account, runId = run()!.id
+    const project = JSON.stringify([owner, ask.folder, at.folder, at.repo, at.main, ask.model])
+    const eligible = () => era === began && saved.account === owner && owner === activeAccount() &&
+      n === 1 && !account && !anyAccount() && auto() && saved.machineFree && mayUseTerminal() && pays.way() === 'own'
+    const expires = cloudProjects.get(project)
+    const permitted = () => eligible() && !!expires && expires > now() && cloudProjects.get(project) === expires &&
+      run()?.id === runId && run()?.state === 'running'
+    // Never let an agent compose an unattended outbound message from tools or files.
+    const verbatim = () => {
+      const goal = run()?.goal, task = ask.agents[0].task
+      return goal === task || goal?.split('\n').includes(`Feladat: ${task}`) === true
+    }
+    const automatic = () => permitted() && verbatim() && clouds.canPilot(runId)
+    const offer = eligible() && clouds.canPilot(runId)
+    return actOut({ action: 'cloud', title, why, risk: 'normal', details, ...(offer && { cloudToday: true as const }) }, `${title} (${at.repo}): ${ask.agents.map((a) => a.name).join(', ')}`, async (theirs, unread, holds, remember) => {
       if (era !== began || run()?.state !== 'running') throw new UserError(GONE)
       // The yes may have come much later.
       const late = await noCloud(account)
       if (late) throw because('payer', new UserError(late))
       if (theirs.folder(ask.folder) !== ask.folder) throw new UserError('That folder is another one now.')
       const fresh = await clouds.look(atHome(ask.folder))
-      if (fresh.repo !== at.repo || fresh.main !== at.main) throw new UserError('The repository of that folder is another one now.')
+      if (fresh.folder !== at.folder || fresh.repo !== at.repo || fresh.main !== at.main) throw new UserError('The repository of that folder is another one now.')
       if (era !== began || !holds()) throw new UserError(GONE)
-      clouds.start(run()!.id, ask, fresh, account)
+      if (unread && !automatic()) throw new UserError(GONE)
+      const approved = unread ? { ...ask, agents: [{ name: 'BLUE', task: ask.agents[0].task }] } : ask
+      clouds.start(runId, approved, fresh, account, unread ? permitted : undefined)
+      if (remember && offer && eligible()) cloudProjects.set(project, now() + 86_400_000)
       return `${n > 1 ? `All ${n} are in line, two start at a time` : 'It is starting'}, from commit ${fresh.base.slice(0, 12)}. You are told once when each has ended, or if one could not start; do not poll. The owner sees them on the „Gépem” screen.`
-      // Always asked: these agents have no panel in which the owner could say no later, and they push.
-    }, undefined, { masks: true, title, why, risk: 'normal', details, plain: details.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, true)
+    }, undefined, { masks: true, title, why, risk: 'normal', details, plain: details.map((d) => d.label === ACCOUNT ? { ...d, value: OTHER_ACCOUNT } : d) }, true, automatic())
   }
   /** The tools for one agent, of one in the cloud. */
   async function cloudCall(name: string, id: string): Promise<ToolResult> {
@@ -5162,6 +5180,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   if (saved.machine) void applySwitch().catch(() => undefined)
   async function setMachine(on: boolean, free: boolean): Promise<void> {
+    if (!on || !free) cloudProjects.clear()
     if (on && saved.looksOnly) throw new UserError('A „Csak néz” szinten BLUE a gépedet sem irányíthatja. Előbb válassz másik szintet.')
     const was = saved.machine
     saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machineAuto: on === true && saved.machineAuto, machineAccounts: on === true ? saved.machineAccounts : null, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
@@ -5545,6 +5564,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     changed()
   })
   function setTerminal(on: boolean): void {
+    if (!on) cloudProjects.clear()
     saved = { ...saved, machineTerminal: on && saved.machine }
     // A yes to a card from before must not run anything any more.
     if (!saved.machineTerminal) dropAsks((a) => a.kind === 'machine' && a.action === 'command')
@@ -5562,6 +5582,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
    *  owner already goes on waiting, and what is off lets nothing more go (auto). Off is on disk before anyone hears that it is done; where it
    *  cannot be written, it is off all the same until the app is started again, and whoever switched it is told so. */
   function setAuto(on: boolean): void {
+    if (!on) cloudProjects.clear()
     saved = { ...saved, machineAuto: on && saved.machine }
     if (grant?.what === 'auto') grant = null
     changed()
@@ -5577,6 +5598,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Stopping takes a while, and the owner may choose another level meanwhile: only the last one goes on from there. */
   let levelChanges = 0
   async function setLevel(level: BlueLevel): Promise<void> {
+    cloudProjects.clear()
     const mine = ++levelChanges, latest = (): boolean => mine === levelChanges && levelOf(switchesNow()) === level
     const next = LEVEL_SWITCHES[level], before = switchesNow(), more = raises(before, level)
     const entry = more ? trace.answered({ title: `BLUE szintje: ${LEVEL_WORD[level]}`, why: LEVEL_ABOUT[level], details: rowsOf(before, level).map((x) => ({ label: x.name, value: `${x.on ? 'Be' : 'Ki'}. ${x.text}` })), after: 'Ha igent mondasz, BLUE kapcsolói így állnak be.' }, true, 'computer') : undefined
@@ -6178,8 +6200,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     await phone?.set(saved.phone)
   })
 
-  const answerAsk = (id: string, yes: boolean, from: 'computer' | 'phone' = 'computer', afar?: Afar): Promise<void> => hold(() => answerNow(id, yes, from, afar))
-  async function answerNow(id: string, yes: boolean, from: 'computer' | 'phone', afar?: Afar): Promise<void> {
+  const answerAsk = (id: string, yes: boolean, from: 'computer' | 'phone' = 'computer', afar?: Afar, cloudToday = false): Promise<void> => hold(() => answerNow(id, yes, from, afar, cloudToday))
+  async function answerNow(id: string, yes: boolean, from: 'computer' | 'phone', afar?: Afar, cloudToday = false): Promise<void> {
     expire()
     const ask = asks.find((a) => a.id === id)
     if (!ask) throw new UserError(GONE)
@@ -6221,7 +6243,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       await toldByApp('A tulajdonos nem engedte a terv hátralévő lépéseit. Ne kérd újra.')
       return closePlan()
     }
-    if (ask.kind === 'machine') return decideMachine(ask, act!, yes, back, afar)
+    if (ask.kind === 'machine') {
+      const remember = from === 'computer' && ask.action === 'cloud' && ask.cloudToday && cloudToday
+      const chosen: Act = remember ? { ...act!, go: (m, unread, holds) => act!.go(m, unread, holds, true) } : act!
+      return decideMachine(ask, chosen, yes, back, afar)
+    }
     if (!yes) return toldByApp(`A tulajdonos nem engedte elküldeni ezt az üzenetet: ${ask.to}. Ne küldd újra.`)
     let way: keyof typeof SENT
     try { way = await deliver(ask) } catch (err) {
@@ -6232,7 +6258,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     await toldByApp(way === 'typed' ? `Az üzenet elment: ${ask.to}.` : way === 'mail' ? `Az üzenet a cue-n át ment el (${ask.to}), mert a beviteli sora foglalt: az ügynök a következő lépésénél kapja meg. Ne küldd újra.` : `Az üzenet sorban áll (${ask.to}): a panel most foglalt. 10 percig próbálom, és szólok, ha nem ment el. Ne küldd újra.`)
   }
-  main.handle('blue.answer', (id, yes) => answerAsk(String(id), yes === true))
+  main.handle('blue.answer', (id, yes, today) => answerAsk(String(id), yes === true, 'computer', undefined, today === true))
   /** The owner's answer, from the window or, while the switch holds, from the phone (startForPhone). No tool of BLUE and no `blue` command leads here. */
   async function startAnswer(id: unknown, what: unknown, from: 'computer' | 'phone'): Promise<void> {
     await ready

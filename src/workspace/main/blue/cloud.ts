@@ -140,7 +140,8 @@ export interface CloudPlace { folder: string; repo: string; main: string; base: 
 export interface Clouds {
   /** Where agents would begin: the newest commit of the default branch, as GitHub says now. Throws a sentence for BLUE. */
   look(folder: string): Promise<CloudPlace>
-  start(run: string, ask: CloudAsk, at: CloudPlace, account?: string): void
+  start(run: string, ask: CloudAsk, at: CloudPlace, account?: string, permitted?: () => boolean): void
+  canPilot(run: string): boolean
   /** The app has started again. */
   again(): void
   /** Stops one; for one at work that is a message to its session. Throws a sentence for the owner. */
@@ -172,7 +173,7 @@ function parse(v: unknown): CloudAgent[] {
 export function createClouds(deps: CloudDeps): Clouds {
   let all = parse(readJson(deps.file, 16_000_000))
   /** What those in line will be given; gone with the app, like the yes to it. */
-  type Pending = { text: string; retried?: boolean }
+  type Pending = { text: string; retried?: boolean; permitted?: () => boolean }
   const briefs = new Map<string, Pending>()
   const starting = new Map<string, CloudPty | null>()
   /** The commit of a branch that was read already. */
@@ -215,6 +216,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     if (left) return 'later'
     const closed = deps.closed()
     if (closed) return { why: closed }
+    if (brief.permitted && !brief.permitted()) return { why: 'A felhőengedély már nem érvényes.' }
     let pty: CloudPty
     try {
       pty = await deps.spawn(claude, ['--model', a.model, '--cloud', brief.text, '--name', `${a.repo.split('/')[1]} - ${a.name}`], { cwd: a.folder, env: deps.env(a.account) })
@@ -357,10 +359,15 @@ export function createClouds(deps: CloudDeps): Clouds {
       if (!main || !base) throw new Error('GitHub did not say which commit the default branch of that repository stands on. An empty repository cannot be worked on in the cloud.')
       return { folder: top, repo, main, base }
     },
-    start(run, ask, place, account) {
+    // Count even manually approved and failed launches. A queued job reserves a place synchronously.
+    canPilot(run) {
+      const since = deps.now() - 86_400_000
+      return !all.some((a) => a.run === run) && all.filter((a) => Date.parse(a.startedAt) >= since).length < 3
+    },
+    start(run, ask, place, account, permitted) {
       for (const { name, task } of ask.agents) {
         const id = randomBytes(10).toString('hex')
-        briefs.set(id, { text: cloudBrief(id, place.base, place.main, task) })
+        briefs.set(id, { text: cloudBrief(id, place.base, place.main, task), permitted })
         all = [...all, { id, run, name, title: ask.title, model: ask.model, folder: place.folder, repo: place.repo, base: place.base, ...(account ? { account } : {}), state: 'queued', startedAt: at() }]
       }
       save()

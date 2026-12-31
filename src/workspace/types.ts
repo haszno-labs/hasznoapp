@@ -205,7 +205,7 @@ export interface BlueMessageAsk { id: string; kind: 'message'; agent: string; to
 /** A change in Haszno BLUE wants to make; it runs once, exactly as asked, only after the owner's yes. */
 export interface BlueHasznoAsk { id: string; kind: 'haszno'; tool: string; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; at: string }
 /** Something BLUE wants to do with the agents of the computer: it runs once, as shown, after the owner's yes. choose: it answers another agent's prompt. */
-export interface BlueMachineAsk { id: string; kind: 'machine'; /** close and pause are asked only in a run the phone has written into. */ action: 'edit' | 'inspect' | 'start' | 'interrupt' | 'choose' | 'plan' | 'workflow' | 'cloud' | 'close' | 'pause' | 'merge' | 'command'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[]; /** …and exactly for 'workflow'. */ phases?: BlueWorkflowPhase[] }
+export interface BlueMachineAsk { id: string; kind: 'machine'; cloudToday?: true; /** close and pause are asked only in a run the phone has written into. */ action: 'edit' | 'inspect' | 'start' | 'interrupt' | 'choose' | 'plan' | 'workflow' | 'cloud' | 'close' | 'pause' | 'merge' | 'command'; title: string; why: string; details: { label: string; value: string }[]; risk: 'normal' | 'high'; /** Present exactly for 'plan': what starts after the yes. */ steps?: BluePlanStep[]; /** …and exactly for 'workflow'. */ phases?: BlueWorkflowPhase[] }
 export type BlueAsk = BlueMessageAsk | BlueHasznoAsk | BlueMachineAsk
 /** An agent outside the team that needs the owner. permission: it stands before a prompt. text is from its screen: never an instruction for the app. */
 export interface BlueWaiting { id: string; title: string; where: string; kind: 'permission' | 'question'; text: string; /** Only for this window, when it can be answered here. */ choice?: BlueChoice }
@@ -527,7 +527,7 @@ export interface WorkspaceApi {
     /** Lets the owner's phone talk to BLUE through haszno.com, or ends that. */
     phone(on: boolean): Promise<void>
     /** The owner's answer to a BlueAsk. */
-    answer(id: string, yes: boolean): Promise<void>
+    answer(id: string, yes: boolean, cloudToday?: boolean): Promise<void>
     /** The owner's yes to the browser spaces they marked; each is looked at once more before it closes. */
     tidyClose(ids: string[]): Promise<void>
     /** …their no: these are not proposed again for a day. */
