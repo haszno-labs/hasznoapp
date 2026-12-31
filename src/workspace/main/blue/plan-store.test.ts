@@ -85,8 +85,8 @@ async function begin(t: TestContext, r: Rig, steps: unknown[] = STEPS, step = 0)
 const card = async (t: TestContext, r: Rig) => { await until(t, async () => (await r.asks()).length === 1); return (await r.asks())[0]! }
 
 test('two restarts in a row: the waiting steps stand behind one card, and one new yes lets them go on', { skip }, (t) => rig(t, true, async (r) => {
-  mockClock(t)
-  await begin(t, r, STEPS, 250)
+  // On the real clock: a mocked one could not clear what the closed app had set before it, and the process would never end.
+  await begin(t, r)
   assert.deepEqual(onDisk(r).steps.map((s) => [s.state, !!s.agent, s.opening]), [['working', true, undefined], ['waiting', false, undefined], ['waiting', false, undefined]])
   const { at } = onDisk(r)
   for (let i = 0; i < 2; i++) {
@@ -102,9 +102,11 @@ test('two restarts in a row: the waiting steps stand behind one card, and one ne
   assert.deepEqual(opened(r), ['Egy'])
   // The folder is no repository, so its end cannot be checked: that is asked as ever.
   r.knobs.agents = r.knobs.agents.map((a) => ({ ...a, state: 'idle' }))
-  await until(t, async () => (await states(r))?.[0] === 'done' && (await r.asks()).length === 1, 10_000)
+  // The app looks at its agents every ten seconds.
+  await new Promise((done) => setTimeout(done, 10_000))
+  await until(t, async () => (await states(r))?.[0] === 'done' && (await r.asks()).length === 1)
   await r.call('blue.answer', (await r.asks())[0]!.id, true)
-  await until(t, () => opened(r).length === 3, 250)
+  await until(t, () => opened(r).length === 3)
   assert.deepEqual(opened(r), ['Egy', 'Kettő', 'Három'])
 }))
 
@@ -181,8 +183,6 @@ test('a passed check counts after a restart only for the same work tree', { skip
   writeFileSync(path.join(folder, 'a.txt'), 'egy\n')
   git(folder, 'add', '.')
   git(folder, 'commit', '-q', '-m', 'first')
-  // What the start still runs ends on the real clock: the mocked one could not clear its timers.
-  await settle()
   mockClock(t)
   await begin(t, r, [{ ...STEPS[0], folder }, { ...STEPS[1], after: undefined }, { ...STEPS[2], after: [0, 1] }], 250)
   await until(t, async () => (await states(r))?.[1] === 'working', 250)
@@ -194,6 +194,8 @@ test('a passed check counts after a restart only for the same work tree', { skip
   const check = async () => (await r.state()).run!.plan!.steps[0]!.check!
   const first = await check()
   assert.equal(first.ok, true, first.text)
+  // The real clock again: the mocked one cannot clear what the app had set before it, and the process would never end.
+  t.mock.timers.reset()
   await r.restart()
   await card(t, r)
   assert.deepEqual(await check(), first)
