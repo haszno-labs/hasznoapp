@@ -19,7 +19,10 @@ export function unfinishedOperation(gitDir: string): 'merge' | 'rebase' | 'cherr
 
 /** How the work tree stood when a step began. Plain data, so it can be kept in a file. */
 export interface CheckMark { top: string; head: string | null; dirty: Record<string, string> }
-export interface Checked { check: BlueCheck; /** For BLUE: facts and numbers only, no name or text out of the folder. */ line: string }
+export interface Checked { check: BlueCheck; /** For BLUE: facts and numbers only, no name or text out of the folder. */ line: string; /** The step's own changes no commit holds. */ uncommitted?: number }
+/** What stands here unless the owner has set a test for the project (proof.ts). */
+export const TESTS_NOT_RUN = 'A projekt tesztjeit az app nem futtatta.'
+export const TESTS_NOT_RUN_LINE = 'The project\'s tests and code were not run by the app.'
 
 const HASHED = 2 * 1024 * 1024
 const LOOKED = 1000
@@ -138,6 +141,10 @@ async function conflicted(file: string): Promise<boolean> {
 export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** null: no gh on this computer. */ gh: string | null; /** Instead of running gh; for tests. */ runGh?: (args: string[]) => Promise<string> }): {
   mark(folder: string): Promise<CheckMark | null>
   check(mark: CheckMark | null): Promise<Checked>
+  /** The commit and everything uncommitted, as one word: two equal ones are the same work. Null: not to be told. */
+  stamp(top: string): Promise<string | null>
+  /** The work tree a folder is in, and the git folder all work trees of its project share. Null: not in git. */
+  project(folder: string): Promise<{ top: string; project: string } | null>
 } {
   const git = createSafeGit(deps)
 
@@ -180,6 +187,21 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
         const dirty: Record<string, string> = {}
         for (const { file } of open) dirty[file] = await fingerprint(path.join(top, file))
         return { top, head: await headOf(top), dirty }
+      } catch { return null }
+    },
+    async stamp(top) {
+      try {
+        const open = await status(top)
+        if (open.length > LOOKED) return null
+        const all = createHash('sha1').update(await headOf(top) ?? 'none')
+        for (const { file } of open) all.update(`\0${file}\0${await fingerprint(path.join(top, file))}`)
+        return all.digest('hex')
+      } catch { return null }
+    },
+    async project(folder) {
+      try {
+        const top = await realpath((await git.run(await realpath(folder), ['rev-parse', '--show-toplevel'])).trim())
+        return { top, project: await realpath(path.resolve(top, (await git.run(top, ['rev-parse', '--git-common-dir'])).trim())) }
       } catch { return null }
     },
     async check(mark) {
@@ -228,10 +250,10 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
             stale: 'A pull request nem ezen a commiton áll, az ellenőrzései nem erre a munkára vonatkoznak.', 'no-pr': 'Nincs pull request.', 'no-checks': 'A pull requesthez nincs GitHub-ellenőrzés.', unsure: '', unknown: 'A GitHub-ellenőrzéseket nem tudtam megnézni.' }[checks.state],
           checks.unstarted ? `${checks.unstarted} GitHub-ellenőrzést a GitHub el sem indított, ezek nem számítanak.` : '',
           checks.unsure ? `${checks.unsure} hibásnak jelzett GitHub-ellenőrzésről nem derült ki időben, hogy egyáltalán elindult-e.` : '',
-          'A projekt tesztjeit az app nem futtatta.'
+          TESTS_NOT_RUN
         ].filter(Boolean).join(' ')
-        const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}${checks.unstarted ? ` pr_checks_github_never_started=${checks.unstarted}` : ''}${checks.unsure ? ` pr_checks_failed_or_never_started=${checks.unsure}` : ''}. The project's tests and code were not run by the app.`
-        return { check: { ok, files, text: hu }, line }
+        const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}${checks.unstarted ? ` pr_checks_github_never_started=${checks.unstarted}` : ''}${checks.unsure ? ` pr_checks_failed_or_never_started=${checks.unsure}` : ''}. ${TESTS_NOT_RUN_LINE}`
+        return { check: { ok, files, text: hu }, line, uncommitted }
       } catch {
         return unchecked('A git nem adott választ, vagy a mappa beállításai nem biztonságosak.', 'git failed or the folder\'s git config is unsafe')
       }

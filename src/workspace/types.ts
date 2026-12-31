@@ -298,6 +298,7 @@ export interface BlueState {
   rules: BlueRule[]
   /** Which project a website is made from, as the owner confirmed it (main/blue/fix.ts). */
   sites?: BlueSite[]
+  proofs?: BlueProof[]
   /** The owner said yes three times to the same narrow thing: may it stop asking? */
   offers: BlueRuleOffer[]
   schedules: BlueSchedule[]
@@ -316,6 +317,8 @@ export interface BlueState {
 }
 export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
+/** The test the owner allowed for a project. project: the git folder its work trees share. */
+export interface BlueProof { project: string; folder: string; command: string }
 export interface BlueSite { domain: string; name: string; folder: string; /** owner/name on github.com */ repo: string }
 export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string; ownTree?: true }
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
@@ -584,6 +587,7 @@ export interface WorkspaceApi {
     ruleAnswer(offerId: string, yes: boolean): Promise<void>
     ruleRemove(id: string): Promise<void>
     siteRemove(domain: string): Promise<void>
+    proofRemove(project: string): Promise<void>
     scheduleAdd(input: BlueScheduleInput): Promise<void>
     scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
     scheduleTurn(id: string, on: boolean): Promise<void>
