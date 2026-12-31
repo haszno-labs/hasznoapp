@@ -13,6 +13,7 @@ import { RUNNING_MAX } from './limits'
 import { MAX_WORKERS, parseSaved } from './logic'
 import { createOwner } from './owner'
 import { phoneView } from './phone'
+import { because } from './sent'
 import { createPlan } from './plan'
 import { agent, mockClock, rig, skip, tick, until, type Rig } from './rig.test'
 
@@ -181,9 +182,25 @@ test('without room nothing new starts: start_machine says why, a plan step waits
   await until(t, () => opened(r).length === 2, 30_000)
 }))
 
+test('a late memory refusal leaves a plan step waiting for the next check', { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  r.knobs.unopened = because('room', new Error('Kevés a szabad memória.'))
+  await approve(t, r, [step('Egy', path.join(r.box, 'x')), step('Kettő', path.join(r.box, 'y'))])
+  assert.deepEqual(await states(r), ['waiting', 'waiting'])
+  assert.match((await r.state()).limit!, /memória/)
+  delete r.knobs.unopened
+  await until(t, async () => (await states(r))?.every((s) => s === 'working') === true, 30_000)
+}))
+
 test('eight workers at most, none without room, and the phone\'s state takes them all', { skip }, (t) => rig(t, false, async (r) => {
   const start = async (n: number): Promise<string> => (await r.tool('start_agent', { name: `Oldal ${n}`, page: `oldal-${n}`, task: 'x' })).content[0]!.text!
+  r.knobs.free = 0
+  assert.match(await start(1), /Not enough memory/)
+  assert.match((await r.state()).limit!, /memória/)
+  r.knobs.free = 2 * 1024 ** 3
   assert.match(await start(1), /^Started/)
+  assert.match(await start(2), /Not enough memory/)
+  assert.match((await r.state()).limit!, /egyszerre csak egy/)
   r.knobs.free = 0
   assert.match(await start(2), /Not enough memory/)
   r.knobs.free = null

@@ -68,6 +68,7 @@ async function setUp(free: boolean, o: Options) {
   const tmux = path.join(box, 'tmux')
   writeFileSync(tmux, `#!/bin/sh
 case "$*" in
+  *split-window*'/usr/bin/env -i'*) echo '%99' ;;
   *new-session*|*split-window*)
     for last; do :; done
     echo "\${last%/*}" > '${box}/dir'

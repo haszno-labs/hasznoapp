@@ -7,8 +7,9 @@ import { after, test } from 'node:test'
 import type { BlueAgent, BlueState, WorkspaceMainContext } from '../../types'
 import { ok, openGate, parseRpc, refused, type ToolResult } from './gate'
 import { installBlue, teamEnv } from './index'
+import { createPanels } from './tmux'
 import { brainFlags } from '../../brain'
-import { MACHINE_MESSAGES_MAX, tooManyToMachine, cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, promptHooks, TOOLS_READY, reportText } from './logic'
+import { MACHINE_MESSAGES_MAX, tooManyToMachine, cleanName, cleanText, dayOf, dueToday, fromOther, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, launchScript, layoutFor, parsePanes, noFiles, outsideAddress, ownerAddresses, parseSaved, promptHook, promptHooks, TOOLS_READY, reportText } from './logic'
 
 const WORKER = { id: 'w-1', page: 'rolunk' }
 const batch = (...ops: unknown[]) => guardCall(WORKER, null, 'haszno_webshop_page_batch', { ops })
@@ -134,6 +135,16 @@ test('the gate knows who speaks', async () => {
   } finally { gate.close() }
 })
 
+test('equal rows on the left, full height terminal on the right, balanced columns for large teams', () => {
+  const body = (n: number, owner = true): string => layoutFor(201, 47, n, owner).slice(5)
+  assert.equal(body(1), '201x47,0,0{130x47,0,0,0,70x47,131,0,1}')
+  assert.equal(body(4), '201x47,0,0{130x47,0,0[130x11,0,0,0,130x11,0,12,1,130x11,0,24,2,130x11,0,36,3],70x47,131,0,4}')
+  assert.equal(body(2, false), '201x47,0,0[201x23,0,0,0,201x23,0,24,1]')
+  assert.equal(body(9).match(/x15,\d+,\d+,\d+/g)?.length, 9)
+  assert.ok(body(9).endsWith('70x47,131,0,9}'))
+  assert.deepEqual([...parsePanes('%0 0 \n%2 1 \n%1 0 1\n')], [['%0', false], ['%2', true]])
+})
+
 const tmux = ((): string | null => {
   if (process.platform === 'win32') return null
   try { return execFileSync('sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim() || null } catch { return null }
@@ -203,7 +214,25 @@ test('one run from goal to summary in real tmux panels', { skip: tmux ? false : 
     assert.equal((await use('BLUE', 'start_agent', { name: 'Másik', page: 'home', task: 'x' })).isError, true)
     await use('BLUE', 'start_agent', { name: 'Rólunk', page: 'rolunk', task: 'x' })
     assert.deepEqual(await toolsOf('Főoldal'), ['look_at_page', 'check_in_browser', 'report', 'haszno_webshop_page_batch'])
-    assert.equal(onTmux('list-panes', '-s', '-t', '=blue').trim().split('\n').length, 3)
+    const rows = (): string[] => onTmux('list-panes', '-t', '=blue:0', '-F', '#{pane_id} #{pane_left} #{@haszno_owner}').trim().split('\n')
+    assert.equal(rows().length, 4)
+    assert.match(rows()[3]!, /^%\d+ 130 1$/)
+    const terminal = rows()[3]!.split(' ')[0]!
+    const reconnected = createPanels(tmux!, teamEnv(process.env), socket)
+    const agents = await reconnected.list()
+    assert.equal(agents.size, 3)
+    assert.equal(agents.has(terminal), false)
+    await assert.rejects(reconnected.read(terminal, 10), /Private terminal/)
+    await assert.rejects(reconnected.type(terminal, 'ignored'), /Private terminal/)
+    await assert.rejects(reconnected.again(terminal, { cwd: box, script: claude }), /Private terminal/)
+    await reconnected.close(terminal)
+    assert.equal(rows().length, 4)
+    onTmux('kill-pane', '-t', terminal)
+    const extra = await reconnected.add({ cwd: box, name: 'extra', script: claude })
+    assert.equal(rows().length, 4)
+    assert.equal((await reconnected.list()).size, 4)
+    await reconnected.close(extra)
+    assert.equal(rows().length, 3)
 
     // A worker: its own page passes; a foreign widget and BLUE's tools do not.
     assert.equal((await use('Főoldal', 'start_agent', { name: 'x', page: 'x', task: 'x' })).isError, true)

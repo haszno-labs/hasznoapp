@@ -1,4 +1,5 @@
 // The team's panels: one tmux session on our own server (`tmux -L haszno-blue`), so the owner can also attach from any terminal.
+import { userInfo } from 'node:os'
 import { spawn } from 'node:child_process'
 import { layoutFor, parsePanes, TMUX_SOCKET } from './logic'
 import { cannotType, inputText, standing } from './machine'
@@ -35,6 +36,11 @@ export interface Panels {
 export class Unanswered extends Error {}
 
 export function createPanels(tmux: string, env: Record<string, string>, socket = TMUX_SOCKET): Panels {
+  const agents = new Set<string>()
+  function agent(pane: string): string {
+    if (!agents.has(pane)) throw new Error('Private terminal')
+    return pane
+  }
   function run(args: string[], input?: string, startsServer = false): Promise<string> {
     return new Promise((resolve, reject) => {
       const own = ['-u', '-L', socket, ...args]
@@ -50,10 +56,20 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
   }
   const label = (pane: string, name: string): Promise<string> => run(['set-option', '-p', '-t', pane, '@haszno_name', name])
   async function arrange(): Promise<void> {
-    await run(['select-layout', '-t', `=${SESSION}:`, layoutFor((await list()).size)])
+    const out = await run(['list-panes', '-t', `=${SESSION}:0`, '-F', '#{window_width} #{window_height} #{pane_id} #{@haszno_owner}'])
+    const lines = out.trim().split('\n')
+    const [width, height] = lines[0]!.split(' ').map(Number)
+    if (!width || !height || lines.length < 2) return
+    const terminal = lines.at(-1)!.endsWith(' 1')
+    await run(['select-layout', '-t', `=${SESSION}:0`, layoutFor(width, height, lines.length - Number(terminal), terminal)])
   }
   async function list(): Promise<Map<string, boolean>> {
-    try { return parsePanes(await run(['list-panes', '-s', '-t', `=${SESSION}`, '-F', '#{pane_id} #{pane_dead}'])) } catch (err) {
+    try {
+      const out = await run(['list-panes', '-t', `=${SESSION}:0`, '-F', '#{?@haszno_owner,,#{pane_id} #{pane_dead}}'])
+      const found = parsePanes(out)
+      for (const pane of found.keys()) agents.add(pane)
+      return found
+    } catch (err) {
       // A slow machine is no reason to give the team up; only a missing session is.
       if (err instanceof Error && /no server running|can't find session|error connecting/i.test(err.message)) return new Map()
       throw err
@@ -88,17 +104,36 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
     async open({ conf, cwd, script, name }) {
       const pane = paneOf(await run(['-f', conf, 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', SESSION, '-n', 'csapat', '-x', '200', '-y', '50', '-c', cwd, 'sh', script], undefined, true))
       await label(pane, name)
+      const shell = userInfo().shell || env.SHELL || '/bin/sh'
+      const keep = ['HOME', 'USER', 'LOGNAME', 'PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS']
+      const login = keep.flatMap((k) => env[k] ? [`${k}=${env[k]}`] : [])
+      const terminal = paneOf(await run(['split-window', '-d', '-h', '-l', '35%', '-P', '-F', '#{pane_id}', '-t', pane, '-c', cwd,
+        '/usr/bin/env', '-i', ...login, 'TERM=tmux-256color', `SHELL=${shell}`, shell, '-l']))
+      await run(['set-option', '-p', '-t', terminal, '@haszno_owner', '1', ';',
+        'set-option', '-p', '-t', terminal, 'remain-on-exit', 'off', ';',
+        'set-option', '-p', '-t', terminal, '@haszno_name', 'Terminál'])
+      agents.clear()
+      agents.add(pane)
       return pane
     },
     async add({ cwd, script, name }) {
-      const pane = paneOf(await run(['split-window', '-d', '-P', '-F', '#{pane_id}', '-t', `=${SESSION}:`, '-c', cwd, 'sh', script]))
-      await label(pane, name)
-      await arrange()
+      const last = [...(await list()).keys()].at(-1)
+      if (!last) throw new Error('No team pane')
+      const pane = paneOf(await run(['split-window', '-d', '-v', '-P', '-F', '#{pane_id}', '-t', last, '-c', cwd, 'sh', script]))
+      try {
+        await label(pane, name)
+        await arrange()
+        agents.add(pane)
+      } catch (err) {
+        await run(['kill-pane', '-t', pane]).catch(() => undefined)
+        throw err
+      }
       return pane
     },
-    again: async (pane, { cwd, script }) => { await run(['respawn-pane', '-k', '-t', pane, '-c', cwd, 'sh', script]) },
+    again: async (pane, { cwd, script }) => { await run(['respawn-pane', '-k', '-t', agent(pane), '-c', cwd, 'sh', script]) },
     list,
     type: (pane, text, sending) => inTurn(pane, async () => {
+      agent(pane)
       const buffer = `haszno-${++buffers}`
       await run(['load-buffer', '-b', buffer, '-'], text)
       await leaveScrollback(pane)
@@ -117,6 +152,7 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       await run(['send-keys', '-t', pane, 'Enter'])
     }),
     command: (pane, text, may) => inTurn(pane, async () => {
+      if (!agents.has(pane)) return false
       const screen = (): Promise<string> => run(['capture-pane', '-p', '-e', '-t', pane])
       const stands = async (): Promise<string> => standing(inputText('claude', await screen().catch(() => '')) ?? '', text)
       // Left there it would swallow the next message as its own argument. A letter typed behind it just now goes with it.
@@ -146,21 +182,24 @@ export function createPanels(tmux: string, env: Record<string, string>, socket =
       throw new Error(`tmux: the panel did not take ${text}`)
     }),
     press: (pane, key) => inTurn(pane, async () => {
+      agent(pane)
       await leaveScrollback(pane)
       await run(['send-keys', '-t', pane, key])
     }),
-    read: async (pane, lines) => (await run(['capture-pane', '-p', '-J', '-S', `-${lines}`, '-t', pane])).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-lines).join('\n'),
+    read: async (pane, lines) => (await run(['capture-pane', '-p', '-J', '-S', `-${lines}`, '-t', agent(pane)])).split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-lines).join('\n'),
     async show(pane, zoom) {
+      agent(pane)
       const zoomed = (await run(['display-message', '-p', '-t', pane, '#{window_zoomed_flag}'])).trim() === '1'
       if (zoomed) await run(['resize-pane', '-Z', '-t', pane])
       await run(['select-pane', '-t', pane])
       if (zoom) await run(['resize-pane', '-Z', '-t', pane])
     },
     async close(pane) {
+      if (!agents.delete(pane)) return
       await run(['kill-pane', '-t', pane]).catch(() => undefined)
       await arrange().catch(() => undefined)
     },
-    end: async () => { await run(['kill-session', '-t', `=${SESSION}`]).catch(() => undefined) }
+    end: async () => { agents.clear(); await run(['kill-session', '-t', `=${SESSION}`]).catch(() => undefined) }
   }
 }
 
