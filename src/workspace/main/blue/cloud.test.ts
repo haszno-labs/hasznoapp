@@ -81,6 +81,43 @@ async function going(s: ReturnType<typeof stage>, n: number): Promise<Clouds> {
   return clouds
 }
 
+test('a recovered spawn keeps the approved brief and records just one session', async (t) => {
+  const attempts: string[][] = []
+  const s = stage(t, { spawn: async (_file, args) => {
+    attempts.push(args)
+    if (attempts.length === 1) throw Object.assign(new Error(), { code: 'EAGAIN' })
+    return { onData: (fn) => fn(LINK(1)), onExit: (fn) => fn(0), kill: () => undefined }
+  } })
+  const clouds = s.make()
+  clouds.start('run1', asked(1), await clouds.look('/tmp/bolt'))
+  await settle()
+  await s.tick(60_000)
+  await s.tick(60_000)
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(attempts[0], attempts[1])
+  assert.deepEqual(clouds.list().map((a) => a.session), ['session_01Abc'])
+})
+
+test('only pre-spawn resource exhaustion retries once, and only while permission still holds', async (t) => {
+  for (const reason of ['EAGAIN', 'EMFILE', 'EACCES', 'revoked']) {
+    let attempts = 0, closed = false
+    const s = stage(t, {
+      closed: () => closed ? 'Leállítva' : null,
+      spawn: async () => { attempts++; throw Object.assign(new Error(), { code: reason === 'revoked' ? 'EAGAIN' : reason }) }
+    })
+    const clouds = s.make()
+    clouds.start('run1', asked(1), await clouds.look('/tmp/bolt'))
+    await settle()
+    assert.equal(clouds.list()[0]!.state, reason === 'EACCES' ? 'failed' : 'queued')
+    closed = reason === 'revoked'
+    await s.tick(60_000)
+    await s.tick(60_000)
+    assert.equal(attempts, reason === 'EACCES' || closed ? 1 : 2)
+    assert.equal(clouds.list()[0]!.state, 'failed')
+    assert.equal(s.ended.length, 1)
+  }
+})
+
 test('what may be asked for: any number of agents, each with its own name and a whole task', () => {
   assert.equal(asked(40).agents.length, 40)
   assert.deepEqual([asked(1).model, asked(1, { model: 'opus' }).model], ['sonnet', 'opus'])
@@ -280,6 +317,67 @@ function signIn(r: Rig, yes: boolean): void {
   writeFileSync(r.knobs.claude, `#!/bin/sh\necho '{"loggedIn":${yes}}'\n`)
   chmodSync(r.knobs.claude, 0o755)
 }
+
+for (const revoke of [false, true]) test(`memory returns before launch, Autopilot revoked: ${revoke}`, { skip }, (t) => {
+  let samples = 0, checking = false
+  let second = async () => {}
+  return app(t, async (r, s) => {
+    await r.call('blue.machineTerminal', true)
+    await r.call('blue.machineAuto', true)
+    second = async () => { if (revoke) await r.call('blue.machineAuto', false) }
+    checking = true
+    await r.tool('start_machine', { kind: 'claude', folder: ASK.folder, name: 'Kosár', task: 'Nézd át a kosarat' })
+    assert.ok(samples >= 2)
+    assert.equal(s.started.length, 0)
+    const asks = await r.asks()
+    if (revoke) assert.deepEqual([asks.length, r.did('open').length], [0, 0])
+    else {
+      if (asks.length) {
+        assert.equal(asks[0]!.action, 'start')
+        await r.call('blue.answer', asks[0]!.id, true)
+      }
+      await until(t, () => r.did('open').length === 1)
+    }
+  }, true, { freeMemory: async () => {
+    if (!checking) return null
+    if (++samples === 1) return 0
+    if (samples === 2) await second()
+    return 16 * 1024 ** 3
+  } })
+})
+
+test('Autopilot checks memory again and offers a single cloud decision before any local start', { skip }, (t) => {
+  let samples = 0
+  return app(t, async (r, s) => {
+    await r.call('blue.machineTerminal', true)
+    await r.call('blue.machineAuto', true)
+    const start = { kind: 'claude', folder: ASK.folder, name: 'Kosár', task: 'Nézd át a kosarat' }
+    samples = 0
+    await r.tool('start_machine', start)
+    assert.ok(samples >= 2)
+    const asks = await r.asks()
+    assert.equal(asks.length, 1)
+    const [ask] = asks
+    assert.equal(ask?.action, 'cloud')
+    assert.equal(ask!.details.at(-1)?.value, start.task)
+    assert.equal(s.started.length, 0)
+    await r.call('blue.answer', ask!.id, false)
+    for (const extra of [{ kind: 'codex' }, { ownTree: false }, { view: 'blue' }]) {
+      await r.tool('start_machine', { ...start, ...extra })
+      assert.equal((await r.asks()).length, 0)
+      assert.equal(r.did('open').length, 0)
+      assert.equal(s.started.length, 0)
+    }
+    await r.tool('start_machine', start)
+    const pending = await r.asks()
+    assert.equal(pending.length, 1)
+    const [approved] = pending
+    assert.equal(approved?.action, 'cloud')
+    await r.call('blue.answer', approved!.id, true)
+    await until(t, () => s.started.length === 1)
+    assert.equal(r.did('open').length, 0)
+  }, true, { freeMemory: () => { samples++; return 0 } })
+})
 
 test('the owner is always asked once, with every whole task; then they start, are listed, and each report is told once, as data', { skip }, (t) => app(t, async (r, s) => {
   const said = await r.tool('start_cloud_agents', ASK)

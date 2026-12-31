@@ -8,7 +8,7 @@ import type { ProviderUsage, UsageProvider } from '../../types'
 export type Program = 'claude' | 'codex' | 'worker'
 /** hard: needs judgement. mechanical: simple, repetitive, easy to check. */
 export type TaskKind = 'hard' | 'mechanical'
-export interface MayStart { ok: boolean; /** Only the plan is used up: an agent on another plan may still start. */ plan?: true; /** For the owner. */ reason: string; /** For BLUE. */ told: string; /** For BLUE, when the plan is used up: another Claude account that has room. */ elsewhere?: string }
+export interface MayStart { ok: boolean; memory?: true; /** Only the plan is used up: an agent on another plan may still start. */ plan?: true; /** For the owner. */ reason: string; /** For BLUE. */ told: string; /** For BLUE, when the plan is used up: another Claude account that has room. */ elsewhere?: string }
 export interface Advice { program: Program; /** Another Claude account than the default one. */ account?: string; /** For the owner. */ reason: string; /** For BLUE. */ told: string }
 
 export const AGENT_BYTES = 700 * 1024 ** 2
@@ -154,7 +154,7 @@ export function createLimits(deps: LimitsDeps): Limits {
     const short = await lacks(pending)
     if (!open && short) {
       const { bytes, need } = short
-      return no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`)
+      return { ...no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`), memory: true }
     }
     if (program !== 'worker') {
       const usage = account ? (await figure(async () => deps.accounts?.()))?.find((a) => a.name === account)?.usage : (await figure(() => deps.usage(own)))?.find((u) => u.provider === program)

@@ -172,7 +172,8 @@ function parse(v: unknown): CloudAgent[] {
 export function createClouds(deps: CloudDeps): Clouds {
   let all = parse(readJson(deps.file, 16_000_000))
   /** What those in line will be given; gone with the app, like the yes to it. */
-  const briefs = new Map<string, string>()
+  type Pending = { text: string; retried?: boolean }
+  const briefs = new Map<string, Pending>()
   const starting = new Map<string, CloudPty | null>()
   /** The commit of a branch that was read already. */
   const heads = new Map<string, string>()
@@ -206,12 +207,23 @@ export function createClouds(deps: CloudDeps): Clouds {
   // ── Starting ──────────────────────────────────────────────────────────────
 
   /** One `claude --cloud`, until it has given the link of its session. later: the program itself has no room now. */
-  async function begin(a: CloudAgent, brief: string): Promise<{ session: string } | { why: string } | 'later'> {
+  async function begin(a: CloudAgent, brief: Pending): Promise<{ session: string } | { why: string } | 'later'> {
     const claude = await deps.claude()
     if (!claude) return { why: 'A Claude Code nincs telepítve ezen a gépen.' }
     // Its arguments would go through a shell there.
     if (/\.(?:cmd|bat)$/i.test(claude)) return { why: 'Ezen a gépen a Claude Code nem indítható biztonságosan a felhőbe.' }
-    const pty = await deps.spawn(claude, ['--model', a.model, '--cloud', brief, '--name', `${a.repo.split('/')[1]} - ${a.name}`], { cwd: a.folder, env: deps.env(a.account) })
+    if (left) return 'later'
+    const closed = deps.closed()
+    if (closed) return { why: closed }
+    let pty: CloudPty
+    try {
+      pty = await deps.spawn(claude, ['--model', a.model, '--cloud', brief.text, '--name', `${a.repo.split('/')[1]} - ${a.name}`], { cwd: a.folder, env: deps.env(a.account) })
+    } catch (err) {
+      // Only before a process exists. A timeout or missing link is not evidence that the remote job failed.
+      if (brief.retried || !isObject(err) || (err.code !== 'EAGAIN' && err.code !== 'EMFILE')) throw err
+      brief.retried = true
+      return 'later'
+    }
     if (left) { pty.kill(); return 'later' }
     starting.set(a.id, pty)
     return new Promise((done) => {
@@ -348,7 +360,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     start(run, ask, place, account) {
       for (const { name, task } of ask.agents) {
         const id = randomBytes(10).toString('hex')
-        briefs.set(id, cloudBrief(id, place.base, place.main, task))
+        briefs.set(id, { text: cloudBrief(id, place.base, place.main, task) })
         all = [...all, { id, run, name, title: ask.title, model: ask.model, folder: place.folder, repo: place.repo, base: place.base, ...(account ? { account } : {}), state: 'queued', startedAt: at() }]
       }
       save()

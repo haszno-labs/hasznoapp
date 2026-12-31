@@ -1,4 +1,4 @@
-// The three levels: which switches they set, that more takes a second yes and less is at once, and, tool by tool and card by card,
+// The levels: which switches they set, that more takes a second yes and less is at once, and, tool by tool and card by card,
 // that what is always asked is asked on every one of them.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -23,7 +23,7 @@ const KEYS = Object.keys(LEVEL_SWITCHES.ask) as (keyof Switches)[]
 const STATES = Array.from({ length: 2 ** KEYS.length }, (_, n) => Object.fromEntries(KEYS.map((k, i) => [k, !!(n >> i & 1)])) as unknown as Switches)
 
 test('a level is what the switches say, everything else is „Egyéni”, and each switch is named before it is set', () => {
-  assert.deepEqual(STATES.filter((s) => levelOf(s) !== null).length, 3)
+  assert.deepEqual(STATES.filter((s) => levelOf(s) !== null).length, 4)
   for (const s of STATES) for (const level of LEVELS) {
     const rows = rowsOf(s, level), next = LEVEL_SWITCHES[level]
     assert.deepEqual([rows.length, rows.every((r) => r.on === next[r.key] && r.changes === (s[r.key] !== r.on) && r.name && r.text)], [KEYS.length, true])
@@ -93,6 +93,15 @@ test('every kind of card: only what can be undone may go without one, and not wi
     assert.equal(mayGoFree({ action: 'start', details: [{ label: 'Feladat', value: text }] }), false, text)
   }
 })
+
+test('Autopilot needs a second yes, leaves phone and accounts off, and can be lowered immediately', { skip }, (t) => rig(t, false, async (r) => {
+  const ask = await r.call<{ id: string }>('blue.level', 'pilot')
+  assert.equal((await r.state()).machineAuto, false)
+  await r.call('blue.levelYes', ask.id)
+  assert.deepEqual(switchesOf(await r.state()), { ...LEVEL_SWITCHES.free, machineAuto: true, machineTerminal: true })
+  assert.equal(await r.call('blue.level', 'free'), null)
+  assert.deepEqual(switchesOf(await r.state()), LEVEL_SWITCHES.free)
+}))
 
 async function level(r: Rig, to: BlueLevel): Promise<void> {
   const ask = await r.call<{ id: string } | null>('blue.level', to)
