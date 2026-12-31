@@ -28,7 +28,8 @@ test('without "free" a start waits for the yes, runs exactly what was shown, and
   void r.call('blue.answer', ask.id, true).then(() => { answered = true })
   await until(t, () => answered)
   await until(t, () => r.did('open').length === 1)
-  assert.deepEqual(r.calls, [['open', { kind: 'claude', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki a hibát' }]])
+  assert.match(ask.why, /megbízhatónak/)
+  assert.deepEqual(r.calls, [['open', { kind: 'claude', trustFolder: '/tmp/bolt', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki a hibát' }]])
   assert.equal(r.told().includes('Jóváhagyva'), false)
   release()
   await until(t, () => r.told().includes('Jóváhagyva'))
@@ -45,7 +46,7 @@ test('only an approved BLUE Code view follows the normal start, for either progr
     await r.call('blue.answer', ask.id, true)
     await until(t, () => r.told().includes(`Jóváhagyva, lefutott: Új ügynök indítása: ${start.name}`))
     const id = r.knobs.agents.find((a) => a.title === start.name)!.id
-    assert.deepEqual(r.calls.splice(0), [['open', { ...start, task: 'Javítsd ki a hibát' }], ...(view === 'blue' ? [['view', id]] : [])])
+    assert.deepEqual(r.calls.splice(0), [['open', { ...start, ...(kind === 'claude' ? { trustFolder: start.folder } : {}), task: 'Javítsd ki a hibát' }], ...(view === 'blue' ? [['view', id]] : [])])
   }
 }))
 
@@ -80,6 +81,7 @@ test('free mode acts at once, until shop data has been read', { skip }, (t) => r
   assert.equal((await r.tool('start_machine', start)).isError, undefined)
   assert.equal((await r.tool('interrupt_machine', ONE)).isError, undefined)
   assert.deepEqual([r.did('open').length, r.did('interrupt').length, (await r.asks()).length], [1, 1, 0])
+  assert.equal('trustFolder' in (r.did('open')[0][1] as object), false)
   assert.equal((await r.tool('use_haszno', { name: 'haszno_list_orders', args: {}, why: 'x' })).isError, undefined)
   await r.tool('start_machine', start)
   await r.tool('interrupt_machine', ONE)
@@ -488,7 +490,8 @@ test('one yes starts every step exactly as shown, asked even in free mode', { sk
   assert.equal((await r.tool('propose_plan', PLAN)).isError, true)
   await r.call('blue.answer', ask.id, true)
   await until(t, async () => (await states(r))?.every((s) => s === 'working') === true)
-  assert.deepEqual(r.did('open').map((c) => c[1]), SHOWN.map(({ program, ...s }) => ({ kind: program, folder: s.folder, name: s.name, task: s.task })))
+  assert.match(ask.why, /megbízhatónak/)
+  assert.deepEqual(r.did('open').map((c) => c[1]), SHOWN.map(({ program, ...s }) => ({ kind: program, ...(program === 'claude' ? { trustFolder: s.folder } : {}), folder: s.folder, name: s.name, task: s.task })))
 }))
 
 test('no starts nothing', { skip }, (t) => rig(t, false, async (r) => {

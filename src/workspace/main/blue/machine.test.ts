@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, notSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState } from './machine'
+import { agentsByProcess, cannotType, codexWords, createMachine, hideOnScreen, hideSecrets, inputText, MAX_OWN_PANELS, MIN_FREE_MEMORY, NotSure, notSure, NotTaken, PanelBusy, PanelLeft, parseBlocked, parsePrompt, parseWorkers, standing, titleState, trustKey } from './machine'
 import { whyOf } from './sent'
 import { noteProgram } from './control'
 
@@ -457,6 +457,28 @@ test('without tmux a BLUE Code view is unavailable', async () => {
   assert.equal(await m.openView!('tmux:default:%1'), false)
 })
 
+const dialog = (scope: 'folder' | 'repository', at: string) =>
+  `${'─'.repeat(40)}\n Trust this ${scope}?\n ${at}\n Files here can run code without asking. Learn more\n ❯ No, exit\n   Yes, I trust this ${scope}\n enter to confirm · esc to cancel`
+const selected = (text: string) => text.replace('❯ No', '  No').replace('  Yes,', '❯ Yes,')
+
+test('Claude trust covers only the exact consent, directory and worktree shown at launch', () => {
+  const cwd = '/home/me/work', repo = '/home/me/shop'
+  const direct = dialog('folder', cwd)
+  const tree = dialog('repository', repo + '\n Opened from ' + cwd)
+  assert.equal(trustKey(direct, cwd, cwd), 'Down')
+  assert.equal(trustKey(direct, cwd, repo), null)
+  assert.equal(trustKey(dialog('folder', cwd + ' '), cwd, cwd), null)
+  assert.equal(trustKey(tree.replace(repo, repo + ' '), cwd, repo), null)
+  assert.equal(trustKey(direct.slice(0, -6), cwd, cwd), 'drawing')
+  assert.equal(trustKey(selected(direct), cwd, cwd), 'Enter')
+  assert.equal(trustKey(tree, cwd, repo), 'Down')
+  assert.equal(trustKey(tree, cwd, cwd), null)
+  for (const screen of [tree.replace(repo, '/home/me'), tree.replace(cwd, repo), tree.replace('Learn more', 'Trust other folders too'),
+    tree.replace('Trust this repository?', ''), tree.replace('No, exit', 'No, exit\n   Yes, always')]) {
+    assert.equal(trustKey(screen, cwd, repo), null)
+  }
+})
+
 test('BLUE opens, stops, answers and closes panels only as far as it may', { skip: tmux ? false : 'no tmux here' }, async () => {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), 'hm-')))
   const sockets = path.join(box, 's')
@@ -467,7 +489,24 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const shell = program('shell', `while [ "$1" = -l ] || [ "$1" = -i ]; do shift; done\nif [ "$1" = -c ]; then PATH="${box}:/usr/bin:/bin"; export PATH; exec /bin/sh -c "$2"; fi\nexec cat`)
   // The stand-in: in a folder with a "screen" file it shows that (after the first key what "after" holds) and notes every key; with "exit" it refuses to start.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then cat screen; stty raw -echo; : > keys; if [ -f after ]; then dd bs=1 count=1 >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; if [ -f once ]; then dd bs=1 count=1 >> keys 2>/dev/null; stty sane; printf '\\033[2J\\033[H'; else cat >> keys; fi; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then
+  clearbox() { printf '\\033[2J\\033[H'; }
+  redraw() { sed "s/$/$(printf '\\r')/" after; }
+  if [ -f drawing ]; then cat drawing; sleep 0.6; clearbox; sleep 0.25; printf '${rule}${rule}\\r\\n Accessing work'; sleep 0.25; clearbox; fi
+  cat screen; stty raw -echo; : > keys
+  if [ -f after ]; then
+    n=1; [ -f arrow ] && n=3
+    dd bs=1 count=$n >> keys 2>/dev/null
+    clearbox
+    if [ -f slow ]; then sleep 0.15; printf '${rule}${rule}\\r\\n Trust this repo'; sleep 0.3; clearbox; fi
+    redraw
+  fi
+  if [ -f once ]; then
+    dd bs=1 count=1 >> keys 2>/dev/null
+    if [ -f slow ]; then clearbox; sleep 0.3; redraw; sleep 0.7; fi
+    stty sane; clearbox
+  else cat >> keys; fi
+fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
   const fcc = program('fcc-worker', `[ "$1" = status ] && echo "w-1  running  [kimi] Feladat"`)
   const env = { PATH: process.env.PATH ?? '', HOME: box, SHELL: shell }
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()
@@ -576,13 +615,58 @@ esac`)
     await assert.rejects(m.open({ ...task, folder: '~/work', profile: 'core' }), /cue is not installed/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
 
+    // The start card covered this exact folder. Claude gets one digit, then the task.
+    const trust = (dir: string) => `${rule}${rule}\n Accessing workspace:\n ${dir}\n Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`
+    const numbered = trust('/home/me/shop')
+    assert.equal(trustKey(numbered, '/home/me/shop', '/home/me/other'), null)
+    assert.equal(trustKey(numbered.replace('trust?', 'trust? And every other folder?'), '/home/me/shop', '/home/me/shop'), null)
+    assert.equal(trustKey(numbered.replace(/Quick safety check:.*\n/, ''), '/home/me/shop', '/home/me/shop'), null)
+    const approved = folder('approved', trust(path.join(box, 'approved')))
+    writeFileSync(path.join(approved, 'drawing'), trust(approved).split('   2.')[0])
+    writeFileSync(path.join(approved, 'once'), '')
+    const launch = { ...task, folder: approved, trustFolder: approved }
+    const started = await m.open(launch)
+    await until(async () => (await m.read(started.id)).includes('KAPTAM:Első feladat'))
+    assert.equal(readFileSync(path.join(approved, 'keys'), 'utf8'), '1')
+    await m.close(started.id)
+
+    const tree = folder('branch')
+    const treeQuestion = dialog('repository', approved + '\n Opened from ' + tree)
+    writeFileSync(path.join(tree, 'screen'), treeQuestion + '\n')
+    writeFileSync(path.join(tree, 'after'), selected(treeQuestion) + '\n')
+    for (const file of ['arrow', 'once', 'slow']) writeFileSync(path.join(tree, file), '')
+    const branch = await m.open({ ...launch, folder: tree, from: approved })
+    await until(async () => (await m.read(branch.id)).includes('KAPTAM:Első feladat'))
+    assert.match(readFileSync(path.join(tree, 'keys'), 'utf8'), /^\x1b[O\[]B\r$/)
+    await m.close(branch.id)
+
+    // Plain capture loses trailing spaces. Never guess which of two siblings Claude means.
+    const ambiguous = folder('ambiguous')
+    folder('ambiguous ')
+    writeFileSync(path.join(ambiguous, 'screen'), dialog('folder', ambiguous) + '\n')
+    const refused = await m.open({ ...task, folder: ambiguous, trustFolder: ambiguous }).catch((err: unknown) => err)
+    assert.ok(refused instanceof PanelLeft)
+    assert.equal(readFileSync(path.join(ambiguous, 'keys'), 'utf8'), '')
+    on('kill-pane', '-t', refused.id.split(':')[2]!)
+
+    // A changed question after Down must never receive Enter.
+    const changed = folder('changed-trust')
+    writeFileSync(path.join(changed, 'screen'), dialog('folder', changed) + '\n')
+    writeFileSync(path.join(changed, 'arrow'), '')
+    writeFileSync(path.join(changed, 'after'), selected(dialog('folder', approved)) + '\n')
+    const left = await m.open({ ...task, folder: changed, trustFolder: changed }).catch((err: unknown) => err)
+    assert.ok(left instanceof PanelLeft)
+    assert.match(readFileSync(path.join(changed, 'keys'), 'utf8'), /^\x1b[O\[]B$/)
+    on('kill-pane', '-t', left.id.split(':')[2]!)
+
     // A question or an ended program: the panel stays, and the error says what is there.
-    folder('trust', 'Do you trust this folder?\n❯ 1. Yes\n  2. No')
-    await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/)
+    folder('trust', dialog('folder', path.join(box, 'trust')))
+    await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/i)
     // With somebody to tell, it is waited for: the owner's answer goes through the usual choice, then the task goes in, once.
-    writeFileSync(path.join(folder('answered', `${rule}${rule}\n Quick safety check: do you trust this folder?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`), 'once'), '')
+    writeFileSync(path.join(folder('answered', trust(approved)), 'once'), '')
     let told = 0
-    const waits = m.open({ ...task, folder: '~/answered' }, undefined, () => { told++ })
+    // Even with a launch approval the question for another directory stays with the owner.
+    const waits = m.open({ ...launch, folder: '~/answered' }, undefined, () => { told++ })
     await until(() => told > 0)
     const trusting = (await m.waiting()).find((w) => w.kind === 'permission' && w.id.endsWith(on('list-windows', '-t', 'a', '-F', '#{pane_id} #{pane_current_path}').split('\n').find((l) => l.endsWith('/answered'))!.split(' ')[0]!))!
     const prompt = await m.prompt(trusting.id)

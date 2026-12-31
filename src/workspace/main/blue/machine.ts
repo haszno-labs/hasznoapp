@@ -56,7 +56,7 @@ export interface Machine extends Shells {
    *  agent, the `blue` command or a schedule. args as slashArgs() gives them. */
   slash(to: SlashTo, name: string, args: string, alive: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit; /** Right before the panel opens: throws when it may not any more. */ still?: () => void } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** The owner approved Claude's folder trust on this start card. */ trustFolder?: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit; /** Right before the panel opens: throws when it may not any more. */ still?: () => void } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then.
    *  At an open permission or choice it presses nothing, unless `request` is the mark of that very one: then the Escape refuses
    *  it, and this is done only when it has left the screen and the input line is there again. */
@@ -224,6 +224,35 @@ export function parsePrompt(screen: string, kind?: 'claude' | 'codex'): Prompt |
   return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
 }
 
+/** Only the complete startup dialogs, including every choice and the scope of consent. */
+// tmux 3.2a pads joined lines, while plain capture strips trailing spaces. Refuse
+// ambiguous filesystem names as well as requiring the exact pane cwd and dialog.
+function distinctPath(dir: string): boolean {
+  const name = path.basename(dir)
+  try { return !readdirSync(path.dirname(dir)).some(other => other !== name && other.trimEnd() === name) }
+  catch { return false }
+}
+const trustLines = (screen: string): string[] => screen.split('\n').filter(l => l.trim()).map(l => l.trimStart())
+export function trustKey(screen: string, cwd: string, approved: string): 'Down' | 'Enter' | '1' | 'drawing' | null {
+  const lines = trustLines(screen)
+  if (!TOP.test(lines.shift() ?? '') || [cwd, approved].some(p => !path.isAbsolute(p) || p.trimEnd() !== p || /[\r\n\t]/.test(p))) return null
+  const body = lines.join('\n')
+  const folder = `Trust this folder?\n${cwd}`
+  const repo = `Trust this repository?\n${approved}\nOpened from ${cwd}`
+  const intro = cwd !== approved ? repo : folder
+  const header = intro + '\nFiles here can run code without asking. Learn more\n'
+  const yes = intro === repo ? 'Yes, I trust this repository' : 'Yes, I trust this folder'
+  const footer = '\nenter to confirm · esc to cancel'
+  const no = header + '❯ No, exit\n' + yes + footer
+  const confirm = header + 'No, exit\n❯ ' + yes + footer
+  if (body === no) return 'Down'
+  if (body === confirm) return 'Enter'
+  if (body === header + 'No, exit\n' + yes + footer) return 'drawing'
+  const older = `Accessing workspace:\n${cwd}\nQuick safety check: Is this a project you created or one you trust?\n❯ 1. Yes, I trust this folder\n2. No, exit\nEnter to confirm · Esc to cancel`
+  if (cwd === approved && body === older) return '1'
+  return body && (no.startsWith(body) || confirm.startsWith(body) || (cwd === approved && older.startsWith(body))) ? 'drawing' : null
+}
+
 /** The two answers to what auto mode has blocked. The second presses nothing: the command stays blocked. */
 export const RUN_ONCE = '1', LEAVE_IT = '2'
 const BLOCKED_OPTIONS = [{ key: RUN_ONCE, label: 'Futtatás most, csak egyszer' }, { key: LEAVE_IT, label: 'Ne fusson le' }]
@@ -346,6 +375,60 @@ export function createMachine(deps: MachineDeps): Machine {
 
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => inTurnOf('', work)
   /** Where a new agent may work: a real folder inside the owner's home, and none of the hidden ones there (keys, settings). */
+  /** Hold the manual-answer lock. Move once, then wait for the same dialog to mark Yes. */
+  function acceptFolder(id: string, first: string, cwd: string, approved: string, alive: () => boolean): Promise<boolean> {
+    return inPanel(id, async () => {
+      const { server, pane } = split(id)
+      const read = () => tmux(server, ['capture-pane', '-p', '-t', pane])
+      // Bind the reply to the first question seen by open, before waiting for this lock.
+      const prefix = trustLines(first)[1]
+      const headings = ['Trust this folder?', 'Accessing workspace:', ...(cwd !== approved ? ['Trust this repository?'] : [])]
+      const matches = headings.filter(h => prefix && h.startsWith(prefix))
+      if (matches.length !== 1) return false
+      const heading = matches[0]
+      // For a new tree the card names both paths. Bind the first question to one of them.
+      const scope = heading === 'Trust this repository?' ? approved : cwd
+      const initial = trustKey(first, cwd, scope)
+      if (!initial || !heading) return false
+      const repainting = (lines: string[]) => !lines.length || (TOP.test(lines[0]) &&
+        (lines.length === 1 || (lines.length === 2 && heading.startsWith(lines[1]))))
+      let moved = false
+      for (const until = Date.now() + ANSWER_WAIT; Date.now() < until;) {
+        const agent = await findPanel(id)
+        if (!agent.own || agent.kind !== 'claude' || agent.folder !== cwd || await scrolling(server, pane)) return false
+        const shown = await read()
+        const lines = trustLines(shown)
+        if (repainting(lines)) {
+          await new Promise(done => setTimeout(done, 100))
+          continue
+        }
+        if (lines[1] !== heading) return false
+        const key = trustKey(shown, cwd, scope)
+        if (!key || !alive() || workFolder(cwd) !== cwd || workFolder(approved) !== approved) return false
+        // Every complete match has the same exact wording and paths. A partial redraw sends nothing.
+        if (key === 'drawing') { await new Promise(done => setTimeout(done, 100)); continue }
+        if (!distinctPath(cwd) || (approved !== cwd && !distinctPath(approved))) return false
+        if (key === 'Down' && !moved) {
+          await tmux(server, ['send-keys', '-t', pane, 'Down'])
+          moved = true
+        } else if (key === 'Enter' || key === '1') {
+          await tmux(server, ['send-keys', '-t', pane, key])
+          // Claude may keep the old question visible while it saves the answer.
+          const deadline = Date.now() + ANSWER_WAIT
+          while (alive() && Date.now() < deadline) {
+            await new Promise(done => setTimeout(done, 100))
+            const next = await read()
+            const frame = trustLines(next)
+            if (repainting(frame)) continue
+            if (frame[1] !== heading || !trustKey(next, cwd, scope)) break
+          }
+          return true
+        }
+        await new Promise(done => setTimeout(done, 100))
+      }
+      return false
+    })
+  }
   function workFolder(folder: string): string {
     try { return ownFolder(folder) } catch (err) { return as('folder')(err) }
   }
@@ -459,7 +542,7 @@ export function createMachine(deps: MachineDeps): Machine {
       }, name, args, alive, (line, rows) => lastTyped.set(`${dir} ${agent.id}`, { pid: agent.pid, line: inOneLine(line), rows }))
     })),
     folder: workFolder,
-    async open({ kind, folder, name, task, from, owners, profile, account, credit, still }, alive = () => true, asks) {
+    async open({ kind, folder, name, task, trustFolder, from, owners, profile, account, credit, still }, alive = () => true, asks) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
@@ -491,7 +574,7 @@ export function createMachine(deps: MachineDeps): Machine {
         return { server, pane }
       })
       const id = `tmux:${server}:${pane}`
-      const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', '-e', '-t', pane]).catch(() => null)
+      const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', ...(trustFolder ? [] : ['-e']), '-t', pane]).catch(() => null)
       const failed = async (why: string): Promise<Error> => {
         const shown = plain(await screen() ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-15).join('\n')
         return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideOnScreen(cleanText(shown, 4000)).slice(-700)}`, id)
@@ -512,7 +595,14 @@ export function createMachine(deps: MachineDeps): Machine {
           if (now === null) throw because('program', new PanelLeft('The new panel closed at once.', id))
           if (plain(now).includes(ENDED)) throw because('program', await failed('The program ended.'))
           const problem = cannotType(kind, now)
-          if (problem === QUESTION) await waits()
+          if (problem === QUESTION) {
+            if (trustFolder && !asked && kind === 'claude') {
+              const approved = trustFolder
+              trustFolder = undefined
+              if ((approved === cwd || from === approved) && await acceptFolder(id, now, cwd, approved, alive)) continue
+            }
+            await waits()
+          }
           if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
             try {
               await send(id, message, alive)
