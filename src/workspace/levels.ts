@@ -1,8 +1,8 @@
-// The three ready levels of what BLUE may do. A level is no setting of its own: it is a known state of the switches that are
+// The ready levels of what BLUE may do. A level is no setting of its own: it is a known state of the switches that are
 // there anyway, so an update changes nobody's, and the level shown is always what the switches say. Pure, for the app and its page.
 import type { BlueState } from './types'
 
-export const LEVELS = ['look', 'ask', 'free'] as const
+export const LEVELS = ['look', 'ask', 'free', 'pilot'] as const
 export type BlueLevel = (typeof LEVELS)[number]
 export type Switches = Pick<BlueState, 'looksOnly' | 'machine' | 'machineFree' | 'machineTerminal' | 'machineAuto' | 'machineAccounts' | 'machineAnswers' | 'machinePhone' | 'machinePhoneWords' | 'machinePhonePicks'>
 
@@ -11,18 +11,20 @@ export const LEVEL_SWITCHES: Readonly<Record<BlueLevel, Switches>> = {
   look: { ...OFF, looksOnly: true },
   // What a new user has.
   ask: OFF,
-  free: { ...OFF, machine: true, machineFree: true }
+  free: { ...OFF, machine: true, machineFree: true },
+  pilot: { ...OFF, machine: true, machineFree: true, machineAuto: true, machineTerminal: true }
 }
 export const isLevel = (v: unknown): v is BlueLevel => LEVELS.some((l) => l === v)
 const KEYS = Object.keys(OFF) as (keyof Switches)[]
 /** Null: „Egyéni”, the switches fit none. */
 export const levelOf = (s: Switches): BlueLevel | null => LEVELS.find((l) => KEYS.every((k) => s[k] === LEVEL_SWITCHES[l][k])) ?? null
 
-export const LEVEL_WORD: Record<BlueLevel, string> = { look: 'Csak néz', ask: 'Kérdez', free: 'Önálló' }
+export const LEVEL_WORD: Record<BlueLevel, string> = { look: 'Csak néz', ask: 'Kérdez', free: 'Önálló', pilot: 'Autopilot' }
 export const LEVEL_ABOUT: Record<BlueLevel, string> = {
   look: 'Megnézi a webshopodat és a Hasznót, válaszol és javasol. Semmin nem változtat.',
   ask: 'A webshopod vázlatába dolgozik a csapatával, minden máshoz az igenedet kéri. A géped többi ügynökéhez nem fér hozzá. Új felhasználónál ez van beállítva.',
-  free: 'A géped többi ügynökét is vezeti: kérdezés nélkül indít, megállít és üzen, amíg az visszavonható, és vázlat marad.'
+  free: 'A géped többi ügynökét is vezeti: kérdezés nélkül indít, megállít és üzen, amíg az visszavonható, és vázlat marad.',
+  pilot: 'Önállóan vezeti az ügynököket, és a terminálban is végrehajthat ellenőrzött parancsokat. Ha kevés a memória, újra ellenőrzi, és felajánlhatja a Claude felhőt. Oda csak a jóváhagyásoddal küld feladatot.'
 }
 export const CUSTOM_WORD = 'Egyéni'
 export const CUSTOM_ABOUT = 'A kapcsolóid most egyik szinttel sem egyeznek meg pontosan.'

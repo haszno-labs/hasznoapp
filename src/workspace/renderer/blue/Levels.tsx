@@ -1,7 +1,7 @@
 // "Mit tehet BLUE magától": three ready states of the switches below them. Every switch is shown in words before anything is set;
 // a level that lets BLUE do more takes a second yes, in a window of its own.
 import { useRef, useState } from 'react'
-import { ArrowUp, Check, Eye, MessageCircleQuestion, Minus, Settings2, Zap } from 'lucide-react'
+import { ArrowUp, Check, Eye, MessageCircleQuestion, Minus, Plane, Settings2, Zap } from 'lucide-react'
 import { ALWAYS_ASKED, CUSTOM_ABOUT, CUSTOM_WORD, LEVEL_ABOUT, LEVEL_WORD, levelOf, LEVELS, raises, rowsOf, STAYS, type BlueLevel, type LevelRow } from '../../levels'
 import type { BlueState } from '../../types'
 import { api } from '../api'
@@ -10,7 +10,7 @@ import { Tile } from './marks'
 import { Btn, type OnError } from './parts'
 import { Group } from './SettingRow'
 
-const ICON: Record<BlueLevel, typeof Eye> = { look: Eye, ask: MessageCircleQuestion, free: Zap }
+const ICON: Record<BlueLevel, typeof Eye> = { look: Eye, ask: MessageCircleQuestion, free: Zap, pilot: Plane }
 
 function Rows({ rows }: { rows: readonly LevelRow[] }) {
   return <ul className="flex flex-col gap-2">{rows.map((r) => <li key={r.key} className="flex gap-2">

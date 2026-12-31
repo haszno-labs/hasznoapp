@@ -1618,7 +1618,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const cue = profile ?? pay.cued
     /** Away from the credits the owner chose, or to an account they have not opened to BLUE: only with their yes to this very start. */
     const askAccount = pay.who === 'other' || (!!account && !anyAccount())
-    const room = await roomFor(kind, 0, false, account, pay.who === 'other')
+    const pilot = () => era === began && auto() && saved.machineFree && mayUseTerminal() && run()?.state === 'running'
+    let room = await roomFor(kind, 0, false, account, pay.who === 'other')
+    if (room.memory && pilot() && !handoff) {
+      // Only retry the preflight. No panel exists yet; a lost start response must never spawn a second worker.
+      await wait(1000)
+      if (!pilot()) return refused(GONE)
+      room = await roomFor(kind, 0, false, account, pay.who === 'other')
+      if (room.memory && pilot() && kind === 'claude' && !blueView && !named && !cue && !account &&
+          !args.file && !args.repo && !args.push && args.ownTree !== false && !stands?.dirty && !checked.warning &&
+          pays.way() === 'own' && !blocked(open())) {
+        return proposeCloud(m, { folder, title: name, agents: [{ name, task: words }] }, room.reason)
+      }
+    }
     if (!room.ok) return refused(room.elsewhere ? `${room.told} ${room.elsewhere}` : room.told)
     // A work tree of its own is shared with nobody.
     const { warning, told } = ownTree ? { warning: '', told: '' } : await crowd(m, [folder])
@@ -2288,7 +2300,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const signed = await login.status('claude', claudeEnv(account))
     return signed === null ? 'Claude Code is not installed on this computer, and it is what starts agents in the cloud. Tell the owner.' : signed ? null : 'Claude Code is not signed in on this computer, so it cannot start agents in the cloud. Tell the owner to sign in.'
   }
-  async function proposeCloud(m: Machine, args: Record<string, unknown>): Promise<ToolResult> {
+  async function proposeCloud(m: Machine, args: Record<string, unknown>, fallback?: string): Promise<ToolResult> {
     const began = era
     if (run()?.state !== 'running') return refused('This run is over.')
     if (asks.some((a) => a.kind === 'machine' && a.action === 'cloud')) return refused('The owner has agents for the cloud to decide on already. End your turn and wait.')
@@ -2304,7 +2316,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     try { at = await clouds.look(atHome(ask.folder)) } catch (err) { return refused(err instanceof Error ? err.message : 'That folder cannot be used.') }
     if (era !== began) throw new UserError(GONE)
     const n = ask.agents.length
-    const title = `${n} ügynök a Claude felhőben: ${ask.title}`
+    const title = fallback ? `Kevés a memória. Induljon a Claude felhőben? ${ask.title}` : `${n} ügynök a Claude felhőben: ${ask.title}`
     const why = `BLUE ${n > 1 ? 'ezeket az ügynököket' : 'ezt az ügynököt'} a Claude felhőben (claude.ai/code) indítaná, a Claude-előfizetésed keretéből; a gépedet nem terhelik. Csak azt látják, ami fent van a GitHubon. Mindegyik saját ágra dolgozik, azt feltölti, és pull requestet nyithat, de semmit nem olvaszt be. Az águkat és a jelentésüket mindenki látja, aki a tárolót látja.`
     const details = [{ label: 'Mappa', value: ask.folder }, { label: 'Tároló', value: `${at.repo} (${at.main})` }, { label: 'Modell', value: ask.model }, ...(account ? [{ label: ACCOUNT, value: `${account}${chosen ? ` (${chosen})` : ''}` }] : []), ...cloudDetails(ask.agents)]
     return actOut({ action: 'cloud', title, why, risk: 'normal', details }, `${title} (${at.repo}): ${ask.agents.map((a) => a.name).join(', ')}`, async (theirs, _unread, holds) => {
@@ -5568,7 +5580,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const next = LEVEL_SWITCHES[level], before = switchesNow(), more = raises(before, level)
     const entry = more ? trace.answered({ title: `BLUE szintje: ${LEVEL_WORD[level]}`, why: LEVEL_ABOUT[level], details: rowsOf(before, level).map((x) => ({ label: x.name, value: `${x.on ? 'Be' : 'Ki'}. ${x.text}` })), after: 'Ha igent mondasz, BLUE kapcsolói így állnak be.' }, true, 'computer') : undefined
     // First what stands in the state: from here on every call goes by it.
-    saved = { ...saved, looksOnly: next.looksOnly, machineAccounts: null, machineAnswers: false, machineTerminal: false, machineAuto: false, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null }
+    saved = { ...saved, looksOnly: next.looksOnly, machineAccounts: null, machineAnswers: false, machineTerminal: next.machineTerminal, machineAuto: next.machineAuto, machinePhone: null, machinePhoneWords: null, machinePhonePicks: null }
     dropAnswers()
     dropAsks((a) => a.kind === 'haszno' ? next.looksOnly : a.kind === 'machine' && a.action === 'command')
     // The switches come first, and with them a new era: stopping takes a while, and nothing may go out or start meanwhile.
