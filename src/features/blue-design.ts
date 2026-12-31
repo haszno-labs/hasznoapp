@@ -1,4 +1,4 @@
-// BLUE's look, in one place: the logo and the robot figure. The bundled files (assets/blue) are there at once; the live ones
+// BLUE's look, in one place: the logo and the figure („robot”, since 2026-12-31 the logo too). The bundled files (assets/blue) are there at once; the live ones
 // from haszno.com replace them, so that the look can be changed without a release. Fetched here, once per start, and kept in
 // the user data folder: no window's content-security policy has to let a foreign address in.
 import * as fs from 'node:fs'
