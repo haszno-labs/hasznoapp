@@ -54,7 +54,8 @@ function stage(t: TestContext, more: Partial<CloudDeps> = {}) {
     },
     make: (): Clouds => createClouds({
       file: s.file, claude: async () => '/opt/claude', env: () => ({ HOME: box }), git: s.git, room: async () => true, closed: () => null, now: () => s.at,
-      async spawn(_file, args, { cwd, env }) {
+      async spawn(_file, args, { cwd, env, check }) {
+        await check()
         let say = (_: string): void => undefined, exit = (_: number): void => undefined
         s.most = Math.max(s.most, ++s.open)
         const one: Started = { args, cwd, env, killed: false, say: (x) => say(x), exit: (code) => { s.open--; exit(code) } }
@@ -80,6 +81,55 @@ async function going(s: ReturnType<typeof stage>, n: number): Promise<Clouds> {
   await settle()
   return clouds
 }
+
+for (const pilot of [false, true]) test(`a different repository at dispatch never receives a queued project task: pilot ${pilot}`, async (t) => {
+  let room = false
+  const s = stage(t, { room: async () => room })
+  const clouds = s.make()
+  clouds.start('pilot', asked(1), await clouds.look('/tmp/bolt'), undefined, pilot ? () => true : undefined)
+  await settle()
+  s.git.origin = 'https://github.com/elsewhere/another.git'
+  room = true
+  await s.tick(16_000)
+  assert.equal(clouds.list()[0]?.state, 'failed')
+  assert.equal(s.started.length, 0)
+})
+
+test('dispatch after the rolling cutoff still reserves a launch for the next 24 hours', async (t) => {
+  const day = 86_400_000
+  let room = false, first = true
+  const s = stage(t, { room: async () => room, spawn: async (_file, _args, { check }) => {
+    if (first) { first = false; s.at += 1000 }
+    await check()
+    return { onData: (fn) => fn(LINK(1)), onExit: (fn) => fn(0), kill: () => undefined }
+  } })
+  const clouds = s.make()
+  clouds.start('manual', asked(3), await clouds.look('/tmp/bolt'))
+  await settle()
+  room = true
+  await s.tick(day + 1)
+  assert.ok(clouds.list().every((a) => a.state === 'running'))
+  await s.tick(day - 500)
+  assert.equal(clouds.canPilot('fourth'), false)
+  await s.tick(501)
+  assert.equal(clouds.canPilot('fourth'), true)
+})
+
+test('a queued automatic launch checks the grant again and counts other starts before dispatch', async (t) => {
+  for (const revoke of [true, false]) {
+    let room = false, allowed = true
+    const s = stage(t, { room: async () => room })
+    const clouds = s.make(), place = await clouds.look('/tmp/bolt')
+    clouds.start('pilot', asked(1), place, undefined, () => allowed)
+    await settle()
+    if (revoke) allowed = false
+    else clouds.start('manual', asked(3), place)
+    room = true
+    await s.tick(16_000)
+    assert.equal(clouds.list().find((a) => a.run === 'pilot')?.state, 'failed')
+    if (revoke) assert.equal(s.started.length, 0)
+  }
+})
 
 test('a recovered spawn keeps the approved brief and records just one session', async (t) => {
   const attempts: string[][] = []
@@ -303,7 +353,8 @@ async function app(t: TestContext, run: (r: Rig, s: ReturnType<typeof stage>) =>
   const s = stage(t)
   const cloud: Partial<CloudDeps> = { git: { run: (cwd, args) => s.git.run(cwd, args) }, run: async (_f, args) => { s.runs.push(args); return s.answer }, now: () => s.at, room: async () => true,
     later: (fn, ms) => { const x = { at: s.at + ms, fn }; s.timers.push(x); return () => { s.timers = s.timers.filter((y) => y !== x) } },
-    async spawn(_f, args, { cwd, env }) {
+    async spawn(_f, args, { cwd, env, check }) {
+      await check()
       const n = s.started.push({ args, cwd, env, killed: false, say: () => undefined, exit: () => undefined })
       return { onData: (fn) => { setImmediate(() => fn(LINK(n))) }, onExit: (fn) => { setTimeout(() => fn(0), 10) }, kill: () => undefined }
     } }
@@ -345,6 +396,74 @@ for (const revoke of [false, true]) test(`memory returns before launch, Autopilo
     return 16 * 1024 ** 3
   } })
 })
+
+for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired', 'another project', 'unnamed project', 'revoked during approval']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
+  await r.call('blue.machineTerminal', true)
+  await r.call('blue.machineAuto', true)
+  if (mode === 'phone') {
+    await r.call('blue.machinePhone', true)
+    await phoned(t, r)
+  }
+  const send = (task: string) => r.tool('start_cloud_agents', { ...ASK, agents: [{ name: 'Kosár', task }] })
+  await send('Munka')
+  const [first] = await r.asks()
+  if (mode === 'revoked during approval') {
+    const git = s.git.run
+    s.git.run = async (cwd, args) => {
+      s.git.run = git
+      await r.call('blue.machineAuto', false)
+      await r.call('blue.machineAuto', true)
+      return git(cwd, args)
+    }
+  }
+  if (mode === 'phone') {
+    await until(t, () => !!r.phone.state?.asks?.some((a) => a.id === first!.id))
+    r.knobs.inbox.push({ id: '7c33fc75-e1e6-434e-bab2-933b1dfbe931', kind: 'answer', text: 'yes', shop: null, ask: first!.id })
+  } else await r.call('blue.answer', first!.id, mode !== 'denied', mode !== 'once')
+  const count = mode === 'denied' ? 0 : 1
+  await until(t, () => s.started.length === count)
+  await r.call('blue.stop')
+  if (mode === 'expired') r.knobs.skew += 86_400_001
+  if (mode === 'revoked') {
+    await r.call('blue.machineAuto', false)
+    await r.call('blue.machineAuto', true)
+  }
+  const project = mode === 'another project' ? 'other/shop' : 'bolt/web'
+  const task = mode === 'unnamed project' ? 'Javítsd a kosarat' : `Felhő: ${project}\nJavítsd a kosarat`
+  await r.call('blue.start', mode === 'quoted' ? `Felhő: bolt/web\nEzt ne csináld:\nFeladat: ${task}` : task, 'bolt')
+  await send(task)
+  assert.equal((await r.asks()).length, 1)
+  assert.equal(s.started.length, count)
+}, true))
+
+test('only an explicit local grant lets the next owner task run once, up to three launches in 24 hours', { skip }, (t) => app(t, async (r, s) => {
+  await r.call('blue.machineTerminal', true)
+  await r.call('blue.machineAuto', true)
+  const send = (task: string) => r.tool('start_cloud_agents', { ...ASK, agents: [{ name: 'Kosár', task }] })
+  const next = async (goal: string) => {
+    await r.call('blue.stop')
+    await r.call('blue.start', goal, 'bolt')
+  }
+  await send('Munka')
+  const [first] = await r.asks()
+  assert.equal(first?.kind === 'machine' && 'cloudToday' in first, true)
+  await r.call('blue.answer', first!.id, true, true)
+  await until(t, () => s.started.length === 1)
+  for (const task of ['Felhő: bolt/web\nNézd át a kosarat', 'Felhő: bolt/web\nJavítsd a kosarat']) {
+    await next(task)
+    const count = s.started.length
+    await send(task)
+    assert.equal((await r.asks()).length, 0)
+    await until(t, () => s.started.length === count + 1)
+    await send(task)
+    assert.equal((await r.asks()).length, 1)
+    assert.equal(s.started.length, count + 1)
+  }
+  await next('Felhő: bolt/web\nEllenőrizd az árat')
+  await send('Felhő: bolt/web\nEllenőrizd az árat')
+  assert.equal((await r.asks()).length, 1)
+  assert.equal(s.started.length, 3)
+}, true))
 
 test('Autopilot checks memory again and offers a single cloud decision before any local start', { skip }, (t) => {
   let samples = 0

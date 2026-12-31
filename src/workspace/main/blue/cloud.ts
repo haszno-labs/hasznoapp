@@ -125,7 +125,7 @@ export interface CloudDeps {
   /** What is on its way is kept here, so that a restart of the app goes on following it. */ file: string
   claude(): Promise<string | null>
   /** The environment of a `claude` with that account. */ env(account: string | undefined): Record<string, string>
-  spawn(file: string, args: string[], o: { cwd: string; env: Record<string, string> }): Promise<CloudPty>
+  spawn(file: string, args: string[], o: { cwd: string; env: Record<string, string>; check: () => Promise<void> }): Promise<CloudPty>
   /** Runs a program to its end and gives what it wrote; throws when it failed. */ run(file: string, args: string[], o: { cwd: string; env: Record<string, string>; timeout: number }): Promise<string>
   git: Pick<SafeGit, 'run'>
   /** Memory for one more `claude`, beside so many that are just starting. */ room(starting: number): Promise<boolean>
@@ -140,7 +140,8 @@ export interface CloudPlace { folder: string; repo: string; main: string; base: 
 export interface Clouds {
   /** Where agents would begin: the newest commit of the default branch, as GitHub says now. Throws a sentence for BLUE. */
   look(folder: string): Promise<CloudPlace>
-  start(run: string, ask: CloudAsk, at: CloudPlace, account?: string): void
+  start(run: string, ask: CloudAsk, at: CloudPlace, account?: string, permitted?: () => boolean): void
+  canPilot(run: string): boolean
   /** The app has started again. */
   again(): void
   /** Stops one; for one at work that is a message to its session. Throws a sentence for the owner. */
@@ -172,7 +173,7 @@ function parse(v: unknown): CloudAgent[] {
 export function createClouds(deps: CloudDeps): Clouds {
   let all = parse(readJson(deps.file, 16_000_000))
   /** What those in line will be given; gone with the app, like the yes to it. */
-  type Pending = { text: string; retried?: boolean }
+  type Pending = { text: string; main: string; retried?: boolean; permitted?: () => boolean }
   const briefs = new Map<string, Pending>()
   const starting = new Map<string, CloudPty | null>()
   /** The commit of a branch that was read already. */
@@ -181,6 +182,10 @@ export function createClouds(deps: CloudDeps): Clouds {
   let wake: (() => void) | null = null, look: (() => void) | null = null
   const at = (): string => new Date(deps.now()).toISOString()
   const get = (id: string): CloudAgent | undefined => all.find((a) => a.id === id)
+  const reserved = () => {
+    const since = deps.now() - 86_400_000
+    return all.filter((a) => a.state === 'queued' || a.state === 'starting' || Date.parse(a.startedAt) > since).length
+  }
 
   function save(): boolean {
     const over = all.filter((a) => isOver(a) && deps.now() - Date.parse(a.endedAt ?? a.startedAt) < KEEP_MS).slice(-KEEP_MAX)
@@ -213,11 +218,19 @@ export function createClouds(deps: CloudDeps): Clouds {
     // Its arguments would go through a shell there.
     if (/\.(?:cmd|bat)$/i.test(claude)) return { why: 'Ezen a gépen a Claude Code nem indítható biztonságosan a felhőbe.' }
     if (left) return 'later'
-    const closed = deps.closed()
-    if (closed) return { why: closed }
+    const blocked = () => deps.closed() ?? (brief.permitted && (!brief.permitted() || reserved() > 3) ? 'A felhőengedély vagy az indítási keret már nem érvényes.' : null)
+    const why = blocked()
+    if (why) return { why }
+    // The native launcher may load asynchronously. Recheck after the import, not only before it.
+    const check = async () => {
+      const fresh = await api.look(a.folder)
+      if (fresh.folder !== a.folder || fresh.repo !== a.repo || fresh.main !== brief.main) throw new UserError('Megváltozott a projekt vagy az alapértelmezett ág. Ellenőrizd a tárolót, és indítsd újra a feladatot.')
+      if (fresh.base !== a.base) throw new UserError('Újabb változat került az alapértelmezett ágra. Indítsd újra a feladatot az új változattal.')
+      if (left || blocked() || get(a.id)?.state !== 'starting' || !patch(a.id, { startedAt: at() })) throw new Error('Cloud start cancelled')
+    }
     let pty: CloudPty
     try {
-      pty = await deps.spawn(claude, ['--model', a.model, '--cloud', brief.text, '--name', `${a.repo.split('/')[1]} - ${a.name}`], { cwd: a.folder, env: deps.env(a.account) })
+      pty = await deps.spawn(claude, ['--model', a.model, '--cloud', brief.text, '--name', `${a.repo.split('/')[1]} - ${a.name}`], { cwd: a.folder, env: deps.env(a.account), check })
     } catch (err) {
       // Only before a process exists. A timeout or missing link is not evidence that the remote job failed.
       if (brief.retried || !isObject(err) || (err.code !== 'EAGAIN' && err.code !== 'EMFILE')) throw err
@@ -269,7 +282,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     try {
       // On the disk first: a session that nobody knows of could not be followed or stopped.
       if (!patch(id, { state: 'starting', startedAt: at() })) return end(id, 'failed', { why: 'A gép nem tudta feljegyezni (lehet, hogy betelt a lemez), ezért nem indult el.' })
-      const got = await begin(get(id)!, brief).catch((err: unknown) => { deps.log('blue: cloud start', err); return { why: 'A Claude Code nem indult el ezen a gépen.' } })
+      const got = await begin(get(id)!, brief).catch((err: unknown) => { deps.log('blue: cloud start', err); return { why: err instanceof UserError ? err.message : 'A Claude Code nem indult el ezen a gépen.' } })
       if (left) return
       if (got === 'later') { patch(id, { state: 'queued' }); wakeLater() }
       else if ('why' in got) end(id, 'failed', { why: got.why })
@@ -343,7 +356,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     }
   }
 
-  return {
+  const api: Clouds = {
     async look(folder) {
       const config = (args: string[]): Promise<string> => deps.git.run(folder, ['config', ...args], { ok: [1] })
       const top = (await deps.git.run(folder, ['rev-parse', '--show-toplevel']).catch(() => '')).trim()
@@ -357,10 +370,14 @@ export function createClouds(deps: CloudDeps): Clouds {
       if (!main || !base) throw new Error('GitHub did not say which commit the default branch of that repository stands on. An empty repository cannot be worked on in the cloud.')
       return { folder: top, repo, main, base }
     },
-    start(run, ask, place, account) {
+    // Count even manually approved and failed launches. A queued job reserves a place synchronously.
+    canPilot(run) {
+      return !all.some((a) => a.run === run) && reserved() < 3
+    },
+    start(run, ask, place, account, permitted) {
       for (const { name, task } of ask.agents) {
         const id = randomBytes(10).toString('hex')
-        briefs.set(id, { text: cloudBrief(id, place.base, place.main, task) })
+        briefs.set(id, { text: cloudBrief(id, place.base, place.main, task), main: place.main, permitted })
         all = [...all, { id, run, name, title: ask.title, model: ask.model, folder: place.folder, repo: place.repo, base: place.base, ...(account ? { account } : {}), state: 'queued', startedAt: at() }]
       }
       save()
@@ -407,4 +424,5 @@ export function createClouds(deps: CloudDeps): Clouds {
       for (const pty of starting.values()) pty?.kill()
     }
   }
+  return api
 }
