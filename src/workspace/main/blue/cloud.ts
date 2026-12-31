@@ -223,10 +223,8 @@ export function createClouds(deps: CloudDeps): Clouds {
     if (why) return { why }
     // The native launcher may load asynchronously. Recheck after the import, not only before it.
     const check = async () => {
-      if (brief.permitted) {
-        const fresh = await api.look(a.folder)
-        if (fresh.folder !== a.folder || fresh.repo !== a.repo || fresh.main !== brief.main || fresh.base !== a.base) throw new Error('Cloud project changed')
-      }
+      const fresh = await api.look(a.folder)
+      if (fresh.folder !== a.folder || fresh.repo !== a.repo || fresh.main !== brief.main || fresh.base !== a.base) throw new Error('Cloud project changed')
       if (left || blocked() || get(a.id)?.state !== 'starting' || !patch(a.id, { startedAt: at() })) throw new Error('Cloud start cancelled')
     }
     let pty: CloudPty
