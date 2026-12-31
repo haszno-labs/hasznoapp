@@ -80,7 +80,7 @@ for (const expectChanges of [true, false]) test(`Smart Autopilot evaluates an em
 for (const fixed of [true, false]) test(`Smart Autopilot checks the same assignment after one repair, fixed: ${fixed}`, { skip }, async (t) => {
   const box = mkdtempSync(path.join(tmpdir(), 'repair-')), gh = path.join(box, 'gh')
   t.after(() => rmSync(box, { recursive: true, force: true }))
-  const jobs = [{ id: 101, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run pnpm test', conclusion: 'failure' }] }]
+  const jobs = [{ id: 101, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run pnpm test --run', conclusion: 'failure' }] }]
   writeFileSync(gh, `#!/bin/sh\nif [ "$1" = api ]; then echo '${JSON.stringify({ jobs })}'; else cat "$0.pr"; fi\n`, { mode: 0o755 })
   await rig(t, true, async (r) => {
     mockClock(t)
@@ -88,7 +88,7 @@ for (const fixed of [true, false]) test(`Smart Autopilot checks the same assignm
     await r.tool('start_machine', { ...START, folder, expectChanges: true })
     const [ask] = await r.asks()
     if (ask) await r.call('blue.answer', ask.id, true)
-    await until(t, () => opened(r).length === 1, 250)
+    await until(t, async () => opened(r).length === 1 && (await r.state()).run!.tasks?.at(-1)?.standalone === true, 250)
     const cwd = (r.did('open')[0]![1] as { folder: string }).folder
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim()
     git('config', 'remote.origin.url', 'https://github.com/acme/repair.git')
@@ -98,9 +98,10 @@ for (const fixed of [true, false]) test(`Smart Autopilot checks the same assignm
       { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/acme/repair/actions/runs/99/job/101' }
     ] }))
     allIdle(r)
-    await until(t, () => r.told().includes(REPAIR_TEXT), 10_000)
+    await until(t, () => r.told().includes('Megállt, akit követsz'), 10_000)
+    assert.ok(r.told().includes(REPAIR_TEXT), r.told())
     const task = (await r.state()).run!.tasks!.at(-1)!
-    await r.tool('message_machine', { id: task.agent, text: REPAIR_TEXT })
+    await r.tool('message_machine', { id: task.agent, text: 'Kérlek, ' + REPAIR_TEXT })
     await until(t, () => r.did('send').length === 1, 250)
     if (fixed) {
       writeFileSync(path.join(cwd, 'a.txt'), 'repaired')

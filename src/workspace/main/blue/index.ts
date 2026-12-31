@@ -2943,7 +2943,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
           watch.forget(id)
           const current = assignment(id)
           const solo = !step && current?.standalone && current.own && !isOver(current) && a?.own &&
-            current.pid !== undefined && current.pid === a.pid && a.state === 'idle' && agentTrees.has(id) && marks.has(id) && smartPilot()
+            current.pid !== undefined && current.pid === a.pid && a.state === 'idle' && marks.has(id) && smartPilot()
           if (step || solo) {
             const checked = a ? await looked(id) : null
             if (era !== began) return
@@ -2953,7 +2953,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
               line = checked?.line ?? ''
               ok = checked?.check.ok ?? null
               if (step) settle(id, a ? 'done' : 'failed', checked?.check)
-              if (solo && checked) line += repairs.after(current.id, checked)
+              if (solo && checked && agentTrees.has(id)) line += repairs.after(current.id, checked)
             }
           }
         }
@@ -2987,7 +2987,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** It has new work: followed, and in the plan it is working again. */
   function sentTo(ask: BlueMessageAsk): void {
     const taskId = assignment(ask.agent)?.id
-    if (taskId) repairs.delivered(taskId, ask.text)
+    if (taskId) repairs.delivered(taskId)
     halted.delete(ask.agent)
     if (run()?.plan?.steps.some((s) => s.agent === ask.agent && s.state === 'done')) {
       planOpen = true

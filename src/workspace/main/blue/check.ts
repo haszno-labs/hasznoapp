@@ -14,16 +14,17 @@ export * from '../../../blue-code/shared/github'
 /** Advice only. Delivery still goes through message_machine with its normal approvals. */
 export const REPAIR_TEXT = 'Csak az engedélyezett módosítás hibás ellenőrzéseit javítsd, egyszer. Ha már javítják, ne duplázd. Futtasd újra távolról, a projekt szabályai szerint. Ne gyengíts tesztet, ne egyesíts.'
 export function repairHints() {
-  const sent = new Set<string>()
+  const status = new Map<string, 'offered' | 'followed'>()
   return {
-    clear: () => sent.clear(),
-    delivered(taskId: string, text: string) {
-      if (text === REPAIR_TEXT) sent.add(taskId)
+    clear: () => status.clear(),
+    delivered(taskId: string) {
+      if (status.has(taskId)) status.set(taskId, 'followed')
     },
     after(taskId: string, result: Checked): string {
       if (!result.failedChecks) return ''
-      return sent.has(taskId)
-        ? ' A repair request was already sent. Report the outstanding failure; do not retry.'
+      if (!status.has(taskId)) status.set(taskId, 'offered')
+      return status.get(taskId) === 'followed'
+        ? ' A follow-up was already sent. Report the outstanding failure; do not retry.'
         : ` Only for an authorized code change, use message_machine once with this exact text for the same agent: "${REPAIR_TEXT}" Then verify again with check_machine.`
     }
   }
@@ -107,7 +108,7 @@ const askRun = (gh: Gh, repo: string, run: string, wanted: () => boolean): Promi
     // A deployment refusal, cancelled run or missing runner is not a failing test.
     keep(failedTests, jobKey(repo, String(j.id)), j.runner_id > 0 && j.steps.some((step) =>
       step?.conclusion === 'failure' && typeof step.name === 'string' &&
-      /^(?:run )?(?:(?:npm|pnpm|yarn|npx) (?:run )?)?(?:(?:unit|integration|e2e) )?(?:tests?|vitest|jest|pytest|typecheck|lint)$/i.test(step.name.trim())))
+      /^(?:run )?(?:(?:npm|pnpm|yarn|npx) (?:run )?)?(?:(?:unit|integration|e2e) )?(?:tests?(?::ci)?|vitest(?: run)?|jest|pytest|typecheck|lint)(?: -{1,2}[\w-]+)*$/i.test(step.name.trim())))
   }
 })
 /** Why a job never began: an unpaid bill or a limit leaves this one note. A deployment rule that said no is another matter. Only for a
