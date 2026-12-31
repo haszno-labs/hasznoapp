@@ -181,6 +181,8 @@ test('a passed check counts after a restart only for the same work tree', { skip
   writeFileSync(path.join(folder, 'a.txt'), 'egy\n')
   git(folder, 'add', '.')
   git(folder, 'commit', '-q', '-m', 'first')
+  // What the start still runs ends on the real clock: the mocked one could not clear its timers.
+  await settle()
   mockClock(t)
   await begin(t, r, [{ ...STEPS[0], folder }, { ...STEPS[1], after: undefined }, { ...STEPS[2], after: [0, 1] }], 250)
   await until(t, async () => (await states(r))?.[1] === 'working', 250)
