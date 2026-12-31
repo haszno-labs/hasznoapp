@@ -1167,7 +1167,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Goes up when everything under way on the computer is dropped: what began before stays silent. */
   let era = 0
   const retries = new Set<NodeJS.Timeout>()
-  const followed = new Map<string, { label: string; /** The label holds what that agent calls itself. */ theirs: boolean; missed: boolean; early: number; /** BLUE has heard that it asks something. */ asked?: boolean; /** …and that it seems stuck. */ stuck?: boolean }>()
+  const followed = new Map<string, { label: string; /** The label holds what that agent calls itself. */ theirs: boolean; missed: boolean; early: number; /** BLUE has heard that it asks something. */ asked?: boolean; /** …and that it seems stuck. */ stuck?: Set<string> }>()
   const watch = createWatch({ read: async (id) => (await machine()).read(id), now })
   /** The agents the owner's yes to the plan started: BLUE may message them without another one. */
   const crew = new Map<string, MachineAgent>()
@@ -2918,8 +2918,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
           const stuck = await watch.look(id, a.state, lastPlaces.places[id]?.changed)
           if (era !== began) return
           if (followed.get(id) !== f) continue
-          if (stuck && !f.stuck) {
-            f.stuck = true
+          if (stuck && !f.stuck?.has(stuck.kind)) {
+            f.stuck ??= new Set()
+            f.stuck.add(stuck.kind)
             main.notify('BLUE: elakadhatott egy ügynök', `${short(f.label, 80)}: ${stuck.text}`)
             if (f.theirs && !run()?.phone) heardOthers()
             await toldByApp(run()?.phone ? `Egy követett ügynök elakadhatott. ${stuck.line}` : `Elakadhatott, akit követsz: ${f.label}, id ${id}. ${stuck.line}`)

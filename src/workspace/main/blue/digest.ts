@@ -41,7 +41,16 @@ export function digest(facts: DigestFacts): Digest {
 
   // A draft made while nobody was there waits for the owner, also when the run did not get to its end; looked at or taken back, it is only a run.
   const unseen = (r: BlueRun): boolean => r.state !== 'running' && waitsForLook(r)
-  const done: DigestItem[] = recent.filter((x) => x.r.state === 'finished' && !unseen(x.r)).slice(0, DONE_MAX)
+  const failures = (r: BlueRun): DigestItem[] => {
+    const steps = (r.plan?.steps ?? []).filter((s) => s.state === 'failed' || s.check?.ok === false)
+    const solo = (r.tasks ?? []).filter((t) => t.own && t.kind === 'computer' && t.state === 'failed' && !steps.some((s) => s.agent === t.agent))
+    return [
+      ...steps.map((s): DigestItem => ({ id: r.id, kind: 'failed', text: `Nem sikerült egy lépés: ${quoted(s.name)} (${quoted(r.plan!.title)})` })),
+      ...solo.map((t): DigestItem => ({ id: r.id, kind: 'failed', text: `Nem sikerült a feladat: ${quoted(t.name)}` }))
+    ]
+  }
+  const failed = recent.flatMap(({ r }) => failures(r))
+  const done: DigestItem[] = recent.filter((x) => x.r.state === 'finished' && !unseen(x.r) && !failed.some((f) => f.id === x.r.id)).slice(0, DONE_MAX)
     .map(({ r }) => ({ id: r.id, kind: 'run', text: `${r.survey ? 'Körülnéztem' : 'Elkészült'}: ${quoted(r.scheduled ? runTitle(r) : r.goal)}` }))
   if (facts.orders !== undefined && Number.isInteger(facts.orders) && facts.orders > 0) done.unshift({ id: 'orders', kind: 'orders', text: `Új rendelés: ${facts.orders}` })
 
@@ -50,8 +59,7 @@ export function digest(facts: DigestFacts): Digest {
     ...recent.filter((x) => unseen(x.r)).map(({ r }): DigestItem => ({ id: r.id, kind: 'draft', text: `${r.state === 'finished' ? 'Vázlat kész, nézd át' : 'Félbemaradt vázlat, nézd át'}: ${quoted(runTitle(r))}` })),
     ...facts.asks.map((a): DigestItem => ({ id: a.id, kind: 'ask', text: `Jóváhagyásra vár: ${quoted(a.kind === 'message' ? `üzenet neki: ${a.to}` : a.title)}` })),
     ...facts.agents.map((a): DigestItem => ({ id: a.id, kind: 'agent', text: `${a.kind === 'permission' ? 'Engedélyt kér' : 'Kérdez'}: ${quoted(a.title)}` })),
-    ...recent.flatMap(({ r }) => (r.plan?.steps ?? []).filter((s) => s.state === 'failed' || s.check?.ok === false)
-      .map((s): DigestItem => ({ id: r.id, kind: 'failed', text: `Nem sikerült egy lépés: ${quoted(s.name)} (${quoted(r.plan!.title)})` })))
+    ...failed
   ]
 
   // Next: what runs by itself today, earliest first; then the suggestions, newest first.
