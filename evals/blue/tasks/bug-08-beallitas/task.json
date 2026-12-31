@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A config.mjs merge(defaults, user): ha a user csak egy beágyazott kulcsot ad meg, a többi alapérték elvész. Javítsd (beágyazott objektumok bármilyen mélyen; a tömb egyszerűen felülír)."
+}

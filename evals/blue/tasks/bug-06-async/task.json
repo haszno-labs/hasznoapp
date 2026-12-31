@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A load.mjs loadAll(ids, get) mindig üres listát ad vissza. Javítsd: az eredmények az ids sorrendjében jöjjenek."
+}

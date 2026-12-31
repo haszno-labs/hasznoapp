@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A cart.mjs total() függvénye rossz végösszeget ad, ha egy tételből több darab van. Javítsd ki."
+}

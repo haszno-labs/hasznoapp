@@ -1,0 +1,4 @@
+{
+  "category": "feature",
+  "prompt": "A cache.mjs createCache() kapjon lejáratot: createCache({ ttlMs, now }), ahol now() az aktuális idő ezredmásodpercben (alapból Date.now). Egy érték ttlMs elteltével (>=) már nincs meg: get() undefined. ttlMs nélkül nem jár le."
+}

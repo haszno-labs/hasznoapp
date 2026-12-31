@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A csv.mjs parseLine() szétvágja az idézőjeles mezőben lévő vesszőt is. Az idézőjeles mező maradjon egyben, az idézőjelek nélkül."
+}

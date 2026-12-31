@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A page.mjs page(list, n, size) függvénye az első oldalt (n = 1) rosszul adja: kihagyja az elejét. Javítsd."
+}

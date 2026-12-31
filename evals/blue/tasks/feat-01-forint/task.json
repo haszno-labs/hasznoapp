@@ -1,0 +1,4 @@
+{
+  "category": "feature",
+  "prompt": "Írj a money.mjs-be egy formatFt(n) függvényt: egész számból \"1 234 567 Ft\" alakú szöveg, sima szóközzel; a negatív szám elé mínuszjel (-) kerül."
+}
