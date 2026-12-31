@@ -1,3 +1,5 @@
+import type { LivePictures } from './types'
+
 /** All that the small window of BLUE is told: no screen text, no question, nothing that could be approved. */
 export interface MiniView {
   state: 'idle' | 'working' | 'waiting' | 'done'
@@ -9,6 +11,8 @@ export interface MiniView {
   task: string
 }
 export interface MiniApi {
+  /** BLUE's live pictures (features/blue-design.ts). */
+  art(): Promise<LivePictures>
   state(): Promise<MiniView | null>
   onState(listener: (view: MiniView) => void): () => void
   /** Brings BLUE's page in front. */

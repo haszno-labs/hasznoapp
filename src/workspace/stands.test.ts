@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BlueAgentState, BlueRun } from './types'
-import { BODY_PATHS, clothesOf, WORN_PATHS } from './renderer/blue/buddies'
+import { BACKGROUNDS, clothesOf } from './renderer/blue/buddies'
 import { currentStand, endedStand, memberStand } from './renderer/blue/stands'
 
 const at = '2026-12-28T08:00:00.000Z', now = Date.parse(at) + 3_600_000
@@ -34,12 +34,12 @@ test('the open one stands as BLUE does', () => {
   assert.equal(currentStand(starting, 'thinking').word, 'Dolgozik')
   assert.equal(currentStand(starting, 'rest').word, 'Leállt')
 })
-test('everybody has clothes of their own, and keeps them when others come', () => {
+test('everybody has a colour of their own, and keeps it when others come', () => {
   const names = ['Akció oldal', 'Főoldal', 'Bögrék oldal', 'Főoldal', 'a', 'b', 'c', 'd', 'e', 'f', 'g']
   const all = clothesOf(names)
-  assert.equal(new Set(all).size, WORN_PATHS.length)
+  assert.equal(new Set(all).size, BACKGROUNDS.length)
   assert.deepEqual(clothesOf(names.slice(0, 3)), all.slice(0, 3))
   assert.equal(clothesOf([...names, 'h']).length, 12)
-  // Every pixel has a colour.
-  assert.ok([...BODY_PATHS, ...WORN_PATHS.flat()].every((p) => p.fill && p.d))
+  // No two places look the same.
+  assert.equal(new Set(BACKGROUNDS).size, BACKGROUNDS.length)
 })

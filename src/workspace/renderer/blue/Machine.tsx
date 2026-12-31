@@ -8,6 +8,7 @@ import codexLogo from '../assets/codex.png'
 import { Segmented, cx, errorText } from '../shell/ui'
 import { useOpened } from './AgentSteps'
 import { AgentTalk, useTalk } from './AgentTalk'
+import { Consents } from './Consents'
 import { COLUMN } from './Conversation'
 import { GROUPS, PROGRAM, groupOf, metaOf, orderOf, search, stateDot, stateWord, titleOf, waitingNews } from './fleet'
 import { Flip, fadeIn, grow } from './flip'
@@ -26,9 +27,11 @@ interface Props {
   onBack: () => void
   onSettings: () => void
   onError: OnError
+  /** Claude Code in a terminal of the app, for each of these projects. */
+  onClaude: (projectIds: string[]) => void
 }
 
-export function Machine({ state, onBack, ...props }: Props) {
+export function Machine({ state, onBack, onClaude, ...props }: Props) {
   const open = !!state.machine && !!props.selected
   // The container: the list and one agent stand side by side only when both have room (980px).
   return <div className="group/machine @container flex min-h-0 flex-1 flex-col">
@@ -40,6 +43,8 @@ export function Machine({ state, onBack, ...props }: Props) {
     {/* The question itself is in the conversation, with what has to be read before a yes. */}
     {state.run && state.asks.length > 0 && <div className="flex flex-wrap items-center justify-center gap-x-3 border-b border-border bg-identity/15 px-4 py-1">
       <p role="status" className="text-identity-fg">BLUE a jóváhagyásodra vár.</p><Btn quiet onClick={onBack} className="text-foreground!">Megnézem</Btn></div>}
+    {/* With one agent open the screen is its own. */}
+    {!open && <Consents onOpen={onClaude} />}
     {state.machine ? <Fleet answers={state.answers} {...props} />
       : <div className={cx(COLUMN, 'py-8')}>
         <p className="text-muted-foreground">Itt látod a gépeden futó ügynököket, ha a beállításokban bekapcsolod az „Egész gép” elérést.</p>
@@ -48,7 +53,7 @@ export function Machine({ state, onBack, ...props }: Props) {
   </div>
 }
 
-function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'onBack' | 'onSettings'> & { answers: BlueAnswer[] }) {
+function Fleet({ answers, selected, onSelect, drafts, onError }: Omit<Props, 'state' | 'onBack' | 'onSettings' | 'onClaude'> & { answers: BlueAnswer[] }) {
   const [view, setView] = useState<BlueMachineView | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')

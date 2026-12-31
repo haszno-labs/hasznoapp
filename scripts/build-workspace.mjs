@@ -21,7 +21,7 @@ await build({
   entryPoints: { vendor: 'src/workspace/renderer/app.tsx' },
   entryNames: 'app', outdir: out, bundle: true, format: 'iife', platform: 'browser', target: 'chrome140',
   jsx: 'automatic', minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'linked',
-  assetNames: 'vendor', loader: { '.woff2': 'dataurl', '.png': 'dataurl' }
+  assetNames: 'vendor', loader: { '.woff2': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl' }
 })
 // app.css from esbuild holds only xterm's styles: keep it and append Tailwind's output.
 const { readFileSync, writeFileSync } = await import('node:fs')
@@ -38,7 +38,7 @@ await build({
 // BLUE's small window: its own page and its own, much narrower preload.
 await build({
   entryPoints: { app: 'src/workspace/renderer/mini/main.tsx' }, outdir: join(out, 'mini'), bundle: true, format: 'iife', platform: 'browser', target: 'chrome140',
-  jsx: 'automatic', minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'linked'
+  jsx: 'automatic', minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'linked', loader: { '.webp': 'dataurl' }
 })
 copyFileSync('src/workspace/renderer/mini/index.html', join(out, 'mini', 'index.html'))
 await build({

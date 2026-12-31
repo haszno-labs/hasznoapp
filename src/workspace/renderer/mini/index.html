@@ -2,7 +2,7 @@
 <html lang="hu">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>BLUE</title>
 <style>
   /* The colours of app.css, dark: this page has no style sheet of its own. */
@@ -13,7 +13,7 @@
   .body { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-app-region: no-drag; }
   .body:hover { background: #30302e; }
   .body:focus-visible { outline: 2px solid #aec8f3; outline-offset: -2px; }
-  .mark { width: 28px; height: 28px; flex: none; }
+  .mark { width: 28px; height: 28px; flex: none; object-fit: contain; }
   .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .top { display: flex; align-items: center; gap: 8px; }
   .name { font-size: 15px; font-weight: 600; }

@@ -135,6 +135,31 @@ export function Shell() {
       setPage('work')
     } catch (err) { fail(err) }
   }
+  // Claude Code asks its own questions there (sign-in, trust in the folder); the person answers them.
+  const openClaude = async (projectIds: string[]): Promise<void> => {
+    try {
+      // The saved terminals come back first.
+      await api.terminals.list()
+      const mine = (await api.projects.list()).filter((p) => projectIds.includes(p.id))
+      let first: string | null = null
+      for (const p of mine) {
+        const w = (await loadWorktrees(p)).find((x) => x.isMain)
+        if (!w) continue
+        const t = await api.terminals.create({ worktreeId: w.id, kind: 'claude', cols: 100, rows: 30 })
+        setTerminals((list) => [...list.filter((x) => x.id !== t.id), t])
+        dispatch({ type: 'open', terminal: t })
+        hideFile(w.id)
+        if (first) continue
+        first = w.id
+        focused.current = t.id
+        setSelectedId(w.id)
+        setPage('work')
+      }
+    } catch (err) { fail(err) }
+  }
+  const claudeRef = useRef(openClaude)
+  claudeRef.current = openClaude
+  const onClaude = useCallback((ids: string[]) => void claudeRef.current(ids), [])
   const closeTerminal = async (id: string): Promise<void> => {
     try {
       await api.terminals.close(id)
@@ -336,7 +361,7 @@ export function Shell() {
     <p role="status" className={frame.out ? 'pointer-events-none fixed top-12 left-1/2 z-50 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-2xl bg-popover px-4 py-3 text-sm font-medium shadow-floating motion-safe:animate-rise' : 'sr-only'}>{frame.out && 'Engedd el, és külön ablakban nyílik'}</p>
     <div className="flex min-h-0 flex-1">
       <nav aria-label="Nézetek" className={cx('flex w-11 shrink-0 flex-col items-center gap-1 bg-sidebar py-2', page !== 'blue' && 'border-r-[0.5px] border-border')}>
-        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className={cx('size-11! rounded-xl!', page === 'blue' && 'bg-group! shadow-sm')}><BlueMark className="text-identity-fg" /></IconButton>
+        <IconButton label="BLUE csapata" active={page === 'blue'} onClick={() => setPage('blue')} className={cx('size-11! rounded-xl!', page === 'blue' && 'bg-group! shadow-sm')}><BlueMark /></IconButton>
         <IconButton label="Munkaterület" active={page === 'work'} onClick={() => setPage('work')} className={cx('size-11! rounded-xl!', page === 'work' && 'chosen')}><Layers /></IconButton>
         <IconButton label="Artifactok" active={page === 'artifacts'} disabled={!project} onClick={() => setPage('artifacts')} className={cx('size-11! rounded-xl!', page === 'artifacts' && 'chosen')}><Files /></IconButton>
         <IconButton label="Versenyek" active={page === 'races'} disabled={!project} onClick={() => setPage('races')} className={cx('size-11! rounded-xl!', page === 'races' && 'chosen')}><Trophy /></IconButton>
@@ -347,7 +372,7 @@ export function Shell() {
       {left && page !== 'blue' && <div className={cx('contents', right === 'preview' && page === 'work' && 'max-[1100px]:hidden', right && page === 'work' && !!worktree && 'max-[800px]:hidden')}><Sidebar projects={projects ?? []} worktrees={worktrees} terminals={terminals} selectedId={selectedId} onSelect={select}
         onAddProject={() => void addProject()} onForgetProject={(p) => void forgetProject(p)} onCreate={(p) => setDialog({ type: 'create', project: p, name: '' })} onRemove={askRemove}>
         {!!projects?.length && <HasznoProjects {...haszno} />}</Sidebar></div>}
-      {page === 'blue' && <BluePage onShown={blueShown} />}
+      {page === 'blue' && <BluePage onShown={blueShown} onClaude={onClaude} />}
       {page === 'artifacts' && project && <ArtifactsPage projectId={project.id} />}
       {page === 'races' && project && <Races races={races} activeId={raceId} worktrees={all} terminals={terminals} version={version} onPick={setRaceId}
         onNew={() => setDialog({ type: 'race', project })} onOpen={select} onCompare={(w) => { select(w); setRight('changes') }}

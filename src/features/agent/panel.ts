@@ -6,6 +6,7 @@ import type { AppContext } from '../context'
 import { redact } from '../diagnostics-logic'
 import { parseFiles } from './attachments'
 import { chatTitle, createChats, type Chat } from './chats'
+import { livePictures } from '../blue-design'
 import { AGENT_PANEL_HTML, type AgentPanelState } from './panel-html'
 import { createPkce, exchangePairCode, isPairingPage, pairingPageUrl, parsePairLink } from './pairing'
 import { createRepos } from './repos'
@@ -706,6 +707,10 @@ export function installAgentPanel(ctx: AppContext, deps: AgentPanelDeps): {
     ready = true
     publish()
     for (const event of queued.splice(0)) wc.send('agent-panel:event', event)
+    // The page has the bundled logo; the live one takes its place.
+    void livePictures().then((live) => live['logo-128'] && !wc.isDestroyed()
+      ? wc.executeJavaScript(`for (const img of document.querySelectorAll('img.mark')) img.src = ${JSON.stringify(live['logo-128'])}`) : undefined)
+      .catch((err) => ctx.log('BLUE képe', err))
   })
   void wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(AGENT_PANEL_HTML)).catch(() => {
     if (!disposed) ctx.log('Az agent panel felülete nem töltődött be.')
