@@ -263,6 +263,15 @@ test('a damaged list is put aside, never written over, and what of it can be rea
   await s.begin('Másik feladat')
   assert.equal((await s.races.view(s.machine)).races.length, 1)
   assert.deepEqual(aside().map((f) => readFileSync(path.join(path.dirname(file), f), 'utf8')), [half, '[{"id":'])
+  // It cannot be put aside: it stays as it is, and nothing starts that could not be written down.
+  s.races.dispose()
+  s.k.at += 1
+  writeFileSync(file, '[{"x":')
+  mkdirSync(path.join(`${file}.damaged-${s.k.at}`, 'van'), { recursive: true })
+  s.races = createRaces(s.deps)
+  s.k.count = 0
+  await assert.rejects(s.begin('Harmadik feladat'), /nem sikerült félretenni/)
+  assert.equal(readFileSync(file, 'utf8'), '[{"x":')
 }))
 
 test('one fails or gets stuck: the other is still offered; both fail: nothing to choose, and both can go', { skip }, (t) => stage(t, async (s) => {

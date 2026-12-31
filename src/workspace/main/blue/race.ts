@@ -236,6 +236,7 @@ export function createRaces(deps: RaceDeps): Races {
     const project = await placeOf(projectId(card.project))
     if (card.kinds.includes('codex') && !await deps.hasCodex()) throw new UserError('A Codex közben eltűnt a gépedről, ezért nem indult el semmi. Indítsd újra a versenyt.')
     await roomForTwo(card.kinds)
+    if (locked) throw new UserError(`A versenyek listája megsérült, és nem sikerült félretenni, ezért új verseny most nem indul: ${deps.file}. Tedd arrébb ezt a fájlt, és indítsd újra az appot.`)
     const STOPPED = 'Közben kikapcsoltad a gép elérését, ezért nem indult el.'
     if (!alive()) throw new UserError(STOPPED)
     const name = workName(card.task), made: MadeTree[] = []
