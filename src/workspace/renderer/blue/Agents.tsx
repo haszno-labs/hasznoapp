@@ -3,19 +3,19 @@ import type { ReactNode } from 'react'
 import { Check, CircleAlert, CircleStop, Maximize2, MessageCircle } from 'lucide-react'
 import type { BlueAgent } from '../../types'
 import { cx } from '../shell/ui'
-import { BODY_PATHS, WORN_PATHS } from './buddies'
+import { BlueArt } from './BlueArt'
+import { BACKGROUNDS } from './buddies'
 import { Pill, RowSign } from './marks'
 import { pageName } from './model'
 import { IconBtn } from './parts'
 import { memberStand, type Stand } from './stands'
 
-/** A little b in its own clothes, as on the phone. It shuts its eyes at rest. */
-export function Buddy({ wears, asleep, className }: { wears: number; asleep: boolean; className?: string }) {
-  return <svg aria-hidden viewBox="-5 -8 24 27" shapeRendering="crispEdges" className={className}>
-    {BODY_PATHS.map((p) => <path key={p.fill} {...p} />)}
-    <path fill="#0f172a" d={asleep ? 'M4 12h2v1h-2zM8 12h2v1h-2z' : 'M5 11h1v2h-1zM8 11h1v2h-1z'} />
-    {WORN_PATHS[wears]?.map((p, i) => <path key={i} {...p} />)}
-  </svg>
+/** A member of the team: the robot on its own colour. It dims and keeps still at rest, and bobs while it works.
+ *  The square picture fits wholly inside the circle, so a ring of the colour stays around any picture. */
+export function Buddy({ wears, asleep, working }: { wears: number; asleep: boolean; working: boolean }) {
+  return <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full" style={{ background: BACKGROUNDS[wears] }}>
+    <BlueArt picture="robot-96" size={22} className={cx('size-5.5 object-contain', asleep && 'opacity-70', working && 'motion-safe:animate-mark-work')} />
+  </span>
 }
 
 export const StandPill = ({ stand, className }: { stand: Stand; className?: string }): ReactNode => stand.tone
@@ -55,7 +55,7 @@ export const zoomOf = (agent: BlueAgent, onShow: (zoom: boolean) => void): RowPr
 export function AgentRow({ agent, wears, onShow }: { agent: BlueAgent; wears: number; onShow: (zoom: boolean) => void }) {
   const page = agent.page ? pageName(agent.page) : ''
   const stand = memberStand(agent.state)
-  return <li><TalkRow mark={<Buddy wears={wears} asleep={agent.state !== 'working' && agent.state !== 'waiting'} className="size-8" />} title={agent.name} stand={stand}
+  return <li><TalkRow mark={<Buddy wears={wears} asleep={agent.state !== 'working' && agent.state !== 'waiting'} working={agent.state === 'working'} />} title={agent.name} stand={stand}
     // „Főoldal” twice tells nothing.
     note={page.toLowerCase() === agent.name.toLowerCase() ? undefined : page} hint={[agent.name, stand.word, page].filter(Boolean).join(' · ')}
     disabled={agent.state === 'stopped'} onClick={() => onShow(false)} zoom={zoomOf(agent, onShow)} /></li>

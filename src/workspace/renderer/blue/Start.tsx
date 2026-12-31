@@ -79,7 +79,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
     <div className="relative min-h-0 flex-1 overflow-y-auto">
       <div className={cx(COLUMN, 'flex flex-col gap-6 pb-16')}>
         <header className="flex flex-col items-center gap-3 pt-[4vh] text-center">
-          <BlueMark mood={moodOf(state)} className="size-12" />
+          <BlueMark mood={moodOf(state)} size={48} className="size-12" />
           <h1 className="text-xl font-semibold tracking-tight text-balance">Mit csináljon a csapat?</h1>
         </header>
         {need && <div className="rounded-2xl bg-card p-4 ring-1 ring-border">

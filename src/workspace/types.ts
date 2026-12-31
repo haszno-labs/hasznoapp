@@ -15,7 +15,13 @@ import type { BlueLevel } from './levels'
 import type { BlueSpent, RunSpent } from './spent'
 import type { Look } from './look'
 
+/** BLUE's pictures that are drawn somewhere (features/blue-design.ts). */
+export type BluePicture = 'logo-64' | 'logo-128' | 'robot-96'
+/** Only the live ones, as data: URIs; what is missing here is drawn from the bundled file. */
+export type LivePictures = Partial<Record<BluePicture, string>>
 export interface Project { id: string; name: string; path: string }
+/** What Claude Code still asks the owner about (main/consents.ts): yes or no only, nothing of the account. */
+export interface ClaudeConsents { signedIn: boolean; folders: { projectId: string; name: string; trusted: boolean }[] }
 /** A GitHub repository ("owner/name") linked to the owner's webshops in Haszno; `here`: already on this computer. */
 export interface HasznoRepo { fullName: string; here: boolean }
 export interface HasznoRepos {
@@ -646,6 +652,10 @@ export interface WorkspaceApi {
   look: { get(): Look | null; set(look: Look): Promise<void>; onChange(listener: (look: Look) => void): () => void }
   /** Opens „Mi hiányzik?”, a window of the app. */
   needs(): Promise<void>
+  /** BLUE's live pictures (features/blue-design.ts). */
+  art(): Promise<LivePictures>
+  /** null: Claude's settings cannot be read. */
+  consents(): Promise<ClaudeConsents | null>
   /** The app asks for a page of this window. */
   onPage(listener: (page: 'blue') => void): () => void
   /** The page itself goes over, with everything open in it: it is not loaded again. */

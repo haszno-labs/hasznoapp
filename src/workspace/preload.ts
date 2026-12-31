@@ -53,6 +53,8 @@ const api: WorkspaceApi = {
   },
   look: { get: () => ipcRenderer.sendSync('workspace:look.get') as Look | null, set: call('look.set'), onChange: listen('look') },
   needs: call('help.needs'),
+  art: () => ipcRenderer.invoke('blue-art'),
+  consents: call('claude.consents'),
   onPage: listen('page'),
   frame: { get: () => ipcRenderer.sendSync('workspace:frame.get') as FrameState | null ?? { where: 'window' }, onChange: listen('frame'), detach: call('frame.detach'), attach: call('frame.attach') }
 }

@@ -83,7 +83,10 @@ export function tabReducer(state: TabState, a: TabAction): TabState {
   })
   switch (a.type) {
     case 'restore': return a.terminals.reduce(add, emptyTabs)
-    case 'open': return add(state, a.terminal)
+    case 'open': {
+      const { id, worktreeId } = a.terminal, there = state.tabs[worktreeId]?.find((t) => t.terminals.some((x) => x === id))
+      return there ? { ...state, active: { ...state.active, [worktreeId]: there.id } } : add(state, a.terminal)
+    }
     case 'select': return { ...state, active: { ...state.active, [a.worktreeId]: a.tabId } }
     case 'split': {
       const list = state.tabs[a.terminal.worktreeId] ?? []

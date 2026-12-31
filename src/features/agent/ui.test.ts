@@ -184,3 +184,8 @@ test('pairFromSession asks for a write key with the session, falls back to read-
   }
   assert.equal(await pairFromSession(origin, 'host', start, ['read'], async () => Response.json({ ...token, scope: 'write' })), null)
 })
+
+test('the panel carries BLUE\'s logo as data, and its policy lets only that in', () => {
+  assert.equal(AGENT_PANEL_HTML.match(/<img class="mark" src="data:image\/webp;base64,/g)?.length, 2)
+  assert.ok(AGENT_PANEL_HTML.includes('img-src data:;'))
+})

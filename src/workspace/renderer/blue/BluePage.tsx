@@ -24,7 +24,7 @@ export type Screen = 'talk' | 'machine' | 'work' | 'timeline' | 'knowledge' | 'a
 const savedTab = (): Tab => { try { return localStorage.getItem(PANELS_KEY) === '1' ? 'panels' : 'chat' } catch { return 'chat' } }
 
 /** onShown: the first view is on the screen. memo: the projects and terminals of the workspace do not draw this page again. */
-export const BluePage = memo(function BluePage({ onShown }: { onShown: () => void }) {
+export const BluePage = memo(function BluePage({ onShown, onClaude }: { onShown: () => void; onClaude: (projectIds: string[]) => void }) {
   const [state, setState] = useState<BlueState | null>(null)
   const [error, setError] = useState('')
   const [shops, setShops] = useState<BlueShop[]>([])
@@ -135,7 +135,7 @@ export const BluePage = memo(function BluePage({ onShown }: { onShown: () => voi
       {screen === 'timeline' && state && <Timeline state={state} query={query} setQuery={setQuery} onCurrent={openCurrent} onPast={openPast} onSettings={openSettings} />}
       {screen === 'knowledge' && state && <Knowledge state={state} shops={shops} plan={plan} onSettings={openSettings} onError={fail} />}
       {screen === 'approvals' && state && <Approvals state={state} onCurrent={openCurrent} onPast={openPast} onSettings={openSettings} onError={fail} />}
-      {screen === 'machine' && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setScreen('talk')} onSettings={(at?: unknown) => openSettings(at, 'machine')} onError={fail} />}
+      {screen === 'machine' && state && <Machine state={state} selected={agent} onSelect={setAgent} drafts={drafts} onBack={() => setScreen('talk')} onSettings={(at?: unknown) => openSettings(at, 'machine')} onError={fail} onClaude={onClaude} />}
       {screen === 'work' && state && <Work state={state} work={work} onBack={() => setScreen('talk')} onSettings={(at?: unknown) => openSettings(at, 'machine')} onError={fail} />}
       {/* Only hidden under the other screens: what was typed or read there stays. */}
       <MicShown.Provider value={screen === 'talk'}><div className={screen === 'talk' ? 'contents' : 'hidden'}>

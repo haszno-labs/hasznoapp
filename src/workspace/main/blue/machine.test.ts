@@ -530,12 +530,12 @@ fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile 
     writeFileSync(conf, "set -gw window-status-format 'az enyém #W'\nset -gw window-status-current-format '#{?@haszno_blue,b,}#W'\n")
     on('-f', conf, 'new-session', '-d', '-s', 'a', '-x', '120', '-y', '30', 'cat')
     on('set-option', '-g', 'default-shell', shell)
-    const deps = { tmux, fcc, env, ownSocket: 'haszno-blue', socketDir: sockets, freeMemory: () => MIN_FREE_MEMORY }
+    const deps = { tmux, fcc, env, ownSocket: 'haszno-blue', socketDir: sockets, freeMemory: () => 2 * MIN_FREE_MEMORY }
     const m = createMachine(deps)
     const task = { kind: 'claude' as const, name: 'Új #(x)', task: 'Első\nfeladat' }
 
     for (const [bad, why] of [['/usr', /inside/], [box, /inside/], ['work', /absolute/], ['~/file', /not a folder/], ['~/nincs', /no such folder/], ['~/.ssh', /hidden/], ['~/work/.git', /hidden/], ['~/link', /is a link/]] as const) await assert.rejects(m.open({ ...task, folder: bad }), why)
-    await assert.rejects(createMachine({ ...deps, freeMemory: () => MIN_FREE_MEMORY - 1 }).open({ ...task, folder: work }), /memory/)
+    await assert.rejects(createMachine({ ...deps, freeMemory: () => MIN_FREE_MEMORY - 1 }).open({ ...task, folder: work }), /memória/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 1)
 
     const opened = await m.open({ ...task, folder: '~/work' })
@@ -552,6 +552,7 @@ fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile 
     assert.equal(status('a:0'), '')
     assert.equal(on('show-options', '-gwv', 'window-status-format'), 'az enyém #W')
 
+    await assert.rejects(createMachine({ ...deps, freeMemory: () => MIN_FREE_MEMORY }).open({ ...task, folder: work }), /egyszerre csak egy/)
     // A task that begins with a slash is words, not a command of the program.
     const slashed = await m.open({ ...task, folder: '~/work', task: '/deploy éles' })
     await until(async () => (await m.read(slashed.id)).includes('KAPTAM:Task: /deploy éles'))

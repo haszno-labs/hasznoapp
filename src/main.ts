@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, session, type Rectangle } from 'electron'
 import * as fs from 'node:fs'
 import { hostname } from 'node:os'
 import * as path from 'node:path'
@@ -7,6 +7,7 @@ import type { UpdateStatus } from './updater/types'
 import { macDownloadUrl } from './updater/mac-download'
 import { installAutoRestart, keepsOpen, takeHiddenRestart, takeWorkspaceRestart } from './features/auto-restart'
 import { canRelease, installReleaseWindow } from './features/release-window'
+import { livePictures, startBlueDesign } from './features/blue-design'
 import type { createUpdateCard as CreateUpdateCard } from './update-card'
 import { buildMenu } from './menu'
 import { attachSplash } from './splash'
@@ -997,6 +998,10 @@ if (!lockInstance()) {
     session.defaultSession.setUserAgent(desktopUserAgent(session.defaultSession.getUserAgent(), app.getVersion()))
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(isPermissionAllowed(permission)))
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => isPermissionAllowed(permission))
+
+    // BLUE's live logo and figure, for every window that draws them.
+    startBlueDesign(app.getPath('userData'))
+    ipcMain.handle('blue-art', () => livePictures())
 
     // Before the first sign-in check, so no change of the session cookie is missed.
     installSessionKeep({

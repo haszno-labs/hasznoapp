@@ -68,7 +68,10 @@ async function setUp(free: boolean, o: Options) {
   const tmux = path.join(box, 'tmux')
   writeFileSync(tmux, `#!/bin/sh
 case "$*" in
+  *split-window*'/usr/bin/env -i'*) echo '%99' ;;
   *new-session*|*split-window*)
+    # Only the owner's terminal is left (gone): its session still has the name.
+    if [ -f '${box}/gone' ]; then echo 'duplicate session: blue' >&2; exit 1; fi
     for last; do :; done
     echo "\${last%/*}" > '${box}/dir'
     [ -f '${box}/screen' ] || printf working > "\${last%/*}/activity"
@@ -77,7 +80,8 @@ case "$*" in
     for last; do :; done
     cp "$last" '${box}/again'
     printf working > "\${last%/*}/activity" ;;
-  *list-panes*) if [ -f '${box}/dead' ]; then echo '%0 1'; else printf '%%0 0\\n%%1 0\\n'; fi ;;
+  *list-panes*) if [ -f '${box}/gone' ]; then :; elif [ -f '${box}/dead' ]; then echo '%0 1'; else printf '%%0 0\\n%%1 0\\n'; fi ;;
+  *kill-session*) rm -f '${box}/gone' ;;
   *capture-pane*) echo >> '${box}/looks'; cat '${box}/screen' 2>/dev/null || : ;;
   *send-keys*)
     for last; do :; done

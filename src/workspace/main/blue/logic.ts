@@ -368,7 +368,7 @@ A question or a single action you finish yourself, without workers, a page or a 
 Website work with page content is for workers:
 1. Look first: haszno_webshop_inspect, haszno_webshop_list_pages, haszno_webshop_inspect_page.
 2. Do the shop-wide steps yourself before any worker starts: new pages (haszno_webshop_create_page), brand (haszno_webshop_set_brand), menu (haszno_webshop_update_navigation).
-3. One worker per page with start_agent, as few as the job needs, at most ${MAX_WORKERS} at once; independent ones together. When the computer has no room for another, wait for a report. You do not edit page content yourself, and you save nothing on a page a worker is on.
+3. One worker per page with start_agent, as few as the job needs, at most ${MAX_WORKERS} at once; independent ones together. When the computer has no room for another, close a worker that has reported with stop_agent, or wait for a report. You do not edit page content yourself, and you save nothing on a page a worker is on.
 4. Then end your turn. Do not poll: each report arrives here as a new message.
 5. Check a "done" page with haszno_webshop_validate, check_in_browser and look_at_page; send corrections with message_agent. If a worker is blocked, decide from the owner's goal, or ask with tell_owner.
 6. When the pages fit together (tone, colours, no contradictions), call finish_run, if no other task of the owner is open.
@@ -465,7 +465,7 @@ export const reportText = (name: string, page: string | null, status: ReportStat
 
 // ── tmux ────────────────────────────────────────────────────────────────────
 
-/** Haszno colours: teal brand on the workspace's dark surfaces. */
+/** Horizontal Alt arrows belong to page history outside macOS. Prefix + z toggles zoom. */
 export const TMUX_CONF = `set -g default-terminal "tmux-256color"
 set -ga terminal-overrides ",*256col*:Tc"
 set -g mouse on
@@ -476,7 +476,9 @@ set -g window-size latest
 set -g remain-on-exit on
 set -g allow-rename off
 set -g set-titles off
-set -g main-pane-width "42%"
+bind-key -n M-Up select-pane -U
+bind-key -n M-Down select-pane -D
+${process.platform === 'darwin' ? 'bind-key -n M-Left select-pane -L\nbind-key -n M-Right select-pane -R' : ''}
 set -g status-style "bg=#171717,fg=#acacac"
 set -g status-left "#[bg=#0f766e,fg=#ffffff,bold] BLUE #[default] "
 set -g status-left-length 20
@@ -486,13 +488,36 @@ set -g window-status-current-format ""
 set -g pane-border-status top
 set -g pane-border-lines heavy
 set -g pane-border-style "fg=#404040"
-set -g pane-active-border-style "fg=#2dd4bf"
-set -g pane-border-format " #{?pane_active,#[fg=#2dd4bf bold],#[fg=#acacac]}#{@haszno_name}#{?pane_dead, · leállt,}#[default] "
+set -g pane-active-border-style "fg=#5fafff"
+set -g pane-border-format " #{?pane_active,#[fg=#5fafff bold],#[fg=#acacac]}#{@haszno_name}#{?pane_dead, · leállt,}#[default] "
 set -g message-style "bg=#0f766e,fg=#ffffff"
 `
 
-/** BLUE on the left with up to three workers beside it; a bigger team is tiled. */
-export const layoutFor = (panes: number): string => panes <= 4 ? 'main-vertical' : 'tiled'
+/** tmux assigns leaves in pane order. The owner, when present, is always last.
+ * Sizes include the top title. Each pair of siblings shares one separator. */
+export function layoutFor(width: number, height: number, agents: number, owner: boolean): string {
+  const left = owner ? Math.round((width - 1) * 0.65) : width
+  const rows = agents <= 4 ? agents : Math.max(1, Math.min(4, Math.floor((height + 1) / 12)))
+  const columns = Math.ceil(agents / rows)
+  const edge = (i: number, size: number, count: number): number => Math.floor(i * (size + 1) / count)
+  const parts: string[] = []
+  let id = 0
+  for (let c = 0; c < columns; c++) {
+    const x = edge(c, left, columns), w = edge(c + 1, left, columns) - x - 1
+    const count = Math.ceil((agents - id) / (columns - c))
+    const cells = Array.from({ length: count }, (_, r) => {
+      const y = edge(r, height, count), h = edge(r + 1, height, count) - y - 1
+      return `${w}x${h},${x},${y},${id++}`
+    })
+    parts.push(count === 1 ? cells[0]! : `${w}x${height},${x},0[${cells.join(',')}]`)
+  }
+  if (owner) parts.push(`${width - left - 1}x${height},${left + 1},0,${id}`)
+  const body = parts.length === 1 ? parts[0]! : `${width}x${height},0,0{${parts.join(',')}}`
+  // tmux layout strings begin with a rotating 16-bit checksum.
+  let sum = 0
+  for (const ch of body) sum = ((sum >>> 1) + ((sum & 1) << 15) + ch.charCodeAt(0)) & 0xffff
+  return `${sum.toString(16).padStart(4, '0')},${body}`
+}
 
 export const quote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 

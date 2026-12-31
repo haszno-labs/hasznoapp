@@ -172,11 +172,13 @@ test('restore() brings back a closed window the owner still wants, and only that
   assert.equal(b.windows.length, 2)
 }))
 
-test('the page loads nothing from outside and its bridge has three calls', () => {
+test('the page loads nothing from outside and its bridge has four calls', () => {
   const src = path.join(__dirname, '..', '..', '..', '..', 'src', 'workspace')
   const html = readFileSync(path.join(src, 'renderer', 'mini', 'index.html'), 'utf8')
-  assert.match(html, /default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'/)
+  assert.match(html, /default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'/)
   const preload = readFileSync(path.join(src, 'mini-preload.ts'), 'utf8')
   assert.deepEqual([...new Set(preload.match(/blue-mini:\w+/g))].sort(), ['blue-mini:changed', 'blue-mini:open', 'blue-mini:state'])
+  // The fourth only hands over BLUE's pictures (features/blue-design.ts).
+  assert.deepEqual(preload.match(/ipcRenderer\.invoke\('[^']+'/g)?.sort(), ["ipcRenderer.invoke('blue-art'", "ipcRenderer.invoke('blue-mini:state'"])
   assert.doesNotMatch(preload, /workspace:/)
 })

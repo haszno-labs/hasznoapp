@@ -13,6 +13,7 @@ export interface Advice { program: Program; /** Another Claude account than the 
 
 export const AGENT_BYTES = 700 * 1024 ** 2
 export const RESERVE_BYTES = 2 * 1024 ** 3
+export const SINGLE_WORKER_BELOW = 4 * 1024 ** 3
 export const RUNNING_MAX = 12
 /** With less of the plan left an agent would stop almost at once. */
 export const MIN_LEFT_PCT = 3
@@ -22,6 +23,12 @@ export const ACCOUNT_BELOW_PCT = 20
 const NAMES: Record<UsageProvider, string> = { claude: 'Claude', codex: 'Codex' }
 
 // ── Memory ──────────────────────────────────────────────────────────────────
+
+export function memoryRefusal(bytes: number | null, busy: number): string | null {
+  if (bytes === null || bytes >= SINGLE_WORKER_BELOW) return null
+  if (bytes < RESERVE_BYTES) return 'Kevés a szabad memória. Új ügynökhöz legalább 2 GB kell.'
+  return busy > 0 ? '4 GB-nál kevesebb a szabad memória, ezért egyszerre csak egy ügynök dolgozhat. Várd meg, amíg végez.' : null
+}
 
 export function parseMeminfo(text: string): number | null {
   const m = /^MemAvailable:\s+(\d+)\s*kB/m.exec(text)
@@ -151,9 +158,11 @@ export function createLimits(deps: LimitsDeps): Limits {
     if (!open && running !== null && running >= RUNNING_MAX) {
       return no(`BLUE már ${running} ügynököt futtat, egyszerre legfeljebb ${RUNNING_MAX} futhat.`, `${running} agents you started are running already; at most ${RUNNING_MAX} at once. Wait until one has finished.`)
     }
-    const short = await lacks(pending)
-    if (!open && short) {
-      const { bytes, need } = short
+    const bytes = open ? null : await figure(free)
+    const reason = memoryRefusal(bytes, pending + (running ?? 0))
+    if (reason) return { ...no(reason, 'Not enough memory for another agent. An agent that has reported still holds its memory: close it with stop_agent, then try again. Otherwise wait for a report.'), memory: true }
+    const need = RESERVE_BYTES + (pending + 1) * AGENT_BYTES
+    if (bytes !== null && bytes >= SINGLE_WORKER_BELOW && bytes < need) {
       return { ...no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`), memory: true }
     }
     if (program !== 'worker') {

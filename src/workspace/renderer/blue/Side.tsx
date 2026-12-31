@@ -62,7 +62,7 @@ export function Side(props: Props) {
       <Full {...props} />
     </aside>
     <nav aria-label="BLUE menü" className="flex w-14 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r-[0.5px] border-border bg-sidebar py-2 lg:hidden">
-      <IconBtn label="BLUE menü megnyitása" onClick={() => setOpen(true)}><BlueMark className="size-6! text-foreground" /></IconBtn>
+      <IconBtn label="BLUE menü megnyitása" onClick={() => setOpen(true)}><BlueMark className="size-6!" /></IconBtn>
       {rail('Új beszélgetés', <Plus />, props.onNew)}
       {rail('Chat', <MessageCircle />, props.onChat, 0, props.screen === 'talk')}
       {rail('Gépem', <Monitor />, props.onMachine, waiting.length, props.screen === 'machine')}
@@ -122,7 +122,7 @@ function Full({ state, pastId, onNew, screen, onChat, onMachine, onWork, working
       </section>}
       {state.past.length > 0 && <section aria-label="Korábbiak"><h2 className="px-3 pt-4 pb-1.5 text-[calc(13px*var(--text-scale))] font-medium text-muted-foreground">Korábbiak</h2>
         <ul className="ios-list">{[...state.past].reverse().map((r) => <li key={r.id}><TalkRow title={runTitle(r)} hint={r.goal} stand={endedStand(r)} active={talk && r.id === pastId} onClick={() => onPast(r.id)}
-          end={r.scheduled ? <CalendarClock aria-hidden /> : <BlueMark className="opacity-60 grayscale" />} /></li>)}</ul>
+          end={r.scheduled ? <CalendarClock aria-hidden /> : <BlueMark className="opacity-75" />} /></li>)}</ul>
       </section>}
     </div>
     <div className="shrink-0 px-3 py-2"><div className="ios-list"><Place icon={Gear} label="Beállítások" onClick={onSettings} /></div></div>

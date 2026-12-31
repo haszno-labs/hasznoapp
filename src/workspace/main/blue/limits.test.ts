@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ProviderUsage, UsageProvider } from '../../types'
-import { AGENT_BYTES, createLimits, newestUsage, parseMeminfo, parseVmStat, planLeft, RESERVE_BYTES, RUNNING_MAX, type LimitsDeps } from './limits'
+import { createLimits, newestUsage, parseMeminfo, parseVmStat, planLeft, RESERVE_BYTES, RUNNING_MAX, type LimitsDeps } from './limits'
 
 const NOW = new Date('2026-06-10T10:00:00Z')
 const use = (provider: UsageProvider, usedPct: number | null, resetsAt: string | null = null, state: ProviderUsage['state'] = 'ok'): ProviderUsage =>
@@ -22,11 +22,20 @@ test('memory is read from meminfo and vm_stat', () => {
   assert.equal(parseVmStat('nothing'), null)
 })
 
-test('an agent needs its share on top of the reserve, pending ones too', async () => {
-  const just = RESERVE_BYTES + AGENT_BYTES
-  assert.equal((await limits({ freeMemory: () => just }).mayStart('claude')).ok, true)
-  assert.equal((await limits({ freeMemory: () => just - 1 }).mayStart('claude')).ok, false)
-  assert.equal((await limits({ freeMemory: () => just }).mayStart('worker', 1)).ok, false)
+test('2 GB admits one worker, 4 GB permits parallel work, including pending starts', async () => {
+  const low = limits({ freeMemory: () => RESERVE_BYTES })
+  assert.equal((await low.mayStart('claude')).ok, true)
+  assert.equal((await low.mayStart('worker', 1)).ok, false)
+  assert.equal((await limits({ freeMemory: () => RESERVE_BYTES - 1 }).mayStart('claude')).ok, false)
+  let free = 4 * 1024 ** 3 - 1
+  const busy = limits({ running: () => 1, freeMemory: () => free })
+  assert.match((await busy.mayStart('worker')).reason, /egyszerre csak egy/)
+  // The way out to the cloud goes by this mark.
+  assert.equal((await busy.mayStart('worker')).memory, true)
+  assert.equal((await busy.mayStart('claude', 0, true)).ok, true)
+  free++
+  assert.equal((await busy.mayStart('worker', 1)).ok, true)
+  assert.equal((await busy.mayStart('worker', 3)).ok, false)
 })
 
 test('too many running agents', async () => {
