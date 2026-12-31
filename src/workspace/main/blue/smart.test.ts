@@ -10,6 +10,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueHistoryHit, BlueMachineAsk, BlueMachineView, BluePlanStep, BlueRun, WorkspaceMainContext } from '../../types'
 import { RUNNING_MAX } from './limits'
+import { REPAIR_TEXT } from './check'
 import { MAX_WORKERS, parseSaved } from './logic'
 import { createOwner } from './owner'
 import { phoneView } from './phone'
@@ -71,8 +72,41 @@ test('Smart Autopilot checks a standalone agent before reporting completion and 
   await until(t, () => r.told().includes('Megállt, akit követsz'), 10_000)
   assert.match(r.told(), /App check: PROBLEM.*changed_files=0/)
   assert.equal((await r.state()).run!.tasks?.at(-1)?.standalone, true)
+  assert.equal((await r.state()).run!.tasks?.at(-1)?.state, 'failed')
   assert.deepEqual(opened(r), [START.name])
 }, { state: { machineTerminal: true, machineAuto: true } }))
+
+test('Smart Autopilot sends a repair to the same task and does not offer a second repair', { skip }, async (t) => {
+  const box = mkdtempSync(path.join(tmpdir(), 'repair-')), gh = path.join(box, 'gh')
+  t.after(() => rmSync(box, { recursive: true, force: true }))
+  const jobs = [{ id: 101, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run tests', conclusion: 'failure' }] }]
+  writeFileSync(gh, `#!/bin/sh\nif [ "$1" = api ]; then echo '${JSON.stringify({ jobs })}'; else cat "$0.pr"; fi\n`, { mode: 0o755 })
+  await rig(t, true, async (r) => {
+    mockClock(t)
+    const folder = repo(r, 'fix')
+    await r.tool('start_machine', { ...START, folder })
+    const [ask] = await r.asks()
+    if (ask) await r.call('blue.answer', ask.id, true)
+    await until(t, () => opened(r).length === 1, 250)
+    const cwd = (r.did('open')[0]![1] as { folder: string }).folder
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim()
+    git('config', 'remote.origin.url', 'https://github.com/acme/repair.git')
+    writeFileSync(path.join(cwd, 'a.txt'), 'fix')
+    git('commit', '-am', 'fix')
+    writeFileSync(gh + '.pr', JSON.stringify({ state: 'OPEN', headRefOid: git('rev-parse', 'HEAD'), statusCheckRollup: [
+      { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/acme/repair/actions/runs/99/job/101' }
+    ] }))
+    allIdle(r)
+    await until(t, () => r.told().includes(REPAIR_TEXT), 10_000)
+    const task = (await r.state()).run!.tasks!.at(-1)!
+    await r.tool('message_machine', { id: task.agent, text: REPAIR_TEXT })
+    await until(t, () => r.did('send').length === 1, 250)
+    allIdle(r)
+    await until(t, () => r.told().includes('do not retry'), 10_000)
+    assert.equal((await r.state()).run!.tasks!.at(-1)!.id, task.id)
+    assert.equal(r.told().split(REPAIR_TEXT).length, 2)
+  }, { gh, state: { machineTerminal: true, machineAuto: true } })
+})
 
 const free = (n: number, folder: string, more = {}) => agent(n, { state: 'idle', folder, ...more })
 test('a plan gives its steps to free panels that are open, and opens one only where none is named', { skip }, (t) => rig(t, true, async (r) => {

@@ -87,6 +87,10 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   assert.equal((await checker.check(mark)).check.ok, true)
   assert.deepEqual(asked[0], ['pr', 'view', '--repo=acme/bolt', '--json', 'headRefOid,state,statusCheckRollup', '--', 'main'])
   pr([{ status: 'COMPLETED', conclusion: 'FAILURE' }, { state: 'SUCCESS' }])
+  assert.equal((await checker.check(mark)).failedChecks, undefined)
+  answer = () => asked.at(-1)![0] === 'api'
+    ? JSON.stringify({ jobs: [{ id: 42, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run tests', conclusion: 'failure' }] }] })
+    : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 42)] })
   const failed = await checker.check(mark)
   assert.equal(failed.check.ok, false)
   assert.ok(mark)
@@ -108,7 +112,9 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   let note = 'Not allowed to deploy to production due to environment protection rules.'
   answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(3)] })
     : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 3)] })
-  assert.equal((await checker.check(mark)).check.ok, false)
+  const refused = await checker.check(mark)
+  assert.equal(refused.check.ok, false)
+  assert.equal(refused.failedChecks, undefined)
   note = 'The job was not started because recent account payments have failed.'
   answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(1)] }) : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 1)] })
   const never = await checker.check(mark)
