@@ -10,6 +10,7 @@ import { Pill, PlusMinus, RowSign, Rows } from './marks'
 import { clock } from './model'
 import { Btn, Composer, Flags, Skeleton, TopBar, type OnError } from './parts'
 import { usePoll } from './poll'
+import { Races, RaceStart } from './Race'
 import { STATE, arrange, branchOf, checksOf, countOf, filesOf, leftOver, nameOf, pullUrl, pullWords, quietOf, startedAt, uncommittedOf } from './workRows'
 
 interface Draft { project: string; kind: 'claude' | 'codex'; task: string }
@@ -93,6 +94,7 @@ function Sessions({ credits, work, onError }: { credits: boolean; work: Works; o
     <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       <div className={cx(COLUMN, '@container pt-5 pb-10')}>
         <New credits={credits} view={view} draft={work.draft} onStarted={() => { setOpen(null); setSaid(null); void again() }} onError={onError} />
+        <Races onChanged={() => void again()} onError={onError} />
         <h2 ref={heading} tabIndex={-1} className={view && !works.length ? 'sr-only' : 'mt-7 text-xs font-medium text-muted-foreground outline-none!'}>{works.length ? `${works.length} munkamenet` : 'Munkamenetek'}</h2>
         <p role="status" className={said && !said.id ? 'mt-2 [overflow-wrap:anywhere]' : 'sr-only'}>{said && !said.id ? said.text : ''}</p>
         {!view ? error ? <p role="alert" className="mt-3 rounded-2xl bg-pill-bad px-4 py-3 text-destructive [overflow-wrap:anywhere]">{error}</p> : <>
@@ -192,6 +194,7 @@ function New({ credits, view, draft, onStarted, onError }: { credits: boolean; v
           <option value="claude" className="bg-popover">Claude</option><option value="codex" className="bg-popover">Codex</option></select>
       </div>
     </Composer>
+    <RaceStart project={project} task={form.task} credits={credits} onStarted={(task) => { set({ task: leftOver(draft.current.task, task) }); onStarted() }} onError={onError} />
     <p role="status" className="mt-2 px-3 text-xs text-muted-foreground">{busy ? 'Készül a munkafa, ez eltarthat pár másodpercig…' : done ? 'Elindult, mindjárt ott lesz a listában.' : 'Saját munkafát kap a projekt utolsó commitjából, így nem zavarja sem a többit, sem a te mappádat.'}{credits && !busy && !done && form.kind === 'claude' && ` ${OWN_CLAUDE}`}</p>
   </section>
 }

@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueBudget, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueBudget, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueRaceCard, BlueRaceView, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, AUTO_WHEN, LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
@@ -92,6 +92,7 @@ import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from '
 import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { createContextReader, createContexts, windowOf, type ContextUse } from './context'
+import { createRaces } from './race'
 import { createRecords } from './record'
 import { judgeChoice } from './auto'
 import { plainText } from './auto-rules'
@@ -1295,6 +1296,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (name === 'stop_workflow') return flows.stop() ? ok('Stopped. What its agents have answered so far: read_workflow.') : refused('No workflow is running.')
     if (name === 'list_work') return ok((await works.list(await m.list())).slice(0, WORK_TOLD).map(forBlue))
     if (name === 'remove_work') return removeWork(m, args.id)
+    if (name === 'list_races') return ok((await races.view(m)).races)
+    if (name === 'recommend_race') { try { return ok(await races.recommend(args.race, args.side, args.reason, m)) } catch (err) { return refused(err instanceof Error ? err.message : 'It could not be written down.') } }
     if (name === 'list_repos') return listRepos(args.project)
     if (name === 'git_folder' || name === 'list_pulls' || name === 'merge_pull') return repoCall(name, args)
     if (name === 'propose_test') return proposeTest(args)
@@ -2546,6 +2549,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     inUse: (tree) => flows.holds(tree),
     terminals: () => deps.appFolders?.() ?? [],
     changed: () => phone?.poke(),
+    log: main.log
+  })
+  const races = createRaces({
+    git: 'git', env: teamEnv(process.env), file: path.join(main.userDataDir, 'blue-races.json'), dir: path.join(main.userDataDir, 'blue-races'), trees, works, now,
+    projects: async () => await deps.projects?.() ?? [],
+    hasCodex: async () => !!await deps.find('codex').catch(() => null),
+    room: (program, pending) => roomFor(program, pending),
+    check: { mark: async (folder) => (await checker()).mark(folder), check: async (mark) => (await checker()).check(mark) },
+    chat: (a) => records.chat(a),
+    files: (a) => records.files(a),
+    terminals: () => deps.appFolders?.() ?? [],
+    machine: async () => { await ready; return saved.machine ? machine() : null },
+    over: ({ name, offered }) => main.notify('BLUE: a verseny véget ért', offered ? `${name}: nézd meg az összehasonlítást, és válassz.` : `${name}: egyik ügynöknek sincs kész munkája.`),
     log: main.log
   })
   const allRepos = createAllRepos({
@@ -3984,7 +4000,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       case 'handoff_project': return handOffProject(args)
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
       case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'start_cloud_agents': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'propose_test': case 'rig_machine':
-      case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
+      case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work': case 'list_races': case 'recommend_race':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
         if (name === 'message_machine' && !mayLeaveShop() && typeof args.id === 'string') {
           const to = crew.get(args.id)
@@ -6138,6 +6154,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!r) throw new UserError('Ez a munkamenet már nincs meg.')
     return { removed: r.removed, text: r.text, ...(r.lost ? { lost: r.lost, names: r.names } : {}) }
   })
+  // Two agents on one task (race.ts): the owner's clicks only. No tool of BLUE starts, chooses or deletes.
+  main.handle('blue.raceView', async (): Promise<BlueRaceView> => races.view(await ownersMachine()))
+  main.handle('blue.racePlan', async (o): Promise<BlueRaceCard> => { await ownersMachine(); return races.plan(isObject(o) ? o : {}) })
+  main.handle('blue.raceStart', async (card): Promise<void> => {
+    const m = await ownersMachine(), began = ownerEra
+    await races.start(card, m, () => ownerEra === began)
+  })
+  main.handle('blue.raceChoose', async (id, side): Promise<void> => races.choose(id, side, await ownersMachine()))
+  main.handle('blue.raceRemove', async (id, side, seen): Promise<{ removed: boolean; text: string; seen?: string; names?: string[] }> => {
+    const m = await ownersMachine(), began = ownerEra
+    return races.remove(id, side, m, () => ownerEra === began, seen)
+  })
+  main.handle('blue.raceForget', async (id): Promise<void> => { await ownersMachine(); await races.forget(id) })
 
   // ── The owner's phone ───────────────────────────────────────────────────
 
@@ -6551,6 +6580,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       thinkingUp?.abort()
       flows.leave()
       clouds.leave()
+      races.dispose()
       aiVideos.stop()
       studio.stop()
       dropLater()
