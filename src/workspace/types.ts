@@ -315,7 +315,7 @@ export interface BlueState {
   /** How full BLUE's conversation is, in percent of what fits in before it is summarized, and whether that is happening now. Null while there is nothing to say. */
   context?: { used: number; compacting: boolean } | null
 }
-export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
+export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed'; /** A repository's note: its origin, the file it speaks of, and whether that file was gone. */ repo?: string; file?: string; stale?: true }
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
 /** The test the owner allowed for a project. project: the git folder its work trees share. */
 export interface BlueProof { project: string; folder: string; command: string }

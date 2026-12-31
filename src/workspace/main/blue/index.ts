@@ -63,6 +63,7 @@ import { inspect, projectFolder } from './inspect'
 import { projectEdits } from './project-edit'
 import { EDIT_TOOL, HANDOFF_TOOL, INSPECT_TOOL } from './logic'
 import { onlyOwnersWords } from './memory'
+import { createKnowledge, withRepoNotes } from './knowledge'
 import { createOwner, type Taken } from './owner'
 import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
 import { fetchOwnerPicture, fetchOwnerPictures, pictureNote } from './phone-picture'
@@ -1040,12 +1041,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Found again on each call: the owner may install or start something meanwhile. */
   async function machine(): Promise<Machine> {
     if (!saved.machine) throw new UserError('The owner has not allowed BLUE to see the whole computer (switch on BLUE\'s page).')
-    if (deps.machine) return deps.machine()
+    if (deps.machine) return knowledge.wrap(await deps.machine())
     const [tmux, fcc, cue] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker'), deps.find('cue')])
     // The same one while the programs are the same: it writes into panels one after another, never two at once.
     const programs = `${tmux}\n${fcc}\n${cue}`
     if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, blueDir: root, guard: () => writeGuard(main.userDataDir, main.log)?.settings ?? null }) }
-    return made.machine
+    return knowledge.wrap(made.machine)
   }
   const keptPrograms = keepPrograms(teamEnv(process.env))
   /** gx, cue and authmux, found again on each call too. */
@@ -3828,7 +3829,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         return ok({ topic: r.ideas.topic, ideas: r.ideas.list })
       }
       case 'remember': {
-        const res = keeper.memory.propose(saved.account ?? '', { kind: args.kind, text: args.text, project: args.project }, onlyOwnersWords(r, r.readElse !== false))
+        const folder = oneLine(visible(cleanText(args.folder, 500)))
+        // A note about a repository: its origin is read from that folder, so only where BLUE may see the computer.
+        if (folder && !(saved.machine && mayLeaveShop())) return refused('This computer may not be looked at now, so no note about a repository can be kept.')
+        const account = saved.account ?? ''
+        const res = folder ? await knowledge.propose(account, atHome(folder), { text: args.text, file: args.file })
+          : keeper.memory.propose(account, { kind: args.kind, text: args.text, project: args.project }, onlyOwnersWords(r, r.readElse !== false))
         if (!res.ok) return refused(res.error)
         changed()
         if (res.memory.state === 'kept') return ok('Kept.')
@@ -4282,7 +4288,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         }
         const r = run()
         mark(id, 'listed', id === BLUE_ID ? toolNames() : '')
-        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID ? computerTools() : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))]
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID ? computerTools() : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))].map(withRepoNotes)
       },
       async call(id, name, args) {
         // From here its first message may go on (promptHook). An empty answer adds nothing to the message.
@@ -4585,6 +4591,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     ruled: trace.rule,
     changed
   })
+  const knowledge = createKnowledge({ memory: keeper.memory, git: createSafeGit({ git: 'git', env: teamEnv(process.env) }), log: main.log,
+    account: () => saved.account && saved.account === activeAccount() ? saved.account : '' })
   const ready = restore().catch((err) => main.log('blue: restore', err)).then(() => { if (!disposed) clouds.again() })
 
   // ── The window ──────────────────────────────────────────────────────────
