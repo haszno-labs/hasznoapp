@@ -85,6 +85,11 @@ export interface BlueFile { id: string; name: string; kind: 'pdf' | 'txt' | 'md'
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
   steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
+/** The most a task may use, as the owner set it (budget.ts). said: the last notice; held: something was kept from starting. */
+export interface BlueBudget { unit: 'credits' | 'tokens'; limit: number; said?: 80 | 100; held?: true }
+export interface BlueBudgetOffer { unit: BlueBudget['unit']; about: string; estimate: string }
+/** ask: it is used up, and the owner has to raise it or stop. */
+export interface BlueBudgetView { unit: BlueBudget['unit']; limit: number; about: string; line: string; ask: boolean }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** What it was begun with; its whole team keeps to it. Missing: a run of an older app. */
   brain?: Brain
@@ -92,6 +97,7 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   claude?: string
   /** BLUE was started on Haszno credits, not with the owner's own Claude. */
   credits?: true
+  budget?: BlueBudget
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
@@ -235,6 +241,8 @@ export interface AgentSignin {
   claudeStatus(): Promise<boolean | null>
 }
 export interface BlueState {
+  /** Of the open run. */
+  budget?: BlueBudgetView | null
   trouble?: 'signin' | 'limit' | 'other'
   /** false on Windows: there is no tmux. */
   supported: boolean
@@ -484,7 +492,10 @@ export interface WorkspaceApi {
     stores(): Promise<BlueStore[]>
     /** recipe: the own recipe that was put into the field, also when its words were changed since. loaded: it was one from a settings
      *  file then, also when it has been deleted or rewritten since. */
-    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean, /** The id of a connected store; shop is null then. */ store?: number | null): Promise<void>
+    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean, /** The id of a connected store; shop is null then. */ store?: number | null, budget?: Pick<BlueBudget, 'unit' | 'limit'> | null): Promise<void>
+    budgetOffer(store: boolean): Promise<BlueBudgetOffer[]>
+    /** The owner's new limit for the open run. */
+    budgetRaise(limit: number): Promise<void>
     say(text: string): Promise<void>
     /** Ends every panel; saved draft changes stay. */
     stop(): Promise<void>

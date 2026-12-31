@@ -5,6 +5,7 @@ import type { BlueScheduleInput, BlueShop, BlueStore, BlueState, BlueWaiting } f
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { BlueMark, moodOf } from './BlueMark'
+import { BudgetField, limitOf, NO_WISH } from './Budget'
 import { COLUMN } from './Conversation'
 import { CreditTrouble } from './Credits'
 import { Digest } from './Digest'
@@ -29,6 +30,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
   /** What stood in the field before a recipe came into it. */
   const [replaced, setReplaced] = useState<{ text: string; picked: Picked | null } | null>(null)
   const [saved, setSaved] = useState(false)
+  const [wish, setWish] = useState(NO_WISH)
   const working = busy || state.starting
   const places = shopChoices(shops, stores)
   const chosen = chosenPlace(places, shop, store)
@@ -43,7 +45,8 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
   const start = (): void => {
     if (need || working || !goal.trim()) return
     setBusy(true)
-    api.blue.start(goal, chosen?.store ? null : shop || null, picked?.id, picked?.loaded, chosen?.store).then(() => { setGoal(''); setReplaced(null) }, onError).finally(() => setBusy(false))
+    const limit = limitOf(wish.text), budget = limit === null || !wish.unit ? null : { unit: wish.unit, limit }
+    api.blue.start(goal, chosen?.store ? null : shop || null, picked?.id, picked?.loaded, chosen?.store, budget).then(() => { setGoal(''); setWish(NO_WISH); setReplaced(null) }, onError).finally(() => setBusy(false))
   }
   const survey = (): void => {
     if (need || working || chosen?.store) return
@@ -96,6 +99,7 @@ export function Start({ state, busy, setBusy, goal, setGoal, picked, setPicked, 
               {places.map((p) => <option key={p.value} value={p.value} className="bg-popover">{p.label}</option>)}</select>
               : <span className="min-w-0 truncate px-2 text-muted-foreground">{places[0]?.label}</span>}
           </Composer>
+          {!need && <BudgetField wish={wish} onWish={setWish} store={!!chosen?.store} credits={state.credits?.on === true} onError={onError} />}
           {!working && (replaced || savable) && <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
             {replaced && <Btn quiet onClick={() => { fill(replaced.text, replaced.picked); setReplaced(null) }} className="flex items-center gap-2 [&_svg]:size-4"><Undo2 aria-hidden />Vissza az előző szöveghez</Btn>}
             {savable && <SaveRecipe task={goal} picked={picked} onSaved={() => { setSaved(true); box.current?.focus() }} onError={onError} />}

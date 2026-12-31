@@ -96,6 +96,23 @@ test('since a message: only what this app has seen, and what it may not have see
   assert.deepEqual([spending.since('r', 1500).part, spending.since('r', 500).part], [undefined, true])
 })
 
+test('several last looks at once go one after the other, so no line of a log is lost', async (t) => {
+  const dir = folder(t), log = path.join(dir, 'a.jsonl'), run = { id: 'r', agents: [{ id: 'blue' }] } as unknown as BlueRun
+  agentIn(path.join(dir, 'blue'), log)
+  writeFileSync(log, '')
+  let at = 0, most = 0
+  const spending = createSpending({ dir, log: (_, err) => { throw err as Error }, run: () => run, find: () => run, set: (_, spent) => { run.spent = spent }, account: () => null,
+    dirOf: () => { most = Math.max(most, ++at); setImmediate(() => { at-- }); return path.join(dir, 'blue') } })
+  let input = 0
+  for (let n = 0; n < 5; n++) {
+    appendFileSync(log, Array.from({ length: 200 }, (_, i) => line(`${n}-${i}`, 1, 0)).join(''))
+    input += 200
+    await Promise.all([1, 2, 3, 4].map(() => spending.look(true)))
+    assert.equal(run.spent!.claude!.input, input)
+  }
+  assert.equal(most, 1)
+})
+
 test('credits count only as Haszno names them', () => {
   const paid = 'haszno_market_keyword_metrics'
   assert.equal(chargedBy('haszno_list_orders', {}, ok({ items: [] })), null)
