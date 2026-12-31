@@ -5,8 +5,9 @@ import * as path from 'node:path'
 import { test } from 'node:test'
 import type { BlueBudget, BlueBudgetOffer, BlueRun } from '../../types'
 import type { RunSpent } from '../../spent'
-import { createBudget, estimate, parseBudget, usedOf } from './budget'
+import { createBudget, estimate, keptBudget, parseBudget, usedOf } from './budget'
 import { ok } from './gate'
+import { parseSaved } from './logic'
 import { repoIn, rig, settle, skip, until, type Rig } from './rig.test'
 
 const spent = (tokens: number, credits = 0, more: Partial<RunSpent> = {}): RunSpent => ({ claude: { input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, ms: null, agents: 1 }, missing: 0, credits, unsaid: 0, ...more })
@@ -52,6 +53,23 @@ test('raised it goes on, lowered it stops, and a wrong figure changes nothing', 
   use(4100)
   budget.raise(500)
   assert.deepEqual([d.told, d.went, !!await budget.no()], [[FULL, EIGHTY, FULL], 1, true])
+})
+
+test('a limit that was set but cannot be read holds what is new until the owner gives one again', async () => {
+  assert.equal(keptBudget(undefined), undefined)
+  assert.deepEqual(keptBudget({ unit: 'credits', limit: 5 }), { unit: 'credits', limit: 5 })
+  for (const bad of [null, 7, {}, { unit: 'tokens', limit: 'sok' }, { unit: 'Ft', limit: 5 }]) assert.deepEqual(keptBudget(bad), { unit: 'tokens', limit: 1, broken: true }, JSON.stringify(bad))
+  const { d, budget } = desk(runOf({ budget: keptBudget({ unit: 'credits', limit: -1 })! }))
+  assert.match((await budget.no())!, /Only the owner can raise it/)
+  assert.ok(await budget.no('call'))
+  budget.check()
+  assert.deepEqual([d.told, budget.view()!.ask, budget.view()!.broken], [['A feladat kerete nem olvasható'], true, true])
+  assert.match(budget.view()!.line, /megsérült a mentésben/)
+  await assert.rejects(budget.blocks(), /nem olvasható/)
+  // It is still held after one more restart.
+  assert.equal(keptBudget(JSON.parse(JSON.stringify(d.run.budget)))!.broken, true)
+  budget.raise(500)
+  assert.deepEqual([d.run.budget, await budget.no(), d.went, budget.view()!.ask], [{ unit: 'credits', limit: 500 }, null, 1, false])
 })
 
 test('no limit is today\'s behaviour, and a run being closed asks nothing', async () => {
@@ -131,6 +149,40 @@ test('in the app: at the limit no agent and no plan starts, after a restart neit
   await until(t, () => r.did('open').length === 2)
   assert.deepEqual([titled(r, EIGHTY), titled(r, FULL)], [1, 1])
 }))
+
+test('in the app: at the limit no ideas are gathered, and only who is at work or asks gets a word', { skip }, (t) => rig(t, false, async (r) => {
+  const used = await begin(r, { unit: 'tokens', limit: 1000 })
+  await r.tool('start_agent', START)
+  const id = (await r.state()).run!.agents[1]!.id, [one] = r.knobs.agents
+  const team = (): Promise<{ isError?: boolean }> => r.tool('message_agent', { name: 'Egy', text: 'Még ezt is' })
+  const other = (): Promise<{ isError?: boolean }> => r.tool('message_machine', { id: one!.id, text: 'Még ezt is' })
+  const as = (state: string): void => { r.knobs.agents = r.knobs.agents.map((a) => a.id === one!.id ? { ...a, state } : a) }
+  // One card from before the limit, to an agent at rest.
+  as('idle')
+  await other()
+  const [card] = await r.asks()
+  used('a', 5000)
+  const ideas = await r.tool('gather_ideas', { topic: 'Kosár', angles: ['Érintés', 'Sebesség', 'Biztonság'] })
+  assert.match(ideas.content[0]!.text!, /used up/)
+  assert.equal(ideas.isError, true)
+  assert.equal((await team()).isError, undefined)
+  assert.equal((await r.tool('report', { status: 'blocked', text: 'Melyik szín?' }, id)).isError, undefined)
+  assert.equal((await team()).isError, undefined)
+  await r.tool('report', { status: 'done', text: 'Kész' }, id)
+  assert.equal((await team()).isError, true)
+  assert.equal((await other()).isError, true)
+  await assert.rejects(r.call('blue.answer', card!.id, true), /Előbb emeld a keretet/)
+  assert.deepEqual((await r.asks()).map((a) => a.id), [card!.id])
+  as('working')
+  assert.equal((await other()).isError, undefined)
+  assert.ok(r.noticed.some((x) => JSON.stringify(x).includes('pihenő ügynököknek sem ad új feladatot')))
+}))
+
+test('a damaged budget in the saved state is no missing one', () => {
+  const run = { id: '0a', goal: 'x', createdAt: '2026-01-02T10:00:00Z', state: 'running', shop: null, summary: null, agents: [], messages: [] }
+  const read = (more: object): BlueRun | null => parseSaved(JSON.stringify({ version: 1, run: { ...run, ...more } })).run
+  assert.deepEqual([read({})!.budget, read({ budget: { unit: 'tokens', limit: null } })!.budget], [undefined, { unit: 'tokens', limit: 1, broken: true }])
+})
 
 test('in the app: a step of a plan that waits does not start at the limit, and a yes to an older card starts nothing', { skip }, (t) => rig(t, false, async (r) => {
   const used = await begin(r, { unit: 'tokens', limit: 1000 })

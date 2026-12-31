@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { afterYes } from '../../approvals'
 import type { BlueMachineAsk } from '../../types'
 import { createCheck, type Checked } from './check'
 import { badCommand, countsIn, createProofs, createProver, outcomeOf, shownLines, withProof, type Outcome } from './proof'
@@ -117,6 +118,19 @@ test('changed while it ran, too long, no blue test, stopped: no result', { skip 
   assert.equal(q.running('a'), false)
 }))
 
+test('a command that is taken back ends its runs, and those of no other project', { skip }, sandbox(async ({ repo, script, prover }) => {
+  script(`${SAY}exec sleep 30\n`)
+  const p = prover()
+  const jobs = await Promise.all([p.begin('a', repo, 'npm test', 0), p.begin('b', repo, 'npm run other', 0)])
+  await p.withdraw('npm test', async () => false)
+  assert.deepEqual([p.running('a'), p.running('b')], [true, true])
+  await p.withdraw('npm test', async (top) => top === repo)
+  assert.deepEqual([p.running('a'), p.running('b')], [false, true])
+  await jobs[0]!.over
+  p.drop()
+  await jobs[1]!.over
+}))
+
 test('all work trees of a project share its command, and a broken file gives none', { skip }, sandbox(async ({ box, repo, git }) => {
   git('worktree', 'add', '-q', path.join(box, 'masik'))
   const checker = createCheck({ git: 'git', env: process.env, gh: null })
@@ -152,6 +166,7 @@ async function begin(t: TestContext, r: Rig, body: string | null): Promise<void>
     assert.equal((await r.tool('propose_test', { folder: path.join(r.box, 'a'), command: 'npm test' })).isError, undefined)
     const [ask] = await cards(r)
     assert.ok(ask!.details.some((d) => d.value === 'npm test'))
+    assert.match(afterYes(ask!), /Ezen a gépen fut, a saját Hasznoservereden.*Claude-felhődben.*blue test cloud on/)
     assert.equal((await r.state()).proofs!.length, 0)
     // It ends when BLUE was told, which waits for the mocked clock.
     void r.call('blue.answer', ask!.id, true)
@@ -202,6 +217,17 @@ test('new work while it runs ends the test, and the step stays open', { skip }, 
   r.knobs.agents = r.knobs.agents.map((a) => ({ ...a, state: 'working' }))
   await until(t, () => existsSync(over), 200)
   assert.deepEqual((await steps(r)).map((s) => s.state), ['working', 'waiting'])
+}))
+
+test('the owner takes the command back while it runs: it ends, and is not begun anew', { skip }, (t) => rig(t, true, async (r) => {
+  const began = path.join(r.box, 'began'), over = path.join(r.box, 'over')
+  await begin(t, r, `${SAY}trap 'echo t > ${over}; exit 96' TERM\necho s >> ${began}\nwhile :; do sleep 0.05; done\n`)
+  await until(t, () => existsSync(began), 10_000)
+  await r.call('blue.proofRemove', (await r.state()).proofs![0]!.project)
+  await until(t, () => existsSync(over), 200)
+  await until(t, () => opened(r) === 2, 10_000)
+  assert.equal(readFileSync(began, 'utf8'), 's\n')
+  assert.match((await steps(r))[0]!.check!.text, /A projekt tesztjeit az app nem futtatta\.$/)
 }))
 
 test('no command set: nothing runs, and the check is what it was', { skip }, (t) => rig(t, true, async (r) => {

@@ -7,7 +7,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { MachineAgent } from './machine'
 import { afterRestart, createPlanStore, KEPT_MS, sameMark, type KeptPlan } from './plan-store'
-import { mockClock, rig, settle, skip, until, type Rig } from './rig.test'
+import { mockClock, repoIn, rig, settle, skip, until, type Rig } from './rig.test'
 
 const ACCOUNT = 'a'.repeat(32)
 const OF = { run: 'r1', shop: 'bolt', now: 5000 }
@@ -205,4 +205,33 @@ test('a passed check counts after a restart only for the same work tree', { skip
   await until(t, async () => (await states(r))?.[2] === 'failed')
   assert.equal((await check()).ok, false)
   assert.deepEqual([(await r.asks()).length, opened(r).length], [0, 2])
+}))
+
+test('with an allowed test a tree that changed while the app was closed is not settled, and the card names the step', { skip }, (t) => rig(t, true, async (r) => {
+  const folder = repoIn(r, 'bolt')
+  mockClock(t)
+  writeFileSync(path.join(r.box, 'command'), 'echo "Ezen a gépen fut: x." >&2\necho "# pass 3"\n')
+  await r.tool('propose_test', { folder, command: 'npm test' })
+  // It ends when BLUE was told, which waits for the mocked clock.
+  void r.call('blue.answer', (await r.asks())[0]!.id, true)
+  await until(t, () => r.told().includes('Jóváhagyva'), 250)
+  await begin(t, r, [{ ...STEPS[0], folder }, { ...STEPS[1], after: undefined }, { ...STEPS[2], after: [0, 1] }], 250)
+  await until(t, async () => (await states(r))?.[1] === 'working', 250)
+  const tree = (r.did('open')[0]![1] as { folder: string }).folder
+  writeFileSync(path.join(tree, 'a.txt'), 'kettő\n')
+  r.knobs.agents = r.knobs.agents.map((a) => a.title === 'Egy' ? { ...a, state: 'idle' } : a)
+  await until(t, async () => (await states(r))?.[0] === 'done', 10_000)
+  const check = async () => (await r.state()).run!.plan!.steps[0]!.check!
+  const first = await check()
+  assert.equal(first.ok, true, first.text)
+  assert.match(first.text, /3 sikeres/)
+  t.mock.timers.reset()
+  await r.restart()
+  assert.doesNotMatch((await card(t, r)).why, /Nincs ellenőrizve/)
+  assert.deepEqual(await check(), first)
+  writeFileSync(path.join(tree, 'a.txt'), 'három\n')
+  await r.restart()
+  assert.match((await card(t, r)).why, /Nincs ellenőrizve: Egy/)
+  assert.equal((await check()).ok, null)
+  assert.match((await check()).text, /Nem futott le a teszt/)
 }))

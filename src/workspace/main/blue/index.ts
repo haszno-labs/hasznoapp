@@ -452,7 +452,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     goOn() { void toldByApp('A tulajdonos megemelte a feladat keretét. Folytasd, ami emiatt maradt el.'); goOn() }
   })
   /** What begins something new and is held at the limit of the task. */
-  const BEGINS = new Set(['start_agent', 'start_fix', 'start_machine', 'propose_plan', 'run_workflow', 'start_cloud_agents', 'handoff_project'])
+  const BEGINS = new Set(['start_agent', 'start_fix', 'start_machine', 'propose_plan', 'run_workflow', 'start_cloud_agents', 'handoff_project', 'gather_ideas'])
 
   let saving: Promise<void> = Promise.resolve()
   let changes = 0, stored = 0
@@ -2587,7 +2587,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   main.handle('blue.proofRemove', async (project): Promise<void> => {
     await ready
     const mine = activeAccount()
-    if (mine && typeof project === 'string') { proofs.remove(mine, project); changed() }
+    if (!mine || typeof project !== 'string') return
+    const command = proofs.get(mine, project)
+    proofs.remove(mine, project)
+    changed()
+    // Off the list first: a step that waited for it must not begin it anew.
+    if (command) { const c = await checker(); await prover.withdraw(command, async (top) => (await c.project(top))?.project === project) }
   })
   /** The one of the fix as it was opened: its panel may hold another program by now. */
   let fixer: MachineAgent | null = null
@@ -2747,7 +2752,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const { check, uncommitted } = await (await checker()).check(marks.get(id) ?? null)
     if (era !== began || check.ok === false || !check.files) return null
     const job = await prover.begin(id, its.top, its.command, uncommitted ?? 0, again)
-    if (era === began) return job
+    // The owner may have taken the command back while it was about to begin.
+    if (era === began && (!job || (await testOf(id))?.command === its.command)) return job
     prover.forget(id)
     return null
   }
@@ -3132,6 +3138,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const local = !mayLeaveShop()
     if (local && !localPlanAgent(to)) return refused(GONE)
     if (tooMany()) return refused(TOO_MANY)
+    if (to && isFree(to)) {
+      const began = era, over = await budget.no()
+      if (over) return refused(over)
+      if (era !== began) return refused(GONE_MEANWHILE)
+    }
     const ask: BlueMessageAsk = { id: randomUUID(), kind: 'message', ...message }
     letters.set(ask, { at: now(), to, local })
     // Shop data holds strangers' words, and the other agents can run commands: then the owner reads each message first.
@@ -3793,6 +3804,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         const to = worker(r, args.name)
         const text = cleanText(args.text, 8000)
         if (!text) return refused('text is required.')
+        // One at work or stuck with a question may be answered at the limit; one at rest would begin something new.
+        if (to.state === 'idle' || to.state === 'done') { const over = await budget.no(); if (over) return refused(over) }
         await tell(to.id, fromBlue(text))
         note(BLUE_ID, to.id, text)
         return ok('Sent.')
@@ -4665,7 +4678,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       const c = await checker()
       const at = k.seen ? await c.mark(k.seen.top) : null
       if (sameMark(at, k.seen)) continue
-      const { check } = await c.check(k.mark ?? null)
+      // No test has run since the start: where the owner allowed one, git alone makes nothing good.
+      const git = await c.check(k.mark ?? null), { check } = k.agent ? await proved(k.agent, git) : git
       if (era !== began) return
       if (k.agent) seenTrees.set(k.agent, at)
       // Unless it was given new work meanwhile.
@@ -6428,6 +6442,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   async function answerNow(id: string, yes: boolean, from: 'computer' | 'phone', afar?: Afar, cloudToday = false): Promise<void> {
     const wanted = yes && asks.find((a) => a.id === id)
     if (wanted && wanted.kind === 'machine' && ['start', 'plan', 'workflow', 'cloud'].includes(wanted.action)) await budget.blocks()
+    // Asked before the limit: by now its agent may be at rest, or at work.
+    if (wanted && wanted.kind === 'message' && run()?.budget && letters.get(wanted)?.to) {
+      const to = (await (await machine()).list()).find((a) => a.id === wanted.agent)
+      if (to && isFree(to)) await budget.blocks()
+    }
     if (wanted && wanted.kind === 'haszno' && spendsCredits(wanted.tool, JSON.parse(frozen.get(id)?.args ?? '{}') as Record<string, unknown>)) await budget.blocks('call')
     expire()
     const ask = asks.find((a) => a.id === id)

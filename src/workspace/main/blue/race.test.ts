@@ -1,7 +1,7 @@
 // Two agents on one task. tmux and the agents are stand-ins, git is the real one, in the test's own folder.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -168,6 +168,87 @@ test('BLUE recommends with a reason, and only the owner chooses; the other stays
   assert.deepEqual([existsSync(two!.path), git(s.folder, 'branch', '--list', two!.branch), git(s.folder, 'branch', '--list', one!.branch).includes(one!.branch)], [false, '', true])
   // Nothing was merged.
   assert.equal(git(s.folder, 'rev-parse', 'HEAD'), head)
+}))
+
+/** The owner chose the first; the other one's agent is gone, and its tree is what is left. */
+async function lost(s: ReturnType<typeof setUp>): Promise<{ id: string; tree: string; branch: string }> {
+  await s.begin()
+  s.works(1, 'b.txt', 'x\n')
+  mkdirSync(path.join(s.k.opened[1]!.folder, 'web'))
+  s.works(2, 'web/c.txt', 'x\n')
+  s.state(1, 'idle')
+  s.state(2, 'idle')
+  await s.look()
+  const id = await s.id(), two = (await s.trees())[1]!
+  await s.races.choose(id, 'a', s.machine)
+  s.close(2)
+  return { id, tree: two.path, branch: two.branch }
+}
+const inner = (at: string): void => {
+  git(at, 'init', '-q')
+  writeFileSync(path.join(at, 'sajat.txt'), 'x\n')
+  git(at, 'add', 'sajat.txt')
+  git(at, 'commit', '-q', '-m', 'own')
+}
+for (const [what, hide, says] of [
+  ['an edit hidden from git', (s, tree) => { git(tree, 'update-index', '--assume-unchanged', 'a.txt'); writeFileSync(path.join(tree, 'a.txt'), 'rejtett\n') }, /elrejtett fájl/],
+  ['a repository begun in a tracked folder', (_s, tree) => inner(path.join(tree, 'web')), /másik git-munkafa vagy repó van benne: web/],
+  ['a submodule with work of its own', (s, tree) => {
+    git(tree, 'submodule', 'add', '-q', s.folder, 'al')
+    git(tree, 'commit', '-q', '-m', 'sub')
+    git(path.join(tree, 'al'), 'commit', '-q', '--allow-empty', '-m', 'own')
+    writeFileSync(path.join(tree, 'al', 'uj.txt'), 'x\n')
+  }, /másik git-munkafa vagy repó van benne: al/],
+  ['a submodule whose folder is gone', (s, tree) => {
+    git(tree, 'submodule', 'add', '-q', s.folder, 'al')
+    git(tree, 'commit', '-q', '-m', 'sub')
+    git(path.join(tree, 'al'), 'commit', '-q', '--allow-empty', '-m', 'own')
+    git(tree, 'submodule', 'deinit', '-q', '-f', 'al')
+  }, /másik git-munkafa vagy repó van benne: al/],
+  ['an unfinished merge', (_s, tree) => writeFileSync(path.join(git(tree, 'rev-parse', '--absolute-git-dir'), 'MERGE_HEAD'), `${git(tree, 'rev-parse', 'HEAD')}\n`), /befejezetlen/]
+] as [string, (s: ReturnType<typeof setUp>, tree: string) => void, RegExp][]) test(`the losing side stays with ${what} in it, and no yes covers that`, { skip }, (t) => stage(t, async (s) => {
+  const { id, tree, branch } = await lost(s)
+  hide(s, tree)
+  const first = await s.races.remove(id, 'b', s.machine, () => true)
+  assert.deepEqual([first.removed, first.seen], [false, undefined])
+  assert.match(first.text, says)
+  assert.deepEqual([existsSync(tree), git(s.folder, 'branch', '--list', branch) !== ''], [true, true])
+}))
+
+test('what is hidden while the tree is looked through is seen before it goes', { skip }, (t) => stage(t, async (s) => {
+  const { id, tree } = await lost(s)
+  const { seen } = await s.races.remove(id, 'b', s.machine, () => true)
+  // Of the two looks at who works there the second one comes after the print.
+  const { folders } = s.machine
+  let n = 0
+  s.machine.folders = async () => { if (++n === 2) inner(path.join(tree, 'web')); return folders() }
+  const second = await s.races.remove(id, 'b', s.machine, () => true, seen)
+  assert.equal(second.removed, false)
+  assert.match(second.text, /másik git-munkafa vagy repó van benne: web/)
+  assert.equal(existsSync(path.join(tree, 'web', '.git')), true)
+}))
+
+test('a damaged list is put aside, never written over, and what of it can be read stays', { skip }, (t) => stage(t, async (s) => {
+  await s.begin()
+  const { file } = s.deps, aside = (): string[] => readdirSync(path.dirname(file)).filter((f) => f.includes('.damaged-')).sort()
+  s.races.dispose()
+  const good = JSON.parse(readFileSync(file, 'utf8')) as unknown[]
+  s.races = createRaces(s.deps)
+  assert.deepEqual([aside(), (await s.races.view(s.machine)).races.length], [[], 1])
+  s.races.dispose()
+  const half = JSON.stringify([...good, { id: 'x' }])
+  writeFileSync(file, half)
+  s.races = createRaces(s.deps)
+  assert.equal((await s.races.view(s.machine)).races.length, 1)
+  assert.deepEqual(aside().map((f) => readFileSync(path.join(path.dirname(file), f), 'utf8')), [half])
+  s.races.dispose()
+  s.k.at += 1
+  writeFileSync(file, '[{"id":')
+  s.races = createRaces(s.deps)
+  s.k.count = 0
+  await s.begin('Másik feladat')
+  assert.equal((await s.races.view(s.machine)).races.length, 1)
+  assert.deepEqual(aside().map((f) => readFileSync(path.join(path.dirname(file), f), 'utf8')), [half, '[{"id":'])
 }))
 
 test('one fails or gets stuck: the other is still offered; both fail: nothing to choose, and both can go', { skip }, (t) => stage(t, async (s) => {

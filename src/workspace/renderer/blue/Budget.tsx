@@ -49,8 +49,8 @@ export function Budget({ budget, onStop, onError }: { budget: BlueBudgetView; on
   </form>
   if (!budget.ask) return <Fold label={<span className="min-w-0">{budget.line}</span>} className="text-xs text-muted-foreground"><div className="pb-2 text-sm">{field}<p className="mt-1 text-xs">{budget.about}</p></div></Fold>
   return <section role="alert" className="rounded-2xl bg-card p-4 text-sm ring-1 ring-border">
-    <h2 className="text-base font-semibold">Elfogyott a feladat kerete</h2>
-    <p className="mt-1">{budget.line} Ami már fut, az befejeződik, de újat nem indítok, amíg nem döntesz.</p>
+    <h2 className="text-base font-semibold">{budget.broken ? 'A feladat kerete nem olvasható' : 'Elfogyott a feladat kerete'}</h2>
+    <p className="mt-1">{budget.line} Ami már fut, az befejeződik, és válaszolhatok is neki. Újat viszont nem indítok, és a pihenő ügynököknek sem adok új feladatot, amíg nem döntesz.</p>
     <div className="mt-3">{field}</div>
     <p className="mt-2 text-xs text-muted-foreground">{budget.about} A „Leállok” a teljes csapatot leállítja.</p>
   </section>

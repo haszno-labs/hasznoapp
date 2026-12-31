@@ -106,7 +106,7 @@ export interface ProofDeps {
   /** What the work tree holds now, as one word; null: not to be told. */ stamp(top: string): Promise<string | null>
   /** Tests make it short. */ ms?: number
 }
-interface Run { command: string; stamp: string | null; outcome: Outcome | null; stop(): void; job: Promise<void> }
+interface Run { top: string; command: string; stamp: string | null; outcome: Outcome | null; stop(): void; job: Promise<void> }
 
 /** The runs, by the agent whose work they are about. Nothing is kept over a restart, like the plan itself. */
 export function createProver(deps: ProofDeps) {
@@ -161,7 +161,7 @@ export function createProver(deps: ProofDeps) {
       if (had?.outcome && had.command === command && (had.outcome.is === 'none' ? !again : had.stamp === stamp)) return null
       forget(id)
       let stopped = false, stop = (): void => undefined
-      const r: Run = { command, stamp, outcome: null, stop: () => { stopped = true; stop() }, job: Promise.resolve() }
+      const r: Run = { top, command, stamp, outcome: null, stop: () => { stopped = true; stop() }, job: Promise.resolve() }
       runs.set(id, r)
       r.job = (async () => {
         const said = stamp === null ? none('a mappa állapotát nem tudtam felírni.', 'tree-unreadable') : await start(top, command, uncommitted, (s) => { stop = s; if (stopped) s() })
@@ -180,6 +180,10 @@ export function createProver(deps: ProofDeps) {
     },
     /** The agent has new work, or is gone: what runs is stopped, and its answer counts no more. */
     forget,
+    /** The owner took this command back: what runs of it ends now. its: whether a work tree is of that project, for another one may have the same command. */
+    async withdraw(command: string, its: (top: string) => Promise<boolean>): Promise<void> {
+      await Promise.all([...runs].map(async ([id, r]) => { if (r.command === command && !r.outcome && await its(r.top) && runs.get(id) === r) forget(id) }))
+    },
     drop(): void { for (const id of [...runs.keys()]) forget(id) }
   }
 }
