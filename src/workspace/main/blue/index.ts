@@ -1628,7 +1628,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       if (room.memory && pilot() && kind === 'claude' && !blueView && !named && !cue && !account &&
           !args.file && !args.repo && !args.push && args.ownTree !== false && !stands?.dirty && !checked.warning &&
           pays.way() === 'own' && !blocked(open())) {
-        return proposeCloud(m, { folder, title: name, agents: [{ name, task: words }] }, room.reason)
+        return proposeCloud(m, { folder, title: name, agents: [{ name, task: words }] }, true)
       }
     }
     if (!room.ok) return refused(room.elsewhere ? `${room.told} ${room.elsewhere}` : room.told)
@@ -2300,7 +2300,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const signed = await login.status('claude', claudeEnv(account))
     return signed === null ? 'Claude Code is not installed on this computer, and it is what starts agents in the cloud. Tell the owner.' : signed ? null : 'Claude Code is not signed in on this computer, so it cannot start agents in the cloud. Tell the owner to sign in.'
   }
-  async function proposeCloud(m: Machine, args: Record<string, unknown>, fallback?: string): Promise<ToolResult> {
+  async function proposeCloud(m: Machine, args: Record<string, unknown>, fallback = false): Promise<ToolResult> {
     const began = era
     if (run()?.state !== 'running') return refused('This run is over.')
     if (asks.some((a) => a.kind === 'machine' && a.action === 'cloud')) return refused('The owner has agents for the cloud to decide on already. End your turn and wait.')

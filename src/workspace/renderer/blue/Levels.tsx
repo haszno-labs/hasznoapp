@@ -1,4 +1,4 @@
-// "Mit tehet BLUE magától": three ready states of the switches below them. Every switch is shown in words before anything is set;
+// "Mit tehet BLUE magától": ready states of the switches below them. Every switch is shown in words before anything is set;
 // a level that lets BLUE do more takes a second yes, in a window of its own.
 import { useRef, useState } from 'react'
 import { ArrowUp, Check, Eye, MessageCircleQuestion, Minus, Plane, Settings2, Zap } from 'lucide-react'
@@ -46,7 +46,7 @@ export function Levels({ state, onError }: { state: BlueState; onError: OnError 
       <Tile className="self-start"><Icon /></Tile>
       <div role="status" className="min-w-0 flex-1"><p className="text-read font-medium">{now ? LEVEL_WORD[now] : CUSTOM_WORD}</p><p className="mt-0.5 text-muted-foreground">{now ? LEVEL_ABOUT[now] : CUSTOM_ABOUT}</p></div>
     </div>
-    <div role="group" aria-label="Szintek" className="mt-3 flex gap-1 rounded-2xl bg-secondary p-1">{LEVELS.map((l) => <button key={l} type="button" aria-pressed={l === now} aria-expanded={l === now ? undefined : l === seen}
+    <div role="group" aria-label="Szintek" className="mt-3 grid grid-cols-2 gap-1 rounded-2xl bg-secondary p-1">{LEVELS.map((l) => <button key={l} type="button" aria-pressed={l === now} aria-expanded={l === now ? undefined : l === seen}
       disabled={busy} onClick={() => setSeen(l === now || l === seen ? null : l)}
       className={cx('flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-center text-sm', l === now ? 'bg-background font-semibold ring-1 ring-border' : 'text-muted-foreground hover:text-foreground', l === seen && l !== now && 'text-foreground ring-1 ring-input')}>
       {LEVEL_WORD[l]}</button>)}</div></div>
