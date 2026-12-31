@@ -61,7 +61,7 @@ test('a new agent in a repository stands apart in a work tree of its own, and th
   assert.match(ask!.why, /nincs commitolva, az ott marad, az új munkafába nem kerül be/)
   assert.equal(existsSync(tree), false)
   await yes(t, r, ask!, 1)
-  assert.deepEqual(opened(r)[0], { ...START, folder: tree, from: folder })
+  assert.deepEqual(opened(r)[0], { ...START, folder: tree, from: folder, trustFolder: folder })
   assert.deepEqual([existsSync(path.join(tree, 'a.txt')), existsSync(path.join(tree, 'uj.txt'))], [true, false])
 }))
 
@@ -77,7 +77,7 @@ test('ownTree: false, a linked work tree and a folder outside git: the agent wor
     assert.match(ask!.why, /kapcsolóid mellett is te döntöd el/)
     await yes(t, r, ask!, i + 1)
   }
-  assert.deepEqual(opened(r), [folder, linked, plain].map((f) => ({ ...START, folder: f })))
+  assert.deepEqual(opened(r), [folder, linked, plain].map((f) => ({ ...START, folder: f, trustFolder: f })))
   // Asked for, a linked one gives a new tree as before.
   await r.tool('start_machine', { ...START, folder: linked, ownTree: true })
   assert.equal(opened(r)[3]!.folder, path.join(home(r), 'bolt-blue-kosar'))
