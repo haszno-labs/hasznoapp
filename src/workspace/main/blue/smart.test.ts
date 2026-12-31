@@ -324,6 +324,9 @@ test('an agent going in circles is told to the owner and BLUE once', { skip }, (
   await r.call('blue.machineView')
   await until(t, async () => !!(await r.call<BlueMachineView>('blue.machineView')).rows[0]!.last)
   assert.match((await r.call<BlueMachineView>('blue.machineView')).rows[0]!.stuck!, /Körbejárhat/)
+  r.knobs.screen = 'Új feladat folyamatban'
+  await until(t, () => r.told().includes('10 minutes'), 10_000)
+  assert.equal(r.notices.filter((n) => n.includes('elakadhatott')).length, 2)
 }))
 
 test('a file saved by 0.7.2 loads; its run has seen more than the owner for all the app knows', () => {

@@ -952,6 +952,9 @@ test('another profile or account always waits for the owner, also when BLUE may 
 const claudePlan = (usedPct: number): ProviderUsage => ({ provider: 'claude', state: 'ok', plan: null, windows: [{ label: '5 óra', usedPct, resetsAt: null }], measuredAt: null })
 test('Smart Autopilot routes an unpinned task once, not an exhausted explicit Claude request', { skip }, (t) => rig(t, true, async (r) => {
   r.knobs.plans = [claudePlan(100), { ...claudePlan(15), provider: 'codex' }]
+  const info = JSON.parse((await r.tool('rig_machine', {})).content[0]!.text!)
+  assert.equal(info.smartPilot, true)
+  assert.deepEqual(info.plans.codex, [{ label: '5 óra', left: 85, resetsAt: null }])
   assert.equal((await r.tool('start_machine', START)).isError, true)
   assert.equal((await r.tool('start_machine', { ...START, kind: 'auto', account: 'claude4' })).isError, true)
   const reply = await r.tool('start_machine', { ...START, kind: 'auto' })

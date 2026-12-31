@@ -12,6 +12,17 @@ const schedule = (id: string, time: string): Schedule =>
   ({ id, title: id, task: 't', shop: null, days: [0, 1, 2, 3, 4, 5, 6], time, on: true, lastAt: null, since: at(1, 0).toISOString(), by: 'owner', sawMachine: false })
 const facts = (o: Partial<DigestFacts> = {}): DigestFacts => ({ now: at(10, 8), since: at(9, 8), runs: [], asks: [], agents: [], suggestions: [], schedules: [], ...o })
 
+test('Smart Autopilot reports failed standalone work once, not as finished or as a second failed plan step', () => {
+  const task = { id: 'x', agent: 'solo', own: true, kind: 'computer' as const, name: 'Kosár', program: null, account: null, project: null, state: 'failed' as const, startedAt: at(9, 9).toISOString(), endedAt: at(9, 10).toISOString() }
+  const d = digest(facts({ runs: [run('r', at(9, 10), {
+    tasks: [task, { ...task, agent: 'planned', id: 'y' }, { ...task, own: false, id: 'z' }],
+    plan: { title: 'Terv', steps: [{ agent: 'planned', name: 'Teszt', state: 'failed' }] }
+  })] }))
+  assert.equal(d.done, undefined)
+  assert.deepEqual(d.waiting?.map((i) => i.kind), ['failed', 'failed'])
+  assert.match(d.waiting![1]!.text, /Kosár/)
+})
+
 test('nothing gives nothing', () => {
   assert.deepEqual(digest(facts({ orders: 0 })), {})
 })
