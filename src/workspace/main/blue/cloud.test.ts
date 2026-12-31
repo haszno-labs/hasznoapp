@@ -355,7 +355,9 @@ test('Autopilot checks memory again and offers a single cloud decision before an
     samples = 0
     await r.tool('start_machine', start)
     assert.ok(samples >= 2)
-    const [ask] = await r.asks()
+    const asks = await r.asks()
+    assert.equal(asks.length, 1)
+    const [ask] = asks
     assert.equal(ask?.action, 'cloud')
     assert.equal(ask!.details.at(-1)?.value, start.task)
     assert.equal(s.started.length, 0)
@@ -363,10 +365,13 @@ test('Autopilot checks memory again and offers a single cloud decision before an
     for (const extra of [{ kind: 'codex' }, { ownTree: false }, { view: 'blue' }]) {
       await r.tool('start_machine', { ...start, ...extra })
       assert.equal((await r.asks()).length, 0)
+      assert.equal(r.did('open').length, 0)
+      assert.equal(s.started.length, 0)
     }
-    assert.equal(s.started.length, 0)
     await r.tool('start_machine', start)
-    const [approved] = await r.asks()
+    const pending = await r.asks()
+    assert.equal(pending.length, 1)
+    const [approved] = pending
     assert.equal(approved?.action, 'cloud')
     await r.call('blue.answer', approved!.id, true)
     await until(t, () => s.started.length === 1)
