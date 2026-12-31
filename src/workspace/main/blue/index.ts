@@ -991,8 +991,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     try {
       // A retry is not a new team. Leave the private terminal alone, even if it has been closed.
       if (!run() || cancelled) return
+      // Without BLUE's panel only that terminal keeps the session, and a new one of the same name would not open.
+      if (lead && !reuse) await panels!.end()
       await launch({ ...a, state: 'working', pane: null }, { system, task }, reuse)
     } catch (err) {
+      // It is off the list: what still runs in its panel would be seen by nobody.
+      if (reuse && !run()?.agents.some((x) => x.id === a.id)) await panels?.close(reuse)
       if (!cancelled) throw err // else the owner has stopped it meanwhile
     } finally {
       if (lead) { starting = false; changed() }

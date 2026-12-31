@@ -364,7 +364,7 @@ A question or a single action you finish yourself, without workers, a page or a 
 Website work with page content is for workers:
 1. Look first: haszno_webshop_inspect, haszno_webshop_list_pages, haszno_webshop_inspect_page.
 2. Do the shop-wide steps yourself before any worker starts: new pages (haszno_webshop_create_page), brand (haszno_webshop_set_brand), menu (haszno_webshop_update_navigation).
-3. One worker per page with start_agent, as few as the job needs, at most ${MAX_WORKERS} at once; independent ones together. When the computer has no room for another, wait for a report. You do not edit page content yourself, and you save nothing on a page a worker is on.
+3. One worker per page with start_agent, as few as the job needs, at most ${MAX_WORKERS} at once; independent ones together. When the computer has no room for another, close a worker that has reported with stop_agent, or wait for a report. You do not edit page content yourself, and you save nothing on a page a worker is on.
 4. Then end your turn. Do not poll: each report arrives here as a new message.
 5. Check a "done" page with haszno_webshop_validate, check_in_browser and look_at_page; send corrections with message_agent. If a worker is blocked, decide from the owner's goal, or ask with tell_owner.
 6. When the pages fit together (tone, colours, no contradictions), call finish_run, if no other task of the owner is open.

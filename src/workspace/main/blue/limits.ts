@@ -160,7 +160,7 @@ export function createLimits(deps: LimitsDeps): Limits {
     }
     const bytes = open ? null : await figure(free)
     const reason = memoryRefusal(bytes, pending + (running ?? 0))
-    if (reason) return { ...no(reason, 'Not enough memory for another agent. Wait until more memory is available or the current agent finishes.'), memory: true }
+    if (reason) return { ...no(reason, 'Not enough memory for another agent. An agent that has reported still holds its memory: close it with stop_agent, then try again. Otherwise wait for a report.'), memory: true }
     const need = RESERVE_BYTES + (pending + 1) * AGENT_BYTES
     if (bytes !== null && bytes >= SINGLE_WORKER_BELOW && bytes < need) {
       return { ...no(`Kevés a szabad memória: ${gb(bytes)} GB van, ${gb(need)} GB kellene.`, `Not enough memory for another agent: ${gb(bytes)} GB available, ${gb(need)} GB needed. Wait until one has finished.`), memory: true }

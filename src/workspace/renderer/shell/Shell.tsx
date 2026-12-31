@@ -139,13 +139,15 @@ export function Shell() {
   const openClaude = async (projectIds: string[]): Promise<void> => {
     try {
       // The saved terminals come back first.
-      await api.terminals.list()
+      const here = await api.terminals.list()
       const mine = (await api.projects.list()).filter((p) => projectIds.includes(p.id))
       let first: string | null = null
       for (const p of mine) {
-        const w = (await loadWorktrees(p)).find((x) => x.isMain)
+        // A folder that is gone does not hold up the others.
+        const w = (await loadWorktrees(p).catch((err) => { fail(new Error(`${p.name}: ${errorText(err)}`)); return [] })).find((x) => x.isMain)
         if (!w) continue
-        const t = await api.terminals.create({ worktreeId: w.id, kind: 'claude', cols: 100, rows: 30 })
+        // Its Claude may stand open already, with the same question.
+        const t = here.find((x) => x.worktreeId === w.id && x.kind === 'claude' && x.agent) ?? await api.terminals.create({ worktreeId: w.id, kind: 'claude', cols: 100, rows: 30 })
         setTerminals((list) => [...list.filter((x) => x.id !== t.id), t])
         dispatch({ type: 'open', terminal: t })
         hideFile(w.id)
