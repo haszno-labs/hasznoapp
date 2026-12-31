@@ -124,7 +124,7 @@ A listák a `win32`, `tmux`, `.sock`, `/proc`, `chmod`, `sh` keresésből és a 
 
 **Miért B:** nem kér Linuxot a bolttulajdonostól, a meglévő függőségre épít, és a `Panels` mögé fér. Az A csak fejlesztőnek kényelmes. A C tisztább lenne hosszú távon (nincs képernyő-olvasás), de ma túl nagy átírás. A D-t nem próbáltam, és idegen programra bízná az ügynökök billentyűit.
 
-A B-ben a `node-pty` csak a nyers kimenetet adja. A `capture-pane` helyett virtuális képernyő kell, például `@xterm/headless` (új függőség **(F: nincs a `package.json`-ban)**). A `node-pty` Windows 10 1809-től fut ([README](https://github.com/microsoft/node-pty)).
+A B-ben a `node-pty` csak a nyers kimenetet adja. A `capture-pane` helyett virtuális képernyő kell, például `@xterm/headless` (új függőség, a `package.json`-ban ma nincs). A `node-pty` Windows 10 1809-től fut ([README](https://github.com/microsoft/node-pty)).
 
 ## Lépések (mindegyik külön beolvasztható)
 
