@@ -76,7 +76,7 @@ export function Races({ onChanged, onError }: { onChanged: () => void; onError: 
 function RaceCard({ race: r, onChoose, onRemove, onForget }: { race: BlueRace; onChoose: (s: 'a' | 'b') => void; onRemove: (s: 'a' | 'b') => void; onForget: () => void }) {
   const ended = r.sides.every((s) => ['done', 'failed', 'deleted'].includes(s.state))
   const none = ended && r.winner === null && !r.sides.some((s) => s.offered)
-  return <article className="mt-2 rounded-2xl p-4 ring-1 ring-border">
+  return <article className="mt-2 rounded-2xl bg-card p-4 ring-1 ring-border">
     <h3 dir="auto" className="text-read font-medium [overflow-wrap:anywhere]">{r.name}</h3>
     <p className="mt-0.5 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{r.repo} · közös kiindulópont: <span className="font-mono">{r.base}</span></p>
     {none && <p className="mt-2">Egyik ügynöknek sincs kész munkája, ezért nincs miből választani.</p>}

@@ -213,6 +213,14 @@ test('no room for the second: nothing is made and nothing starts', { skip }, (t)
   assert.deepEqual([(await s.trees()).length, s.k.opened.length], [0, 0])
 }))
 
+test('a list that cannot be written: nothing starts, and no tree or race is left behind', { skip }, (t) => stage(t, async (s) => {
+  const card = await s.races.plan({ project: projectId(s.folder), task: 'Javítsd ki a kosarat' })
+  mkdirSync(path.join(s.deps.file, 'x'), { recursive: true })
+  await assert.rejects(s.races.start(card.id, s.machine, () => true), /egyik ügynök sem indult el/)
+  await pause()
+  assert.deepEqual([s.k.count, (await s.trees()).length, (await s.races.view(s.machine)).races.length], [0, 0, 0])
+}))
+
 test('without Codex two Claudes start; outside git and with submodules it is refused with the reason', { skip }, (t) => stage(t, async (s) => {
   s.k.codex = false
   const card = await s.races.plan({ project: projectId(s.folder), task: 'x' })

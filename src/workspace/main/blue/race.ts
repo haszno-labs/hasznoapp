@@ -247,9 +247,16 @@ export function createRaces(deps: RaceDeps): Races {
       race.sides[s].mark = await deps.check.mark(made[i]!.path)
       opening.add(key(race, s))
     }
+    const before = races
     races = [...races, race].slice(-RACES_MAX)
-    // Before anyone works: after a crash the owner still sees both.
-    save()
+    // Before anyone works: after a crash the owner still sees both. What cannot be written down does not start.
+    try { save() } catch (err) {
+      races = before
+      for (const s of IDS) opening.delete(key(race, s))
+      for (const t of made) await deps.works.clear(t.path, m).catch((e: unknown) => deps.log('blue: race tree', e))
+      deps.log('blue: races', err)
+      throw new UserError('Nem sikerült elmenteni a verseny adatait, ezért egyik ügynök sem indult el.')
+    }
     // One may stand before a question of its own for an hour; the other does not wait for it.
     for (const s of IDS) void open(race, s, project.path, m, alive)
   }
