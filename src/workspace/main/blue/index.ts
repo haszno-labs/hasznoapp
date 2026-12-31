@@ -2268,7 +2268,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     env: (account) => { const env = claudeEnv(account); for (const k of NO_CLAUDE_KEYS) delete env[k]; return env },
     async spawn(file, args, { cwd, env, check }) {
       const { spawn } = await import('node-pty')
-      check()
+      await check()
       // Wide, so that the link stands on one line.
       const pty = spawn(file, args, { name: 'xterm-256color', cols: 400, rows: 50, cwd, env: { ...env, PATH: `${path.dirname(file)}${path.delimiter}${env.PATH ?? ''}` } })
       return { onData: (fn) => void pty.onData(fn), onExit: (fn) => void pty.onExit(({ exitCode }) => fn(exitCode)), kill: () => { try { pty.kill('SIGKILL') } catch { /* It has just ended. */ } } }

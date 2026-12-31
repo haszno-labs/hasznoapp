@@ -125,7 +125,7 @@ export interface CloudDeps {
   /** What is on its way is kept here, so that a restart of the app goes on following it. */ file: string
   claude(): Promise<string | null>
   /** The environment of a `claude` with that account. */ env(account: string | undefined): Record<string, string>
-  spawn(file: string, args: string[], o: { cwd: string; env: Record<string, string>; check: () => void }): Promise<CloudPty>
+  spawn(file: string, args: string[], o: { cwd: string; env: Record<string, string>; check: () => Promise<void> }): Promise<CloudPty>
   /** Runs a program to its end and gives what it wrote; throws when it failed. */ run(file: string, args: string[], o: { cwd: string; env: Record<string, string>; timeout: number }): Promise<string>
   git: Pick<SafeGit, 'run'>
   /** Memory for one more `claude`, beside so many that are just starting. */ room(starting: number): Promise<boolean>
@@ -173,7 +173,7 @@ function parse(v: unknown): CloudAgent[] {
 export function createClouds(deps: CloudDeps): Clouds {
   let all = parse(readJson(deps.file, 16_000_000))
   /** What those in line will be given; gone with the app, like the yes to it. */
-  type Pending = { text: string; retried?: boolean; permitted?: () => boolean }
+  type Pending = { text: string; main: string; retried?: boolean; permitted?: () => boolean }
   const briefs = new Map<string, Pending>()
   const starting = new Map<string, CloudPty | null>()
   /** The commit of a branch that was read already. */
@@ -222,7 +222,11 @@ export function createClouds(deps: CloudDeps): Clouds {
     const why = blocked()
     if (why) return { why }
     // The native launcher may load asynchronously. Recheck after the import, not only before it.
-    const check = () => {
+    const check = async () => {
+      if (brief.permitted) {
+        const fresh = await api.look(a.folder)
+        if (fresh.folder !== a.folder || fresh.repo !== a.repo || fresh.main !== brief.main || fresh.base !== a.base) throw new Error('Cloud project changed')
+      }
       if (left || blocked() || get(a.id)?.state !== 'starting' || !patch(a.id, { startedAt: at() })) throw new Error('Cloud start cancelled')
     }
     let pty: CloudPty
@@ -353,7 +357,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     }
   }
 
-  return {
+  const api: Clouds = {
     async look(folder) {
       const config = (args: string[]): Promise<string> => deps.git.run(folder, ['config', ...args], { ok: [1] })
       const top = (await deps.git.run(folder, ['rev-parse', '--show-toplevel']).catch(() => '')).trim()
@@ -374,7 +378,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     start(run, ask, place, account, permitted) {
       for (const { name, task } of ask.agents) {
         const id = randomBytes(10).toString('hex')
-        briefs.set(id, { text: cloudBrief(id, place.base, place.main, task), permitted })
+        briefs.set(id, { text: cloudBrief(id, place.base, place.main, task), main: place.main, permitted })
         all = [...all, { id, run, name, title: ask.title, model: ask.model, folder: place.folder, repo: place.repo, base: place.base, ...(account ? { account } : {}), state: 'queued', startedAt: at() }]
       }
       save()
@@ -421,4 +425,5 @@ export function createClouds(deps: CloudDeps): Clouds {
       for (const pty of starting.values()) pty?.kill()
     }
   }
+  return api
 }
