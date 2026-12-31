@@ -11,12 +11,18 @@ const LIMIT_MAX = 1e12
 const RUNS_MIN = 5
 const isUnit = (v: unknown): v is Unit => v === 'credits' || v === 'tokens'
 const isLimit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= LIMIT_MAX
-/** From the app's own file. */
+/** What the owner sent, or what the app's own file holds. */
 export function parseBudget(v: unknown): BlueBudget | undefined {
   if (typeof v !== 'object' || v === null) return undefined
-  const { unit, limit, said, held } = v as Record<string, unknown>
+  const { unit, limit, said, held, broken } = v as Record<string, unknown>
   if (!isUnit(unit) || !isLimit(limit)) return undefined
-  return { unit, limit, ...(said === 80 || said === 100 ? { said } : {}), ...(held === true ? { held } : {}) }
+  return { unit, limit, ...(said === 80 || said === 100 ? { said } : {}), ...(held === true ? { held } : {}), ...(broken === true ? { broken } : {}) }
+}
+/** From the app's own file. A limit was set but cannot be read: nothing new starts until the owner gives one again, for without a word there would be none. */
+export function keptBudget(v: unknown): BlueBudget | undefined {
+  if (v === undefined) return undefined
+  const unit = (v as { unit?: unknown } | null)?.unit
+  return parseBudget(v) ?? { unit: isUnit(unit) ? unit : 'tokens', limit: 1, broken: true }
 }
 
 const number = (unit: Unit, n: number): string => unit === 'credits' ? n.toLocaleString('hu-HU') : tokens(n)
@@ -33,7 +39,7 @@ export function usedOf(unit: Unit, r: Of): { n: number; least: boolean } {
   return { n: s?.credits ?? 0, least: others || !!r.credits || (s?.unsaid ?? 0) > 0 }
 }
 const said = (unit: Unit, u: { n: number; least: boolean }): string => `${u.least ? 'legalább ' : ''}${amount(unit, u.n)}`
-const stage = (b: BlueBudget, n: number): 0 | 80 | 100 => n >= b.limit ? 100 : n * 10 >= b.limit * 8 ? 80 : 0
+const stage = (b: BlueBudget, n: number): 0 | 80 | 100 => b.broken || n >= b.limit ? 100 : n * 10 >= b.limit * 8 ? 80 : 0
 
 /** Runs are alike when they work on the same kind of shop, were begun the same way and have the same payer. */
 const kindOf = (r: Pick<BlueRun, 'store' | 'noShop' | 'survey' | 'scheduled' | 'fix' | 'credits'>): string =>
@@ -56,7 +62,9 @@ const ABOUT: Record<Unit, string> = {
   tokens: `BLUE és a csapata tokenjeit számolja. ${OVER}`,
   credits: `A fizetős lekérdezéseket számolja. Amit a Haszno a Claude munkájáért von le, azt az app nem látja, ezért ebben nincs benne; arra a Kredit oldal korlátja vagy egy tokenkeret való. ${OVER} A Kredit oldalon beállított korlátaid ettől függetlenül érvényesek.`
 }
-const REFUSED = 'The budget the owner set for this task is used up, so the app starts nothing new. Only the owner can raise it, in the app, and the question is before them already. Do not try again or by another way: finish what is under way, tell where the work stands, and end your turn. You are told when it is raised.'
+const BROKEN = 'A feladathoz beállított keret megsérült a mentésben, ezért nem tudom, mennyi volt.'
+const REST = 'Ami már fut, az befejeződik, és BLUE válaszolhat is neki. Újat viszont nem indít, és a pihenő ügynököknek sem ad új feladatot, amíg nem döntesz.'
+const REFUSED = 'The budget the owner set for this task is used up, so the app starts nothing new and gives an agent that is at rest no new task; one that is at work or waits for an answer can still be written to. Only the owner can raise it, in the app, and the question is before them already. Do not try again or by another way: finish what is under way, tell where the work stands, and end your turn. You are told when it is raised.'
 
 export interface Budget {
   /** What may be set before a start, with the estimate. */
@@ -100,17 +108,18 @@ export function createBudget(deps: {
     if (to <= (b.said ?? 0)) return
     // First written down, so that whoever looks at the same moment finds it said.
     deps.set({ ...b, said: to as 80 | 100 })
+    if (b.broken) return deps.tell('A feladat kerete nem olvasható', `${BROKEN} ${REST} Add meg újra a keretet.`)
     const facts = `Eddig ${said(b.unit, u)} fogyott a legfeljebb ${amount(b.unit, b.limit)} keretből.`
     if (to === 80) deps.tell('A feladat kerete 80%-on jár', facts)
-    else deps.tell('Elfogyott a feladat kerete', `${facts} Ami már fut, az befejeződik, de BLUE újat nem indít, amíg nem döntesz.`)
+    else deps.tell('Elfogyott a feladat kerete', `${facts} ${REST}`)
   }
   async function no(call?: 'call'): Promise<string | null> {
-    const unit = now()?.b.unit
-    if (!unit || (call && unit !== 'credits')) return null
+    const b = now()?.b
+    if (!b || (call && b.unit !== 'credits' && !b.broken)) return null
     await deps.look()
     check()
     const x = now()
-    if (!x || x.u.n < x.b.limit) return null
+    if (!x || stage(x.b, x.u.n) < 100) return null
     if (!x.b.held) deps.set({ ...x.b, held: true })
     return REFUSED
   }
@@ -128,13 +137,13 @@ export function createBudget(deps: {
     },
     check,
     no,
-    async blocks(call) { if (await no(call)) throw new UserError('Elfogyott a feladat kerete, ezért ez most nem indul el. Előbb emeld a keretet; ez a kérés addig itt marad.') },
+    async blocks(call) { if (await no(call)) throw new UserError(now()?.b.broken ? 'A feladat kerete nem olvasható, ezért ez most nem indul el. Előbb add meg újra a keretet; ez a kérés addig itt marad.' : 'Elfogyott a feladat kerete, ezért ez most nem indul el. Előbb emeld a keretet; ez a kérés addig itt marad.') },
     raise(limit) {
       const x = now()
       if (!x) throw new UserError('Ennek a feladatnak nincs kerete.')
       if (!isLimit(limit)) throw new UserError('A keret egy pozitív egész szám legyen.')
       const { b, u } = x
-      if (u.n >= b.limit && limit <= u.n) throw new UserError(`Eddig ${said(b.unit, u)} fogyott. Ennél nagyobb keretet adj meg.`)
+      if (stage(b, u.n) === 100 && limit <= u.n) throw new UserError(`Eddig ${said(b.unit, u)} fogyott. Ennél nagyobb keretet adj meg.`)
       const next: BlueBudget = { unit: b.unit, limit }, to = stage(next, u.n)
       // Between 80 % and the limit the owner has just read the figure; that needs no notice.
       deps.set({ ...next, ...(to === 80 ? { said: 80 as const } : {}), ...(to === 100 && b.held ? { held: true as const } : {}) })
@@ -144,12 +153,13 @@ export function createBudget(deps: {
     view() {
       const x = now()
       if (!x || x.r.state === 'stopped') return null
-      const { b, r, u } = x, full = u.n >= b.limit
+      const { b, r, u } = x, full = stage(b, u.n) === 100
       return {
         unit: b.unit, limit: b.limit, about: ABOUT[b.unit],
         // A run that ended a little over it has nothing to ask.
         ask: full && (r.state === 'running' || b.held === true),
-        line: `Keret: legfeljebb ${amount(b.unit, b.limit)}. Eddig ${said(b.unit, u)} fogyott (${Math.floor(u.n / b.limit * 100)}%).`
+        ...(b.broken ? { broken: true as const } : {}),
+        line: b.broken ? `${BROKEN} Eddig ${said(b.unit, u)} fogyott.` : `Keret: legfeljebb ${amount(b.unit, b.limit)}. Eddig ${said(b.unit, u)} fogyott (${Math.floor(u.n / b.limit * 100)}%).`
       }
     }
   }

@@ -2,7 +2,7 @@
 // git's own unforced remove, and only when nothing in them would be lost. Branches are never deleted.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
 import { unfinishedOperation } from './check'
 import { createSafeGit, type SafeGit } from './collide'
@@ -64,6 +64,8 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
   remove(tree: string, lost?: string): Promise<Removed>
   /** As remove, and only when nothing was done in the tree since it was made. */
   removeUntouched(tree: string): Promise<Removed>
+  /** What git status says nothing about and a removal would take along, so no yes covers it: text for the owner, line for BLUE. Null: nothing. Rejects when it cannot be looked at. */
+  unsaid(dir: string): Promise<Pick<Removed, 'text' | 'line'> | null>
   /** The oldest first. */
   list(): Promise<MadeTree[]>
 } {
@@ -175,7 +177,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
 
   const stays = (text: string, line: string): Removed => ({ removed: false, text: `A munkafa megmarad: ${text}`, line: `The work tree stays: ${line}.` })
   /** Its commits and files would go without a word, so no yes covers it. */
-  const holds = (repo: string): Removed => stays(`egy másik git-munkafa vagy repó van benne: ${clean(repo, 200)}. Azt előbb vidd ki onnan, vagy töröld, ha már nem kell.`, `another git work tree or repository lies in it: ${clean(repo, 200)}`)
+  const inIt = (repo: string): { text: string; line: string } => ({ text: `egy másik git-munkafa vagy repó van benne: ${clean(repo, 200)}. Azt előbb vidd ki onnan, vagy töröld, ha már nem kell.`, line: `another git work tree or repository lies in it: ${clean(repo, 200)}` })
   /** Another work tree of the repository that lies in this one. */
   async function treeIn(dir: string): Promise<string | undefined> {
     const all = (await git.run(dir, ['worktree', 'list', '--porcelain', '-z'])).split('\0').flatMap((l) => l.startsWith('worktree ') ? [l.slice(9)] : [])
@@ -183,6 +185,24 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
       const inside = path.relative(dir, await realpath(at).catch(() => dir))
       if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) return inside
     }
+  }
+
+  async function unsaid(dir: string): Promise<{ text: string; line: string } | null> {
+    const own = (await git.run(dir, ['rev-parse', '--absolute-git-dir'])).trim()
+    if (unfinishedOperation(own)) return { text: 'befejezetlen git-művelet van benne.', line: 'a git operation is unfinished in it' }
+    // status says nothing about files git was told not to look at. One that a sparse checkout left out is not there at all.
+    const files = (await git.run(dir, ['ls-files', '-v', '-z'])).split('\0').filter(Boolean)
+    if (files.some((l) => /^[a-z] /.test(l) || (l.startsWith('S ') && existsSync(path.join(dir, l.slice(2)))))) return { text: 'van benne a git elől elrejtett fájl.', line: 'some files are hidden from git status' }
+    const repo = await treeIn(dir) ?? repoAmong(dir, files.map((l) => l.slice(2)))
+    if (repo) return inIt(repo)
+    const listed = async (folder: string): Promise<string[]> => readdir(folder).catch((err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return []; throw err })
+    for (const l of (await git.run(dir, ['ls-files', '-s', '-z'])).split('\0')) {
+      const sub = l.startsWith('160000 ') ? l.slice(l.indexOf('\t') + 1) : ''
+      if (sub && (await listed(path.join(dir, sub))).length) return inIt(sub)
+    }
+    // The commits of a submodule lie here, also when its folder is gone.
+    const [module] = await listed(path.join(own, 'modules'))
+    return module ? inIt(module) : null
   }
 
   async function remove(tree: string, lost?: string): Promise<Removed> {
@@ -197,14 +217,11 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
     }
     try {
       if (await commonOf(dir) !== made.common) return stays('ez a mappa már nem annak a repónak a munkafája.', 'it is no longer a work tree of that repository')
-      if (unfinishedOperation((await git.run(dir, ['rev-parse', '--absolute-git-dir'])).trim())) return stays('befejezetlen git-művelet van benne.', 'a git operation is unfinished in it')
+      const kept = await unsaid(dir)
+      if (kept) return stays(kept.text, kept.line)
       const off = await git.off(dir)
       const status = (await git.run(dir, [...off, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'])).split('\0').filter(Boolean)
       if (status.some((l) => !l.startsWith('!! '))) return stays('nem commitolt módosítás van benne.', 'it has uncommitted changes')
-      // status says nothing about files git was told not to look at. One that a sparse checkout left out is not there at all.
-      const files = (await git.run(dir, ['ls-files', '-v', '-z'])).split('\0').filter(Boolean)
-      const hidden = files.some((l) => /^[a-z] /.test(l) || (l.startsWith('S ') && existsSync(path.join(dir, l.slice(2)))))
-      if (hidden) return stays('van benne a git elől elrejtett fájl.', 'some files are hidden from git status')
 
       const own = `refs/heads/${made.branch}`
       const tips = [
@@ -216,23 +233,20 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
         if (!holders.length) return stays(`a(z) ${made.branch} ág munkája nincs sem feltöltve, sem másik ágban.`, `the work of ${made.branch} is neither pushed nor in another branch`)
       }
 
-      const tracked = files.map((l) => l.slice(2))
-      const repo = await treeIn(dir) ?? repoAmong(dir, tracked)
-      if (repo) return holds(repo)
       // The last question, so that a yes to it is a yes to the removal.
       const only = status.map((l) => l.slice(3)).filter((f) => !REBUILT.test(f)).sort((a, b) => Number(BUILT.test(a)) - Number(BUILT.test(b)) || (a < b ? -1 : 1))
       if (only.length > SHOWN_MAX) return stays(`${only.length} olyan fájl és mappa van csak itt, amit a git nem követ, és ennyit nem tudok megmutatni. Előbb nézd át őket, és töröld, ami nem kell.`, 'it holds too many ignored files that exist only there')
       const walked = await walk(dir, only, deps.most)
       if (!walked) return stays(`túl sok fájl van abban, amit a git nem követ, ezért nem tudom végignézni: ${named(only, (n) => ` és még ${n}`)}. Előbb nézd át, és töröld, ami nem kell.`, `it holds ignored folders with too many files to look through: ${named(only, (n) => ` and ${n} more`)}`)
-      if (walked.repo) return holds(walked.repo)
+      if (walked.repo) { const { text, line } = inIt(walked.repo); return stays(text, line) }
       // Only what the owner has read of may go with it, nothing that came or changed since.
       if (only.length && lost !== walked.print) {
         return { ...stays(`ezek csak itt vannak meg, mert a git nem követi őket: ${named(only, (n) => ` és még ${n}`)}.`, `it holds ignored files that exist only there: ${named(only, (n) => ` and ${n} more`)}`),
           lost: walked.print, names: only.map((f, i) => `${clean(f, 4096)}${f.endsWith('/') ? ` (${walked.files[i]} fájl)` : ''}`) }
       }
       // The looking took a while: once more, right before it goes.
-      const late = await treeIn(dir) ?? repoAmong(dir, tracked)
-      if (late) return holds(late)
+      const late = await unsaid(dir)
+      if (late) return stays(late.text, late.line)
       // Without --force: git looks once more and refuses what is not clean.
       await git.run(made.root, [...off, 'worktree', 'remove', '--', dir], { timeout: 60_000 })
     } catch {
@@ -256,6 +270,7 @@ export function createTrees(deps: { git: string; env: NodeJS.ProcessEnv; /** The
     create: (folder, name, on, kind, owners) => inTurn(() => create(folder, name, on, kind, owners)),
     remove: (tree, lost) => inTurn(() => remove(tree, lost)),
     removeUntouched: (tree) => inTurn(() => removeUntouched(tree)),
+    unsaid,
     list: load
   }
 }

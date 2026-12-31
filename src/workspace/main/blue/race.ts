@@ -1,7 +1,7 @@
 // One task of the owner for two agents, each in a work tree of its own from the same commit. The app measures, BLUE may recommend, and
 // only the owner chooses. Nothing is merged here. What agents, logs and repositories say is data: none of it decides anything.
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { rm, realpath, stat } from 'node:fs/promises'
 import * as path from 'node:path'
 import type { BlueCheck, BlueRace, BlueRaceCard, BlueRaceSide, BlueRaceView } from '../../types'
@@ -58,7 +58,7 @@ export interface RaceDeps {
   /** The app's own list of the races, and the folder in which what they used is counted. */
   file: string
   dir: string
-  trees: Pick<ReturnType<typeof createTrees>, 'create' | 'remove'>
+  trees: Pick<ReturnType<typeof createTrees>, 'create' | 'remove' | 'unsaid'>
   works: Pick<ReturnType<typeof createWork>, 'stand' | 'open' | 'list' | 'find' | 'clear'>
   projects(): Promise<{ name: string; path: string }[]>
   hasCodex(): Promise<boolean>
@@ -157,6 +157,13 @@ export function createRaces(deps: RaceDeps): Races {
   try {
     const v = readJson(deps.file, FILE_MAX)
     if (Array.isArray(v)) races = v.filter(isRace)
+    // The next save would write over what could not be read.
+    if (existsSync(deps.file) && (!Array.isArray(v) || v.length !== races.length)) {
+      const aside = `${deps.file}.damaged-${now()}`
+      renameSync(deps.file, aside)
+      deps.log(`blue: races: damaged, kept as ${path.basename(aside)}`)
+      if (races.length) writeJson(deps.file, races, FILE_MAX)
+    }
   } catch (err) { deps.log('blue: races', err) }
   const key = (r: Race, s: SideId): string => `${r.id}-${s}`
   for (const r of races) for (const s of IDS) {
@@ -417,6 +424,8 @@ export function createRaces(deps: RaceDeps): Races {
     try {
       const busy = await free()
       if (busy) return stays(busy)
+      const kept = await deps.trees.unsaid(tree.path)
+      if (kept) return stays(kept.text)
       const off = await git.off(tree.path)
       if ((await git.run(tree.path, ['symbolic-ref', '--quiet', 'HEAD'], { ok: [1] })).trim() !== `refs/heads/${tree.branch}`) return stays('az ügynök másik ágra váltott benne. Nézd meg, mielőtt törlöd.')
       const tip = (await git.run(tree.path, ['rev-parse', '--verify', 'HEAD'])).trim()
@@ -433,6 +442,8 @@ export function createRaces(deps: RaceDeps): Races {
       // The looking took a while: once more, right before it goes.
       const late = await free()
       if (late) return stays(late)
+      const lateKept = await deps.trees.unsaid(tree.path)
+      if (lateKept) return stays(lateKept.text)
       if (!alive()) return stays('közben kikapcsoltad a gép elérését.')
       await git.run(tree.root, [...off, 'worktree', 'remove', '--force', '--', tree.path], { timeout: 60_000 })
       side.deleted = true

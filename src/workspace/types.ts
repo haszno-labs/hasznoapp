@@ -85,11 +85,11 @@ export interface BlueFile { id: string; name: string; kind: 'pdf' | 'txt' | 'md'
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
   steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
-/** The most a task may use, as the owner set it (budget.ts). said: the last notice; held: something was kept from starting. */
-export interface BlueBudget { unit: 'credits' | 'tokens'; limit: number; said?: 80 | 100; held?: true }
+/** The most a task may use, as the owner set it (budget.ts). said: the last notice; held: something was kept from starting; broken: what was set could not be read, so the limit here says nothing. */
+export interface BlueBudget { unit: 'credits' | 'tokens'; limit: number; said?: 80 | 100; held?: true; broken?: true }
 export interface BlueBudgetOffer { unit: BlueBudget['unit']; about: string; estimate: string }
 /** ask: it is used up, and the owner has to raise it or stop. */
-export interface BlueBudgetView { unit: BlueBudget['unit']; limit: number; about: string; line: string; ask: boolean }
+export interface BlueBudgetView { unit: BlueBudget['unit']; limit: number; about: string; line: string; ask: boolean; broken?: true }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** What it was begun with; its whole team keeps to it. Missing: a run of an older app. */
   brain?: Brain
