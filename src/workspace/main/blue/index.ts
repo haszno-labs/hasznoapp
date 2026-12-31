@@ -2266,8 +2266,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const clouds = createClouds({
     file: path.join(root, 'cloud.json'), claude: () => deps.find('claude'), git: createSafeGit({ git: 'git', env: teamEnv(process.env) }),
     env: (account) => { const env = claudeEnv(account); for (const k of NO_CLAUDE_KEYS) delete env[k]; return env },
-    async spawn(file, args, { cwd, env }) {
+    async spawn(file, args, { cwd, env, check }) {
       const { spawn } = await import('node-pty')
+      check()
       // Wide, so that the link stands on one line.
       const pty = spawn(file, args, { name: 'xterm-256color', cols: 400, rows: 50, cwd, env: { ...env, PATH: `${path.dirname(file)}${path.delimiter}${env.PATH ?? ''}` } })
       return { onData: (fn) => void pty.onData(fn), onExit: (fn) => void pty.onExit(({ exitCode }) => fn(exitCode)), kill: () => { try { pty.kill('SIGKILL') } catch { /* It has just ended. */ } } }
@@ -2329,12 +2330,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const expires = cloudProjects.get(project)
     const permitted = () => eligible() && !!expires && expires > now() && cloudProjects.get(project) === expires &&
       run()?.id === runId && run()?.state === 'running'
-    // Never let an agent compose an unattended outbound message from tools or files.
-    const verbatim = () => {
-      const goal = run()?.goal, task = ask.agents[0].task
-      return goal === task || goal?.split('\n').includes(`Feladat: ${task}`) === true
-    }
-    const automatic = () => permitted() && verbatim() && clouds.canPilot(runId)
+    // A quoted line may omit a restriction: only send the entire original goal.
+    const automatic = () => permitted() && run()?.goal === ask.agents[0].task && clouds.canPilot(runId)
     const offer = eligible() && clouds.canPilot(runId)
     return actOut({ action: 'cloud', title, why, risk: 'normal', details, ...(offer && { cloudToday: true as const }) }, `${title} (${at.repo}): ${ask.agents.map((a) => a.name).join(', ')}`, async (theirs, unread, holds, remember) => {
       if (era !== began || run()?.state !== 'running') throw new UserError(GONE)

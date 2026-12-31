@@ -125,7 +125,7 @@ export interface CloudDeps {
   /** What is on its way is kept here, so that a restart of the app goes on following it. */ file: string
   claude(): Promise<string | null>
   /** The environment of a `claude` with that account. */ env(account: string | undefined): Record<string, string>
-  spawn(file: string, args: string[], o: { cwd: string; env: Record<string, string> }): Promise<CloudPty>
+  spawn(file: string, args: string[], o: { cwd: string; env: Record<string, string>; check: () => void }): Promise<CloudPty>
   /** Runs a program to its end and gives what it wrote; throws when it failed. */ run(file: string, args: string[], o: { cwd: string; env: Record<string, string>; timeout: number }): Promise<string>
   git: Pick<SafeGit, 'run'>
   /** Memory for one more `claude`, beside so many that are just starting. */ room(starting: number): Promise<boolean>
@@ -182,6 +182,10 @@ export function createClouds(deps: CloudDeps): Clouds {
   let wake: (() => void) | null = null, look: (() => void) | null = null
   const at = (): string => new Date(deps.now()).toISOString()
   const get = (id: string): CloudAgent | undefined => all.find((a) => a.id === id)
+  const reserved = () => {
+    const since = deps.now() - 86_400_000
+    return all.filter((a) => a.state === 'queued' || a.state === 'starting' || Date.parse(a.startedAt) >= since).length
+  }
 
   function save(): boolean {
     const over = all.filter((a) => isOver(a) && deps.now() - Date.parse(a.endedAt ?? a.startedAt) < KEEP_MS).slice(-KEEP_MAX)
@@ -214,12 +218,16 @@ export function createClouds(deps: CloudDeps): Clouds {
     // Its arguments would go through a shell there.
     if (/\.(?:cmd|bat)$/i.test(claude)) return { why: 'Ezen a gépen a Claude Code nem indítható biztonságosan a felhőbe.' }
     if (left) return 'later'
-    const closed = deps.closed()
-    if (closed) return { why: closed }
-    if (brief.permitted && !brief.permitted()) return { why: 'A felhőengedély már nem érvényes.' }
+    const blocked = () => deps.closed() ?? (brief.permitted && (!brief.permitted() || reserved() > 3) ? 'A felhőengedély vagy az indítási keret már nem érvényes.' : null)
+    const why = blocked()
+    if (why) return { why }
+    // The native launcher may load asynchronously. Recheck after the import, not only before it.
+    const check = () => {
+      if (left || blocked() || get(a.id)?.state !== 'starting' || !patch(a.id, { startedAt: at() })) throw new Error('Cloud start cancelled')
+    }
     let pty: CloudPty
     try {
-      pty = await deps.spawn(claude, ['--model', a.model, '--cloud', brief.text, '--name', `${a.repo.split('/')[1]} - ${a.name}`], { cwd: a.folder, env: deps.env(a.account) })
+      pty = await deps.spawn(claude, ['--model', a.model, '--cloud', brief.text, '--name', `${a.repo.split('/')[1]} - ${a.name}`], { cwd: a.folder, env: deps.env(a.account), check })
     } catch (err) {
       // Only before a process exists. A timeout or missing link is not evidence that the remote job failed.
       if (brief.retried || !isObject(err) || (err.code !== 'EAGAIN' && err.code !== 'EMFILE')) throw err
@@ -361,8 +369,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     },
     // Count even manually approved and failed launches. A queued job reserves a place synchronously.
     canPilot(run) {
-      const since = deps.now() - 86_400_000
-      return !all.some((a) => a.run === run) && all.filter((a) => Date.parse(a.startedAt) >= since).length < 3
+      return !all.some((a) => a.run === run) && reserved() < 3
     },
     start(run, ask, place, account, permitted) {
       for (const { name, task } of ask.agents) {
