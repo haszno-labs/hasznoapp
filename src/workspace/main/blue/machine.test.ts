@@ -489,7 +489,24 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const shell = program('shell', `while [ "$1" = -l ] || [ "$1" = -i ]; do shift; done\nif [ "$1" = -c ]; then PATH="${box}:/usr/bin:/bin"; export PATH; exec /bin/sh -c "$2"; fi\nexec cat`)
   // The stand-in: in a folder with a "screen" file it shows that (after the first key what "after" holds) and notes every key; with "exit" it refuses to start.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then if [ -f drawing ]; then cat drawing; sleep 0.6; printf '\\033[2J\\033[H'; fi; cat screen; stty raw -echo; : > keys; if [ -f after ]; then n=1; [ -f arrow ] && n=3; dd bs=1 count=$n >> keys 2>/dev/null; printf '\\033[2J\\033[H'; if [ -f slow ]; then sleep 0.3; fi; sed "s/$/$(printf '\\r')/" after; fi; if [ -f once ]; then dd bs=1 count=1 >> keys 2>/dev/null; if [ -f slow ]; then sleep 0.7; fi; stty sane; printf '\\033[2J\\033[H'; else cat >> keys; fi; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then
+  clearbox() { printf '\\033[2J\\033[H'; }
+  redraw() { sed "s/$/$(printf '\\r')/" after; }
+  if [ -f drawing ]; then cat drawing; sleep 0.6; clearbox; fi
+  cat screen; stty raw -echo; : > keys
+  if [ -f after ]; then
+    n=1; [ -f arrow ] && n=3
+    dd bs=1 count=$n >> keys 2>/dev/null
+    clearbox
+    if [ -f slow ]; then sleep 0.15; printf '${rule}${rule}\\r\\n Trust this repo'; sleep 0.3; clearbox; fi
+    redraw
+  fi
+  if [ -f once ]; then
+    dd bs=1 count=1 >> keys 2>/dev/null
+    if [ -f slow ]; then clearbox; sleep 0.3; redraw; sleep 0.7; fi
+    stty sane; clearbox
+  else cat >> keys; fi
+fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
   const fcc = program('fcc-worker', `[ "$1" = status ] && echo "w-1  running  [kimi] Feladat"`)
   const env = { PATH: process.env.PATH ?? '', HOME: box, SHELL: shell }
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()

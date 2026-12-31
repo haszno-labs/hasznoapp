@@ -379,14 +379,16 @@ export function createMachine(deps: MachineDeps): Machine {
       // For a new tree the card names both paths. Bind the first question to one of them.
       const scope = heading === 'Trust this repository?' ? approved : cwd
       const initial = trustKey(first, cwd, scope)
-      if (!initial) return false
+      if (!initial || !heading) return false
+      const repainting = (lines: string[]) => !lines.length || (TOP.test(lines[0]) &&
+        (lines.length === 1 || (lines.length === 2 && heading.startsWith(lines[1]))))
       let moved = false
       for (const until = Date.now() + ANSWER_WAIT; Date.now() < until;) {
         const agent = await findPanel(id)
         if (!agent.own || agent.kind !== 'claude' || agent.folder !== cwd || await scrolling(server, pane)) return false
         const shown = await read()
         const lines = trustLines(shown)
-        if (moved && (!lines.length || (lines.length === 1 && TOP.test(lines[0])))) {
+        if (moved && repainting(lines)) {
           await new Promise(done => setTimeout(done, 100))
           continue
         }
@@ -405,7 +407,9 @@ export function createMachine(deps: MachineDeps): Machine {
           while (alive() && Date.now() < deadline) {
             await new Promise(done => setTimeout(done, 100))
             const next = await read()
-            if (trustLines(next)[1] !== heading || !trustKey(next, cwd, scope)) break
+            const frame = trustLines(next)
+            if (repainting(frame)) continue
+            if (frame[1] !== heading || !trustKey(next, cwd, scope)) break
           }
           return true
         }
