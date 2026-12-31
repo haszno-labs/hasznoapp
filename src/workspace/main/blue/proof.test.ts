@@ -49,6 +49,8 @@ test('a test can take a good result away, never give one', () => {
   assert.match(red.check.text, /kilépési kód: 1, 2 hibás.*\$& titkos sor/)
   assert.match(red.line, /^App check: PROBLEM\. x=1\. project_test=FAILED exit=1 failed=2\.$/)
   assert.match(withProof(base(true), { is: 'none', why: 'x', fact: 'y' }).check.text, /Nem futott le a teszt/)
+  // What the check has found besides stays with it.
+  assert.deepEqual([withProof({ ...base(false), failedChecks: true, uncommitted: 2 }, { is: 'none', why: 'x', fact: 'y' })].map((c) => [c.failedChecks, c.uncommitted]), [[true, 2]])
 })
 
 test('a command that is hidden, holds a secret or is a word of blue test is refused', () => {

@@ -17,7 +17,7 @@ import { terminalEnv } from '../terminals'
 import { createAllRepos } from './all-repos'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
-import { createCheck, createGh, type CheckMark, type Checked } from './check'
+import { createCheck, createGh, repairHints, type CheckMark, type Checked } from './check'
 import { badCommand, createProofs, createProver, withProof } from './proof'
 import { createFixes, createSites, fixPrompt, fixTask, fixRules, fromFix, sameFolder, type Fix, type FixEnd, type Fixes } from './fix'
 import { linkedIn, modesIn, readFacts } from './fix-merge'
@@ -390,6 +390,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const r = run()
     return saved.machine && saved.machineAuto && r?.ownWords === true && !r.survey && !r.scheduled && !r.sawShopData && !r.strangers && (!r.phone || fromAfar())
   }
+  const smartPilot = () => auto() && saved.machineFree && mayUseTerminal() && run()?.state === 'running' && pays.way() === 'own'
+
   /** …and this run has a phone message, so the switch is what opens the computer. */
   const afar = (): boolean => run()?.phone === true && fromAfar()
   /** …and the second one: what BLUE has seen here may go to the phone. It never holds without the first, nor for another key. */
@@ -1180,7 +1182,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Goes up when everything under way on the computer is dropped: what began before stays silent. */
   let era = 0
   const retries = new Set<NodeJS.Timeout>()
-  const followed = new Map<string, { label: string; /** The label holds what that agent calls itself. */ theirs: boolean; missed: boolean; early: number; /** BLUE has heard that it asks something. */ asked?: boolean; /** …and that it seems stuck. */ stuck?: boolean }>()
+  const followed = new Map<string, { label: string; /** The label holds what that agent calls itself. */ theirs: boolean; missed: boolean; early: number; /** BLUE has heard that it asks something. */ asked?: boolean; /** …and that it seems stuck. */ stuck?: Set<string> }>()
   const watch = createWatch({ read: async (id) => (await machine()).read(id), now })
   /** The agents the owner's yes to the plan started: BLUE may message them without another one. */
   const crew = new Map<string, MachineAgent>()
@@ -1310,7 +1312,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (!folder.startsWith(realpathSync.native(atHome('~/')) + path.sep) || !statSync(folder).isDirectory()) return refused('Give a folder inside the owner\'s home.')
       }
       const [state, profiles] = await Promise.all([p.state(folder), args.profiles === true ? p.profiles() : undefined])
-      return ok({ ...state, ...await accountsLeft(state.accounts), ...(pays.on() ? { credits: CREDITS_TOLD } : anyAccount() ? { otherAccounts: ANY_ACCOUNT.trim() } : {}), ...(profiles ? { profiles } : {}) })
+      return ok({ ...state, ...await accountsLeft(state.accounts), ...(smartPilot() ? { smartPilot: true } : {}), ...(pays.on() ? { credits: CREDITS_TOLD } : anyAccount() ? { otherAccounts: ANY_ACCOUNT.trim() } : {}), ...(profiles ? { profiles } : {}) })
     }
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
     if (isCloud(args.id)) return cloudCall(name, args.id)
@@ -1599,7 +1601,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (direct && (await works.stand(current.folder))?.dirty && (await works.treeAt(current.folder))?.owners !== false) throw new UserError(dirtyFolder)
   }
   async function startMachine(m: Machine, args: Record<string, unknown>, handoff?: string): Promise<ToolResult> {
-    const { kind } = args
+    const began = era
+    const smart = args.kind === 'auto'
+    if (smart && (!smartPilot() || handoff || args.profile !== undefined || args.account !== undefined || args.model !== undefined))
+      return refused('Automatic selection needs Autopilot on own plans and no pinned account, model or profile.')
+    const advice = smart ? await limits.advice('hard') : undefined
+    if (smart && (era !== began || !smartPilot())) return refused(GONE)
+    if (advice?.program === 'worker') return refused(advice.told)
+    const kind = advice?.program ?? args.kind
     if (args.view !== undefined && args.view !== 'claude' && args.view !== 'blue') return refused('view must be claude or blue.')
     const blueView = args.view === 'blue'
     let folder = oneLine(visible(cleanText(args.folder, 500)))
@@ -1610,7 +1619,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const task = words && `${words}${hand.told}${about}`
     if ((kind !== 'claude' && kind !== 'codex') || !folder || !name || !task) return refused('kind (claude or codex), folder, name and task are required.')
     const [profile, named] = [short(args.profile, 200) || undefined, short(args.account, 60) || undefined]
-    const began = era
     if (folder !== args.folder || folder.split('/').includes('..')) return refused('Add meg a projekt pontos mappanevét.')
     const request = { folder: atHome(folder), task: words, repo: args.repo, push: args.push }
     const checked = await checkFolder(request)
@@ -1635,6 +1643,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     const chosen = await accountFor(kind, named)
     const { account } = chosen, pay = await payFor(kind, atHome(folder), { profile, account })
+    if (smart && (pay.who === 'other' || !smartPilot())) return refused(GONE)
     const cue = profile ?? pay.cued
     /** Away from the credits the owner chose, or to an account they have not opened to BLUE: only with their yes to this very start. */
     const askAccount = pay.who === 'other' || (!!account && !anyAccount())
@@ -1665,7 +1674,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
-    const permitted = (approved = false) => era === began && (handoff ? run()?.id === handoff && mayHandOff() : !!run() && !blocked(run()!, approved))
+    const permitted = (approved = false) => era === began && (!smart || smartPilot()) && (handoff ? run()?.id === handoff && mayHandOff() : !!run() && !blocked(run()!, approved))
     if (!permitted()) return refused(GONE)
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
     `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : inFolder && !direct ? ['közvetlenül a mappában'] : []), ...special].join(', ')}): ${task}`, (m, unread, holds) => orAsks(name, async (asks) => {
@@ -1706,7 +1715,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (tree) agentTrees.set(a.id, tree.path)
         marks.set(a.id, mark)
         pulls.works(atHome(at), a.id)
-        tasks.start(taskOf(a, { name, folder: atHome(folder), account: use.account }))
+        tasks.start({ ...taskOf(a, { name, folder: atHome(folder), account: use.account }), ...(args.expectChanges === true ? { standalone: true as const } : {}) })
         tellAccount(name, use)
         follow(a.id, `${name} (${at})`, 2)
       }
@@ -2721,6 +2730,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const marks = new Map<string, CheckMark | null>()
   /** Stopped in the middle: whatever its folder holds, it is not done. */
   const halted = new Set<string>()
+  const repairs = repairHints()
+  const assignment = (agent: string) => run()?.tasks?.filter((t) => t.agent === agent && t.kind === 'computer').at(-1)
   const unchecked = (text: string, line: string): Checked => ({ check: { ok: null, files: 0, text }, line: `Check skipped: ${line}, so it is not taken as done.` })
   /** How it stood when that was checked: after a restart the check counts only for the same tree. */
   const seenTrees = new Map<string, CheckMark | null>()
@@ -2814,11 +2825,18 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const usageOf = createAccountUsage({ fetch: deps.fetch ?? access.fetch ?? fetch, origin: access.origin, token: () => access.get()?.token ?? null, now })
   /** What rig_machine adds to the names of the further Claude accounts: how much of each plan is used. */
   async function accountsLeft(known: unknown): Promise<Record<string, unknown>> {
-    if (!Array.isArray(known) || !known.length) return {}
+    if (!Array.isArray(known) || !known.length) {
+      if (!smartPilot()) return {}
+      const plans = await Promise.resolve(deps.usage?.() ?? []).catch((): ProviderUsage[] => [])
+      return smartPilot() ? { plans: planWindows(plans) } : {}
+    }
     const [usage, own] = await Promise.all([usageOf(), Promise.resolve(deps.usage?.() ?? []).catch((): ProviderUsage[] => [])])
     const left = (u: ProviderUsage | undefined): Record<string, unknown> => u?.windows.length ? { windows: u.windows, measuredAt: u.measuredAt } : { windows: 'not known' }
     const main = own.find((u) => u.provider === 'claude')
-    return { defaultAccount: left(main?.windows.length ? main : usage.get('default')), accounts: withUsage(known as Account[], usage).map(({ usage: u, ...a }) => ({ ...a, ...left(u) })) }
+    return { ...(smartPilot() ? { plans: planWindows(own) } : {}), defaultAccount: left(main?.windows.length ? main : usage.get('default')), accounts: withUsage(known as Account[], usage).map(({ usage: u, ...a }) => ({ ...a, ...left(u) })) }
+  }
+  function planWindows(plans: ProviderUsage[]) {
+    return { claude: windowsLeft(plans.find((p) => p.provider === 'claude'), now()), codex: windowsLeft(plans.find((p) => p.provider === 'codex'), now()) }
   }
   const limits = createLimits({
     // On credits what is left of the owner's own plan holds nothing back.
@@ -3021,6 +3039,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     card = null
     marks.clear()
     prover.drop()
+    repairs.clear()
     halted.clear()
     watch.clear()
     stopFollower()
@@ -3044,8 +3063,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
           const stuck = await watch.look(id, a.state, lastPlaces.places[id]?.changed)
           if (era !== began) return
           if (followed.get(id) !== f) continue
-          if (stuck && !f.stuck) {
-            f.stuck = true
+          if (stuck && !f.stuck?.has(stuck.kind)) {
+            f.stuck ??= new Set()
+            f.stuck.add(stuck.kind)
             main.notify('BLUE: elakadhatott egy ügynök', `${short(f.label, 80)}: ${stuck.text}`)
             if (f.theirs && !run()?.phone) heardOthers()
             await toldByApp(run()?.phone ? `Egy követett ügynök elakadhatott. ${stuck.line}` : `Elakadhatott, akit követsz: ${f.label}, id ${id}. ${stuck.line}`)
@@ -3069,14 +3089,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
           if (followed.get(id) !== f) continue
           followed.delete(id)
           watch.forget(id)
-          if (step) {
+          const current = assignment(id)
+          const solo = !step && current?.standalone && current.own && !isOver(current) && a?.own &&
+            current.pid !== undefined && current.pid === a.pid && a.state === 'idle' && marks.has(id) && smartPilot()
+          if (step || solo) {
             const checked = a ? await looked(id) : null
             if (era !== began) return
             // Given new work during the check.
-            if (followed.has(id)) continue
-            line = checked?.line ?? ''
-            ok = checked?.check.ok ?? null
-            settle(id, a ? 'done' : 'failed', checked?.check)
+            if (followed.has(id) || assignment(id)?.id !== current?.id) continue
+            if (step || smartPilot()) {
+              line = checked?.line ?? ''
+              ok = checked?.check.ok ?? null
+              if (step) settle(id, a ? 'done' : 'failed', checked?.check)
+              if (solo && checked && agentTrees.has(id)) line += repairs.after(current.id, checked)
+            }
           }
         }
         // One that asks something has not ended.
@@ -3108,6 +3134,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   /** It has new work: followed, and in the plan it is working again. */
   function sentTo(ask: BlueMessageAsk): void {
+    const taskId = assignment(ask.agent)?.id
+    if (taskId) repairs.delivered(taskId)
     halted.delete(ask.agent)
     if (run()?.plan?.steps.some((s) => s.agent === ask.agent && s.state === 'done')) {
       planOpen = true

@@ -10,6 +10,7 @@ import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueHistoryHit, BlueMachineAsk, BlueMachineView, BluePlanStep, BlueRun, WorkspaceMainContext } from '../../types'
 import { RUNNING_MAX } from './limits'
+import { REPAIR_TEXT } from './check'
 import { MAX_WORKERS, parseSaved } from './logic'
 import { createOwner } from './owner'
 import { phoneView } from './phone'
@@ -59,6 +60,61 @@ test('a step behind another starts only after the app\'s check of that one passe
   assert.equal((await r.state()).run!.plan!.steps[0]!.check!.ok, true)
   assert.match(r.told(), /App check: no problem seen/)
 }))
+
+for (const expectChanges of [true, false]) test(`Smart Autopilot evaluates an empty worktree by the assignment: changes expected ${expectChanges}`, { skip }, (t) => rig(t, true, async (r) => {
+  mockClock(t)
+  const result = await r.tool('start_machine', { ...START, folder: repo(r, 'solo'), expectChanges, task: expectChanges ? START.task : 'Csak nézd át.' })
+  assert.equal(result.isError, undefined, result.content[0]?.text)
+  const [ask] = await r.asks()
+  if (ask) await r.call('blue.answer', ask.id, true)
+  await until(t, () => opened(r).length === 1, 250)
+  allIdle(r)
+  await until(t, () => r.told().includes('Megállt, akit követsz'), 10_000)
+  if (expectChanges) assert.match(r.told(), /App check: PROBLEM.*changed_files=0/)
+  else assert.doesNotMatch(r.told(), /App check: PROBLEM/)
+  assert.equal((await r.state()).run!.tasks?.at(-1)?.standalone, expectChanges || undefined)
+  assert.equal((await r.state()).run!.tasks?.at(-1)?.state, expectChanges ? 'failed' : 'done')
+  assert.deepEqual(opened(r), [START.name])
+}, { state: { machineTerminal: true, machineAuto: true } }))
+
+for (const fixed of [true, false]) test(`Smart Autopilot checks the same assignment after one repair, fixed: ${fixed}`, { skip }, async (t) => {
+  const box = mkdtempSync(path.join(tmpdir(), 'repair-')), gh = path.join(box, 'gh')
+  t.after(() => rmSync(box, { recursive: true, force: true }))
+  const jobs = [{ id: 101, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run pnpm test --run', conclusion: 'failure' }] }]
+  writeFileSync(gh, `#!/bin/sh\nif [ "$1" = api ]; then echo '${JSON.stringify({ jobs })}'; else cat "$0.pr"; fi\n`, { mode: 0o755 })
+  await rig(t, true, async (r) => {
+    mockClock(t)
+    const folder = repo(r, 'fix')
+    await r.tool('start_machine', { ...START, folder, expectChanges: true })
+    const [ask] = await r.asks()
+    if (ask) await r.call('blue.answer', ask.id, true)
+    await until(t, async () => opened(r).length === 1 && (await r.state()).run!.tasks?.at(-1)?.standalone === true, 250)
+    const cwd = (r.did('open')[0]![1] as { folder: string }).folder
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim()
+    git('config', 'remote.origin.url', 'https://github.com/acme/repair.git')
+    writeFileSync(path.join(cwd, 'a.txt'), 'fix')
+    git('commit', '-am', 'fix')
+    writeFileSync(gh + '.pr', JSON.stringify({ state: 'OPEN', headRefOid: git('rev-parse', 'HEAD'), statusCheckRollup: [
+      { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/acme/repair/actions/runs/99/job/101' }
+    ] }))
+    allIdle(r)
+    await until(t, () => r.told().includes('Megállt, akit követsz'), 10_000)
+    assert.ok(r.told().includes(REPAIR_TEXT), r.told())
+    const task = (await r.state()).run!.tasks!.at(-1)!
+    await r.tool('message_machine', { id: task.agent, text: 'Kérlek, ' + REPAIR_TEXT })
+    await until(t, () => r.did('send').length === 1, 250)
+    if (fixed) {
+      writeFileSync(path.join(cwd, 'a.txt'), 'repaired')
+      git('commit', '-am', 'repair')
+      writeFileSync(gh + '.pr', JSON.stringify({ state: 'OPEN', headRefOid: git('rev-parse', 'HEAD'), statusCheckRollup: [{ state: 'SUCCESS' }] }))
+    }
+    allIdle(r)
+    await until(t, () => r.told().includes(fixed ? 'App check: no problem seen' : 'do not retry'), 10_000)
+    const end = (await r.state()).run!.tasks!.at(-1)!
+    assert.deepEqual([end.id, end.state], [task.id, fixed ? 'done' : 'failed'])
+    assert.equal(r.told().split(REPAIR_TEXT).length, 2)
+  }, { gh, state: { machineTerminal: true, machineAuto: true } })
+})
 
 const free = (n: number, folder: string, more = {}) => agent(n, { state: 'idle', folder, ...more })
 test('a plan gives its steps to free panels that are open, and opens one only where none is named', { skip }, (t) => rig(t, true, async (r) => {
@@ -311,6 +367,15 @@ test('an agent going in circles is told to the owner and BLUE once', { skip }, (
   await r.call('blue.machineView')
   await until(t, async () => !!(await r.call<BlueMachineView>('blue.machineView')).rows[0]!.last)
   assert.match((await r.call<BlueMachineView>('blue.machineView')).rows[0]!.stuck!, /Körbejárhat/)
+  r.knobs.screen = 'Új feladat folyamatban'
+  // The rig's wall clock is separate from the follower's interval timers.
+  await until(t, async () => !(await r.call<BlueMachineView>('blue.machineView')).rows[0]!.stuck, 10_000)
+  for (let i = 0; i < 12; i++) {
+    r.knobs.skew += 60_000
+    await tick(t, 10_000)
+  }
+  await until(t, () => r.told().includes('10 minutes'), 10_000)
+  assert.equal(r.notices.filter((n) => n.includes('elakadhatott')).length, 2)
 }))
 
 test('a file saved by 0.7.2 loads; its run has seen more than the owner for all the app knows', () => {

@@ -198,8 +198,8 @@ export function withProof(checked: Checked, o: Outcome): Checked {
   const ok = checked.check.ok === false || o.is === 'red' ? false : o.is === 'none' ? null : checked.check.ok
   const word = ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'
   return {
+    ...checked,
     check: { ...checked.check, ok, text: checked.check.text.replace(TESTS_NOT_RUN, () => text) },
-    line: checked.line.replace(/^App check: [^.]*\./, `App check: ${word}.`).replace(TESTS_NOT_RUN_LINE, () => facts),
-    uncommitted: checked.uncommitted
+    line: checked.line.replace(/^App check: [^.]*\./, `App check: ${word}.`).replace(TESTS_NOT_RUN_LINE, () => facts)
   }
 }

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, w
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { checksOn, createCheck, githubRepo, plainChecks } from './check'
+import { checksOn, createCheck, githubRepo, plainChecks, repairHints, REPAIR_TEXT } from './check'
 
 interface Box { box: string; repo: string; env: NodeJS.ProcessEnv; git: (...args: string[]) => string; write: (file: string, text?: string) => void }
 
@@ -87,18 +87,48 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   assert.equal((await checker.check(mark)).check.ok, true)
   assert.deepEqual(asked[0], ['pr', 'view', '--repo=acme/bolt', '--json', 'headRefOid,state,statusCheckRollup', '--', 'main'])
   pr([{ status: 'COMPLETED', conclusion: 'FAILURE' }, { state: 'SUCCESS' }])
-  assert.equal((await checker.check(mark)).check.ok, false)
+  const generic = await checker.check(mark)
+  assert.equal(generic.check.ok, false)
+  assert.equal(generic.failedChecks, undefined)
+  answer = () => asked.at(-1)![0] === 'api'
+    ? JSON.stringify({ jobs: [{ id: 41, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Upload test results', conclusion: 'failure' }] }] })
+    : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 41)] })
+  assert.equal((await checker.check(mark)).failedChecks, undefined)
+  answer = () => asked.at(-1)![0] === 'api'
+    ? JSON.stringify({ jobs: [{ id: 42, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run tests', conclusion: 'failure' }] }] })
+    : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 42)] })
+  const failed = await checker.check(mark)
+  assert.equal(failed.check.ok, false)
+  assert.ok(mark)
+  const repairs = repairHints()
+  repairs.delivered('first')
+  assert.ok(repairs.after('first', failed).includes(REPAIR_TEXT))
+  answer = () => JSON.stringify({ state: 'MERGED', headRefOid: head, statusCheckRollup: [job('acme/bolt', 42)] })
+  assert.equal((await checker.check(mark)).failedChecks, undefined)
+  assert.ok(repairs.after('first', failed).includes(REPAIR_TEXT))
+  repairs.delivered('first')
+  assert.match(repairs.after('first', failed), /do not retry/)
+  assert.ok(repairs.after('new-task', failed).includes(REPAIR_TEXT))
   pr([{ status: 'IN_PROGRESS', conclusion: '' }])
   assert.equal((await checker.check(mark)).check.ok, null)
+  assert.equal(repairs.after('first', await checker.check(mark)), '')
+  assert.match(repairs.after('first', failed), /do not retry/)
+  pr([{ state: 'SUCCESS' }])
+  assert.equal(repairs.after('first', await checker.check(mark)), '')
+  assert.match(repairs.after('first', failed), /do not retry/)
   // One GitHub never started is no result: nothing speaks against the work, and it is said. One a deployment rule refused is a failure.
   let note = 'Not allowed to deploy to production due to environment protection rules.'
   answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(3)] })
     : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 3)] })
-  assert.equal((await checker.check(mark)).check.ok, false)
+  const refused = await checker.check(mark)
+  assert.equal(refused.check.ok, false)
+  assert.equal(refused.failedChecks, undefined)
   note = 'The job was not started because recent account payments have failed.'
   answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(1)] }) : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 1)] })
   const never = await checker.check(mark)
   assert.equal(never.check.ok, true)
+  assert.equal(repairs.after('first', never), '')
+  assert.match(repairs.after('first', failed), /do not retry/)
   assert.match(never.check.text, /1 GitHub-ellenőrzést a GitHub el sem indított/)
   assert.match(never.line, /pr_checks=no-checks pr_checks_github_never_started=1\./)
   // Not known in time is neither: not settled yet.

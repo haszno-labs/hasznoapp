@@ -11,6 +11,25 @@ import { createGh, githubRepo } from '../../../blue-code/shared/github'
 
 export * from '../../../blue-code/shared/github'
 
+/** Advice only. Delivery still goes through message_machine with its normal approvals. */
+export const REPAIR_TEXT = 'Csak az engedélyezett módosítás hibás ellenőrzéseit javítsd, egyszer. Ha már javítják, ne duplázd. Futtasd újra távolról, a projekt szabályai szerint. Ne gyengíts tesztet, ne egyesíts.'
+export function repairHints() {
+  const status = new Map<string, 'offered' | 'followed'>()
+  return {
+    clear: () => status.clear(),
+    delivered(taskId: string) {
+      if (status.has(taskId)) status.set(taskId, 'followed')
+    },
+    after(taskId: string, result: Checked): string {
+      if (!result.failedChecks) return ''
+      if (!status.has(taskId)) status.set(taskId, 'offered')
+      return status.get(taskId) === 'followed'
+        ? ' A follow-up was already sent. Report the outstanding failure; do not retry.'
+        : ` Only for an authorized code change, use message_machine once with this exact text for the same agent: "${REPAIR_TEXT}" Then verify again with check_machine.`
+    }
+  }
+}
+
 /** A merge, rebase or the like that was begun and not finished, in this work tree's own git folder. */
 export function unfinishedOperation(gitDir: string): 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null {
   const has = (name: string): boolean => existsSync(path.join(gitDir, name))
@@ -19,7 +38,7 @@ export function unfinishedOperation(gitDir: string): 'merge' | 'rebase' | 'cherr
 
 /** How the work tree stood when a step began. Plain data, so it can be kept in a file. */
 export interface CheckMark { top: string; head: string | null; dirty: Record<string, string> }
-export interface Checked { check: BlueCheck; /** For BLUE: facts and numbers only, no name or text out of the folder. */ line: string; /** The step's own changes no commit holds. */ uncommitted?: number }
+export interface Checked { check: BlueCheck; /** Failed checks on this head, not missing or unstarted checks. */ failedChecks?: true; /** For BLUE: facts and numbers only, no name or text out of the folder. */ line: string; /** The step's own changes no commit holds. */ uncommitted?: number }
 /** What stands here unless the owner has set a test for the project (proof.ts). */
 export const TESTS_NOT_RUN = 'A projekt tesztjeit az app nem futtatta.'
 export const TESTS_NOT_RUN_LINE = 'The project\'s tests and code were not run by the app.'
@@ -53,6 +72,7 @@ const askLine = line(8)
 /** By repository and job: true when it never began, and when GitHub's own note says it refused to start it. A finished job does not
  *  change, a new try of it is another job, so these are good for ever. */
 const began = new Map<string, boolean>(), noted = new Map<string, boolean>()
+const failedTests = new Map<string, boolean>()
 const KEPT_MAX = 20_000
 function keep(map: Map<string, boolean>, key: string, is: boolean): void {
   map.set(key, is)
@@ -88,6 +108,10 @@ const askRun = (gh: Gh, repo: string, run: string, wanted: () => boolean): Promi
   for (const j of (Array.isArray(jobs) ? jobs : []) as (Record<string, unknown> | null)[]) {
     if (j?.status !== 'completed' || j.conclusion !== 'failure' || !Array.isArray(j.steps) || typeof j.runner_id !== 'number' || typeof j.runner_name !== 'string') continue
     keep(began, jobKey(repo, String(j.id)), !j.steps.length && j.runner_id === 0 && j.runner_name === '')
+    // A deployment refusal, cancelled run or missing runner is not a failing test.
+    keep(failedTests, jobKey(repo, String(j.id)), j.runner_id > 0 && j.steps.some((step) =>
+      step?.conclusion === 'failure' && typeof step.name === 'string' &&
+      /^(?:run )?(?:(?:npm|pnpm|yarn|npx) (?:run )?)?(?:(?:unit|integration|e2e) )?(?:tests?(?::ci)?|vitest(?: run)?|jest|pytest|typecheck|lint)(?: -{1,2}[\w-]+)*$/i.test(step.name.trim())))
   }
 })
 /** Why a job never began: an unpaid bill or a limit leaves this one note. A deployment rule that said no is another matter. Only for a
@@ -158,7 +182,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     return out.split('\0').filter(Boolean).map((l) => ({ file: l.slice(3), unmerged: /^(DD|AU|UD|UA|DU|AA|UU) /.test(l) }))
   }
 
-  async function ci(top: string, head: string | null): Promise<{ state: Ci; failed: number; unstarted?: number; unsure?: number }> {
+  async function ci(top: string, head: string | null): Promise<{ state: Ci; failed: number; unstarted?: number; unsure?: number; repairable?: boolean }> {
     const none = (state: Ci): { state: Ci; failed: number } => ({ state, failed: 0 })
     const branch = (await git.run(top, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { ok: [1] })).trim()
     const repo = githubRepo(await git.run(top, ['config', '--get', 'remote.origin.url'], { ok: [1] }))
@@ -172,7 +196,12 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     if (pr?.state === 'CLOSED') return none('no-pr')
     // Checks of another commit say nothing about this work.
     if (pr?.headRefOid !== head) return none('stale')
-    return (await checksOn(runGh, repo, [pr.statusCheckRollup], true))[0]!
+    const result = (await checksOn(runGh, repo, [pr.statusCheckRollup], true))[0]!
+    const repairable = pr.state === 'OPEN' && Array.isArray(pr.statusCheckRollup) && pr.statusCheckRollup.some((check) => {
+      const job = failedJob(repo, check)
+      return job && failedTests.get(job.key)
+    })
+    return { ...result, repairable }
   }
 
   const unchecked = (why: string, line: string): Checked => ({ check: { ok: null, files: 0, text: `${why} A munkát nem tudtam ellenőrizni.` }, line: `Check not possible: ${line}. Nothing is verified; do not call it done on the agent's word alone.` })
@@ -253,7 +282,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
           TESTS_NOT_RUN
         ].filter(Boolean).join(' ')
         const line = `App check: ${ok === false ? 'PROBLEM' : ok === null ? 'not settled yet' : 'no problem seen'}. changed_files=${files} new_commits=${commits} uncommitted=${uncommitted} conflict_marker_files=${marked} unmerged=${unmerged} unfinished=${operation ?? 'none'} history_rewritten=${rewritten} pr_checks=${checks.state}${checks.failed ? `(${checks.failed})` : ''}${checks.unstarted ? ` pr_checks_github_never_started=${checks.unstarted}` : ''}${checks.unsure ? ` pr_checks_failed_or_never_started=${checks.unsure}` : ''}. ${TESTS_NOT_RUN_LINE}`
-        return { check: { ok, files, text: hu }, line, uncommitted }
+        return { check: { ok, files, text: hu }, line, uncommitted, ...(checks.state === 'failed' && checks.repairable && files && !marked && !unmerged && !operation && !rewritten && !uncommitted ? { failedChecks: true as const } : {}) }
       } catch {
         return unchecked('A git nem adott választ, vagy a mappa beállításai nem biztonságosak.', 'git failed or the folder\'s git config is unsafe')
       }
