@@ -225,7 +225,7 @@ export function parsePrompt(screen: string, kind?: 'claude' | 'codex'): Prompt |
 }
 
 /** Only the complete startup dialogs, including every choice and the scope of consent. */
-// tmux -J preserves trailing spaces: never strip them from a displayed path.
+// No -J on startup: tmux 3.2a pads the captured paths. A wrapped or ambiguous path needs the owner.
 const trustLines = (screen: string): string[] => screen.split('\n').filter(l => l.trim()).map(l => l.trimStart())
 export function trustKey(screen: string, cwd: string, approved: string): 'Down' | 'Enter' | '1' | 'drawing' | null {
   const lines = trustLines(screen)
@@ -373,7 +373,7 @@ export function createMachine(deps: MachineDeps): Machine {
   function acceptFolder(id: string, first: string, cwd: string, approved: string, alive: () => boolean): Promise<boolean> {
     return inPanel(id, async () => {
       const { server, pane } = split(id)
-      const read = () => tmux(server, ['capture-pane', '-p', '-J', '-t', pane])
+      const read = () => tmux(server, ['capture-pane', '-p', '-t', pane])
       // Bind the reply to the first question seen by open, before waiting for this lock.
       const heading = trustLines(first)[1]
       // For a new tree the card names both paths. Bind the first question to one of them.
@@ -559,7 +559,7 @@ export function createMachine(deps: MachineDeps): Machine {
         return { server, pane }
       })
       const id = `tmux:${server}:${pane}`
-      const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', trustFolder ? '-J' : '-e', '-t', pane]).catch(() => null)
+      const screen = (): Promise<string | null> => tmux(server, ['capture-pane', '-p', ...(trustFolder ? [] : ['-e']), '-t', pane]).catch(() => null)
       const failed = async (why: string): Promise<Error> => {
         const shown = plain(await screen() ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean).slice(-15).join('\n')
         return new PanelLeft(`${why} The task was not given; the panel stays open as ${id}. On its screen:\n${hideOnScreen(cleanText(shown, 4000)).slice(-700)}`, id)
