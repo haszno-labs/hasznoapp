@@ -326,7 +326,7 @@ test('an agent going in circles is told to the owner and BLUE once', { skip }, (
   assert.match((await r.call<BlueMachineView>('blue.machineView')).rows[0]!.stuck!, /Körbejárhat/)
   r.knobs.screen = 'Új feladat folyamatban'
   // The rig's wall clock is separate from the follower's interval timers.
-  await tick(t, 10_000)
+  await until(t, async () => !(await r.call<BlueMachineView>('blue.machineView')).rows[0]!.stuck, 10_000)
   for (let i = 0; i < 12; i++) {
     r.knobs.skew += 60_000
     await tick(t, 10_000)
