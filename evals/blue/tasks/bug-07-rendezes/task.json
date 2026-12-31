@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A top.mjs top(scores, n) a legnagyobb n számot adná, de rossz az eredmény, és a bemenetet is átrendezi. Javítsd mindkettőt."
+}

@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A days.mjs daysBetween(a, b) két ÉÉÉÉ-HH-NN dátum közti napokat számolja, de hónaphatáron rossz. Javítsd."
+}

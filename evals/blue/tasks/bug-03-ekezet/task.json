@@ -1,0 +1,4 @@
+{
+  "category": "bug",
+  "prompt": "A slug.mjs a magyar ékezetes betűket kidobja (\"Őszi űrlap\" -> \"szi-rlap\"). Az ékezetes betűkből ékezet nélküli legyen."
+}

@@ -2,11 +2,14 @@
 // git is the real one, in the test's own folder.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { BlueMachineAsk, BlueWorkView } from '../../types'
+import type { CodeScreen } from './control'
 import type { ToolResult } from './gate'
 import { bluePrompt, MACHINE_TOOLS } from './logic'
 import { folderChecker } from './machine-folder'
@@ -686,6 +689,13 @@ test('a pull request whose checks GitHub never started may be merged, and the qu
   } finally { rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
 })
 
+/** What BLUE Code gets to see, through the app's own socket. */
+const screen = (r: Rig): Promise<CodeScreen> => new Promise((resolve, reject) => {
+  request({ socketPath: path.join(r.box, 'blue', 'control.sock'), path: '/screen', agent: false }, (res) => {
+    let text = ''
+    res.setEncoding('utf8').on('data', (d: string) => { text += d }).on('end', () => resolve(JSON.parse(text) as CodeScreen))
+  }).on('error', reject).end()
+})
 test('BLUE codes directly only after an exact local approval; undo preserves outside work', { skip }, (t) => rig(t, true, async (r) => {
   const folder = repo(r), file = path.join(folder, 'a.txt')
   const edit = (action: string, extra = {}) => r.tool('edit_machine', { folder, action, ...extra })
@@ -702,10 +712,20 @@ test('BLUE codes directly only after an exact local approval; undo preserves out
   git(folder, 'checkout', '-qb', 'agent/test')
   assert.ok(!(await edit('checkpoint', { name: 'first' })).isError)
   for (const p of ['../other', '.env', '/etc/passwd']) assert.ok((await edit('edit', { path: p, before: '', after: 'x' })).isError)
+  const hash = (s: string): string => createHash('sha256').update(s).digest('hex'), egy = hash('egy\n'), ketto = hash('kettő\n')
+  // What /fix --auto of BLUE Code may commit: nothing while the card waits, though the step is done by then, and nothing after a no.
+  await replace()
+  assert.deepEqual([(await screen(r)).steps.at(-1)!.state, (await screen(r)).written], ['done', []])
+  await r.call('blue.answer', (await r.asks())[0]!.id, false)
+  await settle()
+  assert.deepEqual((await screen(r)).written, [])
   await replace()
   assert.equal(readFileSync(file, 'utf8'), 'egy\n')
   await accept('edit')
   await until(t, () => readFileSync(file, 'utf8') === 'kettő\n')
+  await until(t, async () => (await screen(r)).written!.length === 1)
+  const { id: _, ...first } = (await screen(r)).written![0]!
+  assert.deepEqual(first, { folder: realpathSync(folder), file: 'a.txt', was: egy, is: ketto })
   assert.equal(r.did('open').length, 0)
   await edit('edit', { path: 'new.ts', before: '', after: 'export const a = 1' })
   await accept('edit')
@@ -713,6 +733,8 @@ test('BLUE codes directly only after an exact local approval; undo preserves out
   await edit('undo')
   await accept('edit')
   await until(t, () => !existsSync(path.join(folder, 'new.ts')))
+  await until(t, async () => (await screen(r)).written!.length === 3)
+  assert.deepEqual((await screen(r)).written!.slice(1).map((w) => [w.file, w.was, w.is, w.back]), [['new.ts', null, hash('export const a = 1'), undefined], ['new.ts', hash('export const a = 1'), null, true]])
   git(folder, 'checkout', '-qb', 'agent/other')
   assert.ok(!(await edit('checkpoint', { name: 'first' })).isError)
   assert.ok((await edit('undo')).isError)

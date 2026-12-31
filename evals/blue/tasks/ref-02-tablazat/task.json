@@ -1,0 +1,4 @@
+{
+  "category": "refactor",
+  "prompt": "A ship.mjs elágazásait cseréld egy exportált RATES táblára (ország kód -> díj); a fee(country) a táblából dolgozzon. A viselkedés ne változzon."
+}

@@ -18,6 +18,7 @@ import { keptOrNot, KEY_TROUBLE, missing, PHONE_LINK } from './model'
 import { PayerChoice } from './Credits'
 import { Btn, CopyLine, IconBtn, type OnError } from './parts'
 import { FixSites } from './FixSites'
+import { ProofList } from './ProofList'
 import { Group, Setting } from './SettingRow'
 import { SECTION_WORD, sectionByKey, sectionShown, sectionsOf, type SectionId } from './settingsSections'
 import { SpentSums } from './Spent'
@@ -47,6 +48,7 @@ export function Settings({ state, shop, at, onClose, onError }: { state: BlueSta
     may: () => <>
       {state.supported && <Levels state={state} onError={onError} />}
       <FixSites list={state.sites ?? []} onError={onError} />
+      <ProofList list={state.proofs ?? []} onError={onError} />
     </>,
     model: () => <><PayerChoice state={state} onError={onError} /><Thinking state={state} onError={onError} /></>,
     machine: () => <MachineSwitch state={state} onError={onError} />,

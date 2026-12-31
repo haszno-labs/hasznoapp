@@ -35,6 +35,8 @@ export type Card = Pick<BlueApproval, 'title' | 'why' | 'details' | 'after'>
 /** The title of a stop at an open request begins with it: its yes refuses that request. */
 export const REFUSE = 'Nyitott kérés elutasítása'
 
+export const TEST_CARD = 'A projekt tesztje: '
+
 /** What happens after a yes, in one sentence. */
 export function afterYes(ask: BlueAsk): string {
   if (ask.kind === 'message') return `Ha igent mondasz, BLUE elküldi ezt az üzenetet neki: „${ask.to}”.`
@@ -51,6 +53,7 @@ export function afterYes(ask: BlueAsk): string {
   if (ask.action === 'close' && ask.title.startsWith('Munkamenet törlése: ')) return 'Ha igent mondasz, BLUE törli ezt a munkafát a gépedről.'
   if (ask.action === 'close') return 'Ha igent mondasz, BLUE bezárja ezt a panelt.'
   if (ask.action === 'merge') return 'Ha igent mondasz, BLUE beolvasztja ezt a pull requestet a GitHubon. Ezt utólag csak egy visszavonó változtatással lehet helyrehozni.'
+  if (ask.action === 'edit' && ask.title.startsWith(TEST_CARD)) return 'Ha igent mondasz, ez a parancs ezentúl külön kérdés nélkül lefut minden tervlépés végén, a projekt kódjával és a te jogaiddal. Ezen a gépen fut, a saját Hasznoservereden, ha van beállítva, vagy a Claude-felhődben, ha azt a „blue test cloud on” paranccsal bekapcsoltad. A Beállításokban visszavonhatod.'
   if (ask.action === 'edit') return 'BLUE csak ezt az egy módosítást végezheti el. A visszavonás csak ebben a beszélgetésben, ugyanebben a mappában elérhető.'
   if (ask.action === 'inspect') return 'Ha igent mondasz, BLUE ebben a beszélgetésben olvashatja a mappa és az almappák szöveges fájljait. A tartalmuk eljut a modellhez. Ez nem enged írást vagy parancsfuttatást.'
   if (ask.action === 'command') return 'Ha igent mondasz, ez a parancs egyszer lefut a gépeden, a te jogaiddal, pontosan így.'

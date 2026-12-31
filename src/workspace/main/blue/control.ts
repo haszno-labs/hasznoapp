@@ -5,7 +5,7 @@ import { connect } from 'node:net'
 import * as path from 'node:path'
 import { placeOf, type AgentBrand, type AgentLoginState, type CodePast, type CodeScreen, type ControlStatus } from '../../../blue-code/shared/protocol'
 
-export { NO_SERVER, placeOf, type CodePast, type CodeScreen, type CodeSwarm, type CodeUsed, type CodeWorker, type ControlStatus, type PanelPlace } from '../../../blue-code/shared/protocol'
+export { NO_SERVER, placeOf, type CodePast, type CodeScreen, type CodeSwarm, type CodeUsed, type CodeWorker, type CodeWrite, type ControlStatus, type PanelPlace } from '../../../blue-code/shared/protocol'
 
 export interface ControlHandlers {
   signin?(action: 'state' | 'quick' | 'cancel' | 'code' | AgentBrand, attempt?: string, code?: string): Promise<AgentLoginState>

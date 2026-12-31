@@ -1,0 +1,4 @@
+{
+  "category": "refactor",
+  "prompt": "A sum.mjs readTotal(read, names, done) visszahívásos. Írd át: readTotal(read, names) Promise-t adjon, async/await-tel. A read(name, cb) marad visszahívásos; hiba esetén a Promise utasítson el ugyanazzal a hibával. Üres lista: 0."
+}

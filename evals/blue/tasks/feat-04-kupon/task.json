@@ -1,0 +1,4 @@
+{
+  "category": "feature",
+  "prompt": "A price.mjs finalPrice(net, code) kezelje a \"TIZ\" kupont (10% kedvezmény) és a \"FIX500\" kupont (500-zal kevesebb, de 0 alá nem mehet). Ismeretlen vagy hiányzó kód: nincs kedvezmény."
+}

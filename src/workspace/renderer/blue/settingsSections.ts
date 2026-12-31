@@ -8,9 +8,9 @@ export const SECTION_WORD = {
 export type SectionId = keyof typeof SECTION_WORD
 const ALL = Object.keys(SECTION_WORD) as SectionId[]
 
-export function sectionsOf(s: Pick<BlueState, 'supported' | 'goalsLoaded' | 'keyTrouble' | 'sites'>): SectionId[] {
+export function sectionsOf(s: Pick<BlueState, 'supported' | 'goalsLoaded' | 'keyTrouble' | 'sites' | 'proofs'>): SectionId[] {
   return ALL.filter((id) => id === 'wait' ? !!s.goalsLoaded || !!s.keyTrouble
-    : id === 'may' ? s.supported || !!s.sites?.length
+    : id === 'may' ? s.supported || !!s.sites?.length || !!s.proofs?.length
       : id === 'model' || id === 'machine' || id === 'phone' ? s.supported : true)
 }
 /** The one that is shown: the chosen one while it is there, else the first. */

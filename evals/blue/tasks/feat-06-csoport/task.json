@@ -1,0 +1,4 @@
+{
+  "category": "feature",
+  "prompt": "Írj a list.mjs-be egy groupBy(items, key) függvényt: objektumot ad, a kulcsok a key mező értékei, az értékek a tételek tömbjei az eredeti sorrendben."
+}

@@ -58,7 +58,7 @@ function Memory({ memory, onGone, onError }: { memory: BlueMemory; onGone: () =>
         {draft === null ? <p dir="auto" className="text-read leading-6 whitespace-pre-wrap select-text">{memory.text}</p>
           : <textarea autoFocus aria-label="A jegyzet szövege" rows={3} maxLength={300} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') close() }}
             className="block w-full resize-y rounded-xl bg-background px-3 py-2 text-read leading-6 ring-1 ring-input" />}
-        <p className="mt-0.5 text-muted-foreground">{MEMORY_KIND[memory.kind]}{memory.project && <> · <span dir="auto">{memory.project}</span></>} · {day(memory.at)}</p>
+        <p className="mt-0.5 text-muted-foreground">{MEMORY_KIND[memory.kind]}{(memory.repo ?? memory.project) && <> · <span dir="auto">{memory.repo ?? memory.project}</span></>}{memory.file && <> · <span dir="auto">{memory.file}</span></>} · {day(memory.at)}{memory.stale && ' · lehet, hogy elavult'}</p>
       </div>
       {proposed ? <Pill tone="wait" className="mt-0.5">Jóváhagyásra vár</Pill>
         : !asks && <div className={ROW_TOOLS}><IconBtn label="Jegyzet szerkesztése" onClick={() => setDraft(memory.text)}><Pencil /></IconBtn><IconBtn label="Jegyzet törlése" onClick={() => setSure(true)}><Trash2 /></IconBtn></div>}

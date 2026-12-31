@@ -5,11 +5,11 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rename
 import { readFile as readNote, stat, writeFile } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import * as path from 'node:path'
-import type { BlueAgent, BlueAsk, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
+import type { BlueAgent, BlueAsk, BlueBudget, BlueChat, BlueCheck, BlueChoice, BlueCommand, BlueHasznoAsk, BlueMachineAsk, BlueMachineView, BlueMessage, BlueFile, BlueMessageAsk, BluePictures, BluePlanStep, BlueRun, BlueShop, BlueStart, BlueStore, BlueTidy, BlueState, BlueWaiting, BlueRaceCard, BlueRaceView, BlueWorkView, HasznoAccess, ProviderUsage, TerminalInfo, WorkspaceMainContext } from '../../types'
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, AUTO_WHEN, LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
-import { ACCOUNT, LOST, REFUSE, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
+import { ACCOUNT, LOST, REFUSE, TEST_CARD, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
 import { setGuardFree, writeGuard } from '../guard'
@@ -18,6 +18,7 @@ import { createAllRepos } from './all-repos'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, createGh, repairHints, type CheckMark, type Checked } from './check'
+import { badCommand, createProofs, createProver, withProof } from './proof'
 import { createFixes, createSites, fixPrompt, fixTask, fixRules, fromFix, sameFolder, type Fix, type FixEnd, type Fixes } from './fix'
 import { linkedIn, modesIn, readFacts } from './fix-merge'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
@@ -31,7 +32,8 @@ import { LOOK_IN_STUDIO, MAKE_IN_STUDIO, orderOf, priceOf, priceQuestion, STUDIO
 import { createMadeVideos, LOOK_AT_VIDEO, MAKE_VIDEO, type MadeVideosDeps, type Shrink } from './made-video'
 import { createApprovals } from './approvals'
 import { createLevelChange } from './level-change'
-import { BECAUSE, closedToLooking, freeLook, givenTo, LOOKS_ONLY, LOOKS_ONLY_PROMPT, mayGoFree, needsOwner, NOT_APART, ON_ITS_OWN } from './needs-owner'
+import { BECAUSE, closedToLooking, freeLook, givenTo, LOOKS_ONLY, LOOKS_ONLY_PROMPT, mayGoFree, needsOwner, NOT_APART, ON_ITS_OWN, spendsCredits } from './needs-owner'
+import { createBudget } from './budget'
 import { chargedBy, createSpending, thoughtOf } from './spent'
 import { createSwarm, membersOf, type Swarm } from './swarm'
 import { createTrace, howEnded, NOT_WRITTEN } from './trace'
@@ -62,6 +64,7 @@ import { inspect, projectFolder } from './inspect'
 import { projectEdits } from './project-edit'
 import { EDIT_TOOL, HANDOFF_TOOL, INSPECT_TOOL } from './logic'
 import { onlyOwnersWords } from './memory'
+import { createKnowledge, withRepoNotes } from './knowledge'
 import { createOwner, type Taken } from './owner'
 import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
 import { fetchOwnerPicture, fetchOwnerPictures, pictureNote } from './phone-picture'
@@ -72,6 +75,7 @@ import { createProductPictures, imageType } from './product-picture'
 import { LABEL_MAX, LEAST, sheetOf, SHOTS_MAX, SHOTS_MIN, type Shot as OnSheet } from './sheet'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX, picturesOf, pictureSize, SHARP_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
+import { afterRestart, createPlanStore, sameMark, UNKNOWN_END, type KeptPlan } from './plan-store'
 import { accountName, outwardName } from './outward'
 import { putPicture } from './canvas'
 import { knowsCalls, knowsFailure, RETRY_TOLD, retrying, turnError, versionOf } from './turn-errors'
@@ -88,6 +92,7 @@ import { bare, createCommands, ownForPhone, parseSlash, type OwnCommand } from '
 import { ARGS_MAX, refusedAfar, slashArgs, slashError } from './slash'
 import { RECIPES } from '../../renderer/blue/ready-recipes'
 import { createContextReader, createContexts, windowOf, type ContextUse } from './context'
+import { createRaces } from './race'
 import { createRecords } from './record'
 import { judgeChoice } from './auto'
 import { plainText } from './auto-rules'
@@ -172,7 +177,7 @@ const TOOL_MS = 10 * 60_000
 /** BLUE's tools whose answer holds nothing that others wrote. After any other one, and after an error of these, what it keeps
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
 const OWN_RESULTS = new Set(['remember', 'tell_owner', 'show_drawing', 'show_animation', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
-  'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'start_cloud_agents', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
+  'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'start_cloud_agents', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'propose_test', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
 /** How long after no answer the same order of the Stúdió is sent again. */
 const ORDER_AGAIN_MS = [2000, 10_000]
 const GRANT_OVER = 'A terminál bekapcsolására küldött kérésed lejárt vagy visszavonták, ezért nem futott le semmi. Csak akkor kérd újra, ha a tulajdonos ír.'
@@ -436,11 +441,20 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     dir: root, now, log: main.log, dirOf, run: () => run(), account: () => saved.account ?? activeAccount(),
     find: (id) => [saved.run, ...saved.past].find((x) => x?.id === id) ?? null,
     set(id, spent) {
-      if (run()?.id === id) return patch({ spent })
+      if (run()?.id === id) { patch({ spent }); return budget.check() }
       saved = { ...saved, past: saved.past.map((x) => x.id === id ? { ...x, spent } : x) }
       changed()
     }
   })
+  const budget = createBudget({
+    run: () => run(), set: (b) => patch({ budget: b }), look: () => spending.look(true), credits: () => pays.on(), open: () => ticker !== null,
+    past: () => saved.past.filter((r) => r.account && r.account === activeAccount()),
+    // What was used stays off the phone.
+    tell(title, text) { note('app', 'owner', `${title}. ${text}`, 'message', { local: true }); main.notify(title, text) },
+    goOn() { void toldByApp('A tulajdonos megemelte a feladat keretét. Folytasd, ami emiatt maradt el.'); goOn() }
+  })
+  /** What begins something new and is held at the limit of the task. */
+  const BEGINS = new Set(['start_agent', 'start_fix', 'start_machine', 'propose_plan', 'run_workflow', 'start_cloud_agents', 'handoff_project', 'gather_ideas'])
 
   let saving: Promise<void> = Promise.resolve()
   let changes = 0, stored = 0
@@ -506,6 +520,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const OFF_NOT_KEPT = (what: string, back = 'megint be lehet kapcsolva'): string => `${what}, de az app nem tudta elmenteni: ha most újraindul, ${back}. Nézd meg, van-e szabad hely a gépen. Amíg az app fut, fél percenként újra megpróbálja.`
   function patch(p: Partial<BlueRun>): void {
     if (saved.run) saved = { ...saved, run: { ...saved.run, ...p } }
+    if ('plan' in p) keepPlan()
     changed()
   }
   /** A stopped agent stays stopped, whatever was still under way for it. */
@@ -537,9 +552,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const key = activeAccount()
     return {
       trouble: currentTrouble(),
-      ...keeper.state(key), sites: sites.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
+      ...keeper.state(key), sites: sites.list(key), proofs: proofs.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       credits: pays.view(), supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
-      run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
+      budget: budget.view(), run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
   }
 
@@ -1051,12 +1066,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Found again on each call: the owner may install or start something meanwhile. */
   async function machine(): Promise<Machine> {
     if (!saved.machine) throw new UserError('The owner has not allowed BLUE to see the whole computer (switch on BLUE\'s page).')
-    if (deps.machine) return deps.machine()
+    if (deps.machine) return knowledge.wrap(await deps.machine())
     const [tmux, fcc, cue] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker'), deps.find('cue')])
     // The same one while the programs are the same: it writes into panels one after another, never two at once.
     const programs = `${tmux}\n${fcc}\n${cue}`
     if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, freeMemory: deps.freeMemory, running: atWork, blueDir: root, guard: () => writeGuard(main.userDataDir, main.log)?.settings ?? null }) }
-    return made.machine
+    return knowledge.wrap(made.machine)
   }
   const keptPrograms = keepPrograms(teamEnv(process.env))
   /** gx, cue and authmux, found again on each call too. */
@@ -1293,8 +1308,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (name === 'stop_workflow') return flows.stop() ? ok('Stopped. What its agents have answered so far: read_workflow.') : refused('No workflow is running.')
     if (name === 'list_work') return ok((await works.list(await m.list())).slice(0, WORK_TOLD).map(forBlue))
     if (name === 'remove_work') return removeWork(m, args.id)
+    if (name === 'list_races') return ok((await races.view(m)).races)
+    if (name === 'recommend_race') { try { return ok(await races.recommend(args.race, args.side, args.reason, m)) } catch (err) { return refused(err instanceof Error ? err.message : 'It could not be written down.') } }
     if (name === 'list_repos') return listRepos(args.project)
     if (name === 'git_folder' || name === 'list_pulls' || name === 'merge_pull') return repoCall(name, args)
+    if (name === 'propose_test') return proposeTest(args)
     if (name === 'rig_machine') {
       const p = await programs()
       // gx and cue run in it, so it is a real folder inside the owner's home.
@@ -1342,6 +1360,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         await sameAgent(theirs, to)
         await theirs.interrupt(to.id, (now) => holds() && now.kind === to.kind && now.pid === to.pid, open?.mark)
         halted.add(to.id)
+        keepPlan()
         // Before over(), which uses it up for a task of the run.
         tasks.halted(to.id)
         tasks.over(to.id, 'stopped')
@@ -1517,6 +1536,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     // One closed at work has not finished its step.
     const working = run()?.plan?.steps.some((s) => s.agent === id && s.state === 'working')
     const checked = !working ? null : !to || OPEN_STATES.has(to.state) ? unchecked('A panelt BLUE bezárta, mielőtt végzett.', 'the panel was closed before it had finished') : await looked(id)
+    prover.forget(id)
     await m.close(id, still)
     followed.delete(id)
     watch.forget(id)
@@ -2003,6 +2023,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     planOpen = true
     urged = false
     planSteps = steps
+    planAt = now()
+    stepOpening = null
     patch({ plan: { title, steps: steps.map((s) => ({ name: s.name, agent: null, state: 'waiting' as const, ...(s.after ? { after: s.after } : {}) })) } })
     let started: string[] = []
     try { await startSteps(async () => { started = await planned.start(title, steps) }) } finally { if (era === began) await closePlan() }
@@ -2095,6 +2117,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   /** The steps of the plan, for the card of those that are left. */
   let planSteps: BluePlanStep[] = []
+  const plans = createPlanStore({ dir: root, log: main.log })
+  /** When the owner last said yes to it, the step whose agent is being opened, and the processes of the agents from before a restart. */
+  let planAt = 0, stepOpening: number | null = null
+  const oldPids = new Map<string, number>()
+  const planShop = (r: BlueRun): string => JSON.stringify([r.shop, r.store?.id ?? null])
+  /** Where the plan stands, on disk at once. false: an older state is left there. */
+  function keepPlan(): boolean {
+    const r = run(), plan = r?.plan
+    if (disposed || !r?.account) return true
+    if (!plan || planSteps.length !== plan.steps.length || (stepOpening === null && !plan.steps.some(unfinished))) return plans.remove(r.account)
+    return plans.write(r.account, { run: r.id, shop: planShop(r), at: planAt, title: plan.title, steps: planSteps.map((step, i) => {
+      const { state, agent, check } = plan.steps[i]!, target = targetOf.get(step)
+      const pid = agent ? crew.get(agent)?.pid ?? oldPids.get(agent) : undefined
+      return { step, state, agent, check, pid, ...(stepOpening === i ? { opening: true as const } : {}), ...(agent && halted.has(agent) ? { halted: true as const } : {}),
+        ...(agent ? { mark: marks.get(agent), seen: seenTrees.get(agent) } : {}), tree: treeOf.get(step), made: madeOf.get(step), folder: planFolders.get(step), ...(target?.pid ? { target } : {}) }
+    }) })
+  }
   /** Who pays has changed since the yes: the owner sees the rest again, with who pays now. */
   async function asksWhoPays(): Promise<Unsettled> {
     const left = planSteps.filter((_s, i) => run()?.plan?.steps[i]?.state === 'waiting')
@@ -2122,6 +2161,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const fresh = !!s.ownTree && !tree
     if (fresh) {
       if (!alive()) throw new UserError(GONE)
+      // Only after a restart: the app was closed while that tree was being made.
+      if (on.before.some((b) => b.ownTree && !treeOf.has(b) && sameRepo(s, b))) throw new UserError('The work tree of the step before it is not known after the restart, so it would begin without that work.')
       const dep = on.before.find((b) => treeOf.has(b) && sameRepo(s, b)) ?? on.before.find((b) => !b.ownTree && madeOf.get(b)?.common && sameRepo(s, b))
       /** Where that one worked: its tree, or the folder itself. */
       const from = dep && (treeOf.get(dep) ?? { path: atHome(dep.folder), branch: '' })
@@ -2131,6 +2172,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         throw new UserError('Its own work tree could not be made.')
       })
       treeOf.set(s, tree)
+      if (era === began) keepPlan()
       if (era === began) note('app', 'owner', `Saját munkafa készült (${s.name}): ${tree.path}${tree.old ? `.${oldStart(tree)}` : ''}`)
     }
     const folder = !tree ? s.folder : madeOf.get(s)?.asked === false ? placeIn(tree) : tree.path
@@ -2165,11 +2207,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     strange: () => strange,
     leads: () => saved.machine && blueRuns() && run()?.state === 'running',
     room: async (s, pending) => {
+      // It waits, and is looked at again: no new card, the owner has the one of the budget.
+      const over = await budget.no()
+      if (over) return { ok: false, reason: '', told: over }
       const to = targetOf.get(s)
       // It is open already, so only the limit of its plan counts.
       return roomFor(s.program, pending, !!to, to ? to.account : (await accountFor(s.program, s.account)).account, !to && payOf.get(s)?.who === 'other')
     },
     open: openStep,
+    opening: (step) => { stepOpening = step; return keepPlan() },
     async failed(name, err) {
       if (notBegun) notBegun.push({ name, err }); else tellStep({ name, err })
       note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy elindult' : 'Nem indult el'}: ${name}`)
@@ -2524,6 +2570,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     changed: () => phone?.poke(),
     log: main.log
   })
+  const races = createRaces({
+    git: 'git', env: teamEnv(process.env), file: path.join(main.userDataDir, 'blue-races.json'), dir: path.join(main.userDataDir, 'blue-races'), trees, works, now,
+    projects: async () => await deps.projects?.() ?? [],
+    hasCodex: async () => !!await deps.find('codex').catch(() => null),
+    room: (program, pending) => roomFor(program, pending),
+    check: { mark: async (folder) => (await checker()).mark(folder), check: async (mark) => (await checker()).check(mark) },
+    chat: (a) => records.chat(a),
+    files: (a) => records.files(a),
+    terminals: () => deps.appFolders?.() ?? [],
+    machine: async () => { await ready; return saved.machine ? machine() : null },
+    over: ({ name, offered }) => main.notify('BLUE: a verseny véget ért', offered ? `${name}: nézd meg az összehasonlítást, és válassz.` : `${name}: egyik ügynöknek sincs kész munkája.`),
+    log: main.log
+  })
   const allRepos = createAllRepos({
     repo: repos, now, log: main.log,
     projects: async () => await deps.projects?.() ?? [],
@@ -2543,6 +2602,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   // ── „Javítás BLUE-val” (fix.ts) ─────────────────────────────────────────
 
   const sites = createSites(root)
+  const proofs = createProofs(root)
+  main.handle('blue.proofRemove', async (project): Promise<void> => {
+    await ready
+    const mine = activeAccount()
+    if (!mine || typeof project !== 'string') return
+    const command = proofs.get(mine, project)
+    proofs.remove(mine, project)
+    changed()
+    // Off the list first: a step that waited for it must not begin it anew.
+    if (command) { const c = await checker(); await prover.withdraw(command, async (top) => (await c.project(top))?.project === project) }
+  })
   /** The one of the fix as it was opened: its panel may hold another program by now. */
   let fixer: MachineAgent | null = null
   main.handle('blue.siteRemove', async (domain): Promise<void> => {
@@ -2673,12 +2743,79 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const repairs = repairHints()
   const assignment = (agent: string) => run()?.tasks?.filter((t) => t.agent === agent && t.kind === 'computer').at(-1)
   const unchecked = (text: string, line: string): Checked => ({ check: { ok: null, files: 0, text }, line: `Check skipped: ${line}, so it is not taken as done.` })
-  const looked = async (id: string): Promise<Checked> => halted.has(id)
-    ? unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
-    : (await checker()).check(marks.get(id) ?? null)
+  /** How it stood when that was checked: after a restart the check counts only for the same tree. */
+  const seenTrees = new Map<string, CheckMark | null>()
+  const looked = async (id: string): Promise<Checked> => {
+    if (halted.has(id)) return unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
+    const c = await checker(), mark = marks.get(id) ?? null
+    // Before the check: what changes during it makes the two differ.
+    if (mark && run()?.plan?.steps.some((s) => s.agent === id)) seenTrees.set(id, await c.mark(mark.top))
+    return proved(id, await c.check(mark))
+  }
+  // ── The project's own test (proof.ts) ──
+  const prover = createProver({ script: deps.command, env: { ...teamEnv(process.env), HASZNO_BLUE_SOCKET: path.join(root, 'control.sock') }, stamp: async (top) => (await checker()).stamp(top) })
+  /** The test the owner allowed for the project this agent works in; only for a step of a plan. */
+  async function testOf(id: string): Promise<{ top: string; command: string } | null> {
+    const top = marks.get(id)?.top, mine = activeAccount()
+    if (!top || !mine || !proofs.list(mine).length || !run()?.plan?.steps.some((s) => s.agent === id)) return null
+    const at = await (await checker()).project(top), command = at && proofs.get(mine, at.project)
+    return command ? { top, command } : null
+  }
+  async function proved(id: string, checked: Checked): Promise<Checked> {
+    const its = checked.check.ok !== false && checked.check.files ? await testOf(id) : null
+    return its ? withProof(checked, await prover.result(id, its.top, its.command)) : checked
+  }
+  /** Begins it where it has not run on this work yet. Null: nothing to wait for. */
+  async function test(id: string, again = false): Promise<{ over: Promise<void> } | null> {
+    const began = era, its = halted.has(id) ? null : await testOf(id)
+    if (!its) return null
+    // What git already refuses needs no test.
+    const { check, uncommitted } = await (await checker()).check(marks.get(id) ?? null)
+    if (era !== began || check.ok === false || !check.files) return null
+    const job = await prover.begin(id, its.top, its.command, uncommitted ?? 0, again)
+    // The owner may have taken the command back while it was about to begin.
+    if (era === began && (!job || (await testOf(id))?.command === its.command)) return job
+    prover.forget(id)
+    return null
+  }
+  const testing = async (id: string): Promise<boolean> => prover.running(id) || (await test(id) !== null)
+  async function proposeTest(args: Record<string, unknown>): Promise<ToolResult> {
+    const bad = badCommand(args.command)
+    if (bad) return refused(bad)
+    if (typeof args.folder !== 'string') return refused('folder is required.')
+    const began = era, mine = activeAccount(), command = args.command as string
+    const at = await (await checker()).project(atHome(args.folder))
+    if (!at || !mine) return refused('This folder is not in a git repository.')
+    const { rows } = await dangers(command, at.top, { card: true, log: main.log })
+    if (era !== began) return refused(GONE_MEANWHILE)
+    const title = `${TEST_CARD}${path.basename(at.top)}`
+    // Asked on every level and only here: it lets a command run again and again.
+    return actOut({ action: 'edit', title, why: 'BLUE ezt a parancsot javasolja a projekt tesztjének. Egy tervlépés csak akkor számít késznek, ha ez is átment.', risk: 'high',
+      details: [{ label: 'Parancs', value: command }, { label: 'Mappa', value: at.top }, ...rows] }, title, async (_m, _free, holds) => {
+      if (!holds() || activeAccount() !== mine) throw new UserError(GONE)
+      proofs.keep(mine, { project: at.project, folder: at.top, command })
+      changed()
+      return 'The app runs it from now on when a step of a plan ends.'
+    }, undefined, undefined, true)
+  }
   async function checkMachine(id: string): Promise<ToolResult> {
     if (!marks.has(id)) return refused('Only an agent you started in this run can be checked.')
     const began = era
+    if (!followed.has(id) && run()?.plan?.steps.some((s) => s.agent === id && s.state === 'done')) {
+      const job = await test(id, true)
+      if (era !== began) throw new UserError(GONE)
+      if (job) {
+        void job.over.then(async () => {
+          if (era !== began || followed.has(id) || !marks.has(id)) return
+          const { check, line } = await looked(id)
+          if (era !== began || followed.has(id)) return
+          setSteps((s) => s.agent === id && s.state === 'done' ? { ...s, check } : s)
+          goOn()
+          await toldByApp(`Lefutott az ellenőrzés, id ${id}. ${line}`)
+        }).catch((err) => main.log('blue: test', err))
+        return ok('The project\'s test runs on it now. The app tells you when it has ended; do not call this again and end your turn when nothing else is left.')
+      }
+    }
     const checked = await looked(id)
     if (era !== began) throw new UserError(GONE)
     if (run()?.plan?.steps.some((s) => s.agent === id && s.state === 'done')) {
@@ -2892,6 +3029,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** early: looks at which an idle panel does not count yet, because it was only just given work. */
   function follow(id: string, label: string, early = 0, theirs = false): void {
     watch.forget(id)
+    prover.forget(id)
     followed.set(id, { label, theirs, missed: false, early })
     if (!follower) { follower = setInterval(() => void checkFollowed(), FOLLOW_MS); follower.unref() }
   }
@@ -2907,10 +3045,16 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     agentTrees.clear()
     planOpen = false
     planned.drop()
+    // The app that closes leaves it for the next start.
+    if (!disposed && run()?.account) plans.remove(run()!.account!)
+    stepOpening = null
+    seenTrees.clear()
+    oldPids.clear()
     trace.drop()
     if (!disposed) { flows.stop(); clouds.drop() }
     card = null
     marks.clear()
+    prover.drop()
     repairs.clear()
     halted.clear()
     watch.clear()
@@ -2943,7 +3087,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
             await toldByApp(run()?.phone ? `Egy követett ügynök elakadhatott. ${stuck.line}` : `Elakadhatott, akit követsz: ${f.label}, id ${id}. ${stuck.line}`)
           }
         }
-        if (a && BUSY_STATES.has(a.state)) { f.missed = false; f.early = 0; f.asked = false; continue }
+        if (a && BUSY_STATES.has(a.state)) { prover.forget(id); f.missed = false; f.early = 0; f.asked = false; continue }
         if (a && f.early > 0 && (a.state === 'idle' || a.state === 'unknown')) { f.early--; continue }
         // A list or a look that failed says the same: it counts only the second time.
         if ((!a || a.state === 'unknown') && !f.missed) { f.missed = true; continue }
@@ -2955,6 +3099,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
           if (f.asked) continue
           f.asked = true
         } else {
+          // Followed while the test runs: new work meanwhile is seen, and ends it.
+          if (step && a && await testing(id)) continue
+          if (era !== began) return
+          if (followed.get(id) !== f) continue
           followed.delete(id)
           watch.forget(id)
           const current = assignment(id)
@@ -3034,6 +3182,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const local = !mayLeaveShop()
     if (local && !localPlanAgent(to)) return refused(GONE)
     if (tooMany()) return refused(TOO_MANY)
+    if (to && isFree(to)) {
+      const began = era, over = await budget.no()
+      if (over) return refused(over)
+      if (era !== began) return refused(GONE_MEANWHILE)
+    }
     const ask: BlueMessageAsk = { id: randomUUID(), kind: 'message', ...message }
     letters.set(ask, { at: now(), to, local })
     // Shop data holds strangers' words, and the other agents can run commands: then the owner reads each message first.
@@ -3687,6 +3840,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       }
       return ok(args.status === 'progress' ? 'Noted.' : 'BLUE has it. End your turn now.')
     }
+    if (BEGINS.has(name)) { const over = await budget.no(); if (over) return refused(over) }
     switch (name) {
       case 'start_agent': return startWorker(args)
       case 'list_agents': return ok(r.agents.filter((a) => a.id !== BLUE_ID).map((a) => ({ name: a.name, page: a.page, state: a.state })))
@@ -3694,6 +3848,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         const to = worker(r, args.name)
         const text = cleanText(args.text, 8000)
         if (!text) return refused('text is required.')
+        // One at work or stuck with a question may be answered at the limit; one at rest would begin something new.
+        if (to.state === 'idle' || to.state === 'done') { const over = await budget.no(); if (over) return refused(over) }
         await tell(to.id, fromBlue(text))
         note(BLUE_ID, to.id, text)
         return ok('Sent.')
@@ -3797,7 +3953,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         return ok({ topic: r.ideas.topic, ideas: r.ideas.list })
       }
       case 'remember': {
-        const res = keeper.memory.propose(saved.account ?? '', { kind: args.kind, text: args.text, project: args.project }, onlyOwnersWords(r, r.readElse !== false))
+        const folder = oneLine(visible(cleanText(args.folder, 500)))
+        // A note about a repository: its origin is read from that folder, so only where BLUE may see the computer.
+        if (folder && !(saved.machine && mayLeaveShop())) return refused('This computer may not be looked at now, so no note about a repository can be kept.')
+        const account = saved.account ?? ''
+        const res = folder ? await knowledge.propose(account, atHome(folder), { text: args.text, file: args.file })
+          : keeper.memory.propose(account, { kind: args.kind, text: args.text, project: args.project }, onlyOwnersWords(r, r.readElse !== false))
         if (!res.ok) return refused(res.error)
         changed()
         if (res.memory.state === 'kept') return ok('Kept.')
@@ -3895,8 +4056,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       case 'edit_machine': return editProject(args)
       case 'handoff_project': return handOffProject(args)
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
-      case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'start_cloud_agents': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
-      case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
+      case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'start_cloud_agents': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'propose_test': case 'rig_machine':
+      case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work': case 'list_races': case 'recommend_race':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
         if (name === 'message_machine' && !mayLeaveShop() && typeof args.id === 'string') {
           const to = crew.get(args.id)
@@ -4042,6 +4203,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     // Whatever the server calls the generic tool, a change through it is a change, and so is what may spend credits.
     if (freeLook(tool, args)) return callShop(name, args)
+    if (spendsCredits(name, args)) { const over = await budget.no('call'); if (over) return refused(over) }
     // One that costs is asked as ever; one that changes something would change it in a shop.
     if (r.noShop && !isRead(tool)) return refused(NO_SHOP)
     if (saved.looksOnly) return refused(LOOKS_ONLY)
@@ -4251,7 +4413,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         }
         const r = run()
         mark(id, 'listed', id === BLUE_ID ? toolNames() : '')
-        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID ? computerTools() : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))]
+        return [...(id === BLUE_ID ? BLUE_TEAM_TOOLS : WORKER_TEAM_TOOLS), ...(id === BLUE_ID && fixes?.now()?.domain ? FIX_TOOLS : []), ...(id === BLUE_ID ? computerTools() : []), ...(r && noDraft(r) ? [] : theirs.filter((t) => hasznoToolAllowed(id, t.name)))].map(withRepoNotes)
       },
       async call(id, name, args) {
         // From here its first message may go on (promptHook). An empty answer adds nothing to the message.
@@ -4511,9 +4673,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     await end()
   }
-  /** The panels of a plan go on, so they are followed again; what had not started yet never will. */
+  /** The panels of a plan go on, so they are followed again; what had not started yet waits for a new yes, or never will when nothing sure is known of it. */
   function restorePlan(): void {
-    const plan = run()?.plan
+    const r = run()
+    const kept = saved.machine && r?.account && r.account === activeAccount() ? plans.read(r.account, { run: r.id, shop: planShop(r), now: now() }) : null
+    if (kept) return void resumePlan(kept).catch((err) => main.log('blue: plan', err))
+    if (r?.account) plans.remove(r.account)
+    const plan = r?.plan
     if (!saved.machine || !plan?.steps.some(unfinished)) return
     planOpen = true
     const lost = plan.steps.filter((s) => s.state === 'waiting').map((s) => s.name)
@@ -4521,10 +4687,67 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     for (const s of plan.steps) if (s.state === 'working' && s.agent) follow(s.agent, s.name)
     if (lost.length) void toldByApp(`Az app újraindult, a terv ezen lépései nem indultak el: ${lost.join(', ')}.`).then(closePlan)
   }
+  async function resumePlan(kept: KeptPlan): Promise<void> {
+    const began = era
+    planOpen = true
+    planSteps = kept.steps.map((k) => k.step)
+    planAt = kept.at
+    for (const k of kept.steps) {
+      if (k.tree) treeOf.set(k.step, k.tree)
+      if (k.made) madeOf.set(k.step, k.made)
+      if (k.folder) planFolders.set(k.step, k.folder)
+      if (k.target) targetOf.set(k.step, k.target)
+      if (!k.agent) continue
+      marks.set(k.agent, k.mark ?? null)
+      seenTrees.set(k.agent, k.seen ?? null)
+      if (k.pid) oldPids.set(k.agent, k.pid)
+      if (k.halted) halted.add(k.agent)
+    }
+    // Still written as being opened, should the app end again before the agents are listed.
+    const opening = kept.steps.findIndex((k) => k.opening && k.state === 'waiting')
+    stepOpening = opening < 0 ? null : opening
+    patch({ plan: { title: kept.title, steps: kept.steps.map((k) => ({ name: k.step.name, agent: k.agent, state: k.state, ...(k.step.after ? { after: k.step.after } : {}), ...(k.check ? { check: k.check } : {}) })) } })
+    const list = async (): Promise<MachineAgent[]> => (await machine()).list()
+    const agents = await list().catch(list).catch(() => null)
+    if (era !== began) return
+    const { steps, unknown } = afterRestart(kept, agents)
+    stepOpening = null
+    patch({ plan: { title: kept.title, steps } })
+    for (const s of steps) if (s.state === 'working' && s.agent) follow(s.agent, s.name)
+    for (const i of unknown) if (steps[i]!.agent) tasks.over(steps[i]!.agent!, 'stopped')
+    if (unknown.length) await toldByApp(`${UNKNOWN_END} Ezek a lépések: ${unknown.map((i) => steps[i]!.name).join(', ')}. Mondd el a tulajdonosnak, és ne indítsd újra őket magad.`)
+    for (const [i, k] of kept.steps.entries()) {
+      if (era !== began) return
+      if (steps[i]!.state !== 'done' || k.check?.ok !== true) continue
+      let at: CheckMark | null = null, check: BlueCheck
+      try {
+        const c = await checker()
+        at = k.seen ? await c.mark(k.seen.top) : null
+        if (sameMark(at, k.seen)) continue
+        // No test has run since the start: where the owner allowed one, git alone makes nothing good.
+        const git = await c.check(k.mark ?? null)
+        check = (k.agent ? await proved(k.agent, git) : git).check
+      } catch (err) {
+        // The steps behind it still get their card, and it names this one.
+        main.log('blue: plan check', err)
+        check = { ok: null, files: k.check.files, text: 'Az újraindítás után nem tudtam megnézni.' }
+      }
+      if (era !== began) return
+      if (k.agent) seenTrees.set(k.agent, at)
+      // Unless it was given new work meanwhile.
+      setSteps((s, n) => n === i && s.state === 'done' ? { ...s, check } : s)
+    }
+    const left = planSteps.filter((_s, i) => run()?.plan?.steps[i]?.state === 'waiting')
+    for (const s of left) if (!targetOf.has(s)) payOf.set(s, await payFor(s.program, atHome(s.folder), s).catch(() => ({})))
+    if (era !== began) return
+    const trust = left.some((s) => planFolders.get(s)?.trustFolder) ? ' Az igeneddel megbízhatónak jelölöd az új Claude Code-ügynökök megadott mappáit, saját munkafa esetén az eredeti tárolókat is. A bennük lévő kód lefuthat.' : ''
+    await planned.resume(kept.title, planSteps, `Az app újraindult, a korábbi igened már nem érvényes.${trust}${pays.on() ? paidBy(left) : ''}`)
+    await closePlan()
+  }
   /** The other agents that were at BLUE's work go on too: followed again, as far as their panel still holds the same agent. */
   function restoreWork(): void {
     if (!saved.machine) return
-    const open = (run()?.tasks ?? []).filter((t) => t.kind === 'computer' && !isOver(t) && !followed.has(t.agent))
+    const open = (run()?.tasks ?? []).filter((t) => t.kind === 'computer' && !isOver(t) && !followed.has(t.agent) && !run()?.plan?.steps.some((s) => s.agent === t.agent && s.state === 'working'))
     if (!open.length) return
     for (const t of open) follow(t.agent, t.name, 0, !t.own)
     const began = era
@@ -4554,6 +4777,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     ruled: trace.rule,
     changed
   })
+  const knowledge = createKnowledge({ memory: keeper.memory, git: createSafeGit({ git: 'git', env: teamEnv(process.env) }), log: main.log,
+    account: () => saved.account && saved.account === activeAccount() ? saved.account : '' })
   const ready = restore().catch((err) => main.log('blue: restore', err)).then(() => { if (!disposed) clouds.again() })
 
   // ── The window ──────────────────────────────────────────────────────────
@@ -4636,7 +4861,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     files.only(r.id, kept)
   }
   /** from 'recipe': words of a settings file, which the owner has only started. from 'phone': the owner's own words, but never more than drafts; with sawMachine those of such a file again. alive: false when a phone command may no longer be delivered. */
-  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photos: readonly Photo[] = [], sent?: SentFile, timed?: Schedule, fix?: Fix, store?: BlueStore, noShop = false): Promise<void> => {
+  const start = async (goalArg: unknown, shopArg: unknown, from = 'owner', survey = false, sawMachine = false, alive: () => boolean = () => true, photos: readonly Photo[] = [], sent?: SentFile, timed?: Schedule, fix?: Fix, store?: BlueStore, noShop = false, limit?: BlueBudget): Promise<void> => {
     await ready
     if (noShop && (store || shopArg)) throw new UserError('Egy feladat vagy egy boltról szól, vagy egyikről sem.')
     const owners = from === 'owner' || (from === 'phone' && !sawMachine && !fix)
@@ -4675,7 +4900,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       if (drafts) goal = cleanText(scheduledGoal(timed!, true), 4000)
       ownerSaid.clear()
       if (from === 'owner') for (const u of ownerAddresses(goal)) ownerSaid.add(u)
-      saved = { ...saved, run: { id: randomUUID(), goal, brain: saved.brain, account: account(a.token), readElse: !!fix, ...(fix ? { fix: 'over' as const } : {}), ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, ...(store ? { store } : {}), ...(noShop ? { noShop: true as const } : {}), summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' || !!fix, sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
+      saved = { ...saved, run: { id: randomUUID(), goal, ...(limit ? { budget: limit } : {}), brain: saved.brain, account: account(a.token), readElse: !!fix, ...(fix ? { fix: 'over' as const } : {}), ...(from === 'schedule' ? { scheduled: true, ...(timed ? { title: timed.title } : {}), ...(drafts ? { drafts: true as const } : {}) } : {}), createdAt: new Date().toISOString(), state: 'running', shop: shop ?? before?.slug ?? null, ...(store ? { store } : {}), ...(noShop ? { noShop: true as const } : {}), summary: null, agents: [], messages: [], survey, shopOnly: survey || from === 'suggestion' || from === 'recipe' || from === 'phone' || from === 'schedule' || !!fix, sawMachine: limited, ...(from === 'phone' ? { phone: true } : {}), ...(owners ? { ownWords: true } : {}),
         draft: before && (!survey || drafts) ? { slug: before.slug, webshopId: before.webshopId, before: before.version, after: null, undone: false } : null } }
       // The tap: from here on, for this run alone.
       if (fix) {
@@ -4811,11 +5036,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     return to ? commands.of(to) : []
   })
 
-  main.handle('blue.start', async (goal, shop, recipe, was, storeId) => {
+  main.handle('blue.budgetOffer', async (store) => { await ready; return budget.offer({ store: store === true }) })
+  main.handle('blue.budgetRaise', async (limit): Promise<void> => { await ready; budget.raise(limit) })
+  main.handle('blue.start', async (goal, shop, recipe, was, storeId, limit) => {
     const store = storeId === undefined || storeId === null ? undefined : await storeOf(storeId)
     const { text, loaded: its } = await typedHere(goal)
     const loaded = its || keeper.loaded(activeAccount(), text, recipe, was === true)
-    return start(text, shop, loaded ? 'recipe' : 'owner', false, loaded, undefined, undefined, undefined, undefined, undefined, store)
+    return start(text, shop, loaded ? 'recipe' : 'owner', false, loaded, undefined, undefined, undefined, undefined, undefined, store, undefined, budget.begin(limit))
   })
   main.handle('blue.survey', (shop) => start(SURVEY_TASK, shop, 'owner', true))
   main.handle('blue.suggestion', async (id, take): Promise<void> => {
@@ -5100,6 +5327,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         turnKey: terminalTurn(),
         trouble: currentTrouble(),
         ...(r && !shut && approved?.run === r.id && approved.edit && mayInspect() ? { edits: approved.edit.stats() } : {}),
+        written: r && !shut && approved?.run === r.id && mayInspect() ? approved.edit?.written() ?? [] : [],
         run: r?.id ?? null, state, shop, messages, ...((r ? r.credits : pays.on()) ? { credits: true as const } : {}), context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
         ...(prompts.length ? { prompts } : {}), brain: { ...(r?.brain ? { now: r.brain } : {}), next: saved.brain },
@@ -5515,6 +5743,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       throw new UserError(reasonOf(err, 'act') ?? 'Nem sikerült leállítani: lehet, hogy már nem dolgozik, vagy valaki épp görget az ablakában.')
     }
     halted.add(to.id)
+    keepPlan()
     tasks.halted(to.id)
     seenFar = null
     // Else BLUE would only hear that it stopped, and send it on.
@@ -5926,6 +6155,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const which = agentId(id)
     try { await m.interrupt(which) } catch { throw new UserError('Nem sikerült megállítani: lehet, hogy nem dolgozik, vagy épp görgetsz a paneljében.') }
     halted.add(which)
+    keepPlan()
     tasks.halted(which)
   })
   /** What the owner's window offers for an agent's prompt. What auto mode has blocked stays so without a key: only the yes is a button. */
@@ -5991,6 +6221,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!r) throw new UserError('Ez a munkamenet már nincs meg.')
     return { removed: r.removed, text: r.text, ...(r.lost ? { lost: r.lost, names: r.names } : {}) }
   })
+  // Two agents on one task (race.ts): the owner's clicks only. No tool of BLUE starts, chooses or deletes.
+  main.handle('blue.raceView', async (): Promise<BlueRaceView> => races.view(await ownersMachine()))
+  main.handle('blue.racePlan', async (o): Promise<BlueRaceCard> => { await ownersMachine(); return races.plan(isObject(o) ? o : {}) })
+  main.handle('blue.raceStart', async (card): Promise<void> => {
+    const m = await ownersMachine(), began = ownerEra
+    await races.start(card, m, () => ownerEra === began)
+  })
+  main.handle('blue.raceChoose', async (id, side): Promise<void> => races.choose(id, side, await ownersMachine()))
+  main.handle('blue.raceRemove', async (id, side, seen): Promise<{ removed: boolean; text: string; seen?: string; names?: string[] }> => {
+    const m = await ownersMachine(), began = ownerEra
+    return races.remove(id, side, m, () => ownerEra === began, seen)
+  })
+  main.handle('blue.raceForget', async (id): Promise<void> => { await ownersMachine(); await races.forget(id) })
 
   // ── The owner's phone ───────────────────────────────────────────────────
 
@@ -6250,6 +6493,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
 
   const answerAsk = (id: string, yes: boolean, from: 'computer' | 'phone' = 'computer', afar?: Afar, cloudToday = false): Promise<void> => hold(() => answerNow(id, yes, from, afar, cloudToday))
   async function answerNow(id: string, yes: boolean, from: 'computer' | 'phone', afar?: Afar, cloudToday = false): Promise<void> {
+    const wanted = yes && asks.find((a) => a.id === id)
+    if (wanted && wanted.kind === 'machine' && ['start', 'plan', 'workflow', 'cloud'].includes(wanted.action)) await budget.blocks()
+    // Asked before the limit: by now its agent may be at rest, or at work.
+    if (wanted && wanted.kind === 'message' && run()?.budget && letters.get(wanted)?.to) {
+      const to = (await (await machine()).list()).find((a) => a.id === wanted.agent)
+      if (to && isFree(to)) await budget.blocks()
+    }
+    if (wanted && wanted.kind === 'haszno' && spendsCredits(wanted.tool, JSON.parse(frozen.get(id)?.args ?? '{}') as Record<string, unknown>)) await budget.blocks('call')
     expire()
     const ask = asks.find((a) => a.id === id)
     if (!ask) throw new UserError(GONE)
@@ -6281,6 +6532,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (yes && ask.kind === 'machine' && ask.action === 'plan') planAfar = from === 'phone'
     if (rest) {
       if (yes) {
+        planAt = now()
         note(BLUE_ID, 'machine', ask.kind === 'machine' ? ask.title : '')
         // Starting can take a minute: the window's call does not wait for it.
         const doing = trace.work(ask.id, () => startSteps(() => planned.renew()))
@@ -6400,6 +6652,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       thinkingUp?.abort()
       flows.leave()
       clouds.leave()
+      races.dispose()
       aiVideos.stop()
       studio.stop()
       dropLater()

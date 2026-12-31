@@ -91,6 +91,11 @@ export interface BlueFile { id: string; name: string; kind: 'pdf' | 'txt' | 'md'
  *  member of BLUE's team (team), or the phone's id of a panel. live: with a link; else `when` and a picture. local: only with the owner's switch for words. */
 export interface BlueTry { id: string; account: string; at: string; to: string; team: boolean; name: string; title: string; live: boolean; link?: string; when?: string; picture?: string; local?: true
   steps: { text: string; /** It changes live data. */ changes?: true }[]; said?: 'good' | 'bad' }
+/** The most a task may use, as the owner set it (budget.ts). said: the last notice; held: something was kept from starting; broken: what was set could not be read, so the limit here says nothing. */
+export interface BlueBudget { unit: 'credits' | 'tokens'; limit: number; said?: 80 | 100; held?: true; broken?: true }
+export interface BlueBudgetOffer { unit: BlueBudget['unit']; about: string; estimate: string }
+/** ask: it is used up, and the owner has to raise it or stop. */
+export interface BlueBudgetView { unit: BlueBudget['unit']; limit: number; about: string; line: string; ask: boolean; broken?: true }
 export interface BlueRun { id: string; goal: string; createdAt: string; state: 'running' | 'finished' | 'stopped'; /** A webshop built in Haszno. null: the account's default one, or none at all when there is a store. */ shop: string | null; /** The connected store the owner chose; then there is no shop and no draft. */ store?: BlueStore; /** The owner has said that it is about none of their shops: no shop, no store, no draft. */ noShop?: true; summary: string | null; agents: BlueAgent[]; messages: BlueMessage[]
   /** What it was begun with; its whole team keeps to it. Missing: a run of an older app. */
   brain?: Brain
@@ -98,6 +103,7 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
   claude?: string
   /** BLUE was started on Haszno credits, not with the owner's own Claude. */
   credits?: true
+  budget?: BlueBudget
   /** Only looks and suggests; the app refuses every change. */
   survey: boolean
   /** No machine tools: nobody watches a survey, and a suggestion's words are BLUE's own. */
@@ -202,6 +208,19 @@ export interface BlueWork {
 export interface BlueRepo { name: string; /** owner/name on github.com */ repo?: string; branch: string | null; uncommitted: number; ahead: number | null; behind: number | null; unfinished?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' }
 /** projects: where the owner may start a new one; id goes back with workStart. */
 export interface BlueWorkView { at: string; works: BlueWork[]; projects: { id: string; name: string }[] }
+/** One task for two agents ("Két ügynök, egy feladat", main/blue/race.ts). The card before the start, and how the two stand. */
+export interface BlueRaceCard { id: string; task: string; project: string; kinds: ['claude' | 'codex', 'claude' | 'codex']; text: string }
+export interface BlueRaceSide {
+  id: 'a' | 'b'; kind: 'claude' | 'codex'; branch: string | null
+  state: 'starting' | 'working' | 'waiting' | 'stuck' | 'done' | 'failed' | 'deleted'; /** Why, when there is more to say. */ text: string
+  /** null: git has not answered yet. */ files: number | null; added: number | null; removed: number | null
+  check: BlueCheck | null
+  /** null: there is no test result. stale: it changed files after that test. */ test: { ok: boolean; command: string; stale?: true } | null
+  /** null: not known. */ ms: number | null; tokens: { input: number; output: number; cache: number } | null
+  /** The owner can choose it now. */ offered: boolean
+}
+export interface BlueRace { id: string; at: string; task: string; name: string; repo: string; /** The commit both began at. */ base: string; sides: [BlueRaceSide, BlueRaceSide]; winner: 'a' | 'b' | null; /** BLUE's word; it chooses nothing. */ advice: { side: 'a' | 'b'; reason: string } | null }
+export interface BlueRaceView { races: BlueRace[] }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
 export interface BlueSuggestion { id: string; at: string; shop: string | null; store?: BlueStore; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
@@ -241,6 +260,8 @@ export interface AgentSignin {
   claudeStatus(): Promise<boolean | null>
 }
 export interface BlueState {
+  /** Of the open run. */
+  budget?: BlueBudgetView | null
   trouble?: 'signin' | 'limit' | 'other'
   /** false on Windows: there is no tmux. */
   supported: boolean
@@ -304,6 +325,7 @@ export interface BlueState {
   rules: BlueRule[]
   /** Which project a website is made from, as the owner confirmed it (main/blue/fix.ts). */
   sites?: BlueSite[]
+  proofs?: BlueProof[]
   /** The owner said yes three times to the same narrow thing: may it stop asking? */
   offers: BlueRuleOffer[]
   schedules: BlueSchedule[]
@@ -320,8 +342,10 @@ export interface BlueState {
   /** How full BLUE's conversation is, in percent of what fits in before it is summarized, and whether that is happening now. Null while there is nothing to say. */
   context?: { used: number; compacting: boolean } | null
 }
-export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed' }
+export interface BlueMemory { id: string; at: string; kind: 'preference' | 'project' | 'decision'; text: string; project: string | null; state: 'kept' | 'proposed'; /** A repository's note: its origin, the file it speaks of, and whether that file was gone. */ repo?: string; file?: string; stale?: true }
 export interface BlueRule { id: string; action: 'start' | 'message' | 'interrupt'; program: 'claude' | 'codex'; folder: string; /** start: in a work tree of its own; without it, in the folder itself. */ ownTree?: true; used: number; until: string }
+/** The test the owner allowed for a project. project: the git folder its work trees share. */
+export interface BlueProof { project: string; folder: string; command: string }
 export interface BlueSite { domain: string; name: string; folder: string; /** owner/name on github.com */ repo: string }
 export interface BlueRuleOffer { id: string; action: BlueRule['action']; program: BlueRule['program']; folder: string; ownTree?: true }
 /** days: 0 is Sunday. by 'blue': its own proposal, off until the owner turns it on. */
@@ -490,7 +514,10 @@ export interface WorkspaceApi {
     stores(): Promise<BlueStore[]>
     /** recipe: the own recipe that was put into the field, also when its words were changed since. loaded: it was one from a settings
      *  file then, also when it has been deleted or rewritten since. */
-    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean, /** The id of a connected store; shop is null then. */ store?: number | null): Promise<void>
+    start(goal: string, shop: string | null, recipe?: string | null, loaded?: boolean, /** The id of a connected store; shop is null then. */ store?: number | null, budget?: Pick<BlueBudget, 'unit' | 'limit'> | null): Promise<void>
+    budgetOffer(store: boolean): Promise<BlueBudgetOffer[]>
+    /** The owner's new limit for the open run. */
+    budgetRaise(limit: number): Promise<void>
     say(text: string): Promise<void>
     /** Ends every panel; saved draft changes stay. */
     stop(): Promise<void>
@@ -572,6 +599,14 @@ export interface WorkspaceApi {
     /** Removes the work tree only when nothing in it would be lost; the branch stays. text is for the owner. lost: only the ignored
      *  files in names keep it. Handed back it goes with them, as long as they are still the same. */
     workRemove(id: string, lost?: string): Promise<{ removed: boolean; text: string; lost?: string; names?: string[] }>
+    /** Two agents on one task. These reject while the whole-computer switch is off. racePlan makes nothing yet: raceStart is the yes to its card. */
+    raceView(): Promise<BlueRaceView>
+    racePlan(o: { project: string; task: string }): Promise<BlueRaceCard>
+    raceStart(card: string): Promise<void>
+    raceChoose(race: string, side: 'a' | 'b'): Promise<void>
+    /** Without seen nothing goes: names says what would be lost, and seen handed back is the yes to exactly that. */
+    raceRemove(race: string, side: 'a' | 'b', seen?: string): Promise<{ removed: boolean; text: string; seen?: string; names?: string[] }>
+    raceForget(race: string): Promise<void>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>
@@ -590,6 +625,7 @@ export interface WorkspaceApi {
     ruleAnswer(offerId: string, yes: boolean): Promise<void>
     ruleRemove(id: string): Promise<void>
     siteRemove(domain: string): Promise<void>
+    proofRemove(project: string): Promise<void>
     scheduleAdd(input: BlueScheduleInput): Promise<void>
     scheduleEdit(id: string, input: BlueScheduleInput): Promise<void>
     scheduleTurn(id: string, on: boolean): Promise<void>

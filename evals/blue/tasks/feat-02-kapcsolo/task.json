@@ -1,0 +1,4 @@
+{
+  "category": "feature",
+  "prompt": "A greet.mjs greet(args) függvénye kapjon --upper kapcsolót: ha a tömbben szerepel (bárhol), a teljes köszönés nagybetűs. A kapcsoló nem számít névnek."
+}

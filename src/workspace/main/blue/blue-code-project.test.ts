@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { remoteFix, workTree } from '../../../blue-code/project'
+import { cloudTest, remoteFix, repairRequest, workTree } from '../../../blue-code/project'
 import { projectEdits } from './project-edit'
 
 test('worktree, cloud revision checks and independent approvals', { skip: process.platform === 'win32' }, async t => {
@@ -40,7 +40,10 @@ test('worktree, cloud revision checks and independent approvals', { skip: proces
   push()
   writeFileSync(join(home, 'fcc-worker'), '#!/bin/sh\necho failure >&2\nexit 1\n', { mode: 0o700 })
   assert.match(await remoteFix(root, 'test'), /failure/)
-  const auto = await remoteFix(root, 'test', true)
+  // What the loop of /fix --auto sends (blue-code/fix-loop.ts): never the raw log.
+  const red = await cloudTest(root, 'test')
+  assert.equal(red.code, 1)
+  const auto = repairRequest(red.code, red.log)
   assert.match(auto, /edit_machine/)
   assert.doesNotMatch(auto, /failure/)
   writeFileSync(join(home, 'fcc-worker'), '#!/bin/sh\ntouch changed\n')

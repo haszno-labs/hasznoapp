@@ -10,7 +10,7 @@ import { git, project } from '../../../blue-code/project-fixture'
 import { plain } from '../../../blue-code/text'
 
 const skip = process.platform === 'win32'
-const SCREEN: CodeScreen = { run: 'r1', state: 'running', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
+const SCREEN: CodeScreen = { run: 'r1', state: 'running', shop: null, messages: [], steps: [], written: [], agents: [], asks: [], context: null }
 
 const tmux = ((): boolean => { try { execFileSync('tmux', ['-V']); return true } catch { return false } })()
 test('a day with BLUE Code: a file by its first letters, an offer, the changes, an agent that is followed and told, the past and the model', { skip: skip || !tmux }, async () => {
@@ -144,16 +144,31 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     // A fake cloud check returns only a location to BLUE. A new draft wins over a delayed result.
     git(at, 'add', '.')
     git(at, 'commit', '-qm', 'harmadik')
-    git(at, 'remote', 'add', 'origin', at)
+    // GitHub as the loop asks for it: an open branch, and its git answers from this folder.
+    writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncase "$*" in\n  *rules/branches*) echo '[]';;\n  *branches/*) echo '{"protected":false}';;\n  *'api repos/'*) echo '{"default_branch":"main"}';;\n  *) echo '[]';;\nesac\n`)
+    writeFileSync(path.join(bin, 'ssh'), `#!/bin/sh\nfor last; do :; done\nexec "\${last%% *}" '${at}'\n`, { mode: 0o700 })
+    git(at, 'remote', 'add', 'origin', 'git@github.com:pelda/bolt.git')
     git(at, 'update-ref', 'refs/remotes/origin/claude/kosar', 'HEAD')
     git(at, 'branch', '--set-upstream-to=origin/claude/kosar')
-    writeFileSync(path.join(bin, 'fcc-worker'), '#!/bin/sh\necho "src/kosar.ts(3,5): error TS2345: private-test-output"\nexit 1\n', { mode: 0o700 })
+    writeFileSync(path.join(bin, 'fcc-worker'), '#!/bin/sh\nsleep 1\necho "src/kosar.ts(3,5): error TS2345: private-test-output"\nexit 1\n', { mode: 0o700 })
     const count = asked.length
+    // The loop starts only once the terminal has seen that BLUE rests.
+    const rests = async (turnKey: string): Promise<void> => { seen = ''; screen = { ...screen, state: 'finished', turnKey }; await shows('Írd le, mit szeretnél') }
+    await rests('before the loop')
     type('/fix --auto check\r')
+    // It asks before it may commit or push; nothing has gone to BLUE until then.
+    await shows('pelda/bolt')
+    assert.equal(asked.length, count)
+    type('nem\r')
     await until(() => asked.join('|').includes('TS2345'), 'automatic repair')
     assert.doesNotMatch(asked.join('|'), /private-test-output/)
-    type('/fix --auto check\rpiszkozat')
-    await shows('Nem küldtem el.')
+    type('\x1b')
+    await shows('A javító kör leállt')
+    await rests('after the loop')
+    type('/fix --auto check\r')
+    await shows('pelda/bolt')
+    type('nem\rpiszkozat')
+    await shows('nem ment el')
     assert.equal(asked.length, count + 1)
     type('\x15')
     // Work that is over rings; the window is not looked at.
