@@ -82,11 +82,11 @@ async function going(s: ReturnType<typeof stage>, n: number): Promise<Clouds> {
   return clouds
 }
 
-test('a different repository at dispatch never receives a queued project task', async (t) => {
+for (const pilot of [false, true]) test(`a different repository at dispatch never receives a queued project task: pilot ${pilot}`, async (t) => {
   let room = false
   const s = stage(t, { room: async () => room })
   const clouds = s.make()
-  clouds.start('pilot', asked(1), await clouds.look('/tmp/bolt'), undefined, () => true)
+  clouds.start('pilot', asked(1), await clouds.look('/tmp/bolt'), undefined, pilot ? () => true : undefined)
   await settle()
   s.git.origin = 'https://github.com/elsewhere/another.git'
   room = true
@@ -397,7 +397,7 @@ for (const revoke of [false, true]) test(`memory returns before launch, Autopilo
   } })
 })
 
-for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
+for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
   await r.call('blue.machineTerminal', true)
   await r.call('blue.machineAuto', true)
   if (mode === 'phone') {
@@ -414,6 +414,7 @@ for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone']) test(`no cl
   const count = mode === 'denied' ? 0 : 1
   await until(t, () => s.started.length === count)
   await r.call('blue.stop')
+  if (mode === 'expired') r.knobs.skew += 86_400_001
   if (mode === 'revoked') {
     await r.call('blue.machineAuto', false)
     await r.call('blue.machineAuto', true)
