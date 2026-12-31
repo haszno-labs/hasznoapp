@@ -1625,7 +1625,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       await wait(1000)
       if (!pilot()) return refused(GONE)
       room = await roomFor(kind, 0, false, account, pay.who === 'other')
-      if (room.memory && pilot() && kind === 'claude' && !blueView && !named && !cue && !account &&
+      if (!pilot()) return refused(GONE)
+      if (room.memory && kind === 'claude' && !blueView && !named && !cue && !account &&
           !args.file && !args.repo && !args.push && args.ownTree !== false && !stands?.dirty && !checked.warning &&
           pays.way() === 'own' && !blocked(open())) {
         return proposeCloud(m, { folder, title: name, agents: [{ name, task: words }] }, true)

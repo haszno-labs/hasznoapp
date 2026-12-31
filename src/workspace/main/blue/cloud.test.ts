@@ -81,6 +81,23 @@ async function going(s: ReturnType<typeof stage>, n: number): Promise<Clouds> {
   return clouds
 }
 
+test('a recovered spawn keeps the approved brief and records just one session', async (t) => {
+  const attempts: string[][] = []
+  const s = stage(t, { spawn: async (_file, args) => {
+    attempts.push(args)
+    if (attempts.length === 1) throw Object.assign(new Error(), { code: 'EAGAIN' })
+    return { onData: (fn) => fn(LINK(1)), onExit: (fn) => fn(0), kill: () => undefined }
+  } })
+  const clouds = s.make()
+  clouds.start('run1', asked(1), await clouds.look('/tmp/bolt'))
+  await settle()
+  await s.tick(60_000)
+  await s.tick(60_000)
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(attempts[0], attempts[1])
+  assert.deepEqual(clouds.list().map((a) => a.session), ['session_01Abc'])
+})
+
 test('only pre-spawn resource exhaustion retries once, and only while permission still holds', async (t) => {
   for (const reason of ['EAGAIN', 'EMFILE', 'EACCES', 'revoked']) {
     let attempts = 0, closed = false
@@ -301,6 +318,34 @@ function signIn(r: Rig, yes: boolean): void {
   chmodSync(r.knobs.claude, 0o755)
 }
 
+for (const revoke of [false, true]) test(`memory returns before launch, Autopilot revoked: ${revoke}`, { skip }, (t) => {
+  let samples = 0, checking = false
+  let second = async () => {}
+  return app(t, async (r, s) => {
+    await r.call('blue.machineTerminal', true)
+    await r.call('blue.machineAuto', true)
+    second = async () => { if (revoke) await r.call('blue.machineAuto', false) }
+    checking = true
+    await r.tool('start_machine', { kind: 'claude', folder: ASK.folder, name: 'Kosár', task: 'Nézd át a kosarat' })
+    assert.ok(samples >= 2)
+    assert.equal(s.started.length, 0)
+    const asks = await r.asks()
+    if (revoke) assert.deepEqual([asks.length, r.did('open').length], [0, 0])
+    else {
+      if (asks.length) {
+        assert.equal(asks[0]!.action, 'start')
+        await r.call('blue.answer', asks[0]!.id, true)
+      }
+      await until(t, () => r.did('open').length === 1)
+    }
+  }, true, { freeMemory: async () => {
+    if (!checking) return null
+    if (++samples === 1) return 0
+    if (samples === 2) await second()
+    return 16 * 1024 ** 3
+  } })
+})
+
 test('Autopilot checks memory again and offers a single cloud decision before any local start', { skip }, (t) => {
   let samples = 0
   return app(t, async (r, s) => {
@@ -320,6 +365,12 @@ test('Autopilot checks memory again and offers a single cloud decision before an
       assert.equal((await r.asks()).length, 0)
     }
     assert.equal(s.started.length, 0)
+    await r.tool('start_machine', start)
+    const [approved] = await r.asks()
+    assert.equal(approved?.action, 'cloud')
+    await r.call('blue.answer', approved!.id, true)
+    await until(t, () => s.started.length === 1)
+    assert.equal(r.did('open').length, 0)
   }, true, { freeMemory: () => { samples++; return 0 } })
 })
 
