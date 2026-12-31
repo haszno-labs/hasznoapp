@@ -281,6 +281,28 @@ function signIn(r: Rig, yes: boolean): void {
   chmodSync(r.knobs.claude, 0o755)
 }
 
+test('Autopilot checks memory again and offers a single cloud decision before any local start', { skip }, (t) => {
+  let samples = 0
+  return app(t, async (r, s) => {
+    await r.call('blue.machineTerminal', true)
+    await r.call('blue.machineAuto', true)
+    const start = { kind: 'claude', folder: ASK.folder, name: 'Kosár', task: 'Nézd át a kosarat' }
+    samples = 0
+    await r.tool('start_machine', start)
+    assert.ok(samples >= 2)
+    const [ask] = await r.asks()
+    assert.equal(ask?.action, 'cloud')
+    assert.equal(ask!.details.at(-1)?.value, start.task)
+    assert.equal(s.started.length, 0)
+    await r.call('blue.answer', ask!.id, false)
+    for (const extra of [{ kind: 'codex' }, { ownTree: false }, { view: 'blue' }]) {
+      await r.tool('start_machine', { ...start, ...extra })
+      assert.equal((await r.asks()).length, 0)
+    }
+    assert.equal(s.started.length, 0)
+  }, true, { freeMemory: () => { samples++; return 0 } })
+})
+
 test('the owner is always asked once, with every whole task; then they start, are listed, and each report is told once, as data', { skip }, (t) => app(t, async (r, s) => {
   const said = await r.tool('start_cloud_agents', ASK)
   assert.match(said.content[0]!.text!, /The owner sees it and decides/)
