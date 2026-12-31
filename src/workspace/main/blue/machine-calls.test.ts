@@ -950,6 +950,36 @@ test('another profile or account always waits for the owner, also when BLUE may 
 }))
 
 const claudePlan = (usedPct: number): ProviderUsage => ({ provider: 'claude', state: 'ok', plan: null, windows: [{ label: '5 óra', usedPct, resetsAt: null }], measuredAt: null })
+test('Smart Autopilot routes an unpinned task once, not an exhausted explicit Claude request', { skip }, (t) => rig(t, true, async (r) => {
+  r.knobs.plans = [claudePlan(100), { ...claudePlan(15), provider: 'codex' }]
+  const info = JSON.parse((await r.tool('rig_machine', {})).content[0]!.text!)
+  assert.equal(info.smartPilot, true)
+  assert.deepEqual(info.plans.codex, [{ label: '5 óra', left: 85, resetsAt: null }])
+  assert.equal((await r.tool('start_machine', START)).isError, true)
+  assert.equal((await r.tool('start_machine', { ...START, kind: 'auto', account: 'claude4' })).isError, true)
+  const reply = await r.tool('start_machine', { ...START, kind: 'auto' })
+  assert.equal(reply.isError, undefined, reply.content[0]?.text)
+  const [ask] = await r.asks()
+  if (ask) await r.call('blue.answer', ask.id, true)
+  await until(t, () => r.did('open').length === 1)
+  assert.deepEqual(r.did('open').map(([, o]) => (o as { kind: string }).kind), ['codex'])
+}, { state: { machineTerminal: true, machineAuto: true } }))
+
+test('Smart Autopilot cannot launch after the owner turns it off at the approval card', { skip }, (t) => rig(t, true, async (r) => {
+  await r.tool('start_machine', { ...START, folder: repoIn(r), kind: 'auto', ownTree: false })
+  const [ask] = await r.asks()
+  assert.equal(ask?.action, 'start')
+  await r.call('blue.machineAuto', false)
+  await r.call('blue.answer', ask!.id, true).catch(() => undefined)
+  await settle()
+  assert.deepEqual(r.did('open'), [])
+}, { state: { machineTerminal: true, machineAuto: true } }))
+
+test('Smart Autopilot cannot choose a subscription when automatic mode is off', { skip }, (t) => rig(t, true, async (r) => {
+  assert.equal((await r.tool('start_machine', { ...START, kind: 'auto' })).isError, true)
+  assert.deepEqual(r.did('open'), [])
+}))
+
 test('BLUE sees what each Claude account has left, and one that is used up does not hold back another', { skip }, (t) => rig(t, false, async (r) => {
   r.knobs.plans = [claudePlan(100)]
   r.knobs.accountUse = { claude4: 10 }
