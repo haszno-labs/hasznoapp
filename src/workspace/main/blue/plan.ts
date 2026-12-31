@@ -2,6 +2,7 @@
 // only while it is fresh: after a phone message or shop data came in, or after twelve hours, the rest needs a new one. A step
 // that waits for others starts only when the app's own check of each of them passed. While a card is before the owner nothing
 // new starts. Nothing of this is kept over a restart, so a restart never starts a step.
+import { whyOf } from './sent'
 import type { BluePlanStep, BlueRun } from '../../types'
 
 export const YES_MS = 12 * 3_600_000
@@ -75,6 +76,12 @@ export function createPlan(deps: PlanDeps): PlanRunner {
   }
   const stopTimer = (f: Flow): void => { if (f.timer) clearTimeout(f.timer); f.timer = null }
 
+  const retryRoom = (f: Flow): void => {
+    stopTimer(f)
+    f.timer = setTimeout(() => { void advance().catch(() => undefined) }, ROOM_RETRY_MS)
+    f.timer.unref()
+  }
+
   /** What stands behind a step that failed, or whose check found a problem, never starts. */
   async function stopBehind(f: Flow): Promise<void> {
     const plan = deps.plan()
@@ -135,9 +142,7 @@ export function createPlan(deps: PlanDeps): PlanRunner {
       if (!current(f)) return
       if (stale(f)) continue
       if (!room.ok) {
-        stopTimer(f)
-        f.timer = setTimeout(() => { void advance().catch(() => undefined) }, ROOM_RETRY_MS)
-        f.timer.unref()
+        retryRoom(f)
         if (room.plan) { spent.add(i); continue }
         break
       }
@@ -151,6 +156,11 @@ export function createPlan(deps: PlanDeps): PlanRunner {
         if (!current(f)) return
         // Stopped because the yes no longer holds: it waits for a new one.
         if (stale(f)) continue
+        // Memory can fall between the initial check and the serialized tmux opening.
+        if (whyOf(err) === 'room') {
+          retryRoom(f)
+          break
+        }
         if (err instanceof Unsettled) {
           // A yes about anything else says nothing of changes the owner has not read of.
           if (err.anyway) f.unsettled.add(i)

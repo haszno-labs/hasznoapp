@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { app as electronApp, BrowserWindow, WebContentsView, Notification, dialog, ipcMain, nativeTheme, powerMonitor, powerSaveBlocker, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import * as path from 'node:path'
 import type { AppContext } from '../../features/context'
@@ -13,6 +14,7 @@ import { linuxOnBattery } from './blue/awake'
 import { createExtras } from './blue/extras'
 import { readJson, writeJson } from './blue/memory'
 import { createStage } from './blue/stage'
+import { claudeConsents } from './consents'
 import { installChanges } from './changes'
 import { installCredits } from './credits'
 import { installHasznoProjects, type HasznoProjectsDeps } from './haszno-projects'
@@ -99,6 +101,8 @@ export function installWorkspace(ctx: AppContext, userDataDir: string, access: H
   const repos = installRepos(main, { hasRunningTerminal: (id) => terminals.hasRunning(id) })
   installHasznoProjects(main, { ...haszno, projects: repos.projects })
   installArtifacts(main, repos)
+  // The same CLAUDE_CONFIG_DIR the app's terminals get.
+  main.handle('claude.consents', async () => claudeConsents(await repos.projects.list(), process.env.CLAUDE_CONFIG_DIR, homedir()))
   const usage = installUsage(main, terminals.claudeUsage)
   /** Who has to hear that the main window loaded a page anew. That window can be closed and made again, and the next shop is chosen in the new one. */
   const pageLoads = new Set<() => void>()

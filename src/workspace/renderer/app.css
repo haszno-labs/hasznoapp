@@ -166,14 +166,15 @@
   /* A step lighting up. */
   --animate-light: light 250ms ease-out;
   @keyframes light { from { opacity: 0.3; transform: scale(0.97); } }
-  /* BlueMark's moods. */
-  --animate-mark-think: mark-flow 2.4s ease-in-out infinite;
-  --animate-mark-work: mark-flow 1.1s linear infinite;
-  --animate-mark-call: mark-glow 900ms ease-in-out 3 both;
-  --animate-mark-done: mark-stroke 600ms ease-out both;
-  @keyframes mark-flow { from { transform: translate(-170px, 170px); } to { transform: translate(170px, -170px); } }
-  @keyframes mark-glow { 0%, 100% { opacity: 0; } 50% { opacity: 0.55; } }
-  @keyframes mark-stroke { 0% { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0.8; } 50% { stroke-dashoffset: 0; opacity: 0.8; } 100% { stroke-dasharray: 1; stroke-dashoffset: 0; opacity: 0; } }
+  /* BlueMark's moods: the whole picture moves. */
+  --animate-mark-think: mark-think 2.4s ease-in-out infinite;
+  --animate-mark-work: mark-work 1.1s ease-in-out infinite;
+  --animate-mark-call: mark-call 900ms ease-in-out 3;
+  --animate-mark-done: mark-done 600ms ease-out;
+  @keyframes mark-think { 50% { transform: rotate(-8deg); } }
+  @keyframes mark-work { 50% { transform: translateY(-8%); } }
+  @keyframes mark-call { 50% { transform: scale(1.14); } }
+  @keyframes mark-done { 40% { transform: scale(1.18) rotate(6deg); } }
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;
   --text-2xs: calc(11px * var(--text-scale));
@@ -204,6 +205,8 @@
   /* A round grey sign, 30 px in a target of 44. */
   /* The chosen row has no hairline, neither above it nor below. */
   .ios-list > :is(.chosen, :has(.chosen))::before, .ios-list > :is(.chosen, :has(.chosen)) + *::before { display: none; }
+  /* BLUE's logo is pale: a thin shadow holds its edge on white. */
+  .blue-logo { object-fit: contain; filter: drop-shadow(0 0 1px rgb(15 23 42 / 0.65)) drop-shadow(0 1px 1px rgb(15 23 42 / 0.3)); }
   .sign { position: relative; isolation: isolate; }
   .sign::before { content: ''; position: absolute; top: 50%; left: 50%; z-index: -1; width: 30px; height: 30px; border-radius: 99px; background: var(--sign); translate: -50% -50%; }
 }
@@ -215,8 +218,7 @@
 .chosen [data-mark] { border-radius: 99px; background: #ffffff; }
 .chosen [data-mark] * { color: #0f172a; }
 /* Smaller than the white circle, so that no corner of the mark reaches its edge. */
-.chosen [data-mark] svg { width: 18px; height: 18px; }
-.chosen .grayscale { filter: brightness(0) invert(1); }
+.chosen [data-mark] :is(svg, img.blue-logo) { width: 18px; height: 18px; }
 .chosen circle.stroke-accent { stroke: rgb(255 255 255 / 0.4); }
 .chosen path.stroke-muted-foreground { stroke: #ffffff; }
 .chosen [data-zoom]:hover { background: rgb(255 255 255 / 0.18); }

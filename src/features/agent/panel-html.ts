@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { bundledPicture } from '../blue-design'
 import type { AdsStatusView } from './ads-logic'
 import type { WeeklySummary } from './ads-weekly-store'
 import type { ReposView } from './repos'
@@ -710,7 +711,7 @@ const style = `
 .panel.open{animation:slide-in .2s ease-out both}@keyframes slide-in{from{transform:translateX(100%)}to{transform:none}}
 @media(prefers-reduced-motion:reduce){*,*::before{animation:none!important}}
 header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
-.mark{width:24px;height:24px;flex:none}
+.mark{width:24px;height:24px;flex:none;object-fit:contain;filter:drop-shadow(0 0 1px rgb(15 23 42/.65)) drop-shadow(0 1px 1px rgb(15 23 42/.3))}
 h1{font-size:16px;margin:0 auto 0 0}.chip{padding:4px 10px;border-radius:20px;font-weight:600;background:var(--tint);color:var(--tint-ink);font-size:12px}
 button{border:0;border-radius:8px;background:var(--accent);color:#fff;padding:7px 10px;font:inherit;font-weight:600;cursor:pointer}
 button:disabled{opacity:.55;cursor:default}button.secondary{color:var(--soft-ink);background:var(--soft)}button.secondary:hover:enabled{background:var(--soft-hover)}.close{display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:50%;font-size:20px;line-height:1}
@@ -779,12 +780,14 @@ const script = `(${renderPanel.toString()})(window.hasznoAgent, (text) => {
 });`
 const hash = (content: string): string => `'sha256-${createHash('sha256').update(content).digest('base64')}'`
 
+const mark = `<img class="mark" src="${bundledPicture('logo-128')}" alt="" aria-hidden="true" width="24" height="24">`
+
 export const AGENT_PANEL_HTML = `<!doctype html>
 <html lang="hu"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src ${hash(style)}; img-src data:; base-uri 'none'; form-action 'none'">
 <style>${style}</style></head>
 <body><main class="panel" aria-label="BLUE, a Haszno ügynöke">
-  <header><svg class="mark" aria-hidden="true" viewBox="106 104 301 301" fill="none"><defs><linearGradient id="blueRibbon" x1="150" y1="370" x2="340" y2="200" gradientUnits="userSpaceOnUse"><stop stop-color="#1d4ed8"/><stop offset=".5" stop-color="#2f7df6"/><stop offset="1" stop-color="#38d6f5"/></linearGradient><clipPath id="blueEdge"><path d="M134 100h260v310H134z"/></clipPath></defs><g id="blueMark"><path d="M134 114h36a35 35 0 0 1 35 35v43l-71 71z" fill="currentColor"/><path d="M344 290a70 70 0 0 1-140 0" stroke="currentColor" stroke-width="70"/><path d="M114 351 224.5 240.5A70 70 0 0 1 344 290" stroke="url(#blueRibbon)" stroke-width="70" clip-path="url(#blueEdge)"/></g></svg><h1>BLUE</h1><span id="scope" class="chip" hidden></span><button id="chatNew" class="secondary icon" aria-label="Új beszélgetés" title="Új beszélgetés" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="chatList" class="secondary icon" aria-label="Korábbi beszélgetések" title="Korábbi beszélgetések" aria-expanded="false" aria-controls="chatSheet" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
+  <header>${mark}<h1>BLUE</h1><span id="scope" class="chip" hidden></span><button id="chatNew" class="secondary icon" aria-label="Új beszélgetés" title="Új beszélgetés" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="chatList" class="secondary icon" aria-label="Korábbi beszélgetések" title="Korábbi beszélgetések" aria-expanded="false" aria-controls="chatSheet" hidden><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button><button id="close" class="secondary close" aria-label="Bezárás">×</button></header>
   <section id="chatSheet" tabindex="-1" aria-label="Korábbi beszélgetések" hidden>
     <div class="sheet-head"><h2>Beszélgetések</h2><button id="chatClose" class="secondary close" aria-label="Beszélgetések bezárása">×</button></div>
     <div id="chatRows"></div>
@@ -819,7 +822,7 @@ export const AGENT_PANEL_HTML = `<!doctype html>
     </section>
     <div id="messages" role="log" aria-label="Beszélgetés"></div>
     <section id="empty" aria-label="Példák">
-      <svg class="mark" aria-hidden="true" viewBox="106 104 301 301" fill="none"><use href="#blueMark"/></svg>
+      ${mark}
       <h2>Miben segítsek?</h2>
       <p>Kérdezz a boltodról, vagy válassz egy példát.</p>
       <div class="asks">

@@ -47,7 +47,7 @@ import { cutOff, gatherIdeas, ideasAsk, ROUNDS_MAX } from './ideas'
 import { createLogins, type Logins } from './login'
 import { createWorkflows, workflowAsk, workflowDetails } from './workflow'
 import { branchOf, cloudAsk, cloudDetails, createClouds, isCloud, linkOf, type CloudAgent, type CloudDeps, type CloudPlace } from './cloud'
-import { createLimits, newestUsage, RUNNING_MAX, systemFreeMemory, windowsLeft, type MayStart, type Program } from './limits'
+import { createLimits, memoryRefusal, newestUsage, RUNNING_MAX, systemFreeMemory, windowsLeft, type MayStart, type Program } from './limits'
 import {
   activeWorkers, answerHook, BLUE_ID, BLUE_TEAM_TOOLS, bluePrompt, cleanName, cleanText, dayOf, DRAFT_WORKERS, DRAFT_WORKERS_RUN, dueToday, FIX_TOOLS, fromApp, fromBlue, fromOther, fromOwner, fromRecipe, fromSchedule, fromSuggestion, guardCall, hasznoToolAllowed, idsOnPage, isKnownTool, isObject, isPage, isReportStatus, isTeamTool, isWrite, launchScript, MACHINE_MESSAGES_MAX, MACHINE_TOOLS, TERMINAL_TOOLS, COMMAND_MAX,
   MAX_WORKERS, noFiles, oneLine, outsideAddress, ownerAddresses, lastWords, parseSaved, PHONE_HANDLED_MAX, promptHooks, reportText, saveLabel, SUGGESTIONS_MAX, SURVEY_TASK, TMUX_CONF, TOOLS_READY, TMUX_SOCKET, UNREAD_MAX, visible, WORKER_TEAM_TOOLS, workerPrompt, type PhoneHandled, type ToolDef, tooManyToMachine
@@ -563,7 +563,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const insteadNow = (): string | null => anyAccount() && isResting(DEFAULT) && instead !== null && !isResting(instead) ? instead : null
   /** What belongs to a conversation goes with its account, as long as the owner allows another one. */
   const accountOf = (r: BlueRun): string | null => anyAccount() ? r.claude ?? null : null
-  async function launch(agent: BlueAgent, o: { system: string; task: string }): Promise<void> {
+  async function launch(agent: BlueAgent, o: { system: string; task: string }, reuse?: string): Promise<void> {
     const mine = saved.run?.id, claude = await deps.find('claude'), version = claude === null ? '' : await versionOf(claude), tells = knowsFailure(version)
     // BLUE begins on what the switch says; its workers go on with what the conversation began on.
     const paid = agent.id === BLUE_ID ? await pays.key() : saved.run?.credits ? await pays.goOn(saved.run.account, 'Az ügynök nem indult el.') : null
@@ -603,7 +603,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     handed = true
     const panel = { cwd: work, script: path.join(dir, 'start.sh'), name: agent.page ? `${agent.name} (${agent.page})` : agent.name }
     try {
-      const pane = agent.id === BLUE_ID ? await panels.open({ ...panel, conf: path.join(root, 'tmux.conf') }) : await panels.add(panel)
+      if (reuse) await panels.again(reuse, panel)
+      const pane = reuse ?? (agent.id === BLUE_ID ? await panels.open({ ...panel, conf: path.join(root, 'tmux.conf') }) : await panels.add(panel))
       const now = run()?.agents.find((a) => a.id === agent.id)
       if (!now || now.state === 'stopped') { await panels?.close(pane); throw new Error('stopped while it was starting') }
       patchAgent(agent.id, { pane })
@@ -965,14 +966,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     // The look at the panels goes on: it finds the goal delivered, the next question, or no sign of life.
     if (starts.get(start.agent) === start) startOver(start.agent)
   }
-  /** The same agent once more, with the same goal, in a new panel. BLUE also gets what it was told since the goal. */
+  /** The same agent once more with the same goal. BLUE also gets what it was told since the goal. */
   async function retryStart(a: BlueAgent): Promise<void> {
-    const dir = dirOf(open().id, a.id)
+    const r = open()
+    if (a.id !== BLUE_ID) {
+      // The worker being replaced already occupies one slot.
+      const reason = memoryRefusal(await (deps.freeMemory ?? systemFreeMemory)(), await atWork() - 1 + openings.size)
+      if (reason) throw new UserError(reason)
+      if (open().id !== r.id || !starts.has(a.id)) throw new UserError(GONE)
+    }
+    const reuse = a.pane && (await panels!.list()).has(a.pane) ? a.pane : undefined
+    if (open().id !== r.id || !starts.has(a.id)) throw new UserError(GONE)
+    const dir = dirOf(r.id, a.id)
     // The first task is kept: after one retry task.txt holds the later messages too, and each must be there once.
     if (!existsSync(path.join(dir, 'first.txt'))) copyFileSync(path.join(dir, 'task.txt'), path.join(dir, 'first.txt'))
     const [system, first] = ['system.txt', 'first.txt'].map((f) => readFileSync(path.join(dir, f), 'utf8'))
     for (const f of ['activity', 'answer.json']) rmSync(path.join(dir, f), { force: true })
-    // BLUE that has not begun has no workers yet, so the whole session may go.
     const lead = a.id === BLUE_ID
     // The first message to BLUE is the goal itself.
     const later = lead ? open().messages.filter((m) => m.to === BLUE_ID && m.kind === 'message').slice(1) : []
@@ -982,11 +991,17 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     // Off the list first: a panel that closes now is not a team member that has left.
     patch({ agents: open().agents.filter((x) => x.id !== a.id) })
     try {
-      if (lead) await panels!.end()
-      else if (a.pane) await panels!.close(a.pane)
+      // A retry is not a new team. Leave the private terminal alone, even if it has been closed.
       if (!run() || cancelled) return
-      await launch({ ...a, state: 'working', pane: null }, { system, task })
+      // Without BLUE's panel only that terminal keeps the session, and a new one of the same name would not open.
+      if (lead && !reuse) {
+        await panels!.end()
+        if (!run() || cancelled) return
+      }
+      await launch({ ...a, state: 'working', pane: null }, { system, task }, reuse)
     } catch (err) {
+      // It is off the list: what still runs in its panel would be seen by nobody.
+      if (reuse && run()?.id === r.id && !run()!.agents.some((x) => x.id === a.id)) await panels?.close(reuse)
       if (!cancelled) throw err // else the owner has stopped it meanwhile
     } finally {
       if (lead) { starting = false; changed() }
@@ -1018,14 +1033,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       if (r.drafts && now.length >= DRAFT_WORKERS) return refused(`Nobody is at the computer in this run: at most ${DRAFT_WORKERS} workers at once. Wait for a report.`)
       if (r.drafts && r.agents.filter((a) => a.id !== BLUE_ID).length >= DRAFT_WORKERS_RUN) return refused(`This run has had its ${DRAFT_WORKERS_RUN} workers. Put what is left on the owner's list with suggest.`)
       if (now.length >= MAX_WORKERS) return refused(`Already ${MAX_WORKERS} workers. Stop one that has finished, or wait for a report.`)
-      // One worker always fits in; more only while there is room for them.
-      if (now.length) {
-        // The owner's own plan counts when this conversation is paid from it.
-        const room = await roomFor(r.credits ? 'worker' : 'claude', 0, false, undefined, !r.credits)
-        if (!room.ok) return refused(room.told)
-        // Stopped while that was looked up.
-        if (open().id !== r.id) return refused('This run is over.')
-      }
+      const room = await roomFor(r.credits ? 'worker' : 'claude', openings.size, false, undefined, !r.credits)
+      if (!room.ok) return refused(room.told)
+      if (open().id !== r.id) return refused('This run is over.')
       if (now.some((a) => a.page === args.page)) return refused(`"${args.page}" already has a worker: ${now.find((a) => a.page === args.page)!.name}. Use message_agent.`)
       if (name.toLocaleLowerCase('hu') === 'blue' || now.some((a) => a.name.toLocaleLowerCase('hu') === name.toLocaleLowerCase('hu'))) return refused('This name is taken.')
       const agent: BlueAgent = { id: `w-${randomUUID().slice(0, 8)}`, name, page: args.page, state: 'working', pane: null }
@@ -1045,7 +1055,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const [tmux, fcc, cue] = await Promise.all([deps.find('tmux'), deps.find('fcc-worker'), deps.find('cue')])
     // The same one while the programs are the same: it writes into panels one after another, never two at once.
     const programs = `${tmux}\n${fcc}\n${cue}`
-    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, blueDir: root, guard: () => writeGuard(main.userDataDir, main.log)?.settings ?? null }) }
+    if (made?.programs !== programs) made = { programs, machine: createMachine({ tmux, fcc, cue, env: teamEnv(process.env), ownSocket: socket, freeMemory: deps.freeMemory, running: atWork, blueDir: root, guard: () => writeGuard(main.userDataDir, main.log)?.settings ?? null }) }
     return made.machine
   }
   const keptPrograms = keepPrograms(teamEnv(process.env))
@@ -2741,7 +2751,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     })()
     openings.add(job)
     const over = (): void => { openings.delete(job) }
-    job.then(over, over)
+    job.then(over, (err: unknown) => {
+      over()
+      if (whyOf(err) === 'room' && err instanceof Error) {
+        held = { reason: err.message, at: now() }
+        show()
+      }
+    })
     return job
   }
 

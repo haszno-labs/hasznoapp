@@ -137,6 +137,17 @@ test('no sign of life for a while is told with the last lines, and it can be tri
   assert.deepEqual([run!.id, run!.goal, run!.agents.map((a) => [a.id, a.state]), starts], [before, 'Nézd át a webshopot', [['blue', 'working']], []])
 }))
 
+test('it can be tried again also when its panel was closed and only the owner\'s terminal is left', { skip }, (t) => rig(t, false, async (r) => {
+  r.screen('Loading…\n')
+  await again(r)
+  r.knobs.skew += 100_000
+  const start = await card(t, r)
+  r.screen(null)
+  writeFileSync(path.join(r.box, 'gone'), '')
+  await r.call('blue.startAnswer', start.id, 'retry')
+  assert.equal(await lead(r), 'working')
+}))
+
 test('the tools never came: told at once, and it can be tried again with the same task', { skip }, (t) => rig(t, false, async (r) => {
   await again(r)
   const { run } = await r.state(), dir = path.join(r.box, 'blue', 'runs', run!.id, 'blue')

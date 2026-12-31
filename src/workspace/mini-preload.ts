@@ -9,6 +9,7 @@ const api: MiniApi = {
     ipcRenderer.on('blue-mini:changed', fn)
     return () => void ipcRenderer.removeListener('blue-mini:changed', fn)
   },
-  open: () => ipcRenderer.send('blue-mini:open')
+  open: () => ipcRenderer.send('blue-mini:open'),
+  art: () => ipcRenderer.invoke('blue-art')
 }
 contextBridge.exposeInMainWorld('blueMini', api)

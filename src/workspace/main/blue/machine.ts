@@ -3,9 +3,10 @@
 // and closes only what BLUE itself opened. No flag here skips a permission.
 import { createHash, randomUUID } from 'node:crypto'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
-import { freemem, homedir } from 'node:os'
+import { homedir } from 'node:os'
 import * as path from 'node:path'
 import type { BlueWaiting } from '../../types'
+import { memoryRefusal, RESERVE_BYTES, SINGLE_WORKER_BELOW, systemFreeMemory } from './limits'
 import { command } from '../terminals'
 import { agentCommand, NO_SERVER, placeOf } from './control'
 import { cleanName, cleanText, notView, TMUX_SEP, tmuxFields, visible } from './logic'
@@ -30,8 +31,9 @@ export interface MachineDeps extends PanelDeps {
   blueDir?: string
   /** Settings for a new Claude Code: it asks before a command that cannot be undone. Null: it starts without them. */
   guard?: () => string | null
-  /** Bytes of memory that can still be had; os.freemem() unless a test says otherwise. */
-  freeMemory?: () => number
+  /** Bytes of memory that can still be had; available system memory unless a test says otherwise. */
+  freeMemory?: () => number | null
+  running?: () => Promise<number>
 }
 export interface Prompt { text: string; options: { key: string; label: string }[]; /** Auto mode's own question: its options are the app's (RUN_ONCE, LEAVE_IT). */ blocked?: true }
 export interface Machine extends Shells {
@@ -80,9 +82,7 @@ export interface Machine extends Shells {
 /** choose() throws this when the keys went out, but the question did not go away or could not be looked at any more. */
 export class NotTaken extends Error {}
 
-/** Below this no new agent is opened. On Linux os.freemem() is MemAvailable in current Node; on macOS it counts only the
- *  unused pages, far less than could be had, so it refuses sooner there; on Windows (no tmux) it is the available memory. */
-export const MIN_FREE_MEMORY = 2 * 1024 ** 3
+export const MIN_FREE_MEMORY = RESERVE_BYTES
 export const MAX_OWN_PANELS = 8
 const OPEN_WAIT = 60_000
 /** So long a new agent's own first question waits for the owner, as long as a card does. */
@@ -556,8 +556,13 @@ export function createMachine(deps: MachineDeps): Machine {
       const { server, pane } = await inTurn(async () => {
         if (!alive()) throw new Error(STOPPED)
         const { server, session } = await ownersSession()
-        if ((deps.freeMemory ?? freemem)() < MIN_FREE_MEMORY) throw because('room', new Error('Less than 2 GB of memory is available on this computer; no new agent now.'))
-        if ((await Promise.all(servers().map(ownPanels))).flat().length >= MAX_OWN_PANELS) throw because('many', new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`))
+        const count = (await Promise.all(servers().map(ownPanels))).flat().length
+        const bytes = await (deps.freeMemory ?? systemFreeMemory)()
+        if (bytes !== null && bytes < SINGLE_WORKER_BELOW) {
+          const reason = memoryRefusal(bytes, bytes < MIN_FREE_MEMORY ? 0 : await deps.running?.() ?? count)
+          if (reason) throw because('room', new Error(reason))
+        }
+        if (count >= MAX_OWN_PANELS) throw because('many', new Error(`${MAX_OWN_PANELS} panels opened by BLUE are open already. Close one first.`))
         // A tmux started from a session of another account hands that account on. BLUE was asked for the default one.
         const clean = kind === 'claude' && !account && setupOf(await inherited(server, session)).account ? ['/usr/bin/env', '-u', 'CLAUDE_CONFIG_DIR'] : []
         still?.()
