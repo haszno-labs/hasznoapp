@@ -2330,10 +2330,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const expires = cloudProjects.get(project)
     const permitted = () => eligible() && !!expires && expires > now() && cloudProjects.get(project) === expires &&
       run()?.id === runId && run()?.state === 'running'
-    // A quoted line may omit a restriction: only send the entire original goal.
-    const automatic = () => permitted() && run()?.goal === ask.agents[0].task && clouds.canPilot(runId)
+    // The owner names the exact GitHub destination on the first line. Never extract a quoted subtask.
+    const header = `Felhő: ${at.repo}\n`
+    const automatic = () => {
+      const task = ask.agents[0].task
+      return permitted() && task.startsWith(header) && !!task.slice(header.length).trim() &&
+        run()?.goal === task && clouds.canPilot(runId)
+    }
     const offer = eligible() && clouds.canPilot(runId)
-    return actOut({ action: 'cloud', title, why, risk: 'normal', details, ...(offer && { cloudToday: true as const }) }, `${title} (${at.repo}): ${ask.agents.map((a) => a.name).join(', ')}`, async (theirs, unread, holds, remember) => {
+    return actOut({ action: 'cloud', title, why, risk: 'normal', details, ...(offer && { cloudToday: at.repo }) }, `${title} (${at.repo}): ${ask.agents.map((a) => a.name).join(', ')}`, async (theirs, unread, holds, remember) => {
       if (era !== began || run()?.state !== 'running') throw new UserError(GONE)
       // The yes may have come much later.
       const late = await noCloud(account)
