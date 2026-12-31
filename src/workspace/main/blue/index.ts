@@ -75,6 +75,7 @@ import { createProductPictures, imageType } from './product-picture'
 import { LABEL_MAX, LEAST, sheetOf, SHOTS_MAX, SHOTS_MIN, type Shot as OnSheet } from './sheet'
 import { CAPTION_MAX, CHECK_PICTURES_MAX, createPictures, fitPicture, jpegSize, LONGEST_MAX, newestPictured, PICTURES_MAX, picturesOf, pictureSize, SHARP_MAX } from './pictures'
 import { createPlan, Unsettled } from './plan'
+import { afterRestart, createPlanStore, sameMark, UNKNOWN_END, type KeptPlan } from './plan-store'
 import { accountName, outwardName } from './outward'
 import { putPicture } from './canvas'
 import { knowsCalls, knowsFailure, RETRY_TOLD, retrying, turnError, versionOf } from './turn-errors'
@@ -516,6 +517,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const OFF_NOT_KEPT = (what: string, back = 'megint be lehet kapcsolva'): string => `${what}, de az app nem tudta elmenteni: ha most újraindul, ${back}. Nézd meg, van-e szabad hely a gépen. Amíg az app fut, fél percenként újra megpróbálja.`
   function patch(p: Partial<BlueRun>): void {
     if (saved.run) saved = { ...saved, run: { ...saved.run, ...p } }
+    if ('plan' in p) keepPlan()
     changed()
   }
   /** A stopped agent stays stopped, whatever was still under way for it. */
@@ -1343,6 +1345,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         await sameAgent(theirs, to)
         await theirs.interrupt(to.id, (now) => holds() && now.kind === to.kind && now.pid === to.pid, open?.mark)
         halted.add(to.id)
+        keepPlan()
         // Before over(), which uses it up for a task of the run.
         tasks.halted(to.id)
         tasks.over(to.id, 'stopped')
@@ -1998,6 +2001,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     planOpen = true
     urged = false
     planSteps = steps
+    planAt = now()
+    stepOpening = null
     patch({ plan: { title, steps: steps.map((s) => ({ name: s.name, agent: null, state: 'waiting' as const, ...(s.after ? { after: s.after } : {}) })) } })
     let started: string[] = []
     try { await startSteps(async () => { started = await planned.start(title, steps) }) } finally { if (era === began) await closePlan() }
@@ -2090,6 +2095,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   /** The steps of the plan, for the card of those that are left. */
   let planSteps: BluePlanStep[] = []
+  const plans = createPlanStore({ dir: root, log: main.log })
+  /** When the owner last said yes to it, the step whose agent is being opened, and the processes of the agents from before a restart. */
+  let planAt = 0, stepOpening: number | null = null
+  const oldPids = new Map<string, number>()
+  const planShop = (r: BlueRun): string => JSON.stringify([r.shop, r.store?.id ?? null])
+  /** Where the plan stands, on disk at once. false: an older state is left there. */
+  function keepPlan(): boolean {
+    const r = run(), plan = r?.plan
+    if (disposed || !r?.account) return true
+    if (!plan || planSteps.length !== plan.steps.length || (stepOpening === null && !plan.steps.some(unfinished))) return plans.remove(r.account)
+    return plans.write(r.account, { run: r.id, shop: planShop(r), at: planAt, title: plan.title, steps: planSteps.map((step, i) => {
+      const { state, agent, check } = plan.steps[i]!, target = targetOf.get(step)
+      const pid = agent ? crew.get(agent)?.pid ?? oldPids.get(agent) : undefined
+      return { step, state, agent, check, pid, ...(stepOpening === i ? { opening: true as const } : {}), ...(agent && halted.has(agent) ? { halted: true as const } : {}),
+        ...(agent ? { mark: marks.get(agent), seen: seenTrees.get(agent) } : {}), tree: treeOf.get(step), made: madeOf.get(step), folder: planFolders.get(step), ...(target?.pid ? { target } : {}) }
+    }) })
+  }
   /** Who pays has changed since the yes: the owner sees the rest again, with who pays now. */
   async function asksWhoPays(): Promise<Unsettled> {
     const left = planSteps.filter((_s, i) => run()?.plan?.steps[i]?.state === 'waiting')
@@ -2117,6 +2139,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const fresh = !!s.ownTree && !tree
     if (fresh) {
       if (!alive()) throw new UserError(GONE)
+      // Only after a restart: the app was closed while that tree was being made.
+      if (on.before.some((b) => b.ownTree && !treeOf.has(b) && sameRepo(s, b))) throw new UserError('The work tree of the step before it is not known after the restart, so it would begin without that work.')
       const dep = on.before.find((b) => treeOf.has(b) && sameRepo(s, b)) ?? on.before.find((b) => !b.ownTree && madeOf.get(b)?.common && sameRepo(s, b))
       /** Where that one worked: its tree, or the folder itself. */
       const from = dep && (treeOf.get(dep) ?? { path: atHome(dep.folder), branch: '' })
@@ -2126,6 +2150,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         throw new UserError('Its own work tree could not be made.')
       })
       treeOf.set(s, tree)
+      if (era === began) keepPlan()
       if (era === began) note('app', 'owner', `Saját munkafa készült (${s.name}): ${tree.path}${tree.old ? `.${oldStart(tree)}` : ''}`)
     }
     const folder = !tree ? s.folder : madeOf.get(s)?.asked === false ? placeIn(tree) : tree.path
@@ -2168,6 +2193,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       return roomFor(s.program, pending, !!to, to ? to.account : (await accountFor(s.program, s.account)).account, !to && payOf.get(s)?.who === 'other')
     },
     open: openStep,
+    opening: (step) => { stepOpening = step; return keepPlan() },
     async failed(name, err) {
       if (notBegun) notBegun.push({ name, err }); else tellStep({ name, err })
       note(BLUE_ID, 'machine', `${notSure(err) ? 'Nem biztos, hogy elindult' : 'Nem indult el'}: ${name}`)
@@ -2675,9 +2701,15 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Stopped in the middle: whatever its folder holds, it is not done. */
   const halted = new Set<string>()
   const unchecked = (text: string, line: string): Checked => ({ check: { ok: null, files: 0, text }, line: `Check skipped: ${line}, so it is not taken as done.` })
-  const looked = async (id: string): Promise<Checked> => halted.has(id)
-    ? unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
-    : proved(id, await (await checker()).check(marks.get(id) ?? null))
+  /** How it stood when that was checked: after a restart the check counts only for the same tree. */
+  const seenTrees = new Map<string, CheckMark | null>()
+  const looked = async (id: string): Promise<Checked> => {
+    if (halted.has(id)) return unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
+    const c = await checker(), mark = marks.get(id) ?? null
+    // Before the check: what changes during it makes the two differ.
+    if (mark && run()?.plan?.steps.some((s) => s.agent === id)) seenTrees.set(id, await c.mark(mark.top))
+    return proved(id, await c.check(mark))
+  }
   // ── The project's own test (proof.ts) ──
   const prover = createProver({ script: deps.command, env: { ...teamEnv(process.env), HASZNO_BLUE_SOCKET: path.join(root, 'control.sock') }, stamp: async (top) => (await checker()).stamp(top) })
   /** The test the owner allowed for the project this agent works in; only for a step of a plan. */
@@ -2957,6 +2989,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     agentTrees.clear()
     planOpen = false
     planned.drop()
+    // The app that closes leaves it for the next start.
+    if (!disposed && run()?.account) plans.remove(run()!.account!)
+    stepOpening = null
+    seenTrees.clear()
+    oldPids.clear()
     trace.drop()
     if (!disposed) { flows.stop(); clouds.drop() }
     card = null
@@ -4563,9 +4600,13 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     await end()
   }
-  /** The panels of a plan go on, so they are followed again; what had not started yet never will. */
+  /** The panels of a plan go on, so they are followed again; what had not started yet waits for a new yes, or never will when nothing sure is known of it. */
   function restorePlan(): void {
-    const plan = run()?.plan
+    const r = run()
+    const kept = saved.machine && r?.account && r.account === activeAccount() ? plans.read(r.account, { run: r.id, shop: planShop(r), now: now() }) : null
+    if (kept) return void resumePlan(kept).catch((err) => main.log('blue: plan', err))
+    if (r?.account) plans.remove(r.account)
+    const plan = r?.plan
     if (!saved.machine || !plan?.steps.some(unfinished)) return
     planOpen = true
     const lost = plan.steps.filter((s) => s.state === 'waiting').map((s) => s.name)
@@ -4573,10 +4614,58 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     for (const s of plan.steps) if (s.state === 'working' && s.agent) follow(s.agent, s.name)
     if (lost.length) void toldByApp(`Az app újraindult, a terv ezen lépései nem indultak el: ${lost.join(', ')}.`).then(closePlan)
   }
+  async function resumePlan(kept: KeptPlan): Promise<void> {
+    const began = era
+    planOpen = true
+    planSteps = kept.steps.map((k) => k.step)
+    planAt = kept.at
+    for (const k of kept.steps) {
+      if (k.tree) treeOf.set(k.step, k.tree)
+      if (k.made) madeOf.set(k.step, k.made)
+      if (k.folder) planFolders.set(k.step, k.folder)
+      if (k.target) targetOf.set(k.step, k.target)
+      if (!k.agent) continue
+      marks.set(k.agent, k.mark ?? null)
+      seenTrees.set(k.agent, k.seen ?? null)
+      if (k.pid) oldPids.set(k.agent, k.pid)
+      if (k.halted) halted.add(k.agent)
+    }
+    // Still written as being opened, should the app end again before the agents are listed.
+    const opening = kept.steps.findIndex((k) => k.opening && k.state === 'waiting')
+    stepOpening = opening < 0 ? null : opening
+    patch({ plan: { title: kept.title, steps: kept.steps.map((k) => ({ name: k.step.name, agent: k.agent, state: k.state, ...(k.step.after ? { after: k.step.after } : {}), ...(k.check ? { check: k.check } : {}) })) } })
+    const list = async (): Promise<MachineAgent[]> => (await machine()).list()
+    const agents = await list().catch(list).catch(() => null)
+    if (era !== began) return
+    const { steps, unknown } = afterRestart(kept, agents)
+    stepOpening = null
+    patch({ plan: { title: kept.title, steps } })
+    for (const s of steps) if (s.state === 'working' && s.agent) follow(s.agent, s.name)
+    for (const i of unknown) if (steps[i]!.agent) tasks.over(steps[i]!.agent!, 'stopped')
+    if (unknown.length) await toldByApp(`${UNKNOWN_END} Ezek a lépések: ${unknown.map((i) => steps[i]!.name).join(', ')}. Mondd el a tulajdonosnak, és ne indítsd újra őket magad.`)
+    for (const [i, k] of kept.steps.entries()) {
+      if (era !== began) return
+      if (steps[i]!.state !== 'done' || k.check?.ok !== true) continue
+      const c = await checker()
+      const at = k.seen ? await c.mark(k.seen.top) : null
+      if (sameMark(at, k.seen)) continue
+      const { check } = await c.check(k.mark ?? null)
+      if (era !== began) return
+      if (k.agent) seenTrees.set(k.agent, at)
+      // Unless it was given new work meanwhile.
+      setSteps((s, n) => n === i && s.state === 'done' ? { ...s, check } : s)
+    }
+    const left = planSteps.filter((_s, i) => run()?.plan?.steps[i]?.state === 'waiting')
+    for (const s of left) if (!targetOf.has(s)) payOf.set(s, await payFor(s.program, atHome(s.folder), s).catch(() => ({})))
+    if (era !== began) return
+    const trust = left.some((s) => planFolders.get(s)?.trustFolder) ? ' Az igeneddel megbízhatónak jelölöd az új Claude Code-ügynökök megadott mappáit, saját munkafa esetén az eredeti tárolókat is. A bennük lévő kód lefuthat.' : ''
+    await planned.resume(kept.title, planSteps, `Az app újraindult, a korábbi igened már nem érvényes.${trust}${pays.on() ? paidBy(left) : ''}`)
+    await closePlan()
+  }
   /** The other agents that were at BLUE's work go on too: followed again, as far as their panel still holds the same agent. */
   function restoreWork(): void {
     if (!saved.machine) return
-    const open = (run()?.tasks ?? []).filter((t) => t.kind === 'computer' && !isOver(t) && !followed.has(t.agent))
+    const open = (run()?.tasks ?? []).filter((t) => t.kind === 'computer' && !isOver(t) && !followed.has(t.agent) && !run()?.plan?.steps.some((s) => s.agent === t.agent && s.state === 'working'))
     if (!open.length) return
     for (const t of open) follow(t.agent, t.name, 0, !t.own)
     const began = era
@@ -5571,6 +5660,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       throw new UserError(reasonOf(err, 'act') ?? 'Nem sikerült leállítani: lehet, hogy már nem dolgozik, vagy valaki épp görget az ablakában.')
     }
     halted.add(to.id)
+    keepPlan()
     tasks.halted(to.id)
     seenFar = null
     // Else BLUE would only hear that it stopped, and send it on.
@@ -5982,6 +6072,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const which = agentId(id)
     try { await m.interrupt(which) } catch { throw new UserError('Nem sikerült megállítani: lehet, hogy nem dolgozik, vagy épp görgetsz a paneljében.') }
     halted.add(which)
+    keepPlan()
     tasks.halted(which)
   })
   /** What the owner's window offers for an agent's prompt. What auto mode has blocked stays so without a key: only the yes is a button. */
@@ -6340,6 +6431,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (yes && ask.kind === 'machine' && ask.action === 'plan') planAfar = from === 'phone'
     if (rest) {
       if (yes) {
+        planAt = now()
         note(BLUE_ID, 'machine', ask.kind === 'machine' ? ask.title : '')
         // Starting can take a minute: the window's call does not wait for it.
         const doing = trace.work(ask.id, () => startSteps(() => planned.renew()))
