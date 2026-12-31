@@ -9,7 +9,7 @@ import type { BlueAgent, BlueAsk, BlueChat, BlueCheck, BlueChoice, BlueCommand, 
 import { claudeSettings, parseActivity, parseClaudeUsage } from '../agent-hooks'
 import { brainFlags, brainOf, brainWords, parseBrain, type Brain } from '../../brain'
 import { AUTO_ASKED, AUTO_FREE, AUTO_LIMIT, AUTO_WHEN, LEVEL_ABOUT, LEVEL_SWITCHES, LEVEL_WORD, levelOf, raises, rowsOf, type BlueLevel, type Switches } from '../../levels'
-import { ACCOUNT, LOST, REFUSE, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
+import { ACCOUNT, LOST, REFUSE, TEST_CARD, UNCHECKED, WATCH, type ApprovalFrom, type BlueApprovals } from '../../approvals'
 import type { BlueSpent } from '../../spent'
 import { UserError } from '../repos'
 import { setGuardFree, writeGuard } from '../guard'
@@ -18,6 +18,7 @@ import { createAllRepos } from './all-repos'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
 import { createCheck, createGh, type CheckMark, type Checked } from './check'
+import { badCommand, createProofs, createProver, withProof } from './proof'
 import { createFixes, createSites, fixPrompt, fixTask, fixRules, fromFix, sameFolder, type Fix, type FixEnd, type Fixes } from './fix'
 import { linkedIn, modesIn, readFacts } from './fix-merge'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
@@ -172,7 +173,7 @@ const TOOL_MS = 10 * 60_000
 /** BLUE's tools whose answer holds nothing that others wrote. After any other one, and after an error of these, what it keeps
  *  waits for the owner, and no "do not ask again" rule of theirs covers anything any more in this run. */
 const OWN_RESULTS = new Set(['remember', 'tell_owner', 'show_drawing', 'show_animation', 'start_agent', 'list_agents', 'message_agent', 'stop_agent', 'finish_run', 'agent_advice', 'propose_schedule', 'suggest', 'gather_ideas',
-  'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'start_cloud_agents', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
+  'start_machine', 'propose_plan', 'run_workflow', 'stop_workflow', 'start_cloud_agents', 'message_machine', 'interrupt_machine', 'choose_machine', 'close_machine', 'follow_machine', 'check_machine', 'propose_test', 'remove_work', 'message_browser', 'pause_browser', 'tidy_browser'])
 /** How long after no answer the same order of the Stúdió is sent again. */
 const ORDER_AGAIN_MS = [2000, 10_000]
 const GRANT_OVER = 'A terminál bekapcsolására küldött kérésed lejárt vagy visszavonták, ezért nem futott le semmi. Csak akkor kérd újra, ha a tulajdonos ír.'
@@ -535,7 +536,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const key = activeAccount()
     return {
       trouble: currentTrouble(),
-      ...keeper.state(key), sites: sites.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
+      ...keeper.state(key), sites: sites.list(key), proofs: proofs.list(key), limit: limitNow(), ...(deps.extra?.state() ?? { mini: false, awake: false }),
       credits: pays.view(), supported: process.platform !== 'win32', tmux: !!tmux, claude: !!claude, access: access.get()?.scope ?? 'none', keyTrouble: access.trouble?.() ?? null, keyForgets: access.keeps?.() === false, account: key, starting,
       run: saved.run, past: saved.past, brain: saved.brain, looksOnly: saved.looksOnly, machine: saved.machine, machineFree: saved.machineFree, machineAccounts: anyAccount(), machinePhone: switches().lead, machinePhoneWords: switches().words, machinePhonePicks: picks(), machineAnswers: saved.machine && saved.machineAnswers, machineTerminal: mayUseTerminal(), machineAuto: saved.machine && saved.machineAuto, goals: saved.goals, goalsLoaded: saved.goalsLoaded, answers: saved.answers, context: blueRuns() ? contextNow() : null, phone: { on: saved.phone, ...(phone?.status() ?? { link: 'off' as const, note: null }), address: new URL('/app/blue', access.origin).href }, asks, starts: [...starts.values()], tidy: tidy.view(), suggestions: saved.suggestions, daily: saved.daily, attachCommand: `tmux -L ${socket} attach`
     }
@@ -1283,6 +1284,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (name === 'remove_work') return removeWork(m, args.id)
     if (name === 'list_repos') return listRepos(args.project)
     if (name === 'git_folder' || name === 'list_pulls' || name === 'merge_pull') return repoCall(name, args)
+    if (name === 'propose_test') return proposeTest(args)
     if (name === 'rig_machine') {
       const p = await programs()
       // gx and cue run in it, so it is a real folder inside the owner's home.
@@ -1505,6 +1507,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     // One closed at work has not finished its step.
     const working = run()?.plan?.steps.some((s) => s.agent === id && s.state === 'working')
     const checked = !working ? null : !to || OPEN_STATES.has(to.state) ? unchecked('A panelt BLUE bezárta, mielőtt végzett.', 'the panel was closed before it had finished') : await looked(id)
+    prover.forget(id)
     await m.close(id, still)
     followed.delete(id)
     watch.forget(id)
@@ -2502,6 +2505,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   // ── „Javítás BLUE-val” (fix.ts) ─────────────────────────────────────────
 
   const sites = createSites(root)
+  const proofs = createProofs(root)
+  main.handle('blue.proofRemove', async (project): Promise<void> => {
+    await ready
+    const mine = activeAccount()
+    if (mine && typeof project === 'string') { proofs.remove(mine, project); changed() }
+  })
   /** The one of the fix as it was opened: its panel may hold another program by now. */
   let fixer: MachineAgent | null = null
   main.handle('blue.siteRemove', async (domain): Promise<void> => {
@@ -2632,10 +2641,70 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const unchecked = (text: string, line: string): Checked => ({ check: { ok: null, files: 0, text }, line: `Check skipped: ${line}, so it is not taken as done.` })
   const looked = async (id: string): Promise<Checked> => halted.has(id)
     ? unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
-    : (await checker()).check(marks.get(id) ?? null)
+    : proved(id, await (await checker()).check(marks.get(id) ?? null))
+  // ── The project's own test (proof.ts) ──
+  const prover = createProver({ script: deps.command, env: { ...teamEnv(process.env), HASZNO_BLUE_SOCKET: path.join(root, 'control.sock') }, stamp: async (top) => (await checker()).stamp(top) })
+  /** The test the owner allowed for the project this agent works in; only for a step of a plan. */
+  async function testOf(id: string): Promise<{ top: string; command: string } | null> {
+    const top = marks.get(id)?.top, mine = activeAccount()
+    if (!top || !mine || !proofs.list(mine).length || !run()?.plan?.steps.some((s) => s.agent === id)) return null
+    const at = await (await checker()).project(top), command = at && proofs.get(mine, at.project)
+    return command ? { top, command } : null
+  }
+  async function proved(id: string, checked: Checked): Promise<Checked> {
+    const its = checked.check.ok !== false && checked.check.files ? await testOf(id) : null
+    return its ? withProof(checked, await prover.result(id, its.top, its.command)) : checked
+  }
+  /** Begins it where it has not run on this work yet. Null: nothing to wait for. */
+  async function test(id: string, again = false): Promise<{ over: Promise<void> } | null> {
+    const began = era, its = halted.has(id) ? null : await testOf(id)
+    if (!its) return null
+    // What git already refuses needs no test.
+    const { check, uncommitted } = await (await checker()).check(marks.get(id) ?? null)
+    if (era !== began || check.ok === false || !check.files) return null
+    const job = await prover.begin(id, its.top, its.command, uncommitted ?? 0, again)
+    if (era === began) return job
+    prover.forget(id)
+    return null
+  }
+  const testing = async (id: string): Promise<boolean> => prover.running(id) || (await test(id) !== null)
+  async function proposeTest(args: Record<string, unknown>): Promise<ToolResult> {
+    const bad = badCommand(args.command)
+    if (bad) return refused(bad)
+    if (typeof args.folder !== 'string') return refused('folder is required.')
+    const began = era, mine = activeAccount(), command = args.command as string
+    const at = await (await checker()).project(atHome(args.folder))
+    if (!at || !mine) return refused('This folder is not in a git repository.')
+    const { rows } = await dangers(command, at.top, { card: true, log: main.log })
+    if (era !== began) return refused(GONE_MEANWHILE)
+    const title = `${TEST_CARD}${path.basename(at.top)}`
+    // Asked on every level and only here: it lets a command run again and again.
+    return actOut({ action: 'edit', title, why: 'BLUE ezt a parancsot javasolja a projekt tesztjének. Egy tervlépés csak akkor számít késznek, ha ez is átment.', risk: 'high',
+      details: [{ label: 'Parancs', value: command }, { label: 'Mappa', value: at.top }, ...rows] }, title, async (_m, _free, holds) => {
+      if (!holds() || activeAccount() !== mine) throw new UserError(GONE)
+      proofs.keep(mine, { project: at.project, folder: at.top, command })
+      changed()
+      return 'The app runs it from now on when a step of a plan ends.'
+    }, undefined, undefined, true)
+  }
   async function checkMachine(id: string): Promise<ToolResult> {
     if (!marks.has(id)) return refused('Only an agent you started in this run can be checked.')
     const began = era
+    if (!followed.has(id) && run()?.plan?.steps.some((s) => s.agent === id && s.state === 'done')) {
+      const job = await test(id, true)
+      if (era !== began) throw new UserError(GONE)
+      if (job) {
+        void job.over.then(async () => {
+          if (era !== began || followed.has(id) || !marks.has(id)) return
+          const { check, line } = await looked(id)
+          if (era !== began || followed.has(id)) return
+          setSteps((s) => s.agent === id && s.state === 'done' ? { ...s, check } : s)
+          goOn()
+          await toldByApp(`Lefutott az ellenőrzés, id ${id}. ${line}`)
+        }).catch((err) => main.log('blue: test', err))
+        return ok('The project\'s test runs on it now. The app tells you when it has ended; do not call this again and end your turn when nothing else is left.')
+      }
+    }
     const checked = await looked(id)
     if (era !== began) throw new UserError(GONE)
     if (run()?.plan?.steps.some((s) => s.agent === id && s.state === 'done')) {
@@ -2836,6 +2905,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** early: looks at which an idle panel does not count yet, because it was only just given work. */
   function follow(id: string, label: string, early = 0, theirs = false): void {
     watch.forget(id)
+    prover.forget(id)
     followed.set(id, { label, theirs, missed: false, early })
     if (!follower) { follower = setInterval(() => void checkFollowed(), FOLLOW_MS); follower.unref() }
   }
@@ -2855,6 +2925,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!disposed) { flows.stop(); clouds.drop() }
     card = null
     marks.clear()
+    prover.drop()
     halted.clear()
     watch.clear()
     stopFollower()
@@ -2885,7 +2956,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
             await toldByApp(run()?.phone ? `Egy követett ügynök elakadhatott. ${stuck.line}` : `Elakadhatott, akit követsz: ${f.label}, id ${id}. ${stuck.line}`)
           }
         }
-        if (a && BUSY_STATES.has(a.state)) { f.missed = false; f.early = 0; f.asked = false; continue }
+        if (a && BUSY_STATES.has(a.state)) { prover.forget(id); f.missed = false; f.early = 0; f.asked = false; continue }
         if (a && f.early > 0 && (a.state === 'idle' || a.state === 'unknown')) { f.early--; continue }
         // A list or a look that failed says the same: it counts only the second time.
         if ((!a || a.state === 'unknown') && !f.missed) { f.missed = true; continue }
@@ -2897,6 +2968,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
           if (f.asked) continue
           f.asked = true
         } else {
+          // Followed while the test runs: new work meanwhile is seen, and ends it.
+          if (step && a && await testing(id)) continue
+          if (era !== began) return
+          if (followed.get(id) !== f) continue
           followed.delete(id)
           watch.forget(id)
           if (step) {
@@ -3829,7 +3904,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       case 'edit_machine': return editProject(args)
       case 'handoff_project': return handOffProject(args)
       case 'list_browser': case 'message_browser': case 'pause_browser': case 'tidy_browser': case 'list_machine': case 'read_machine': case 'message_machine':
-      case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'start_cloud_agents': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'rig_machine':
+      case 'start_machine': case 'propose_plan': case 'run_workflow': case 'read_workflow': case 'stop_workflow': case 'start_cloud_agents': case 'interrupt_machine': case 'prompt_machine': case 'choose_machine': case 'close_machine': case 'follow_machine': case 'check_machine': case 'propose_test': case 'rig_machine':
       case 'list_repos': case 'git_folder': case 'list_pulls': case 'merge_pull': case 'list_work': case 'remove_work':
       case 'list_terminals': case 'read_terminal': case 'run_command': case 'close_terminal':
         if (name === 'message_machine' && !mayLeaveShop() && typeof args.id === 'string') {
