@@ -196,6 +196,19 @@ export interface BlueWork {
 export interface BlueRepo { name: string; /** owner/name on github.com */ repo?: string; branch: string | null; uncommitted: number; ahead: number | null; behind: number | null; unfinished?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' }
 /** projects: where the owner may start a new one; id goes back with workStart. */
 export interface BlueWorkView { at: string; works: BlueWork[]; projects: { id: string; name: string }[] }
+/** One task for two agents ("Két ügynök, egy feladat", main/blue/race.ts). The card before the start, and how the two stand. */
+export interface BlueRaceCard { id: string; task: string; project: string; kinds: ['claude' | 'codex', 'claude' | 'codex']; text: string }
+export interface BlueRaceSide {
+  id: 'a' | 'b'; kind: 'claude' | 'codex'; branch: string | null
+  state: 'starting' | 'working' | 'waiting' | 'stuck' | 'done' | 'failed' | 'deleted'; /** Why, when there is more to say. */ text: string
+  /** null: git has not answered yet. */ files: number | null; added: number | null; removed: number | null
+  check: BlueCheck | null
+  /** null: there is no test result. stale: it changed files after that test. */ test: { ok: boolean; command: string; stale?: true } | null
+  /** null: not known. */ ms: number | null; tokens: { input: number; output: number; cache: number } | null
+  /** The owner can choose it now. */ offered: boolean
+}
+export interface BlueRace { id: string; at: string; task: string; name: string; repo: string; /** The commit both began at. */ base: string; sides: [BlueRaceSide, BlueRaceSide]; winner: 'a' | 'b' | null; /** BLUE's word; it chooses nothing. */ advice: { side: 'a' | 'b'; reason: string } | null }
+export interface BlueRaceView { races: BlueRace[] }
 /** What BLUE itself found worth doing; starts only when the owner says so. page: null for the whole shop. */
 export interface BlueSuggestion { id: string; at: string; shop: string | null; store?: BlueStore; page: string | null; title: string; why: string; task: string; sawMachine: boolean }
 /** JPEG as base64; null: that version of the page could not be shown (for example it did not exist yet). */
@@ -566,6 +579,14 @@ export interface WorkspaceApi {
     /** Removes the work tree only when nothing in it would be lost; the branch stays. text is for the owner. lost: only the ignored
      *  files in names keep it. Handed back it goes with them, as long as they are still the same. */
     workRemove(id: string, lost?: string): Promise<{ removed: boolean; text: string; lost?: string; names?: string[] }>
+    /** Two agents on one task. These reject while the whole-computer switch is off. racePlan makes nothing yet: raceStart is the yes to its card. */
+    raceView(): Promise<BlueRaceView>
+    racePlan(o: { project: string; task: string }): Promise<BlueRaceCard>
+    raceStart(card: string): Promise<void>
+    raceChoose(race: string, side: 'a' | 'b'): Promise<void>
+    /** Without seen nothing goes: names says what would be lost, and seen handed back is the yes to exactly that. */
+    raceRemove(race: string, side: 'a' | 'b', seen?: string): Promise<{ removed: boolean; text: string; seen?: string; names?: string[] }>
+    raceForget(race: string): Promise<void>
     /** BLUE looks the shop over and suggests; nothing is changed. */
     survey(shop: string | null): Promise<void>
     daily(on: boolean, shop: string | null): Promise<void>
