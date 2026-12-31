@@ -54,7 +54,8 @@ function stage(t: TestContext, more: Partial<CloudDeps> = {}) {
     },
     make: (): Clouds => createClouds({
       file: s.file, claude: async () => '/opt/claude', env: () => ({ HOME: box }), git: s.git, room: async () => true, closed: () => null, now: () => s.at,
-      async spawn(_file, args, { cwd, env }) {
+      async spawn(_file, args, { cwd, env, check }) {
+        await check()
         let say = (_: string): void => undefined, exit = (_: number): void => undefined
         s.most = Math.max(s.most, ++s.open)
         const one: Started = { args, cwd, env, killed: false, say: (x) => say(x), exit: (code) => { s.open--; exit(code) } }
@@ -80,6 +81,39 @@ async function going(s: ReturnType<typeof stage>, n: number): Promise<Clouds> {
   await settle()
   return clouds
 }
+
+test('a different repository at dispatch never receives a queued project task', async (t) => {
+  let room = false
+  const s = stage(t, { room: async () => room })
+  const clouds = s.make()
+  clouds.start('pilot', asked(1), await clouds.look('/tmp/bolt'), undefined, () => true)
+  await settle()
+  s.git.origin = 'https://github.com/elsewhere/another.git'
+  room = true
+  await s.tick(16_000)
+  assert.equal(clouds.list()[0]?.state, 'failed')
+  assert.equal(s.started.length, 0)
+})
+
+test('dispatch after the rolling cutoff still reserves a launch for the next 24 hours', async (t) => {
+  const day = 86_400_000
+  let room = false, first = true
+  const s = stage(t, { room: async () => room, spawn: async (_file, _args, { check }) => {
+    if (first) { first = false; s.at += 1000 }
+    await check()
+    return { onData: (fn) => fn(LINK(1)), onExit: (fn) => fn(0), kill: () => undefined }
+  } })
+  const clouds = s.make()
+  clouds.start('manual', asked(3), await clouds.look('/tmp/bolt'))
+  await settle()
+  room = true
+  await s.tick(day + 1)
+  assert.ok(clouds.list().every((a) => a.state === 'running'))
+  await s.tick(day - 500)
+  assert.equal(clouds.canPilot('fourth'), false)
+  await s.tick(501)
+  assert.equal(clouds.canPilot('fourth'), true)
+})
 
 test('a queued automatic launch checks the grant again and counts other starts before dispatch', async (t) => {
   for (const revoke of [true, false]) {
@@ -319,7 +353,8 @@ async function app(t: TestContext, run: (r: Rig, s: ReturnType<typeof stage>) =>
   const s = stage(t)
   const cloud: Partial<CloudDeps> = { git: { run: (cwd, args) => s.git.run(cwd, args) }, run: async (_f, args) => { s.runs.push(args); return s.answer }, now: () => s.at, room: async () => true,
     later: (fn, ms) => { const x = { at: s.at + ms, fn }; s.timers.push(x); return () => { s.timers = s.timers.filter((y) => y !== x) } },
-    async spawn(_f, args, { cwd, env }) {
+    async spawn(_f, args, { cwd, env, check }) {
+      await check()
       const n = s.started.push({ args, cwd, env, killed: false, say: () => undefined, exit: () => undefined })
       return { onData: (fn) => { setImmediate(() => fn(LINK(n))) }, onExit: (fn) => { setTimeout(() => fn(0), 10) }, kill: () => undefined }
     } }
