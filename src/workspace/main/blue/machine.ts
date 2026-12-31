@@ -225,7 +225,13 @@ export function parsePrompt(screen: string, kind?: 'claude' | 'codex'): Prompt |
 }
 
 /** Only the complete startup dialogs, including every choice and the scope of consent. */
-// No -J on startup: tmux 3.2a pads the captured paths. A wrapped or ambiguous path needs the owner.
+// tmux 3.2a pads joined lines, while plain capture strips trailing spaces. Refuse
+// ambiguous filesystem names as well as requiring the exact pane cwd and dialog.
+function distinctPath(dir: string): boolean {
+  const name = path.basename(dir)
+  try { return !readdirSync(path.dirname(dir)).some(other => other !== name && other.trimEnd() === name) }
+  catch { return false }
+}
 const trustLines = (screen: string): string[] => screen.split('\n').filter(l => l.trim()).map(l => l.trimStart())
 export function trustKey(screen: string, cwd: string, approved: string): 'Down' | 'Enter' | '1' | 'drawing' | null {
   const lines = trustLines(screen)
@@ -375,7 +381,11 @@ export function createMachine(deps: MachineDeps): Machine {
       const { server, pane } = split(id)
       const read = () => tmux(server, ['capture-pane', '-p', '-t', pane])
       // Bind the reply to the first question seen by open, before waiting for this lock.
-      const heading = trustLines(first)[1]
+      const prefix = trustLines(first)[1]
+      const headings = ['Trust this folder?', 'Accessing workspace:', ...(cwd !== approved ? ['Trust this repository?'] : [])]
+      const matches = headings.filter(h => prefix && h.startsWith(prefix))
+      if (matches.length !== 1) return false
+      const heading = matches[0]
       // For a new tree the card names both paths. Bind the first question to one of them.
       const scope = heading === 'Trust this repository?' ? approved : cwd
       const initial = trustKey(first, cwd, scope)
@@ -397,6 +407,7 @@ export function createMachine(deps: MachineDeps): Machine {
         if (!key || !alive() || workFolder(cwd) !== cwd || workFolder(approved) !== approved) return false
         // Every complete match has the same exact wording and paths. A partial redraw sends nothing.
         if (key === 'drawing') { await new Promise(done => setTimeout(done, 100)); continue }
+        if (!distinctPath(cwd) || (approved !== cwd && !distinctPath(approved))) return false
         if (key === 'Down' && !moved) {
           await tmux(server, ['send-keys', '-t', pane, 'Down'])
           moved = true

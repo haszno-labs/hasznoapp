@@ -640,6 +640,15 @@ esac`)
     assert.match(readFileSync(path.join(tree, 'keys'), 'utf8'), /^\x1b[O\[]B\r$/)
     await m.close(branch.id)
 
+    // Plain capture loses trailing spaces. Never guess which of two siblings Claude means.
+    const ambiguous = folder('ambiguous')
+    folder('ambiguous ')
+    writeFileSync(path.join(ambiguous, 'screen'), dialog('folder', ambiguous) + '\n')
+    const refused = await m.open({ ...task, folder: ambiguous, trustFolder: ambiguous }).catch((err: unknown) => err)
+    assert.ok(refused instanceof PanelLeft)
+    assert.equal(readFileSync(path.join(ambiguous, 'keys'), 'utf8'), '')
+    on('kill-pane', '-t', refused.id.split(':')[2]!)
+
     // A changed question after Down must never receive Enter.
     const changed = folder('changed-trust')
     writeFileSync(path.join(changed, 'screen'), dialog('folder', changed) + '\n')
