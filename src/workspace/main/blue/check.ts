@@ -106,7 +106,8 @@ const askRun = (gh: Gh, repo: string, run: string, wanted: () => boolean): Promi
     keep(began, jobKey(repo, String(j.id)), !j.steps.length && j.runner_id === 0 && j.runner_name === '')
     // A deployment refusal, cancelled run or missing runner is not a failing test.
     keep(failedTests, jobKey(repo, String(j.id)), j.runner_id > 0 && j.steps.some((step) =>
-      step?.conclusion === 'failure' && typeof step.name === 'string' && /\b(?:tests?|vitest|jest|pytest|typecheck|lint)\b/i.test(step.name)))
+      step?.conclusion === 'failure' && typeof step.name === 'string' &&
+      /^(?:run )?(?:(?:unit|integration|e2e) )?(?:tests?|vitest|jest|pytest|typecheck|lint)$/i.test(step.name.trim())))
   }
 })
 /** Why a job never began: an unpaid bill or a limit leaves this one note. A deployment rule that said no is another matter. Only for a

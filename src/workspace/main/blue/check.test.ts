@@ -87,6 +87,12 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   assert.equal((await checker.check(mark)).check.ok, true)
   assert.deepEqual(asked[0], ['pr', 'view', '--repo=acme/bolt', '--json', 'headRefOid,state,statusCheckRollup', '--', 'main'])
   pr([{ status: 'COMPLETED', conclusion: 'FAILURE' }, { state: 'SUCCESS' }])
+  const generic = await checker.check(mark)
+  assert.equal(generic.check.ok, false)
+  assert.equal(generic.failedChecks, undefined)
+  answer = () => asked.at(-1)![0] === 'api'
+    ? JSON.stringify({ jobs: [{ id: 41, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Upload test results', conclusion: 'failure' }] }] })
+    : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 41)] })
   assert.equal((await checker.check(mark)).failedChecks, undefined)
   answer = () => asked.at(-1)![0] === 'api'
     ? JSON.stringify({ jobs: [{ id: 42, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run tests', conclusion: 'failure' }] }] })
