@@ -1695,7 +1695,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (tree) agentTrees.set(a.id, tree.path)
         marks.set(a.id, mark)
         pulls.works(atHome(at), a.id)
-        tasks.start({ ...taskOf(a, { name, folder: atHome(folder), account: use.account }), standalone: true })
+        tasks.start({ ...taskOf(a, { name, folder: atHome(folder), account: use.account }), ...(args.expectChanges === true ? { standalone: true as const } : {}) })
         tellAccount(name, use)
         follow(a.id, `${name} (${at})`, 2)
       }
@@ -2943,7 +2943,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
           watch.forget(id)
           const current = assignment(id)
           const solo = !step && current?.standalone && current.own && !isOver(current) && a?.own &&
-            current.pid === a.pid && a.state === 'idle' && agentTrees.has(id) && marks.has(id) && smartPilot()
+            current.pid !== undefined && current.pid === a.pid && a.state === 'idle' && agentTrees.has(id) && marks.has(id) && smartPilot()
           if (step || solo) {
             const checked = a ? await looked(id) : null
             if (era !== began) return
@@ -2953,8 +2953,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
               line = checked?.line ?? ''
               ok = checked?.check.ok ?? null
               if (step) settle(id, a ? 'done' : 'failed', checked?.check)
-              const taskId = current?.id
-              if (taskId && checked && smartPilot() && a?.own && a.state === 'idle' && agentTrees.has(id)) line += repairs.after(taskId, checked)
+              if (solo && checked) line += repairs.after(current.id, checked)
             }
           }
         }

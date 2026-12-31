@@ -61,18 +61,19 @@ test('a step behind another starts only after the app\'s check of that one passe
   assert.match(r.told(), /App check: no problem seen/)
 }))
 
-test('Smart Autopilot checks a standalone agent before reporting completion and never replays an empty task', { skip }, (t) => rig(t, true, async (r) => {
+for (const expectChanges of [true, false]) test(`Smart Autopilot evaluates an empty worktree by the assignment: changes expected ${expectChanges}`, { skip }, (t) => rig(t, true, async (r) => {
   mockClock(t)
-  const result = await r.tool('start_machine', { ...START, folder: repo(r, 'solo') })
+  const result = await r.tool('start_machine', { ...START, folder: repo(r, 'solo'), expectChanges, task: expectChanges ? START.task : 'Csak nézd át.' })
   assert.equal(result.isError, undefined, result.content[0]?.text)
   const [ask] = await r.asks()
   if (ask) await r.call('blue.answer', ask.id, true)
   await until(t, () => opened(r).length === 1, 250)
   allIdle(r)
   await until(t, () => r.told().includes('Megállt, akit követsz'), 10_000)
-  assert.match(r.told(), /App check: PROBLEM.*changed_files=0/)
-  assert.equal((await r.state()).run!.tasks?.at(-1)?.standalone, true)
-  assert.equal((await r.state()).run!.tasks?.at(-1)?.state, 'failed')
+  if (expectChanges) assert.match(r.told(), /App check: PROBLEM.*changed_files=0/)
+  else assert.doesNotMatch(r.told(), /App check: PROBLEM/)
+  assert.equal((await r.state()).run!.tasks?.at(-1)?.standalone, expectChanges || undefined)
+  assert.equal((await r.state()).run!.tasks?.at(-1)?.state, expectChanges ? 'failed' : 'done')
   assert.deepEqual(opened(r), [START.name])
 }, { state: { machineTerminal: true, machineAuto: true } }))
 
@@ -84,7 +85,7 @@ test('Smart Autopilot sends a repair to the same task and does not offer a secon
   await rig(t, true, async (r) => {
     mockClock(t)
     const folder = repo(r, 'fix')
-    await r.tool('start_machine', { ...START, folder })
+    await r.tool('start_machine', { ...START, folder, expectChanges: true })
     const [ask] = await r.asks()
     if (ask) await r.call('blue.answer', ask.id, true)
     await until(t, () => opened(r).length === 1, 250)
