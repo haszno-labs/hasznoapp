@@ -152,7 +152,9 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     git(at, 'branch', '--set-upstream-to=origin/claude/kosar')
     writeFileSync(path.join(bin, 'fcc-worker'), '#!/bin/sh\nsleep 1\necho "src/kosar.ts(3,5): error TS2345: private-test-output"\nexit 1\n', { mode: 0o700 })
     const count = asked.length
-    screen = { ...screen, state: 'finished' }
+    // The loop starts only once the terminal has seen that BLUE rests.
+    const rests = async (turnKey: string): Promise<void> => { seen = ''; screen = { ...screen, state: 'finished', turnKey }; await shows('Írd le, mit szeretnél') }
+    await rests('before the loop')
     type('/fix --auto check\r')
     // It asks before it may commit or push; nothing has gone to BLUE until then.
     await shows('pelda/bolt')
@@ -162,8 +164,7 @@ test('a day with BLUE Code: a file by its first letters, an offer, the changes, 
     assert.doesNotMatch(asked.join('|'), /private-test-output/)
     type('\x1b')
     await shows('A javító kör leállt')
-    screen = { ...screen, state: 'finished', turnKey: 'after the loop' }
-    await new Promise((next) => setTimeout(next, 1500))
+    await rests('after the loop')
     type('/fix --auto check\r')
     await shows('pelda/bolt')
     type('nem\rpiszkozat')
