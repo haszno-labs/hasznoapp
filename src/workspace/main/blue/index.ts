@@ -2303,9 +2303,11 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     return signed === null ? 'Claude Code is not installed on this computer, and it is what starts agents in the cloud. Tell the owner.' : signed ? null : 'Claude Code is not signed in on this computer, so it cannot start agents in the cloud. Tell the owner to sign in.'
   }
   // Only a desktop decision can add a project. No grant survives an app restart.
-  const cloudProjects = new Map<string, number>()
+  let cloudProjects = new Map<string, number>()
+  // Replace rather than clear: a pending approval from the previous switch cycle cannot grant again.
+  const revokeCloudProjects = () => { cloudProjects = new Map() }
   async function proposeCloud(m: Machine, args: Record<string, unknown>, fallback = false): Promise<ToolResult> {
-    const began = era
+    const began = era, permissions = cloudProjects
     if (run()?.state !== 'running') return refused('This run is over.')
     if (asks.some((a) => a.kind === 'machine' && a.action === 'cloud')) return refused('The owner has agents for the cloud to decide on already. End your turn and wait.')
     const ask = cloudAsk(args, (folder) => m.folder(folder))
@@ -2325,7 +2327,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const details = [{ label: 'Mappa', value: ask.folder }, { label: 'Tároló', value: `${at.repo} (${at.main})` }, { label: 'Modell', value: ask.model }, ...(account ? [{ label: ACCOUNT, value: `${account}${chosen ? ` (${chosen})` : ''}` }] : []), ...cloudDetails(ask.agents)]
     const owner = saved.account, runId = run()!.id
     const project = JSON.stringify([owner, ask.folder, at.folder, at.repo, at.main, ask.model])
-    const eligible = () => era === began && saved.account === owner && owner === activeAccount() &&
+    const eligible = () => permissions === cloudProjects && era === began && saved.account === owner && owner === activeAccount() &&
       n === 1 && !account && !anyAccount() && auto() && saved.machineFree && mayUseTerminal() && pays.way() === 'own'
     const expires = cloudProjects.get(project)
     const permitted = () => eligible() && !!expires && expires > now() && cloudProjects.get(project) === expires &&
@@ -5182,7 +5184,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   if (saved.machine) void applySwitch().catch(() => undefined)
   async function setMachine(on: boolean, free: boolean): Promise<void> {
-    if (!on || !free) cloudProjects.clear()
+    if (!on || !free) revokeCloudProjects()
     if (on && saved.looksOnly) throw new UserError('A „Csak néz” szinten BLUE a gépedet sem irányíthatja. Előbb válassz másik szintet.')
     const was = saved.machine
     saved = { ...saved, machine: on === true, machineFree: on === true && free === true, machineAnswers: on === true && saved.machineAnswers, machineTerminal: on === true && saved.machineTerminal, machineAuto: on === true && saved.machineAuto, machineAccounts: on === true ? saved.machineAccounts : null, machinePhone: on === true ? saved.machinePhone : null, machinePhoneWords: on === true ? saved.machinePhoneWords : null, machinePhonePicks: on === true ? saved.machinePhonePicks : null }
@@ -5566,7 +5568,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     changed()
   })
   function setTerminal(on: boolean): void {
-    if (!on) cloudProjects.clear()
+    if (!on) revokeCloudProjects()
     saved = { ...saved, machineTerminal: on && saved.machine }
     // A yes to a card from before must not run anything any more.
     if (!saved.machineTerminal) dropAsks((a) => a.kind === 'machine' && a.action === 'command')
@@ -5584,7 +5586,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
    *  owner already goes on waiting, and what is off lets nothing more go (auto). Off is on disk before anyone hears that it is done; where it
    *  cannot be written, it is off all the same until the app is started again, and whoever switched it is told so. */
   function setAuto(on: boolean): void {
-    if (!on) cloudProjects.clear()
+    if (!on) revokeCloudProjects()
     saved = { ...saved, machineAuto: on && saved.machine }
     if (grant?.what === 'auto') grant = null
     changed()
@@ -5600,7 +5602,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Stopping takes a while, and the owner may choose another level meanwhile: only the last one goes on from there. */
   let levelChanges = 0
   async function setLevel(level: BlueLevel): Promise<void> {
-    cloudProjects.clear()
+    revokeCloudProjects()
     const mine = ++levelChanges, latest = (): boolean => mine === levelChanges && levelOf(switchesNow()) === level
     const next = LEVEL_SWITCHES[level], before = switchesNow(), more = raises(before, level)
     const entry = more ? trace.answered({ title: `BLUE szintje: ${LEVEL_WORD[level]}`, why: LEVEL_ABOUT[level], details: rowsOf(before, level).map((x) => ({ label: x.name, value: `${x.on ? 'Be' : 'Ki'}. ${x.text}` })), after: 'Ha igent mondasz, BLUE kapcsolói így állnak be.' }, true, 'computer') : undefined

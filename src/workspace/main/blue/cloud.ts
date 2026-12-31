@@ -184,7 +184,7 @@ export function createClouds(deps: CloudDeps): Clouds {
   const get = (id: string): CloudAgent | undefined => all.find((a) => a.id === id)
   const reserved = () => {
     const since = deps.now() - 86_400_000
-    return all.filter((a) => a.state === 'queued' || a.state === 'starting' || Date.parse(a.startedAt) >= since).length
+    return all.filter((a) => a.state === 'queued' || a.state === 'starting' || Date.parse(a.startedAt) > since).length
   }
 
   function save(): boolean {
@@ -224,7 +224,8 @@ export function createClouds(deps: CloudDeps): Clouds {
     // The native launcher may load asynchronously. Recheck after the import, not only before it.
     const check = async () => {
       const fresh = await api.look(a.folder)
-      if (fresh.folder !== a.folder || fresh.repo !== a.repo || fresh.main !== brief.main || fresh.base !== a.base) throw new Error('Cloud project changed')
+      if (fresh.folder !== a.folder || fresh.repo !== a.repo || fresh.main !== brief.main) throw new UserError('Megváltozott a projekt vagy az alapértelmezett ág. Ellenőrizd a tárolót, és indítsd újra a feladatot.')
+      if (fresh.base !== a.base) throw new UserError('Újabb változat került az alapértelmezett ágra. Indítsd újra a feladatot az új változattal.')
       if (left || blocked() || get(a.id)?.state !== 'starting' || !patch(a.id, { startedAt: at() })) throw new Error('Cloud start cancelled')
     }
     let pty: CloudPty
@@ -281,7 +282,7 @@ export function createClouds(deps: CloudDeps): Clouds {
     try {
       // On the disk first: a session that nobody knows of could not be followed or stopped.
       if (!patch(id, { state: 'starting', startedAt: at() })) return end(id, 'failed', { why: 'A gép nem tudta feljegyezni (lehet, hogy betelt a lemez), ezért nem indult el.' })
-      const got = await begin(get(id)!, brief).catch((err: unknown) => { deps.log('blue: cloud start', err); return { why: 'A Claude Code nem indult el ezen a gépen.' } })
+      const got = await begin(get(id)!, brief).catch((err: unknown) => { deps.log('blue: cloud start', err); return { why: err instanceof UserError ? err.message : 'A Claude Code nem indult el ezen a gépen.' } })
       if (left) return
       if (got === 'later') { patch(id, { state: 'queued' }); wakeLater() }
       else if ('why' in got) end(id, 'failed', { why: got.why })
