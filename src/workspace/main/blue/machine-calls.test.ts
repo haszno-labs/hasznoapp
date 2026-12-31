@@ -29,7 +29,7 @@ test('without "free" a start waits for the yes, runs exactly what was shown, and
   await until(t, () => answered)
   await until(t, () => r.did('open').length === 1)
   assert.match(ask.why, /megbízhatónak/)
-  assert.deepEqual(r.calls, [['open', { kind: 'claude', trustFolder: true, folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki a hibát' }]])
+  assert.deepEqual(r.calls, [['open', { kind: 'claude', trustFolder: '/tmp/bolt', folder: '/tmp/bolt', name: 'Javító', task: 'Javítsd ki a hibát' }]])
   assert.equal(r.told().includes('Jóváhagyva'), false)
   release()
   await until(t, () => r.told().includes('Jóváhagyva'))
@@ -46,7 +46,7 @@ test('only an approved BLUE Code view follows the normal start, for either progr
     await r.call('blue.answer', ask.id, true)
     await until(t, () => r.told().includes(`Jóváhagyva, lefutott: Új ügynök indítása: ${start.name}`))
     const id = r.knobs.agents.find((a) => a.title === start.name)!.id
-    assert.deepEqual(r.calls.splice(0), [['open', { ...start, ...(kind === 'claude' ? { trustFolder: true } : {}), task: 'Javítsd ki a hibát' }], ...(view === 'blue' ? [['view', id]] : [])])
+    assert.deepEqual(r.calls.splice(0), [['open', { ...start, ...(kind === 'claude' ? { trustFolder: start.folder } : {}), task: 'Javítsd ki a hibát' }], ...(view === 'blue' ? [['view', id]] : [])])
   }
 }))
 
@@ -491,7 +491,7 @@ test('one yes starts every step exactly as shown, asked even in free mode', { sk
   await r.call('blue.answer', ask.id, true)
   await until(t, async () => (await states(r))?.every((s) => s === 'working') === true)
   assert.match(ask.why, /megbízhatónak/)
-  assert.deepEqual(r.did('open').map((c) => c[1]), SHOWN.map(({ program, ...s }) => ({ kind: program, ...(program === 'claude' ? { trustFolder: true } : {}), folder: s.folder, name: s.name, task: s.task })))
+  assert.deepEqual(r.did('open').map((c) => c[1]), SHOWN.map(({ program, ...s }) => ({ kind: program, ...(program === 'claude' ? { trustFolder: s.folder } : {}), folder: s.folder, name: s.name, task: s.task })))
 }))
 
 test('no starts nothing', { skip }, (t) => rig(t, false, async (r) => {

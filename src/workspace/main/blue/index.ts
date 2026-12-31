@@ -1625,7 +1625,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (era !== began) throw new UserError(GONE)
     if (warning) heardOthers()
     const title = `Új ügynök indítása: ${name}`
-    const trust = kind === 'claude' ? ` Az indítással megbízhatónak jelölöd ${ownTree ? 'az új munkafát' : 'ezt a mappát'} a Claude Code-ban. A benne lévő kód lefuthat.` : ''
+    const trust = kind === 'claude' ? ` Az indítással megbízhatónak jelölöd ${ownTree ? 'a megadott tárolót és az új munkafát' : 'ezt a mappát'} a Claude Code-ban. A benne lévő kód lefuthat.` : ''
     const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${trust}${checked.warning ? ' ' + checked.warning : ''}${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
       { label: 'Megjelenés', value: blueView ? 'BLUE Code' : kind === 'claude' ? 'Claude Code' : 'Codex' }, ...(cue ? [{ label: 'Cue-profil', value: cue }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), ...(pay.who && pay.who !== 'own' ? [{ label: PAYS, value: payer(pay.who) }] : []), { label: 'Feladat', value: task }]
@@ -1658,7 +1658,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (tree) await works.clear(tree.path, m).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await openIn(m, { kind, folder: at, name, ...(!unread && kind === 'claude' ? { trustFolder: true } : {}), task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(cue ? { profile: cue } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive, asks)
+      const a = await openIn(m, { kind, folder: at, name, ...(!unread && kind === 'claude' ? { trustFolder: atHome(folder) } : {}), task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(cue ? { profile: cue } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive, asks)
         .catch(async (err: unknown) => {
           // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
           if (tree && err instanceof PanelLeft) agentTrees.set(err.id, tree.path)
@@ -1932,7 +1932,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const heading = `Terv ${steps.length} ügynökkel: ${title}`
     const fresh = steps.length - targets.size
     const trust = steps.some(s => s.program === 'claude' && !targets.has(s))
-      ? ' Az indítással megbízhatónak jelölöd az új Claude Code-ügynökök mappáit vagy saját munkafáit. A bennük lévő kód lefuthat.' : ''
+      ? ' Az indítással megbízhatónak jelölöd az új Claude Code-ügynökök megadott mappáit, saját munkafa esetén az eredeti tárolókat is. A bennük lévő kód lefuthat.' : ''
     const why = !targets.size ? 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
       : `BLUE ${targets.size} szabad, már nyitott paneledben futó ügynöknek üzenetben adná ki a feladatát${fresh ? `, és ${fresh} új panelt nyitna a tmuxodban` : ''}. Ami azokban a beszélgetésekben eddig volt, az megmarad.`
     if (!mayLeaveShop()) return refused(GONE)
@@ -2113,7 +2113,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       throw new UserError(GONE)
     }
     const use = await accountFor(s.program, s.account)
-    const a = await openIn(m, { kind: s.program, folder, name: s.name, ...(checked.trustFolder ? { trustFolder: true } : {}), task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(pay.cued ? { profile: pay.cued } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive)
+    const a = await openIn(m, { kind: s.program, folder, name: s.name, ...(checked.trustFolder ? { trustFolder: atHome(s.folder) } : {}), task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(pay.cued ? { profile: pay.cued } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive)
       .catch(async (err: unknown) => { throw whyOf(err) === 'payer' ? await asksWhoPays() : err })
     if (era !== began) return a.id
     if (tree) agentTrees.set(a.id, tree.path)
