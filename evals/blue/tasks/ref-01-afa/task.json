@@ -1,0 +1,4 @@
+{
+  "category": "refactor",
+  "prompt": "Az invoice.mjs-ben kétszer szerepel az áfaszámítás. Emeld ki egy gross(net) függvénybe a vat.mjs-be, exportáld, és az invoice.mjs azt használja. A viselkedés ne változzon."
+}

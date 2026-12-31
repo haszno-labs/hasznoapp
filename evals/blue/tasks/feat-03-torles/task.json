@@ -1,0 +1,4 @@
+{
+  "category": "feature",
+  "prompt": "A todo.mjs tárolója kapjon remove(id) metódust: törli a tételt, és true-t ad, ha volt ilyen, különben false-t."
+}
