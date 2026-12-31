@@ -81,6 +81,26 @@ async function going(s: ReturnType<typeof stage>, n: number): Promise<Clouds> {
   return clouds
 }
 
+test('only pre-spawn resource exhaustion retries once, and only while permission still holds', async (t) => {
+  for (const reason of ['EAGAIN', 'EMFILE', 'EACCES', 'revoked']) {
+    let attempts = 0, closed = false
+    const s = stage(t, {
+      closed: () => closed ? 'Leállítva' : null,
+      spawn: async () => { attempts++; throw Object.assign(new Error(), { code: reason === 'revoked' ? 'EAGAIN' : reason }) }
+    })
+    const clouds = s.make()
+    clouds.start('run1', asked(1), await clouds.look('/tmp/bolt'))
+    await settle()
+    assert.equal(clouds.list()[0]!.state, reason === 'EACCES' ? 'failed' : 'queued')
+    closed = reason === 'revoked'
+    await s.tick(60_000)
+    await s.tick(60_000)
+    assert.equal(attempts, reason === 'EACCES' || closed ? 1 : 2)
+    assert.equal(clouds.list()[0]!.state, 'failed')
+    assert.equal(s.ended.length, 1)
+  }
+})
+
 test('what may be asked for: any number of agents, each with its own name and a whole task', () => {
   assert.equal(asked(40).agents.length, 40)
   assert.deepEqual([asked(1).model, asked(1, { model: 'opus' }).model], ['sonnet', 'opus'])
