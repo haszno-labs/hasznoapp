@@ -225,9 +225,11 @@ export function parsePrompt(screen: string, kind?: 'claude' | 'codex'): Prompt |
 }
 
 /** Only the complete startup dialogs, including every choice and the scope of consent. */
+// tmux -J preserves trailing spaces: never strip them from a displayed path.
+const trustLines = (screen: string): string[] => screen.split('\n').filter(l => l.trim()).map(l => l.trimStart())
 export function trustKey(screen: string, cwd: string, approved: string): 'Down' | 'Enter' | '1' | 'drawing' | null {
-  const lines = screen.split('\n').map(l => l.trim()).filter(Boolean)
-  if (!TOP.test(lines.shift() ?? '') || /[\r\n]/.test(cwd + approved)) return null
+  const lines = trustLines(screen)
+  if (!TOP.test(lines.shift() ?? '') || [cwd, approved].some(p => !path.isAbsolute(p) || p.trimEnd() !== p || /[\r\n\t]/.test(p))) return null
   const body = lines.join('\n')
   const folder = `Trust this folder?\n${cwd}`
   const repo = `Trust this repository?\n${approved}\nOpened from ${cwd}`
@@ -372,17 +374,21 @@ export function createMachine(deps: MachineDeps): Machine {
       const { server, pane } = split(id)
       const read = () => tmux(server, ['capture-pane', '-p', '-J', '-t', pane])
       // Bind the reply to the first question seen by open, before waiting for this lock.
-      const initial = trustKey(first, cwd, approved)
+      const heading = trustLines(first)[1]
+      // For a new tree the card names both paths. Bind the first question to one of them.
+      const scope = heading === 'Trust this repository?' ? approved : cwd
+      const initial = trustKey(first, cwd, scope)
       if (!initial) return false
       let moved = false
       for (const until = Date.now() + ANSWER_WAIT; Date.now() < until;) {
         const agent = await findPanel(id)
         if (!agent.own || agent.kind !== 'claude' || agent.folder !== cwd || await scrolling(server, pane)) return false
         const shown = await read()
-        const key = trustKey(shown, cwd, approved)
+        if (trustLines(shown)[1] !== heading) return false
+        const key = trustKey(shown, cwd, scope)
         if (!key || !alive() || workFolder(cwd) !== cwd || workFolder(approved) !== approved) return false
-        if (initial === 'drawing' && !shown.trim().startsWith(first.trim()) && !moved) return false
-        if (initial !== 'drawing' && first.replace('❯', ' ') !== shown.replace('❯', ' ')) return false
+        // Every complete match has the same exact wording and paths. A partial redraw sends nothing.
+        if (key === 'drawing') { await new Promise(done => setTimeout(done, 100)); continue }
         if (key === 'Down' && !moved) {
           await tmux(server, ['send-keys', '-t', pane, 'Down'])
           moved = true
