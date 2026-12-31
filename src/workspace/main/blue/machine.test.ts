@@ -489,7 +489,7 @@ test('BLUE opens, stops, answers and closes panels only as far as it may', { ski
   const shell = program('shell', `while [ "$1" = -l ] || [ "$1" = -i ]; do shift; done\nif [ "$1" = -c ]; then PATH="${box}:/usr/bin:/bin"; export PATH; exec /bin/sh -c "$2"; fi\nexec cat`)
   // The stand-in: in a folder with a "screen" file it shows that (after the first key what "after" holds) and notes every key; with "exit" it refuses to start.
   const rule = '─'.repeat(20)
-  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then if [ -f drawing ]; then cat drawing; sleep 0.6; printf '\\033[2J\\033[H'; fi; cat screen; stty raw -echo; : > keys; if [ -f after ]; then n=1; [ -f arrow ] && n=3; dd bs=1 count=$n >> keys 2>/dev/null; printf '\\033[2J\\033[H'; sed "s/$/$(printf '\\r')/" after; fi; if [ -f once ]; then dd bs=1 count=1 >> keys 2>/dev/null; stty sane; printf '\\033[2J\\033[H'; else cat >> keys; fi; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
+  const claude = program('claude', `[ -f exit ] && { echo 'too many agents'; exit 75; }\nif [ -f screen ]; then if [ -f drawing ]; then cat drawing; sleep 0.6; printf '\\033[2J\\033[H'; fi; cat screen; stty raw -echo; : > keys; if [ -f after ]; then n=1; [ -f arrow ] && n=3; dd bs=1 count=$n >> keys 2>/dev/null; printf '\\033[2J\\033[H'; if [ -f slow ]; then sleep 0.3; fi; sed "s/$/$(printf '\\r')/" after; fi; if [ -f once ]; then dd bs=1 count=1 >> keys 2>/dev/null; if [ -f slow ]; then sleep 0.7; fi; stty sane; printf '\\033[2J\\033[H'; else cat >> keys; fi; fi\nbox() { printf '${rule}\\n❯ \\n${rule}\\n\\033[2A\\033[2C'; }\nbox\nwhile read -r l; do printf '\\033[JKAPTAM:%s\\n' "$l"; box; done`)
   const fcc = program('fcc-worker', `[ "$1" = status ] && echo "w-1  running  [kimi] Feladat"`)
   const env = { PATH: process.env.PATH ?? '', HOME: box, SHELL: shell }
   const on = (...args: string[]): string => execFileSync(tmux!, ['-u', '-S', path.join(sockets, 'default'), ...args], { encoding: 'utf8', env }).trim()
@@ -617,7 +617,7 @@ esac`)
     const treeQuestion = dialog('repository', approved + '\n Opened from ' + tree)
     writeFileSync(path.join(tree, 'screen'), treeQuestion + '\n')
     writeFileSync(path.join(tree, 'after'), selected(treeQuestion) + '\n')
-    for (const file of ['arrow', 'once']) writeFileSync(path.join(tree, file), '')
+    for (const file of ['arrow', 'once', 'slow']) writeFileSync(path.join(tree, file), '')
     const branch = await m.open({ ...launch, folder: tree, from: approved })
     await until(async () => (await m.read(branch.id)).includes('KAPTAM:Első feladat'))
     assert.match(readFileSync(path.join(tree, 'keys'), 'utf8'), /^\x1b[O\[]B\r$/)

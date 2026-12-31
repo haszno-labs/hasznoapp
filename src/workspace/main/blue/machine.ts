@@ -241,6 +241,7 @@ export function trustKey(screen: string, cwd: string, approved: string): 'Down' 
   const confirm = header + 'No, exit\n❯ ' + yes + footer
   if (body === no) return 'Down'
   if (body === confirm) return 'Enter'
+  if (body === header + 'No, exit\n' + yes + footer) return 'drawing'
   const older = `Accessing workspace:\n${cwd}\nQuick safety check: Is this a project you created or one you trust?\n❯ 1. Yes, I trust this folder\n2. No, exit\nEnter to confirm · Esc to cancel`
   if (cwd === approved && body === older) return '1'
   return body && (no.startsWith(body) || confirm.startsWith(body) || (cwd === approved && older.startsWith(body))) ? 'drawing' : null
@@ -384,7 +385,12 @@ export function createMachine(deps: MachineDeps): Machine {
         const agent = await findPanel(id)
         if (!agent.own || agent.kind !== 'claude' || agent.folder !== cwd || await scrolling(server, pane)) return false
         const shown = await read()
-        if (trustLines(shown)[1] !== heading) return false
+        const lines = trustLines(shown)
+        if (moved && (!lines.length || (lines.length === 1 && TOP.test(lines[0])))) {
+          await new Promise(done => setTimeout(done, 100))
+          continue
+        }
+        if (lines[1] !== heading) return false
         const key = trustKey(shown, cwd, scope)
         if (!key || !alive() || workFolder(cwd) !== cwd || workFolder(approved) !== approved) return false
         // Every complete match has the same exact wording and paths. A partial redraw sends nothing.
@@ -394,6 +400,13 @@ export function createMachine(deps: MachineDeps): Machine {
           moved = true
         } else if (key === 'Enter' || key === '1') {
           await tmux(server, ['send-keys', '-t', pane, key])
+          // Claude may keep the old question visible while it saves the answer.
+          const deadline = Date.now() + ANSWER_WAIT
+          while (alive() && Date.now() < deadline) {
+            await new Promise(done => setTimeout(done, 100))
+            const next = await read()
+            if (trustLines(next)[1] !== heading || !trustKey(next, cwd, scope)) break
+          }
           return true
         }
         await new Promise(done => setTimeout(done, 100))
@@ -571,10 +584,7 @@ export function createMachine(deps: MachineDeps): Machine {
             if (trustFolder && !asked && kind === 'claude') {
               const approved = trustFolder
               trustFolder = undefined
-              if ((approved === cwd || from === approved) && await acceptFolder(id, now, cwd, approved, alive)) {
-                await new Promise(done => setTimeout(done, 300))
-                continue
-              }
+              if ((approved === cwd || from === approved) && await acceptFolder(id, now, cwd, approved, alive)) continue
             }
             await waits()
           }
