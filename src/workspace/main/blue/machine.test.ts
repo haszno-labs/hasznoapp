@@ -576,13 +576,24 @@ esac`)
     await assert.rejects(m.open({ ...task, folder: '~/work', profile: 'core' }), /cue is not installed/)
     assert.equal(on('list-windows', '-t', 'a').split('\n').length, 2)
 
+    // The start card covered this exact folder. Claude gets one digit, then the task.
+    const trust = (dir: string) => `${rule}${rule}\n Accessing workspace:\n ${dir}\n Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`
+    const approved = folder('approved', trust(path.join(box, 'approved')))
+    writeFileSync(path.join(approved, 'once'), '')
+    const launch = { ...task, folder: approved, trustFolder: true }
+    const started = await m.open(launch)
+    await until(async () => (await m.read(started.id)).includes('KAPTAM:Első feladat'))
+    assert.equal(readFileSync(path.join(approved, 'keys'), 'utf8'), '1')
+    await m.close(started.id)
+
     // A question or an ended program: the panel stays, and the error says what is there.
     folder('trust', 'Do you trust this folder?\n❯ 1. Yes\n  2. No')
     await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/)
     // With somebody to tell, it is waited for: the owner's answer goes through the usual choice, then the task goes in, once.
     writeFileSync(path.join(folder('answered', `${rule}${rule}\n Quick safety check: do you trust this folder?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`), 'once'), '')
     let told = 0
-    const waits = m.open({ ...task, folder: '~/answered' }, undefined, () => { told++ })
+    writeFileSync(path.join(box, 'answered', 'screen'), trust(approved) + '\n')
+    const waits = m.open({ ...launch, folder: '~/answered' }, undefined, () => { told++ })
     await until(() => told > 0)
     const trusting = (await m.waiting()).find((w) => w.kind === 'permission' && w.id.endsWith(on('list-windows', '-t', 'a', '-F', '#{pane_id} #{pane_current_path}').split('\n').find((l) => l.endsWith('/answered'))!.split(' ')[0]!))!
     const prompt = await m.prompt(trusting.id)
