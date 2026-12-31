@@ -107,7 +107,7 @@ const askRun = (gh: Gh, repo: string, run: string, wanted: () => boolean): Promi
     // A deployment refusal, cancelled run or missing runner is not a failing test.
     keep(failedTests, jobKey(repo, String(j.id)), j.runner_id > 0 && j.steps.some((step) =>
       step?.conclusion === 'failure' && typeof step.name === 'string' &&
-      /^(?:run )?(?:(?:unit|integration|e2e) )?(?:tests?|vitest|jest|pytest|typecheck|lint)$/i.test(step.name.trim())))
+      /^(?:run )?(?:(?:npm|pnpm|yarn|npx) (?:run )?)?(?:(?:unit|integration|e2e) )?(?:tests?|vitest|jest|pytest|typecheck|lint)$/i.test(step.name.trim())))
   }
 })
 /** Why a job never began: an unpaid bill or a limit leaves this one note. A deployment rule that said no is another matter. Only for a
@@ -189,7 +189,7 @@ export function createCheck(deps: { git: string; env: NodeJS.ProcessEnv; /** nul
     // Checks of another commit say nothing about this work.
     if (pr?.headRefOid !== head) return none('stale')
     const result = (await checksOn(runGh, repo, [pr.statusCheckRollup], true))[0]!
-    const repairable = Array.isArray(pr.statusCheckRollup) && pr.statusCheckRollup.some((check) => {
+    const repairable = pr.state === 'OPEN' && Array.isArray(pr.statusCheckRollup) && pr.statusCheckRollup.some((check) => {
       const job = failedJob(repo, check)
       return job && failedTests.get(job.key)
     })

@@ -102,6 +102,8 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   assert.ok(mark)
   const repairs = repairHints()
   assert.ok(repairs.after('first', failed).includes(REPAIR_TEXT))
+  answer = () => JSON.stringify({ state: 'MERGED', headRefOid: head, statusCheckRollup: [job('acme/bolt', 42)] })
+  assert.equal((await checker.check(mark)).failedChecks, undefined)
   repairs.delivered('first', 'unrelated message')
   assert.ok(repairs.after('first', failed).includes(REPAIR_TEXT))
   repairs.delivered('first', REPAIR_TEXT)

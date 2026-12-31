@@ -77,10 +77,10 @@ for (const expectChanges of [true, false]) test(`Smart Autopilot evaluates an em
   assert.deepEqual(opened(r), [START.name])
 }, { state: { machineTerminal: true, machineAuto: true } }))
 
-test('Smart Autopilot sends a repair to the same task and does not offer a second repair', { skip }, async (t) => {
+for (const fixed of [true, false]) test(`Smart Autopilot checks the same assignment after one repair, fixed: ${fixed}`, { skip }, async (t) => {
   const box = mkdtempSync(path.join(tmpdir(), 'repair-')), gh = path.join(box, 'gh')
   t.after(() => rmSync(box, { recursive: true, force: true }))
-  const jobs = [{ id: 101, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run tests', conclusion: 'failure' }] }]
+  const jobs = [{ id: 101, status: 'completed', conclusion: 'failure', runner_id: 1, runner_name: 'ci', steps: [{ name: 'Run pnpm test', conclusion: 'failure' }] }]
   writeFileSync(gh, `#!/bin/sh\nif [ "$1" = api ]; then echo '${JSON.stringify({ jobs })}'; else cat "$0.pr"; fi\n`, { mode: 0o755 })
   await rig(t, true, async (r) => {
     mockClock(t)
@@ -102,9 +102,15 @@ test('Smart Autopilot sends a repair to the same task and does not offer a secon
     const task = (await r.state()).run!.tasks!.at(-1)!
     await r.tool('message_machine', { id: task.agent, text: REPAIR_TEXT })
     await until(t, () => r.did('send').length === 1, 250)
+    if (fixed) {
+      writeFileSync(path.join(cwd, 'a.txt'), 'repaired')
+      git('commit', '-am', 'repair')
+      writeFileSync(gh + '.pr', JSON.stringify({ state: 'OPEN', headRefOid: git('rev-parse', 'HEAD'), statusCheckRollup: [{ state: 'SUCCESS' }] }))
+    }
     allIdle(r)
-    await until(t, () => r.told().includes('do not retry'), 10_000)
-    assert.equal((await r.state()).run!.tasks!.at(-1)!.id, task.id)
+    await until(t, () => r.told().includes(fixed ? 'App check: no problem seen' : 'do not retry'), 10_000)
+    const end = (await r.state()).run!.tasks!.at(-1)!
+    assert.deepEqual([end.id, end.state], [task.id, fixed ? 'done' : 'failed'])
     assert.equal(r.told().split(REPAIR_TEXT).length, 2)
   }, { gh, state: { machineTerminal: true, machineAuto: true } })
 })
