@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, w
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { checksOn, createCheck, githubRepo, plainChecks } from './check'
+import { checksOn, createCheck, githubRepo, plainChecks, repairHints, REPAIR_TEXT } from './check'
 
 interface Box { box: string; repo: string; env: NodeJS.ProcessEnv; git: (...args: string[]) => string; write: (file: string, text?: string) => void }
 
@@ -87,9 +87,23 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   assert.equal((await checker.check(mark)).check.ok, true)
   assert.deepEqual(asked[0], ['pr', 'view', '--repo=acme/bolt', '--json', 'headRefOid,state,statusCheckRollup', '--', 'main'])
   pr([{ status: 'COMPLETED', conclusion: 'FAILURE' }, { state: 'SUCCESS' }])
-  assert.equal((await checker.check(mark)).check.ok, false)
+  const failed = await checker.check(mark)
+  assert.equal(failed.check.ok, false)
+  assert.ok(mark)
+  const repairs = repairHints()
+  assert.ok(repairs.after(mark, failed).includes(REPAIR_TEXT))
+  repairs.delivered(mark, 'unrelated message')
+  assert.ok(repairs.after(mark, failed).includes(REPAIR_TEXT))
+  repairs.delivered(mark, REPAIR_TEXT)
+  assert.match(repairs.after(mark, failed), /do not retry/)
+  assert.ok(repairs.after({ ...mark }, failed).includes(REPAIR_TEXT))
   pr([{ status: 'IN_PROGRESS', conclusion: '' }])
   assert.equal((await checker.check(mark)).check.ok, null)
+  assert.equal(repairs.after(mark, await checker.check(mark)), '')
+  assert.match(repairs.after(mark, failed), /do not retry/)
+  pr([{ state: 'SUCCESS' }])
+  assert.equal(repairs.after(mark, await checker.check(mark)), '')
+  assert.ok(repairs.after(mark, failed).includes(REPAIR_TEXT))
   // One GitHub never started is no result: nothing speaks against the work, and it is said. One a deployment rule refused is a failure.
   let note = 'Not allowed to deploy to production due to environment protection rules.'
   answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(3)] })
@@ -99,6 +113,7 @@ test('the pull request\'s checks are asked for the origin on github.com and only
   answer = () => asked.at(-1)!.some((a) => a.includes('/annotations')) ? JSON.stringify([{ annotation_level: 'failure', message: note }]) : asked.at(-1)![0] === 'api' ? JSON.stringify({ jobs: [NEVER(1)] }) : JSON.stringify({ state: 'OPEN', headRefOid: head, statusCheckRollup: [job('acme/bolt', 1)] })
   const never = await checker.check(mark)
   assert.equal(never.check.ok, true)
+  assert.equal(repairs.after(mark, never), '')
   assert.match(never.check.text, /1 GitHub-ellenőrzést a GitHub el sem indított/)
   assert.match(never.line, /pr_checks=no-checks pr_checks_github_never_started=1\./)
   // Not known in time is neither: not settled yet.

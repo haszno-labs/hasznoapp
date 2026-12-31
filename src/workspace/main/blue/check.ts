@@ -11,6 +11,24 @@ import { createGh, githubRepo } from '../../../blue-code/shared/github'
 
 export * from '../../../blue-code/shared/github'
 
+/** Advice only. Delivery still goes through message_machine with its normal approvals. */
+export const REPAIR_TEXT = 'Csak az engedélyezett módosítás hibás ellenőrzéseit javítsd, egyszer. Ha már javítják, ne duplázd. Futtasd újra távolról, a projekt szabályai szerint. Ne gyengíts tesztet, ne egyesíts.'
+export function repairHints() {
+  const sent = new WeakSet<CheckMark>()
+  return {
+    delivered(mark: CheckMark, text: string) {
+      if (text === REPAIR_TEXT) sent.add(mark)
+    },
+    after(mark: CheckMark, result: Checked): string {
+      if (result.check.ok === true) sent.delete(mark)
+      if (!result.failedChecks) return ''
+      return sent.has(mark)
+        ? ' A repair request was already sent. Report the outstanding failure; do not retry.'
+        : ` Only for an authorized code change, use message_machine once with this exact text for the same agent: "${REPAIR_TEXT}" Then verify again with check_machine.`
+    }
+  }
+}
+
 /** A merge, rebase or the like that was begun and not finished, in this work tree's own git folder. */
 export function unfinishedOperation(gitDir: string): 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null {
   const has = (name: string): boolean => existsSync(path.join(gitDir, name))

@@ -965,6 +965,16 @@ test('Smart Autopilot routes an unpinned task once, not an exhausted explicit Cl
   assert.deepEqual(r.did('open').map(([, o]) => (o as { kind: string }).kind), ['codex'])
 }, { state: { machineTerminal: true, machineAuto: true } }))
 
+test('Smart Autopilot cannot launch after the owner turns it off at the approval card', { skip }, (t) => rig(t, true, async (r) => {
+  await r.tool('start_machine', { ...START, folder: repoIn(r), kind: 'auto', ownTree: false })
+  const [ask] = await r.asks()
+  assert.equal(ask?.action, 'start')
+  await r.call('blue.machineAuto', false)
+  await r.call('blue.answer', ask!.id, true).catch(() => undefined)
+  await settle()
+  assert.deepEqual(r.did('open'), [])
+}, { state: { machineTerminal: true, machineAuto: true } }))
+
 test('Smart Autopilot cannot choose a subscription when automatic mode is off', { skip }, (t) => rig(t, true, async (r) => {
   assert.equal((await r.tool('start_machine', { ...START, kind: 'auto' })).isError, true)
   assert.deepEqual(r.did('open'), [])

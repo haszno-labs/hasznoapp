@@ -17,7 +17,7 @@ import { terminalEnv } from '../terminals'
 import { createAllRepos } from './all-repos'
 import { ANSWER_SYSTEM, answerPrompt, ANSWERS_KEPT, createAnswers, FOLLOWED_MS, GOALS_MAX } from './answers'
 import { createBrowser, type Browser, type BrowserTab, type ScreenShot, type ShotOf } from './browser'
-import { createCheck, createGh, type CheckMark, type Checked } from './check'
+import { createCheck, createGh, repairHints, type CheckMark, type Checked } from './check'
 import { createFixes, createSites, fixPrompt, fixTask, fixRules, fromFix, sameFolder, type Fix, type FixEnd, type Fixes } from './fix'
 import { linkedIn, modesIn, readFacts } from './fix-merge'
 import { blocker, createRepo, RepoError, sameAsShown, type OwnPull, type Pull } from './repo'
@@ -2660,7 +2660,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const marks = new Map<string, CheckMark | null>()
   /** Stopped in the middle: whatever its folder holds, it is not done. */
   const halted = new Set<string>()
-  const repairOffered = new Set<string>()
+  const repairs = repairHints()
   const unchecked = (text: string, line: string): Checked => ({ check: { ok: null, files: 0, text }, line: `Check skipped: ${line}, so it is not taken as done.` })
   const looked = async (id: string): Promise<Checked> => halted.has(id)
     ? unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
@@ -2894,7 +2894,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!disposed) { flows.stop(); clouds.drop() }
     card = null
     marks.clear()
-    repairOffered.clear()
     halted.clear()
     watch.clear()
     stopFollower()
@@ -2950,12 +2949,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
               line = checked?.line ?? ''
               ok = checked?.check.ok ?? null
               if (step) settle(id, a ? 'done' : 'failed', checked?.check)
-              if (checked?.failedChecks && smartPilot() && a?.own && a.state === 'idle' && agentTrees.has(id)) {
-                line += repairOffered.has(id)
-                  ? ' Stop: the repair did not pass. Report the blocker to the owner; do not retry.'
-                  : ' For an authorized code change only, ask this same agent via message_machine to fix the failing checks in scope once and rerun them remotely. Do not duplicate a repair already in progress, weaken tests, or merge. Verify again with check_machine.'
-                repairOffered.add(id)
-              }
+              const mark = marks.get(id)
+              if (mark && checked && smartPilot() && a?.own && a.state === 'idle' && agentTrees.has(id)) line += repairs.after(mark, checked)
             }
           }
         }
@@ -2988,6 +2983,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   /** It has new work: followed, and in the plan it is working again. */
   function sentTo(ask: BlueMessageAsk): void {
+    const mark = marks.get(ask.agent)
+    if (mark) repairs.delivered(mark, ask.text)
     halted.delete(ask.agent)
     if (run()?.plan?.steps.some((s) => s.agent === ask.agent && s.state === 'done')) {
       planOpen = true

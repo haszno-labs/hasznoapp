@@ -43,7 +43,8 @@ export function digest(facts: DigestFacts): Digest {
   const unseen = (r: BlueRun): boolean => r.state !== 'running' && waitsForLook(r)
   const failures = (r: BlueRun): DigestItem[] => {
     const steps = (r.plan?.steps ?? []).filter((s) => s.state === 'failed' || s.check?.ok === false)
-    const solo = (r.tasks ?? []).filter((t) => t.own && t.kind === 'computer' && t.state === 'failed' && !steps.some((s) => s.agent === t.agent))
+    const tasks = (r.tasks ?? []).filter((t) => t.own && t.kind === 'computer' && !r.plan?.steps.some((s) => s.agent === t.agent))
+    const solo = tasks.filter((t, i) => t.state === 'failed' && !tasks.slice(i + 1).some((next) => next.agent === t.agent && next.pid === t.pid && next.state === 'done'))
     return [
       ...steps.map((s): DigestItem => ({ id: r.id, kind: 'failed', text: `Nem sikerült egy lépés: ${quoted(s.name)} (${quoted(r.plan!.title)})` })),
       ...solo.map((t): DigestItem => ({ id: r.id, kind: 'failed', text: `Nem sikerült a feladat: ${quoted(t.name)}` }))

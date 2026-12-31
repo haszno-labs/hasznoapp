@@ -23,6 +23,16 @@ test('Smart Autopilot reports failed standalone work once, not as finished or as
   assert.match(d.waiting![1]!.text, /Kosár/)
 })
 
+test('a successful retry supersedes a failed task in the morning report', () => {
+  const task = { id: 'x', agent: 'solo', own: true, kind: 'computer' as const, name: 'Kosár', program: null, account: null, project: null, state: 'failed' as const, startedAt: at(9, 9).toISOString(), endedAt: at(9, 10).toISOString() }
+  const d = digest(facts({ runs: [run('r', at(9, 10), {
+    tasks: [task, { ...task, agent: 'planned', id: 'y' }, { ...task, state: 'done', id: 'z' }],
+    plan: { title: 'Terv', steps: [{ agent: 'planned', name: 'Teszt', state: 'done' }] }
+  })] }))
+  assert.equal(d.waiting, undefined)
+  assert.equal(d.done?.[0]?.id, 'r')
+})
+
 test('nothing gives nothing', () => {
   assert.deepEqual(digest(facts({ orders: 0 })), {})
 })
