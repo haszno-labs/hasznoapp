@@ -1,8 +1,9 @@
 // An edit is an offer, not permission. Only the desktop approval callback may apply it.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, openSync, existsSync, linkSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import * as path from 'node:path'
 import { createSafeGit } from './collide'
+import type { CodeWrite } from './control'
 import { hideSecrets } from './hide'
 import { projectFolder, visibleProjectFile } from './inspect'
 
@@ -62,7 +63,16 @@ function save(root: string, edit: Edit, back: boolean) {
   unlinkSync(temp)
 }
 
+/** What the terminal may commit as BLUE's own: only files that were really written, each with its content before and after. */
+const TOLD = 64
+const hash = (body: string | null): string | null => body === null ? null : createHash('sha256').update(body).digest('hex')
+
 export function projectEdits(root: string) {
+  let written: CodeWrite[] = []
+  const wrote = (edit: Edit, back: boolean): void => {
+    const [was, is] = back ? [edit.after, edit.before] : [edit.before, edit.after]
+    written = [...written, { id: randomUUID(), folder: root, file: edit.file, was: hash(was.body), is: hash(is.body), ...(back ? { back: true as const } : {}) }].slice(-TOLD)
+  }
   const lanes = new Map<string, ReturnType<typeof branchEdits>>()
   let current: ReturnType<typeof branchEdits> | undefined
   return {
@@ -71,17 +81,18 @@ export function projectEdits(root: string) {
       let lane = lanes.get(on)
       if (!lane) {
         if (lanes.size >= 4) return fail('Négy ág után kezdj új beszélgetést.')
-        lane = branchEdits(root, on)
+        lane = branchEdits(root, on, wrote)
         lanes.set(on, lane)
       }
       current = lane
       return lane.prepare(args)
     },
+    written: () => written,
     stats: () => current?.stats() ?? { files: 0, added: 0, removed: 0 }
   }
 }
 
-function branchEdits(root: string, on: string) {
+function branchEdits(root: string, on: string, wrote: (edit: Edit, back: boolean) => void) {
   const edits: Edit[] = [], marks = new Map<string, number>()
   let revision = 0
   function checkRoom(before: FileState) {
@@ -124,6 +135,7 @@ function branchEdits(root: string, on: string) {
       if (await branch(root) !== on || !holds() || (back && revision !== version)) return fail(changed)
       if (!back) checkRoom(edit.before)
       save(root, edit, back)
+      wrote(edit, back)
       revision++
       if (back) {
         edits.pop()

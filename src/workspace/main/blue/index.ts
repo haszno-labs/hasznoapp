@@ -5275,6 +5275,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         turnKey: terminalTurn(),
         trouble: currentTrouble(),
         ...(r && !shut && approved?.run === r.id && approved.edit && mayInspect() ? { edits: approved.edit.stats() } : {}),
+        written: r && !shut && approved?.run === r.id && mayInspect() ? approved.edit?.written() ?? [] : [],
         run: r?.id ?? null, state, shop, messages, ...((r ? r.credits : pays.on()) ? { credits: true as const } : {}), context: context && before?.id === r?.id ? context : null,
         ...(r && swarmSeen?.run === r.id && swarmSeen.swarm ? { swarm: swarmSeen.swarm } : {}), ...(r && swarmSeen?.run === r.id && swarmSeen.limits.length ? { limits: swarmSeen.limits } : {}),
         ...(prompts.length ? { prompts } : {}), brain: { ...(r?.brain ? { now: r.brain } : {}), next: saved.brain },

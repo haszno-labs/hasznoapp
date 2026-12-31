@@ -10,7 +10,7 @@ import { git, project } from '../../../blue-code/project-fixture'
 import { plain } from '../../../blue-code/text'
 
 const skip = process.platform === 'win32'
-const SCREEN: CodeScreen = { run: 'r1', state: 'running', shop: null, messages: [], steps: [], agents: [], asks: [], context: null }
+const SCREEN: CodeScreen = { run: 'r1', state: 'running', shop: null, messages: [], steps: [], written: [], agents: [], asks: [], context: null }
 
 const tmux = ((): boolean => { try { execFileSync('tmux', ['-V']); return true } catch { return false } })()
 test('a day with BLUE Code: a file by its first letters, an offer, the changes, an agent that is followed and told, the past and the model', { skip: skip || !tmux }, async () => {
