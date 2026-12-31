@@ -81,6 +81,22 @@ async function going(s: ReturnType<typeof stage>, n: number): Promise<Clouds> {
   return clouds
 }
 
+test('a queued automatic launch checks the grant again and counts other starts before dispatch', async (t) => {
+  for (const revoke of [true, false]) {
+    let room = false, allowed = true
+    const s = stage(t, { room: async () => room })
+    const clouds = s.make(), place = await clouds.look('/tmp/bolt')
+    clouds.start('pilot', asked(1), place, undefined, () => allowed)
+    await settle()
+    if (revoke) allowed = false
+    else clouds.start('manual', asked(3), place)
+    room = true
+    await s.tick(16_000)
+    assert.equal(clouds.list().find((a) => a.run === 'pilot')?.state, 'failed')
+    if (revoke) assert.equal(s.started.length, 0)
+  }
+})
+
 test('a recovered spawn keeps the approved brief and records just one session', async (t) => {
   const attempts: string[][] = []
   const s = stage(t, { spawn: async (_file, args) => {
@@ -345,6 +361,34 @@ for (const revoke of [false, true]) test(`memory returns before launch, Autopilo
     return 16 * 1024 ** 3
   } })
 })
+
+for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
+  await r.call('blue.machineTerminal', true)
+  await r.call('blue.machineAuto', true)
+  if (mode === 'phone') {
+    await r.call('blue.machinePhone', true)
+    await phoned(t, r)
+  }
+  const send = (task: string) => r.tool('start_cloud_agents', { ...ASK, agents: [{ name: 'Kosár', task }] })
+  await send('Munka')
+  const [first] = await r.asks()
+  if (mode === 'phone') {
+    await until(t, () => !!r.phone.state?.asks?.some((a) => a.id === first!.id))
+    r.knobs.inbox.push({ id: '7c33fc75-e1e6-434e-bab2-933b1dfbe931', kind: 'answer', text: 'yes', shop: null, ask: first!.id })
+  } else await r.call('blue.answer', first!.id, mode !== 'denied', mode !== 'once')
+  const count = mode === 'denied' ? 0 : 1
+  await until(t, () => s.started.length === count)
+  await r.call('blue.stop')
+  if (mode === 'revoked') {
+    await r.call('blue.machineAuto', false)
+    await r.call('blue.machineAuto', true)
+  }
+  const task = 'Javítsd a kosarat'
+  await r.call('blue.start', mode === 'quoted' ? `Ezt ne csináld:\nFeladat: ${task}` : task, 'bolt')
+  await send(task)
+  assert.equal((await r.asks()).length, 1)
+  assert.equal(s.started.length, count)
+}, true))
 
 test('only an explicit local grant lets the next owner task run once, up to three launches in 24 hours', { skip }, (t) => app(t, async (r, s) => {
   await r.call('blue.machineTerminal', true)
