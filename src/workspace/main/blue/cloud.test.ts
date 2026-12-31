@@ -397,7 +397,7 @@ for (const revoke of [false, true]) test(`memory returns before launch, Autopilo
   } })
 })
 
-for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
+for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired', 'another project', 'unnamed project']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
   await r.call('blue.machineTerminal', true)
   await r.call('blue.machineAuto', true)
   if (mode === 'phone') {
@@ -419,8 +419,9 @@ for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired']) 
     await r.call('blue.machineAuto', false)
     await r.call('blue.machineAuto', true)
   }
-  const task = 'Javítsd a kosarat'
-  await r.call('blue.start', mode === 'quoted' ? `Ezt ne csináld:\nFeladat: ${task}` : task, 'bolt')
+  const project = mode === 'another project' ? 'other/shop' : 'bolt/web'
+  const task = mode === 'unnamed project' ? 'Javítsd a kosarat' : `Felhő: ${project}\nJavítsd a kosarat`
+  await r.call('blue.start', mode === 'quoted' ? `Felhő: bolt/web\nEzt ne csináld:\nFeladat: ${task}` : task, 'bolt')
   await send(task)
   assert.equal((await r.asks()).length, 1)
   assert.equal(s.started.length, count)
@@ -439,7 +440,7 @@ test('only an explicit local grant lets the next owner task run once, up to thre
   assert.equal(first?.kind === 'machine' && 'cloudToday' in first, true)
   await r.call('blue.answer', first!.id, true, true)
   await until(t, () => s.started.length === 1)
-  for (const task of ['Nézd át a kosarat', 'Javítsd a kosarat']) {
+  for (const task of ['Felhő: bolt/web\nNézd át a kosarat', 'Felhő: bolt/web\nJavítsd a kosarat']) {
     await next(task)
     const count = s.started.length
     await send(task)
@@ -449,8 +450,8 @@ test('only an explicit local grant lets the next owner task run once, up to thre
     assert.equal((await r.asks()).length, 1)
     assert.equal(s.started.length, count + 1)
   }
-  await next('Ellenőrizd az árat')
-  await send('Ellenőrizd az árat')
+  await next('Felhő: bolt/web\nEllenőrizd az árat')
+  await send('Felhő: bolt/web\nEllenőrizd az árat')
   assert.equal((await r.asks()).length, 1)
   assert.equal(s.started.length, 3)
 }, true))
