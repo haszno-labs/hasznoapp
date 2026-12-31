@@ -105,6 +105,10 @@ A `mode: 0o700/0o600` és a `chmod` Windowson nem korlátoz **(F, Node dokument�
 | `BL/voice.ts:112-121`, `BL/space-owner.ts:125` | `getuid` |
 | `BL/control.ts:164-167` | `X_OK` ellenőrzés |
 
+További fájljog-sorok (privát mód `0o600`/`0o700` vagy `chmod`, ugyanaz a teendő): `BL/index.ts:466-467`, `:490-491`, `:574`, `:578`, `:741`, `:4166`, `:4590`, `:5465`; `BL/credit-way.ts:218`, `:224`; `BL/memory.ts:33`, `:36`; `BL/other-account.ts:45`; `BL/phone-file.ts:147-148`; `BL/pictures.ts:70-71`; `BL/spent.ts:109`; `BL/tidy.ts:201`; `BL/tree.ts:83`; `BL/voice.ts:200`; `BL/workflow.ts:270`, `:287`, `:291`; `BL/auto-allow.ts:161`; `BL/control.ts:157`; `src/workspace/main/terminals.ts:168`, `:171`; `BC/past.ts:23`, `:31`; `BC/test-run.ts:73`, `:118`; `BC/shared/panels.ts:244`.
+
+További shell- és jelküldő sorok: `BC/main.ts:430`, `BC/shared/panels.ts:253`, `BC/test-run.ts:96`, `:111`, `:162`, `:246`, `BL/record.ts:70`, `BL/auto-allow.ts:371`, `:563-565`, `BL/auto-rules.ts:283`, `BL/tidy.ts:259`; `/proc`: `BC/shared/front.ts:20`, `BL/danger-rules.ts:196`, `:677`.
+
 A listák a `win32`, `tmux`, `.sock`, `/proc`, `chmod`, `sh` keresésből és a körülöttük olvasott kódból állnak. A többi `BL/` fájlt nem olvastam végig, a tesztek pedig nincsenek a listában **(F: maradhat ki apróbb hely)**.
 
 ## A lehetőségek
@@ -124,7 +128,7 @@ A B-ben a `node-pty` csak a nyers kimenetet adja. A `capture-pane` helyett virtu
 
 ## Lépések (mindegyik külön beolvasztható)
 
-Méret: S ≤ 1 nap, M 2–4 nap, L 1–2 hét **(F)**. A 6. lépésig Windowson a felhasználó semmi változást nem lát.
+Méret: S ≤ 1 nap, M 2–4 nap, L 1–2 hét **(F)**. A 6. lépésig Windowson nem jelenik meg új funkció (az 1. lépés viszont a meglévő őrt szigorítja).
 
 | # | Lépés | Méret | Kockázat | Kész, ha |
 |---|---|---|---|---|
