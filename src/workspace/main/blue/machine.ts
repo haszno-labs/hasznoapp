@@ -56,7 +56,7 @@ export interface Machine extends Shells {
    *  agent, the `blue` command or a schedule. args as slashArgs() gives them. */
   slash(to: SlashTo, name: string, args: string, alive: () => boolean): Promise<void>
   /** Opens a new window in the owner's tmux with Claude Code or Codex in it, waits for its input box and gives it the task. No task any more once `alive` says no. */
-  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit; /** Right before the panel opens: throws when it may not any more. */ still?: () => void } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
+  open(o: { kind: 'claude' | 'codex'; folder: string; name: string; task: string; /** The owner approved Claude's folder trust on this start card. */ trustFolder?: boolean; /** Whose cue settings count, when the folder is a work tree made from it. */ from?: string; /** The owner started it, not BLUE: the panel gets no mark, so BLUE cannot close it. */ owners?: true; /** Claude only: it works on Haszno credits. */ credit?: AgentCredit; /** Right before the panel opens: throws when it may not any more. */ still?: () => void } & Setup, alive?: () => boolean, /** The new agent first asks its owner something. With this it is waited for, up to an hour, and the task goes in after the answer; without it that is a failed start. */ asks?: () => void): Promise<MachineAgent>
   /** Stops what a working agent is doing (one Escape); the panel stays open. `still` is asked when its turn has come, with who is there by then.
    *  At an open permission or choice it presses nothing, unless `request` is the mark of that very one: then the Escape refuses
    *  it, and this is done only when it has left the screen and the input line is there again. */
@@ -222,6 +222,15 @@ export function parsePrompt(screen: string, kind?: 'claude' | 'codex'): Prompt |
   const options = found.filter((o) => !TO_WRITE.test(o.label)).map(({ key, label }) => ({ key, label }))
   const text = [...above, ...options.map((o) => `${o.key}. ${o.label}`)].join('\n')
   return above.length && whole(text, 4000) && options.every((o) => whole(o.label, 300)) ? { text, options } : null
+}
+
+/** No repository-wide consent, parent folder, extra choices or partial paths. */
+function trustsOnly({ text, options }: Prompt, cwd: string, home: string): boolean {
+  const [heading, folder, question] = text.split('\n')
+  return heading === 'Accessing workspace:' && (folder === cwd || folder === `~/${path.relative(home, cwd)}`)
+    && question.startsWith('Quick safety check: Is this a project you created or one you trust?')
+    && options.length === 2 && options[0].key === '1' && options[0].label === 'Yes, I trust this folder'
+    && options[1].key === '2' && options[1].label === 'No, exit'
 }
 
 /** The two answers to what auto mode has blocked. The second presses nothing: the command stays blocked. */
@@ -459,7 +468,7 @@ export function createMachine(deps: MachineDeps): Machine {
       }, name, args, alive, (line, rows) => lastTyped.set(`${dir} ${agent.id}`, { pid: agent.pid, line: inOneLine(line), rows }))
     })),
     folder: workFolder,
-    async open({ kind, folder, name, task, from, owners, profile, account, credit, still }, alive = () => true, asks) {
+    async open({ kind, folder, name, task, trustFolder, from, owners, profile, account, credit, still }, alive = () => true, asks) {
       if (kind !== 'claude' && kind !== 'codex') throw new Error('Only claude or codex can be opened.')
       if (!task.trim()) throw new Error('The task is empty.')
       const cwd = workFolder(folder)
@@ -512,7 +521,19 @@ export function createMachine(deps: MachineDeps): Machine {
           if (now === null) throw because('program', new PanelLeft('The new panel closed at once.', id))
           if (plain(now).includes(ENDED)) throw because('program', await failed('The program ended.'))
           const problem = cannotType(kind, now)
-          if (problem === QUESTION) await waits()
+          if (problem === QUESTION) {
+            // Only the first question, only the exact directory the app opened. choose rechecks
+            // the entire prompt under the panel lock and sends one digit, never a blind Enter.
+            if (trustFolder && !asked && kind === 'claude') {
+              trustFolder = false
+              const prompt = await promptOf(id, kind, false)
+              if (prompt && trustsOnly(prompt, cwd, deps.env.HOME || homedir())) {
+                await this.choose(id, '1', prompt.text, a => alive() && a.own === true && a.kind === kind && a.folder === cwd && workFolder(folder) === cwd)
+                continue
+              }
+            }
+            await waits()
+          }
           if (!problem && (await panels()).some((a) => a.id === id && a.kind === kind)) {
             try {
               await send(id, message, alive)

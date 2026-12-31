@@ -590,9 +590,9 @@ esac`)
     folder('trust', 'Do you trust this folder?\n❯ 1. Yes\n  2. No')
     await assert.rejects(m.open({ ...task, folder: '~/trust' }), /question[^]*trust this folder/)
     // With somebody to tell, it is waited for: the owner's answer goes through the usual choice, then the task goes in, once.
-    writeFileSync(path.join(folder('answered', `${rule}${rule}\n Quick safety check: do you trust this folder?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel`), 'once'), '')
+    writeFileSync(path.join(folder('answered', trust(approved)), 'once'), '')
     let told = 0
-    writeFileSync(path.join(box, 'answered', 'screen'), trust(approved) + '\n')
+    // Even with a launch approval the question for another directory stays with the owner.
     const waits = m.open({ ...launch, folder: '~/answered' }, undefined, () => { told++ })
     await until(() => told > 0)
     const trusting = (await m.waiting()).find((w) => w.kind === 'permission' && w.id.endsWith(on('list-windows', '-t', 'a', '-F', '#{pane_id} #{pane_current_path}').split('\n').find((l) => l.endsWith('/answered'))!.split(' ')[0]!))!

@@ -1571,7 +1571,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   const checkFolder = deps.checkFolder ?? folderChecker(async () => await deps.projects?.() ?? [], teamEnv(process.env))
   type CheckedFolder = { request: FolderRequest; identity: string }
-  const planFolders = new WeakMap<BluePlanStep, CheckedFolder>()
+  const planFolders = new WeakMap<BluePlanStep, CheckedFolder & { trustFolder?: boolean }>()
   async function unchanged(check: CheckedFolder, direct = false): Promise<void> {
     const current = await checkFolder(check.request, false)
     if ('error' in current) throw new UserError(current.error)
@@ -1625,7 +1625,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (era !== began) throw new UserError(GONE)
     if (warning) heardOthers()
     const title = `Új ügynök indítása: ${name}`
-    const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${checked.warning ? ' ' + checked.warning : ''}${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
+    const trust = kind === 'claude' ? ` Az indítással megbízhatónak jelölöd ${ownTree ? 'az új munkafát' : 'ezt a mappát'} a Claude Code-ban. A benne lévő kód lefuthat.` : ''
+    const why = `BLUE új panelt nyitna a tmuxodban, és ezt a feladatot adná neki.${trust}${checked.warning ? ' ' + checked.warning : ''}${left ? LEFT : ''}${inFolder ? IN_FOLDER : ''}${(saved.machineFree || auto()) && !safe ? NOT_APART : ''}`
     const details = [{ label: 'Program', value: kind === 'claude' ? 'Claude Code' : 'Codex' }, { label: 'Név', value: name }, { label: 'Mappa', value: `${folder}${ownTree ? ' (saját munkafát kap)' : inFolder ? ' (közvetlenül ebben, nem külön munkafában)' : ''}` },
       { label: 'Megjelenés', value: blueView ? 'BLUE Code' : kind === 'claude' ? 'Claude Code' : 'Codex' }, ...(cue ? [{ label: 'Cue-profil', value: cue }] : []), ...(account ? [{ label: ACCOUNT, value: `${account}${chosen.why ? ` (${chosen.why})` : ''}` }] : []), ...(pay.who && pay.who !== 'own' ? [{ label: PAYS, value: payer(pay.who) }] : []), { label: 'Feladat', value: task }]
     // The phone sees the name of a handed file, not where it lies.
@@ -1657,7 +1658,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (tree) await works.clear(tree.path, m).catch((err: unknown) => main.log('blue: tree', err))
         throw new UserError(GONE)
       }
-      const a = await openIn(m, { kind, folder: at, name, task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(cue ? { profile: cue } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive, asks)
+      const a = await openIn(m, { kind, folder: at, name, ...(!unread && kind === 'claude' ? { trustFolder: true } : {}), task: unread ? `${task}${ON_ITS_OWN}` : task, ...(ownTree ? { from: folder } : {}), ...(cue ? { profile: cue } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive, asks)
         .catch(async (err: unknown) => {
           // A panel that stays open needs its tree, and closing it takes the tree along. Without a panel nobody needs it.
           if (tree && err instanceof PanelLeft) agentTrees.set(err.id, tree.path)
@@ -1930,16 +1931,22 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const other = pays.on() && steps.some((s) => payOf.get(s)?.who) ? paidBy(steps) + (steps.some((s) => s.program === 'claude' && targets.has(s)) ? ' A már nyitott panel úgy dolgozik tovább, ahogy elindult.' : '') : anyAccount() && steps.some((s) => s.program === 'claude' && !targets.has(s)) ? ' Amelyik Claude-fiók kerete fogytán van, ahelyett a lépés egy másik, bejelentkezett fiókoddal indul: ezt a beállításokban engedted.' : ''
     const heading = `Terv ${steps.length} ügynökkel: ${title}`
     const fresh = steps.length - targets.size
+    const trust = steps.some(s => s.program === 'claude' && !targets.has(s))
+      ? ' Az indítással megbízhatónak jelölöd az új Claude Code-ügynökök mappáit vagy saját munkafáit. A bennük lévő kód lefuthat.' : ''
     const why = !targets.size ? 'BLUE ennyi új panelt nyitna a tmuxodban, egymás után, ezekkel a feladatokkal.'
       : `BLUE ${targets.size} szabad, már nyitott paneledben futó ügynöknek üzenetben adná ki a feladatát${fresh ? `, és ${fresh} új panelt nyitna a tmuxodban` : ''}. Ami azokban a beszélgetésekben eddig volt, az megmarad.`
     if (!mayLeaveShop()) return refused(GONE)
-    return warned(warned(await actOut({ action: 'plan', title: heading, why: `${why}${notice}${notes}${left ? LEFT : ''}${blind}${late}${told}${covers}${other}`, risk: 'normal', details: [], steps },
-      `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}${s.account ? `, fiók: ${s.account}` : ''}, ${s.folder}${s.inFolder ? ', közvetlenül a mappában' : ''}`).join('; ')})`, () => {
+    return warned(warned(await actOut({ action: 'plan', title: heading, why: `${why}${trust}${notice}${notes}${left ? LEFT : ''}${blind}${late}${told}${covers}${other}`, risk: 'normal', details: [], steps },
+      `Terv: ${title} (${steps.map((s) => `${s.name}: ${s.program}${s.account ? `, fiók: ${s.account}` : ''}, ${s.folder}${s.inFolder ? ', közvetlenül a mappában' : ''}`).join('; ')})`, (_m, unread) => {
+        if (!unread) for (const step of steps) {
+          const checked = planFolders.get(step)
+          if (checked && step.program === 'claude' && !targets.has(step)) checked.trustFolder = true
+        }
         for (const [s, to] of targets) targetOf.set(s, to)
         const direct = steps.filter((s) => s.inFolder).map((s) => s.name)
         return runPlan(title, steps).then((said) => said && direct.length ? `${said} ${direct.join(', ')}: ${DIRECT_TOLD}` : said)
       }, undefined,
-      { masks: true, title: heading, why: `${why}${notice}${left ? LEFT : ''}${blind}${late}${covers}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }, uncertain || steps.some((s) => payOf.get(s)?.who === 'other')), warning), left ? LEFT_TOLD : '')
+      { masks: true, title: heading, why: `${why}${trust}${notice}${left ? LEFT : ''}${blind}${late}${covers}${other}${told ? CROWDED : ''}`, risk: 'normal', details: farSteps(steps, true), plain: farSteps(steps, false) }, uncertain || steps.some((s) => payOf.get(s)?.who === 'other')), warning), left ? LEFT_TOLD : '')
   }
   function setSteps(change: (s: NonNullable<BlueRun['plan']>['steps'][number], i: number) => NonNullable<BlueRun['plan']>['steps'][number]): void {
     const plan = run()?.plan
@@ -2106,7 +2113,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       throw new UserError(GONE)
     }
     const use = await accountFor(s.program, s.account)
-    const a = await openIn(m, { kind: s.program, folder, name: s.name, task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(pay.cued ? { profile: pay.cued } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive)
+    const a = await openIn(m, { kind: s.program, folder, name: s.name, ...(checked.trustFolder ? { trustFolder: true } : {}), task: s.task, ...(s.ownTree ? { from: s.folder } : {}), ...(pay.cued ? { profile: pay.cued } : {}), ...(use.account ? { account: use.account } : {}), who: pay.who }, alive)
       .catch(async (err: unknown) => { throw whyOf(err) === 'payer' ? await asksWhoPays() : err })
     if (era !== began) return a.id
     if (tree) agentTrees.set(a.id, tree.path)
