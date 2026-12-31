@@ -385,6 +385,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const r = run()
     return saved.machine && saved.machineAuto && r?.ownWords === true && !r.survey && !r.scheduled && !r.sawShopData && !r.strangers && (!r.phone || fromAfar())
   }
+  const smartPilot = () => auto() && saved.machineFree && mayUseTerminal() && run()?.state === 'running' && pays.way() === 'own'
+
   /** …and this run has a phone message, so the switch is what opens the computer. */
   const afar = (): boolean => run()?.phone === true && fromAfar()
   /** …and the second one: what BLUE has seen here may go to the phone. It never holds without the first, nor for another key. */
@@ -1292,7 +1294,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (!folder.startsWith(realpathSync.native(atHome('~/')) + path.sep) || !statSync(folder).isDirectory()) return refused('Give a folder inside the owner\'s home.')
       }
       const [state, profiles] = await Promise.all([p.state(folder), args.profiles === true ? p.profiles() : undefined])
-      return ok({ ...state, ...await accountsLeft(state.accounts), ...(pays.on() ? { credits: CREDITS_TOLD } : anyAccount() ? { otherAccounts: ANY_ACCOUNT.trim() } : {}), ...(profiles ? { profiles } : {}) })
+      return ok({ ...state, ...await accountsLeft(state.accounts), ...(smartPilot() ? { smartPilot: true } : {}), ...(pays.on() ? { credits: CREDITS_TOLD } : anyAccount() ? { otherAccounts: ANY_ACCOUNT.trim() } : {}), ...(profiles ? { profiles } : {}) })
     }
     if (typeof args.id !== 'string' || args.id.length > 200) return refused('id is required.')
     if (isCloud(args.id)) return cloudCall(name, args.id)
@@ -1579,7 +1581,14 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (direct && (await works.stand(current.folder))?.dirty && (await works.treeAt(current.folder))?.owners !== false) throw new UserError(dirtyFolder)
   }
   async function startMachine(m: Machine, args: Record<string, unknown>, handoff?: string): Promise<ToolResult> {
-    const { kind } = args
+    const began = era
+    const smart = args.kind === 'auto'
+    if (smart && (!smartPilot() || handoff || args.profile !== undefined || args.account !== undefined || args.model !== undefined))
+      return refused('Automatic selection needs Autopilot on own plans and no pinned account, model or profile.')
+    const advice = smart ? await limits.advice('hard') : undefined
+    if (smart && (era !== began || !smartPilot())) return refused(GONE)
+    if (advice?.program === 'worker') return refused(advice.told)
+    const kind = advice?.program ?? args.kind
     if (args.view !== undefined && args.view !== 'claude' && args.view !== 'blue') return refused('view must be claude or blue.')
     const blueView = args.view === 'blue'
     let folder = oneLine(visible(cleanText(args.folder, 500)))
@@ -1590,7 +1599,6 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     const task = words && `${words}${hand.told}${about}`
     if ((kind !== 'claude' && kind !== 'codex') || !folder || !name || !task) return refused('kind (claude or codex), folder, name and task are required.')
     const [profile, named] = [short(args.profile, 200) || undefined, short(args.account, 60) || undefined]
-    const began = era
     if (folder !== args.folder || folder.split('/').includes('..')) return refused('Add meg a projekt pontos mappanevét.')
     const request = { folder: atHome(folder), task: words, repo: args.repo, push: args.push }
     const checked = await checkFolder(request)
@@ -1615,6 +1623,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     }
     const chosen = await accountFor(kind, named)
     const { account } = chosen, pay = await payFor(kind, atHome(folder), { profile, account })
+    if (smart && (pay.who === 'other' || !smartPilot())) return refused(GONE)
     const cue = profile ?? pay.cued
     /** Away from the credits the owner chose, or to an account they have not opened to BLUE: only with their yes to this very start. */
     const askAccount = pay.who === 'other' || (!!account && !anyAccount())
@@ -1645,7 +1654,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     // The phone sees the name of a handed file, not where it lies.
     const far = hand.shown ? details.map((d) => d.label === 'Feladat' ? { ...d, value: `${words}${hand.shown}${about}` } : d) : details
     const special = [...(asked ? ['saját munkafában'] : []), ...(direct ? ['közvetlenül a mappában'] : []), ...(profile ? [`profil: ${profile}`] : []), ...(account ? [`fiók: ${account}`] : [])]
-    const permitted = (approved = false) => era === began && (handoff ? run()?.id === handoff && mayHandOff() : !!run() && !blocked(run()!, approved))
+    const permitted = (approved = false) => era === began && (!smart || smartPilot()) && (handoff ? run()?.id === handoff && mayHandOff() : !!run() && !blocked(run()!, approved))
     if (!permitted()) return refused(GONE)
     return warned(await actOut({ action: 'start', title, why: `${why}${told}`, risk: 'normal', details },
     `Új ügynök: ${name} (${[kind, folder, ...(ownTree && !asked ? ['saját munkafában'] : inFolder && !direct ? ['közvetlenül a mappában'] : []), ...special].join(', ')}): ${task}`, (m, unread, holds) => orAsks(name, async (asks) => {
