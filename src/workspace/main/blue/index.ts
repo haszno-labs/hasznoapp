@@ -1695,7 +1695,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         if (tree) agentTrees.set(a.id, tree.path)
         marks.set(a.id, mark)
         pulls.works(atHome(at), a.id)
-        tasks.start(taskOf(a, { name, folder: atHome(folder), account: use.account }))
+        tasks.start({ ...taskOf(a, { name, folder: atHome(folder), account: use.account }), standalone: true })
         tellAccount(name, use)
         follow(a.id, `${name} (${at})`, 2)
       }
@@ -2661,6 +2661,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   /** Stopped in the middle: whatever its folder holds, it is not done. */
   const halted = new Set<string>()
   const repairs = repairHints()
+  const assignment = (agent: string) => run()?.tasks?.filter((t) => t.agent === agent && t.kind === 'computer').at(-1)?.id
   const unchecked = (text: string, line: string): Checked => ({ check: { ok: null, files: 0, text }, line: `Check skipped: ${line}, so it is not taken as done.` })
   const looked = async (id: string): Promise<Checked> => halted.has(id)
     ? unchecked('Menet közben megállítottuk, ezért nem tekintem késznek.', 'it was interrupted')
@@ -2894,6 +2895,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     if (!disposed) { flows.stop(); clouds.drop() }
     card = null
     marks.clear()
+    repairs.clear()
     halted.clear()
     watch.clear()
     stopFollower()
@@ -2949,8 +2951,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
               line = checked?.line ?? ''
               ok = checked?.check.ok ?? null
               if (step) settle(id, a ? 'done' : 'failed', checked?.check)
-              const mark = marks.get(id)
-              if (mark && checked && smartPilot() && a?.own && a.state === 'idle' && agentTrees.has(id)) line += repairs.after(mark, checked)
+              const taskId = assignment(id)
+              if (taskId && checked && smartPilot() && a?.own && a.state === 'idle' && agentTrees.has(id)) line += repairs.after(taskId, checked)
             }
           }
         }
@@ -2983,8 +2985,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   }
   /** It has new work: followed, and in the plan it is working again. */
   function sentTo(ask: BlueMessageAsk): void {
-    const mark = marks.get(ask.agent)
-    if (mark) repairs.delivered(mark, ask.text)
+    const taskId = assignment(ask.agent)
+    if (taskId) repairs.delivered(taskId, ask.text)
     halted.delete(ask.agent)
     if (run()?.plan?.steps.some((s) => s.agent === ask.agent && s.state === 'done')) {
       planOpen = true

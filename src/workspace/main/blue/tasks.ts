@@ -37,7 +37,7 @@ function stateOf(a: MachineAgent, asking: ReadonlySet<string>): BlueTask['state'
 const live = (s: BlueTask['state'] | null): s is 'working' | 'waiting' => s === 'working' || s === 'waiting'
 
 export interface TasksDeps { run(): BlueRun | null; save(tasks: BlueTask[]): void; now(): number }
-type Work = Pick<BlueTask, 'agent' | 'kind' | 'name' | 'program' | 'account' | 'project' | 'own'> & { pid?: number }
+type Work = Pick<BlueTask, 'standalone' | 'agent' | 'kind' | 'name' | 'program' | 'account' | 'project' | 'own'> & { pid?: number }
 export interface Tasks {
   /** New work. */
   start(work: Work): void

@@ -14,15 +14,15 @@ export * from '../../../blue-code/shared/github'
 /** Advice only. Delivery still goes through message_machine with its normal approvals. */
 export const REPAIR_TEXT = 'Csak az engedélyezett módosítás hibás ellenőrzéseit javítsd, egyszer. Ha már javítják, ne duplázd. Futtasd újra távolról, a projekt szabályai szerint. Ne gyengíts tesztet, ne egyesíts.'
 export function repairHints() {
-  const sent = new WeakSet<CheckMark>()
+  const sent = new Set<string>()
   return {
-    delivered(mark: CheckMark, text: string) {
-      if (text === REPAIR_TEXT) sent.add(mark)
+    clear: () => sent.clear(),
+    delivered(taskId: string, text: string) {
+      if (text === REPAIR_TEXT) sent.add(taskId)
     },
-    after(mark: CheckMark, result: Checked): string {
-      if (result.check.ok === true) sent.delete(mark)
+    after(taskId: string, result: Checked): string {
       if (!result.failedChecks) return ''
-      return sent.has(mark)
+      return sent.has(taskId)
         ? ' A repair request was already sent. Report the outstanding failure; do not retry.'
         : ` Only for an authorized code change, use message_machine once with this exact text for the same agent: "${REPAIR_TEXT}" Then verify again with check_machine.`
     }

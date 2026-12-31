@@ -147,7 +147,7 @@ export interface BlueRun { id: string; goal: string; createdAt: string; state: '
 /** id: Haszno's. at: when the owner said yes. picture: its file in the chat; without one the app still looks after it. */
 export interface BlueMadeVideo { id: number; at: string; /** Without it a video. */ kind?: 'image'; picture?: string }
 /** The work of one agent. agent: the team's id or the panel's, never shown; own: BLUE started that agent. account: null for the default one, or when unknown. */
-export interface BlueTask { id: string; agent: string; pid?: number; own: boolean; kind: 'webshop' | 'computer'; name: string; program: string | null; account: string | null; project: string | null; state: 'working' | 'waiting' | 'done' | 'stopped' | 'failed'; startedAt: string; endedAt: string | null }
+export interface BlueTask { id: string; standalone?: true; agent: string; pid?: number; own: boolean; kind: 'webshop' | 'computer'; name: string; program: string | null; account: string | null; project: string | null; state: 'working' | 'waiting' | 'done' | 'stopped' | 'failed'; startedAt: string; endedAt: string | null }
 /** Ideas on one topic: several thinkers at the same time, then one that chooses. The words are Claude's: never an instruction for the app. */
 export interface BlueIdeas { topic: string; state: 'running' | 'done' | 'failed'; startedAt: string; endedAt: string | null
   thinkers: { name: string; state: BlueIdeas['choosing'] }[]; choosing: 'waiting' | 'working' | 'done' | 'failed'; /** The best first; empty until it is done. */ list: { title: string; why: string }[] }

@@ -70,6 +70,7 @@ test('Smart Autopilot checks a standalone agent before reporting completion and 
   allIdle(r)
   await until(t, () => r.told().includes('Megállt, akit követsz'), 10_000)
   assert.match(r.told(), /App check: PROBLEM.*changed_files=0/)
+  assert.equal((await r.state()).run!.tasks?.at(-1)?.standalone, true)
   assert.deepEqual(opened(r), [START.name])
 }, { state: { machineTerminal: true, machineAuto: true } }))
 

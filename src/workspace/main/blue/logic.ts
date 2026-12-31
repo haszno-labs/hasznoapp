@@ -587,7 +587,7 @@ const isTime = (v: unknown): v is string => isText(v, 40) && !Number.isNaN(Date.
 export const parseTasks = (v: unknown): BlueTask[] => (Array.isArray(v) ? v : []).flatMap((t: unknown): BlueTask[] =>
   isObject(t) && isText(t.id, 36) && PICTURE_ID.test(t.id) && isText(t.agent, 200) && (t.kind === 'webshop' || t.kind === 'computer') && isText(t.name, 500) && typeof t.state === 'string' && TASK_STATES.has(t.state) && isTime(t.startedAt)
     && (t.endedAt === null || isTime(t.endedAt)) && (t.endedAt === null) === (t.state === 'working' || t.state === 'waiting')
-    ? [{ id: t.id, agent: t.agent, ...(typeof t.pid === 'number' ? { pid: t.pid } : {}), own: t.own === true, kind: t.kind, name: t.name, program: isText(t.program, 40) ? t.program : null, account: isText(t.account, 200) ? t.account : null,
+    ? [{ id: t.id, agent: t.agent, ...(t.standalone === true ? { standalone: true as const } : {}), ...(typeof t.pid === 'number' ? { pid: t.pid } : {}), own: t.own === true, kind: t.kind, name: t.name, program: isText(t.program, 40) ? t.program : null, account: isText(t.account, 200) ? t.account : null,
         project: isText(t.project, 300) ? t.project : null, state: t.state as BlueTask['state'], startedAt: t.startedAt, endedAt: t.endedAt }] : []).slice(-60)
 const parseVideos = (v: unknown): BlueMadeVideo[] => (Array.isArray(v) ? v : []).flatMap((x: unknown): BlueMadeVideo[] =>
   isObject(x) && isVersion(x.id) && isTime(x.at) ? [{ id: x.id, at: x.at, ...(x.kind === 'image' ? { kind: x.kind } : {}), ...(isText(x.picture, 36) && PICTURE_ID.test(x.picture) ? { picture: x.picture } : {}) }] : []).slice(-20)
