@@ -397,7 +397,7 @@ for (const revoke of [false, true]) test(`memory returns before launch, Autopilo
   } })
 })
 
-for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired', 'another project', 'unnamed project']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
+for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired', 'another project', 'unnamed project', 'revoked during approval']) test(`no cloud delegation from ${mode}`, { skip }, (t) => app(t, async (r, s) => {
   await r.call('blue.machineTerminal', true)
   await r.call('blue.machineAuto', true)
   if (mode === 'phone') {
@@ -407,6 +407,15 @@ for (const mode of ['once', 'denied', 'quoted', 'revoked', 'phone', 'expired', '
   const send = (task: string) => r.tool('start_cloud_agents', { ...ASK, agents: [{ name: 'Kosár', task }] })
   await send('Munka')
   const [first] = await r.asks()
+  if (mode === 'revoked during approval') {
+    const git = s.git.run
+    s.git.run = async (cwd, args) => {
+      s.git.run = git
+      await r.call('blue.machineAuto', false)
+      await r.call('blue.machineAuto', true)
+      return git(cwd, args)
+    }
+  }
   if (mode === 'phone') {
     await until(t, () => !!r.phone.state?.asks?.some((a) => a.id === first!.id))
     r.knobs.inbox.push({ id: '7c33fc75-e1e6-434e-bab2-933b1dfbe931', kind: 'answer', text: 'yes', shop: null, ask: first!.id })
