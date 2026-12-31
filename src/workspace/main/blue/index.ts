@@ -4675,11 +4675,19 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     for (const [i, k] of kept.steps.entries()) {
       if (era !== began) return
       if (steps[i]!.state !== 'done' || k.check?.ok !== true) continue
-      const c = await checker()
-      const at = k.seen ? await c.mark(k.seen.top) : null
-      if (sameMark(at, k.seen)) continue
-      // No test has run since the start: where the owner allowed one, git alone makes nothing good.
-      const git = await c.check(k.mark ?? null), { check } = k.agent ? await proved(k.agent, git) : git
+      let at: CheckMark | null = null, check: BlueCheck
+      try {
+        const c = await checker()
+        at = k.seen ? await c.mark(k.seen.top) : null
+        if (sameMark(at, k.seen)) continue
+        // No test has run since the start: where the owner allowed one, git alone makes nothing good.
+        const git = await c.check(k.mark ?? null)
+        check = (k.agent ? await proved(k.agent, git) : git).check
+      } catch (err) {
+        // The steps behind it still get their card, and it names this one.
+        main.log('blue: plan check', err)
+        check = { ok: null, files: k.check.files, text: 'Az újraindítás után nem tudtam megnézni.' }
+      }
       if (era !== began) return
       if (k.agent) seenTrees.set(k.agent, at)
       // Unless it was given new work meanwhile.

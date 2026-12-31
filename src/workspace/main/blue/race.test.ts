@@ -164,7 +164,21 @@ test('BLUE recommends with a reason, and only the owner chooses; the other stays
   const second = await s.races.remove(id, 'b', s.machine, () => true, first.seen)
   assert.deepEqual([second.removed, existsSync(two!.path)], [false, true])
   assert.equal((await s.races.remove(id, 'b', s.machine, () => false, second.seen)).removed, false)
-  assert.equal((await s.races.remove(id, 'b', s.machine, () => true, second.seen)).removed, true)
+  // Nor is what is written during the last look at who is still there.
+  let looks = 0
+  const slow = { ...s.machine, folders: async () => { if (++looks === 2) writeFileSync(path.join(two!.path, 'uj.txt'), 'más\n'); return s.machine.folders() } }
+  const third = await s.races.remove(id, 'b', slow, () => true, second.seen)
+  assert.deepEqual([third.removed, looks, readFileSync(path.join(two!.path, 'uj.txt'), 'utf8')], [false, 2, 'más\n'])
+  assert.match(third.text, /közben megváltozott/)
+  // More than can be shown is not deleted at all.
+  for (let i = 0; i < 200; i++) writeFileSync(path.join(two!.path, `sok${i}.txt`), '')
+  const many = await s.races.remove(id, 'b', s.machine, () => true)
+  assert.deepEqual([many.removed, many.seen], [false, undefined])
+  assert.match(many.text, /202 fájl és mappa/)
+  for (let i = 0; i < 200; i++) rmSync(path.join(two!.path, `sok${i}.txt`))
+  writeFileSync(path.join(two!.path, 'uj.txt'), 'x\n')
+  const again = await s.races.remove(id, 'b', s.machine, () => true)
+  assert.equal((await s.races.remove(id, 'b', s.machine, () => true, again.seen)).removed, true)
   assert.deepEqual([existsSync(two!.path), git(s.folder, 'branch', '--list', two!.branch), git(s.folder, 'branch', '--list', one!.branch).includes(one!.branch)], [false, '', true])
   // Nothing was merged.
   assert.equal(git(s.folder, 'rev-parse', 'HEAD'), head)

@@ -33,7 +33,7 @@ const REST_MS = 4000
 const CHECK_MS = 60_000
 const CARD_MS = 60 * 60_000
 const CARDS_MAX = 20
-const NAMED_MAX = 30
+const NAMED_MAX = 200
 export const TWICE = 'Két ügynök dolgozik ugyanazon a feladaton, ezért ez nagyjából kétszer annyit használ a keretedből, mint egy.'
 /** Neither is told of the other: it would work against it, or lean on it. */
 const HOW = 'Dolgozz önállóan ebben a munkafában. A kész munkát commitold ezen az ágon, de ne tölts fel semmit, és ne nyiss pull requestet. A végén írd le röviden, mit változtattál.'
@@ -153,6 +153,8 @@ export function createRaces(deps: RaceDeps): Races {
   /** Sides nobody has looked at since the app started: they may have ended at any time before. */
   const unseen = new Set<string>()
   let races: Race[] = []
+  /** The damaged list could not be put aside: writing over it would lose it. */
+  let locked = false
   let disposed = false
   try {
     const v = readJson(deps.file, FILE_MAX)
@@ -160,7 +162,9 @@ export function createRaces(deps: RaceDeps): Races {
     // The next save would write over what could not be read.
     if (existsSync(deps.file) && (!Array.isArray(v) || v.length !== races.length)) {
       const aside = `${deps.file}.damaged-${now()}`
+      locked = true
       renameSync(deps.file, aside)
+      locked = false
       deps.log(`blue: races: damaged, kept as ${path.basename(aside)}`)
       if (races.length) writeJson(deps.file, races, FILE_MAX)
     }
@@ -170,7 +174,7 @@ export function createRaces(deps: RaceDeps): Races {
     const side = r.sides[s]
     if (side.startedAt !== null) { if (side.endedAt === null) unseen.add(key(r, s)) } else side.failed ??= 'Az app közben leállt, ezért ez az ügynök nem indult el.'
   }
-  const save = (): void => { if (!disposed) { mkdirSync(path.dirname(deps.file), { recursive: true }); writeJson(deps.file, races, FILE_MAX) } }
+  const save = (): void => { if (!disposed && !locked) { mkdirSync(path.dirname(deps.file), { recursive: true }); writeJson(deps.file, races, FILE_MAX) } }
   const isOver = (s: Side): boolean => !!s.failed || !!s.deleted || s.endedAt !== null
   /** Whatever became of its agent: work that is there can be chosen. */
   const offered = (s: Side): boolean => !s.deleted && !s.failed && s.endedAt !== null && !!s.tree && (s.check?.files ?? 0) > 0
@@ -428,22 +432,31 @@ export function createRaces(deps: RaceDeps): Races {
       if (kept) return stays(kept.text)
       const off = await git.off(tree.path)
       if ((await git.run(tree.path, ['symbolic-ref', '--quiet', 'HEAD'], { ok: [1] })).trim() !== `refs/heads/${tree.branch}`) return stays('az ügynök másik ágra váltott benne. Nézd meg, mielőtt törlöd.')
-      const tip = (await git.run(tree.path, ['rev-parse', '--verify', 'HEAD'])).trim()
-      const status = (await git.run(tree.path, [...off, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'])).split('\0').filter(Boolean)
-      const walked = await walk(tree.path, status.map((l) => l.slice(3)).filter((f) => existsSync(path.join(tree.path, f))))
-      if (!walked) return stays('túl sok olyan fájl van benne, amit a git nem követ, ezért nem tudom végignézni.')
-      if (walked.repo) return stays('egy másik git-repó van benne. Azt előbb vidd ki onnan.')
-      const print = createHash('sha256').update(JSON.stringify([tip, status, walked.print])).digest('hex')
+      const look = async (): Promise<{ tip: string; status: string[]; print: string } | string> => {
+        const tip = (await git.run(tree.path, ['rev-parse', '--verify', 'HEAD'])).trim()
+        const status = (await git.run(tree.path, [...off, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'])).split('\0').filter(Boolean)
+        const walked = await walk(tree.path, status.map((l) => l.slice(3)).filter((f) => existsSync(path.join(tree.path, f))))
+        if (!walked) return 'túl sok olyan fájl van benne, amit a git nem követ, ezért nem tudom végignézni.'
+        if (walked.repo) return 'egy másik git-repó van benne. Azt előbb vidd ki onnan.'
+        return { tip, status, print: createHash('sha256').update(JSON.stringify([tip, status, walked.print])).digest('hex') }
+      }
+      const found = await look()
+      if (typeof found === 'string') return stays(found)
+      const { tip, status, print } = found
+      // A yes covers nothing that was not shown.
+      if (status.length > NAMED_MAX) return stays(`${status.length} fájl és mappa veszne el vele, és ennyit nem tudok megmutatni. Előbb nézd át őket, és töröld, ami nem kell.`)
       const commits = Number((await git.run(tree.path, ['rev-list', '--count', `${race.base}..${tip}`, '--'])).trim())
       if (seen !== print) return { ...stays('előbb nézd át, mi veszik el.'), seen: print, names: [
         `A(z) ${short(tree.branch, 200)} ág, ${commits} saját committal`,
-        ...status.slice(0, NAMED_MAX).map((l) => short(l.slice(3), 300) || '?'), ...(status.length > NAMED_MAX ? [`…és még ${status.length - NAMED_MAX} fájl vagy mappa`] : [])
+        ...status.map((l) => short(l.slice(3), 300) || '?')
       ] }
       // The looking took a while: once more, right before it goes.
       const late = await free()
       if (late) return stays(late)
       const lateKept = await deps.trees.unsaid(tree.path)
       if (lateKept) return stays(lateKept.text)
+      const last = await look()
+      if (typeof last === 'string' || last.print !== print) return stays('közben megváltozott. Nézd át újra, mi veszik el.')
       if (!alive()) return stays('közben kikapcsoltad a gép elérését.')
       await git.run(tree.root, [...off, 'worktree', 'remove', '--force', '--', tree.path], { timeout: 60_000 })
       side.deleted = true
