@@ -146,7 +146,7 @@ export interface MemoryStore {
   edit(account: string, id: string, change: { kind?: unknown; text?: unknown; project?: unknown }): MemoryResult
   remove(account: string, id: string): void
   /** The kept notes that fit this goal, as a quoted block for BLUE's first message; '' when none does. */
-  remind(account: string, goal: string, project: string | null, /** Only how the owner likes things: its answers leave this computer. */ likes?: boolean): string
+  remind(account: string, goal: string, project: string | null): string
   /** The kept notes of one repository for a new agent there, as a quoted block; '' when there is none. `there` tells
    *  whether a named file still exists; a note whose file is gone is marked and left out. */
   brief(account: string, repo: string, goal: string, there: (file: string) => boolean): string
@@ -214,12 +214,12 @@ export function createMemory(deps: { dir: string; now?: () => Date; id?: () => s
       const items = list(account)
       if (items.some((m) => m.id === memoryId)) save(account, items.filter((m) => m.id !== memoryId))
     },
-    remind(account, goal, project, likes = false) {
+    remind(account, goal, project) {
       const asked = words(goal)
       const here = project === null ? null : fold(project)
       const fitting = list(account).flatMap((m) => {
         const theirs = m.project === null ? null : fold(m.project)
-        if (m.state !== 'kept' || m.repo || (likes && m.kind !== 'preference') || (theirs !== null && here !== null && theirs !== here)) return []
+        if (m.state !== 'kept' || m.repo || (theirs !== null && here !== null && theirs !== here)) return []
         const text = words(`${m.text} ${m.project ?? ''}`)
         const hits = asked.filter((a) => text.some((w) => sameWord(a, w))).length
         // A general wish of the owner fits everywhere, but after everything that fits better.
