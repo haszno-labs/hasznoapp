@@ -358,6 +358,8 @@ export type BlueDigestKind = 'orders' | 'run' | 'draft' | 'failed' | 'ask' | 'ag
 export interface BlueDigestItem { id: string; kind: BlueDigestKind; text: string }
 export interface BlueDigest { done?: BlueDigestItem[]; waiting?: BlueDigestItem[]; next?: BlueDigestItem[] }
 /** One earlier conversation that fits a search. */
+/** What BLUE still knows of earlier conversations. found: how many fit the words; list: the newest of them. */
+export interface BlueKeptTalks { all: number; found: number; list: { id: string; at: string; goal: string; summary: string | null }[] }
 export interface BlueHistoryHit { id: string; at: string; goal: string; extracts: string[] }
 /** The app's Haszno key and the main window; implemented in main.ts. */
 /** revoked: Haszno has withdrawn the key. again: it wants a new one, the old one works until then. unsure: refused without a clear reason, so it stays. unreadable: the keychain does not give it out. */
@@ -637,6 +639,9 @@ export interface WorkspaceApi {
     digestSeen(): Promise<void>
     /** Finds earlier conversations: "mit csináltunk múlt héten a kosárral". */
     history(query: string): Promise<BlueHistoryHit[]>
+    talks(query: string): Promise<BlueKeptTalks>
+    /** BLUE forgets that conversation for good. */
+    talkRemove(id: string): Promise<void>
     mini(on: boolean): Promise<void>
     awake(on: boolean): Promise<void>
     /** From the next start on. */

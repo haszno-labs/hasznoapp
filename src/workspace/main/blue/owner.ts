@@ -1,7 +1,7 @@
 // What BLUE keeps for one Haszno account and what only the owner may do with it: notes, "do not ask again" rules, times, recipes,
 // the search of earlier work and the morning summary. The calls here come from the owner's window alone: none of them is a
 // tool of BLUE, and neither the phone nor the `blue` command reaches them.
-import type { BlueDigest, BlueHistoryHit, BlueRecipe, BlueRule, BlueRuleOffer, BlueRun, BlueSchedule, WorkspaceMainContext } from '../../types'
+import type { BlueDigest, BlueHistoryHit, BlueKeptTalks, BlueRecipe, BlueRule, BlueRuleOffer, BlueRun, BlueSchedule, WorkspaceMainContext } from '../../types'
 import { UserError } from '../repos'
 import { digest, type DigestFacts } from './digest'
 import { searchRuns } from './history'
@@ -11,10 +11,12 @@ import { cleanText, dayOf, isObject } from './logic'
 import { createMemory, type MemoryResult } from './memory'
 import { createRecipes, type RecipeResult } from './recipes'
 import { createRules, type RuleAsk } from './rules'
+import { allTalks, createTalks, talkFits } from './talks'
 import { createSchedule, mayDraft, type Fields, type ScheduleResult } from './schedule'
 
 /** The summary of a new day is made from this hour on. */
 export const MORNING_HOUR = 5
+const TALKS_SHOWN = 30
 
 export interface OwnerDeps {
   dir: string
@@ -38,6 +40,7 @@ export interface Taken { recipes: Pick<BlueRecipe, 'title' | 'task'>[]; schedule
 export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   const date = (): Date => new Date(deps.now())
   const memory = createMemory({ dir: deps.dir, now: date })
+  const talks = createTalks({ dir: deps.dir, now: date })
   const rules = createRules({ dir: deps.dir, now: date })
   const schedules = createSchedule({ dir: deps.dir, now: date })
   const recipes = createRecipes({ dir: deps.dir })
@@ -96,7 +99,13 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   handle('blue.recipeEdit', (account, id, v) => done(recipes.edit(account, String(id), input(v))))
   handle('blue.recipeRemove', (account, id) => { recipes.remove(account, String(id)); deps.changed() })
   handle('blue.history', (account, query): BlueHistoryHit[] =>
-    searchRuns(mine(account), cleanText(query, 200), { now: date }).map(({ id, at, goal, extracts }) => ({ id, at, goal, extracts })))
+    searchRuns(allTalks(mine(account), talks.list(account), talks.gone(account)), cleanText(query, 200), { now: date }).map(({ id, at, goal, extracts }) => ({ id, at, goal, extracts })))
+  handle('blue.talks', (account, query): BlueKeptTalks => {
+    const all = allTalks(mine(account).filter((r) => r.state !== 'running'), talks.list(account), talks.gone(account)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    const found = all.filter((t) => talkFits(t, cleanText(query, 200)))
+    return { all: all.length, found: found.length, list: found.slice(0, TALKS_SHOWN).map((t) => ({ id: t.id, at: t.createdAt, goal: cleanText(t.goal, 300), summary: t.summary ? cleanText(t.summary, 400) : null })) }
+  })
+  handle('blue.talkRemove', (account, id) => { talks.remove(account, String(id)); deps.changed() })
   main.handle('blue.digestSeen', async () => {
     await deps.ready()
     deps.putAway(dayOf(date()), date().toISOString())
@@ -106,6 +115,7 @@ export function createOwner(main: WorkspaceMainContext, deps: OwnerDeps) {
   return {
     loaded,
     memory,
+    talks,
     rules,
     schedules,
     recipes,

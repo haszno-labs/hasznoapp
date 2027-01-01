@@ -64,6 +64,8 @@ import { inspect, projectFolder } from './inspect'
 import { projectEdits } from './project-edit'
 import { EDIT_TOOL, HANDOFF_TOOL, INSPECT_TOOL } from './logic'
 import { onlyOwnersWords } from './memory'
+import { createAside } from './aside'
+import { allTalks, remindTalks, talkForBlue, talkOf, type Talk } from './talks'
 import { createKnowledge, withRepoNotes } from './knowledge'
 import { createOwner, type Taken } from './owner'
 import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
@@ -1093,6 +1095,10 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
   const localCommand = (r: BlueRun) => !saved.account && !r.account && !r.phone && !r.strangers && !r.sawShopData && r.ownWords === true &&
     r.shopOnly === false && !!r.shop && mayUseTerminal() && localTerminal?.id === r.id &&
     localTerminal.account === activeAccount() && !machineBlock(r, saved.machine, saved.looksOnly, true, false)
+  const aside = createAside()
+  /** BLUE's earlier conversations that this run may know of: of this very account; where the computer may not be seen, none that had seen it. */
+  const earlier = (r: BlueRun): (BlueRun | Talk)[] => allTalks(saved.past.filter((x) => x.account === saved.account && x.id !== r.id), keeper.talks.list(saved.account ?? ''), keeper.talks.gone(saved.account ?? ''))
+    .filter((x) => !(x.sawMachine && (r.phone || !mayLeaveShop())))
   const mayLeaveShop = (): boolean => !!run() && !blocked(run()!)
   function leaderPrompt(r: BlueRun, fix?: Fix): string {
     const reason = blocked(r)
@@ -3968,15 +3974,23 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       case 'search_history': {
         const query = cleanText(args.query, 200)
         if (!query) return refused('query is required.')
-        // Only runs of this very account; where the computer may not be seen, none that had seen it.
-        const runs = saved.past.filter((x) => x.account === saved.account && x.id !== r.id && !(x.sawMachine && (r.phone || !mayLeaveShop())))
-        const hits = searchRuns(runs, query, { now: () => new Date(now()) })
+        const hits = searchRuns(earlier(r), query, { now: () => new Date(now()) })
         // What that run had read, this one has now read too.
         const machineSeen = hits.some((h) => h.sawMachine), shopSeen = hits.some((h) => h.sawShopData)
         if (shopSeen) strange++
         if (machineSeen || shopSeen) patch({ ...(machineSeen ? { sawMachine: true } : {}), ...(shopSeen ? { sawShopData: true } : {}) })
         return ok(historyForBlue(hits))
       }
+      case 'read_history': {
+        const talk = earlier(r).find((x) => x.id === args.id)
+        if (!talk) return refused('There is no such conversation. Look with search_history.')
+        // BLUE's words of then may repeat what others wrote.
+        heardOthers()
+        if (talk.sawShopData) strange++
+        if (talk.sawMachine || talk.sawShopData) patch({ ...(talk.sawMachine ? { sawMachine: true } : {}), ...(talk.sawShopData ? { sawShopData: true } : {}) })
+        return ok(talkForBlue('draft' in talk ? talkOf(talk) : talk))
+      }
+      case 'look_in_result': return aside.look(args)
       case 'agent_advice': {
         if (args.kind !== 'hard' && args.kind !== 'mechanical') return refused('kind must be hard or mechanical.')
         return ok(`${(await limits.advice(args.kind)).told}${anyAccount() ? ANY_ACCOUNT : ''}`)
@@ -4202,7 +4216,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       else delete args.slug
     }
     // Whatever the server calls the generic tool, a change through it is a change, and so is what may spend credits.
-    if (freeLook(tool, args)) return callShop(name, args)
+    if (freeLook(tool, args)) return aside.fit(name, await callShop(name, args))
     if (spendsCredits(name, args)) { const over = await budget.no('call'); if (over) return refused(over) }
     // One that costs is asked as ever; one that changes something would change it in a shop.
     if (r.noShop && !isRead(tool)) return refused(NO_SHOP)
@@ -4578,6 +4592,12 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     ticker.unref()
   }
 
+  /** The app itself has the last 20 only. A full disk must not hold up the end of a run. */
+  function keepTalks(runs: BlueRun[]): void {
+    for (const key of new Set(runs.flatMap((x) => x.account ?? []))) {
+      try { keeper.talks.keep(key, runs.filter((x) => x.account === key)) } catch (err) { main.log('blue: talks', err) }
+    }
+  }
   const folders = createRunFolders(path.join(root, 'runs'), main.log)
   async function end(): Promise<void> {
     // Another end may finish first, and a new run begin, while this one waits: that run is not to be touched.
@@ -4599,6 +4619,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     upstream = null
     terminal = null
     ideaRounds = 0
+    aside.clear()
     context = null
     compacted = false
     await folders.sweep(null)
@@ -4613,7 +4634,9 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       void reporter.flush()
       const done: BlueRun = { ...r, prompts: undefined, tasks: undefined, unread: undefined, videos: undefined, studio: undefined, plan: null, ...(r.ideas ? { ideas: cutOff(r.ideas, new Date(now()).toISOString()) } : {}), state: r.state === 'finished' ? 'finished' : 'stopped', agents: r.agents.map((a) => ({ ...a, state: 'stopped' as const, pane: null })) }
       // A run from before runs were tagged belongs to the key it was running with.
-      saved = { ...saved, past: [...saved.past, { ...done, ...(r.account || !saved.account ? {} : { account: saved.account }) }].slice(-20) }
+      const closed: BlueRun = { ...done, ...(r.account || !saved.account ? {} : { account: saved.account }) }
+      saved = { ...saved, past: [...saved.past, closed].slice(-20) }
+      keepTalks([closed])
     }
     saved = { ...saved, run: null, keys: {}, account: null }
     if (r?.credits) deps.credits?.spent()
@@ -4633,6 +4656,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
     pictures.keepRuns([...saved.past, ...(r ? [r] : [])].map((x) => x.id))
     files.keepRuns([...saved.past, ...(r ? [r] : [])].map((x) => x.id))
     tryPictures.keepRuns(saved.tries.map((x) => x.id))
+    keepTalks(saved.past)
     await folders.sweep(r?.id ?? null)
     if (!r) return
     const tmux = await deps.find('tmux')
@@ -4918,8 +4942,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
-      // Not after a phone message: BLUE's answers go to the phone.
-      const notes = from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop)
+      // BLUE's answers to the phone leave this computer: there only how the owner likes things, and no conversation that saw it (earlier).
+      const notes = [keeper.memory.remind(account(a.token), goal, open().shop, from === 'phone'), remindTalks(earlier(open()).map((x) => 'draft' in x ? talkOf(x) : x), goal)].filter(Boolean).join('\n\n')
       const as = owners ? fromOwner : fix ? fromFix : from === 'suggestion' ? fromSuggestion : from === 'recipe' || from === 'phone' ? fromRecipe : from === 'schedule' ? fromSchedule : fromOther
       await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: leaderPrompt(open(), fix), task: `${as(goal)}${photoNote(photos)}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()

@@ -1,7 +1,7 @@
 // "Tudástár": what BLUE remembers, what it may do unasked and what it does at a time. All of it is the owner's to remove.
-import { useRef, useState } from 'react'
-import { FolderOpen, Heart, MessageSquare, Pencil, Play, Scale, Square, Trash2 } from 'lucide-react'
-import type { BlueMemory, BlueRule, BlueScheduleInput, BlueShop, BlueState } from '../../types'
+import { useEffect, useRef, useState } from 'react'
+import { FolderOpen, Heart, MessageSquare, MessagesSquare, Pencil, Play, Scale, Square, Trash2 } from 'lucide-react'
+import type { BlueKeptTalks, BlueMemory, BlueRule, BlueScheduleInput, BlueShop, BlueState } from '../../types'
 import { api } from '../api'
 import { cx } from '../shell/ui'
 import { COLUMN } from './Conversation'
@@ -22,6 +22,7 @@ export function Knowledge({ state, shops, plan, onSettings, onError }: { state: 
       <div className={cx(COLUMN, 'flex flex-col gap-10 pb-12 [overflow-wrap:anywhere]')}>
         <h1 className="-mb-4 text-2xl font-semibold tracking-tight">Tudástár</h1>
         <Memories list={state.memories} onError={onError} />
+        <Talks closed={state.past.length} onError={onError} />
         <Rules list={state.rules} onError={onError} />
         <Schedules list={state.schedules} runs={[...(state.run ? [state.run] : []), ...state.past]} own={state.recipes} plan={plan} shops={shops} onError={onError} />
       </div>
@@ -36,6 +37,41 @@ function Memories({ list, onError }: { list: BlueMemory[]; onError: OnError }) {
     <p role="status" className="sr-only">{waiting ? `${waiting} jegyzet vár a jóváhagyásodra` : ''}</p>
     {list.length ? <Rows className="mt-3"><ul className="divide-y divide-border">{sortMemories(list).map((m) => <Memory key={m.id} memory={m} onGone={() => heading.current?.focus()} onError={onError} />)}</ul></Rows>
       : <p className="mt-3 text-muted-foreground">Még nincs jegyzet. Ha BLUE megjegyezne valamit, itt kérdez rá.</p>}
+  </Part>
+}
+
+/** The long memory: what every closed conversation was about. `closed`: it is looked at again when another one has ended. */
+function Talks({ closed, onError }: { closed: number; onError: OnError }) {
+  const [words, setWords] = useState('')
+  const [got, setGot] = useState<BlueKeptTalks | null>(null)
+  const [sure, setSure] = useState<string | null>(null)
+  const [turn, setTurn] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    let current = true
+    const timer = window.setTimeout(() => void api.blue.talks(words).then((next) => { if (current) setGot(next) }, onError), words ? 300 : 0)
+    return () => { current = false; window.clearTimeout(timer) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [words, closed, turn])
+  const remove = (id: string): void => void api.blue.talkRemove(id).then(() => { setSure(null); setTurn((n) => n + 1); heading.current?.focus() }, onError)
+  return <Part id="talks" headingRef={heading} title="Amire BLUE emlékszik" note="Minden lezárt beszélgetés lényege egy évig itt marad, csak ezen a gépen. BLUE ebből tudja, mit csináltatok korábban. Amit törölsz, azt végleg elfelejti.">
+    {got && got.all > 0 && <input type="search" aria-label="Keresés BLUE emlékeiben" placeholder={`Keresés ${got.all} beszélgetésben`} value={words} onChange={(e) => setWords(e.target.value)}
+      className="mt-3 block h-10 w-full rounded-xl bg-background px-3 text-read ring-1 ring-input" />}
+    {got && (got.list.length ? <Rows className="mt-3"><ul className="divide-y divide-border">{got.list.map((t) => <li key={t.id} className="group px-4 py-3">
+      <div className="flex items-start gap-3">
+        <Tile tone="quiet"><MessagesSquare /></Tile>
+        <div className="min-w-0 flex-1">
+          <p dir="auto" className="line-clamp-2 text-read leading-6 font-medium select-text">{t.goal}</p>
+          {t.summary && <p dir="auto" className="mt-0.5 line-clamp-2 text-muted-foreground select-text">{t.summary}</p>}
+          <p className="mt-0.5 text-xs text-muted-foreground">{day(t.at)}</p>
+        </div>
+        {sure !== t.id && <div className={ROW_TOOLS}><IconBtn label="Beszélgetés elfelejtése" onClick={() => setSure(t.id)}><Trash2 /></IconBtn></div>}
+      </div>
+      {sure === t.id && <div className="mt-2 flex flex-wrap items-center justify-end gap-2"><span className="min-w-0 flex-1 pl-12 text-muted-foreground">Elfelejtse BLUE ezt a beszélgetést?</span>
+        <Btn autoFocus onClick={() => setSure(null)}>Mégse</Btn><Btn danger onClick={() => remove(t.id)}>Igen, felejtse el</Btn></div>}
+    </li>)}</ul></Rows>
+      : <p className="mt-3 text-muted-foreground">{words.trim() ? 'Erről nincs beszélgetés.' : 'Az első lezárt beszélgetés után jelenik meg itt valami.'}</p>)}
+    {got && got.found > got.list.length && <p className="mt-2 text-xs text-muted-foreground">A legújabb {got.list.length} látszik a {got.found} találatból. A régebbiekhez keress rá egy szóra.</p>}
   </Part>
 }
 
