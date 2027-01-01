@@ -66,6 +66,11 @@ test('remind picks what fits, without accents and case, and leaves other project
   assert.ok(block.indexOf('KOSÁR') < block.indexOf('blog'))
   assert.equal(block.includes('ikon'), false)
   assert.equal(memory.remind(ME, 'valami egészen más', null), '')
+  // For a conversation from the phone: only how the owner likes things.
+  memory.propose(ME, note('A kosár szövege rövid', 'bolt', 'preference'), true)
+  const wishes = memory.remind(ME, 'javítsd a kosarat', 'bolt', true)
+  assert.match(wishes, /szövege rövid/)
+  assert.doesNotMatch(wishes, /KOSÁR|blog/)
 }))
 
 test('the owner edits and deletes; the same note is not kept twice', box((memory) => {
