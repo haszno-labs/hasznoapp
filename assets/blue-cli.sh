@@ -12,6 +12,7 @@ blue test [--db] ["parancs"] teszt a saját szervereden vagy itt, egyszerre egy 
 blue test local [on|off]     futhat-e teszt ezen a gépen
 blue test cloud [on|off]     futhat-e teszt a Claude-felhőben, ha a szervered foglalt vagy nincs
 blue status                  ki min dolgozik most
+blue cloud                   hogy áll a Claude-felhő: fiókonként a keret, és ki dolgozik
 blue wait                    megvárja, amíg BLUE elkészül (legfeljebb 30 perc)
 blue stop                    leállítja a csapatot
 blue phone                   mit tehet a telefon: a két kapcsoló állása
@@ -129,6 +130,8 @@ wait_done() {
 case ${1:-help} in
   help | -h | --help) usage; exit 0 ;;
   status) say GET /status </dev/null; exit ;;
+  # With more words it is a job that begins like this.
+  cloud) [ $# -gt 1 ] || { say GET /cloud </dev/null; exit; } ;;
   wait) wait_done; exit ;;
   stop) say POST /stop </dev/null; exit ;;
   phone | terminal | auto) case ${2:-status} in
