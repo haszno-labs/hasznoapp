@@ -32,6 +32,7 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
     setTerminal: async (to: 'on' | 'off') => { asked.push([`terminal ${to}`, null]); return 'Rendben.' },
     auto: () => 'Automata mód: ki',
     setAuto: async (to: 'on' | 'off') => { asked.push([`auto ${to}`, null]); return 'Rendben.' },
+    cloud: async () => 'A Claude felhőben most 7 ügynök dolgozik.',
     logins: () => 'Egyetlen felület sem vár belépésre.',
     login: async (space: number, what: string, from: string | null) => { asked.push([`login ${space} ${what}`, from]); return 'Rendben.' }
   }
@@ -69,6 +70,9 @@ test('the blue command: a job, its state, its end', { skip: process.platform ===
       assert.deepEqual([asked.at(-1), (await blue('terminal', 'yes')).code], [['terminal on', null], 2])
       assert.equal((await blue('auto')).out, 'Automata mód: ki\n')
       assert.deepEqual([(await blue('auto', 'on')).out, asked.at(-1), (await blue('auto', 'off')).out, asked.at(-1), (await blue('auto', 'yes')).code], ['Rendben.\n', ['auto on', null], 'Rendben.\n', ['auto off', null], 2])
+      assert.equal((await blue('cloud')).out, 'A Claude felhőben most 7 ügynök dolgozik.\n')
+      assert.match((await blue('help')).out, /\nblue cloud +\S/)
+      assert.deepEqual([(await blue('cloud', 'agents', 'kellenek')).code, asked.at(-1)], [0, ['cloud agents kellenek', null]])
       assert.equal((await blue('login')).out, 'Egyetlen felület sem vár belépésre.\n')
       for (const [args, what] of [[['12'], 'login'], [['12', '--kod'], 'code'], [['12', '--kesz'], 'done']] as const) {
         assert.equal((await blue('login', ...args)).code, 0)
