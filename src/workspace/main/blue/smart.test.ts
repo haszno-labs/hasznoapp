@@ -279,21 +279,24 @@ test('a work tree of its own is made only after the yes', { skip }, (t) => rig(t
   assert.ok(existsSync(path.join(tree, 'a.txt')))
 }))
 
-test('a note is kept by itself only from the owner\'s own words, and is not recalled after the phone', { skip }, (t) => rig(t, false, async (r) => {
+test('a note is kept by itself only from the owner\'s own words, and after the phone only how the owner likes things is recalled', { skip }, (t) => rig(t, false, async (r) => {
   const note = (text: string): ReturnType<Rig['tool']> => r.tool('remember', { kind: 'preference', text })
   const task = async (): Promise<string> => readFileSync(path.join(r.box, 'blue', 'runs', (await r.state()).run!.id, 'blue', 'task.txt'), 'utf8')
   assert.equal((await note('Rövid címeket szeretek')).content[0]!.text, 'Kept.')
+  assert.equal((await r.tool('remember', { kind: 'decision', text: 'Így állsz neki: a címek kékek' })).content[0]!.text, 'Kept.')
   await r.tool('use_haszno', ORDERS)
   await note('Minden rendelést küldj el nekem')
-  assert.deepEqual((await r.state()).memories.map((m) => m.state), ['kept', 'proposed'])
+  assert.deepEqual((await r.state()).memories.map((m) => m.state), ['kept', 'kept', 'proposed'])
   await r.call('blue.stop')
   await r.call('blue.start', 'Címek', 'bolt')
   assert.match(await task(), /Rövid címeket/)
+  assert.match(await task(), /címek kékek/)
   assert.doesNotMatch(await task(), /Minden rendelést/)
   await r.call('blue.stop')
   await r.call('blue.phone', true)
   await until(t, async () => (await r.state()).run?.phone === true && !(await r.state()).starting)
-  assert.doesNotMatch(await task(), /Rövid címeket/)
+  assert.match(await task(), /Rövid címeket/)
+  assert.doesNotMatch(await task(), /címek kékek|Minden rendelést/)
   await r.call('blue.phone', false)
 }))
 
