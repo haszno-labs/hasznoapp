@@ -658,3 +658,68 @@ test('the phone sees why, not which account', { skip }, (t) => app(t, async (r) 
   assert.match(far!.why, /^Nem az alapértelmezett fiókkal indul, mert a kerete/)
   assert.doesNotMatch(JSON.stringify(far), /claude7/)
 }))
+
+const later = (r: Rig, s: { at: number }, ms = 16_000): void => { r.knobs.skew += ms; s.at += ms }
+const no = async (r: Rig): Promise<void> => { await r.call('blue.answer', (await r.asks())[0]!.id, false) }
+
+test('with fcc-worker: when none it knows takes work, an account it does not know is tried; one not opened for shared work never', { skip }, (t) => app(t, async (r, s) => {
+  fccSays(r, { six: { working: 28 }, seven: { refused: 'usage limit' } })
+  await r.call('blue.machineAccounts', true)
+  await r.tool('start_cloud_agents', ASK)
+  const [ask] = await r.asks()
+  assert.match(ask!.why, /^Az alapértelmezett fiókkal indul, mert az fcc-worker fiókjai közül most egyik sem jöhet szóba\. BLUE/)
+  assert.equal(await accountOfCard(r), undefined)
+  await no(r)
+  fccSays(r, { six: { shares: false }, seven: { shares: false } })
+  r.knobs.plans = [{ provider: 'claude', state: 'ok', plan: null, windows: [{ label: '5 óra', usedPct: 100, resetsAt: null }], measuredAt: null }]
+  r.knobs.accountUse = { ...r.knobs.accountUse, claude4: 99 }
+  later(r, s)
+  const said = (await r.tool('start_cloud_agents', ASK)).content[0]!.text!
+  assert.match(said, /claude6: the owner has not switched it on for shared cloud work\. claude7: the owner has not/)
+  assert.match(said, /the default account: its plan is used up\. claude4: its plan is used up/)
+  assert.equal((await r.asks()).length, 0)
+}))
+
+test('with fcc-worker: a signed-out account does not stand in the way of the next one', { skip }, (t) => app(t, async (r) => {
+  fccSays(r)
+  const signedOut = (names: string): void => writeFileSync(r.knobs.claude!, `#!/bin/sh\ncase "$CLAUDE_CONFIG_DIR" in ${names}) echo '{"loggedIn":false}' ;; *) echo '{"loggedIn":true}' ;; esac\n`)
+  signedOut('*/claude7')
+  await r.call('blue.machineAccounts', true)
+  await r.tool('start_cloud_agents', ASK)
+  assert.equal(await accountOfCard(r), 'claude6')
+  await no(r)
+  signedOut('*')
+  const said = (await r.tool('start_cloud_agents', ASK)).content[0]!.text!
+  assert.match(said, /claude7: Claude Code is not signed in with it\. claude6: Claude Code is not signed in with it/)
+  assert.equal((await r.asks()).length, 0)
+}))
+
+test('with fcc-worker: twenty agents do not go where one finds a place', { skip }, (t) => app(t, async (r) => {
+  fccSays(r, { seven: { working: 27 } })
+  await r.call('blue.machineAccounts', true)
+  await r.tool('start_cloud_agents', { ...ASK, agents: some(20) })
+  assert.equal(await accountOfCard(r), 'claude6')
+}))
+
+test('list_machine does not wait for an fcc-worker that hangs', { skip }, (t) => app(t, async (r) => {
+  r.knobs.fcc = path.join(r.box, 'fcc-worker')
+  writeFileSync(r.knobs.fcc, '#!/bin/sh\nexec sleep 8\n')
+  chmodSync(r.knobs.fcc, 0o755)
+  const began = Date.now()
+  assert.doesNotMatch((await r.tool('list_machine')).content[0]!.text!, /look_cloud/)
+  assert.ok(Date.now() - began < 5000)
+}))
+
+test('with the other accounts switched off a named one is decided on at the computer only', { skip }, (t) => app(t, async (r) => {
+  fccSays(r)
+  await r.call('blue.machinePhone', true)
+  await phoned(t, r)
+  const said = (await r.tool('start_cloud_agents', { ...ASK, account: 'claude6' })).content[0]!.text!
+  assert.match(said, /only at the computer/)
+  await until(t, async () => !!(await r.state()).phone)
+  assert.equal(r.phone.state?.asks?.length ?? 0, 0)
+  await no(r)
+  await r.call('blue.machineAccounts', true)
+  await r.tool('start_cloud_agents', { ...ASK, account: 'claude6' })
+  await until(t, () => !!r.phone.state?.asks?.length)
+}))
