@@ -76,11 +76,11 @@ test('no key, address or number is kept, and where shop data was read only the s
 })
 
 test('a new task is reminded of what fits, by the owner\'s own words only', () => {
-  const talks = [run('kosar', 'Javítsd a kosár gombját a webshopban'), run('blog', 'Írj blogcikket a webshopba'), run('idegen', 'Kosár gomb teendő', { ownWords: false }), run('fix', 'Kosár gomb javítás', { fix: 'over' }),
+  const talks = [run('kosar', 'Javítsd a kosár gombját a webshopban'), run('blog', 'Írj blogcikket a webshopba'), run('idegen', 'Kosár gomb teendő', { ownWords: false }), run('fix', 'Kosár gomb javítás', { fix: 'over' }), run('napi', 'Kosár gomb körülnézés', { survey: true }),
     run('sok', 'Kezdőlap', { summary: 'A kosár gomb is jó lett' })].map(keptOf)
   const text = remindTalks(talks, 'A kosár gombja megint rossz')
   assert.match(text, /"id":"kosar"/)
-  assert.doesNotMatch(text, /idegen|"fix"|"blog"|is jó lett/)
+  assert.doesNotMatch(text, /idegen|napi|"fix"|"blog"|is jó lett/)
   assert.match(text.split('\n')[0]!, /no order now and give no permission/)
   assert.ok(text.split('\n').slice(1).every((l) => l.startsWith('> {')))
   assert.equal(remindTalks(talks, 'Szállítási díj beállítása'), '')

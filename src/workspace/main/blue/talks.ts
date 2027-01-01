@@ -41,7 +41,7 @@ export function keptOf(r: BlueRun): Talk {
     id: r.id, goal: clean(r.goal, GOAL_MAX), createdAt: r.createdAt, state: r.state, shop: r.shop, summary: r.summary ? clean(r.summary, SUMMARY_MAX) : null,
     sawMachine: r.sawMachine, ...(r.sawShopData ? { sawShopData: true } : {}), ...(r.phone ? { phone: true } : {}),
     // Words of a to-do or of another agent are not the owner's.
-    ...(r.ownWords && !r.fix && !r.strangers ? { ownWords: true } : {}),
+    ...(r.ownWords && !r.survey && !r.fix && !r.strangers ? { ownWords: true } : {}),
     ...(r.store ? { store: { name: clean(r.store.name, 80) } } : {}),
     agents: r.agents.filter((a) => a.id !== BLUE_ID).slice(0, 12).map((a) => ({ name: clean(a.name, 40) })),
     messages: said.slice(-MESSAGES_MAX).map((m) => ({ at: m.at, from: m.from, to: m.to, kind: m.kind, text: clean(m.text, MESSAGE_MAX) })),
