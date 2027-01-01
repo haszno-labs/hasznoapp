@@ -599,3 +599,62 @@ test('on the phone: the card has every whole task, a longer one is only at the c
   await until(t, () => s.started.length === 2 && r.phone.state?.panels?.filter((p) => p.place === 'cloud' && p.stops).length === 2)
   assert.ok(r.phone.state!.panels!.filter((p) => p.place === 'cloud').every((p) => !p.takes))
 }))
+
+// ── By what fcc-worker says of the cloud ────────────────────────────────────
+
+/** An fcc-worker that knows claude6 and claude7, whose week ends in two hours. */
+function fccSays(r: Rig, more: { six?: object; seven?: object } = {}): void {
+  const soon = Math.floor(Date.now() / 1000) + 7200
+  const row = (name: string, o: object = {}) => ({ id: name.slice(-1).repeat(16), name, shares: true, first: false, week: { used: 20, resetsAt: soon + 300_000, usedUpAt: null }, hours: null, working: 1, max: 28, jobs: 1, tests: 0, waiting: 0, held: 0, failedLastHour: 0, refused: null, ...o })
+  r.knobs.accountUse = { claude6: 20, claude7: 82 }
+  r.knobs.fcc = path.join(r.box, 'fcc-worker')
+  writeFileSync(r.knobs.fcc, `#!/bin/sh\n[ "$1" = cloud-state ] || exit 2\necho '${JSON.stringify({ version: 1, at: soon - 7200, accounts: [row('claude6', more.six), row('claude7', { first: true, week: { used: 82, resetsAt: soon, usedUpAt: null }, ...more.seven })], waiting: 0, endsAt: null })}'\n`)
+  chmodSync(r.knobs.fcc, 0o755)
+}
+const accountOfCard = async (r: Rig): Promise<string | undefined> => (await r.asks())[0]!.details.find((d) => d.label === 'Claude-fiók')?.value
+
+test('with fcc-worker the account whose week ends soon is on the card, and nothing starts before the yes', { skip }, (t) => app(t, async (r, s) => {
+  fccSays(r)
+  await r.call('blue.machineAccounts', true)
+  await r.tool('start_cloud_agents', ASK)
+  const [ask] = await r.asks()
+  assert.match(ask!.why, /^A claude7 fiókkal indul, mert a kerete (?:ma|holnap) \d\d:\d\d-kor újraindul\. BLUE ezeket/)
+  assert.ok(ask!.why.length <= 600)
+  assert.deepEqual([await accountOfCard(r), s.started.length], ['claude7', 0])
+  await r.call('blue.answer', ask!.id, true)
+  await until(t, () => s.started.length === 2)
+  assert.ok(s.started.every((x) => x.env.CLAUDE_CONFIG_DIR?.endsWith('/claude7')))
+  assert.match((await r.tool('look_cloud')).content[0]!.text!, /goes first to claude7/)
+  assert.match((await r.tool('list_machine')).content[0]!.text!, /new work first to claude7\. More: look_cloud/)
+}))
+
+test('with fcc-worker: no account the owner keeps, none but the named one, and none when all are full', { skip }, (t) => app(t, async (r, s) => {
+  fccSays(r)
+  await r.tool('start_cloud_agents', ASK)
+  assert.equal(await accountOfCard(r), undefined)
+  await r.call('blue.answer', (await r.asks())[0]!.id, false)
+  await r.call('blue.machineAccounts', true)
+  await r.tool('start_cloud_agents', { ...ASK, account: 'claude6' })
+  assert.equal(await accountOfCard(r), 'claude6')
+  await r.call('blue.answer', (await r.asks())[0]!.id, false)
+  assert.match((await r.tool('start_cloud_agents', { ...ASK, account: 'claude9' })).content[0]!.text!, /no such signed-in Claude account/)
+  fccSays(r, { six: { working: 28 }, seven: { refused: 'usage limit' } })
+  r.knobs.skew += 16_000
+  s.at += 16_000
+  const said = await r.tool('start_cloud_agents', ASK)
+  assert.equal(said.isError, true)
+  assert.match(said.content[0]!.text!, /claude6: all its 28 places are taken\. claude7: Claude refuses it now \(usage limit\)/)
+  assert.deepEqual([(await r.asks()).length, s.started.length], [0, 0])
+}))
+
+test('the phone sees why, not which account', { skip }, (t) => app(t, async (r) => {
+  fccSays(r)
+  await r.call('blue.machinePhone', true)
+  await r.call('blue.machineAccounts', true)
+  await phoned(t, r)
+  await r.tool('start_cloud_agents', ASK)
+  await until(t, () => !!r.phone.state?.asks?.length)
+  const [far] = r.phone.state!.asks!
+  assert.match(far!.why, /^Nem az alapértelmezett fiókkal indul, mert a kerete/)
+  assert.doesNotMatch(JSON.stringify(far), /claude7/)
+}))
