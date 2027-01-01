@@ -65,7 +65,7 @@ import { projectEdits } from './project-edit'
 import { EDIT_TOOL, HANDOFF_TOOL, INSPECT_TOOL } from './logic'
 import { onlyOwnersWords } from './memory'
 import { createAside } from './aside'
-import { allTalks, remindTalks, talkForBlue, talkOf, type Talk } from './talks'
+import { allTalks, keptOf, remindTalks, talkForBlue, type Talk } from './talks'
 import { createKnowledge, withRepoNotes } from './knowledge'
 import { createOwner, type Taken } from './owner'
 import { cardOf, createPhone, fitsPhone, phoneView, pictureCaption, STEPS_MAX, stepWords, type Phone, type PhoneApp, type CardAsk, type PhoneAsk, type PhoneCommand, type PhoneState, type PhoneStep } from './phone'
@@ -3988,7 +3988,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
         heardOthers()
         if (talk.sawShopData) strange++
         if (talk.sawMachine || talk.sawShopData) patch({ ...(talk.sawMachine ? { sawMachine: true } : {}), ...(talk.sawShopData ? { sawShopData: true } : {}) })
-        return ok(talkForBlue('draft' in talk ? talkOf(talk) : talk))
+        return ok(talkForBlue('draft' in talk ? keptOf(talk) : talk))
       }
       case 'look_in_result': return aside.look(args)
       case 'agent_advice': {
@@ -4943,7 +4943,7 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       if (sent) keepFiles()
       dropAsks(() => true)
       // BLUE's answers to the phone leave this computer: there only how the owner likes things, and no conversation that saw it (earlier).
-      const notes = [keeper.memory.remind(account(a.token), goal, open().shop, from === 'phone'), remindTalks(earlier(open()).map((x) => 'draft' in x ? talkOf(x) : x), goal)].filter(Boolean).join('\n\n')
+      const notes = [keeper.memory.remind(account(a.token), goal, open().shop, from === 'phone'), remindTalks(earlier(open()).map((x) => 'draft' in x ? keptOf(x) : x), goal)].filter(Boolean).join('\n\n')
       const as = owners ? fromOwner : fix ? fromFix : from === 'suggestion' ? fromSuggestion : from === 'recipe' || from === 'phone' ? fromRecipe : from === 'schedule' ? fromSchedule : fromOther
       await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: leaderPrompt(open(), fix), task: `${as(goal)}${photoNote(photos)}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()
