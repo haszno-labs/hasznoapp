@@ -25,6 +25,13 @@ test('a long answer is kept aside, and found again by words or part by part', ()
   assert.equal(aside.look({ id }).isError, true)
 })
 
+test('no emoji is cut in two', () => {
+  const aside = createAside()
+  const head = text(aside.fit('x', ok('a' + '🎁'.repeat(20_000))))
+  assert.doesNotThrow(() => encodeURIComponent(head))
+  for (const part of [1, 2, 3]) assert.doesNotThrow(() => encodeURIComponent(text(aside.look({ id: 'r1', part }))))
+})
+
 test('a short answer, an error and a picture go through as they are, and old ones make room', () => {
   const aside = createAside()
   for (const r of [ok('rövid'), refused('x'.repeat(LONG + 1)), { content: [{ type: 'image' as const, data: 'x'.repeat(LONG + 1), mimeType: 'image/png' }] }]) assert.equal(aside.fit('a', r), r)

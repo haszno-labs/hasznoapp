@@ -1,6 +1,7 @@
 // BLUE's long memory: what every closed conversation was about, kept after the app itself has dropped it. Only the owner's and
 // BLUE's own words stay, shortened, without keys, addresses and phone numbers. It works in steps, so that it costs few words: a new
 // task gets at most three lines of what may belong to it, search_history finds more, and read_history opens one.
+import { existsSync, renameSync } from 'node:fs'
 import * as path from 'node:path'
 import type { BlueMessage, BlueRun } from '../../types'
 import { BLUE_ID, cleanText, isObject, noFiles, oneLine, visible } from './logic'
@@ -9,7 +10,7 @@ import { fold, isAccount, readJson, sameWord, withoutPersonal, words, writeJson 
 
 export const TALKS_MAX = 400
 const DAYS_MAX = 365
-const GONE_MAX = 200
+const GONE_MAX = 1000
 const MESSAGES_MAX = 16
 const MESSAGE_MAX = 400
 const GOAL_MAX = 900
@@ -83,10 +84,14 @@ export function createTalks(deps: { dir: string; now?: () => Date }): Talks {
     if (held?.account === account) return held
     const v = readJson(file(account), FILE_MAX)
     const right = isObject(v) && v.version === 1
+    // Unreadable: put aside, not written over.
+    if (!right && existsSync(file(account))) renameSync(file(account), `${file(account)}.bad`)
     held = { account, items: right && Array.isArray(v.items) ? (v.items as unknown[]).flatMap((x) => readTalk(x) ?? []) : [], gone: right && Array.isArray(v.gone) ? (v.gone as unknown[]).filter(isText) : [] }
     return held
   }
   function save(account: string, items: Talk[], gone: string[]): void {
+    // The oldest go when it is too big.
+    while (items.length && Buffer.byteLength(JSON.stringify({ version: 1, items, gone })) > FILE_MAX) items = items.slice(Math.ceil(items.length / 10))
     writeJson(file(account), { version: 1, items, gone }, FILE_MAX)
     held = { account, items, gone }
   }
@@ -98,8 +103,8 @@ export function createTalks(deps: { dir: string; now?: () => Date }): Talks {
     keep(account, runs) {
       if (!isAccount(account)) return
       const { items, gone } = load(account)
-      // A task that runs every morning would push the owner's own conversations out.
-      const fresh = runs.filter((r) => !r.scheduled && r.state !== 'running' && !!r.goal.trim() && !gone.includes(r.id) && !items.some((t) => t.id === r.id)).map(keptOf)
+      // A task or a look-around that runs every morning would push the owner's own conversations out.
+      const fresh = runs.filter((r) => !r.scheduled && !r.survey && r.state !== 'running' && !!r.goal.trim() && !gone.includes(r.id) && !items.some((t) => t.id === r.id)).map(keptOf)
       if (!fresh.length) return
       save(account, [...items, ...fresh].filter(young).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-TALKS_MAX), gone)
     },

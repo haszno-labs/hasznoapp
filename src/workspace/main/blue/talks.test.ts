@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
@@ -39,9 +39,24 @@ test('what the owner has deleted never comes back, neither from the file nor fro
   assert.equal(readFileSync(path.join(dir, `talks-${ME}.json`), 'utf8').includes('Kosár'), false)
 }))
 
+test('a file that cannot be read is put aside, not written over', box((dir) => {
+  const file = path.join(dir, `talks-${ME}.json`)
+  writeFileSync(file, '{"version":1,"items":[')
+  const talks = make(dir)
+  talks.keep(ME, [run('a', 'Kosár')])
+  assert.deepEqual(talks.list(ME).map((t) => t.id), ['a'])
+  assert.equal(readFileSync(`${file}.bad`, 'utf8'), '{"version":1,"items":[')
+}))
+
+test('a password written in Hungarian is not kept', box((dir) => {
+  const talks = make(dir)
+  talks.keep(ME, [run('a', 'Kosár, a webshop jelszava: Titok123')])
+  assert.doesNotMatch(JSON.stringify(talks.list(ME)), /Titok123/)
+}))
+
 test('a running and a scheduled one is not kept, an old one goes, and the newest stay when it is full', box((dir) => {
   const talks = make(dir)
-  talks.keep(ME, [run('r', 'Fut', { state: 'running' }), run('s', 'Reggeli', { scheduled: true }), run('o', 'Tavalyi', { createdAt: new Date(2025, 3, 1).toISOString() })])
+  talks.keep(ME, [run('r', 'Fut', { state: 'running' }), run('s', 'Reggeli', { scheduled: true }), run('k', 'Körülnézés', { survey: true }), run('o', 'Tavalyi', { createdAt: new Date(2025, 3, 1).toISOString() })])
   assert.deepEqual(talks.list(ME), [])
   talks.keep(ME, Array.from({ length: TALKS_MAX + 5 }, (_, i) => run(`n${i}`, `Feladat ${i}`, { createdAt: new Date(2026, 4, 1, 0, 0, i).toISOString() })))
   assert.equal(talks.list(ME).length, TALKS_MAX)

@@ -4942,8 +4942,8 @@ export function installBlue(main: WorkspaceMainContext, deps: BlueDeps): { signi
       tellLost(sent)
       if (sent) keepFiles()
       dropAsks(() => true)
-      // No note after a phone message: BLUE's answers go to the phone. Of the earlier conversations those that search_history finds there too.
-      const notes = [from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop), remindTalks(earlier(open()).map((x) => 'draft' in x ? keptOf(x) : x), goal)].filter(Boolean).join('\n\n')
+      // No note after a phone message: BLUE's answers go to the phone. Of the earlier conversations those without shop data.
+      const notes = [from === 'phone' ? '' : keeper.memory.remind(account(a.token), goal, open().shop), remindTalks(earlier(open()).filter((x) => from !== 'phone' || !x.sawShopData).map((x) => 'draft' in x ? keptOf(x) : x), goal)].filter(Boolean).join('\n\n')
       const as = owners ? fromOwner : fix ? fromFix : from === 'suggestion' ? fromSuggestion : from === 'recipe' || from === 'phone' ? fromRecipe : from === 'schedule' ? fromSchedule : fromOther
       await launch({ id: BLUE_ID, name: 'BLUE', page: null, state: 'working', pane: null }, { system: leaderPrompt(open(), fix), task: `${as(goal)}${photoNote(photos)}${sentNote(sent)}${notes ? `\n\n${notes}` : ''}` })
       watchPanels()

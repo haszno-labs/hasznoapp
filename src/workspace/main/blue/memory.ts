@@ -73,8 +73,8 @@ const PHONE = [/(?<!\d[.,/-]?)(?:\+|00|06)(?:[\s()./-]*\d){8,}/, /(?<!\d[.,/-]?)
 const LONG_NUMBER = /(?<!\d)(?:\d[ -]?){15,}\d/
 const KEY = /\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[abprs]|glpat)[-_](?=[\w-]*\d)[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{20,}|\beyJ[\w-]{8,}\.[\w-]{8,}|(?:jelsz(?:ó|a)\p{L}*|password|passwd|token|api[ _-]?kulcs\p{L}*)\s*[:=]\s*\S+/iu
 
-const PERSONAL = [EMAIL, ...PHONE, LONG_NUMBER].map((p) => new RegExp(p.source, `${p.flags}g`))
-/** The text with e-mail addresses, phone and card numbers taken out. */
+const PERSONAL = [KEY, EMAIL, ...PHONE, LONG_NUMBER].map((p) => new RegExp(p.source, `${p.flags}g`))
+/** The text with what no note may hold taken out: keys and passwords, e-mail addresses, phone and card numbers. */
 export const withoutPersonal = (text: string): string => PERSONAL.reduce((t, p) => t.replace(p, '[…]'), text)
 
 type Why = 'empty' | 'long' | 'kind' | 'project' | 'secret' | 'email' | 'phone' | 'number' | 'full' | 'waiting' | 'gone' | 'account' | 'file'
@@ -134,7 +134,7 @@ export const onlyOwnersWords = (run: BlueRun, readElse: boolean): boolean => rea
 
 // ── The store ───────────────────────────────────────────────────────────────
 
-const FILE_MAX = 600_000
+const FILE_MAX = 1_500_000
 
 export interface MemoryStore {
   /** The owner's list, the waiting ones too, oldest first. */

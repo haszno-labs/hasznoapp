@@ -22,7 +22,7 @@ export function Knowledge({ state, shops, plan, onSettings, onError }: { state: 
       <div className={cx(COLUMN, 'flex flex-col gap-10 pb-12 [overflow-wrap:anywhere]')}>
         <h1 className="-mb-4 text-2xl font-semibold tracking-tight">Tudástár</h1>
         <Memories list={state.memories} onError={onError} />
-        <Talks closed={state.past.length} onError={onError} />
+        <Talks closed={state.past.at(-1)?.id} onError={onError} />
         <Rules list={state.rules} onError={onError} />
         <Schedules list={state.schedules} runs={[...(state.run ? [state.run] : []), ...state.past]} own={state.recipes} plan={plan} shops={shops} onError={onError} />
       </div>
@@ -41,7 +41,7 @@ function Memories({ list, onError }: { list: BlueMemory[]; onError: OnError }) {
 }
 
 /** The long memory: what every closed conversation was about. `closed`: it is looked at again when another one has ended. */
-function Talks({ closed, onError }: { closed: number; onError: OnError }) {
+function Talks({ closed, onError }: { closed: string | undefined; onError: OnError }) {
   const [words, setWords] = useState('')
   const [got, setGot] = useState<BlueKeptTalks | null>(null)
   const [sure, setSure] = useState<string | null>(null)
