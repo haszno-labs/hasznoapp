@@ -137,7 +137,7 @@ export const freeLook = (tool: ToolDef, args: Record<string, unknown>): boolean 
 /** The team's tools that change nothing: they look, speak to the owner, stop, or put something on the owner's list. */
 const LOOKS = new Set([
   'look_at_page', 'check_in_browser', 'report', 'list_agents', 'read_agent', 'stop_agent', 'tell_owner', 'show_picture', 'show_pictures', 'show_video', 'show_drawing', 'show_animation', 'show_made_video', 'show_studio_creation',
-  'look_at_owner_picture', 'read_owner_file', 'suggest', 'gather_ideas', 'read_ideas', 'remember', 'search_history', 'agent_advice', 'propose_schedule', 'find_haszno', 'use_haszno', 'finish_run'
+  'look_at_owner_picture', 'read_owner_file', 'suggest', 'gather_ideas', 'read_ideas', 'remember', 'search_history', 'read_history', 'look_in_result', 'agent_advice', 'propose_schedule', 'find_haszno', 'use_haszno', 'finish_run'
 ])
 /** Why a tool is closed on that level; use_haszno is let in and judged by its own tool. */
 export const closedToLooking = (name: string): boolean => isTeamTool(name) ? isWrite(name) : isKnownTool(name) ? !LOOKS.has(name) : name !== 'use_haszno'
